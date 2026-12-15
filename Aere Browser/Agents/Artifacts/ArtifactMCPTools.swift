@@ -24,7 +24,7 @@ enum ArtifactMCPTools {
     static let statusTool = "update_status"
 
     /// Posted when a tool saved an artifact (object: the chat; userInfo: "artifact" UUID, "version" Int, "isUpdate" Bool,
-    /// "note" String, "open" Bool). The pane shows the card; the coordinator chat gets the thread's.
+    /// "note" String, "open" Bool, "began" Date: when the call came). The pane shows the card; the coordinator chat gets the thread's.
     static let saved = Notification.Name("AereArtifactSaved")
     /// Posted when a tool was refused (object: the chat; userInfo: "tool", "title", "text"): the warning card.
     static let refused = Notification.Name("AereArtifactRefused")
@@ -248,6 +248,7 @@ enum ArtifactMCPTools {
     }
 
     private static func update(_ chat: AgentPaneChat, _ maker: ArtifactMaker, _ arguments: [String: Any]) async -> [String: Any] {
+        let began = Date()
         let artifact: AereArtifact
         switch target(arguments, maker) {
         case .failure(let refusal): return error(refusal.text)
@@ -272,7 +273,7 @@ enum ArtifactMCPTools {
                 return result("No change: \(current.handle) is already this (v\(current.latestVersion)).", facts)
             case .saved(let current, let version):
                 ticket.saved(current, version: version, isUpdate: true, note: note)
-                announce(chat, current, version: version, isUpdate: true, note: note, open: false)
+                announce(chat, current, version: version, isUpdate: true, note: note, open: false, began: began)
                 return result("Saved \(current.handle) · \"\(current.title)\" v\(version) (\(note)). The person's open views show it now.",
                               structured(current, version: version, bytes: payload?.bytes))
             }
@@ -308,6 +309,7 @@ enum ArtifactMCPTools {
     }
 
     private static func edit(_ chat: AgentPaneChat, _ maker: ArtifactMaker, _ arguments: [String: Any]) async -> [String: Any] {
+        let began = Date()
         let artifact: AereArtifact
         switch target(arguments, maker) {
         case .failure(let refusal): return error(refusal.text)
@@ -344,7 +346,7 @@ enum ArtifactMCPTools {
                 return result("No change: \(current.handle) is already this (v\(current.latestVersion)).", structured(current, version: current.latestVersion, bytes: nil))
             case .saved(let current, let version):
                 ticket.saved(current, version: version, isUpdate: true, note: note)
-                announce(chat, current, version: version, isUpdate: true, note: note, open: false)
+                announce(chat, current, version: version, isUpdate: true, note: note, open: false, began: began)
                 return result("Saved \(current.handle) v\(version) (\(edits.count) edit\(edits.count == 1 ? "" : "s"): \(note)).",
                               structured(current, version: version, bytes: AereArtifacts.version(version, of: current.id)?.bytes))
             }
@@ -435,9 +437,9 @@ enum ArtifactMCPTools {
 
     // MARK: Results
 
-    private static func announce(_ chat: AgentPaneChat, _ artifact: AereArtifact, version: Int, isUpdate: Bool, note: String, open: Bool) {
+    private static func announce(_ chat: AgentPaneChat, _ artifact: AereArtifact, version: Int, isUpdate: Bool, note: String, open: Bool, began: Date = Date()) {
         NotificationCenter.default.post(name: saved, object: chat, userInfo: ["artifact": artifact.id, "version": version,
-                                                                             "isUpdate": isUpdate, "note": note, "open": open])
+                                                                             "isUpdate": isUpdate, "note": note, "open": open, "began": began])
     }
 
     private static func structured(_ artifact: AereArtifact, version: Int, bytes: Int?) -> [String: Any] {

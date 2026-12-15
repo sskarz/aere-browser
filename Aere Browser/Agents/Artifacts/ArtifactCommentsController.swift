@@ -34,6 +34,10 @@ final class ArtifactCommentsController: NSObject {
     private(set) var artifactID: UUID?
     /// The chat the person picked in ▾ (nil: the maker).
     private var picked: String?
+    /// Comments not found on the page for `goneAfter` (an element that blinks isn't gone).
+    private var gone: Set<UUID> = []
+    private var goneSince: [UUID: Date] = [:]
+    static let goneAfter: TimeInterval = 0.5
     /// How long the page may take to say what was clicked; then the pin is only a place.
     static var answerTimeout: Duration = .milliseconds(900)
 
@@ -47,6 +51,30 @@ final class ArtifactCommentsController: NSObject {
     // One question at a time goes to the page while the pointer moves; the latest place waits.
     private var isAsking = false
     private var nextLook: (() -> Void)?
+
+    /// Every viewer's (the same artifact may show in two).
+    private static let open = NSHashTable<ArtifactCommentsController>.weakObjects()
+
+    /// Keeps the notes being written as comments (quit, or `window` closes).
+    static func keepNotes(in window: NSWindow? = nil) {
+        for one in open.allObjects where one.writing != nil && (window == nil || one.viewer.window === window) { one.endNote(saving: true) }
+    }
+
+    /// The comments whose note is open with other words than were saved.
+    static func beingRewritten(of artifact: UUID) -> Set<UUID> {
+        Set(open.allObjects.compactMap { one in
+            guard let writing = one.writing, !writing.isNew, writing.artifactID == artifact, let text = one.noteText,
+                  ArtifactComment.cleanBody(text) != ArtifactComments.comment(writing.id, of: artifact)?.body else { return nil }
+            return writing.id
+        })
+    }
+
+    /// Whether Esc in `window` belongs to a comment's note, or to comment mode.
+    static func takesEscape(in window: NSWindow?) -> Bool {
+        let responder = window?.firstResponder
+        if let overlay = responder as? ArtifactCommentOverlay { return overlay.isCommenting }
+        return ((responder as? NSTextView)?.delegate as? NSTextField)?.identifier?.rawValue == ArtifactCommentNoteView.fieldIdentifier
+    }
 
     init(viewer: ArtifactViewerView) {
         self.viewer = viewer
@@ -70,6 +98,7 @@ final class ArtifactCommentsController: NSObject {
         viewer.surface.onLoaded = { [weak self] in self?.pageIsReady() }
         viewer.surface.onLayout = { [weak self] in self?.placeAll() }
         viewer.surface.onPins = { [weak self] in self?.pinsMoved($0) }
+        Self.open.add(self)
         ArtifactComments.observe()
         NotificationCenter.default.addObserver(self, selector: #selector(commentsChanged(_:)), name: ArtifactComments.changed, object: nil)
     }
@@ -86,7 +115,11 @@ final class ArtifactCommentsController: NSObject {
         overlay.isCommenting = on
         button.isOn = on
         (viewer.surface.webView as? ArtifactPageView)?.setIgnoresPointer(on)
-        if on { viewer.window?.makeFirstResponder(overlay) }
+        if on {
+            viewer.window?.makeFirstResponder(overlay)
+        } else if let window = viewer.window, (window.firstResponder as? NSView)?.isDescendant(of: overlay) == true {
+            window.makeFirstResponder(viewer.surface.webView)  // Space and the arrow keys scroll it again
+        }
         refresh()
     }
 
@@ -117,7 +150,7 @@ final class ArtifactCommentsController: NSObject {
         if shown != artifactID {
             endNote(saving: true)
             artifactID = shown
-            (picked, problem, places) = (nil, nil, [:])
+            (picked, problem, places, gone, goneSince) = (nil, nil, [:], [], [:])
             clearedToast?.removeFromSuperview()
             if let shown { ArtifactComments.load(shown) } else { setCommenting(false) }
         }
@@ -132,7 +165,7 @@ final class ArtifactCommentsController: NSObject {
         var pins: [ArtifactCommentOverlay.Pin] = []
         func add(_ comment: ArtifactComment, number: Int) {
             rows.append(.init(id: comment.id, number: number, place: comment.anchor.shortPlace, body: comment.body,
-                              sentTo: comment.state == .sent ? Self.spoken(comment.sentTo) : nil, isMissing: isMissing(comment.id)))
+                              sentTo: comment.state == .sent ? Self.spoken(comment.sentTo) : nil, isMissing: gone.contains(comment.id)))
             pins.append(.init(id: comment.id, number: number, isSent: comment.state == .sent, spoken: "Comment \(number). \(comment.anchor.shortPlace): \(comment.body)"))
         }
         for (index, comment) in sent.enumerated() { add(comment, number: comment.anchor.number ?? index + 1) }
@@ -148,7 +181,7 @@ final class ArtifactCommentsController: NSObject {
         look.target = drafts.isEmpty ? nil : target(in: targets)?.title
         look.canPick = targets.count > 1
         look.isBusy = ArtifactCommentSending.waking[artifactID] != nil
-        look.isProblem = problem != nil && !look.isBusy
+        look.isProblem = !look.isBusy && (problem != nil || !drafts.isEmpty && ArtifactCommentSending.cameBack[artifactID] != nil)
         look.caption = caption(artifactID, drafts: drafts, sent: sent)
         tray.show(look)
         viewer.needsLayout = true
@@ -158,7 +191,7 @@ final class ArtifactCommentsController: NSObject {
 
     private func caption(_ id: UUID, drafts: [ArtifactComment], sent: [ArtifactComment]) -> String {
         if let who = ArtifactCommentSending.waking[id] { return "Starting \(who)…" }
-        if let problem { return problem }
+        if let problem = problem ?? (drafts.isEmpty ? nil : ArtifactCommentSending.cameBack[id]) { return problem }
         func count(_ n: Int) -> String { n == 1 ? "1 comment" : "\(n) comments" }
         if !drafts.isEmpty {
             let versions = Set(drafts.map(\.version)).sorted()
@@ -203,15 +236,34 @@ final class ArtifactCommentsController: NSObject {
 
     private func isMissing(_ id: UUID) -> Bool { if let place = places[id] { place == nil } else { false } }
 
+    /// The page on screen and its version (nil: it is still loading, or the version before it still shows).
+    private var page: (view: WKWebView, version: Int)? {
+        guard isPageReady, !viewer.surface.isReplacing, let view = viewer.surface.webView, let version = viewer.surface.shownVersion,
+              viewer.surface.artifactID == artifactID else { return nil }
+        return (view, version)
+    }
+
+    /// The page for a click; where it can't be asked yet, the person hears so.
+    private func pageForClick() -> (view: WKWebView, version: Int)? {
+        if let page { return page }
+        overlay.lines = []
+        notice("The artifact is still loading. Try again in a moment.", .info)
+        return nil
+    }
+
     /// Tells the page's script which pins to follow, when they changed.
     private func track() {
         guard isPageReady, let view = viewer.surface.webView, let artifactID else { return }
         var list = ArtifactComments.open(artifactID).map { ($0.id, $0.anchor) }
         if let writing, writing.isNew { list.append((writing.id, writing.anchor)) }
+        // (A place on the screen isn't one on the page. The script follows 120 at most.)
+        list = list.filter { !$0.1.onScreen }.suffix(120)
         let ids = list.map(\.0), anchors = list.map(\.1)
         guard ids != watched || anchors != watchedAnchors else { return }
         (watched, watchedAnchors) = (ids, anchors)
         places = places.filter { ids.contains($0.key) }
+        goneSince = goneSince.filter { ids.contains($0.key) }
+        gone.formIntersection(ids)
         round += 1
         let mine = round
         ArtifactCommentScript.call("watch", ["pins": anchors.map(\.forPage), "round": mine], in: view) { [weak self] found in
@@ -227,9 +279,33 @@ final class ArtifactCommentsController: NSObject {
 
     private func take(_ found: [Any]) {
         guard found.count == watched.count else { return }
-        let missing = watched.filter(isMissing)
-        for (id, place) in zip(watched, found) { places[id] = .some(Self.rect(place)) }
-        if missing != watched.filter(isMissing) { refresh() } else { placeAll() }
+        for (id, place) in zip(watched, found) {
+            places[id] = .some(Self.rect(place))
+            // (Counted from when it was last seen or last gone: the tray doesn't blink with the page.)
+            if isMissing(id) == gone.contains(id) { goneSince[id] = nil } else if goneSince[id] == nil { goneSince[id] = Date() }
+        }
+        placeAll()
+        if !goneSince.isEmpty { lookForGone() }
+    }
+
+    private var isLookingForGone = false
+    /// Says in the tray what has been off the page (or back on it) for `goneAfter`.
+    private func lookForGone() {
+        guard !isLookingForGone else { return }
+        isLookingForGone = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.goneAfter))
+            guard let self else { return }
+            self.isLookingForGone = false
+            let now = Date()
+            let changed = self.goneSince.filter { now.timeIntervalSince($0.value) >= Self.goneAfter * 0.9 }.map(\.key)
+            for id in changed {
+                self.goneSince[id] = nil
+                self.gone.formSymmetricDifference([id])
+            }
+            if !changed.isEmpty { self.refresh() }
+            if !self.goneSince.isEmpty { self.lookForGone() }
+        }
     }
 
     static func rect(_ value: Any?) -> NSRect? {
@@ -294,10 +370,10 @@ final class ArtifactCommentsController: NSObject {
             return
         }
         ask { [weak self] in
-            guard let self else { return }
+            guard let self, let page = self.page else { return }
             let at = self.toPage(point)
             self.call("at", ["x": at.x, "y": at.y, "full": false]) { found in
-                guard self.writing == nil, self.isCommenting else { return }
+                guard self.writing == nil, self.isCommenting, self.page?.view === page.view else { return }
                 self.overlay.outline = Self.rect((found as? [String: Any])?["view"]).map(self.toOverlay)
             }
         }
@@ -306,12 +382,12 @@ final class ArtifactCommentsController: NSObject {
     private func clicked(_ point: NSPoint) {
         endNote(saving: true)
         nextLook = nil
-        guard let artifactID, let version = viewer.version else { return }
-        let at = toPage(point), size = viewer.surface.webView?.bounds.size ?? .zero
+        guard let artifactID, let (view, version) = pageForClick() else { return }
+        let at = toPage(point), size = view.bounds.size
         call("at", ["x": at.x, "y": at.y, "full": true]) { [weak self] found in
-            guard let self, self.isCommenting, self.artifactID == artifactID, self.viewer.version == version else { return }
+            guard let self, self.isCommenting, self.artifactID == artifactID, self.page?.view === view else { return }
             let found = found as? [String: Any]
-            let zoom = self.viewer.surface.webView?.pageZoom ?? 1
+            let zoom = view.pageZoom
             let anchor = found.map(ArtifactCommentAnchor.init(page:))
                 ?? ArtifactCommentAnchor(x: size.width > 0 ? at.x * zoom / size.width : 0, y: size.height > 0 ? at.y * zoom / size.height : 0)
             self.write(anchor, at: Self.rect(found?["view"]) ?? NSRect(origin: at, size: .zero), version: version)
@@ -320,13 +396,13 @@ final class ArtifactCommentsController: NSObject {
 
     private func selected(_ from: NSPoint, _ to: NSPoint, isDone: Bool) {
         if writing != nil { endNote(saving: true) }
-        guard let artifactID, let version = viewer.version else { return }
+        guard let artifactID, let (view, version) = isDone ? pageForClick() : page else { return }
         overlay.outline = nil
         let a = toPage(from), b = toPage(to)
         let arguments: [String: Any] = ["x": a.x, "y": a.y, "toX": b.x, "toY": b.y, "full": isDone]
         let body: () -> Void = { [weak self] in
             self?.call("between", arguments) { found in
-                guard let self, self.isCommenting, self.artifactID == artifactID, self.viewer.version == version else { return }
+                guard let self, self.isCommenting, self.artifactID == artifactID, self.page?.view === view else { return }
                 let found = found as? [String: Any]
                 let lines = ((found?["lines"] as? [Any]) ?? []).prefix(60).compactMap(Self.rect).map(self.toOverlay)
                 guard isDone else {
@@ -345,8 +421,13 @@ final class ArtifactCommentsController: NSObject {
 
     // MARK: The note
 
-    private func write(_ anchor: ArtifactCommentAnchor, at place: NSRect, version: Int) {
+    func write(_ anchor: ArtifactCommentAnchor, at place: NSRect, version: Int) {
         guard let artifactID, writing == nil else { return }
+        // Before anything is typed, so no words are ever refused.
+        guard ArtifactComments.drafts(artifactID).count < ArtifactComments.most else {
+            notice("An artifact holds \(ArtifactComments.most) unsent comments at most. Send these first.", .problem)
+            return
+        }
         let id = UUID()
         places[id] = .some(place)
         show(Writing(id: id, artifactID: artifactID, version: version, anchor: anchor, isNew: true, isSent: false), text: "")
@@ -368,6 +449,7 @@ final class ArtifactCommentsController: NSObject {
         note.onSave = { [weak self] _ in self?.endNote(saving: true) }
         note.onCancel = { [weak self] in self?.endNote(saving: false) }
         note.onRemove = { [weak self] in self?.remove(next.id) }
+        note.onFull = { [weak self] in self?.notice("A comment holds 2,000 characters at most.", .problem) }
         overlay.show(note: note)
         // (Its pin isn't on this page: at the bottom, above the tray.)
         let place = (places[next.id] ?? nil).map(toOverlay)
@@ -376,10 +458,11 @@ final class ArtifactCommentsController: NSObject {
         if !next.isSent { viewer.window?.makeFirstResponder(note.field) }
     }
 
+    private var noteText: String? { overlay.note.map { $0.field.currentEditor()?.string ?? $0.field.stringValue } }
+
     /// Closes the note; `saving`: an empty one is dropped, anything else is kept.
     func endNote(saving: Bool) {
-        guard let done = writing, let note = overlay.note else { return }
-        let text = note.field.currentEditor()?.string ?? note.field.stringValue
+        guard let done = writing, let note = overlay.note, let text = noteText else { return }
         writing = nil
         let hadFocus = (viewer.window?.firstResponder as? NSView)?.isDescendant(of: note) ?? false
         overlay.show(note: nil)
@@ -391,8 +474,6 @@ final class ArtifactCommentsController: NSObject {
                 if let added {
                     problem = nil
                     places[added.id] = places[done.id]
-                } else if !ArtifactComment.cleanBody(text).isEmpty, AereArtifacts.artifact(done.artifactID) != nil {
-                    notice("An artifact holds \(ArtifactComments.most) unsent comments at most. Send these first.", .problem)
                 }
             } else {
                 ArtifactComments.rewrite(done.id, of: done.artifactID, body: text)
@@ -406,7 +487,7 @@ final class ArtifactCommentsController: NSObject {
 
     private func reveal(_ id: UUID) {
         guard let artifactID, let comment = ArtifactComments.comment(id, of: artifactID) else { return }
-        if isPageReady, !isMissing(id), let view = viewer.surface.webView {
+        if isPageReady, !isMissing(id), !comment.anchor.onScreen, let view = viewer.surface.webView {
             ArtifactCommentScript.call("reveal", ["pin": comment.anchor.forPage], in: view) { _ in }
         }
         edit(id)
@@ -472,17 +553,18 @@ final class ArtifactCommentsController: NSObject {
         endNote(saving: true)
         guard let artifactID, let target else { return }
         problem = nil
-        let pane = viewer.browser?.agentPaneController
-        Task { @MainActor [weak self] in
+        let browser = viewer.browser, pane = browser?.agentPaneController
+        Task { @MainActor [weak self, weak browser] in
             let outcome = await ArtifactCommentSending.send(artifactID, to: target, pane: pane)
+            // Said also where the viewer closed or shows something else by now.
+            switch outcome {
+            case .sent(let count, let who): browser?.rootView.pageNotice.show("Sent \(count == 1 ? "1 comment" : "\(count) comments") to \(who).", kind: .saved)
+            case .kept(let why): browser?.rootView.pageNotice.show(why, kind: .problem)
+            }
             guard let self, self.artifactID == artifactID else { return }
             switch outcome {
-            case .sent(let count, let who):
-                self.setCommenting(false)
-                self.notice("Sent \(count == 1 ? "1 comment" : "\(count) comments") to \(who).", .saved)
-            case .kept(let why):
-                self.problem = why
-                self.notice(why, .problem)
+            case .sent: if self.writing == nil { self.setCommenting(false) }  // (a note begun meanwhile goes on)
+            case .kept(let why): self.problem = why
             }
             self.refresh()
         }

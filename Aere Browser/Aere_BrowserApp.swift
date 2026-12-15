@@ -608,6 +608,7 @@ final class AereAppController {
         engine.downloads.prepareForTermination()
         // (M14) Notes typed in the last half second are saved before the store closes.
         for controller in browserControllers { controller.flushNoteEdits() }
+        ArtifactCommentsController.keepNotes()
         saveWindowSession()
         onboarding?.shutDown()
         for controller in browserControllers where controller.workspace.isIncognito {

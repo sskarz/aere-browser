@@ -82,9 +82,9 @@ The person presses **Comment** in the viewer (beside the chat or in the tab), cl
 | `ArtifactCommentsController.swift` | One viewer's comment mode |
 | `ArtifactCommentSending.swift` | Who comments can go to, and sending them |
 
-- **The page can't see it.** The outline, pins and note are native views over the web view, and they take every click in comment mode. WebKit is told to send the page only scrolling (`_setIgnoresNonWheelEvents:`); without that switch a page would still notice the pointer moving. The script runs in its own content world and only reads.
-- **The page isn't trusted.** The script takes DOM getters from the prototypes, so a field named `parentElement` can't answer for the page. `ArtifactCommentAnchor(page:)` checks every answer: known words for the kind, a plain selector, finite numbers, and text on one line of at most 80 characters (200 for a selection) with its quotation marks made single.
-- **Pins** follow scrolling, resizing and the width menu. A picture, a drawing without words or an empty part of the page gets a position ("At 40% across, 25% down the picture"). After an update a pin finds its element again by selector and words. If it can't, the comment stays in the tray as "not on this version".
+- **The page can't see it.** The outline, pins and note are native views over the web view, and they take every click in comment mode. WebKit is told to send the page only scrolling (`_setIgnoresNonWheelEvents:`); without that switch a page would still notice the pointer moving. The script runs in its own content world and only reads. A page can still guess that someone comments, never what they write: the tray makes it shorter, scrolling arrives with the pointer's place, and pressing a row scrolls to its element.
+- **The page isn't trusted.** The script takes DOM getters from the prototypes, so a field named `parentElement` can't answer for the page. `ArtifactCommentAnchor(page:)` checks every answer: known words for the kind, a plain selector, finite numbers, and text on one line of at most 80 characters (200 for a selection), without characters that don't show, with its quotation marks made single. Ids and classes are named only when short (`btn-primary`), so one can't be a sentence.
+- **Pins** follow scrolling, resizing and the width menu. A picture, a drawing without words or an empty part of the page gets a position ("At 40% across, 25% down the picture"). After an update a pin finds its element again by selector and words. If it can't for half a second, the comment stays in the tray as "not on this version". While a new version loads behind the old one, clicks wait. A page that doesn't answer gives a place "in the part of the page on screen", without a pin.
 - **Send** posts one message through the chat's own `send`, as if the person had typed it:
 
   ```
@@ -94,8 +94,9 @@ The person presses **Comment** in the viewer (beside the chat or in the tab), cl
   ```
 
   The selector shows when the words alone don't tell which element. A comment made on an older version than the header's says so: `(v2)`.
+- **It comes back** as unsent when that turn never starts (stopped while it waited, the chat closed, Aere quit) or fails before any answer; the tray says so. A comment being rewritten as the others go stays too. Files waiting in the chat's composer stay there (`send(takesFiles: false)`).
 - **Who gets it:** the maker, else the coordinator. ▾ also offers every running thread. Outside projects, only the chat that made the artifact. A chat that is asleep is started again first. One that is working, waiting for an answer or stopped gets nothing: the comments stay and the tray says why.
-- **Done:** when an agent saves a new version, everything sent before is done and leaves the tray. The person's own "Make v2 the Latest" doesn't count.
+- **Done:** a comment is done, and leaves the tray, when the chat it went to saves a new version, or another chat does in a turn that began after the send (the coordinator hands work to a thread). A call that came before the send doesn't count, nor does anything while the comment is still on its way. The person's own "Make v2 the Latest" doesn't count.
 - Rows are in `artifact_comments` (draft, sent or done), at most 50 unsent per artifact and 2,000 characters each. They go with their artifact, and stay when its delete is undone. Clear and × have an 8 s Undo.
 
 Ids: `aere.artifact.comment` (the button); `aere.artifact.comments.overlay`, `.pin.<n>`, `.note`, `.note.field`, `.note.save`, `.note.cancel`, `.note.remove`; `.tray`, `.row.<n>`, `.sent.<n>` (each with `.remove`), `.caption`, `.clear`, `.send`, `.pick`; `aere.menu.artifact.comments.to.<t3|coordinator|chat>`; `aere.artifactCommentsClearedToast`, `.undo`.

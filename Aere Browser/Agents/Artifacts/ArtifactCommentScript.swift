@@ -54,7 +54,7 @@ final class ArtifactCommentScript: NSObject, WKScriptMessageHandler {
 
       const line = (text) => String(text ?? '').slice(0, 20000).replace(/\s+/g, ' ').trim();
       /// What two texts are compared by: letters and digits only, so quotes and cuts made in Swift don't matter.
-      const key = (text) => String(text ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+      const key = (text) => String(text ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+|\p{Default_Ignorable_Code_Point}+/gu, '');
       const label = (el) => {
         const tag = tagOf(el);
         if (tag === 'img') return line(attr(el, 'alt'));
@@ -95,7 +95,8 @@ final class ArtifactCommentScript: NSObject, WKScriptMessageHandler {
         return (inline.has(tagOf(el)) && closest(el, 'p,li,td,th,dt,dd,figcaption,blockquote,pre')) || el;
       };
 
-      const safe = /^[A-Za-z][\w-]{0,30}$/;
+      /// Short names only, "btn-primary": a class can't be a sentence in the message (`ArtifactCommentAnchor.isShort`).
+      const short = /^[A-Za-z][A-Za-z0-9]*([_-]+[A-Za-z0-9]+)?$/, safe = { test: (name) => name.length <= 20 && short.test(name) };
       const name = (el) => {
         const tag = tagOf(el);
         if (!/^[A-Za-z][A-Za-z0-9-]{0,30}$/.test(tag) || tag === 'html' || tag === 'body') return { selector: '', nth: 0 };
@@ -158,7 +159,7 @@ final class ArtifactCommentScript: NSObject, WKScriptMessageHandler {
       };
 
       // Where the pins are now.
-      let pins = [], last = '', timer = 0, asked = false, stamp = 0;
+      let pins = [], last = '', timer = 0, asked = false, stamp = 0, told = 0;
       const sameText = (pin, el) => {
         const want = key(pin.text);
         if (!want) return true;
@@ -192,10 +193,12 @@ final class ArtifactCommentScript: NSObject, WKScriptMessageHandler {
       };
       const place = (pin, now) => {
         if (!pin.found || !connected(pin.found.el) || (pin.found.range && pin.found.range.collapsed)) {
-          if (pin.looked && now - pin.looked < 1000) return null;
+          // (Looking reads the page's text: less and less often for what isn't there.)
+          if (pin.looked && now - pin.looked < Math.min(16000, 1000 * 2 ** (pin.misses ?? 0))) return null;
           pin.looked = now;
           pin.found = find(pin);
-          if (!pin.found) return null;
+          if (!pin.found) { pin.misses = Math.min(4, (pin.misses ?? -1) + 1); return null; }
+          pin.misses = undefined;
         }
         const { el, range } = pin.found;
         if (!pin.selector) {
@@ -210,10 +213,16 @@ final class ArtifactCommentScript: NSObject, WKScriptMessageHandler {
       const places = () => { const now = performance.now(); return pins.map((pin) => place(pin, now)); };
       const report = () => {
         asked = false;
+        told = performance.now();
         const list = places(), said = JSON.stringify(list);
         if (said !== last) { last = said; webkit.messageHandlers.aereComments.postMessage([stamp, ...list]); }
       };
-      const soon = () => { if (pins.length && !asked) { asked = true; requestAnimationFrame(report); } };
+      // (At most 30 times a second, whatever events the page makes.)
+      const soon = () => {
+        if (!pins.length || asked) return;
+        asked = true;
+        setTimeout(() => requestAnimationFrame(report), Math.max(0, 20 - (performance.now() - told)));
+      };
       addEventListener('scroll', soon, true);
       addEventListener('resize', soon, true);
       visualViewport?.addEventListener('scroll', soon);

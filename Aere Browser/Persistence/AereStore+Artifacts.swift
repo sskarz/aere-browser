@@ -215,8 +215,9 @@ extension AereStore {
         }
     }
 
-    func artifactComments(artifactID: UUID) async -> [ArtifactCommentRecord] {
-        await read([]) { db in
+    /// Nil: they couldn't be read.
+    func artifactComments(artifactID: UUID) async -> [ArtifactCommentRecord]? {
+        await read(nil) { db in
             var result: [ArtifactCommentRecord] = []
             try db.query("""
             SELECT id, artifact_id, version, anchor, body, state, sent_to, created_at

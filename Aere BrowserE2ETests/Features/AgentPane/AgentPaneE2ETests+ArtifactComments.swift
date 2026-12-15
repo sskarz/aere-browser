@@ -220,6 +220,16 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(prompts(rig.thread).count, count)
         XCTAssertEqual(ArtifactComments.drafts(rig.artifact.id).count, 1)
 
+        // Esc in a note is the note's: the turn beside it goes on with its question.
+        comments.setCommenting(true)
+        comments.edit(try XCTUnwrap(ArtifactComments.drafts(rig.artifact.id).first).id)
+        XCTAssertTrue(ArtifactCommentsController.takesEscape(in: rig.window))
+        driver.pressKey("\u{1B}", keyCode: 53, in: rig.window)
+        let closed = await waitUntil(timeout: 5) { comments.overlay.note == nil }
+        XCTAssertTrue(closed)
+        XCTAssertNotNil(rig.thread.pendingPermission, "Esc didn't stop the turn")
+        comments.setCommenting(false)
+
         // The thread ends: its saved chat is reopened for the comments, without leaving this page.
         let key = rig.thread.projectKey
         ProjectSpaces.controller(of: rig.thread)?.closeChat(rig.thread, ask: false, reselect: false)

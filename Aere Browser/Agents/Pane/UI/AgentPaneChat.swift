@@ -273,6 +273,14 @@ final class AgentPaneChat {
     private var ticket: AgentRunSlots.Ticket?
     /// A message sent while the chat rested: it goes once the agent is back.
     private var contentAfterWake: [AgentChatContent]?
+    /// (Agent experience PR D) `send`'s `onSettled` for the message on its way.
+    private var onSettled: ((Bool) -> Void)?
+
+    private func settleMessage(arrived: Bool) {
+        let tell = onSettled
+        onSettled = nil
+        tell?(arrived)
+    }
     /// (Project Spaces, step 1) How long a ready chat stays idle before it rests (10 minutes; tests shorten it).
     static var restAfter: TimeInterval = 600
     private var restTimer: Timer?
@@ -1060,11 +1068,16 @@ final class AgentPaneChat {
         return "From \(from) (an agent, not the person):\n\(text)"
     }
 
-    func send(_ text: String, context: [AgentChatContent], contextNames: String?, from: String? = nil) -> Bool {
+    /// (Agent experience PR D) `takesFiles` false: files waiting in the composer stay there. `onSettled` hears once whether
+    /// the agent got the message: true at its first answer (or the turn's end), false when the turn never started or
+    /// failed before any answer.
+    func send(_ text: String, context: [AgentChatContent], contextNames: String?, from: String? = nil, takesFiles: Bool = true,
+              onSettled: ((Bool) -> Void)? = nil) -> Bool {
         ProjectSpaces.numberIfNeeded(self)
         guard phase == .ready && client != nil || phase == .resting else { return false }
         hasUnseenFinish = false
-        let files = attachments.takePending()
+        let files = takesFiles ? attachments.takePending() : []
+        self.onSettled = onSettled
         if var last = unsavedLastChat {
             // The agent writes the session with this first prompt: from now on it can be reopened.
             unsavedLastChat = nil
@@ -1183,6 +1196,7 @@ final class AgentPaneChat {
             releaseSlot()
             appendEntry(.notice(text: "Stopped before it started.", isProblem: false))
             setPhase(.ready)
+            settleMessage(arrived: false)
             return
         }
         guard phase == .running, let client else { return }
@@ -1296,6 +1310,8 @@ final class AgentPaneChat {
         case .refusal: .failed("The agent declined.")
         case .maxTokens, .maxTurnRequests: .failed("The agent hit its limit for one turn.")
         }
+        // (A person's Stop doesn't take the message back: the agent has it.)
+        settleMessage(arrived: reason == .endTurn || reason == .cancelled)
         endTurn(outcome: outcome)
     }
 
@@ -1313,6 +1329,7 @@ final class AgentPaneChat {
             repeated = last == text || last == AgentAttentionCaption.singleLine(text, limit: 300)
         }
         if !repeated { appendEntry(.notice(text: text, isProblem: true)) }
+        settleMessage(arrived: false)
         endTurn(outcome: .failed(AgentAttentionCaption.singleLine(text, limit: 300)))
     }
 
@@ -1511,6 +1528,12 @@ final class AgentPaneChat {
             case .permissionRequest(let request):
                 if let client { Task { await client.respond(to: request.id, with: .cancelled) } }
                 return
+            default: break
+            }
+        }
+        if onSettled != nil, phase == .running {
+            switch event {
+            case .messageChunk, .thoughtChunk, .toolCall, .toolCallUpdate, .plan, .permissionRequest: settleMessage(arrived: true)
             default: break
             }
         }
@@ -2038,6 +2061,12 @@ final class AgentPaneChat {
         }
     }
 
+    /// (Agent experience PR D) A chat ready with `client`, without starting an agent (the unit tests have no workspace).
+    func becomeReadyForTests(_ client: any AgentChatClient) {
+        attach(client)
+        setPhase(.ready)
+    }
+
     // MARK: Resting (Project Spaces, step 1)
 
     /// The agent can close and come back: it reopens sessions, and this one is on its disk (Claude Code and Codex write
@@ -2169,6 +2198,7 @@ final class AgentPaneChat {
         settleArtifactCards()
         dropQueuedMessages()
         setPhase(.failed(reason))
+        settleMessage(arrived: false)
         // (PR 97 review) A thread woken only to take a message, whose agent then couldn't start, goes back to sleep
         // (it doesn't hold one of the project's running places with nothing to show for it).
         if wokenForMessage {
@@ -2209,6 +2239,7 @@ final class AgentPaneChat {
         queuedMessages = []
         releaseSlot()
         setPhase(.closed)
+        settleMessage(arrived: false)
         shutDownAgent()
         AgentRunSlots.shared.chatClosed()
     }

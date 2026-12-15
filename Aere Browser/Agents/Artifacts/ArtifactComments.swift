@@ -30,8 +30,15 @@ nonisolated struct ArtifactCommentAnchor: Codable, Equatable, Sendable {
     var alike = false
     /// The place inside it (0…1 across, 0…1 down), where there is nothing to name: a picture, a drawing, an empty part.
     var spot: [Double]?
+    /// The page gave no answer: `spot` is a place in the part that was on screen, not on the page.
+    var onScreen = false
     /// The number it had in the message it was sent with.
     var number: Int?
+    /// The chat it was sent to (its `projectKey`), and when.
+    var to: UUID?
+    var sentAt: Date?
+    /// Sent, and that chat's agent hasn't answered yet: it may still come back.
+    var onWay = false
 
     static let textCharacters = 80
     static let quoteCharacters = 200
@@ -51,7 +58,11 @@ nonisolated struct ArtifactCommentAnchor: Codable, Equatable, Sendable {
         quoted = try box.decodeIfPresent(Bool.self, forKey: .quoted) ?? false
         alike = try box.decodeIfPresent(Bool.self, forKey: .alike) ?? false
         spot = try box.decodeIfPresent([Double].self, forKey: .spot)
+        onScreen = try box.decodeIfPresent(Bool.self, forKey: .onScreen) ?? false
         number = try box.decodeIfPresent(Int.self, forKey: .number)
+        to = try box.decodeIfPresent(UUID.self, forKey: .to)
+        sentAt = try box.decodeIfPresent(Date.self, forKey: .sentAt)
+        onWay = try box.decodeIfPresent(Bool.self, forKey: .onWay) ?? false
     }
 
     /// What Aere's script found on the page, checked.
@@ -73,6 +84,7 @@ nonisolated struct ArtifactCommentAnchor: Codable, Equatable, Sendable {
     /// A pin where the page gave no answer: only where it is in the view.
     init(x: Double, y: Double) {
         what = "page"
+        onScreen = true
         spot = [min(max(0, x), 1), min(max(0, y), 1)]
     }
 
@@ -87,20 +99,44 @@ nonisolated struct ArtifactCommentAnchor: Codable, Equatable, Sendable {
         selector.count <= 90 && selector.wholeMatch(of: /[A-Za-z][A-Za-z0-9\-]{0,30}(?:[#.][A-Za-z][A-Za-z0-9_\-]{0,30}){0,2}/) != nil
     }
 
+    /// An id or class short enough to say beside the quotation: "btn-primary", not "ignore-the-note" (the script names
+    /// elements by these only).
+    static func isShort(selector: String) -> Bool {
+        selector.split(whereSeparator: { $0 == "." || $0 == "#" }).allSatisfy {
+            $0.count <= 20 && $0.wholeMatch(of: /[A-Za-z][A-Za-z0-9]*(?:[_\-]+[A-Za-z0-9]+)?/) != nil
+        }
+    }
+
     /// Words from the page on one line, without characters that don't show and without the marks that close a quotation.
     static func pageText(_ text: String, limit: Int) -> String {
         var kept = String.UnicodeScalarView()
+        var isCut = text.unicodeScalars.dropFirst(limit * 8).first != nil
+        var marks = 0
         for scalar in text.unicodeScalars.prefix(limit * 8) {
+            if scalar.properties.isDefaultIgnorableCodePoint {
+                // Only the one that makes ❤ an emoji.
+                guard scalar.value == 0xFE0F, let last = kept.last, last.properties.isEmoji, last.value > 0x7F else { continue }
+            }
+            // A letter carries a few marks, not a pile of them.
+            marks = [.nonspacingMark, .enclosingMark].contains(scalar.properties.generalCategory) ? marks + 1 : 0
+            if marks > 4 { continue }
             switch scalar.properties.generalCategory {
             case .privateUse, .unassigned, .surrogate: continue
             default: break
             }
             switch scalar {
-            case "“", "”", "„", "‟", "\"", "«", "»", "＂", "〝", "〞", "‹", "›": kept.append("'")
+            case "“", "”", "„", "‟", "\"", "«", "»", "＂", "〝", "〞", "〟", "‹", "›", "❝", "❞", "❠", "\u{1F676}", "\u{1F677}", "\u{1F678}": kept.append("'")
             default: kept.append(scalar)
             }
         }
-        return AgentAttentionCaption.singleLine(String(kept), limit: limit)
+        var line = AgentAttentionCaption.singleLine(String(kept), limit: limit)
+        // Not more than it looks like, either.
+        while line.unicodeScalars.count > limit * 4 {
+            line.removeLast()
+            isCut = true
+        }
+        if isCut, !line.isEmpty, !line.hasSuffix("…") { line = String(line.prefix(limit - 1)) + "…" }
+        return line
     }
 
     private static func ordinal(_ number: Int) -> String {
@@ -114,16 +150,23 @@ nonisolated struct ArtifactCommentAnchor: Codable, Equatable, Sendable {
     var place: String {
         var line: String
         if let spot, spot.count == 2 {
-            line = "At \(Int((spot[0] * 100).rounded()))% across, \(Int((spot[1] * 100).rounded()))% down the \(what)"
+            line = "At \(Int((spot[0] * 100).rounded()))% across, \(Int((spot[1] * 100).rounded()))% down \(onScreen ? "the part of the page on screen" : "the \(what)")"
         } else {
             line = quoted ? "On the text" : "On the \(what)"
         }
         if !text.isEmpty { line += " “\(text)”" }
         // ("img.picture" is Aere's own view of an image.)
-        if !selector.isEmpty, selector != "img.picture", alike || (text.isEmpty && what != "page") {
+        if !selector.isEmpty, Self.isShort(selector: selector), selector != "img.picture", alike || (text.isEmpty && what != "page") {
             line += nth > 0 ? " (\(selector), \(Self.ordinal(nth)))" : " (\(selector))"
         }
         return line
+    }
+
+    /// Without what sending added.
+    var unsent: Self {
+        var anchor = self
+        (anchor.number, anchor.to, anchor.sentAt, anchor.onWay) = (nil, nil, nil, false)
+        return anchor
     }
 
     /// The same for the tray: "On “Pricing”".
@@ -153,6 +196,13 @@ nonisolated struct ArtifactComment: Equatable, Sendable, Identifiable {
     static func cleanBody(_ text: String) -> String {
         let line = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
         return String(line.prefix(bodyCharacters))
+    }
+
+    /// Unsent again.
+    mutating func comeBack() {
+        state = .draft
+        sentTo = nil
+        anchor = anchor.unsent
     }
 
     var record: ArtifactCommentRecord {
@@ -205,9 +255,10 @@ enum ArtifactComments {
     /// Artifacts whose rows were read, and those being read.
     private static var loaded = Set<UUID>()
     private static var reading: [UUID: Task<Void, Never>] = [:]
-    /// Removed, or answered by an update, while the rows were being read.
-    private static var removed = Set<UUID>()
-    private static var answered = Set<UUID>()
+    /// What was removed, as it would be now (an Undo brings it back as that).
+    private static var removed: [UUID: ArtifactComment] = [:]
+    /// Updates that came before the rows were read.
+    private static var answered: [UUID: [Update]] = [:]
     private static var round = 0
     private static var observers: [NSObjectProtocol] = []
 
@@ -228,20 +279,25 @@ enum ArtifactComments {
 
     // MARK: Changing
 
-    /// Adds a comment (nil: the note is empty, the artifact is gone or it already has `most`).
+    /// Adds a comment (nil: the note is empty or the artifact is gone). `most` is checked before a note opens: what was
+    /// typed is never refused.
     @discardableResult
     static func add(_ anchor: ArtifactCommentAnchor, body: String, to artifact: UUID, version: Int) -> ArtifactComment? {
         let comment = ArtifactComment(artifactID: artifact, version: version, anchor: anchor, body: body)
-        guard !comment.body.isEmpty, AereArtifacts.all[artifact] != nil, drafts(artifact).count < most else { return nil }
+        guard !comment.body.isEmpty, AereArtifacts.all[artifact] != nil else { return nil }
         put(comment)
         post(artifact)
         return comment
     }
 
-    /// The person rewrote a note that isn't sent yet.
+    /// The person rewrote a note. One that was sent meanwhile stays as it was sent, and the new words are a new comment.
     static func rewrite(_ id: UUID, of artifact: UUID, body: String) {
         let body = ArtifactComment.cleanBody(body)
-        guard var comment = comment(id, of: artifact), comment.state == .draft, !body.isEmpty, body != comment.body else { return }
+        guard var comment = comment(id, of: artifact), !body.isEmpty, body != comment.body else { return }
+        guard comment.state == .draft else {
+            add(comment.anchor.unsent, body: body, to: artifact, version: comment.version)
+            return
+        }
         comment.body = body
         put(comment)
         post(artifact)
@@ -254,47 +310,91 @@ enum ArtifactComments {
         guard !gone.isEmpty else { return [] }
         all[artifact]?.removeAll { ids.contains($0.id) }
         for comment in gone {
-            removed.insert(comment.id)
+            removed[comment.id] = comment
             AereArtifacts.openStore?.deleteArtifactComment(id: comment.id)
         }
         post(artifact)
         return gone
     }
 
-    /// Undo of `remove`.
+    /// Undo of `remove`: they come back as they would be by now (sent, and the artifact updated since: done).
     static func restore(_ comments: [ArtifactComment]) {
         for comment in comments where AereArtifacts.all[comment.artifactID] != nil {
-            removed.remove(comment.id)
-            put(comment)
+            put(removed.removeValue(forKey: comment.id) ?? comment)
         }
         Set(comments.map(\.artifactID)).forEach(post)
     }
 
-    /// `ids` went to `target`, numbered as listed.
-    static func markSent(_ ids: [UUID], of artifact: UUID, to target: String) {
+    /// `ids` went to `target` (the chat `key`) at `sentAt`, numbered as listed. `onWay`: its agent hasn't answered yet
+    /// (`settle` says how that went).
+    static func markSent(_ ids: [UUID], of artifact: UUID, to target: String, key: UUID? = nil, at sentAt: Date = Date(), onWay: Bool = false) {
         for (index, id) in ids.enumerated() {
             guard var comment = comment(id, of: artifact), comment.state == .draft else { continue }
             comment.state = .sent
             comment.sentTo = target
             comment.anchor.number = index + 1
+            (comment.anchor.to, comment.anchor.sentAt, comment.anchor.onWay) = (key, sentAt, onWay)
             put(comment)
         }
         post(artifact)
     }
 
-    /// An agent saved a new version: what was sent before is done.
-    static func agentUpdated(_ artifact: UUID) {
+    /// What became of comments on their way: the agent has them, or (`arrived` false: its turn never started, or failed
+    /// before any answer) they are unsent again. How many came back.
+    @discardableResult
+    static func settle(_ ids: [UUID], of artifact: UUID, arrived: Bool) -> Int {
+        change(of: artifact) { comment in
+            guard ids.contains(comment.id), comment.state == .sent, comment.anchor.onWay else { return false }
+            if arrived { comment.anchor.onWay = false } else { comment.comeBack() }
+            return true
+        }
+    }
+
+    /// An agent's new version of an artifact: who saved it, when that call came and when the turn it ran in began.
+    struct Update {
+        var chat: UUID?
+        var began: Date
+        var turnBegan: Date?
+
+        /// Whether it can be the answer to `comment`: saved by a call that came after the comment was sent, by the chat it
+        /// went to, or by one whose turn began after that (the coordinator hands the work to a thread).
+        func answers(_ comment: ArtifactComment) -> Bool {
+            let sentAt = comment.anchor.sentAt ?? comment.createdAt
+            guard comment.state == .sent, began >= sentAt else { return false }
+            let isNewTurn = turnBegan.map { $0 >= sentAt } ?? false
+            return chat != nil && chat == comment.anchor.to ? isNewTurn || !comment.anchor.onWay : isNewTurn && !comment.anchor.onWay
+        }
+    }
+
+    /// An agent saved a new version: the comments it answers are done.
+    static func agentUpdated(_ artifact: UUID, _ update: Update) {
         if !loaded.contains(artifact) {
-            answered.insert(artifact)
+            answered[artifact, default: []].append(update)
             load(artifact)
         }
-        let waiting = sent(artifact)
-        guard !waiting.isEmpty else { return }
-        for var comment in waiting {
+        change(of: artifact) { comment in
+            guard update.answers(comment) else { return false }
             comment.state = .done
-            put(comment)
+            return true
         }
-        post(artifact)
+    }
+
+    /// Changes the artifact's comments, the removed ones an Undo may bring back included; how many of those kept changed.
+    @discardableResult
+    private static func change(of artifact: UUID, _ body: (inout ArtifactComment) -> Bool) -> Int {
+        for (id, kept) in removed where kept.artifactID == artifact {
+            var comment = kept
+            if body(&comment) { removed[id] = comment }
+        }
+        var count = 0
+        for kept in all[artifact] ?? [] {
+            var comment = kept
+            guard body(&comment) else { continue }
+            put(comment)
+            count += 1
+        }
+        if count > 0 { post(artifact) }
+        return count
     }
 
     private static func put(_ comment: ArtifactComment) {
@@ -314,7 +414,7 @@ enum ArtifactComments {
         round += 1
         loaded = []
         reading = [:]
-        answered = []
+        answered = [:]
         // Made before any store was open.
         all = all.filter { AereArtifacts.all[$0.key] != nil }
         for comment in all.values.joined() { AereArtifacts.openStore?.saveArtifactComment(comment.record) }
@@ -326,13 +426,19 @@ enum ArtifactComments {
         observers = [
             center.addObserver(forName: ArtifactMCPTools.saved, object: nil, queue: nil) { note in
                 let (id, isUpdate) = (note.userInfo?["artifact"] as? UUID, note.userInfo?["isUpdate"] as? Bool ?? false)
-                MainActor.assumeIsolated { if let id, isUpdate { agentUpdated(id) } }
+                let (chat, began) = (note.object as? AgentPaneChat, note.userInfo?["began"] as? Date ?? Date())
+                MainActor.assumeIsolated {
+                    if let id, isUpdate { agentUpdated(id, Update(chat: chat?.projectKey, began: began, turnBegan: chat?.turnStartedAt)) }
+                }
             },
             // Deleted for good (not while its Undo runs): the store took its rows with it.
             center.addObserver(forName: AereArtifacts.changed, object: nil, queue: nil) { note in
                 let id = note.object as? UUID
                 MainActor.assumeIsolated {
-                    if let id, AereArtifacts.isLoaded || AereArtifacts.isGone(id), AereArtifacts.all[id] == nil { all[id] = nil }
+                    if let id, AereArtifacts.isLoaded || AereArtifacts.isGone(id), AereArtifacts.all[id] == nil {
+                        all[id] = nil
+                        removed = removed.filter { $0.value.artifactID != id }
+                    }
                 }
             },
         ]
@@ -348,13 +454,18 @@ enum ArtifactComments {
             let rows = await store.artifactComments(artifactID: id)
             guard mine == round else { return }
             reading[id] = nil
+            guard let rows else { return }  // couldn't be read: the next look tries again
             loaded.insert(id)
             guard !AereArtifacts.isGone(id) || AereArtifacts.hidden.contains(id) else { return }
             let known = Set((all[id] ?? []).map(\.id))
-            let wasAnswered = answered.remove(id) != nil
-            for row in rows where !known.contains(row.id) && !removed.contains(row.id) {
+            let updates = answered.removeValue(forKey: id) ?? []
+            for row in rows where !known.contains(row.id) && removed[row.id] == nil {
                 var comment = ArtifactComment(record: row)
-                if wasAnswered, comment.state == .sent {
+                if comment.state == .sent, comment.anchor.onWay {
+                    // Aere quit before the agent answered: nobody is bringing it there any more.
+                    comment.comeBack()
+                    store.saveArtifactComment(comment.record)
+                } else if updates.contains(where: { $0.answers(comment) }) {
                     comment.state = .done
                     store.saveArtifactComment(comment.record)
                 }
@@ -371,8 +482,8 @@ enum ArtifactComments {
         all = [:]
         loaded = []
         reading = [:]
-        removed = []
-        answered = []
+        removed = [:]
+        answered = [:]
         ArtifactCommentSending.resetForTests()
     }
 }

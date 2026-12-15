@@ -5,7 +5,8 @@
 //  (Agent experience PR D) Who an artifact's comments can go to, and sending them: one ordinary message from the person,
 //  through the chat's own `send` (what Return in its composer calls). A thread asleep since Aere restarted is reopened as
 //  the project page reopens it. The comments count as sent only once the chat has the message: where it can't take one
-//  (busy, waiting for an answer, stopped) they stay, and the person reads why.
+//  (busy, waiting for an answer, stopped) they stay, and the person reads why. Where its turn then never starts, or fails
+//  before any answer, they come back as unsent.
 //
 //  A message never answers a question that waits in the chat: while one does, nothing is sent.
 //
@@ -48,12 +49,18 @@ enum ArtifactCommentSending {
 
     /// Comments on their way while their chat wakes: the artifact and who it is.
     private(set) static var waking: [UUID: String] = [:]
+    /// Why an artifact's comments came back after they were sent (until they are sent again).
+    private(set) static var cameBack: [UUID: String] = [:]
     /// How long a chat may take to wake.
     static var wakeTimeout: TimeInterval = 180
+    /// How long finding the agents on this Mac may take, where that wasn't done yet.
+    static var findTimeout: TimeInterval = 20
 
     static func resetForTests() {
         waking = [:]
+        cameBack = [:]
         wakeTimeout = 180
+        findTimeout = 20
     }
 
     // MARK: Who
@@ -128,13 +135,25 @@ enum ArtifactCommentSending {
         if let project = AereProjects.project(artifact.projectID), project.isArchived {
             return .kept(why: "\(project.name) is archived. Unarchive it to send your comments.")
         }
+        cameBack[id] = nil
+        func liveChat() -> AgentPaneChat? { ProjectSpaces.allChats.first { $0.projectKey == target.key && $0.phase != .closed } }
         let chat: AgentPaneChat
         var isReopened = false
-        if let live = ProjectSpaces.allChats.first(where: { $0.projectKey == target.key && $0.phase != .closed }) {
+        defer {
+            if waking.removeValue(forKey: id) != nil { NotificationCenter.default.post(name: ArtifactComments.changed, object: id) }
+        }
+        if let live = liveChat() {
             chat = live
-        } else if let key = target.key, let record = ProjectChatStore.record(key) {
-            guard let pane, let woken = pane.reopenProjectChat(record, shows: false) else {
-                return .kept(why: "\(AereAgent(kind: record.kind).displayName) isn’t set up on this Mac any more, so \(target.spoken) can’t be reopened.")
+        } else if let key = target.key, ProjectChatStore.record(key) != nil {
+            guard let pane else { return .kept(why: "\(target.title) couldn’t be opened again. Your comments are still here.") }
+            // (The agents are known once a window's Agent pane was open; from an artifact's tab it may not have been.)
+            startWaking(id, target)
+            let isFound = await pane.findAgents(within: findTimeout)
+            if let live = liveChat() { return await deliver(id, to: target, live, isReopened: false) }
+            guard let record = ProjectChatStore.record(key) else { return .kept(why: "\(target.spoken) isn’t there any more. Pick another chat in the ▾ menu.") }
+            if let why = reopenProblem(record, target, knows: isFound ? pane.knownChoices : nil, isFull: isFull(pane)) { return .kept(why: why) }
+            guard let woken = pane.reopenProjectChat(record, shows: false) else {
+                return .kept(why: "\(target.title) couldn’t be opened again. Your comments are still here.")
             }
             // Resolved: it comes back as it was, as when the person opens it.
             if record.resolved, var back = ProjectChatStore.record(key) {
@@ -151,14 +170,34 @@ enum ArtifactCommentSending {
         } else {
             return .kept(why: "\(target.label) isn’t there any more. Pick another chat in the ▾ menu.")
         }
+        return await deliver(id, to: target, chat, isReopened: isReopened)
+    }
+
+    private static func startWaking(_ id: UUID, _ target: ArtifactCommentTarget) {
+        guard waking[id] == nil else { return }
+        waking[id] = target.spoken
+        NotificationCenter.default.post(name: ArtifactComments.changed, object: id)
+    }
+
+    /// No room for one more chat in the window (an empty new chat box gives way).
+    private static func isFull(_ pane: AgentPaneController) -> Bool {
+        pane.chats.count >= AgentPaneController.maxChats && !pane.chats.contains(where: \.isNewChat)
+    }
+
+    /// Why a sleeping chat can't be reopened (nil: it can). `knows`: the agents found on this Mac (nil: still looking).
+    static func reopenProblem(_ record: ProjectChatRecord, _ target: ArtifactCommentTarget, knows: [AgentPaneAgentChoice]?, isFull: Bool) -> String? {
+        guard let knows else { return "Aere is still looking for the agents on this Mac. Try again in a moment." }
+        guard knows.contains(where: { $0.kind == record.kind && $0.isAvailable }) else {
+            return "\(AereAgent(kind: record.kind).displayName) isn’t set up on this Mac any more, so \(target.spoken) can’t be reopened."
+        }
+        return isFull ? "This window has \(AgentPaneController.maxChats) chats. Close one to reopen \(target.spoken), then send your comments." : nil
+    }
+
+    /// Waits for `chat` where it must start first, then sends. (`send` ends `waking`.)
+    private static func deliver(_ id: UUID, to target: ArtifactCommentTarget, _ chat: AgentPaneChat, isReopened: Bool) async -> Outcome {
         if let why = problem(chat, target.spoken) { return .kept(why: why) }
         if chat.phase != .ready {
-            waking[id] = target.spoken
-            NotificationCenter.default.post(name: ArtifactComments.changed, object: id)
-            defer {
-                waking[id] = nil
-                NotificationCenter.default.post(name: ArtifactComments.changed, object: id)
-            }
+            startWaking(id, target)
             if chat.phase == .resting { chat.wake() }
             if let why = await whenReady(chat, target, isReopened: isReopened) { return .kept(why: why) }
             return post(id, to: target, chat)
@@ -180,16 +219,28 @@ enum ArtifactCommentSending {
         return "\(target.title) is taking long to start. Your comments are still here."
     }
 
-    /// The chat is ready: the message goes as if typed there. Files waiting in its composer stay there.
-    private static func post(_ id: UUID, to target: ArtifactCommentTarget, _ chat: AgentPaneChat) -> Outcome {
-        let drafts = ArtifactComments.drafts(id)  // as they are now: a note may have changed while the chat woke
-        guard let artifact = AereArtifacts.artifact(id), !drafts.isEmpty else { return .kept(why: "There are no comments to send.") }
+    /// The chat is ready: the message goes as if typed there. Files waiting in its composer stay there. A comment the person
+    /// is rewriting right now (it opened while the chat woke, or in another view) stays too.
+    static func post(_ id: UUID, to target: ArtifactCommentTarget, _ chat: AgentPaneChat) -> Outcome {
+        let all = ArtifactComments.drafts(id)  // as they are now: a note may have changed while the chat woke
+        guard let artifact = AereArtifacts.artifact(id), !all.isEmpty else { return .kept(why: "There are no comments to send.") }
+        let open = ArtifactCommentsController.beingRewritten(of: id)
+        let drafts = all.filter { !open.contains($0.id) }
+        guard !drafts.isEmpty else { return .kept(why: "Save the note you’re writing, then send.") }
         if let why = problem(chat, target.spoken) { return .kept(why: why) }
-        let files = chat.attachments.takePending()
-        let went = chat.send(ArtifactComment.message(artifact, drafts), context: [], contextNames: nil)
-        chat.attachments.putBack(files)
-        guard went else { return .kept(why: "\(target.title) can’t take a message right now. Your comments are still here.") }
-        ArtifactComments.markSent(drafts.map(\.id), of: id, to: target.label)
+        let ids = drafts.map(\.id), sentAt = Date()
+        cameBack[id] = nil
+        // Marked first: the chat may say at once that it can't.
+        ArtifactComments.markSent(ids, of: id, to: target.label, key: chat.projectKey, at: sentAt, onWay: true)
+        let went = chat.send(ArtifactComment.message(artifact, drafts), context: [], contextNames: nil, takesFiles: false) { arrived in
+            if !arrived { cameBack[id] = "\(target.title) stopped before it read your comments. They’re here to send again." }
+            let count = ArtifactComments.settle(ids, of: id, arrived: arrived)
+            if count == 0 { cameBack[id] = nil }
+        }
+        guard went else {
+            ArtifactComments.settle(ids, of: id, arrived: false)
+            return .kept(why: "\(target.title) can’t take a message right now. Your comments are still here.")
+        }
         ProjectSpaces.changed()
         return .sent(count: drafts.count, to: target.spoken)
     }

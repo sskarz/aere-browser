@@ -37,6 +37,8 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
     private var errors: [String] = []
     /// The version shown before, kept on top until the new one has loaded (no flash of paper on a live update).
     private var previous: WKWebView?
+    /// (PR D) The page on screen isn't `webView` yet.
+    var isReplacing: Bool { previous != nil }
     private var scroll: CGPoint?
     private var loading = 0
 

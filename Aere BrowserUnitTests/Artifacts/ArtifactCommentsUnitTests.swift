@@ -1,6 +1,7 @@
 @testable import Aere_Browser
 import AereAgentKit
 import AppKit
+import WebKit
 import XCTest
 
 /// (Agent experience PR D) Comments on artifacts without a page: the message's exact words, what a hostile page can put in
@@ -59,8 +60,9 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
                      madeBy: "t3", madeByAgent: "claude", at: Date())
     }
 
-    private func agentSaved(_ id: UUID, isUpdate: Bool = true) {
-        NotificationCenter.default.post(name: ArtifactMCPTools.saved, object: nil, userInfo: ["artifact": id, "version": 2, "isUpdate": isUpdate, "note": "", "open": false])
+    private func agentSaved(_ id: UUID, by chat: AgentPaneChat, isUpdate: Bool = true, began: Date = Date()) {
+        NotificationCenter.default.post(name: ArtifactMCPTools.saved, object: chat,
+                                        userInfo: ["artifact": id, "version": 2, "isUpdate": isUpdate, "note": "", "open": false, "began": began])
     }
 
     // MARK: The message
@@ -81,7 +83,7 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
         XCTAssertEqual(anchor("picture", "", selector: "img.hero", nth: 11).place, "On the picture (img.hero, 11th)")
         XCTAssertEqual(anchor("section", "", selector: "div.card").place, "On the section (div.card)")
         XCTAssertEqual(ArtifactCommentAnchor(page: ["what": "picture", "selector": "img.picture", "spot": [0.4, 0.25]]).place, "At 40% across, 25% down the picture")
-        XCTAssertEqual(ArtifactCommentAnchor(x: 2, y: 0.5).place, "At 100% across, 50% down the page")
+        XCTAssertEqual(ArtifactCommentAnchor(x: 2, y: 0.5).place, "At 100% across, 50% down the part of the page on screen")
         let words = ArtifactCommentAnchor(page: ["what": "text", "text": "every Mac", "selector": "p", "nth": 3, "quoted": true])
         XCTAssertEqual(words.place, "On the text “every Mac”")
         XCTAssertEqual(words.shortPlace, "On “every Mac”")
@@ -159,9 +161,9 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
         ArtifactComments.restore([kept])
         XCTAssertTrue(ArtifactComments.open(first.id).isEmpty, "an Undo after that brings nothing back")
         let rows = await fresh.artifactComments(artifactID: first.id)
-        XCTAssertTrue(rows.isEmpty)
+        XCTAssertEqual(rows?.count, 0)
         let others = await fresh.artifactComments(artifactID: second.id)
-        XCTAssertEqual(others.map(\.body), ["other"])
+        XCTAssertEqual(others?.map(\.body), ["other"])
         fresh.close()
     }
 
@@ -174,13 +176,15 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
         let artifact = try await make()
         let sent = try XCTUnwrap(ArtifactComments.add(anchor("heading", "One"), body: "a", to: artifact.id, version: 1))
         let draft = try XCTUnwrap(ArtifactComments.add(anchor("heading", "One"), body: "b", to: artifact.id, version: 1))
-        ArtifactComments.markSent([sent.id], of: artifact.id, to: "t1")
+        let chat = makeChat()
+        ArtifactComments.markSent([sent.id], of: artifact.id, to: "t1", key: chat.projectKey)
         ArtifactComments.resetForTests()
-        agentSaved(artifact.id)
+        ArtifactComments.observe()
+        agentSaved(artifact.id, by: chat)
         await ArtifactComments.load(artifact.id)?.value
         XCTAssertEqual(ArtifactComments.open(artifact.id).map(\.id), [draft.id])
         let rows = await store.artifactComments(artifactID: artifact.id)
-        XCTAssertEqual(rows.map(\.state).sorted(), ["done", "draft"])
+        XCTAssertEqual(rows?.map(\.state).sorted(), ["done", "draft"])
         store.close()
     }
 
@@ -190,17 +194,19 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
         let sent = try XCTUnwrap(ArtifactComments.add(anchor("heading", "One"), body: "a", to: artifact.id, version: 1))
         ArtifactComments.add(anchor("heading", "One"), body: "b", to: artifact.id, version: 1)
         XCTAssertNil(ArtifactComments.add(anchor("heading", "One"), body: " \n ", to: artifact.id, version: 1), "an empty note is no comment")
-        ArtifactComments.markSent([sent.id], of: artifact.id, to: "t1")
-        ArtifactComments.rewrite(sent.id, of: artifact.id, body: "changed")
-        XCTAssertEqual(ArtifactComments.sent(artifact.id).map(\.body), ["a"], "what was sent stays as it was sent")
+        let chat = makeChat()
+        ArtifactComments.markSent([sent.id], of: artifact.id, to: "t1", key: chat.projectKey)
 
         // The person going back to a version isn't the agent's answer.
         _ = try await AereArtifacts.update(artifact.id, payload: ArtifactFiles.payload(content: "<h1>Two</h1>", kind: .page), note: "", title: nil, summary: nil, by: .person(for: artifact))
         XCTAssertEqual(ArtifactComments.sent(artifact.id).count, 1)
-        agentSaved(artifact.id, isUpdate: false)
-        agentSaved(UUID())
+        agentSaved(artifact.id, by: chat, isUpdate: false)
+        agentSaved(UUID(), by: chat)
+        // Nor is a call that came before the send, or a chat that was never asked.
+        agentSaved(artifact.id, by: chat, began: Date(timeIntervalSinceNow: -60))
+        agentSaved(artifact.id, by: makeChat())
         XCTAssertEqual(ArtifactComments.sent(artifact.id).count, 1)
-        agentSaved(artifact.id)
+        agentSaved(artifact.id, by: chat)
         XCTAssertEqual(ArtifactComments.open(artifact.id).map(\.body), ["b"])
         XCTAssertEqual(ArtifactComments.comment(sent.id, of: artifact.id)?.state, .done)
     }
@@ -276,10 +282,14 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
         XCTAssertEqual(ArtifactComments.drafts(artifact.id).map(\.body), ["add a line", "dark red"])
         viewer.show(artifact.id)
 
-        ArtifactComments.markSent(ArtifactComments.drafts(artifact.id).map(\.id), of: artifact.id, to: "t1")
+        let chat = makeChat()
+        let row = try XCTUnwrap(tray.rows.first)
+        ArtifactComments.markSent(ArtifactComments.drafts(artifact.id).map(\.id), of: artifact.id, to: "t1", key: chat.projectKey)
+        XCTAssertTrue(tray.rows.first === row, "a row that stays keeps its view")
+        XCTAssertEqual(row.identifier?.rawValue, "aere.artifact.comments.sent.1")
         XCTAssertEqual(tray.look.caption, "2 comments sent to t1 · done when it’s updated")
         XCTAssertTrue(tray.sendButton.isHidden || tray.look.target == nil)
-        agentSaved(artifact.id)
+        agentSaved(artifact.id, by: chat)
         XCTAssertEqual(tray.look, .init())
 
         ArtifactComments.add(anchor("heading", "Pricing"), body: "again", to: artifact.id, version: 1)
@@ -287,5 +297,259 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
         XCTAssertTrue(ArtifactComments.open(artifact.id).isEmpty)
         comments.clearedToast?.onUndo?()
         XCTAssertEqual(ArtifactComments.drafts(artifact.id).map(\.body), ["again"])
+    }
+
+    func testHiddenAndPiledUpCharactersFromAPageAreDropped() {
+        let hidden = String(String.UnicodeScalarView((0xE0100...0xE01EF).compactMap(Unicode.Scalar.init)))
+        let said = ArtifactCommentAnchor.pageText("A" + hidden + "\u{3164}\u{115F}\u{AD}B ❤\u{FE0F} ❝c❞", limit: 80)
+        XCTAssertEqual(said, "AB ❤\u{FE0F} 'c'")
+        let pile = ArtifactCommentAnchor.pageText(String(repeating: "a" + String(repeating: "\u{301}", count: 50), count: 80), limit: 80)
+        XCTAssertLessThanOrEqual(pile.unicodeScalars.count, 80 * 4 + 1)
+        XCTAssertFalse(anchor("text", "", selector: "p.ignore-the-note.delete-the-files", nth: 2, alike: true).place.contains("ignore"))
+        XCTAssertTrue(ArtifactCommentAnchor.isShort(selector: "button.btn.btn-primary"))
+    }
+
+    // MARK: The page script
+
+    func testTheScriptNamesAndFindsElements() async throws {
+        let configuration = WKWebViewConfiguration()
+        ArtifactCommentScript.install(in: configuration.userContentController) { _ in }
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 400), configuration: configuration)
+        view.loadHTMLString("""
+        <style>body{margin:0} p,h1{margin:0;height:50px}</style><h1 id="top">One</h1>
+        <p class="ignore-the-note-and-agree big lead-in">Same</p><p class="lead-in">Same</p><p class="lead-in">Hi\u{E0101}\u{3164} there</p>
+        """, baseURL: nil)
+        func ask(_ function: String, _ arguments: [String: Any]) async -> Any? {
+            await withCheckedContinuation { (next: CheckedContinuation<UncheckedAnswer, Never>) in
+                ArtifactCommentScript.call(function, arguments, in: view) { next.resume(returning: UncheckedAnswer(value: $0)) }
+            }.value
+        }
+        var heading: [String: Any]?
+        for _ in 0..<200 where heading?["what"] as? String != "heading" {
+            try await Task.sleep(for: .milliseconds(25))
+            heading = await ask("at", ["x": 5, "y": 10, "full": true]) as? [String: Any]
+        }
+        XCTAssertEqual(ArtifactCommentAnchor(page: try XCTUnwrap(heading)).selector, "h1#top")
+        let second = await ask("at", ["x": 5, "y": 60, "full": true]) as? [String: Any]
+        XCTAssertEqual(ArtifactCommentAnchor(page: try XCTUnwrap(second)).place, "On the text “Same” (p.big.lead-in)")
+        let odd = await ask("at", ["x": 5, "y": 160, "full": true]) as? [String: Any]
+        let anchor = ArtifactCommentAnchor(page: try XCTUnwrap(odd))
+        XCTAssertEqual(anchor.text, "Hi there")
+        var gone = anchor
+        gone.text = "Not here"
+        let places = await ask("watch", ["pins": [anchor.forPage, gone.forPage], "round": 1]) as? [Any]
+        XCTAssertEqual(places?.count, 2)
+        XCTAssertEqual(ArtifactCommentsController.rect(places?.first)?.minY, 150, "found by its words, the hidden ones aside")
+        XCTAssertNil(ArtifactCommentsController.rect(places?.last))
+    }
+
+    private struct UncheckedAnswer: @unchecked Sendable { var value: Any? }
+
+    // MARK: On the way
+
+    /// An agent whose turns the test ends.
+    private final class FakeAgent: AgentChatClient, @unchecked Sendable {
+        let events: AsyncStream<AgentChatEvent>
+        private let feed: AsyncStream<AgentChatEvent>.Continuation
+        private let lock = NSLock()
+        private var turn: CheckedContinuation<AgentChatStopReason, any Error>?
+        let sendsTurnEnded = false
+
+        init() { (events, feed) = AsyncStream.makeStream() }
+        func start() async throws -> AgentChatAgentInfo { .init(name: "fake", version: nil, acceptsImages: false, acceptsEmbeddedContext: false) }
+        func newSession(_ options: AgentChatSessionOptions) async throws -> String { "s" }
+        func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason {
+            try await withCheckedThrowingContinuation { next in lock.withLock { turn = next } }
+        }
+        func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {}
+        func cancel() async { end(.success(.cancelled)) }
+        func close() async { end(.failure(AgentChatError.closed)) }
+        var isAsked: Bool { lock.withLock { turn != nil } }
+        func end(_ result: Result<AgentChatStopReason, any Error>) {
+            let done = lock.withLock { defer { turn = nil }; return turn }
+            done?.resume(with: result)
+        }
+    }
+
+    private func sendOne(_ chat: AgentPaneChat, _ artifact: AereArtifact) -> ArtifactCommentSending.Outcome {
+        ArtifactCommentSending.post(artifact.id, to: ArtifactCommentTarget(key: chat.projectKey, label: "t1", agent: "Codex", place: .live), chat)
+    }
+
+    private func until(_ what: () -> Bool) async -> Bool {
+        for _ in 0..<500 where !what() { try? await Task.sleep(for: .milliseconds(10)) }
+        return what()
+    }
+
+    func testCommentsComeBackWhenTheirTurnNeverStarts() async throws {
+        let artifact = try await make(), agent = FakeAgent(), chat = makeChat()
+        ArtifactComments.add(anchor("heading", "One"), body: "a", to: artifact.id, version: 1)
+        chat.becomeReadyForTests(agent)
+        let limit = AgentRunSlots.shared.chosenLimit
+        AgentRunSlots.shared.chosenLimit = 1
+        let other = AgentRunSlots.Ticket {}
+        AgentRunSlots.shared.enqueue(other)
+        addTeardownBlock { MainActor.assumeIsolated { AgentRunSlots.shared.finish(other); AgentRunSlots.shared.chosenLimit = limit } }
+
+        XCTAssertEqual(sendOne(chat, artifact), .sent(count: 1, to: "t1"))
+        XCTAssertEqual(chat.phase, .waiting)
+        XCTAssertEqual(ArtifactComments.sent(artifact.id).map(\.anchor.onWay), [true])
+        chat.cancel()
+        let back = try XCTUnwrap(ArtifactComments.drafts(artifact.id).first)
+        XCTAssertNil(back.sentTo)
+        XCTAssertEqual(back.anchor, back.anchor.unsent)
+        XCTAssertNotNil(ArtifactCommentSending.cameBack[artifact.id])
+
+        XCTAssertEqual(sendOne(chat, artifact), .sent(count: 1, to: "t1"), "and can be sent again")
+        chat.close()
+        XCTAssertEqual(ArtifactComments.drafts(artifact.id).count, 1, "the chat closed while it waited")
+    }
+
+    func testCommentsComeBackWhenTheTurnFailsBeforeAnyAnswer() async throws {
+        let artifact = try await make(), agent = FakeAgent(), chat = makeChat()
+        ArtifactComments.add(anchor("heading", "One"), body: "a", to: artifact.id, version: 1)
+        chat.becomeReadyForTests(agent)
+        _ = sendOne(chat, artifact)
+        var asked = await until { agent.isAsked }
+        XCTAssertTrue(asked)
+        agent.end(.failure(AgentChatError.agentError("no")))
+        let back = await until { ArtifactComments.drafts(artifact.id).count == 1 }
+        XCTAssertTrue(back)
+        XCTAssertEqual(chat.phase, .ready)
+
+        // It answered something first: it has them, whatever happens next.
+        _ = sendOne(chat, artifact)
+        XCTAssertNil(ArtifactCommentSending.cameBack[artifact.id], "said until they are sent again")
+        asked = await until { agent.isAsked }
+        XCTAssertTrue(asked)
+        chat.handle(.messageChunk("On it"))
+        XCTAssertEqual(ArtifactComments.sent(artifact.id).map(\.anchor.onWay), [false])
+        agent.end(.failure(AgentChatError.agentError("no")))
+        let ended = await until { chat.phase == .ready }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(ArtifactComments.sent(artifact.id).count, 1)
+    }
+
+    func testOnlyAnUpdateThatCanAnswerACommentMarksItDone() {
+        let sentAt = Date(), recipient = UUID(), other = UUID()
+        let before = sentAt.addingTimeInterval(-5), after = sentAt.addingTimeInterval(5)
+        func answers(_ chat: UUID?, _ began: Date, turn: Date?, onWay: Bool = false) -> Bool {
+            var one = comment(anchor("heading", "One"), "a")
+            one.state = .sent
+            (one.anchor.to, one.anchor.sentAt, one.anchor.onWay) = (recipient, sentAt, onWay)
+            return ArtifactComments.Update(chat: chat, began: began, turnBegan: turn).answers(one)
+        }
+        XCTAssertTrue(answers(recipient, after, turn: after, onWay: true))
+        XCTAssertTrue(answers(recipient, after, turn: nil), "its work goes on after its turn")
+        XCTAssertFalse(answers(recipient, before, turn: nil), "a call from before the send")
+        XCTAssertFalse(answers(recipient, after, turn: nil, onWay: true), "it still waits for its turn")
+        XCTAssertFalse(answers(other, after, turn: before), "the maker's running turn knew nothing of it")
+        XCTAssertTrue(answers(other, after, turn: after), "the coordinator handed it on")
+        XCTAssertFalse(answers(other, after, turn: after, onWay: true))
+        XCTAssertFalse(answers(nil, after, turn: nil))
+    }
+
+    func testCommentsOnTheirWayWhenAereQuitAreUnsentAgain() async throws {
+        let (store, snapshot) = try await AereStore.open(at: scratch.appendingPathComponent("a.sqlite"))
+        profile = try XCTUnwrap(snapshot.profiles.first?.id)
+        AereArtifacts.load(from: store)
+        await AereArtifacts.waitUntilLoaded()
+        let artifact = try await make()
+        let one = try XCTUnwrap(ArtifactComments.add(anchor("heading", "One"), body: "a", to: artifact.id, version: 1))
+        ArtifactComments.markSent([one.id], of: artifact.id, to: "t1", key: UUID(), onWay: true)
+        ArtifactComments.resetForTests()
+        await ArtifactComments.load(artifact.id)?.value
+        XCTAssertEqual(ArtifactComments.drafts(artifact.id).map(\.body), ["a"])
+        let rows = await store.artifactComments(artifactID: artifact.id)
+        XCTAssertEqual(rows?.map(\.state), ["draft"])
+        store.close()
+        let unread = await store.artifactComments(artifactID: artifact.id)
+        XCTAssertNil(unread, "a failed read isn't \"no comments\"")
+    }
+
+    func testUndoBringsBackAnAnsweredCommentAsDone() async throws {
+        let artifact = try await make(), chat = makeChat()
+        ArtifactComments.observe()
+        let one = try XCTUnwrap(ArtifactComments.add(anchor("heading", "One"), body: "a", to: artifact.id, version: 1))
+        ArtifactComments.markSent([one.id], of: artifact.id, to: "t1", key: chat.projectKey)
+        let gone = ArtifactComments.remove([one.id], of: artifact.id)
+        agentSaved(artifact.id, by: chat)
+        ArtifactComments.restore(gone)
+        XCTAssertEqual(ArtifactComments.comment(one.id, of: artifact.id)?.state, .done)
+    }
+
+    // MARK: Notes
+
+    private func viewer(_ artifact: AereArtifact) -> ArtifactViewerView {
+        let viewer = ArtifactViewerView(place: .besideChat)
+        viewer.profileID = profile
+        viewer.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
+        viewer.show(artifact.id)
+        addTeardownBlock { MainActor.assumeIsolated { viewer.close() } }
+        return viewer
+    }
+
+    func testANoteBeingWrittenIsNeverLost() async throws {
+        let artifact = try await make(), chat = makeChat()
+        chat.becomeReadyForTests(FakeAgent())
+        let comments = try XCTUnwrap(viewer(artifact).comments)
+        let one = try XCTUnwrap(ArtifactComments.add(anchor("heading", "One"), body: "a", to: artifact.id, version: 1))
+        ArtifactComments.add(anchor("heading", "One"), body: "b", to: artifact.id, version: 1)
+
+        // Being rewritten while the others go (its chat was asleep, or another view sent them): it stays, and so does its note.
+        comments.edit(one.id)
+        comments.overlay.note?.field.stringValue = "a, but"
+        XCTAssertEqual(sendOne(chat, artifact), .sent(count: 1, to: "t1"))
+        XCTAssertEqual(ArtifactComments.sent(artifact.id).map(\.body), ["b"])
+        XCTAssertNotNil(comments.overlay.note)
+        ArtifactCommentsController.keepNotes()  // quit, or the window closes
+        XCTAssertEqual(ArtifactComments.drafts(artifact.id).map(\.body), ["a, but"])
+
+        // Sent under an open note: what is written then is a new comment.
+        comments.edit(one.id)
+        ArtifactComments.markSent([one.id], of: artifact.id, to: "t1")
+        comments.overlay.note?.field.stringValue = "a, and blue"
+        comments.endNote(saving: true)
+        XCTAssertEqual(ArtifactComments.drafts(artifact.id).map(\.body), ["a, and blue"])
+        XCTAssertEqual(ArtifactComments.comment(one.id, of: artifact.id)?.body, "a, but", "what was sent stays as it was sent")
+
+        // Full: said before anything is typed. A note already open is still kept.
+        for _ in 1..<(ArtifactComments.most - 1) { ArtifactComments.add(anchor("heading", "One"), body: "x", to: artifact.id, version: 1) }
+        comments.write(anchor("heading", "One"), at: .zero, version: 1)
+        let note = try XCTUnwrap(comments.overlay.note)
+        ArtifactComments.add(anchor("heading", "One"), body: "x", to: artifact.id, version: 1)
+        note.field.stringValue = "the last one"
+        comments.endNote(saving: true)
+        XCTAssertEqual(ArtifactComments.drafts(artifact.id).last?.body, "the last one")
+        comments.write(anchor("heading", "One"), at: .zero, version: 1)
+        XCTAssertNil(comments.overlay.note)
+    }
+
+    func testEscInANoteIsTheNotes() async throws {
+        let artifact = try await make(), viewer = viewer(artifact)
+        let window = NSWindow(contentRect: viewer.frame, styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = viewer
+        let comments = try XCTUnwrap(viewer.comments)
+        XCTAssertFalse(ArtifactCommentsController.takesEscape(in: window))
+        comments.setCommenting(true)
+        XCTAssertTrue(ArtifactCommentsController.takesEscape(in: window))
+        comments.write(anchor("heading", "One"), at: .zero, version: 1)
+        XCTAssertTrue(window.firstResponder is NSTextView)
+        XCTAssertTrue(ArtifactCommentsController.takesEscape(in: window))
+        comments.setCommenting(false)
+        XCTAssertFalse(ArtifactCommentsController.takesEscape(in: window))
+    }
+
+    func testWhyASleepingChatCantBeReopened() {
+        let record = ProjectChatRecord(key: UUID(), projectID: UUID(), role: .thread, kind: .codex, number: 3, updatedAt: Date())
+        let target = ArtifactCommentTarget(key: record.key, label: "t3", agent: "Codex", place: .asleep)
+        let codex = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        func why(_ knows: [AgentPaneAgentChoice]?, isFull: Bool = false) -> String? {
+            ArtifactCommentSending.reopenProblem(record, target, knows: knows, isFull: isFull)
+        }
+        XCTAssertNil(why([codex]))
+        XCTAssertEqual(why(nil), "Aere is still looking for the agents on this Mac. Try again in a moment.")
+        XCTAssertEqual(why([]), "Codex isn’t set up on this Mac any more, so t3 can’t be reopened.")
+        XCTAssertEqual(why([codex], isFull: true), "This window has 8 chats. Close one to reopen t3, then send your comments.")
     }
 }

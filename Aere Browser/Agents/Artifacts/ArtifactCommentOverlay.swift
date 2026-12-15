@@ -258,7 +258,10 @@ final class ArtifactCommentNoteView: FlippedDrawnView, NSTextFieldDelegate {
     var onSave: ((String) -> Void)?
     var onCancel: (() -> Void)?
     var onRemove: (() -> Void)?
+    /// More was typed or pasted than a comment holds.
+    var onFull: (() -> Void)?
     private let isNew: Bool
+    static let fieldIdentifier = "aere.artifact.comments.note.field"
 
     init(place: String, text: String, isNew: Bool, isSent: Bool) {
         self.isNew = isNew
@@ -271,7 +274,7 @@ final class ArtifactCommentNoteView: FlippedDrawnView, NSTextFieldDelegate {
         setAccessibilityRole(.group)
         placeLabel.toolTip = place
         ScribbleLabels.makePlain(field, font: AereTheme.nsBodyFont(size: 13), multiline: true, placeholder: "What should change?")
-        ScribbleLabels.identify(field, "aere.artifact.comments.note.field", label: "Comment")
+        ScribbleLabels.identify(field, Self.fieldIdentifier, label: "Comment")
         field.stringValue = text
         field.isEditable = !isSent
         field.delegate = self
@@ -296,6 +299,13 @@ final class ArtifactCommentNoteView: FlippedDrawnView, NSTextFieldDelegate {
 
     @objc private func savePressed() { onSave?(field.stringValue) }
     @objc private func otherPressed() { if isNew { onCancel?() } else { onRemove?() } }
+
+    func controlTextDidChange(_ notification: Notification) {
+        let most = ArtifactComment.bodyCharacters
+        guard let editor = field.currentEditor() as? NSTextView, !editor.hasMarkedText(), editor.string.utf16.count > most, editor.string.count > most else { return }
+        editor.string = String(editor.string.prefix(most))
+        onFull?()
+    }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
