@@ -526,7 +526,7 @@ if (( premerge )); then
   unit_capped="$dd/Logs/e2e/e2e-$stamp.unit-capped"
   "$ROOT/tools/unit.sh" &
   unit_pid=$!
-  ( sleep $(( premerge_cap - 60 )); : > "$unit_capped"
+  ( sleep $(( premerge_cap - 60 )) || exit; : > "$unit_capped"
     pkill -INT -P "$unit_pid"; sleep 5; pkill -KILL -P "$unit_pid"; kill "$unit_pid" ) </dev/null >/dev/null 2>&1 &
   unit_cap_pid=$!
   trap 'pkill -INT -P "$unit_pid"; kill "$unit_pid"; pkill -P "$unit_cap_pid"; kill "$unit_cap_pid"; rm -rf "$lock"' EXIT
