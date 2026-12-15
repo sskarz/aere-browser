@@ -457,6 +457,8 @@ final class FilterListManager {
             phase = hasPendingFetch ? .downloading : (compiledPlanVersion == planVersion ? .ready : .compiling)
             onStatusChanged?()
         } else if newPlan != plan {
+            // New rules: patterns kept for the old lists would only fill the cache (it never evicts).
+            FilterRegexCache.reset()
             plan = newPlan
             planIsCachePlaceholder = false
             planVersion += 1
