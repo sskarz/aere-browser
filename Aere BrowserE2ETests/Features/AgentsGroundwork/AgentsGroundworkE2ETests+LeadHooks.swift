@@ -253,8 +253,9 @@ extension AgentsGroundworkE2ETests {
         XCTAssertTrue(settings.agentsConsoleCapture)
 
         var deleted: [UUID] = []
+        let installed = AgentProfileHooks.profileWasDeleted  // the app's own, set once at launch: later tests need it back
         AgentProfileHooks.profileWasDeleted = { deleted.append($0) }
-        defer { AgentProfileHooks.profileWasDeleted = nil }
+        defer { AgentProfileHooks.profileWasDeleted = installed }
         let workspace = try self.workspace
         let (profile, _) = try workspace.createProfileWithSpace(name: "Gone")
         var finished = false

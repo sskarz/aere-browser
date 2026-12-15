@@ -198,10 +198,10 @@ final class AgentsConnectSection: AgentsSectionView {
             guard let connectors = AgentServices.shared.connectors else { return }
             let list = await connectors.targets()
             guard let self, self.agentsOn else { return }
-            self.statuses = Dictionary(list.map { ($0.target, $0) }, uniquingKeysWith: { $1 })
             AereAgentRoster.lastStatuses = list
-            // Both detections before the rows are drawn, so a row's words don't flip from one to the other.
-            await self.readChatSetup()
+            // Both detections before the rows are drawn, so a row's words don't flip from one to the other. The page can be
+            // drawn while the second one runs (`refresh`), so the first one's answer is kept only once both are in.
+            await self.readChatSetup(with: list)
             self.render()
             await self.installMissingSkills(connectors)
             self.connectFoundAgents()
@@ -235,12 +235,18 @@ final class AgentsConnectSection: AgentsSectionView {
 
     /// Reads the chat detection the Agent pane uses (so the two can never disagree), then which connected agents still
     /// need their chat setup.
-    private func readChatSetup() async {
-        guard agentsOn, let launcher = AgentPaneServices.launcher else { return }
-        let list: [AgentPaneAgentChoice]
-        if let override = AgentPaneServices.testChoicesOverride { list = override } else { list = await launcher.choices() }
+    /// `list`: the connector's answer read just before, shown together with the chat setup's.
+    private func readChatSetup(with list: [AgentConnectTargetStatus]? = nil) async {
+        let generation = loadGeneration
+        func keepStatuses() {
+            if let list, generation == loadGeneration { statuses = Dictionary(list.map { ($0.target, $0) }, uniquingKeysWith: { $1 }) }
+        }
+        guard agentsOn, let launcher = AgentPaneServices.launcher else { return keepStatuses() }
+        let found: [AgentPaneAgentChoice]
+        if let override = AgentPaneServices.testChoicesOverride { found = override } else { found = await launcher.choices() }
         guard agentsOn else { return }
-        choices = list
+        keepStatuses()
+        choices = found
         trustsChoices = AereAgentRoster.trustsChoices(from: launcher)
         let merged = listings
         AereAgentRoster.lastSeen = merged

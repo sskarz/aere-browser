@@ -35,15 +35,11 @@ AgentPaneE2ETests/testQAHostileFloodsKeepTheTranscriptBoundedAndResponsive | 202
 BrowserShellE2ETests/testBackSwipeCoversTheSwapWithADraggedSidebarWidthAndInSplitPanes | 2026-12-13 | 2027-01-15 | back-swipe snapshot timing
 SpaceSwipeE2ETests/testGesturesThatMustNotStartASwipe | 2026-12-14 | 2027-01-15 | fails in long runs only
 MediaE2ETests/testMiniplayerQAGesturesAcrossPanelCloseMomentumAndWheel | 2026-12-14 | 2027-01-15 | Miniplayer wheel test, long runs only
-AgentPaneE2ETests/testChatKeyIsNotUsableForTheCommandLineAndABogusKeyAsksConsent | 2026-12-14 | 2027-01-15 | "no session was attached" in 3- and 2-worker full runs; passes alone
-AgentPaneE2ETests/testQAAgentsSwitchedOffMidChatRevokesKeysAndEndsTheProgram | 2026-12-14 | 2027-01-15 | failed in 3- and 2-worker full runs; passes alone
-AgentSettingsE2ETests/testConnectOnePressConnectsAndInstallsTheSkill | 2026-12-14 | 2027-01-15 | status line read mid-update ("· install it, then press Check again") in 3- and 2-worker full runs; passes alone
 MediaE2ETests/testMiniplayerRealEventTrackpadPanWheelDragAndDoubleClick | 2026-12-14 | 2027-01-15 | Miniplayer wheel test, long runs only
 # From the first full run with retries (PR 92, 2026-12-14, --workers 2):
 HTTPSAndLinksQAE2ETests/testRapidRepeatsCloseAndStopDuringAnUpgrade | 2026-12-14 | 2027-01-15 | failed in the parallel pass (the stopped tab's host was remembered), passed alone
 PerfAndDeadCodeE2ETests/testShellQAParkedRowsWithDeletionsAndASecondWindow | 2026-12-14 | 2027-01-15 | failed in the suite and its retry, then passed 14 times in a row alone and under load
 ListenToPageE2ETests/testQAReaderCardOnAnotherTabReopenAndPlayerFollowsTheCard | 2026-12-14 | 2027-01-15 | [solo] test whose click hit a GlyphView over the reader button once in the solo pass
-AgentSettingsE2ETests/testDeletingProfileRemovesItsAgentAccounts | 2026-12-14 | 2027-01-15 | profileWasDeleted hook was nil in a 2-worker full run (another test on the worker cleared it?); passes alone
 ContentBlockingE2ETests/testRealScaleStalePlanCacheFallsBackToFullConversion | 2026-12-14 | 2027-01-15 | cached plan counters 0 vs 1 in a 2-worker full run; passes alone
 AgentBridgeE2ETests/testConcurrentCallsAndCancellation | 2026-12-14 | 2027-01-15 | cancelledCalls 0 vs 1 in 2- and 3-worker full runs, also on main at 1974a76; passes alone
 

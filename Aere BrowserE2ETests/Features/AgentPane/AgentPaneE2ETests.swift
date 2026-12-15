@@ -13,6 +13,8 @@ final class AgentPaneE2ETests: AereE2ETestCase {
     override func tearDownWithError() throws {
         AgentPaneServices.resetForTests()
         AgentSessionsFeature.resetForTests()
+        // Bug class: a connection one test leaves open fails a later test that counts them. This names the one that did it.
+        XCTAssertTrue(AgentMCPServer.liveServers.isEmpty, "the test left \(AgentMCPServer.liveServers.count) agent connection(s) open")
         try super.tearDownWithError()
     }
 

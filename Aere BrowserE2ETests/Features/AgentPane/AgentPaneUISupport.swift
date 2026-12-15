@@ -403,7 +403,21 @@ final class FakePaneLauncher: AgentPaneLaunching {
     var historyByKind: [AgentPaneAgentKind: [AgentChatSessionSummary]] = [:]
     var replay: [String: [(user: String, agent: String)]] = [:]
 
-    func choices() async -> [AgentPaneAgentChoice] { choiceList }
+    /// Set: `choices()` doesn't answer until `answerChoices()`.
+    var holdsChoices = false
+    private var heldChoices: [CheckedContinuation<Void, Never>] = []
+    var isAskedForChoices: Bool { !heldChoices.isEmpty }
+
+    func choices() async -> [AgentPaneAgentChoice] {
+        if holdsChoices { await withCheckedContinuation { heldChoices.append($0) } }
+        return choiceList
+    }
+
+    func answerChoices() {
+        holdsChoices = false
+        heldChoices.forEach { $0.resume() }
+        heldChoices = []
+    }
 
     /// Setup presses seen, and what a setup does (default: makes the agent available).
     private(set) var setUps: [AgentPaneAgentKind] = []

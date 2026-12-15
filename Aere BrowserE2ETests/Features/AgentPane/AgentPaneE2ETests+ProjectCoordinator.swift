@@ -28,6 +28,9 @@ extension AgentPaneE2ETests {
                 MainActor.assumeIsolated { probe.lines.append(object) }
             }
         }, close: {}, paneSession: session)
+        // Nothing else ends it (there is no socket), and the probe and the server hold each other: left alone it stays in
+        // `AgentMCPServer.liveServers` for every later test of the run.
+        addTeardownBlock { MainActor.assumeIsolated { probe.server?.connectionClosed(); probe.server = nil } }
         return probe
     }
 
