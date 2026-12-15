@@ -31,11 +31,11 @@ sheet may be a while ago:
 |---|---|
 | Listed in the sheet, "Keep these copies" on | Moves to `~/.aere/kept/<project>-<date>/`; git's worktree record follows it |
 | Listed, box off | Removed, with its record |
-| Changed since the sheet | Kept, whatever the box says |
+| Changed since the sheet (its uncommitted file count differs from what the sheet showed) | Kept, whatever the box says |
 | Nothing uncommitted | Removed, as when any chat closes. A branch with commits stays in the repo |
 | git can't read it, or another chat works in it | Left where it is |
 
-At quit nothing can wait for git, so only the listed copies are handled. The sweep at the next launch does the rest.
+At quit nothing can wait for git, so only the listed copies are handled, and each is kept (moved), even with the box off: nothing can tell whether it changed since the sheet. The sweep at the next launch does the rest.
 
 **A copy's own `.git` file is never trusted.** The agent that works there can rewrite it to name any folder. The record is
 looked up from the project's repository instead (`AgentWorktrees.entry(of:in:)`): it must point back at the copy, or the
