@@ -32,6 +32,12 @@ final class AgentMCPServer {
     instead of asking.
     """
 
+    /// (Context budget, 2026-12-15) Every tool this connection offers: the browser's, then the project's (a project chat) and the
+    /// artifact tools (any Agent pane chat).
+    static func toolDefinitions(for paneSession: AgentSessionID?) -> [[String: Any]] {
+        AgentMCPTools.definitions() + ProjectMCPTools.definitions(for: paneSession) + ArtifactMCPTools.definitions(for: paneSession)
+    }
+
     /// `instructions`, with a project chat's role after it (`ProjectMCPTools.roleInstructions`).
     static func instructions(for paneSession: AgentSessionID?) -> String {
         guard let role = ProjectMCPTools.roleInstructions(for: paneSession) else { return instructions }
@@ -70,6 +76,19 @@ final class AgentMCPServer {
     private(set) var isClosed = false
     /// Calls cancelled by `notifications/cancelled` (tests).
     private(set) var cancelledCalls = 0
+    /// (Context budget) The tools this connection was offered first; every later `tools/list` gets the same ones.
+    private var offeredTools: [[String: Any]]?
+    /// `tools/list` requests answered (tests: harnesses list once).
+    private(set) var toolListCount = 0
+
+    private func listedTools() -> [[String: Any]] {
+        toolListCount += 1
+        if let offeredTools { return offeredTools }
+        let tools = Self.toolDefinitions(for: paneSessionID)
+        // A pane chat's list is kept once Aere knows the chat (before that, its project tools can't be known yet).
+        if paneSessionID.map({ ProjectSpaces.chat(withSession: $0) != nil }) ?? true { offeredTools = tools }
+        return tools
+    }
 
     init(send: @escaping (@escaping @Sendable () -> Data) -> Void, close: @escaping () -> Void, client: AgentClientTokens.Entry? = nil,
          caller: AgentBridgeCaller? = nil, paneSession: (any AgentSessionHandle)? = nil) {
@@ -126,7 +145,9 @@ final class AgentMCPServer {
         case "initialize": initialize(requestID, params)
         case "ping": reply(id: requestID, result: [:])
         // (Project Spaces, step 3) A project's chats also get its tools (PR 4: the coordinator its tools, a thread its own).
-        case "tools/list": reply(id: requestID, result: ["tools": AgentMCPTools.definitions() + ProjectMCPTools.definitions(for: paneSessionID) + ArtifactMCPTools.definitions(for: paneSessionID)])
+        // (Context budget) The list a connection got first is the list it keeps: listChanged is false, and a tool list
+        // that changes mid-session invalidates the harness's prompt cache.
+        case "tools/list": reply(id: requestID, result: ["tools": listedTools()])
         case "tools/call": toolsCall(requestID, params)
         case "resources/list":
             reply(id: requestID, result: ["resources": resources.map {
