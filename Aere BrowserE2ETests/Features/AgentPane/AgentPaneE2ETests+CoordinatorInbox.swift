@@ -538,7 +538,8 @@ extension AgentPaneE2ETests {
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 480, height: 400))
         let document = FlippedView(frame: NSRect(x: 0, y: 0, width: 480, height: 1200))
         scroll.documentView = document
-        window.contentView = scroll
+        // In a plain content view: the session teardown empties every window's, which a scroll view refuses.
+        window.contentView?.addSubview(scroll)
         row.frame = NSRect(x: 0, y: 100, width: 440, height: row.height(forWidth: 440))
         document.addSubview(row)
         row.layoutSubtreeIfNeeded()

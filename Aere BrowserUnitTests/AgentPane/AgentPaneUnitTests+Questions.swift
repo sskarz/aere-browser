@@ -161,7 +161,8 @@ extension AgentPaneUnitTests {
         }
         XCTAssertNotNil(AgentChatQuestionForms.fields(fromElicitation: form("Your name")))
         XCTAssertNil(AgentChatQuestionForms.fields(fromElicitation: form("Paste\u{202E}nekot")), "a bidi override")
-        XCTAssertNil(AgentChatQuestionForms.fields(fromElicitation: form("Name\u{200B}")), "a zero-width space")
+        // Inside a word: at the ends it counts as whitespace and is trimmed off before the question is made.
+        XCTAssertNil(AgentChatQuestionForms.fields(fromElicitation: form("Na\u{200B}me")), "a zero-width space")
         XCTAssertNil(AgentChatQuestionForms.fields(fromElicitation: form("Name\u{E0041}")), "a tag character")
         let writeOnly = try XCTUnwrap(AgentChatQuestionForms.fields(fromElicitation: form("Key", ["writeOnly": true])))
         XCTAssertTrue(writeOnly[0].question.isSecret)
