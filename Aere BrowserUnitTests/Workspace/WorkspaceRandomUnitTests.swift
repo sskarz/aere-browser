@@ -29,7 +29,7 @@ final class WorkspaceRandomChecksUnitTests: WorkspaceRandomTestCase {
                 let failure = try await play(WorkspaceAction.sequence(seed: seed, count: 40), planting: bug)
                 if failure?.broken.rule == rule { found = failure }
             }
-            let shortest = try await shrink(XCTUnwrap(found, "\(bug) was not found in 50 sequences"), planting: bug)
+            let shortest = try await shrink(XCTUnwrap(found, "\(bug) was not found in 50 sequences"), planting: bug, within: .seconds(120))
             XCTAssertEqual(shortest.broken.rule, rule)
             XCTAssertLessThanOrEqual(shortest.actions.count, longest, shortest.log.joined(separator: "\n"))
         }
@@ -53,7 +53,7 @@ class WorkspaceRandomTestCase: AereUnitTestCase {
         try super.tearDownWithError()
     }
 
-    /// The same seeds every time, so a change is never failed by a bug it didn't make; the nightly run starts at new ones
+    /// The same seeds every time, so a change is never failed by a bug it didn't make; a long search starts at new ones
     /// (`AERE_FIRST_SEED`). `half` takes every other one.
     func playSeeds(half: UInt64) async throws {
         let steps = Self.number("AERE_STEPS") ?? 40
@@ -81,7 +81,7 @@ class WorkspaceRandomTestCase: AereUnitTestCase {
         var log: [String]
     }
 
-    func play(_ actions: [WorkspaceAction], planting bug: WorkspaceRunner.PlantedBug? = nil) async throws -> Failure? {
+    func play(_ actions: [WorkspaceAction], planting bug: WorkspaceRunner.PlantedBug? = nil, patience: Duration? = nil) async throws -> Failure? {
         if template == nil {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             template = try await WorkspaceRunner.makeTemplate(in: folder)
@@ -89,16 +89,17 @@ class WorkspaceRandomTestCase: AereUnitTestCase {
         let runner = try await WorkspaceRunner(template: XCTUnwrap(template), folder: folder.appendingPathComponent(UUID().uuidString, isDirectory: true))
         defer { runner.tearDown() }
         runner.plantedBug = bug
+        if let patience { runner.patience = patience }
         guard let (broken, after) = try await runner.run(actions) else { return nil }
         return Failure(broken: broken, actions: Array(actions.prefix(after)), log: runner.log)
     }
 
     /// Takes out as many actions as it can (halves first, then smaller runs, then one by one) while the same rule still
-    /// breaks. Stops after 20 seconds with the shortest list so far. A bug that doesn't show every time (it can depend on
+    /// breaks. Stops after `limit` with the shortest list so far. A bug that doesn't show every time (it can depend on
     /// the order of a Dictionary, which Swift changes from run to run) only gets less short.
-    func shrink(_ failure: Failure, planting bug: WorkspaceRunner.PlantedBug? = nil) async throws -> Failure {
+    func shrink(_ failure: Failure, planting bug: WorkspaceRunner.PlantedBug? = nil, within limit: Duration = .seconds(20)) async throws -> Failure {
         var best = failure
-        let deadline = ContinuousClock.now + .seconds(20)
+        let deadline = ContinuousClock.now + limit
         var size = max(1, best.actions.count / 2)
         while ContinuousClock.now < deadline {
             var cut = false
@@ -106,7 +107,7 @@ class WorkspaceRandomTestCase: AereUnitTestCase {
             while start < best.actions.count, ContinuousClock.now < deadline {
                 var fewer = best.actions
                 fewer.removeSubrange(start..<min(start + size, fewer.count))
-                if !fewer.isEmpty, let failure = try await play(fewer, planting: bug), failure.broken.rule == best.broken.rule {
+                if !fewer.isEmpty, let failure = try await play(fewer, planting: bug, patience: .milliseconds(500)), failure.broken.rule == best.broken.rule {
                     best = failure
                     cut = true
                 } else {

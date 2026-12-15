@@ -3,7 +3,7 @@
 # session, window, fixture server or WebKit view, so a test takes milliseconds instead of ~1.5 s (docs/features/unit-tier.md).
 #
 #   tools/unit.sh                                          the whole unit target, and the property tests in tools/props
-#   tools/unit.sh --quick                                  after every change: all but the slow classes, under 10 s once built
+#   tools/unit.sh --quick                                  after every change: all but the slow classes, about 10 s of tests
 #   AERE_SEED=72 tools/unit.sh --quick                     replays one failure of the random tab and Space test (AERE_STEPS
 #                                                          as its report says); AERE_FIRST_SEED and AERE_SEQUENCES run others
 #   tools/unit.sh -only-testing:"Aere BrowserUnitTests/CommandBarCommandsUnitTests"
@@ -35,7 +35,7 @@ while (( $# )); do
   case "$1" in
     --verbose) verbose=1; shift ;;
     --quick) quick=1; shift ;;
-    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) args+=("$1"); shift ;;
   esac
 done
@@ -127,7 +127,8 @@ while ! mkdir "$lock" 2>/dev/null; do
 done
 echo $$ > "$lock/pid"
 # INT/TERM must end the script (a zsh trap without `exit` runs and then carries on).
-trap 'rm -rf "$lock"' EXIT
+props_pid=""
+trap '[[ -n "$props_pid" ]] && kill "$props_pid" 2>/dev/null; rm -rf "$lock"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -166,7 +167,7 @@ cmd=(xcodebuild test -skipPackagePluginValidation
   "${args[@]}")
 props_log="$dd/Logs/unit/unit-$stamp.props.log"
 if (( props )); then
-  (cd tools/props && swift test -j 2) > "$props_log" 2>&1 &
+  (cd tools/props && exec swift test -j 2) > "$props_log" 2>&1 &
   props_pid=$!
 fi
 if (( verbose )); then
@@ -200,10 +201,11 @@ else
   echo "    no result bundle (xcodebuild stopped before testing; see $log)"
 fi
 if (( props )); then
-  if wait $props_pid; then
+  wait $props_pid; props_rc=$?; props_pid=""
+  if (( props_rc == 0 )); then
     echo "    property tests (tools/props): passed"
   else
-    echo "    property tests (tools/props): FAILED; see $props_log"
+    echo "    property tests (tools/props): FAILED; see $props_log (the first run in a checkout downloads tear)"
     grep -E 'error:|^✘|✗|Minimal counterexample|Replay natively' "$props_log" | head -20
     (( rc == 0 )) && rc=1
   fi

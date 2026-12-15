@@ -58,7 +58,7 @@ AERE_UNIT_DD=/tmp/aere-dd-unit-2 tools/unit.sh                       # own deriv
 | File | |
 |---|---|
 | `FakeTabEngine.swift` | `TabEngine` and tabs without WebKit: pages "load" when the test says so, the back/forward list is the saved state. `FakeWindow` is the selection and the panes on screen. |
-| `WorkspaceActions.swift` | The 45 or so actions and how often each comes up, made from a seed (SplitMix64): the same seed always gives the same list. |
+| `WorkspaceActions.swift` | The 52 actions and how often each comes up, made from a seed (SplitMix64): the same seed always gives the same list. |
 | `WorkspaceState.swift` | A copy of everything that must be right, to compare before and after. |
 | `WorkspaceRunner.swift` | Does each action, says what it may change, and checks. |
 | `WorkspaceFoundBugsUnitTests.swift` | Each bug it found, as a small test of its own. |
@@ -77,7 +77,7 @@ AERE_FIRST_SEED=50000 AERE_SEQUENCES=2500 AERE_STEPS=200 \
 - A new action on the model: add a `Kind`, do it in `WorkspaceRunner.perform`, and name only what it is meant to change.
 - `WorkspaceRandomChecksUnitTests` plants two bugs and expects them found, so the checks can't quietly stop working.
 
-**Not covered:** which tab is selected after a close, and ⇧⌘T's own list (both are `BrowserWindowController`'s); agent tabs, Live Folders and imports; anything WebKit does.
+**Not covered:** which tab is selected after a close, and ⇧⌘T's own list (both are `BrowserWindowController`'s); drops from another window (one small test only); Sketchbook pictures and undo; agent tabs, Live Folders and imports; anything WebKit does.
 
 ## What moved (2026-12-14)
 

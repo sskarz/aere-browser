@@ -29,7 +29,7 @@ nonisolated struct WorkspaceAction: Equatable, Sendable {
         // Spaces and profiles
         case newSpace, switchSpace, editSpace, deleteSpace, newProfile, renameProfile, deleteProfile
         // Notes and Sketchbooks
-        case newNote, editNote, deleteNote, newSketchbook, deleteSketchbook
+        case newNote, editNote, deleteNote, newSketchbook, editSketchbook, deleteSketchbook
         // The archive
         case archive, restore, archiveSweep, clearPutAwayTabs, clearArchive
         // Tidy Tabs

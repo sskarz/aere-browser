@@ -1606,7 +1606,7 @@ final class Workspace {
     /// Puts a deleted folder back where it was with everything that was in it (Undo, ⇧⌘T): tabs reopen unloaded with
     /// their back/forward lists, Easels and notes come back out of the archive. Something restored from the archive
     /// meanwhile (or expired) stays where it is now. Nil when the folder can't come back (it's back already, or its
-    /// Space or profile is gone).
+    /// Space is gone; its Space may have moved to another profile).
     @discardableResult
     func restoreFolder(_ deleted: DeletedFolder) async -> SidebarItem? {
         // (Review) One restore of a folder at a time: Undo and ⇧⌘T at once must not split its rows between them.
@@ -1644,8 +1644,8 @@ final class Workspace {
                 }
             }
         }
-        guard items[first.record.id] == nil, profile(first.record.profileID) != nil,
-              first.record.spaceID.map({ space($0) != nil }) ?? true else {
+        guard items[first.record.id] == nil,
+              first.record.spaceID.map({ space($0) != nil }) ?? (profile(first.record.profileID) != nil) else {
             giveBack(taken.keys)
             return nil
         }
@@ -1870,7 +1870,7 @@ final class Workspace {
             item.interactionState = tab.captureInteractionState()
             // (#518) The committed page, not a provisional URL (a download or a load still pending).
             // A tab that stays pinned (or a favorite) keeps its own address: the page it was on is in its back/forward list.
-            let keepsHome = item.section != .today && section ?? item.section == item.section
+            let keepsHome = item.section != .today && (section ?? item.section) != .today
             if !keepsHome, let url = Self.pageOnScreenURL(of: tab) ?? tab.state.url { item.url = url }
             tab.close()
             item.tab = nil

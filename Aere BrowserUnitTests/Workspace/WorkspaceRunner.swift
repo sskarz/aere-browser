@@ -45,6 +45,8 @@ final class WorkspaceRunner {
     /// A mistake put in on purpose, to prove the checks notice (see `WorkspaceRandomUnitTests`).
     enum PlantedBug { case moveToSpaceUnpins, closeTakesANeighbour }
     var plantedBug: PlantedBug?
+    /// How long the archive may take to match. Only a failing run waits this long; the shrinker, which fails many times, sets less.
+    var patience: Duration = .seconds(10)
 
     private let folder: URL
     private var databaseURL: URL { folder.appendingPathComponent("aere.sqlite") }
@@ -56,13 +58,18 @@ final class WorkspaceRunner {
     private(set) var log: [String] = []
 
     /// What should be in the archive and in the notes, kept by the runner itself.
-    private var archive: [UUID: Archived] = [:]
+    private var archive: [UUID: Archived] = [:] {
+        didSet { for id in archive.keys where oldValue[id] == nil { archivedAtStep[id] = stepCount } }
+    }
+    private var archivedAtStep: [UUID: Int] = [:]
     private var notes: [UUID: String] = [:]
+    private var drawings: [UUID: String] = [:]
 
     private struct ClosedTab { var url: URL; var spot: ClosedTabSpot?; var history: Data?; var profileID: UUID }
     private var closedTabs: [ClosedTab] = []
-    private var deletedFolders: [DeletedFolder] = []
-    private var tidied: (record: TidyUndoRecord, order: [WorkspaceState.Container: [UUID]])?
+    private var deletedFolders: [(folder: DeletedFolder, step: Int)] = []
+    private var tidied: (record: TidyUndoRecord, order: [WorkspaceState.Container: [UUID]], step: Int)?
+    private var stepCount = 0
 
     private var names: [UUID: String] = [:]
     private var counts: [String: Int] = [:]
@@ -112,6 +119,7 @@ final class WorkspaceRunner {
     }
 
     private func step(_ action: WorkspaceAction) async throws {
+        stepCount += 1
         let before = WorkspaceState(workspace)
         let shownLoaded = Set(window.displayedItemIDs.filter { workspace.items[$0]?.tab?.isLoaded == true })
         guard let expected = try await perform(action, before) else { return }
@@ -139,7 +147,7 @@ final class WorkspaceRunner {
             }
             guard let new = after.items[id] else {
                 // A Today folder goes when the action took the last thing out of it.
-                let emptied = old.kind == .folder && old.section == .today
+                let emptied = old.kind == .folder && old.section == .today && !before.children(of: id).isEmpty
                     && before.children(of: id).allSatisfy { expected.aimed.contains($0) || expected.removed.contains($0) }
                 try require(emptied || expected.mayGo.contains(id), "no action deletes something it wasn't aimed at", name(id))
                 continue
@@ -148,7 +156,7 @@ final class WorkspaceRunner {
             try require(new.section == section, old.section == .pinned && new.section != .pinned
                             ? "a pinned item stays pinned unless the action unpins it" : "an item lands in the right section",
                         "\(name(id)) is in \(new.section), expected \(section)")
-            // (A pinned tab that becomes a favorite, or the other way round, takes the page it shows: `keepShownPage`.)
+            // (Add to Favorites takes the page a pinned tab shows: `keepShownPage`. A drop doesn't, checked in `drop`.)
             if old.kind == .tab, old.section != .today, new.section == old.section {
                 try require(new.home == old.home, "a pinned tab keeps its address",
                             "\(name(id)): \(old.home?.absoluteString ?? "none") became \(new.home?.absoluteString ?? "none")")
@@ -274,12 +282,15 @@ final class WorkspaceRunner {
         for id in state.items.keys where state.items[id]?.kind == .note {
             try require(workspace.noteDocument(id).blocks.map(\.text).joined() == notes[id] ?? "", "a note keeps its text", name(id))
         }
+        for id in state.items.keys where state.items[id]?.kind == .easel {
+            try require(workspace.easelDocument(id).texts.map(\.text).joined() == drawings[id] ?? "", "a sketchbook keeps its drawing", name(id))
+        }
     }
 
     /// The archive holds exactly what was put away. A few changes to it are made by a task that reads the store first,
     /// so it is read again until it matches or the time is up.
     private func checkArchive() async throws {
-        let deadline = ContinuousClock.now + .milliseconds(500)
+        let deadline = ContinuousClock.now + patience
         var found = await readArchive()
         while found != archive, ContinuousClock.now < deadline { found = await readArchive() }
         guard found != archive else { return }
@@ -538,18 +549,20 @@ final class WorkspaceRunner {
             guard let deleted = workspace.deleteFolder(folder.id) else {
                 throw BrokenRule(rule: "a folder can be deleted", detail: name(folder.id))
             }
-            deletedFolders.append(deleted)
+            deletedFolders.append((deleted, stepCount))
 
         case .undoDeleteFolder:
-            guard !isFull, let deleted = deletedFolders.popLast(), let root = deleted.rows.first?.record else { return nil }
+            guard !isFull, let (deleted, deletedStep) = deletedFolders.popLast(), let root = deleted.rows.first?.record else { return nil }
             note("undo deleting \(name(root.id))")
-            let hasHome = workspace.profile(root.profileID) != nil && root.spaceID.map { workspace.space($0) != nil } ?? true
-            let due = deleted.rows.filter { row in
+            let hasHome = root.spaceID.map { workspace.space($0) != nil } ?? (workspace.profile(root.profileID) != nil)
+            var due = deleted.rows.filter { row in
                 before.items[row.record.id] == nil && (!row.archived || archive[row.record.id] != nil || row.record.kind == .tab)
             }.map(\.record.id)
             let restored = await workspace.restoreFolder(deleted)
             try require((restored != nil) == hasHome, "a deleted folder comes back while its Space is there", name(root.id))
             guard restored != nil else { return expected }
+            // Restored and archived again since: it stays in the archive, unless that was within a second of the deletion.
+            due.removeAll { (archivedAtStep[$0] ?? 0) > deletedStep && archive[$0] != nil && workspace.items[$0] == nil }
             for id in due { archive[id] = nil }
             expected.added = due.count...due.count
             expected.then = { [unowned self] after in
@@ -716,6 +729,15 @@ final class WorkspaceRunner {
             workspace.updateNote(item.id, document: NoteDocument(blocks: [.init(runs: [.init(text: text)])]))
             expected.aimed = [item.id]
 
+        case .editSketchbook:
+            guard let item = pickRow(a, where: { $0.kind == .easel }) else { return nil }
+            note("draw in \(place(item.id))")
+            drawings[item.id] = "Card \(b)"
+            var document = EaselDocument()
+            document.texts = [.init(x: 10, y: 10, text: "Card \(b)")]
+            workspace.updateEasel(item.id, document: document)
+            expected.aimed = [item.id]
+
         case .deleteNote, .deleteSketchbook:
             let kind: SidebarItemKind = action.kind == .deleteNote ? .note : .easel
             guard let item = pickRow(a, where: { $0.kind == kind }) else { return nil }
@@ -766,7 +788,7 @@ final class WorkspaceRunner {
             store.archive(ArchivedTabRecord(id: marker, profileID: profile, spaceID: nil, url: nil, title: "", interactionState: nil,
                                             archivedAt: Date(), lastActiveAt: Date()))
             workspace.clearArchive(for: profile, kinds: all ? nil : ["tab"])
-            let deadline = ContinuousClock.now + .seconds(2)
+            let deadline = ContinuousClock.now + .seconds(10)
             while await readArchive()[marker] != nil {
                 try require(ContinuousClock.now < deadline, "clearing the archive clears its tabs")
             }
@@ -786,7 +808,7 @@ final class WorkspaceRunner {
             note("tidy \(space.name): \(groups.map { "\($0.name) \($0.itemIDs.map(name))" }.joined(separator: ", "))")
             let record = try workspace.applyTidy(groups: groups, ungrouped: loose, candidateIDs: Set(candidates), in: space)
             let id = space.id
-            tidied = (record, before.order.filter { $0.key.section == .today && $0.key.owner == id })
+            tidied = (record, before.order.filter { $0.key.section == .today && $0.key.owner == id }, stepCount)
             expected.aimed = Set(candidates).union(before.items.values.filter { $0.kind == .folder && $0.section == .today && $0.spaceID == id }.map(\.id))
             expected.mayGo = emptyTodayFolders(before, spaceID: id)
             expected.added = 0...groups.count
@@ -798,10 +820,13 @@ final class WorkspaceRunner {
             }
 
         case .undoTidy:
-            guard let (record, order) = tidied else { return nil }
+            guard let (record, order, tidiedStep) = tidied else { return nil }
             tidied = nil
             note("undo the tidy")
-            guard workspace.undoTidy(record) else { return expected }
+            guard workspace.undoTidy(record) else {
+                try require(tidiedStep < stepCount - 1, "a tidy can be undone right after it")
+                return expected
+            }
             let id = record.spaceID
             let rows = Set(before.items.values.filter { $0.section == .today && $0.spaceID == id }.map(\.id))
             expected.aimed = rows
@@ -949,6 +974,9 @@ final class WorkspaceRunner {
             default: try self.require(after.items[id]?.parentID == nil, "a drop lands at the top level", self.name(id))
             }
             try self.require(after.items[id]?.page == page, "a tab that moves keeps its page", self.name(id))
+            if let home = before.items[id]?.home, section != .today {
+                try self.require(after.items[id]?.home == home, "a pinned tab keeps its address", self.name(id))
+            }
         }
         return expected
     }

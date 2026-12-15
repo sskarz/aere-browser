@@ -5476,8 +5476,8 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Symptom:** Delete a folder, change its Space's profile, undo: the folder's tabs opened with the old profile's website data inside a Space of the new one.
 - **Root Cause:** `restoreFolder` made the rows again with the profile they were deleted with.
 - **Files / Symbols:** `Features/Workspace/Workspace.swift` (`restoreFolder`).
-- **Fix / Mitigation:** Restored rows follow their Space's profile (`rebind`).
-- **Verification:** `WorkspaceFoundBugsUnitTests.testAFolderBroughtBackJoinsItsSpacesNewProfile`.
+- **Fix / Mitigation:** Restored rows follow their Space's profile (`rebind`), and the old profile no longer has to exist.
+- **Verification:** `WorkspaceFoundBugsUnitTests.testAFolderBroughtBackJoinsItsSpacesNewProfile`, `testAFolderComesBackAfterItsOldProfileIsDeleted`.
 
 ### 2210. A favorite split in one Space couldn't be split in another (2026-12-15, random test)
 - **Area:** Split View
