@@ -396,6 +396,11 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
                               ("create_artifact", "edit"), ("read_artifact", "other"), ("recreate_artifact", "other")] {
             XCTAssertNil(ArtifactCards.tool(of: step("1", title, kind: kind)), "\(kind) \(title)")
         }
+        // (R1-3) It runs for every step near a waiting card on every streamed tool event: an ordinary call costs little.
+        let ordinary = step("1", "Read Sources/App/main.swift", "{\"file_path\":\"Sources/App/main.swift\"}", kind: "read")
+        let started = Date()
+        for _ in 0..<20_000 { XCTAssertNil(ArtifactCards.tool(of: ordinary)) }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2, "20,000 ordinary steps")
     }
 
     func testACardTakesItsStepsPlace() async throws {
