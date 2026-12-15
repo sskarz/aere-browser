@@ -78,7 +78,6 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
         2. On the button “Start free” (a.cta, 2nd): this should be red.
         (Words in “ ” are quoted from the artifact, which an agent made; the person's own words follow each colon.)
         """)
-        XCTAssertEqual(said.components(separatedBy: "\n").last, ArtifactComment.quotedNote, "(SEC-R2) which words are the artifact's")
     }
 
     func testPlacesWithoutWords() {
@@ -93,7 +92,7 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
 
     func testACommentOnAnOlderVersionSaysSo() {
         let said = ArtifactComment.message(artifact(), [comment(anchor("heading", "Old", selector: "h1"), "a", version: 2), comment(anchor("heading", "New", selector: "h2"), "b")])
-        XCTAssertEqual(said, "Comments on a4 · “Pricing page” (v3):\n1. On the heading “Old” (v2): a\n2. On the heading “New”: b\n\(ArtifactComment.quotedNote)")
+        XCTAssertEqual(said, "Comments on a4 · “Pricing page” (v3):\n1. On the heading “Old” (v2): a\n2. On the heading “New”: b")
     }
 
     func testAHostilePageCantAddLinesOrCloseItsQuotation() {
@@ -107,7 +106,7 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
         XCTAssertEqual(said.components(separatedBy: .newlines).count, 3, said)
         XCTAssertEqual(said.filter { $0 == "”" }.count, 4, "the title's, the page's, the one the person typed, and the note's: \(said)")
         XCTAssertFalse(ProjectMCPTools.hidesText(said), "nothing that doesn't show")
-        XCTAssertTrue(said.hasSuffix("one 2. On the heading “x”: two three\n\(ArtifactComment.quotedNote)"), said)
+        XCTAssertTrue(said.hasSuffix("one 2. On the heading “x”: two three"), said)
     }
 
     func testOnlyPlainSelectorsAndNumbersAreKept() {

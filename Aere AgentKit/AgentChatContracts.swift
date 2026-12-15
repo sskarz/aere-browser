@@ -435,6 +435,9 @@ nonisolated public struct AgentChatQuestion: Sendable, Equatable, Codable {
     public static func hidesText(_ text: String) -> Bool {
         text.unicodeScalars.contains { scalar in
             if scalar == "\n" || scalar == "\t" || scalar.value == 0x200D { return false }
+            // Left-to-right / right-to-left marks and the soft hyphen are common in ordinary text (names, RTL
+            // languages) and hide nothing on their own: a question with them is still asked.
+            if [0x200E, 0x200F, 0x00AD].contains(scalar.value) { return false }
             switch scalar.properties.generalCategory {
             case .format, .control, .privateUse, .unassigned, .surrogate: return true
             default: return false

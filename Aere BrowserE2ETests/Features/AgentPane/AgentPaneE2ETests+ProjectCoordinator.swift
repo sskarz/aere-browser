@@ -433,6 +433,10 @@ extension AgentPaneE2ETests {
     // MARK: Permissions
 
     func testAPermissionAnswerClearsEverywhereAndOnlyThePersonAnswers() async throws {
+        // The cards' press guard (SEC-B1) is tested on its own; here presses come right after the card shows.
+        let guardDelay = AgentPanePermissionCard.answerGuardDelay
+        AgentPanePermissionCard.answerGuardDelay = 0
+        addTeardownBlock { MainActor.assumeIsolated { AgentPanePermissionCard.answerGuardDelay = guardDelay } }
         let rig = paneRig()
         let (controller, window, space, _) = try coordinatorProject("perm-site")
         let coordinator = try await paneCoordinator(controller, space.id, message: "Go")

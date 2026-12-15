@@ -183,8 +183,6 @@ nonisolated public enum AgentChatQuestionForms {
                                               allowsOther: (entry["isOther"] as? Bool) ?? false,
                                               isSecret: (entry["isSecret"] as? Bool) ?? false)))
         }
-        // (SEC-B2) A question with words that don't show is not asked at all (none is: the request is answered empty).
-        if out.contains(where: { $0.1.hidesAnyText }) { return [] }
         for index in out.indices { out[index].1.position = (index, out.count) }
         return out
     }

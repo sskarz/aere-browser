@@ -152,7 +152,7 @@ extension AgentPaneUnitTests {
         await client.close()
     }
 
-    /// (SEC-B2) The same hidden-character rule as ask_person: a form or Codex question with words that don't show is
+    /// (SEC-B2) The same hidden-character rule as ask_person: a form with words that don't show is
     /// never asked; a writeOnly field is a secret too.
     func testQuestionsWithHiddenCharactersAreNotAsked() throws {
         func form(_ description: String, _ extra: [String: Any] = [:]) -> [String: Any] {
@@ -168,7 +168,9 @@ extension AgentPaneUnitTests {
         XCTAssertFalse(try XCTUnwrap(AgentChatQuestionForms.fields(fromElicitation: form("Name")))[0].question.isSecret)
         let entry: [String: Any] = ["id": "q", "question": "Which?", "options": [["label": "A\u{2066}B"]]]
         let codex: [String: Any] = ["questions": [entry]]
-        XCTAssertTrue(AgentChatQuestionForms.codexQuestions(codex).isEmpty)
+        // Codex's own questions are its own words (not a server's): they are asked as they are.
+        XCTAssertEqual(AgentChatQuestionForms.codexQuestions(codex).count, 1)
         XCTAssertFalse(AgentChatQuestion.hidesText("Fix it.\nThen test.\t👩‍💻"))
+        XCTAssertFalse(AgentChatQuestion.hidesText("\u{200F}שלום and co\u{00AD}operate"), "marks and soft hyphens are ordinary text")
     }
 }

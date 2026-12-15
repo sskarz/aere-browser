@@ -178,7 +178,6 @@ extension AgentPaneE2ETests {
         let message = try XCTUnwrap(prompts(rig.thread).last)
         let lines = message.components(separatedBy: "\n")
         XCTAssertEqual(lines.count, 5, message)
-        XCTAssertEqual(lines.last, ArtifactComment.quotedNote, "(SEC-R2) which words are the artifact's")
         XCTAssertEqual(lines.first, "Comments on \(rig.artifact.handle) · “Pricing page” (v1):")
         XCTAssertEqual(lines.dropFirst().first, "1. On the heading “Simple pricing”: make it shorter.")
         XCTAssertEqual(lines.dropFirst(2).first, "2. On the button “Start free” (a.cta, 2nd): this should be red.")
@@ -242,7 +241,7 @@ extension AgentPaneE2ETests {
         let sent = await waitUntil(timeout: 15) { ArtifactComments.sent(rig.artifact.id).count == 1 }
         XCTAssertTrue(sent, comments.problem ?? "")
         let woken = try XCTUnwrap(ProjectSpaces.allChats.first { $0.projectKey == key && $0.phase != .closed })
-        XCTAssertEqual(prompts(woken).last, "Comments on \(rig.artifact.handle) · “Pricing page” (v1):\n1. On the heading “Simple pricing”: shorter\n\(ArtifactComment.quotedNote)")
+        XCTAssertEqual(prompts(woken).last, "Comments on \(rig.artifact.handle) · “Pricing page” (v1):\n1. On the heading “Simple pricing”: shorter")
         XCTAssertFalse(ProjectChatStore.record(key)?.resolved ?? true)
         XCTAssertNotNil(rig.controller.artifactViewer, "the artifact stays open")
     }

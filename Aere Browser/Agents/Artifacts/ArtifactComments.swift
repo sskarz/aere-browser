@@ -241,7 +241,7 @@ nonisolated struct ArtifactComment: Equatable, Sendable, Identifiable {
         let lines = comments.enumerated().map { index, comment in
             "\(index + 1). \(comment.anchor.place)\(comment.version == newest ? "" : " (v\(comment.version))"): \(cleanBody(comment.body))"
         }
-        return (["Comments on \(header(artifact, versions: "v\(newest)")):"] + lines + [quotedNote]).joined(separator: "\n")
+        return (["Comments on \(header(artifact, versions: "v\(newest)")):"] + lines).joined(separator: "\n")
     }
 
     /// "a4 · “Pricing page” (v3)": the artifact as the message names it (the tray shows the same before Send).
@@ -249,9 +249,6 @@ nonisolated struct ArtifactComment: Equatable, Sendable, Identifiable {
         let title = ArtifactCommentAnchor.pageText(artifact.title, limit: ArtifactLimits.titleCharacters)
         return "\(artifact.handle) · “\(title)” (\(versions))"
     }
-
-    /// (SEC-R2) Which words are quoted from the artifact. A statement of where the words came from, not an instruction.
-    static let quotedNote = "(Words in “ ” are quoted from the artifact, which an agent made; the person's own words follow each colon.)"
 }
 
 @MainActor

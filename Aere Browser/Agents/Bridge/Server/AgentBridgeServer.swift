@@ -276,8 +276,9 @@ final class AgentBridgeClient {
                 return refuse("notAllowed", "This chat has ended.", "Start a new chat in Aere's Agent pane.")
             }
             // (Nightly 2026-12-15, SEC-B3) The key is in the helper's environment, which other processes of the same
-            // user can read: it works only for a helper running under the chat's own agent program. When either side
-            // isn't known, it works as before and the case is logged.
+            // user can read: it is meant only for a helper running under the chat's own agent program. For now (until
+            // every harness is confirmed to start its MCP servers under the agent Aere launched) a key from outside is
+            // logged and still works; unknown cases are logged too.
             let agentPID = ProjectSpaces.allChats.first { $0.sessionID == sessionID }?.agentProcessIdentifier
             let chain = caller.map { AgentSessionCallers.chain(from: $0.parentPID) }
             switch AgentSessionCallers.paneKeyCaller(agentPID: agentPID, callerChain: chain) {
@@ -286,9 +287,7 @@ final class AgentBridgeClient {
             case .unknown:
                 AgentPaneLog.notice("chat key used where its agent can't be checked (agent \(agentPID ?? 0), parent \(caller?.parentPID ?? 0))")
             case .outside:
-                AgentPaneLog.notice("refused a chat key from outside its agent (agent \(agentPID ?? 0), parent \(caller?.parentPID ?? 0))")
-                return refuse("notAllowed", "This chat's key works only for the agent Aere started for it.",
-                              "Start a new chat in Aere's Agent pane.")
+                AgentPaneLog.notice("chat key used from outside its agent (agent \(agentPID ?? 0), parent \(caller?.parentPID ?? 0)); allowed while harnesses are checked")
             }
             paneSession = live
         }

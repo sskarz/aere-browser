@@ -311,8 +311,13 @@ final class ArtifactPageWatcher: NSObject, WKScriptMessageHandler {
       // A link whose address changed after the press began, or after the status line showed it, is not the one they
       // chose: no link is reported then.
       let pressed = '';
-      const linkOf = (e) => { const href = e.target?.closest?.('a[href]')?.href; return typeof href === 'string' ? href : ''; };
-      addEventListener('pointerdown', (e) => { if (e.isTrusted) pressed = linkOf(e); }, true);
+      const linkOf = (e) => {
+        const el = (e.composedPath?.() ?? [e.target]).find(n => n instanceof Element && n.matches?.('a[href], area[href]'));
+        if (!el) return '';
+        const raw = typeof el.href === 'string' ? el.href : (el.href?.baseVal ?? el.getAttribute('href') ?? el.getAttribute('xlink:href'));
+        try { return raw ? new URL(raw, document.baseURI).href : ''; } catch { return ''; }
+      };
+      addEventListener('pointerdown', (e) => { if (e.isTrusted) { pressed = linkOf(e); over = pressed; } }, true);
       const click = (e) => {
         if (!e.isTrusted) return;
         let href = linkOf(e);
