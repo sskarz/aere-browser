@@ -197,11 +197,13 @@ final class AgentsConnectSection: AgentsSectionView {
             defer { if self?.loadGeneration == mine { self?.isLoading = false } }
             guard let connectors = AgentServices.shared.connectors else { return }
             let list = await connectors.targets()
-            guard let self, self.agentsOn else { return }
-            self.statuses = Dictionary(list.map { ($0.target, $0) }, uniquingKeysWith: { $1 })
+            guard let self, self.loadGeneration == mine else { return }  // a newer load, or a connect, has fresher answers
+            guard self.agentsOn else { self.loadedAt = nil; return }  // read again when they are switched back on
             AereAgentRoster.lastStatuses = list
-            // Both detections before the rows are drawn, so a row's words don't flip from one to the other.
-            await self.readChatSetup()
+            // Both detections before the rows are drawn, so a row's words don't flip from one to the other. The page can be
+            // drawn while the second one runs (`refresh`), so the first one's answer is kept only once both are in.
+            await self.readChatSetup(with: list, generation: mine)
+            guard self.loadGeneration == mine else { return }
             self.render()
             await self.installMissingSkills(connectors)
             self.connectFoundAgents()
@@ -235,12 +237,19 @@ final class AgentsConnectSection: AgentsSectionView {
 
     /// Reads the chat detection the Agent pane uses (so the two can never disagree), then which connected agents still
     /// need their chat setup.
-    private func readChatSetup() async {
-        guard agentsOn, let launcher = AgentPaneServices.launcher else { return }
-        let list: [AgentPaneAgentChoice]
-        if let override = AgentPaneServices.testChoicesOverride { list = override } else { list = await launcher.choices() }
-        guard agentsOn else { return }
-        choices = list
+    /// `list`: the connector's answer read just before by load `generation`, shown together with the chat setup's. Nothing
+    /// is kept when a newer load (or a connect) began meanwhile.
+    private func readChatSetup(with list: [AgentConnectTargetStatus]? = nil, generation: Int? = nil) async {
+        func keepStatuses() {
+            if let list { statuses = Dictionary(list.map { ($0.target, $0) }, uniquingKeysWith: { $1 }) }
+        }
+        guard agentsOn, let launcher = AgentPaneServices.launcher else { return keepStatuses() }
+        let found: [AgentPaneAgentChoice]
+        if let override = AgentPaneServices.testChoicesOverride { found = override } else { found = await launcher.choices() }
+        if let generation, generation != loadGeneration { return }
+        guard agentsOn else { loadedAt = nil; return }
+        keepStatuses()
+        choices = found
         trustsChoices = AereAgentRoster.trustsChoices(from: launcher)
         let merged = listings
         AereAgentRoster.lastSeen = merged
@@ -401,6 +410,9 @@ final class AgentsConnectSection: AgentsSectionView {
                 }
                 let skillProblem = try await AgentConnectFlow.connect(target, using: connectors)
                 self.autoSkillTried.insert(target)
+                // A load still running read its answer before this: it must not put "not connected" back.
+                self.loadGeneration += 1
+                self.isLoading = false
                 self.statuses[target] = AgentConnectTargetStatus(target: target, isInstalled: true, isConnected: true)
                 // (Agent pane setup) The same press finishes the chat setup, so "Connected" also means it chats here.
                 var chatProblem: String?

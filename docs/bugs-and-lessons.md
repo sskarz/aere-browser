@@ -5494,3 +5494,27 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `Features/Workspace/Workspace.swift` (`rebind`).
 - **Fix / Mitigation:** A tab that stays in Pinned or Favorites keeps its address; the page is in its back/forward list. The random test missed this until it had a rule for it: it only finds what its checks name.
 - **Verification:** `WorkspaceFoundBugsUnitTests.testAPinnedTabKeepsItsAddressInAnotherProfile`.
+
+### 2212. Agent tests that failed in every full run and passed alone (2026-12-15)
+- **Area:** E2E
+- **Symptom:** `testChatKeyIsNotUsableForTheCommandLineAndABogusKeyAsksConsent` and `testQAAgentsSwitchedOffMidChatRevokesKeysAndEndsTheProgram` failed whenever the whole class ran. `testDeletingProfileRemovesItsAgentAccounts` failed now and then with no hook.
+- **Root Cause:** State left by an earlier test. `projectMCP(_:)` makes an `AgentMCPServer` without a socket and nothing closed it; it and its probe hold each other, so it stayed in `AgentMCPServer.liveServers`. The lead-hooks test set `AgentProfileHooks.profileWasDeleted` to nil afterwards, though the app installs it once per launch.
+- **Files / Symbols:** `AgentPaneE2ETests+ProjectCoordinator.swift` (`projectMCP`), `AgentsGroundworkE2ETests+LeadHooks.swift`, `AgentPaneE2ETests.tearDownWithError`.
+- **Fix / Mitigation:** The connection is closed when its test ends; the hook gets its old value back. `AgentPaneE2ETests` now fails the test that leaves a connection open. Lesson: "passes alone, fails in the class" means an earlier test left something behind: look at the statics the failing check reads. Save and restore a hook, never set it to nil.
+- **Verification:** the whole `AgentPaneE2ETests`, `AgentSettingsE2ETests` and `AgentsGroundworkE2ETests` classes in one run, with the three tests off the known-flaky list.
+
+### 2213. Agents settings could say "install it, then press Check again" for an agent Aere can set up (2026-12-15)
+- **Area:** Agents settings
+- **Symptom:** For a moment after the page opened, an agent that isn't on this Mac had no Set it up button and the wrong line. `testConnectOnePressConnectsAndInstallsTheSkill` caught it now and then and was listed as flaky.
+- **Root Cause:** `reload()` kept the connector's answer, then waited for the chat detection. A `refresh()` in between drew the rows with only the first.
+- **Files / Symbols:** `Agents/Settings/AgentsConnectSection.swift` (`reload`, `readChatSetup(with:)`).
+- **Fix / Mitigation:** Both answers are kept together, and only by the newest load. Lesson: a test that flips between two states may be showing a real flicker; look before listing it as flaky.
+- **Verification:** `AgentSettingsE2ETests.testRowsWaitForBothDetections`.
+
+### 2214. Listen to Page tests clicked the Reader button before it was there (2026-12-15)
+- **Area:** E2E
+- **Symptom:** "The click lands on aere.readerModeButton (hit GlyphView)", six times in two days in parallel runs, in `testReaderCardListenButtonMarksTheSentenceBeingRead` and `testQAReaderCardOnAnotherTabReopenAndPlayerFollowsTheCard`.
+- **Root Cause:** The tests waited for `tab.state.isReaderAvailable`, then clicked. The sidebar shows the button a moment later, so the click met the "Not secure" glyph under it.
+- **Files / Symbols:** `ListenToPageE2ETests.clickReader(in:)`.
+- **Fix / Mitigation:** Wait for the button itself. Lesson: wait for what the next step uses, not for the state that will lead to it; the failure's saved view tree showed the button still hidden.
+- **Verification:** `tools/e2e.sh --verify` on the two tests.

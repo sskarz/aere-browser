@@ -13,7 +13,10 @@ final class AgentPaneE2ETests: AereE2ETestCase {
     override func tearDownWithError() throws {
         AgentPaneServices.resetForTests()
         AgentSessionsFeature.resetForTests()
-        try super.tearDownWithError()
+        let left = AgentMCPServer.liveServers.count
+        try super.tearDownWithError()  // before the check: a failure stops the test there
+        // Bug class: a connection one test leaves open fails a later test that counts them. This names the one that did it.
+        XCTAssertEqual(left, 0, "the test left \(left) agent connection(s) open")
     }
 
     /// With Agents off nothing of the pane is installed beyond its (closure-only) service slots.

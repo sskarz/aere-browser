@@ -18,6 +18,32 @@ extension AgentSettingsE2ETests {
         return launcher
     }
 
+    /// The page drawn between its two detections (a refresh does that) never shows half an answer: an agent Aere can set up
+    /// said "install it, then press Check again" until the second one came back.
+    ///
+    /// Bug class: a row that flips from a wrong state to the right one.
+    func testRowsWaitForBothDetections() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        AgentServices.shared.connectors = FakeAgentConnector()
+        AgentConnectFlow.autoConnect = false
+        let launcher = setupLauncher()
+        launcher.choiceList = [AgentPaneLauncher.installChoice(.antigravity, "Antigravity")]
+        launcher.holdsChoices = true
+        addTeardownBlock { MainActor.assumeIsolated { launcher.answerChoices() } }
+        AereSettings.shared.setAgentsEnabled(true)
+        let (window, _) = openAgentsSettings()
+        let id = "aere.settings.agents.connectStatus.antigravity"
+        let asked = await waitUntil(timeout: 5) { launcher.isAskedForChoices }
+        XCTAssertTrue(asked)
+        let section = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.connect", in: window) as? AgentsConnectSection)
+        section.refresh()
+        XCTAssertNotEqual(agentText(id, in: window), "Not on this Mac yet · install it, then press Check again")
+        XCTAssertNotEqual(agentValue("aere.settings.agents.connectStatus.codex", in: window), "connected", "nothing is shown before both are in")
+        launcher.answerChoices()
+        let shown = await waitUntil(timeout: 5) { self.agentText(id, in: window) == "Not on this Mac yet" }
+        XCTAssertTrue(shown, agentText(id, in: window) ?? "no text")
+    }
+
     /// (Agent setup, beta 20) Not fully set up: the page sets it up by itself, no press, with its progress in plain words.
     func testConnectedClaudeWithoutChatAdapterIsSetUpWithoutAPress() async throws {
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
