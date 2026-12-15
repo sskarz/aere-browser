@@ -142,7 +142,7 @@ final class AppSignInE2ETests: AereE2ETestCase {
             XCTAssertEqual(title.stringValue, "Signing in to 127.0.0.1")
             let hint = try XCTUnwrap(driver.findView(identifier: "aere.appSignInAppHint", in: window) as? NSTextField)
             XCTAssertFalse(hint.isHidden)
-            XCTAssertEqual(hint.stringValue, "Opened while Test App was in front")
+            XCTAssertEqual(hint.stringValue, "Started while Test App was in front. Aere can't tell which app asked.")
             XCTAssertNotNil(driver.findView(identifier: "aere.appSignInCancelButton", in: window))
             let site = try XCTUnwrap(driver.findView(identifier: "aere.appSignInSite", in: window) as? NSTextField)
             XCTAssertEqual(site.stringValue, "127.0.0.1")
@@ -410,6 +410,38 @@ final class AppSignInE2ETests: AereE2ETestCase {
         XCTAssertEqual(slip.tab.state.url?.port, fixtureServer.secondaryBaseURL.port)
         XCTAssertNotEqual(header("User-Agent", first), "Not Aere", "The browser's own headers are never replaced")
         slip.cancelByPerson()
+    }
+
+    /// (Nightly 2026-12-15, SEC-W1/W2) A slip never offers a way past a bad certificate, private or not, and its lock
+    /// never claims a secure connection for it.
+    func testNoVisitAnywayPastABadCertificateInASlip() async throws {
+        let server = try TLSFixtureServer(identity: PrivacyTestCertificates.makeIdentity())
+        server.route("/") { _ in .html("TLS Page", "<p>behind a bad certificate</p>") }
+        try server.start()
+        defer { server.stop() }
+        let url = try XCTUnwrap(URL(string: "https://127.0.0.1:\(server.port)/"))
+        for ephemeral in [false, true] {
+            try await scenario(ephemeral ? "private sign-in" : "normal sign-in") {
+                let request = FakeRequest(url: url, ephemeral: ephemeral)
+                center.begin(request)
+                let slip = try slip(for: request)
+                let window = try XCTUnwrap(slip.window)
+                let card = await waitUntil(timeout: 8) {
+                    self.driver.findView(identifier: "aere.certificateDetailsButton", in: window) != nil
+                }
+                XCTAssertTrue(card, "The certificate card shows")
+                XCTAssertTrue(driver.pressElement(identifier: "aere.certificateDetailsButton", in: window))
+                XCTAssertNil(driver.findView(identifier: "aere.certificateVisitAnywayButton", in: window),
+                             "No Visit anyway in a sign-in")
+                let webTab = try XCTUnwrap(slip.tab as? WebKitTab)
+                XCTAssertFalse(webTab.visitDespiteCertificate(), "Refused in a sign-in")
+                XCTAssertFalse(CertificateExceptions.hasException(profileID: slip.profile.id, host: "127.0.0.1", port: server.port))
+                XCTAssertEqual(server.requestCount(path: "/"), 0, "Nothing was loaded past the warning")
+                let lock = try XCTUnwrap(driver.findView(identifier: "aere.appSignInLock", in: window))
+                XCTAssertNotEqual(lock.accessibilityLabel(), "Secure connection", "Nothing secure is on screen")
+                slip.cancelByPerson()
+            }
+        }
     }
 
     /// A launch made only for a sign-in shows only the sign-in; the last session's windows come back with the first

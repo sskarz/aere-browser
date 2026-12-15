@@ -58,7 +58,11 @@ extension PageSafetyE2ETests {
         XCTAssertFalse(list.isStrict(host: "example.com", profileID: profile), "A parent isn't covered by its child")
         XCTAssertFalse(list.isStrict(host: "cleartext.example.net", profileID: profile), "Never from plain http")
         XCTAssertFalse(list.isStrict(host: "10.0.0.1", profileID: profile), "Never for an IP address")
-        XCTAssertFalse(list.isStrict(host: "secure.example.com", profileID: other), "Per profile")
+        // (Nightly 2026-12-15, old SEC-W4) It only refuses "Visit anyway": what any profile learned counts, so a private
+        // window, a private sign-in or a new profile (no entries of its own) gets no way past a known HSTS host either.
+        XCTAssertTrue(list.isStrict(host: "secure.example.com", profileID: other), "Any profile's entries count")
+        XCTAssertTrue(list.isStrict(host: "deep.secure.example.com", profileID: UUID()), "includeSubDomains, a new profile")
+        XCTAssertFalse(list.isStrict(host: "sub.plain.example.org", profileID: other), "No includeSubDomains, another profile")
         XCTAssertFalse(list.isStrict(host: "secure.example.com", profileID: profile, now: now.addingTimeInterval(601)),
                        "Expires after max-age")
         list.record(header: "max-age=0", for: URL(string: "https://plain.example.org/"), profileID: profile, persistent: true)

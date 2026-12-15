@@ -158,12 +158,20 @@ final class StrictTransportHosts {
         if persistent && !memoryOnlyProfiles.contains(profileID) { save() }
     }
 
-    /// The host must always be visited securely in this profile: it said so (itself, or a parent domain with
-    /// includeSubDomains) and that hasn't expired, or its top-level domain is preloaded.
+    /// The host must always be visited securely: it said so (itself, or a parent domain with includeSubDomains) and
+    /// that hasn't expired, or its top-level domain is preloaded.
+    /// (Nightly 2026-12-15, old SEC-W4) This only ever refuses "Visit anyway" (it never upgrades a request, and no site
+    /// can observe it), so what any profile has learned counts: a private window, a private sign-in slip and a new
+    /// profile start with no entries of their own.
     func isStrict(host: String?, profileID: UUID, now: Date = Date()) -> Bool {
         guard let host = Self.normalized(host) else { return false }
         if StrictTransportPreload.covers(host) { return true }
-        guard let hosts = entries[profileID] else { return false }
+        if let own = entries[profileID], Self.matches(host, in: own, now: now) { return true }
+        return entries.values.contains { Self.matches(host, in: $0, now: now) }
+    }
+
+    /// `host` (normalized) is covered by one profile's entries: exactly, or by a parent with includeSubDomains.
+    private static func matches(_ host: String, in hosts: [String: Entry], now: Date) -> Bool {
         if let exact = hosts[host], exact.expires > now { return true }
         var labels = host.split(separator: ".").map(String.init)
         while labels.count > 1 {

@@ -34,6 +34,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// a form, a server redirect, a new window's first address), whatever its scheme. True = the owner took the address
     /// (an app's sign-in finishing at its callback) and the tab must not load it. Nil for every other tab.
     var mainFrameAddressTaker: ((URL) -> Bool)?
+    /// (Nightly 2026-12-15, SEC-W1) No "Visit anyway" past a bad certificate: an agent's tab, or a sign-in slip's page
+    /// (the slip and its pop-ups have a `mainFrameAddressTaker`).
+    var refusesCertificateBypass: Bool { isAgentControlled || mainFrameAddressTaker != nil }
     /// (Sign-in Slip) Headers the first request of `load(_:fromExtension:headers:)` carried. A server redirect would carry
     /// them on (the network copies a request's headers to its redirect), so the first redirect is loaded again without
     /// them; then this is cleared. Only the first page gets an app's headers.
@@ -1960,11 +1963,12 @@ extension WebKitTab: WKNavigationDelegate {
 
     /// (Pages 2026-12-13) "Visit anyway (not safe)": this host's certificate (exactly the one shown) is accepted in this
     /// profile on this port until Aere quits, and the page loads again. Never for an agent's tab, a withdrawn certificate
-    /// or (Bundle fixes 2026-12-13) a host that must always be visited securely (HSTS, checked again here). Returns
-    /// whether it went ahead.
+    /// or (Bundle fixes 2026-12-13) a host that must always be visited securely (HSTS, checked again here), nor
+    /// (Nightly 2026-12-15, SEC-W1) a sign-in slip's page, where a password is typed for an app. Returns whether it
+    /// went ahead.
     @discardableResult
     func visitDespiteCertificate() -> Bool {
-        guard !isAgentControlled, let failure = state.navigationFailure, let problem = failure.certificate,
+        guard !refusesCertificateBypass, let failure = state.navigationFailure, let problem = failure.certificate,
               let url = failure.failingURL, problem.reason != .revoked, !problem.isStrictTransport,
               !StrictTransportHosts.current.isStrict(host: problem.host, profileID: profile.id) else { return false }
         CertificateExceptions.allow(profileID: profile.id, host: problem.host, port: url.port ?? problem.port,
