@@ -5,6 +5,17 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.31)</title>
+            <pubDate>Tue, 15 Dec 2026 16:51:13 +0000</pubDate>
+            <sparkle:version>901</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.31</link>
+            <description sparkle:format="markdown"><![CDATA[Speedups and cleanup: the threads panel and sidebar refresh faster, and each page load spends less time on filter lists and link cleaning.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.31/Aere-Browser-1.0.0-901.dmg" length="24783372" type="application/octet-stream" sparkle:edSignature="LxUBJRRUtSKeHzVEZSRuoxuO7GuTzLic/yAv0YK5ob/jQACKU1jzCqidFYq3JHZYUd5aYP4sNRQJDeAN9Gw3Bg=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.30)</title>
             <pubDate>Tue, 15 Dec 2026 07:49:08 +0000</pubDate>
             <sparkle:version>899</sparkle:version>
@@ -208,18 +219,6 @@
 - Simpler permission card, Ask button on selected text, Aere names for features.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.22/Aere-Browser-1.0.0-712.dmg" length="22303035" type="application/octet-stream" sparkle:edSignature="/AIbSFGJDO+kjTMeNfFlYWYO00vqs3H9yFL4P/Xj4TEXPoW38JfJZN8MQMUJv5KRG2rcRVD1ZKANcQtI6IjgDg=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.21)</title>
-            <pubDate>Sat, 12 Dec 2026 04:47:03 +0000</pubDate>
-            <sparkle:version>698</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.21</link>
-            <description sparkle:format="markdown"><![CDATA[- Antigravity replaces Gemini CLI; agents run with your full Terminal environment.
-- Agent pane redesign: Markdown answers, tool trail, attachments, model and permission pickers.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.21/Aere-Browser-1.0.0-698.dmg" length="22207886" type="application/octet-stream" sparkle:edSignature="xu22pXxC7/0ZR7dJlYgXj8xsxPv36gz+w5/USPrN/1e6iN8iTEpJeDMywI+DnguNKTIpK9oPE/HyupZ9vLmNAw=="/>
         </item>
     </channel>
 </rss>
