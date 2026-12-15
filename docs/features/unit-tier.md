@@ -49,7 +49,8 @@ AERE_UNIT_DD=/tmp/aere-dd-unit-2 tools/unit.sh                       # own deriv
 - It runs `tools/ai-guard.sh` first, like `tools/e2e.sh`, and takes a lock on its derived data (`<derived data>.lock`, a folder holding the owner's pid; a stale lock from a dead run is taken over), so a second run on the same folder fails at once (exit 75); give it its own `AERE_UNIT_DD`.
 - **Cleanup.** Every test host makes its own `/tmp/aere-uitest-<uuid>/` folder and `<bundle id>.uitest.<uuid>` defaults suite. `tools/unit.sh` sets `TEST_RUNNER_AERE_UNIT_HOSTS_DIR`; each host records its id there once (`Support/UnitHostLedger.swift`, from `AereUnitTestCase.setUpWithError`). After the run the script removes those hosts' folders and their `com.sanskarthapa.Aere-Browser.dev.unit.uitest.<uuid>.plist` files when cfprefsd wrote them back empty (as `tools/e2e.sh` does for its slot), only when newer than the run's start and owned by you. Another run's files, unit or E2E, are never touched.
 - It prints the result from the `.xcresult`, like `tools/e2e.sh`. `tools/e2e-affected.py` ignores `Aere BrowserUnitTests/` (no E2E class depends on it), so **`tools/e2e.sh --changed` never covers unit tests**; run `tools/unit.sh` as well.
-- **Before every merge** `tools/unit.sh` runs together with the full `tools/e2e.sh` suite (`docs/development.md`, "Parallel work").
+- **Before every merge** `tools/e2e.sh --premerge` runs it, together with the E2E tests that matter most to the change (`docs/development.md`, "Parallel work").
+- **`--nightly`** adds three tests that take 33 s between them (a huge diagram page, hostile text, huge JSON and TOML); every other run leaves them out. Naming one with `-only-testing` runs it.
 
 ## Random actions on tabs and Spaces (2026-12-15)
 

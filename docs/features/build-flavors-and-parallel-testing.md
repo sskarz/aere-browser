@@ -236,6 +236,21 @@ tools/e2e.sh --slot 7 --no-build -only-testing:"Aere BrowserE2ETests/MediaE2ETes
 ```
 Use `--workers 2` (or 1) when another slot or a release build is running at the same time; three slots of three workers each would be nine browsers.
 
+### Before a merge: `--premerge` (2026-12-15)
+
+`tools/e2e.sh --premerge` gives an answer in under 3 minutes once everything is built, and stops itself at 3 minutes (exit 124). In order:
+
+1. **Fixed sleeps:** `tools/check-test-sleeps.sh --against=origin/main` fails when the branch adds any while the count is over the budget. Sleeps already on `main` don't block.
+2. **The unit tier** (`tools/unit.sh`), random tab and Space actions and fake-agent tests included. A failure stops here.
+3. **The `[premerge]` list** in `tools/e2e-expectations.txt`: 15 WebKit tests and 8 critical flows, about 33 s of test time. Each names its bug class.
+4. **The E2E tests this branch changes**, then **those nearest the change** (`tools/e2e-affected.py --rank`: changed test files, then tests of the changed feature folder, then tests naming a changed type, rarer names first), while they fit 85 s on each of 3 workers by the times in `tools/e2e-times.tsv`.
+
+The unit tier gets at most 2 of the 3 minutes. Its derived data is per slot (`/tmp/aere-dd-unit-slotN`, or `AERE_UNIT_DD`), so two worktrees can run this at once; remove it with the slot's own.
+
+When the change reaches the whole app or the test harness (`tools/e2e-affected.py` says ALL), it says so at the start and at the end: run the full suite before that merge. What else it leaves out it says: changed tests that need a run of their own (`[solo]`, `[nightly]`, no room), and how many tests near the change wait for the nightly run. After a change that moves many times, refresh the file from a full run: `tools/e2e-support.py times <result bundle>...`.
+
+Failures are retried alone as in any run; that retry comes on top of the 3 minutes.
+
 ### `tools/install-dev.sh`
 
 ```bash
