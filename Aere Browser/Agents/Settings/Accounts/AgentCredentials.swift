@@ -14,7 +14,6 @@
 import AereAgentKit
 import AppKit
 import Foundation
-import os
 
 @MainActor
 final class AgentCredentials {
@@ -32,18 +31,12 @@ final class AgentCredentials {
     /// The store, wrapped so a deleted profile's accounts can't come back from a sign-in that was still running.
     private(set) var store: any AgentCredentialStore
     private var guardedStore: TombstoningAgentCredentialStore
-    private let chatGPTBox = OSAllocatedUnfairLock<AgentChatGPTConfig>(initialState: .live)
-    private var refresher: AgentOAuthRefresher
     /// Tests: the profile to use instead of the front window's.
     var targetOverride: Target?
     /// Opens a sign-in address in the user's browser. Under tests this only records (the test follows the address itself).
     var openURL: @Sendable (URL) async -> Void = { url in
         guard AgentCredentials.isRealApp else { return }
         await MainActor.run { _ = NSWorkspace.shared.open(url) }
-    }
-    var chatGPTConfig: AgentChatGPTConfig {
-        get { chatGPTBox.withLock { $0 } }
-        set { chatGPTBox.withLock { $0 = newValue } }
     }
     var openRouterConfig: AgentOpenRouterConfig = .live
     /// (Agents redesign PR 1) Where "Your own keys" checks a key or an address. Under the XCTest host / `--ui-testing` the
@@ -63,8 +56,6 @@ final class AgentCredentials {
         let store = TombstoningAgentCredentialStore(Self.makeStore())
         self.store = store
         guardedStore = store
-        let box = chatGPTBox
-        refresher = AgentOAuthRefresher(store: store, config: { box.withLock { $0 } })
     }
 
     private static func makeStore() -> any AgentCredentialStore {
@@ -77,9 +68,6 @@ final class AgentCredentials {
         let store = TombstoningAgentCredentialStore(newStore ?? Self.makeStore())
         self.store = store
         guardedStore = store
-        let box = chatGPTBox
-        box.withLock { $0 = .live }
-        refresher = AgentOAuthRefresher(store: store, config: { box.withLock { $0 } })
         openRouterConfig = .live
         serviceCheckConfig = .live
         localServerAddresses = [:]
@@ -157,26 +145,6 @@ final class AgentCredentials {
     func remove(_ option: AgentAccountOption, profileID: UUID) async -> Bool {
         if option.kind == .signInChatGPT { return await signOutOfCodex() == nil }
         return await store.remove(provider: option.provider, account: AgentAccountCatalog.account(for: option), profileID: profileID)
-    }
-
-    /// Saves a pasted key after the light shape check; returns the problem text, or nil when saved.
-    func saveKey(_ raw: String, option: AgentAccountOption, profileID: UUID) async -> String? {
-        if let problem = AgentAccountCatalog.problem(withKey: raw, for: option.provider) { return problem }
-        let key = AgentAccountCatalog.cleanedKey(raw)
-        let credential = AgentCredential(secret: key, metadata: ["hint": AgentAccountCatalog.hint(forKey: key)])
-        let saved = await store.save(credential, provider: option.provider, account: AgentAccountCatalog.account(for: option),
-                                     profileID: profileID)
-        return saved ? nil : "The key could not be saved to your Keychain."
-    }
-
-    func saveLocalModel(_ raw: String, option: AgentAccountOption, profileID: UUID) async -> String? {
-        guard let url = AgentAccountCatalog.normalizedLocalURL(raw) else {
-            return "Use an address that starts with http:// or https://, like http://127.0.0.1:11434."
-        }
-        let credential = AgentCredential(secret: "", metadata: ["baseURL": url.absoluteString])
-        let saved = await store.save(credential, provider: option.provider, account: AgentAccountCatalog.account(for: option),
-                                     profileID: profileID)
-        return saved ? nil : "The address could not be saved."
     }
 
     /// Runs the browser sign-in of `option` and stores the result. `.signInChatGPT` is Codex's own sign-in (Codex keeps
@@ -357,10 +325,6 @@ final class AgentCredentials {
     /// Adds (or replaces) the local / OpenAI-style address: saved only when a server answers there with its models.
     /// `label`: ollama, lmstudio or other (shown as the row's name; OpenCode never reads it). `key`: optional, for a
     /// server that wants one (sent only over https or to this Mac; kept in the Keychain like any key).
-    func addAddress(_ raw: String, label: String, profileID: UUID, key rawKey: String? = nil, saveAnyway: Bool = false) async -> String? {
-        await addAddressOutcome(raw, label: label, profileID: profileID, key: rawKey, saveAnyway: saveAnyway).problem
-    }
-
     /// `keepsSavedKey`: (Nightly review) "Change address…" with the key left empty keeps the key saved with the old
     /// address (read from the Keychain, which may ask to confirm), instead of silently dropping it.
     func addAddressOutcome(_ raw: String, label: String, profileID: UUID, key rawKey: String? = nil,

@@ -47,7 +47,6 @@ extension AgentSettingsE2ETests {
         let fixture = AgentOAuthFixture(server: fixtureServer)
         fixture.install()
         AgentCredentials.shared.resetForTests()
-        AgentCredentials.shared.chatGPTConfig = fixture.chatGPTConfig
         let credentials = AgentCredentials.shared
         _ = try XCTUnwrap(credentials.target())
         let (window, section) = qaOpenSection()

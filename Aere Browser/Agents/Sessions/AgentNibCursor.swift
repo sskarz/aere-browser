@@ -277,7 +277,7 @@ final class AgentNibCursorView: NSView {
             let font = AereTheme.nsBodyFont(size: 11, weight: .semibold)
             let textWidth = ceil((agentName as NSString).size(withAttributes: [.font: font]).width)
             let size = CGSize(width: textWidth + 26, height: 20)
-            // Beside the nib, a little below the tip's height, clear of the nib's body (placed by `moveChip`).
+            // Beside the nib, a little below the tip's height, clear of the nib's body (placed by `chipOrigin(for:)`).
             chip.bounds = CGRect(origin: .zero, size: size)
             let box = CGRect(origin: .zero, size: size)
             let face = CGPath(roundedRect: box, cornerWidth: 6, cornerHeight: 6, transform: nil)

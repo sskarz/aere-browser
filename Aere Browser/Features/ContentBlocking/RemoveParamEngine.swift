@@ -183,7 +183,7 @@ nonisolated enum RemoveParamEngine {
             }
             if let regexPattern = rule.urlRegexPattern {
                 let options: NSRegularExpression.Options = rule.matchCase ? [] : [.caseInsensitive]
-                guard let regex = try? NSRegularExpression(pattern: regexPattern, options: options),
+                guard let regex = FilterRegexCache.regex(regexPattern, options: options),
                       regex.firstMatch(in: absolute, range: NSRange(absolute.startIndex..., in: absolute)) != nil else {
                     continue
                 }
@@ -261,7 +261,7 @@ nonisolated enum RemoveParamEngine {
             return negated ? !hit : hit
         case .regex(let pattern, let caseInsensitive, let negated):
             let options: NSRegularExpression.Options = caseInsensitive ? [.caseInsensitive] : []
-            guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return false }
+            guard let regex = FilterRegexCache.regex(pattern, options: options) else { return false }
             let target: String
             if pattern.contains("=") {
                 target = value.map { "\(name)=\($0)" } ?? name

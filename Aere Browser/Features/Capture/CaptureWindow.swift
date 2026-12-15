@@ -114,9 +114,7 @@ enum CaptureWindowParts {
         return nil
     }
 
-    static func sameBox(_ a: CGRect, _ b: CGRect) -> Bool {
-        abs(a.minX - b.minX) < 1 && abs(a.minY - b.minY) < 1 && abs(a.width - b.width) < 1 && abs(a.height - b.height) < 1
-    }
+    static func sameBox(_ a: CGRect, _ b: CGRect) -> Bool { CaptureOverlayView.sameBox(a, b) }
 
     /// `rect` of the window (root view coordinates) as it is on screen, pages included, at the window's backing scale.
     static func render(_ rect: CGRect, of root: NSView) async throws -> RenderedCapture {

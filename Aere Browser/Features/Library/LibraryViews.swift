@@ -647,35 +647,6 @@ final class LibraryListView: NSScrollView {
 
 // MARK: - Small pictures
 
-/// A hand-drawn glyph at a fixed size (a row's leading picture).
-final class LibraryGlyphView: ScribbleDrawnView {
-    let glyph: ScribbleGlyph
-    private let seed: Int
-
-    init(glyph: ScribbleGlyph, seed: Int) {
-        self.glyph = glyph
-        self.seed = seed
-        super.init(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
-        setAccessibilityElement(false)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        ctx.addPath(glyph.path(in: bounds.insetBy(dx: 3, dy: 3), seed: seed))
-        ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
-        ctx.setLineWidth(1.6)
-        ctx.setLineCap(.round)
-        ctx.setLineJoin(.round)
-        ctx.strokePath()
-    }
-}
-
 /// An Easel drawn small: its strokes and cards from an `EaselPreview`, inside a hand-drawn paper box. Draws only the
 /// preview's few shapes; an empty Easel shows the Easel glyph.
 final class EaselThumbView: ScribbleDrawnView {

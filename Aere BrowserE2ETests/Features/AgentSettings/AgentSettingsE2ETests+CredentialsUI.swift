@@ -59,7 +59,6 @@ extension AgentSettingsE2ETests {
         let fixture = AgentOAuthFixture(server: fixtureServer)
         fixture.install()
         AgentCredentials.shared.resetForTests()
-        AgentCredentials.shared.chatGPTConfig = fixture.chatGPTConfig
         let target = try XCTUnwrap(AgentCredentials.shared.target(), "the test session's window has a profile")
         let credentials = AgentCredentials.shared
         let harness = openAccountsSection()

@@ -148,12 +148,6 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
         }
     }
 
-    /// (Tests) Presses choice `index` as the person would.
-    func pressChoice(_ index: Int) {
-        guard let match = buttons.first(where: { $0.option.id == "choice.\(index)" }) else { return }
-        pressed(match.button)
-    }
-
     /// (Tests) Presses Send.
     func pressSend() { if let sendButton { sendPressed(sendButton) } }
 

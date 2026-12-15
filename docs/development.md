@@ -262,7 +262,7 @@ browser/
 │       ├── PrivacyReport/           # (Gap round 2) PrivacyReportRecorder (batched, third-party only, 2 s flush), PrivacyReport (entry, summary), PrivacyReportCard (aere.privacyReportCard)
 │       ├── ListenToPage/            # (Gap round 2) ListenSpeech (synthesizer seam), ListenPlan (paragraphs / sentences off-main), ListenToPage (the one session), ListenPlayerView, ListenToPageFeature (install)
 │       ├── Highlights/              # (Gap round 2) HighlightModel, HighlightsScript (aere world, CSS Custom Highlight API), HighlightsController (aereHighlights handler), HighlightsCards, HighlightDestinations
-│       ├── ReadingList/             # (Gap round 2) ReadingListModel, ReadingList (add / open / remove, caps), ReadingListViewer (sandboxed copy viewer), ReadingListViews; (2026-12-14: no longer listed in the Library drawer)
+│       ├── ReadingList/             # (Gap round 2) ReadingListModel, ReadingList (add / open / remove, caps), ReadingListViewer (sandboxed copy viewer); (2026-12-14: no longer listed in the Library drawer)
 │       ├── WebApps/                 # (Gap round 2) WebAppManifest / WebAppFetcher (credential-less, off-main), WebAppLauncher (script app in ~/Applications/Aere Web Apps), WebAppCenter (aere-webapp:// handling), WebAppWindowController, WebAppCards
 │       ├── PrivateLock/             # (Gap round 2) PrivateLockController (screen lock / saver / sleep / command, one LocalAuthentication prompt), PrivateLockView (lock card replacing the window's content view)
 │       ├── SearchSuggestions/       # (Gap round 2) SearchSuggestionPolicy (what may be sent), fetcher (ephemeral session), SearchSuggestionsController (debounce, generations); rows in the Command Bar

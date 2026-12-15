@@ -127,7 +127,7 @@ nonisolated enum ScriptletCatalog {
     /// False only when the rule has a path pattern that is valid and doesn't match the URL's path + query
     /// (a broken pattern leaves the rule applying, as it always did).
     static func pathMatches(_ pattern: String?, in url: URL) -> Bool {
-        guard let pattern, let regex = try? NSRegularExpression(pattern: pattern) else { return true }
+        guard let pattern, let regex = FilterRegexCache.regex(pattern) else { return true }
         let pathAndQuery = url.path + (url.query.map { "?" + $0 } ?? "")
         return regex.firstMatch(in: pathAndQuery, range: NSRange(pathAndQuery.startIndex..., in: pathAndQuery)) != nil
     }
@@ -161,7 +161,7 @@ nonisolated enum ScriptletCatalog {
     private static func singleDomainMatches(host: String, domain: String) -> Bool {
         if domain.hasPrefix("/") && domain.hasSuffix("/") && domain.count > 2 {
             let pattern = String(domain.dropFirst().dropLast())
-            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            guard let regex = FilterRegexCache.regex(pattern, options: [.caseInsensitive]) else {
                 return false
             }
             return regex.firstMatch(in: host, range: NSRange(host.startIndex..., in: host)) != nil

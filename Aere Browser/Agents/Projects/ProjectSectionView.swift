@@ -74,7 +74,6 @@ final class ProjectSectionView: FlippedView {
     /// The height the section needs at the width it was last laid out at.
     private(set) var preferredHeight: CGFloat = 0
 
-    static let threadHeight: CGFloat = 40
     static let tabHeight: CGFloat = 26
     /// The open project's part sits this far in under its row.
     static let indent: CGFloat = 12

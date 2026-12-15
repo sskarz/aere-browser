@@ -61,16 +61,8 @@ enum AgentPaneContext {
     // MARK: Addresses
 
     /// The address as it may be sent: http(s) only, no user name / password, no fragment; `dropQuery` also removes the
-    /// query (other tabs, history).
-    static func cleaned(_ url: URL?, dropQuery: Bool) -> String? {
-        guard let url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
-        parts.user = nil
-        parts.password = nil
-        parts.fragment = nil
-        if dropQuery { parts.query = nil }
-        return parts.url?.absoluteString
-    }
+    /// query (other tabs, history). The same rule as an agent's context (`AgentUserContext.cleaned`).
+    static func cleaned(_ url: URL?, dropQuery: Bool) -> String? { AgentUserContext.cleaned(url, dropQuery: dropQuery) }
 
     /// Text from a page, made safe to put in a message line (one line for titles).
     static func line(_ text: String, limit: Int = 200) -> String { AgentAttentionCaption.singleLine(text, limit: limit) }

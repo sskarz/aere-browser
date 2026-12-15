@@ -39,7 +39,7 @@
 //
 //  (Agents redesign PR 1, 2026-12-14) Block 1 of the page, "Your agents" (subtitle `aere.settings.agents.connectSubtitle`,
 //  "New chats start with the one you used last"): Claude Code, Codex, Antigravity, OpenCode and GitHub Copilot (Cursor
-//  is gone). Each row's status says, in plain words, how the agent signs in (`settingsLine`): "✓ Ready · signs itself in
+//  is gone). Each row's status says, in plain words, how the agent signs in (`readyLine`): "✓ Ready · signs itself in
 //  — Uses your Claude plan", "✓ Ready — Uses your Google account", "✓ Ready · uses the keys below — 2 services"; Codex's
 //  ChatGPT sign-in is its accessory line. An agent not on this Mac says "Not on this Mac yet" with "Set it up". The old
 //  "Agent programs on this Mac" section is folded into these rows: "Check again" (`aere.settings.agents.detectRefresh`)

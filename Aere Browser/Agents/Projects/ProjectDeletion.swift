@@ -5,7 +5,7 @@
 //  (Agent experience PR B) Deleting a project or a thread, with 8 s to undo (docs/design/agent-experience/design.md,
 //  "Deleting a project"; mockups 10-DeleteProject and 11-AfterDelete).
 //
-//  - "Delete Project…" (project menu, archived projects, Command Bar) opens the sheet (`ProjectDeleteSheet`): exact
+//  - "Delete Project…" (project menu, archived projects, Command Bar) opens the sheet (`ProjectDeleteSheetController`): exact
 //    counts of what goes and what stays, a warning when threads are working, and the copies with uncommitted changes
 //    with "Keep these copies" (on by default).
 //  - Delete hides the project in memory only (`AereProjects.setHidden`): it leaves every list and page, its chats

@@ -44,7 +44,6 @@ final class LibraryWindowState {
     /// What the open card's Easel / Note / Space lists were built from (ids, titles, places, Space names); a change in
     /// the workspace that alters it re-reads the stored lists (QA, #597).
     var listSignature = ""
-    var spacesSignature = ""
 }
 
 extension BrowserWindowController {
