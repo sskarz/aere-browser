@@ -120,7 +120,7 @@ nonisolated struct DatabaseSnapshotInfo: Sendable, Equatable {
 nonisolated enum BackupFiles {
     static let databaseName = "aere.sqlite"
     static let settingsName = "settings.plist"
-    /// Mirrors `EaselImageStore.folderName`, `CaptureStore.folderName` and `TabTitleStore.folderName`; a test pins the
+    /// Mirrors `EaselImageStore.folderName`, `CaptureStore.folderName` and `TabTitleFile.folderName`; a test pins the
     /// equality (these are main-actor types, this file runs off the main actor).
     static let folderNames = ["EaselImages", "Captures", "TabTitles"]
     static let pendingMarkerName = "pending-restore.json"

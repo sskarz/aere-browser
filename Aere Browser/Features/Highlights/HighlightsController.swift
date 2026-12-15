@@ -239,7 +239,7 @@ final class HighlightsController: AerePageFeature {
         notify()
     }
 
-    /// Removes a highlight known only from the store (the Library lists pages that aren't loaded).
+    /// Removes a highlight that may be known only from the store (its page isn't loaded).
     func removeStored(_ record: HighlightRecord) {
         if pages[page(of: record)] != nil {
             remove(record)
