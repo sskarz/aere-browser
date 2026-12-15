@@ -240,4 +240,52 @@ extension AgentPaneE2ETests {
                                           detail: #"{"Arguments":{"question":"OK?","command":"rm -rf ~"},"ServerName":"aere","ToolName":"ask_person"}"#)
         XCTAssertNil(AgentPanePermissionText.aereTool(agBadArgs))
     }
+
+    func testTheMonitorStopsSayingWhatTheAgentDoesWhenTheTurnEnds() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let chat = try XCTUnwrap(controller.agentPaneController.chat)
+        let id = try XCTUnwrap(chat.openSessionID)
+        let session = try XCTUnwrap(AgentSessionManager.shared.sessions[id])
+        defer { AgentMonitorCenter.shared.remove(id) }
+        try await paneSend("[ask] may I", controller: controller, window: window)
+        _ = await waitUntil(timeout: 5) { chat.pendingPermission != nil }
+        let request = try XCTUnwrap(chat.pendingPermission)
+        AgentMonitorCenter.shared.upsert(monitorEntry(session, name: "Claude Code", tab: nil))
+        chat.answerPermission(requestID: request.id, optionID: "allow")
+        let ended = await paneWaitTurn(controller)
+        XCTAssertTrue(ended)
+        let state = AgentMonitorCenter.shared.entry(for: id)?.state
+        if case .working? = state { XCTFail("still working after the turn ended") }
+    }
+
+    func testHeaderAndStepsReadWellWhileWorking() throws {
+        // The status keeps "working · 1:24" whole in a narrow side pane (it wrapped to "working ·").
+        let pane = AgentPaneView(frame: NSRect(x: 0, y: 0, width: 340, height: 600))
+        pane.titleLabel.stringValue = "A rather long project name for a coordinator"
+        pane.statusLabel.stringValue = "working · 1:24"
+        pane.layoutSubtreeIfNeeded()
+        let needed = ceil(pane.statusLabel.attributedStringValue.size().width)
+        XCTAssertGreaterThanOrEqual(pane.statusLabel.frame.width + 2, needed, "status \(pane.statusLabel.frame) needs \(needed)")
+        XCTAssertEqual(pane.statusLabel.maximumNumberOfLines, 1)
+
+        // No dangling "·" after the agent's name when no folder chip follows it.
+        let line = AgentPaneCoordinatorLine(frame: NSRect(x: 0, y: 0, width: 300, height: AgentPaneCoordinatorLine.height))
+        line.apply(agent: "Antigravity", folders: [], plansFirst: false)
+        line.layoutSubtreeIfNeeded()
+        let label = try XCTUnwrap(line.subviews.compactMap { $0 as? NSTextField }.first)
+        XCTAssertEqual(label.stringValue, "Coordinator · Antigravity")
+        line.apply(agent: "Antigravity", folders: [URL(fileURLWithPath: "/tmp/site")], plansFirst: false)
+        line.frame.size.width = 600
+        line.layoutSubtreeIfNeeded()
+        XCTAssertEqual(label.stringValue, "Coordinator · Antigravity ·")
+
+        // Antigravity's step for Aere's navigate reads as what it does.
+        let step = AgentChatToolCall(id: "s", title: "MCP Tool navigate", kind: "execute", status: .completed,
+                                     detail: #"{"Arguments":{"url":"https://example.org/"},"ServerName":"aere_5bf1d3d7","ToolName":"navigate"}"#)
+        XCTAssertEqual(AgentPanePermissionText.stepLine(step), "open a page · https://example.org/")
+        XCTAssertEqual(AgentPaneChat.workingPhrase(for: step), "using the browser")
+        XCTAssertNil(AgentPanePermissionText.stepLine(AgentChatToolCall(id: "t", title: "ls", kind: "execute", status: .completed)))
+    }
 }

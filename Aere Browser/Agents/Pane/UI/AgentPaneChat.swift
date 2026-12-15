@@ -1120,7 +1120,14 @@ final class AgentPaneChat {
         // (Review) Not the question's text (an agent's words read back as the person's), and a skip grants nothing.
         let text: String
         if let labels = question.labels(for: answer) {
-            text = "They picked: \(labels.joined(separator: ", "))"
+            // (2026-12-14) Their own words read as theirs, not as a pick from the choices.
+            let choices = Set(question.options.map(\.label))
+            let own = labels.filter { !choices.contains($0) }
+            let picked = labels.filter { choices.contains($0) }
+            var parts: [String] = []
+            if !picked.isEmpty { parts.append("They picked: \(picked.joined(separator: ", "))") }
+            if !own.isEmpty { parts.append("They answered in their own words: \(own.joined(separator: " "))") }
+            text = parts.joined(separator: "\n")
         } else {
             text = "They skipped the question without answering."
         }
@@ -1165,6 +1172,13 @@ final class AgentPaneChat {
 
     private func endTurn(outcome: TurnOutcome) {
         revealAll()
+        // (2026-12-14) The monitor stops saying what the agent was doing (its session, and the command line its agent used).
+        if let id = openSessionID { AgentAttentionModel.shared.turnEnded(id) }
+        if let pid = agentProcessIdentifier {
+            for entry in AgentMonitorCenter.shared.entries where AgentSessionCallers.session(entry.sessionID, wasStartedUnder: pid) {
+                AgentAttentionModel.shared.turnEnded(entry.sessionID)
+            }
+        }
         turnStartedAt = nil
         lastTurnEndedAt = Date()
         if !isOnScreen() { hasUnseenFinish = true }
@@ -1282,7 +1296,7 @@ final class AgentPaneChat {
 
     static func workingPhrase(for call: AgentChatToolCall) -> String {
         let title = call.title.lowercased()
-        if title.hasPrefix("aere.") || title.contains("mcp__aere") { return "using the browser" }
+        if title.hasPrefix("aere.") || title.contains("mcp__aere") || AgentPanePermissionText.aereTool(call) != nil { return "using the browser" }
         if call.kind == "execute" || call.kind.isEmpty || call.kind == "other", isAereCommand(title) { return "using the browser" }
         switch call.kind {
         case "read": return title.contains("page") ? "reading the page" : "reading files"

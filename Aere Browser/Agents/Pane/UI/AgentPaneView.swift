@@ -277,8 +277,10 @@ final class AgentPaneCoordinatorLine: FlippedView {
 
     override func layout() {
         super.layout()
+        // (2026-12-14) "Coordinator · Antigravity ·" ends in a dot only when a folder chip follows it.
+        let full = (label.accessibilityValue() as? String) ?? label.stringValue.replacingOccurrences(of: " ·", with: "", options: [.anchored, .backwards])
+        label.stringValue = full + " ·"
         let lw = min(bounds.width * 0.5, ceil(label.attributedStringValue.size().width) + 6)
-        label.frame = NSRect(x: 0, y: 5, width: lw, height: 16)
         var x = lw + 4
         let modeWidth = modeChip.intrinsicContentSize.width
         let room = bounds.width - modeWidth - 8
@@ -288,6 +290,8 @@ final class AgentPaneCoordinatorLine: FlippedView {
             if !chip.isHidden { chip.frame = NSRect(x: x, y: 1, width: w, height: AgentPanePillButton.height) }
             x += w + 4
         }
+        if folderChips.allSatisfy(\.isHidden) { label.stringValue = full }
+        label.frame = NSRect(x: 0, y: 5, width: lw, height: 16)
         modeChip.frame = NSRect(x: max(lw + 4, bounds.width - modeWidth), y: 1, width: modeWidth, height: AgentPanePillButton.height)
     }
 }
@@ -426,6 +430,9 @@ final class AgentPaneView: ScribbleDrawnView {
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.maximumNumberOfLines = 1
         ScribbleLabels.identify(statusLabel, "aere.agentPane.status", label: "Agent state")
+        statusLabel.maximumNumberOfLines = 1
+        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.cell?.wraps = false
         placementButton.toolTip = "Open as a tab"
         placementButton.setAccessibilityValue("side")
         historyButton.toolTip = "Earlier chats"
@@ -609,7 +616,11 @@ final class AgentPaneView: ScribbleDrawnView {
         let moreWidth: CGFloat = isCoordinator ? 30 : 0
         let titleWidth = max(20, leftmostButton - 8 - titleX - moreWidth)
         // The status sits beside the title, clear of the title's underline.
-        let titleText = min(titleWidth * 0.7, ceil(titleLabel.attributedStringValue.size().width) + 6)
+        // (2026-12-14) The status keeps room for "working · 1:24" (in a narrow side pane it wrapped and showed only
+        // "working ·"); the title gives way first, down to a short stub.
+        let statusWanted = min(110, ceil(statusLabel.attributedStringValue.size().width) + 4)
+        let titleRoom = max(min(titleWidth * 0.7, 60), titleWidth - 6 - statusWanted)
+        let titleText = min(titleRoom, ceil(titleLabel.attributedStringValue.size().width) + 6)
         titleLabel.frame = NSRect(x: titleX, y: 12, width: titleText, height: 20)
         coordinatorMoreButton.frame = NSRect(x: titleX + titleText + 2, y: 10, width: 26, height: 22)
         statusLabel.frame = NSRect(x: titleX + titleText + 6 + moreWidth, y: 16, width: max(0, titleWidth - titleText - 6), height: 15)

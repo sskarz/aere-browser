@@ -151,6 +151,14 @@ final class AgentMonitorPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
+    /// Screen rects of the Agent panes open on the side of visible windows (not as a tab: then the pane is the page).
+    static func openAgentPaneRects() -> [NSRect] {
+        AgentPaneController.all.compactMap { controller in
+            guard let view = controller.view, let window = view.window, window.isVisible, !view.isHidden, !view.isInTab else { return nil }
+            return window.convertToScreen(view.convert(view.bounds, to: nil))
+        }
+    }
+
     /// Starts the press guard (the panel appeared or its buttons moved).
     func armPressGuard() {
         pressGuardUntil = ProcessInfo.processInfo.systemUptime + AgentMonitorController.pressGuardSeconds
@@ -169,8 +177,17 @@ final class AgentMonitorPanel: NSPanel {
         if firstPlacement {
             let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
                 ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-            origin = NSPoint(x: visible.maxX - AgentMonitorLayout.screenMargin - size.width + outset,
-                             y: visible.minY + AgentMonitorLayout.screenMargin - outset)
+            var x = visible.maxX - AgentMonitorLayout.screenMargin - size.width + outset
+            let y = visible.minY + AgentMonitorLayout.screenMargin - outset
+            // (2026-12-14) Not over an open Agent pane on the side (it covered the permission card's buttons and the
+            // composer): it starts just left of the pane instead, when there's room there.
+            for pane in Self.openAgentPaneRects() {
+                let target = NSRect(x: x, y: y, width: size.width, height: size.height)
+                guard target.intersects(pane) else { continue }
+                let left = pane.minX - AgentMonitorLayout.screenMargin - size.width + outset
+                if left >= visible.minX { x = left }
+            }
+            origin = NSPoint(x: x, y: y)
         } else {
             origin = NSPoint(x: frame.maxX - size.width, y: frame.minY)
         }

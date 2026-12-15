@@ -506,10 +506,13 @@ final class AgentPaneToolStepView: FlippedDrawnView {
     }
 
     private func apply() {
-        let title = NSMutableAttributedString(string: AgentPaneToolKind.verb(for: call) + "  ", attributes: [
+        // (2026-12-14) A call of Aere's own tools reads as what it does ("Aere  open a page · https://…").
+        let aereLine = AgentPanePermissionText.stepLine(call)
+        let title = NSMutableAttributedString(string: (aereLine == nil ? AgentPaneToolKind.verb(for: call) : "Aere") + "  ", attributes: [
             .font: AereTheme.nsBodyFont(size: 12.5, weight: .bold), .foregroundColor: AereTheme.Swatch.ink.nsColor,
         ])
-        let shown = call.title.isEmpty ? call.kind : AgentAttentionCaption.singleLine(call.title, limit: 160)
+        let shown = aereLine.map { AgentAttentionCaption.singleLine($0, limit: 160) }
+            ?? (call.title.isEmpty ? call.kind : AgentAttentionCaption.singleLine(call.title, limit: 160))
         title.append(NSAttributedString(string: shown, attributes: [
             .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
             .foregroundColor: (call.status == .failed ? AereTheme.Swatch.accent : AereTheme.Swatch.inkSecondary).nsColor,
