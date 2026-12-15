@@ -404,6 +404,7 @@ final class AgentPaneController {
         pane.transcript.onOpenLink = { [weak self] url in self?.openLink(url) }
         // (PR 4) The coordinator chat's header and cards.
         pane.transcript.onCardAction = { [weak self] card, action in self?.cardAction(card, action) }
+        pane.transcript.onCardWords = { [weak self] card, words in self?.cardWords(card, words) }
         pane.onCoordinatorMore = { [weak self] view in self?.coordinatorMorePressed(view) }
         pane.onCoordinatorFolder = { url in
             if AgentPaneController.testRevealsInFinder { NSWorkspace.shared.activateFileViewerSelecting([url]) }
@@ -501,7 +502,7 @@ final class AgentPaneController {
             pane.unavailableLabel.stringValue = "Agents are switched off. Turn them on to chat with a coding agent (Claude Code, Codex, Antigravity or Copilot) here. It's the same switch as Settings ▸ AI Agents ▸ Let AI agents use Aere."
             pane.titleLabel.stringValue = "Agent"
             pane.headerLogo.logo = nil
-            pane.statusLabel.stringValue = "off"
+            pane.status = "off"
             pane.setExternalRows([])
             pane.showsChatStrip = false
             refreshChips()
@@ -564,7 +565,7 @@ final class AgentPaneController {
         choicesLoaded = true
         if chat == nil {
             pane.empty.show(noAgent: readyChoices.isEmpty)
-            pane.statusLabel.stringValue = readyChoices.isEmpty ? "no agent ready" : "new chat"
+            pane.status = readyChoices.isEmpty ? "no agent ready" : "new chat"
             pane.needsLayout = true
             scheduleAutoStart()
         }
@@ -603,33 +604,33 @@ final class AgentPaneController {
         switch chat?.phase {
         case nil where AereSettings.shared.agentsEnabled && chats.count >= Self.maxChats:
             // (Review) Full: say so, rather than a box that does nothing.
-            pane.statusLabel.stringValue = "\(Self.maxChats) chats open"
+            pane.status = "\(Self.maxChats) chats open"
         case nil:
-            pane.statusLabel.stringValue = !AereSettings.shared.agentsEnabled ? "off"
+            pane.status = !AereSettings.shared.agentsEnabled ? "off"
                 : (choicesLoaded && readyChoices.isEmpty ? "no agent ready" : "new chat")
         case .idle, .starting:
-            pane.statusLabel.stringValue = chat?.startingNote ?? "starting…"
+            pane.status = chat?.startingNote ?? "starting…"
             pane.composer.placeholder = "Starting \(name)…"
         case .ready:
-            pane.statusLabel.stringValue = "ready"
+            pane.status = "ready"
             pane.composer.placeholder = "Ask \(name)…"
         case .waiting:
-            pane.statusLabel.stringValue = AgentRunSlots.shared.isUnderPressure ? "waiting for memory" : "waiting for a free slot"
+            pane.status = AgentRunSlots.shared.isUnderPressure ? "waiting for memory" : "waiting for a free slot"
             pane.composer.placeholder = "Your message starts as soon as a slot is free…"
         case .resting:
-            pane.statusLabel.stringValue = "resting"
+            pane.status = "resting"
             pane.composer.placeholder = "Ask \(name)… it picks up where it left off"
         case .running where isWaitingForYou:
-            pane.statusLabel.stringValue = "waiting for you"
+            pane.status = "waiting for you"
             pane.composer.placeholder = "Answer the card to let \(name) go on…"
         case .running:
-            pane.statusLabel.stringValue = "working · \(Self.elapsed(chat?.turnStartedAt))"
+            pane.status = "working · \(Self.elapsed(chat?.turnStartedAt))"
             pane.composer.placeholder = "Steer \(name) after this turn…"
         case .failed(let why):
-            pane.statusLabel.stringValue = AgentAttentionCaption.singleLine(why, limit: 60)
+            pane.status = AgentAttentionCaption.singleLine(why, limit: 60)
             pane.composer.placeholder = "Start a new chat to try again"
         case .closed:
-            pane.statusLabel.stringValue = "ended"
+            pane.status = "ended"
         }
         // (Agents redesign PR 2) The new chat box asks the same thing whatever the agent (it may still be starting).
         if chat == nil, chats.count >= Self.maxChats {
@@ -2208,8 +2209,14 @@ final class AgentPaneController {
         let entries = AgentMonitorCenter.shared.entries
         var rows: [AgentPaneExternalRow] = []
         var seen = Set<AgentSessionID>()
+        // (2026-12-14) This chat's own agent driving the browser through the `aere` command line (its skill) is this
+        // chat's work, not "another agent": no row with Take over / Stop for it (its steps show in the transcript).
+        // Another pane chat's agent doing the same (a project's thread) keeps its row, named for that chat ("t2 · …").
+        let paneChats = ProjectSpaces.allChats.compactMap { chat in chat.agentProcessIdentifier.map { (chat, $0) } }
         for entry in entries where entry.sessionID != mine {
             guard let session = AgentSessionManager.shared.sessions[entry.sessionID], session.agent.kind != .pane else { continue }
+            let owner = paneChats.first { AgentBridgeCLI.shared.session(entry.sessionID, wasStartedUnder: $0.1) }?.0
+            if let owner, owner === chat { continue }
             seen.insert(entry.sessionID)
             let row: AgentPaneExternalRow
             if let existing = externalRows[entry.sessionID] {
@@ -2242,9 +2249,11 @@ final class AgentPaneController {
             case .done: state = "done"
             case .failed(let reason): state = "failed: \(reason)"
             }
-            row.show(summary: "\(AgentAttentionCaption.singleLine(entry.agentName, limit: 30)) · \(state)", history: history)
-            row.watchButton.isHidden = entry.tabID == nil
-            row.takeOverButton.isHidden = entry.tabID == nil
+            let ownerName = owner.map { ProjectSpaces.threadID(of: $0) ?? ProjectSpaces.title(of: $0) }
+            let name = AgentAttentionCaption.singleLine(entry.agentName, limit: 60)
+            // The line cuts its own tail to the pane's width; the name keeps its words ("…(aere command line)").
+            row.show(summary: "\(ownerName.map { "\(AgentAttentionCaption.singleLine($0, limit: 30)) · " } ?? "")\(name) · \(state)", history: history,
+                     canWatch: entry.tabID != nil)
             rows.append(row)
         }
         for id in externalRows.keys where !seen.contains(id) {
@@ -2280,8 +2289,13 @@ final class AgentPaneController {
     }
 
     @objc private func externalStopPressed(_ sender: NSView) {
-        guard let id = sessionID(of: sender), let tab = AgentMonitorCenter.shared.entry(for: id)?.tabID else { return }
-        AgentSessionManager.shared.stop(tab: tab)
+        guard let id = sessionID(of: sender) else { return }
+        // (2026-12-14) A session with no tab yet stops too (Stop showed and did nothing).
+        if let tab = AgentMonitorCenter.shared.entry(for: id)?.tabID {
+            AgentSessionManager.shared.stop(tab: tab)
+        } else {
+            AgentSessionManager.shared.sessions[id]?.stop()
+        }
     }
 
     // MARK: History (the agent's own earlier chats)
@@ -2372,7 +2386,7 @@ final class AgentPaneController {
         }
         // Never a second process on a session another window's chat is using (or is starting on).
         if Self.sessionInUse(session.id, besides: self) {
-            pane.statusLabel.stringValue = "open in another window"
+            pane.status = "open in another window"
             browser?.rootView.pageNotice.show("That chat is open in another window.", kind: .problem)
             return
         }

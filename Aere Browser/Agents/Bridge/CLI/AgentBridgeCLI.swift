@@ -64,6 +64,12 @@ final class AgentBridgeCLI {
 
     private init() {}
 
+    /// (2026-12-14) Whether session `id` (command line or MCP) was used from a program started under process `pid`
+    /// (an Agent pane chat's own agent running `aere …` through its skill).
+    func session(_ id: AgentSessionID, wasStartedUnder pid: pid_t) -> Bool {
+        AgentSessionCallers.session(id, wasStartedUnder: pid)
+    }
+
     /// Open command-line sessions by client id (tests).
     var sessionIDs: [String: AgentSessionID] { sessions.mapValues(\.handle.id) }
 
@@ -303,7 +309,10 @@ final class AgentBridgeCLI {
             throw AgentError(code: .internalError, message: "Aere's agent sessions aren't running.", nextStep: "Try again in a moment.")
         }
         if let existing = sessions[clientID] {
-            if provider.openSessionIDs.contains(existing.handle.id) { return existing.handle }
+            if provider.openSessionIDs.contains(existing.handle.id) {
+                AgentSessionCallers.note(existing.handle.id, caller: caller)
+                return existing.handle
+            }
             sessions[clientID] = nil  // ended elsewhere (Agents off, the user stopped it): ask again
         }
         if let task = opening[clientID] { return try await waitForOpening(task, clientID: clientID) }
@@ -324,6 +333,7 @@ final class AgentBridgeCLI {
         defer { opening[clientID] = nil; openingWaiters[clientID] = nil }
         let handle = try await waitForOpening(task, clientID: clientID)
         sessions[clientID] = CLISession(handle: handle, lastCallAt: Date())
+        AgentSessionCallers.note(handle.id, caller: caller)
         return handle
     }
 

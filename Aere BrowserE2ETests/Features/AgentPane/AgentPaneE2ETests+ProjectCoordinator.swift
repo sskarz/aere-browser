@@ -252,6 +252,11 @@ extension AgentPaneE2ETests {
         controller.refreshProjectDesk()
         XCTAssertFalse(desk.threadsPanel.backButton.isHidden)
         window.layoutIfNeeded()
+        // (2026-12-14) Laid out when it shows: it kept a zero frame (cut off) before.
+        let back = desk.threadsPanel.backButton
+        XCTAssertGreaterThanOrEqual(back.frame.width, back.textWidth, "the whole link shows: \(back.frame)")
+        XCTAssertTrue(desk.threadsPanel.bounds.contains(back.frame))
+        XCTAssertGreaterThanOrEqual(back.frame.minY, desk.threadsPanel.search.frame.maxY, "under the search field")
         // (PR 97 review) The bubble itself starts with Aere's "From …" line (no second one under it).
         let shownRow = driver.findView(identifier: "aere.agentPane.message.\(first.id)", in: window)
         XCTAssertEqual(shownRow?.accessibilityLabel(), "From the coordinator")

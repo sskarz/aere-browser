@@ -89,7 +89,7 @@ extension AgentPaneE2ETests {
                                                            caption: "Reading the page", state: .working, isPaused: false,
                                                            startedAt: Date()))
         let row = try await waitForView("aere.agentPane.external.0", in: window)
-        XCTAssertTrue((row as? ScribbleNSButton)?.title.contains("Claude Code · Reading the page") ?? false)
+        XCTAssertTrue((row as? NSButton)?.title.contains("Claude Code · Reading the page") ?? false)
         paneClick(row, in: window)
         XCTAssertEqual(row.accessibilityValue() as? String, "expanded")
         await paneSnapshot(window, "agent-pane-external")

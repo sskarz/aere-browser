@@ -551,7 +551,9 @@ enum ProjectCoordinator {
             }
             let card = AgentPaneCard(kind: .permission(
                 thread: thread.projectKey, threadTitle: threadLabel(thread), requestID: request.id,
-                tool: AgentAttentionCaption.singleLine(request.toolCall.title, limit: 200), toolKind: request.toolCall.kind,
+                // (2026-12-14) Aere's own tools (a thread's Antigravity asks before ask_person) in words, not raw JSON.
+                tool: AgentAttentionCaption.singleLine(AgentPanePermissionText.aereSummary(request.toolCall) ?? request.toolCall.title, limit: 200),
+                toolKind: request.toolCall.kind,
                 offersAlways: wouldHold(request, in: thread), answer: nil))
             permissionCards[cardKey(thread, request.id)] = (coordinator.projectKey, card.id)
             coordinator.appendCard(card)
@@ -588,6 +590,18 @@ enum ProjectCoordinator {
               let request = thread.permissionQueue.first, request.id == requestID, request.question != nil,
               request.options.contains(where: { $0.id == optionID }) else { return false }
         thread.answerPermission(requestID: requestID, optionID: optionID)
+        return true
+    }
+
+    /// (2026-12-14) A question card's own-answer field: answers the thread's question in the person's words (only while
+    /// it is the one the thread waits on, and only a question that takes words).
+    @discardableResult
+    static func answerQuestion(thread key: UUID, requestID: String, words: [String]) -> Bool {
+        guard let thread = ProjectSpaces.allChats.first(where: { $0.projectKey == key }),
+              let request = thread.permissionQueue.first, request.id == requestID,
+              let question = request.question, question.allowsOther, !question.isSecret,
+              !words.isEmpty else { return false }
+        thread.answerQuestion(requestID: requestID, words: words)
         return true
     }
 

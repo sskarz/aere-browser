@@ -346,6 +346,7 @@ final class AgentMCPServer {
                 throw CancellationError()
             }
             session = handle
+            AgentSessionCallers.note(handle.id, caller: caller)
             return handle
         } catch {
             opening = nil

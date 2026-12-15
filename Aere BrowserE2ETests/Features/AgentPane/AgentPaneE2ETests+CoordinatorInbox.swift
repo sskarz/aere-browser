@@ -254,6 +254,44 @@ extension AgentPaneE2ETests {
     }
     // MARK: Decision cards
 
+    /// (2026-12-14) The coordinator chat's question card takes the person's own words too (it only had the choices).
+    func testACoordinatorQuestionCardTakesThePersonsOwnWords() async throws {
+        let rig = paneRig()
+        let (controller, window, space) = try inboxProject("own-words-site")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
+        let thread = try await startPersonThread(controller, space.id, task: "[question] pick a library")
+        _ = await waitUntil(timeout: 8) { thread.pendingPermission?.question != nil }
+        _ = await waitUntil(timeout: 3) { self.inboxCards(coordinator).contains { if case .question = $0.kind { true } else { false } } }
+        let card = try XCTUnwrap(inboxCards(coordinator).last { if case .question = $0.kind { true } else { false } })
+        let entry = try XCTUnwrap(coordinator.entries.first { if case .card(let c) = $0.kind { c.id == card.id } else { false } })
+        let row = AgentPaneCardRow(entry: entry)
+        row.frame = NSRect(x: 0, y: 0, width: 420, height: row.height(forWidth: 420))
+        row.layoutSubtreeIfNeeded()
+        let field = try XCTUnwrap(row.otherField, "an own-answer field")
+        XCTAssertEqual(field.identifier?.rawValue, "aere.card.\(entry.id).otherField")
+        XCTAssertEqual(field.placeholderString, "Or your own answer…")
+        XCTAssertNotNil(row.button(for: "choice.0"))
+        XCTAssertNotNil(row.button(for: "other"), "Send")
+        XCTAssertNotNil(row.button(for: "skip"))
+        XCTAssertGreaterThan(field.frame.width, 100)
+        for button in row.buttons { XCTAssertFalse(button.frame.intersects(field.frame), "\(button.title) clear of the field") }
+        // An empty field sends nothing; words answer the thread's question.
+        var sent: [String] = []
+        row.onWords = { _, words in sent = words }
+        row.sendOwnAnswer("   ")
+        XCTAssertTrue(sent.isEmpty)
+        row.onWords = { card, words in controller.agentPaneController.cardWords(card, words) }
+        row.sendOwnAnswer("Temporal, please")
+        _ = await waitUntil(timeout: 5) { thread.entries.contains { if case .agent(let t) = $0.kind { t.contains("Answer: Temporal, please") } else { false } } }
+        XCTAssertNil(thread.pendingPermission)
+        _ = await waitUntil(timeout: 3) {
+            if case .question(_, _, _, _, let answer)? = coordinator.card(card.id)?.kind { answer != nil } else { false }
+        }
+        if case .question(_, _, _, _, let answer)? = coordinator.card(card.id)?.kind { XCTAssertEqual(answer, "Answered: Temporal, please") }
+        window.layoutIfNeeded()
+        _ = rig
+    }
+
     func testAThreadsOwnQuestionIsACardInThePaneAndTheCoordinatorChat() async throws {
         let rig = paneRig()
         let (controller, window, space) = try inboxProject("question-site")

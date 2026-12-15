@@ -53,6 +53,10 @@ final class FakePaneChatClient: AgentChatClient {
     /// Whether it promises a `.turnEnded` marker (it never sends one; only the promise is read).
     nonisolated let sendsTurnEnded: Bool
 
+    /// (Chat UI while agents work) The "agent program" pid the pane sees (nil: none, like a test double).
+    nonisolated(unsafe) var fakeProcessIdentifier: Int32?
+    nonisolated var processIdentifier: Int32? { fakeProcessIdentifier }
+
     init(kind: AgentPaneAgentKind, sendsTurnEnded: Bool = false) {
         self.kind = kind
         self.sendsTurnEnded = sendsTurnEnded
@@ -262,6 +266,31 @@ final class FakePaneChatClient: AgentChatClient {
                 await pause()
             }
             return .endTurn
+        }
+        if message.contains("[late-tools]") {
+            // (Chat UI while agents work) Like Antigravity: a step finishes after the text that followed it, and one
+            // never says it finished before the turn ends.
+            emit(.toolCall(AgentChatToolCall(id: "a1", title: "aere read --mode text", kind: "execute", status: .inProgress)))
+            await pause()
+            emit(.messageChunk("Reading the page. "))
+            await pause()
+            emit(.toolCallUpdate(AgentChatToolCall(id: "a1", title: "", kind: "execute", status: .completed, output: "Page text")))
+            emit(.toolCall(AgentChatToolCall(id: "a2", title: "start_thread", kind: "other", status: .inProgress)))
+            await pause()
+            emit(.messageChunk("Done."))
+            return .endTurn
+        }
+        if message.contains("[aere-ask]") {
+            // (Chat UI while agents work) Antigravity asks before every MCP tool, Aere's ask_person too, in raw JSON.
+            emit(.permissionRequest(AgentChatPermissionRequest(
+                id: "p\(prompts.count)", toolCall: AgentChatToolCall(id: "t8", title: "mcp_aere_ask_person", kind: "other", status: .pending,
+                                                                    detail: #"{"options":["Yes","No"],"question":"Ship it today?"}"#),
+                options: [.init(id: "allow", name: "Allow once", kind: "allow_once"),
+                          .init(id: "reject", name: "Reject", kind: "reject_once")])))
+            let answer = await withCheckedContinuation { self.permissionWaiter = $0 }
+            answers.append(answer)
+            if case .selected(let option) = answer { emit(.messageChunk("Answer: \(option)")) }
+            return answer == .cancelled ? .cancelled : .endTurn
         }
         if message.contains("[question]") {
             // (Decision cards) The agent's own question (as Claude Code's AskUserQuestion arrives).
