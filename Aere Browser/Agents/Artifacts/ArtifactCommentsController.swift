@@ -188,21 +188,24 @@ final class ArtifactCommentsController: NSObject {
         look.canPick = targets.count > 1
         look.isBusy = ArtifactCommentSending.waking[artifactID] != nil
         look.isProblem = !look.isBusy && (problem != nil || !drafts.isEmpty && ArtifactCommentSending.cameBack[artifactID] != nil)
-        look.caption = caption(artifactID, drafts: drafts, sent: sent)
+        look.caption = caption(artifactID, artifact: artifact, drafts: drafts, sent: sent)
+        // (SEC-R2) The whole message, exactly as Send sends it.
+        look.message = drafts.isEmpty ? nil : ArtifactComment.message(artifact, drafts)
         tray.show(look)
         viewer?.needsLayout = true
         track()
         placeAll()
     }
 
-    private func caption(_ id: UUID, drafts: [ArtifactComment], sent: [ArtifactComment]) -> String {
+    private func caption(_ id: UUID, artifact: AereArtifact, drafts: [ArtifactComment], sent: [ArtifactComment]) -> String {
         if let who = ArtifactCommentSending.waking[id] { return "Starting \(who)…" }
         if let problem = problem ?? (drafts.isEmpty ? nil : ArtifactCommentSending.cameBack[id]) { return problem }
         func count(_ n: Int) -> String { n == 1 ? "1 comment" : "\(n) comments" }
         if !drafts.isEmpty {
             let versions = Set(drafts.map(\.version)).sorted()
             let on = versions.count == 1 ? "v\(versions[0])" : versions.count == 2 ? "v\(versions[0]) and v\(versions[1])" : "v\(versions[0]) to v\(versions[versions.count - 1])"
-            return "\(count(drafts.count)) on \(on)" + (sent.isEmpty ? "" : " · \(sent.count) sent")
+            // (SEC-R2) The message's own header (the artifact and its title, as the agent gets them) before Send.
+            return "\(count(drafts.count)) on \(ArtifactComment.header(artifact, versions: on))" + (sent.isEmpty ? "" : " · \(sent.count) sent")
         }
         if !sent.isEmpty {
             let who = Set(sent.map { Self.spoken($0.sentTo) })

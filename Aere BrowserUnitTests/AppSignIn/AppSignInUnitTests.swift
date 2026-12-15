@@ -111,10 +111,55 @@ final class AppSignInUnitTests: AereUnitTestCase {
     func testTitleNamesTheSiteAndTheHintOnlyWhatWasInFront() {
         XCTAssertEqual(AppSignInWindowController.title(host: "accounts.google.com"), "Signing in to accounts.google.com")
         XCTAssertEqual(AppSignInWindowController.title(host: ""), "Signing in for an app")
-        XCTAssertEqual(AppSignInWindowController.appHint(appName: "Slack"), "Opened while Slack was in front")
-        XCTAssertEqual(AppSignInWindowController.appHint(appName: "Line\nBreak"), "Opened while Line Break was in front")
+        // (Nightly 2026-12-15, SEC-W3) The app in front isn't necessarily the one asking: the hint says so.
+        XCTAssertEqual(AppSignInWindowController.appHint(appName: "Slack"),
+                       "Started while Slack was in front. Aere can't tell which app asked.")
+        XCTAssertEqual(AppSignInWindowController.appHint(appName: "Line\nBreak"),
+                       "Started while Line Break was in front. Aere can't tell which app asked.")
         XCTAssertNil(AppSignInWindowController.appHint(appName: nil))
         XCTAssertNil(AppSignInWindowController.appHint(appName: " "))
+        // A pop-up's title is never the page's own title: only the site on screen.
+        XCTAssertEqual(AppSignInWindowController.popupTitle(host: "accounts.google.com"), "Sign-in window: accounts.google.com")
+        XCTAssertEqual(AppSignInWindowController.popupTitle(host: ""), "Sign-in window")
+    }
+
+    /// (Nightly 2026-12-15, SEC-W2/SEC-W1) The site row and lock read like the address pill: a pending page-started
+    /// address never shows, and a page let through despite its certificate never gets the lock.
+    func testSiteRowNamesThePageOnScreenAndItsRealSecurity() {
+        let a = URL(string: "https://login.example.com/")!, b = URL(string: "https://accounts.google.com:8444/")!
+        let state = TabWebState()
+        // The first load (the app's own address, asked for by Aere): shown at once, lock by scheme until it arrives.
+        state.url = a
+        var row = AppSignInWindowController.siteRow(state: state, fallback: a)
+        XCTAssertEqual(row.url, a)
+        XCTAssertTrue(row.isSecure)
+        // On screen over https with only secure content.
+        state.currentItemURL = a
+        state.hasOnlySecureContent = true
+        row = AppSignInWindowController.siteRow(state: state, fallback: a)
+        XCTAssertTrue(row.isSecure)
+        // The page starts a load that never answers: the row still names the page on screen.
+        state.url = b
+        state.urlIsUncommittedPageNavigation = true
+        row = AppSignInWindowController.siteRow(state: state, fallback: a)
+        XCTAssertEqual(row.url, a)
+        XCTAssertEqual(URLDisplay.host(of: row.url), "login.example.com")
+        XCTAssertEqual(AppSignInWindowController.title(host: URLDisplay.host(of: row.url)), "Signing in to login.example.com")
+        // A certificate exception (or mixed content): not secure, whatever the scheme.
+        state.url = a
+        state.urlIsUncommittedPageNavigation = false
+        state.usesCertificateException = true
+        XCTAssertFalse(AppSignInWindowController.siteRow(state: state, fallback: a).isSecure)
+        state.usesCertificateException = false
+        state.hasOnlySecureContent = false
+        XCTAssertFalse(AppSignInWindowController.siteRow(state: state, fallback: a).isSecure)
+        // A pop-up that has shown nothing yet names nothing and has no lock.
+        let popup = TabWebState()
+        popup.url = b
+        popup.urlIsUncommittedPageNavigation = true
+        row = AppSignInWindowController.siteRow(state: popup, fallback: nil)
+        XCTAssertNil(row.url)
+        XCTAssertFalse(row.isSecure)
     }
 
     func testOnlyALaunchForASignInWithNoLinksHoldsWindowsBack() {

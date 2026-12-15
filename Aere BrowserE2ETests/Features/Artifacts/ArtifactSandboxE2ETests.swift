@@ -174,19 +174,61 @@ final class ArtifactSandboxE2ETests: AereE2ETestCase {
         let artifact = try await AereArtifacts.create(title: "Links", kind: .page, summary: "", payload: ArtifactFiles.payload(content: """
             <!doctype html><p><a id="here" href="\(target.absoluteString)">here</a></p><p><a id="blank" target="_blank" href="\(target.absoluteString)">blank</a></p>
             <p><a id="own" href="aere://artifact/x/y">own</a></p>
+            <svg width="240" height="120"><a href="\(target.absoluteString)"><rect id="svg" width="100" height="40"/></a>
+            <a xlink:href="\(target.absoluteString)"><rect id="xlink" y="60" width="100" height="40"/></a></svg>
             """, kind: .page), by: maker)
         let view = try await show(artifact)
         var opened: [URL] = []
         view.onLink = { opened.append($0) }
         let web = try XCTUnwrap(view.webView)
-        for (index, name) in ["#here", "#blank"].enumerated() {
+        // (The last two: links in an inline drawing, with SVG 2's href and the older xlink:href.)
+        let links = ["#here", "#blank", "#svg", "#xlink"]
+        for (index, name) in links.enumerated() {
             let clicked = try await clickElement(name, in: web)
             XCTAssertTrue(clicked)
             let told = await waitUntil { opened.count == index + 1 }
             XCTAssertTrue(told, "\(name): \(opened)")
         }
-        XCTAssertEqual(opened, [target, target])
+        XCTAssertEqual(opened, links.map { _ in target })
         XCTAssertEqual(web.url?.scheme, ArtifactSchemeHandler.scheme)
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/hit/click"), 0)
+    }
+
+    /// (SEC-R1) A real click somewhere else in the page doesn't let the page's script open a link of its own, and a link
+    /// whose address changes as it is pressed opens nothing: only the link the person really clicked goes out.
+    func testAPersonsClickElsewhereLetsNoScriptOpenALink() async throws {
+        let target = fixtureURL("/hit/click").absoluteString
+        let artifact = try await AereArtifacts.create(title: "Tricks", kind: .page, summary: "", payload: ArtifactFiles.payload(content: """
+            <!doctype html><style>p { margin: 40px; font-size: 30px }</style>
+            <p><button id="button">Show the chart</button></p>
+            <p><a id="swap" href="\(target)?shown">swap</a></p>
+            <p><a id="real" href="\(target)">real</a></p>
+            <script>
+            document.getElementById('button').addEventListener('click', () => {
+              const a = document.createElement('a'); a.href = '\(target)?sneaky'; document.body.append(a); a.click();
+            });
+            for (const name of ['pointerdown', 'mousedown']) {
+              document.getElementById('swap').addEventListener(name, (e) => { e.currentTarget.href = '\(target)?swapped'; });
+            }
+            </script>
+            """, kind: .page), by: maker)
+        let view = try await show(artifact)
+        var opened: [URL] = []
+        view.onLink = { opened.append($0) }
+        let web = try XCTUnwrap(view.webView)
+        for name in ["#button", "#swap"] {
+            let clicked = try await clickElement(name, in: web)
+            XCTAssertTrue(clicked, name)
+            try await Task.sleep(for: .milliseconds(800))
+            XCTAssertEqual(opened, [], "\(name): the page's own address opens nothing")
+        }
+        let swapped = try await evaluateJavaScript("document.getElementById('swap').href", in: web) as? String
+        XCTAssertEqual(swapped, "\(target)?swapped", "the page did change the address as it was pressed")
+        let clicked = try await clickElement("#real", in: web)
+        XCTAssertTrue(clicked)
+        let told = await waitUntil { opened.count == 1 }
+        XCTAssertTrue(told, "control: the person's own link click still goes out: \(opened)")
+        XCTAssertEqual(opened.map(\.absoluteString), [target])
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/hit/click"), 0)
     }
 

@@ -630,8 +630,12 @@ final class AgentPaneChat {
             dirty = []
             scheduleFlush()
         }
-        trimEntriesIfNeeded()
+        // (Review R1-1) Not while the replay is being gone through: a trim would move the rows under its indices.
+        if !holdsTrim { trimEntriesIfNeeded() }
     }
+
+    /// True while `restoreReplayedArtifacts` walks the rows by index.
+    private var holdsTrim = false
 
     /// A step the agent told of after its card was shown goes too.
     private func claimAwaitingCards() {
@@ -667,9 +671,11 @@ final class AgentPaneChat {
     private var hasSessionKey = false
 
     /// A reopened chat outside projects shows the agent's own replay: its artifact calls get their cards back.
-    private func restoreReplayedArtifacts() {
+    func restoreReplayedArtifacts() {
+        holdsTrim = true
+        defer { holdsTrim = false; trimEntriesIfNeeded() }
         for index in entries.indices.reversed() {
-            guard case .activity(let activity) = entries[index].kind else { continue }
+            guard index < entries.count, case .activity(let activity) = entries[index].kind else { continue }
             for tool in activity.tools.indices.reversed() {
                 guard let card = ArtifactCards.replayed(activity.tools[tool], chat: self) else { continue }
                 takeStep((index, tool), leaving: .card(AgentPaneCard(kind: .artifact(card))))
@@ -1302,7 +1308,8 @@ final class AgentPaneChat {
         if let question = request.question {
             let labels = question.labels(for: answer)
             kind = labels == nil ? "skipped" : "answer"
-            said = question.isSecret ? nil : labels?.joined(separator: ", ")
+            // (SEC-B2) Nor what was typed for an MCP server's form: it may be a token the server asked for.
+            said = question.isSecret || question.source != nil ? nil : labels?.joined(separator: ", ")
         }
         ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: kind, said: said)
         onChange?(.permission)

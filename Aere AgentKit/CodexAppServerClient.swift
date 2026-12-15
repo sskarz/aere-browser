@@ -757,11 +757,14 @@ public actor CodexAppServerClient: AgentChatClient {
                 return
             }
             if !fields.isEmpty {
-                guard let form = AgentChatQuestionForms.fields(fromElicitation: params),
+                guard var form = AgentChatQuestionForms.fields(fromElicitation: params),
                       permissions.count + questionRuns.count < Self.maxPendingPermissions else {
                     channel.reply(to: id, result: ["action": "decline"])
                     return
                 }
+                // (Review R3-4 / SEC-B2) The server asks, not Codex: its cards say so.
+                let server = String(AgentChatText.line((params["serverName"] as? String) ?? "").prefix(60))
+                for index in form.indices { form[index].question.source = server.isEmpty ? "An MCP server" : server }
                 askNext((id, .form(form), form.map(\.question), []))
                 return
             }

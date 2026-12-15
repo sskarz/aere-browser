@@ -2503,6 +2503,11 @@ final class AgentPaneController {
             guard let self, generation == self.historyGeneration, self.historyWaitArmed, !self.historyLoading else { return }
             self.historyWaitArmed = false
             self.historyMorePending = false
+            // (Review R3-2) It started while the menu was closed: the next open loads as usual, with no error.
+            switch self.chat?.phase {
+            case .resting?, .idle?, .starting?: break
+            default: return
+            }
             if self.historyPage == nil {
                 self.historyError = "\(agent) didn't start in time. Try again, or check it's signed in."
             }

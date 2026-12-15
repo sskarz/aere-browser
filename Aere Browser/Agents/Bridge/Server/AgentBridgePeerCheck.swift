@@ -197,15 +197,42 @@ enum AgentSessionCallers {
 
     /// `pid` and its parents, up to `maxDepth`, stopping at launchd.
     nonisolated static func chain(from pid: pid_t) -> [pid_t] {
+        chain(from: pid) { current in
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            guard proc_pidinfo(current, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+            return pid_t(info.pbi_ppid)
+        }
+    }
+
+    /// `chain(from:)` with the parent lookup given (tests: a fake process table). `parentOf` returns nil when the
+    /// process is gone.
+    nonisolated static func chain(from pid: pid_t, parentOf: (pid_t) -> pid_t?) -> [pid_t] {
         var out: [pid_t] = []
         var current = pid
         while current > 1, out.count < maxDepth, !out.contains(current) {
             out.append(current)
-            var info = proc_bsdinfo()
-            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-            guard proc_pidinfo(current, PROC_PIDTBSDINFO, 0, &info, size) == size else { break }
-            current = pid_t(info.pbi_ppid)
+            guard let parent = parentOf(current) else { break }
+            current = parent
         }
         return out
+    }
+
+    /// (Nightly 2026-12-15, SEC-B3) Whether an `aere mcp` helper may use an Agent pane chat's key.
+    nonisolated enum PaneKeyCaller: Equatable, Sendable {
+        /// The helper runs under the chat's own agent program.
+        case chatsOwnAgent
+        /// The chat's agent program or the helper's parent isn't known: allowed as before, and logged.
+        case unknown
+        /// The helper runs outside the chat's agent program: the key was taken from somewhere else.
+        case outside
+    }
+
+    /// The real helper is always the chat's agent's descendant (Claude Code's adapter → claude → aere; Codex and the
+    /// others start it directly), so a chat key only works from under that program. `callerChain` is the helper's
+    /// parent and every process above it (nil: unknown).
+    nonisolated static func paneKeyCaller(agentPID: pid_t?, callerChain: [pid_t]?) -> PaneKeyCaller {
+        guard let agentPID, agentPID > 1, let callerChain, !callerChain.isEmpty else { return .unknown }
+        return callerChain.contains(agentPID) ? .chatsOwnAgent : .outside
     }
 }

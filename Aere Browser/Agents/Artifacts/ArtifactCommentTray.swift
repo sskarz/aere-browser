@@ -30,6 +30,8 @@ final class ArtifactCommentTray: FlippedDrawnView {
         var canPick = false
         var isBusy = false
         var showsClear = false
+        /// (SEC-R2) The message Send sends, word for word (the Send button's tooltip).
+        var message: String?
     }
 
     static let rowHeight: CGFloat = 28
@@ -112,6 +114,7 @@ final class ArtifactCommentTray: FlippedDrawnView {
         captionLabel.textColor = (next.isProblem ? AereTheme.Swatch.accent : .inkSecondary).nsColor
         sendButton.title = "Send to \(next.target ?? "")"
         sendButton.setAccessibilityLabel(sendButton.title)
+        sendButton.toolTip = next.message
         sendButton.isEnabled = !next.isBusy
         pickButton.isEnabled = !next.isBusy
         clearButton.isEnabled = !next.isBusy

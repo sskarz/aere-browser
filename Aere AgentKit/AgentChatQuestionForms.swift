@@ -61,8 +61,11 @@ nonisolated public enum AgentChatQuestionForms {
             case "string":
                 let choices = Self.choices(property)
                 if choices.isEmpty {
+                    // (Review R3-4) A password field's answer is typed hidden and never shown on a card.
+                    let isSecret = (property["format"] as? String) == "password" || (property["writeOnly"] as? Bool) == true
                     fields.append(Field(key: key, otherKey: nil, kind: .text,
-                                        question: AgentChatQuestion(header: header, text: text, options: [], allowsOther: true)))
+                                        question: AgentChatQuestion(header: header, text: text, options: [], allowsOther: true,
+                                                                    isSecret: isSecret)))
                 } else {
                     fields.append(Field(key: key, otherKey: otherKey, kind: .choice,
                                         question: AgentChatQuestion(header: header, text: text, options: choices, allowsOther: otherKey != nil)))
@@ -86,7 +89,8 @@ nonisolated public enum AgentChatQuestionForms {
             fields[before].isRequired = required.contains(key)
             fields[before].values = Self.values(type == "array" ? (property["items"] as? [String: Any] ?? [:]) : property)
         }
-        guard !fields.isEmpty else { return nil }
+        // (SEC-B2) A question with words that don't show is not asked at all: the form is declined.
+        guard !fields.isEmpty, !fields.contains(where: \.question.hidesAnyText) else { return nil }
         for index in fields.indices { fields[index].question.position = (index, fields.count) }
         return fields
     }

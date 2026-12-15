@@ -523,6 +523,45 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(rig.launcher.clients.flatMap(\.answers).last, .answered(["Temporal"]))
     }
 
+    /// (SEC-B1) A coordinator chat's waiting card holds back presses for the pane card's delay after it appeared or
+    /// moved (new rows scroll it under the pointer); View thread is never held back.
+    func testACoordinatorNeedsYouCardIgnoresPressesRightAfterItAppearsOrMoves() async throws {
+        AgentPanePermissionCard.answerGuardDelay = 0.5
+        let card = AgentPaneCard(kind: .permission(thread: UUID(), threadTitle: "t1 · Build", requestID: "r1", tool: "ls",
+                                                   toolKind: "execute", offersAlways: true, answer: nil))
+        let row = AgentPaneCardRow(entry: AgentPaneEntry(id: 7, kind: .card(card)))
+        var pressed: [String] = []
+        row.onAction = { _, action in pressed.append(action) }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        addTeardownBlock { MainActor.assumeIsolated { window.close() } }
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 480, height: 400))
+        let document = FlippedView(frame: NSRect(x: 0, y: 0, width: 480, height: 1200))
+        scroll.documentView = document
+        // In a plain content view: the session teardown empties every window's, which a scroll view refuses.
+        window.contentView?.addSubview(scroll)
+        row.frame = NSRect(x: 0, y: 100, width: 440, height: row.height(forWidth: 440))
+        document.addSubview(row)
+        row.layoutSubtreeIfNeeded()
+
+        let always = try XCTUnwrap(row.button(for: "allowAlways"))
+        always.performClick(nil)
+        XCTAssertEqual(pressed, [], "too soon after it appeared")
+        XCTAssertEqual(row.ignoredEarlyPresses, 1)
+        try XCTUnwrap(row.button(for: "view")).performClick(nil)
+        XCTAssertEqual(pressed, ["view"], "View thread is never held back")
+
+        try await Task.sleep(for: .seconds(0.6))
+        // The transcript scrolled (new rows came in): the card moved under the pointer, so the guard starts again.
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 60))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        always.performClick(nil)
+        XCTAssertEqual(pressed, ["view"], "too soon after it moved")
+        try await Task.sleep(for: .seconds(0.6))
+        always.performClick(nil)
+        XCTAssertEqual(pressed, ["view", "allowAlways"], "it stayed put: the press counts")
+    }
+
     func testAskPersonIsOfferedOnlyToAgentsWithoutTheirOwnQuestionTool() async throws {
         let rig = paneRig()
         rig.launcher.choiceList = [

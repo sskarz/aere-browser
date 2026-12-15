@@ -152,9 +152,9 @@ enum ArtifactExport {
             let pdf = try await inLight(webView, artifact.kind) { try await WebKitTab.createPDF(webView, rect: nil) }
             data = format == .pdf ? pdf : try await Task.detached(priority: .userInitiated) { try picture(ofPDF: pdf) }.value
         } else {
-            guard let file = ArtifactFiles.data(id, version: number, file: entry, storage: storage) else {
-                throw ArtifactRefusal("That version’s file is missing.")
-            }
+            // Off the main thread: the file can be 20 MB, on a slow disk.
+            let read = await Task.detached(priority: .userInitiated) { ArtifactFiles.data(id, version: number, file: entry, storage: storage) }.value
+            guard let file = read else { throw ArtifactRefusal("That version’s file is missing.") }
             if format == .png, !entry.lowercased().hasSuffix(".png") {
                 let png = await Task.detached(priority: .userInitiated) { NSBitmapImageRep(data: file)?.representation(using: .png, properties: [:]) }.value
                 guard let png else { throw ArtifactRefusal("The image couldn’t be read.") }
@@ -184,9 +184,12 @@ enum ArtifactExport {
         return try await body()
     }
 
-    /// Writes the files beside `url` first, then moves them into place (the panel already asked about replacing).
+    /// Writes the files beside `url` first, then moves them into place. (Security) Never over something already there,
+    /// even when the panel asked about replacing it: the suggested name is the artifact's title, which an agent picks, and
+    /// replacing a folder deletes it for good.
     nonisolated static func writeFolder(_ payload: ArtifactPayload, to url: URL) throws {
         let fm = FileManager.default
+        try refuseExisting(url)
         let temporary = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: temporary) }
         for (path, data) in payload.files where ArtifactFiles.isSafeRelative(path) {
@@ -194,11 +197,18 @@ enum ArtifactExport {
             try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: file)
         }
-        if fm.fileExists(atPath: url.path) {
-            _ = try fm.replaceItemAt(url, withItemAt: temporary)
-        } else {
-            try fm.moveItem(at: temporary, to: url)
-        }
+        try refuseExisting(url)
+        // (A move never replaces: something that appeared there meanwhile stays.)
+        try fm.moveItem(at: temporary, to: url)
+    }
+
+    private nonisolated static func refuseExisting(_ url: URL) throws {
+        var isFolder: ObjCBool = false
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path, isDirectory: &isFolder) || (try? fm.destinationOfSymbolicLink(atPath: url.path)) != nil else { return }
+        throw ArtifactRefusal(isFolder.boolValue
+            ? "There’s already a folder named “\(url.lastPathComponent)” there, and Aere won’t replace it. Pick another name."
+            : "There’s already something named “\(url.lastPathComponent)” there, and Aere won’t replace it. Pick another name.")
     }
 
     /// WebKit's one tall PDF page as a 2x PNG (a very long page is scaled down to 16,000 pixels).

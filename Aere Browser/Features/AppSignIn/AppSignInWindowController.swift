@@ -3,8 +3,10 @@
 //  Aere Browser
 //
 //  Sign-in Slip (2026-12-14): the small window an app's sign-in opens in. A paper slip with a plain title ("Signing in
-//  to <site>"), the page's site with a lock, which app was in front when it opened ("Opened while Slack was in front":
-//  macOS doesn't say which app asked, so the slip never claims it), a Cancel button, and the page itself. It has one tab of its own (no sidebar
+//  to <site>", the site on screen now), the page's site with a lock (read like the address pill: the page on screen,
+//  never a pending address), which app was in front when it opened ("Started while Slack was in front. Aere can't tell
+//  which app asked": macOS doesn't say, so the slip never claims it), a Cancel button, and the page itself. No "Visit
+//  anyway" past a bad certificate in a slip or its pop-ups (nightly 2026-12-15, SEC-W1). It has one tab of its own (no sidebar
 //  row, no history entries, never agent-controlled) on the person's normal profile, or on a non-persistent store when
 //  the app asked for a private sign-in.
 //
@@ -65,16 +67,36 @@ final class AppSignInWindowController: NSWindowController, NSWindowDelegate, Tab
     var onFinish: ((AppSignInWindowController, AppSignInFinish.Outcome) -> Void)?
     var onClose: ((AppSignInWindowController) -> Void)?
 
-    /// The plain title: the site the sign-in starts on.
+    /// The plain title: the site on screen (nightly 2026-12-15, SEC-W3: it follows the page, so a redirect elsewhere
+    /// can't keep the first site's name).
     static func title(host: String) -> String {
         host.isEmpty ? "Signing in for an app" : "Signing in to \(host)"
     }
 
-    /// The hint under the title: the app that was in front when the request came (nil: none, or Aere itself).
+    /// The hint under the title: the app that was in front when the request came (nil: none, or Aere itself). macOS
+    /// doesn't say which app asked, and a background app can start a sign-in while another is in front, so (nightly
+    /// 2026-12-15, SEC-W3) the hint says so rather than reading as "this app is asking".
     static func appHint(appName: String?) -> String? {
         guard let appName else { return nil }
         let name = PageText.singleLine(appName, limit: 60)
-        return name.isEmpty ? nil : "Opened while \(name) was in front"
+        return name.isEmpty ? nil : "Started while \(name) was in front. Aere can't tell which app asked."
+    }
+
+    /// What the site row and lock show, read like the address pill (nightly 2026-12-15, SEC-W2): the page on screen
+    /// (`shownURL`), never an address a page started loading that hasn't arrived, and the lock from the tab's security
+    /// (a certificate exception or mixed content is "not secure") once a page is on screen. No lock over a failure card
+    /// (a bad certificate, an unreachable site).
+    static func siteRow(state: TabWebState, fallback: URL?) -> (url: URL?, isSecure: Bool) {
+        let shown = state.shownURL ?? fallback
+        if state.navigationFailure != nil { return (shown, false) }
+        let onScreen = state.currentItemURL != nil
+        return (shown, onScreen ? state.security == .secure : shown?.scheme?.lowercased() == "https")
+    }
+
+    /// A pop-up's title: never the page's own title (a page could call itself "Signing in to accounts.google.com" in
+    /// Aere's chrome), only the site on screen (nightly 2026-12-15, SEC-W3).
+    static func popupTitle(host: String) -> String {
+        host.isEmpty ? "Sign-in window" : "Sign-in window: \(host)"
     }
 
     init(request: AppSignInRequesting, appName: String?, workspace: Workspace, space: Space, options: AereLaunchOptions) {
@@ -136,10 +158,15 @@ final class AppSignInWindowController: NSWindowController, NSWindowDelegate, Tab
 
         binding = ObservationLoop { [weak self] in
             guard let self else { return }
-            let state = self.tab.state
-            let shown = state.url ?? self.request.url
-            self.rootView.siteLabel.stringValue = URLDisplay.host(of: shown)
-            self.rootView.isSecure = shown.scheme?.lowercased() == "https"
+            let row = Self.siteRow(state: self.tab.state, fallback: self.request.url)
+            let host = URLDisplay.host(of: row.url)
+            let title = Self.title(host: host)
+            if self.rootView.titleLabel.stringValue != title {
+                self.rootView.titleLabel.stringValue = title
+                self.window?.title = title
+            }
+            self.rootView.siteLabel.stringValue = host
+            self.rootView.isSecure = row.isSecure
             self.rootView.needsLayout = true
             self.rootView.needsDisplay = true
         }
@@ -281,11 +308,13 @@ final class AppSignInPopupController: NSWindowController, NSWindowDelegate {
         rootView.pane.show(tab: tab)
         binding = ObservationLoop { [weak self] in
             guard let self else { return }
-            let state = self.tab.state
-            self.rootView.titleLabel.stringValue = state.displayTitle
-            self.window?.title = state.displayTitle
-            self.rootView.siteLabel.stringValue = URLDisplay.host(of: state.url)
-            self.rootView.isSecure = state.url?.scheme?.lowercased() == "https"
+            let row = AppSignInWindowController.siteRow(state: self.tab.state, fallback: nil)
+            let host = URLDisplay.host(of: row.url)
+            let title = AppSignInWindowController.popupTitle(host: host)
+            self.rootView.titleLabel.stringValue = title
+            self.window?.title = title
+            self.rootView.siteLabel.stringValue = host
+            self.rootView.isSecure = row.isSecure
             self.rootView.needsLayout = true
             self.rootView.needsDisplay = true
         }

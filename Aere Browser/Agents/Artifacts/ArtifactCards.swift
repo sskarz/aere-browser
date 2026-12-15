@@ -126,9 +126,11 @@ enum ArtifactCards {
     /// is never taken for one.
     nonisolated static func tool(of call: AgentChatToolCall) -> String? {
         guard !["edit", "delete", "move", "fetch"].contains(call.kind.lowercased()) else { return nil }
+        // (Cheap first) Every form names the tool, in the title or in the input: most calls stop here.
+        guard call.title.range(of: "_artifact", options: .caseInsensitive) != nil
+                || call.detail?.range(of: "_artifact", options: .caseInsensitive) != nil else { return nil }
         let title = call.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pattern = #"^(?:run(?:ning)? )?(mcp tool:? )?(?:[a-z0-9_.:/-]*aere[a-z0-9_]*(?:__|[_.:/-]| ))?(create_artifact|update_artifact|edit_artifact)(?:\s*[({].*)?$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]),
+        guard let regex = toolPattern,
               let match = regex.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
               let name = Range(match.range(at: 2), in: title) else {
             // A title in words, the name in the input ({"ServerName": "aere", "ToolName": "create_artifact", …}).
@@ -141,6 +143,11 @@ enum ArtifactCards {
         if call.kind.lowercased() == "execute", match.range(at: 1).location == NSNotFound { return nil }
         return title[name].lowercased()
     }
+
+    /// Compiled once: `tool(of:)` runs for every step near a waiting card on every streamed tool event.
+    private nonisolated static let toolPattern = try? NSRegularExpression(
+        pattern: #"^(?:run(?:ning)? )?(mcp tool:? )?(?:[a-z0-9_.:/-]*aere[a-z0-9_]*(?:__|[_.:/-]| ))?(create_artifact|update_artifact|edit_artifact)(?:\s*[({].*)?$"#,
+        options: [.caseInsensitive, .dotMatchesLineSeparators])
 
     /// How well the agent's `call` fits `wanted`: nil it isn't that call, 1 it may be (its input doesn't say), 2 it is.
     nonisolated static func fit(_ call: AgentChatToolCall, _ wanted: ArtifactToolCall) -> Int? {

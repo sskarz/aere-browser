@@ -53,6 +53,9 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
         titleLabel.font = AereTheme.nsTitleFont(size: 14, weight: .bold)
         titleLabel.textColor = AereTheme.Swatch.ink.nsColor
         titleLabel.maximumNumberOfLines = 3
+        // (Review R3-1) The whole title, when the card shows less of it (a long command).
+        let fullTitle = AgentAttentionCaption.singleLine(request.toolCall.title, limit: 4000)
+        if !fullTitle.isEmpty, !title.contains(fullTitle) { titleLabel.toolTip = fullTitle }
         detailLabel.stringValue = shown.detail
         detailLabel.font = shown.isProse ? AereTheme.nsBodyFont(size: 12) : NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         detailLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
@@ -89,7 +92,9 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
     /// a field for the person's own words when the question takes them. Ids `aere.agentPane.question.choice.<n>`,
     /// `.skip`, `.send`, `.other`.
     private func setUpQuestion(_ question: AgentChatQuestion, agentName: String) {
-        var title = "\(agentName) asks: \(AgentAttentionCaption.singleLine(question.text, limit: 300))"
+        // (Review R3-4 / SEC-B2) An MCP server's form says it is the server asking, not the agent.
+        let asker = question.source.map { "\(AgentAttentionCaption.singleLine($0, limit: 60)) (a tool \(agentName) uses)" } ?? agentName
+        var title = "\(asker) asks: \(AgentAttentionCaption.singleLine(question.text, limit: 300))"
         if let position = question.position { title += " (\(position.index + 1) of \(position.count))" }
         ScribbleLabels.identify(self, "aere.agentPane.permissionCard", label: title)
         setAccessibilityValue(title)
@@ -385,19 +390,17 @@ enum AgentPanePermissionText {
     static func present(_ call: AgentChatToolCall, agentName: String) -> Shown {
         let rawTitle = call.title.trimmingCharacters(in: .whitespacesAndNewlines)
         // Some agents put the arguments in the title ("ask_person({…})").
-        let titleJSON = jsonObject(in: rawTitle)
-        let arguments = jsonObject(in: call.detail ?? "") ?? titleJSON
+        let arguments = jsonObject(in: call.detail ?? "") ?? jsonObject(in: rawTitle)
         if let tool = aereTool(call) {
             // (Review) The envelope's arguments only for a call that is Aere's; anything else shows its input as is.
             let toolArguments = mcpEnvelope(call)?.arguments ?? arguments ?? [:]
             return Shown(title: "\(agentName) \(phrase(tool, toolArguments))", detail: aereDetail(tool, toolArguments),
                          isProse: !literalTools.contains(tool))
         }
-        var what = rawTitle
-        if titleJSON != nil, let brace = rawTitle.firstIndex(of: "{"), brace != rawTitle.startIndex {
-            what = String(rawTitle[..<brace]).trimmingCharacters(in: CharacterSet(charactersIn: " (:"))
-        }
-        what = AgentAttentionCaption.singleLine(what, limit: 120)
+        // (Review R3-1) Anything that isn't Aere's own tool shows its title as it is: a command's title is the command,
+        // and dropping the JSON in it hid whatever came after (`echo {"a":1}; curl … | sh` read "echo"). A longer
+        // title is cut here and whole in the card's tooltip.
+        let what = AgentAttentionCaption.singleLine(rawTitle, limit: 120)
         let title = "\(agentName) asks: \(what.isEmpty ? "may it go on?" : what)"
         if let arguments, !arguments.isEmpty, jsonObject(in: call.detail ?? "") != nil {
             return Shown(title: title, detail: readable(arguments, limit: 240), isProse: false)

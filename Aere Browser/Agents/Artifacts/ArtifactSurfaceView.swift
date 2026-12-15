@@ -84,7 +84,10 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
         ArtifactPageWatcher.install(in: configuration.userContentController, error: { [weak self, weak view] text in
             guard let self, let view, view === self.webView else { return }
             self.note(text)
-        }, hover: { [weak self] url in self?.onHoverLink?(url) })
+        }, hover: { [weak self] url in self?.onHoverLink?(url) }, clicked: { [weak self, weak view] url in
+            guard let self, let view, view === self.webView else { return }
+            self.trustedClick = (url, Date())
+        })
         ArtifactCommentScript.install(in: configuration.userContentController) { [weak self, weak view] places in
             guard let self, let view, view === self.webView else { return }
             self.onPins?(places)
@@ -164,9 +167,17 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
 
     // MARK: The sandbox's answers
 
-    /// Opens `url` outside when the person just clicked it: a script's own `click()` is not a click.
+    /// The link the person's own last click (or Return) landed on, as Aere's watcher saw it (`isTrusted`): '' and nil
+    /// for a click on anything that is not a link.
+    private var trustedClick: (url: URL?, at: Date)?
+
+    /// Opens `url` outside only when the person just clicked that very link: a script's own `click()` is not a click, and
+    /// neither is a real click somewhere else in the page (its handler could `click()` a link of its own).
     private func follow(_ url: URL?, in webView: WKWebView) {
         guard let url, ArtifactWebView.opensOutside(url), (webView as? ArtifactPageView)?.takeGesture() == true else { return }
+        let click = trustedClick
+        trustedClick = nil
+        guard let click, Date().timeIntervalSince(click.at) < 1, click.url?.absoluteString == url.absoluteString else { return }
         onLink?(url)
     }
 
@@ -247,19 +258,23 @@ final class ArtifactPageView: WKWebView {
     }
 }
 
-/// Aere's eyes on an artifact's page, in a content world of their own: errors and the link under the pointer.
+/// Aere's eyes on an artifact's page, in a content world of their own: errors, the link under the pointer, and the link
+/// the person really clicked.
 final class ArtifactPageWatcher: NSObject, WKScriptMessageHandler {
     static let world = WKContentWorld.world(name: "aere-artifact")
     private let error: (String) -> Void
     private let hover: (URL?) -> Void
+    private let clicked: (URL?) -> Void
 
-    private init(error: @escaping (String) -> Void, hover: @escaping (URL?) -> Void) {
+    private init(error: @escaping (String) -> Void, hover: @escaping (URL?) -> Void, clicked: @escaping (URL?) -> Void) {
         self.error = error
         self.hover = hover
+        self.clicked = clicked
     }
 
-    static func install(in controller: WKUserContentController, error: @escaping (String) -> Void, hover: @escaping (URL?) -> Void = { _ in }) {
-        controller.add(ArtifactPageWatcher(error: error, hover: hover), contentWorld: world, name: "aereArtifact")
+    static func install(in controller: WKUserContentController, error: @escaping (String) -> Void, hover: @escaping (URL?) -> Void = { _ in },
+                        clicked: @escaping (URL?) -> Void = { _ in }) {
+        controller.add(ArtifactPageWatcher(error: error, hover: hover, clicked: clicked), contentWorld: world, name: "aereArtifact")
         controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world))
     }
 
@@ -270,6 +285,8 @@ final class ArtifactPageWatcher: NSObject, WKScriptMessageHandler {
             if !line.isEmpty { error(line) }
         } else if let address = body["hover"] {
             hover(URL(string: address).flatMap { ArtifactWebView.opensOutside($0) ? $0 : nil })
+        } else if let address = body["clicked"] {
+            clicked(URL(string: address))
         }
     }
 
@@ -290,6 +307,26 @@ final class ArtifactPageWatcher: NSObject, WKScriptMessageHandler {
         if (typeof now === 'string' && now !== over) webkit.messageHandlers.aereArtifact.postMessage({ hover: over = now });
       }, true);
       document.addEventListener('mouseleave', () => { if (over) webkit.messageHandlers.aereArtifact.postMessage({ hover: over = '' }); });
+      // The person's own clicks only (a page can't fake isTrusted, and this listener runs before any of the page's).
+      // A link whose address changed after the press began, or after the status line showed it, is not the one they
+      // chose: no link is reported then.
+      let pressed = '';
+      const linkOf = (e) => {
+        const el = (e.composedPath?.() ?? [e.target]).find(n => n instanceof Element && n.matches?.('a[*|href], area[href]'));  // *|: also a drawing's xlink:href
+        if (!el) return '';
+        const raw = typeof el.href === 'string' ? el.href : (el.href?.baseVal ?? el.getAttribute('href') ?? el.getAttribute('xlink:href'));
+        try { return raw ? new URL(raw, document.baseURI).href : ''; } catch { return ''; }
+      };
+      addEventListener('pointerdown', (e) => { if (e.isTrusted) { pressed = linkOf(e); over = pressed; } }, true);
+      const click = (e) => {
+        if (!e.isTrusted) return;
+        let href = linkOf(e);
+        if (e.detail > 0 && (href !== pressed || (over && href !== over))) href = '';
+        pressed = '';
+        webkit.messageHandlers.aereArtifact.postMessage({ clicked: href });
+      };
+      addEventListener('click', click, true);
+      addEventListener('auxclick', click, true);
     })();
     """
 }

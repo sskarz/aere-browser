@@ -370,7 +370,9 @@ nonisolated public struct AgentChatPermissionRequest: Sendable, Equatable {
             Option(id: "choice.\(index)", name: option.label, kind: "answer")
         }
         options.append(Option(id: AgentChatQuestion.skipID, name: "Skip", kind: "reject_once"))
-        let call = AgentChatToolCall(id: id, title: question.text, kind: "question", status: .pending, detail: question.header)
+        // (SEC-B2) A question from someone other than the agent says who asks, wherever its title is shown.
+        let title = question.source.map { "\($0) asks: \(question.text)" } ?? question.text
+        let call = AgentChatToolCall(id: id, title: title, kind: "question", status: .pending, detail: question.header)
         return AgentChatPermissionRequest(id: id, toolCall: call, options: options, question: question)
     }
 }
@@ -400,6 +402,9 @@ nonisolated public struct AgentChatQuestion: Sendable, Equatable, Codable {
     public var allowsOther: Bool
     /// The answer is a secret (typed into a field that hides it, and never shown in a card).
     public var isSecret: Bool
+    /// (Review R3-4 / SEC-B2) Who really asks, when it isn't the agent itself: the MCP server of a Codex
+    /// `mcpServer/elicitation/request` form (one line). Cards name it, and its answers are never shown on them.
+    public var source: String?
     /// Which of `n` questions this is ("2 of 3"), when the agent asked several at once.
     public var position: (index: Int, count: Int)? {
         get { positionCount > 1 ? (positionIndex, positionCount) : nil }
@@ -421,7 +426,28 @@ nonisolated public struct AgentChatQuestion: Sendable, Equatable, Codable {
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.header == rhs.header && lhs.text == rhs.text && lhs.options == rhs.options && lhs.multiSelect == rhs.multiSelect
             && lhs.allowsOther == rhs.allowsOther && lhs.isSecret == rhs.isSecret && lhs.positionIndex == rhs.positionIndex
-            && lhs.positionCount == rhs.positionCount
+            && lhs.positionCount == rhs.positionCount && lhs.source == rhs.source
+    }
+
+    /// (SEC-B2) Text with characters that don't show on a card (format, control, private-use or unassigned characters:
+    /// bidi controls, zero-width and tag characters) could make a question read differently from what it says. The
+    /// same rule as `ask_person` (`ProjectMCPTools.hidesText`): line breaks, tabs and the emoji joiner are fine.
+    public static func hidesText(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            if scalar == "\n" || scalar == "\t" || scalar.value == 0x200D { return false }
+            // Left-to-right / right-to-left marks and the soft hyphen are common in ordinary text (names, RTL
+            // languages) and hide nothing on their own: a question with them is still asked.
+            if [0x200E, 0x200F, 0x00AD].contains(scalar.value) { return false }
+            switch scalar.properties.generalCategory {
+            case .format, .control, .privateUse, .unassigned, .surrogate: return true
+            default: return false
+            }
+        }
+    }
+
+    /// (SEC-B2) Any of the question's words (its text, header and choices) hides text.
+    public var hidesAnyText: Bool {
+        ([text, header ?? ""] + options.flatMap { [$0.label, $0.detail ?? ""] }).contains(where: Self.hidesText)
     }
 
     /// The labels an answer stands for: a choice's label, or the words given (nil: skipped or cancelled).

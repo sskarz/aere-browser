@@ -192,6 +192,12 @@ extension ImportersE2ETests {
         let trash = root.appendingPathComponent(".Trash/Old.app", isDirectory: true)
         try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
         XCTAssertNil(InstalledApps.usable(trash), "an app in the Trash is not installed")
+        // (IMP-1) Only a read-only volume (a mounted disk image) is an installer; an app drive is installed.
+        let arc = root.appendingPathComponent("Arc.app")
+        XCTAssertNotNil(InstalledApps.usable(arc, isReadOnlyVolume: { _ in false }), "on a read-write drive")
+        XCTAssertNil(InstalledApps.usable(arc, isReadOnlyVolume: { _ in true }), "on a mounted disk image")
+        XCTAssertEqual(AgentConnectPlacement.volumeRoot("/Volumes/Apps/Applications/Google Chrome.app"), "/Volumes/Apps")
+        XCTAssertFalse(InstalledApps.isOnReadOnlyVolume(arc.path), "not under /Volumes")
     }
 
     func partNoAppInstalledEveryTileUsesTheDrawnFallback() async throws {

@@ -277,6 +277,39 @@ extension AgentBridgeUnitTests {
         XCTAssertEqual(repairRead(home, ".codex/config.toml"), codexAfter)
     }
 
+    /// (Nightly 2026-12-15, SEC-B4) The key of the entry a repair replaces stops working, and the `.aere-backup` copy no
+    /// longer holds it (the rest of the backup is kept).
+    func testRepairRevokesTheReplacedKeyAndScrubsTheBackup() async throws {
+        let home = try repairTempHome()
+        let old = AgentClientTokens.newToken()
+        let codex = "model = \"x\"\n[mcp_servers.aere]\ncommand = \"\(Self.repairGoneHelper)\"\nargs = [\"mcp\"]\n"
+            + "env = { AERE_CLIENT_TOKEN = \"\(old)\" }\n"
+        try repairWrite(home, ".codex/config.toml", codex)
+        AgentClientTokens.shared.register(token: old, name: "Codex", target: AgentConnectTarget.codex.rawValue, via: "mcp")
+        XCTAssertNotNil(AgentClientTokens.shared.entry(forToken: old))
+        let connector = AgentConnector(home: home, helperPath: Self.repairReleaseHelper, environment: .none)
+
+        let outcome = await AgentConnectRepair.repair(using: connector, fileExists: { $0 == Self.repairReleaseHelper })
+        XCTAssertEqual(outcome.problems, [])
+        XCTAssertTrue(outcome.repaired.contains(.codex))
+        XCTAssertNil(AgentClientTokens.shared.entry(forToken: old), "The replaced key no longer works")
+        let now = try XCTUnwrap(repairRead(home, ".codex/config.toml"))
+        let newKey = try XCTUnwrap(AgentConnectTOML.entry(in: AgentConnectTOML.Document(now))?.token)
+        XCTAssertNotEqual(newKey, old)
+        XCTAssertNotNil(AgentClientTokens.shared.entry(forToken: newKey), "The new key is registered")
+        let backup = try XCTUnwrap(repairRead(home, ".codex/config.toml.aere-backup"), "The first change keeps a backup")
+        XCTAssertFalse(backup.contains(old), "The old key isn't left in the backup")
+        XCTAssertTrue(backup.contains(AgentConnector.replacedKeyPlaceholder))
+        XCTAssertTrue(backup.contains(Self.repairGoneHelper), "The rest of the backup is kept")
+
+        // Connecting again later: the backup (already taken) holds no key that works, and the key just replaced goes too.
+        let again = try await connector.preview(.codex)
+        XCTAssertTrue(again.isAlreadyConnected)
+        try repairWrite(home, ".codex/config.toml", codex.replacingOccurrences(of: old, with: newKey))
+        try await connector.apply(try await connector.preview(.codex))
+        XCTAssertNil(AgentClientTokens.shared.entry(forToken: newKey))
+    }
+
     /// A skill wrapper left on a gone copy is replaced on its own when the agent's entry is fine.
     func testRepairReplacesAStaleSkillWrapperAlone() async throws {
         let home = try repairTempHome()

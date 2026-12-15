@@ -345,13 +345,10 @@ extension BrowserWindowController {
         }
         actions.clearArchive = { [weak self, weak card] in
             guard let self, let card else { return }
-            self.workspace.clearArchive(for: self.currentSpace.profileID)
+            // (LIB-1) Only what the link says: put-away Notes and Sketchbooks stay (they are deleted one at a time).
+            self.workspace.clearArchive(for: self.currentSpace.profileID, kinds: ["tab"])
             card.updateContent { content in
-                for entry in content.archived where entry.record.kind != "tab" {
-                    content.easels.removeAll { $0.id == entry.id && $0.place == .archived }
-                    content.notes.removeAll { $0.id == entry.id && $0.place == .archived }
-                }
-                content.archived = []
+                content.archived.removeAll { $0.record.kind == "tab" }
             }
             card.setNotice("Cleared the tabs you put away")
         }

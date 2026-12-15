@@ -3,7 +3,7 @@
 When Aere is the default browser, an app's "Sign in with…" (an `ASWebAuthenticationSession`, AuthenticationServices) now
 opens in Aere instead of Safari. It opens in a **Sign-in Slip**: a small paper window titled in plain words ("Signing in
 to accounts.google.com"), with the page's site and a lock under the title, a hint naming the app that was in front
-("Opened while Slack was in front"), a **Cancel** button, and the sign-in page. When the page
+("Started while Slack was in front. Aere can't tell which app asked."), a **Cancel** button, and the sign-in page. When the page
 reaches the app's callback address, the app gets that whole address and the slip closes.
 
 Before this Aere had no AuthenticationServices code at all, so macOS sent every such sign-in to Safari even with Aere as
@@ -61,8 +61,11 @@ macOS 27.2)
   `window.opener`) opens as a small window of the slip, with its opener kept. The callback is watched in it too; a pop-up
   that calls `window.close()` closes itself only; all pop-ups close with the slip.
 - **Requesting app**: `ASWebAuthenticationSessionRequest` doesn't say which app asked. The title therefore names the
-  site, and a hint under it says only what is certain: which app was in front when the request came ("Opened while Slack
-  was in front"; none when that was Aere). For a normal (non-private) session macOS has already asked the person
+  site, and a hint under it says only what is certain: which app was in front when the request came ("Started while Slack
+  was in front. Aere can't tell which app asked."; none when that was Aere). The title follows the site on screen, the
+  site row and lock read like the address pill (the page on screen, its real security), a pop-up's title is "Sign-in
+  window: <site>" (never the page's own title), and there is no "Visit anyway" past a bad certificate (nightly
+  2026-12-15, SEC-W1 to W3). For a normal (non-private) session macOS has already asked the person
   "“App” wants to use “site” to sign in"; a private session skips that alert.
 - **A launch only for a sign-in** (`wasLaunchedByAuthenticationServices`): Aere shows only the slip. The last session's
   windows are kept (`AereAppController.windowsHeldForSignIn`) and come back with the first normal window the person asks

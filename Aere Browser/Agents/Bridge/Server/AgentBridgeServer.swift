@@ -275,6 +275,20 @@ final class AgentBridgeClient {
                   let live = AgentSessionManager.shared.sessions[sessionID] else {
                 return refuse("notAllowed", "This chat has ended.", "Start a new chat in Aere's Agent pane.")
             }
+            // (Nightly 2026-12-15, SEC-B3) The key is in the helper's environment, which other processes of the same
+            // user can read: it is meant only for a helper running under the chat's own agent program. For now (until
+            // every harness is confirmed to start its MCP servers under the agent Aere launched) a key from outside is
+            // logged and still works; unknown cases are logged too.
+            let agentPID = ProjectSpaces.allChats.first { $0.sessionID == sessionID }?.agentProcessIdentifier
+            let chain = caller.map { AgentSessionCallers.chain(from: $0.parentPID) }
+            switch AgentSessionCallers.paneKeyCaller(agentPID: agentPID, callerChain: chain) {
+            case .chatsOwnAgent:
+                break
+            case .unknown:
+                AgentPaneLog.notice("chat key used where its agent can't be checked (agent \(agentPID ?? 0), parent \(caller?.parentPID ?? 0))")
+            case .outside:
+                AgentPaneLog.notice("chat key used from outside its agent (agent \(agentPID ?? 0), parent \(caller?.parentPID ?? 0)); allowed while harnesses are checked")
+            }
             paneSession = live
         }
         // A key Connect issued makes the client verified; anything else (none, malformed, unknown) is no key.

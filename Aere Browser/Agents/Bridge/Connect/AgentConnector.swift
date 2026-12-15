@@ -259,9 +259,29 @@ final class AgentConnector: AgentConnecting {
         if !plan.connected, let data = plan.newData {
             try await Self.write(data, to: plan.file, home: home)
             AgentClientTokens.shared.register(token: token, name: target.displayName, target: target.rawValue, via: "mcp")
+            await retire(replacedToken: plan.oldToken, newToken: token, target: target, file: plan.file)
         }
         previewFingerprints[target] = nil
     }
+
+    /// (Nightly 2026-12-15, SEC-B4) The key of the entry just replaced (a repair at launch, or Connect again) stops
+    /// working and doesn't stay readable in the file's `.aere-backup`. `register` already drops this target's previous
+    /// key; this also covers a key the store has under this target by another way in, and the backup copy.
+    private func retire(replacedToken: String?, newToken: String, target: AgentConnectTarget, file: URL?) async {
+        guard let old = AgentClientTokens.validated(replacedToken), old != newToken else { return }
+        if let entry = AgentClientTokens.shared.entry(forToken: old), entry.target == target.rawValue, entry.via == "mcp" {
+            AgentClientTokens.shared.revoke(clientID: entry.clientID)
+        }
+        if let file { await Self.scrubBackup(of: file, token: old) }
+    }
+
+    @concurrent
+    private nonisolated static func scrubBackup(of file: URL, token: String) async {
+        AgentConnectFiles.scrubBackup(of: file, removing: [token], placeholder: replacedKeyPlaceholder)
+    }
+
+    /// What a replaced key reads as in a backup copy.
+    nonisolated static let replacedKeyPlaceholder = "(old key removed by Aere)"
 
     /// The skills folder of `target` (relative to home), or nil when it has none.
     nonisolated static func skillFolder(for target: AgentConnectTarget) -> String? {
@@ -338,9 +358,12 @@ final class AgentConnector: AgentConnecting {
         let helper = helperPath
         let known = knownKeys()[.claudeCode] ?? []
         let token = AgentClientTokens.newToken()
+        let oldToken = await Self.claudeEntryToken(home: home)
         if try await Self.runClaude(executable: executable, runner: runner, home: home, helper: helper, token: token, known: known) {
             AgentClientTokens.shared.register(token: token, name: AgentConnectTarget.claudeCode.displayName,
                                               target: AgentConnectTarget.claudeCode.rawValue, via: "mcp")
+            // Claude Code rewrites its own file (no Aere backup of it).
+            await retire(replacedToken: oldToken, newToken: token, target: .claudeCode, file: nil)
         }
     }
 
@@ -406,6 +429,8 @@ final class AgentConnector: AgentConnecting {
         var connected: Bool
         var newData: Data?
         var changeText: String
+        /// The key of the `aere` entry this plan replaces (nil: none).
+        var oldToken: String? = nil
     }
 
     @concurrent
@@ -482,7 +507,8 @@ final class AgentConnector: AgentConnecting {
         } else {
             lines.append("+ \"mcpServers\": { \(entry) }")
         }
-        return Plan(file: file, fingerprint: fingerprint, connected: false, newData: newData, changeText: lines.joined(separator: "\n"))
+        return Plan(file: file, fingerprint: fingerprint, connected: false, newData: newData, changeText: lines.joined(separator: "\n"),
+                    oldToken: (try? AgentConnectJSON.existingEntry(in: scan))??.token)
     }
 
     private nonisolated static func planTOML(file: URL, data: Data?, fingerprint: String, helper: String, token: String,
@@ -525,7 +551,8 @@ final class AgentConnector: AgentConnecting {
         } else {
             lines += added
         }
-        return Plan(file: file, fingerprint: fingerprint, connected: false, newData: Data(newText.utf8), changeText: lines.joined(separator: "\n"))
+        return Plan(file: file, fingerprint: fingerprint, connected: false, newData: Data(newText.utf8), changeText: lines.joined(separator: "\n"),
+                    oldToken: AgentConnectTOML.entry(in: document)?.token)
     }
 
     @concurrent
@@ -556,6 +583,14 @@ final class AgentConnector: AgentConnecting {
         let safe = argument.allSatisfy { $0.isLetter || $0.isNumber || "-_./=:@+,".contains($0) }
         if safe, !argument.isEmpty { return argument }
         return "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    /// The key in Claude Code's current `aere` entry, if any.
+    @concurrent
+    private nonisolated static func claudeEntryToken(home: URL) async -> String? {
+        guard let data = try? AgentConnectFiles.read(home.appendingPathComponent(".claude.json")),
+              let scan = try? AgentConnectJSON.scan(data) else { return nil }
+        return (try? AgentConnectJSON.existingEntry(in: scan))??.token
     }
 
     @concurrent

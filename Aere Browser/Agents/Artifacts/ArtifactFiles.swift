@@ -87,7 +87,6 @@ nonisolated enum ArtifactFiles {
 
     // MARK: Building a payload
 
-    static let imageExtensions = ["png", "jpg", "jpeg", "webp", "gif"]
     private static let skipped: Set<String> = [".git", "node_modules"]
 
     /// The payload for `content` text of `kind`.
@@ -336,7 +335,7 @@ nonisolated enum ArtifactFiles {
         }
     }
 
-    /// The text of `file` in a version (nil: not there or not text).
+    /// (Tests) The text of `file` in a version (nil: not there or not text). Aere itself reads with `data`.
     static func text(_ artifactID: UUID, version: Int, file: String, storage: URL) -> String? {
         guard isSafeRelative(file) else { return nil }
         let url = folder(artifactID, version: version, storage: storage).appendingPathComponent(file)
