@@ -1122,7 +1122,7 @@ final class Workspace {
     func unpin(_ id: UUID, to space: Space? = nil) {
         guard let item = items[id], item.kind == .tab || item.kind == .easel || item.kind == .note, item.section != .today else { return }
         guard let target = space ?? item.spaceID.flatMap(self.space(_:)) else { return }
-        if item.profileID != target.profileID { rebind(item, to: target.profileID) }
+        if item.profileID != target.profileID { rebind(item, to: target.profileID, landingIn: .today) }
         item.section = .today
         item.parentID = nil
         item.spaceID = target.id
@@ -1690,6 +1690,10 @@ final class Workspace {
             restoredIDs.insert(item.id)
         }
         guard let root = restored.first, root.id == first.record.id else { return nil }
+        // Its Space moved to another profile meanwhile: what comes back does too, as the rest of the Space did.
+        if let space = root.spaceID.flatMap(space(_:)), space.profileID != root.profileID {
+            for item in restored { rebind(item, to: space.profileID) }
+        }
         // Back in its old place among what is there now.
         let index = siblings(of: root).filter { $0 !== root && $0.sortOrder < root.sortOrder }.count
         place(root, at: index)  // the folder's row first, then the rows inside it
@@ -1714,8 +1718,10 @@ final class Workspace {
         for child in contents { child.parentID = folder.parentID }
         list.insert(contentsOf: contents, at: min(index, list.count))
         items[id] = nil
-        store?.deleteItems([id])
+        // The contents are saved in their new place first: deleting the folder's row takes every row still inside it along
+        // (ON DELETE CASCADE), and a row written again afterwards has lost its back/forward list.
         renumber(list)
+        store?.deleteItems([id])
         notify()
     }
 
@@ -1727,7 +1733,7 @@ final class Workspace {
         if let parentID {
             guard let parent = items[parentID], parent.kind == .folder, parent.section == section else { return }
         }
-        if item.profileID != space.profileID { rebind(item, to: space.profileID) }
+        if item.profileID != space.profileID { rebind(item, to: space.profileID, landingIn: section) }
         // (2026-12-12) An agent's tab pinned or made a favorite becomes the person's (it couldn't be saved otherwise).
         if item.dataProfileID != nil, section != .today { keepShownPage(item); rebind(item, to: space.profileID) }
         // (M9) A Today tab that becomes pinned or a favorite keeps the page it is showing now (as `pin()` does).
@@ -1852,8 +1858,8 @@ final class Workspace {
     }
 
     /// A tab changing profile can't keep its web view (different data store): keep its back/forward list
-    /// and reopen it under the new profile.
-    private func rebind(_ item: SidebarItem, to profileID: UUID) {
+    /// and reopen it under the new profile. `section`: where the move puts it, when that isn't the section it is in.
+    private func rebind(_ item: SidebarItem, to profileID: UUID, landingIn section: SidebarSection? = nil) {
         // (M15a QA, owner's default) The page loads again under the other profile: its next tab handle shows the
         // same "Reloaded in <profile>" banner as Little Arc's cross-profile promotion.
         if item.kind == .tab, item.profileID != profileID, let from = profile(item.profileID)?.name,
@@ -1863,7 +1869,9 @@ final class Workspace {
         if let tab = item.tab {
             item.interactionState = tab.captureInteractionState()
             // (#518) The committed page, not a provisional URL (a download or a load still pending).
-            if let url = Self.pageOnScreenURL(of: tab) ?? tab.state.url { item.url = url }
+            // A tab that stays pinned (or a favorite) keeps its own address: the page it was on is in its back/forward list.
+            let keepsHome = item.section != .today && section ?? item.section == item.section
+            if !keepsHome, let url = Self.pageOnScreenURL(of: tab) ?? tab.state.url { item.url = url }
             tab.close()
             item.tab = nil
         }
@@ -1903,7 +1911,8 @@ final class Workspace {
         guard itemID != anchorID else { throw WorkspaceError.alreadyInSplit }
         guard let item = items[itemID], let anchor = items[anchorID], item.kind == .tab, anchor.kind == .tab,
               isItem(item, visibleIn: space), isItem(anchor, visibleIn: space) else { throw WorkspaceError.notFound }
-        if let group = splitGroup(containing: anchorID) {
+        // A favorite split in another Space isn't split here: it leaves that one, as a tab that joins a split does.
+        if let group = splitGroup(containing: anchorID), group.spaceID == space.id {
             guard !group.itemIDs.contains(itemID) else { throw WorkspaceError.alreadyInSplit }
             guard group.itemIDs.count < SplitGroup.maxPanes else { throw WorkspaceError.splitFull }
             detachFromSplit(itemID)
@@ -1914,6 +1923,7 @@ final class Workspace {
             return group
         }
         detachFromSplit(itemID)
+        detachFromSplit(anchorID)
         let group = SplitGroup(spaceID: space.id, itemIDs: index == 0 ? [itemID, anchorID] : [anchorID, itemID],
                                layout: layout)
         splitGroups.append(group)

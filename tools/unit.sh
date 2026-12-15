@@ -2,7 +2,10 @@
 # Runs the unit tier (Aere BrowserUnitTests): plain XCTestCase tests of Aere's logic, hosted by the app but with no test
 # session, window, fixture server or WebKit view, so a test takes milliseconds instead of ~1.5 s (docs/features/unit-tier.md).
 #
-#   tools/unit.sh                                          the whole unit target
+#   tools/unit.sh                                          the whole unit target, and the property tests in tools/props
+#   tools/unit.sh --quick                                  after every change: all but the slow classes, under 10 s once built
+#   AERE_SEED=72 tools/unit.sh --quick                     replays one failure of the random tab and Space test (AERE_STEPS
+#                                                          as its report says); AERE_FIRST_SEED and AERE_SEQUENCES run others
 #   tools/unit.sh -only-testing:"Aere BrowserUnitTests/CommandBarCommandsUnitTests"
 #   tools/unit.sh -test-iterations 3 -run-tests-until-failure ...   extra xcodebuild arguments go through as they are
 #   tools/unit.sh --verbose ...                            stream the whole xcodebuild log
@@ -15,18 +18,24 @@
 # .xctestrun, and runs tools/ai-guard.sh first. One run per derived-data folder at a time (a lock in <derived data>.lock).
 # Afterwards it removes this run's hosts' /tmp/aere-uitest-<uuid>/ folders and empty
 # <bundle id>.uitest.<uuid>.plist files (recorded by the hosts, UnitHostLedger), never another run's. Prints the result
-# (total / passed / failed / skipped, from the .xcresult). Exit status is xcodebuild's.
+# (total / passed / failed / skipped, from the .xcresult). Exit status is xcodebuild's, or 1 when only the property tests
+# failed. Those run with the whole target and with --quick, never with -only-testing or a replay.
 set -uo pipefail
 
 ROOT="${0:A:h:h}"
 cd "$ROOT"
 
+# Left out of --quick: they start real child processes, draw artifacts or chew through huge inputs (over 1 s a class).
+slow_classes=(AgentPaneUnitTests AgentBridgeUnitTests ArtifactCommentsUnitTests ArtifactRenderUnitTests ArtifactToolsUnitTests)
+
 verbose=0
+quick=0
 args=()
 while (( $# )); do
   case "$1" in
     --verbose) verbose=1; shift ;;
-    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --quick) quick=1; shift ;;
+    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) args+=("$1"); shift ;;
   esac
 done
@@ -80,9 +89,22 @@ for a in "${args[@]}"; do
   esac
 done
 [[ -n "$expect_value" ]] && { echo "error: $expect_value needs a value" >&2; exit 64; }
+# The random test's settings reach the test host with xcodebuild's TEST_RUNNER_ prefix.
+for v in AERE_SEED AERE_STEPS AERE_FIRST_SEED AERE_SEQUENCES; do
+  [[ -n "${(P)v:-}" ]] && export "TEST_RUNNER_$v=${(P)v}"
+done
+props=0
 if (( ! has_only )); then
-  args=(-only-testing:"Aere BrowserUnitTests" "${args[@]}")
-  only_values=("Aere BrowserUnitTests")
+  if (( quick )) && [[ -n "${AERE_SEED:-}" ]]; then
+    only_values=("Aere BrowserUnitTests/WorkspaceRandomUnitTests/testRandomActionsKeepTabsAndSpacesRight")
+  else
+    props=1
+    only_values=("Aere BrowserUnitTests")
+    if (( quick )); then for c in "${slow_classes[@]}"; do args+=(-skip-testing:"Aere BrowserUnitTests/$c"); done; fi
+  fi
+  args=(-only-testing:"${only_values[1]}" "${args[@]}")
+elif (( quick )); then
+  echo "error: --quick picks the tests itself; leave out -only-testing" >&2; exit 64
 fi
 
 dd="${AERE_UNIT_DD:-/tmp/aere-dd-unit}"
@@ -142,6 +164,11 @@ cmd=(xcodebuild test -skipPackagePluginValidation
   -resultBundlePath "$result"
   "AERE_BUNDLE_SUFFIX=.unit"
   "${args[@]}")
+props_log="$dd/Logs/unit/unit-$stamp.props.log"
+if (( props )); then
+  (cd tools/props && swift test -j 2) > "$props_log" 2>&1 &
+  props_pid=$!
+fi
 if (( verbose )); then
   "${cmd[@]}" 2>&1 | tee "$log"
 else
@@ -160,6 +187,8 @@ except Exception:
     print("    (no test summary in the result bundle)"); sys.exit(0)
 if not s.get("totalTestCount"):
     print("    no tests ran ({}); see the log".format(s.get("result", "?")))
+if s.get("startTime") and s.get("finishTime"):
+    print("    tests, with the app starting: {:.1f} s".format(s["finishTime"] - s["startTime"]))
 print("    {}: total {}, passed {}, failed {}, skipped {}, expected failures {}".format(
     s.get("result", "?"), s.get("totalTestCount", "?"), s.get("passedTests", "?"), s.get("failedTests", "?"),
     s.get("skippedTests", "?"), s.get("expectedFailures", 0)))
@@ -169,6 +198,15 @@ for f in s.get("testFailures", [])[:20]:
   echo "    result bundle: $result"
 else
   echo "    no result bundle (xcodebuild stopped before testing; see $log)"
+fi
+if (( props )); then
+  if wait $props_pid; then
+    echo "    property tests (tools/props): passed"
+  else
+    echo "    property tests (tools/props): FAILED; see $props_log"
+    grep -E 'error:|^✘|✗|Minimal counterexample|Replay natively' "$props_log" | head -20
+    (( rc == 0 )) && rc=1
+  fi
 fi
 # Remove what this run's hosts left: their /tmp/aere-uitest-<uuid>/ session folders and their defaults suites' plists
 # when cfprefsd wrote them back empty (as tools/e2e.sh does for its slot). Only ids the hosts recorded in $hosts, only

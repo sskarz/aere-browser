@@ -31,12 +31,15 @@ A unit test:
 ## Running
 
 ```bash
+tools/unit.sh --quick                                                # after every change: all but the five slow classes
 tools/unit.sh                                                        # the whole unit target
 tools/unit.sh -only-testing:"Aere BrowserUnitTests/AgentPaneUnitTests"
 tools/unit.sh -test-iterations 3 -run-tests-until-failure            # extra xcodebuild arguments go through as they are
 tools/unit.sh --verbose ...                                          # the whole xcodebuild log
 AERE_UNIT_DD=/tmp/aere-dd-unit-2 tools/unit.sh                       # own derived data (default /tmp/aere-dd-unit)
 ```
+
+**`--quick`** leaves out `AgentPaneUnitTests`, `AgentBridgeUnitTests`, `ArtifactCommentsUnitTests`, `ArtifactRenderUnitTests` and `ArtifactToolsUnitTests` (real child processes, drawing, huge inputs). Measured 2026-12-15 on the Mac mini: 8.6 to 10.1 s from starting the app to the last test; the command itself takes about 16 s with nothing to build, because `xcodebuild` checks the build first. With the whole target and with `--quick`, the property tests in `tools/props` run at the same time and count in the exit status.
 
 `tools/unit.sh` runs `xcodebuild test -scheme "Aere Browser Unit" -only-testing:"Aere BrowserUnitTests…" -parallel-testing-enabled YES AERE_BUNDLE_SUFFIX=.unit`.
 
@@ -47,6 +50,34 @@ AERE_UNIT_DD=/tmp/aere-dd-unit-2 tools/unit.sh                       # own deriv
 - **Cleanup.** Every test host makes its own `/tmp/aere-uitest-<uuid>/` folder and `<bundle id>.uitest.<uuid>` defaults suite. `tools/unit.sh` sets `TEST_RUNNER_AERE_UNIT_HOSTS_DIR`; each host records its id there once (`Support/UnitHostLedger.swift`, from `AereUnitTestCase.setUpWithError`). After the run the script removes those hosts' folders and their `com.sanskarthapa.Aere-Browser.dev.unit.uitest.<uuid>.plist` files when cfprefsd wrote them back empty (as `tools/e2e.sh` does for its slot), only when newer than the run's start and owned by you. Another run's files, unit or E2E, are never touched.
 - It prints the result from the `.xcresult`, like `tools/e2e.sh`. `tools/e2e-affected.py` ignores `Aere BrowserUnitTests/` (no E2E class depends on it), so **`tools/e2e.sh --changed` never covers unit tests**; run `tools/unit.sh` as well.
 - **Before every merge** `tools/unit.sh` runs together with the full `tools/e2e.sh` suite (`docs/development.md`, "Parallel work").
+
+## Random actions on tabs and Spaces (2026-12-15)
+
+`Workspace/WorkspaceRandomUnitTests.swift` plays random lists of actions on the real `Workspace` and its real database, with a fake web engine and a fake window, and checks after every step. It is for bugs that need a sequence nobody scripted.
+
+| File | |
+|---|---|
+| `FakeTabEngine.swift` | `TabEngine` and tabs without WebKit: pages "load" when the test says so, the back/forward list is the saved state. `FakeWindow` is the selection and the panes on screen. |
+| `WorkspaceActions.swift` | The 45 or so actions and how often each comes up, made from a seed (SplitMix64): the same seed always gives the same list. |
+| `WorkspaceState.swift` | A copy of everything that must be right, to compare before and after. |
+| `WorkspaceRunner.swift` | Does each action, says what it may change, and checks. |
+| `WorkspaceFoundBugsUnitTests.swift` | Each bug it found, as a small test of its own. |
+
+Checked after every action: ids are unique; folders, Spaces, profiles and Split View panes exist and match; what the action wasn't aimed at is unchanged, in the same order; a pinned item stays pinned and keeps its address; the archive holds exactly what was put away; no page stays open without a row. Every ten actions the app quits or is force quit, in turn, and must come back the same.
+
+```bash
+AERE_SEED=72 tools/unit.sh --quick                                   # replay one failure (add AERE_STEPS when its report does)
+AERE_FIRST_SEED=50000 AERE_SEQUENCES=2500 AERE_STEPS=200 \
+  tools/unit.sh -only-testing:"Aere BrowserUnitTests/WorkspaceRandomUnitTests" \
+                -only-testing:"Aere BrowserUnitTests/WorkspaceRandomSecondHalfUnitTests"     # a long search: about 3 minutes
+```
+
+- The default is 200 sequences of 40 actions with fixed seeds, so a change is never failed by an old bug it only happened to meet. New seeds belong in a long search.
+- A failure prints the rule, the seed and the shortest list of actions that still breaks it. Fix the bug, then add those few steps to `WorkspaceFoundBugsUnitTests`.
+- A new action on the model: add a `Kind`, do it in `WorkspaceRunner.perform`, and name only what it is meant to change.
+- `WorkspaceRandomChecksUnitTests` plants two bugs and expects them found, so the checks can't quietly stop working.
+
+**Not covered:** which tab is selected after a close, and ⇧⌘T's own list (both are `BrowserWindowController`'s); agent tabs, Live Folders and imports; anything WebKit does.
 
 ## What moved (2026-12-14)
 

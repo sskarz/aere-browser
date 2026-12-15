@@ -1,0 +1,156 @@
+@testable import Aere_Browser
+import Foundation
+import XCTest
+
+/// Bug class: the bugs the random test found (`WorkspaceRandomUnitTests`), each as the few steps that show it, so they are
+/// checked on every run whatever the seeds do. docs/bugs-and-lessons.md 2206 to 2211.
+final class WorkspaceFoundBugsUnitTests: AereUnitTestCase {
+    private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("workspace-found-\(UUID().uuidString)", isDirectory: true)
+    private var store: AereStore!
+    private var engine: FakeTabEngine!
+    private var workspace: Workspace!
+
+    // Not the async `tearDown` (see `WorkspaceRandomTestCase`).
+    override func tearDownWithError() throws {
+        workspace?.shutdown()
+        store?.close()
+        AereArtifacts.resetForTests()
+        try? FileManager.default.removeItem(at: folder)
+        try super.tearDownWithError()
+    }
+
+    /// Opens the database; when one is open, as after a force quit (nothing is saved on the way out).
+    private func launch() async throws {
+        if let workspace {
+            store.flush()
+            store.close()
+            workspace.shutdown()
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let opened = try await AereStore.open(at: folder.appendingPathComponent("aere.sqlite"))
+        store = opened.0
+        engine = FakeTabEngine()
+        workspace = Workspace(store: opened.0, snapshot: opened.1, engine: engine, hibernationThreshold: 1800, archiveThreshold: 43200)
+    }
+
+    private func open(_ number: Int, in space: Space) -> SidebarItem {
+        let item = workspace.openTab(url: page(number), in: space, after: nil, load: true)
+        engine.finishLoads()
+        return item
+    }
+
+    private func page(_ number: Int) -> URL { URL(string: "https://site.example/\(number)")! }
+
+    private func visit(_ number: Int, in item: SidebarItem) {
+        item.tab?.load(page(number))
+        engine.finishLoads()
+    }
+
+    func testRemovingAFolderKeepsItsTabsBackForwardList() async throws {
+        try await launch()
+        let tab = open(1, in: workspace.defaultSpace)
+        let folder = workspace.newFolder(in: workspace.defaultSpace, parentID: nil, containing: tab.id)
+        visit(2, in: tab)
+        workspace.hibernationSweep(now: Date().addingTimeInterval(3600))  // asleep: its list is saved
+        workspace.ungroupFolder(folder.id)
+        try await launch()
+        let saved = try XCTUnwrap(workspace.items[tab.id]?.interactionState, "the back/forward list is gone")
+        XCTAssertEqual(try JSONDecoder().decode(FakeTab.History.self, from: saved).current, page(2))
+    }
+
+    func testUndoingATidyBringsBackARemovedFolderForGood() async throws {
+        try await launch()
+        let space = workspace.defaultSpace
+        let tab = open(1, in: space)
+        let folder = workspace.newTodayFolder(in: space, containing: tab.id)
+        let record = try workspace.applyTidy(groups: [(name: "Work", itemIDs: [tab.id])], ungrouped: [], candidateIDs: [tab.id], in: space)
+        XCTAssertTrue(workspace.undoTidy(record))
+        XCTAssertEqual(workspace.items[tab.id]?.parentID, folder.id)
+        try await launch()
+        XCTAssertEqual(workspace.items[tab.id]?.parentID, folder.id)
+        XCTAssertNotNil(workspace.items[folder.id])
+    }
+
+    func testAnArchivedSketchbookOutlivesItsSpace() async throws {
+        try await launch()
+        let profileID = workspace.defaultSpace.profileID
+        let going = try workspace.createSpace(name: "Going", theme: SpaceTheme.allCases[0], profileID: profileID)
+        let easel = try XCTUnwrap(workspace.newEasel(in: going))
+        workspace.archive(easel.id)
+        try workspace.deleteSpace(going.id)
+        try await launch()
+        let restored = await workspace.restoreArchived(easel.id, into: workspace.defaultSpace)
+        XCTAssertNotNil(restored, "the drawing went with the Space")
+    }
+
+    func testAnArchivedSketchbookOutlivesTheProfileItsSpaceMovedTo() async throws {
+        try await launch()
+        let home = workspace.defaultSpace.profileID
+        let other = try workspace.createProfileWithSpace(name: "Other").profile
+        let moving = try workspace.createSpace(name: "Moving", theme: SpaceTheme.allCases[0], profileID: home)
+        let easel = try XCTUnwrap(workspace.newEasel(in: moving))
+        workspace.archive(easel.id)
+        try workspace.updateSpace(moving.id, name: "Moving", theme: moving.theme, profileID: other.id)
+        try workspace.deleteProfile(other.id)
+        try await launch()
+        let space = try XCTUnwrap(workspace.spaces.first { $0.profileID == home })
+        let restored = await workspace.restoreArchived(easel.id, into: space)
+        XCTAssertNotNil(restored, "the drawing went with the other profile")
+    }
+
+    func testDeletingAProfileDeletesTheDrawingsThatOutlivedTheirSpace() async throws {
+        try await launch()
+        let other = try workspace.createProfileWithSpace(name: "Other").profile
+        let going = try workspace.createSpace(name: "Going", theme: SpaceTheme.allCases[0], profileID: other.id)
+        let easel = try XCTUnwrap(workspace.newEasel(in: going))
+        workspace.archive(easel.id)
+        try workspace.deleteSpace(going.id)
+        let kept = await store.storedEasel(easel.id)
+        XCTAssertNotNil(kept)
+        try workspace.deleteProfile(other.id)
+        let left = await store.storedEasel(easel.id)
+        XCTAssertNil(left, "a deleted profile leaves nothing behind")
+    }
+
+    func testAFolderBroughtBackJoinsItsSpacesNewProfile() async throws {
+        try await launch()
+        let space = workspace.defaultSpace
+        let other = try workspace.createProfileWithSpace(name: "Other").profile
+        let tab = open(1, in: space)
+        let folder = workspace.newFolder(in: space, parentID: nil, containing: tab.id)
+        let deleted = try XCTUnwrap(workspace.deleteFolder(folder.id))
+        try workspace.updateSpace(space.id, name: space.name, theme: space.theme, profileID: other.id)
+        _ = await workspace.restoreFolder(deleted)
+        XCTAssertEqual(workspace.items[folder.id]?.profileID, other.id)
+        XCTAssertEqual(workspace.items[tab.id]?.profileID, other.id)
+    }
+
+    func testAFavoriteSplitInOneSpaceCanBeSplitInAnother() async throws {
+        try await launch()
+        let home = workspace.defaultSpace
+        let second = try workspace.createSpace(name: "Second", theme: SpaceTheme.allCases[0], profileID: home.profileID)
+        let favorite = open(1, in: home), here = open(2, in: home), there = open(3, in: second)
+        workspace.addToFavorites(favorite.id)
+        try workspace.addToSplit(there.id, joining: favorite.id, in: second)
+        try workspace.addToSplit(here.id, joining: favorite.id, in: home)
+        XCTAssertEqual(workspace.splitGroups.map(\.spaceID), [home.id])
+        XCTAssertEqual(Set(workspace.splitGroups.first?.itemIDs ?? []), [favorite.id, here.id])
+    }
+
+    func testAPinnedTabKeepsItsAddressInAnotherProfile() async throws {
+        try await launch()
+        let home = workspace.defaultSpace
+        let other = try workspace.createProfileWithSpace(name: "Other")
+        let moved = open(1, in: home), stays = open(2, in: home), unpinned = open(3, in: home)
+        for tab in [moved, stays, unpinned] {
+            workspace.pin(tab.id)
+            visit(9, in: tab)
+        }
+        workspace.moveToSpace(moved.id, spaceID: other.space.id)
+        workspace.unpin(unpinned.id, to: other.space)
+        try workspace.updateSpace(home.id, name: home.name, theme: home.theme, profileID: other.profile.id)
+        XCTAssertEqual(moved.url, page(1))
+        XCTAssertEqual(stays.url, page(2))
+        XCTAssertEqual(unpinned.url, page(9), "a tab that lands in Today is on the page it showed")
+    }
+}

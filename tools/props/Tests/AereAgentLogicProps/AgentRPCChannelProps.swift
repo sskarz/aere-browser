@@ -34,7 +34,7 @@ func outcome(of body: () async throws -> AgentJSON?) async -> Outcome {
         return .rpcError(error.code)
     } catch AgentChatError.closed {
         return .closed
-    } catch AgentChatError.protocolError(let text) where text.contains("took longer than") {
+    } catch AgentChatError.timedOut {
         return .timedOut
     } catch {
         return .other("\(error)")
