@@ -451,6 +451,11 @@ final class ProjectDeskView: FlippedDrawnView {
     var isArchived = false { didSet { if isArchived != oldValue { refreshVisibility() } } }
     /// (Tests) The window's width as the desk sees it (nil: the real one).
     var windowWidthOverride: CGFloat?
+    /// (Review M2) The project the header and panel show, and each project's search query and panel tab, kept while
+    /// this window moves between projects and forgotten when the project page closes.
+    var pageProjectID: UUID?
+    var savedQueries: [UUID: String] = [:]
+    var savedTabs: [UUID: ProjectThreadsPanel.Tab] = [:]
 
     static let columnWidth: CGFloat = 220
     /// Under this window width the panel overlays the chat instead of sitting beside it.

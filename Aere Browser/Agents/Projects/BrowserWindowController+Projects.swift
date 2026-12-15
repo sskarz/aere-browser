@@ -214,11 +214,13 @@ extension BrowserWindowController {
         Self.lastProjectSheet = sheet
         let finish: (ProjectSheetResult?) -> Void = { result in
             guard let result else { return }
-            AereProjects.edit(id) { project in
-                project.name = result.name
-                project.icon = result.icon
-                project.folders = result.folders
-                project.coordinator = result.coordinator
+            // (Review L4) Only what was changed in the sheet is written: a change made elsewhere meanwhile (a folder
+            // added in Context, the coordinator's agent picked in the chat) isn't reverted. The sheet no longer
+            // edits the coordinator.
+            AereProjects.edit(id) { now in
+                if result.name != project.name { now.name = result.name }
+                if result.icon != project.icon { now.icon = result.icon }
+                if result.folders != project.folders { now.folders = result.folders }
             }
         }
         if let answer = Self.testNewProjectAnswer {

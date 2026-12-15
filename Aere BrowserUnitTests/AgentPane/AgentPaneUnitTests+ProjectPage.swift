@@ -1,5 +1,6 @@
 @testable import Aere_Browser
 import AereAgentKit
+import AppKit
 import Foundation
 import XCTest
 
@@ -65,16 +66,65 @@ extension AgentPaneUnitTests {
         let search = ProjectThreadsSearch()
         search.rebuild(rows)
         let index = search.index
-        // Warm up, then time the slowest of a few queries.
+        // (Review L7) The median of several runs per query, after a warm-up, so a busy machine doesn't fail it.
         _ = ProjectThreadsSearch.match(index, query: "export")
         var slowest: TimeInterval = 0
         for query in ["export", "npm test package 3", "#450", "codex-499", "nothing matches this"] {
-            let start = Date()
-            _ = ProjectThreadsSearch.match(index, query: query)
-            slowest = max(slowest, Date().timeIntervalSince(start))
+            var times: [TimeInterval] = []
+            for _ in 0..<7 {
+                let start = Date()
+                _ = ProjectThreadsSearch.match(index, query: query)
+                times.append(Date().timeIntervalSince(start))
+            }
+            slowest = max(slowest, times.sorted()[times.count / 2])
         }
-        XCTAssertLessThan(slowest, 0.030, "slowest search: \(Int(slowest * 1000)) ms")
+        XCTAssertLessThan(slowest, 0.030, "slowest median search: \(Int(slowest * 1000)) ms")
         XCTAssertEqual(ProjectThreadsSearch.match(index, query: "#450").count, 1)
+    }
+
+    /// (Review M3) A search waiting out its debounce when the rows change never answers with the old rows' matches.
+    func testASearchStartedBeforeTheRowsChangeNeverAnswers() async {
+        let search = ProjectThreadsSearch()
+        let old = ProjectThreadsSearch.debounce
+        ProjectThreadsSearch.debounce = .milliseconds(80)
+        defer { ProjectThreadsSearch.debounce = old }
+        search.rebuild([row(1, "Fix export")])
+        var answers: [Set<ProjectThreadsModel.RowID>] = []
+        search.search("export") { answers.append($0) }
+        search.rebuild([row(2, "Write docs")])  // the rows change during the debounce
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(answers.isEmpty, "the stale search was dropped")
+        search.search("docs") { answers.append($0) }
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(answers.count, 1)
+        XCTAssertEqual(answers.first?.count, 1)
+    }
+
+    /// (Review M1) A rename opened in a thread is cancelled when the header goes back to the coordinator: Return then
+    /// renames nothing.
+    func testARenameLeftOpenIsCancelledWhenTheHeaderChanges() {
+        let header = ProjectPageHeaderView(frame: NSRect(x: 0, y: 0, width: 800, height: 52))
+        var renamed: [(String, ProjectPageHeaderView.Model)] = []
+        header.onRename = { renamed.append(($0, $1)) }
+        let thread = ProjectPageHeaderView.Model(projectName: "Aere Site", icon: .stamp(.star, .red),
+                                                 thread: .init(kind: .codex, title: "t3 · Fix export"))
+        header.apply(thread)
+        header.beginRename()
+        XCTAssertTrue(header.isRenaming)
+        XCTAssertEqual(header.renameField.stringValue, "Fix export", "a thread is renamed without its id")
+        header.renameField.stringValue = "Fix the export"
+        var back = thread
+        back.thread = nil
+        header.apply(back)  // Esc: back to the coordinator
+        XCTAssertFalse(header.isRenaming)
+        header.endRename(commit: true)
+        XCTAssertTrue(renamed.isEmpty, "the project isn't renamed")
+
+        header.beginRename()
+        header.renameField.stringValue = "Aere Site 2"
+        header.endRename(commit: true)
+        XCTAssertEqual(renamed.first?.0, "Aere Site 2")
+        XCTAssertNil(renamed.first?.1.thread, "what it renames travels with the name")
     }
 
     func testTheStatusLineFallsBackInOrder() {

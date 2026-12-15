@@ -57,6 +57,11 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     var onEscape: (() -> Void)?
     /// The panel's width was dragged (the window keeps it).
     var onWidthChanged: ((CGFloat) -> Void)?
+    /// The width while the edge is dragged (relayout only).
+    var onWidthDragging: ((CGFloat) -> Void)?
+    /// The width the person chose (where a drag starts).
+    var preferredWidth: () -> CGFloat = { ProjectThreadsPanel.defaultWidth }
+    private var dragRawWidth: CGFloat?
     /// The tab changed.
     var onTabChanged: ((Tab) -> Void)?
 
@@ -136,7 +141,7 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         }
         newThreadCard.onCancel = { [weak self] in self?.closeNewThreadCard() }
         resizeHandle.onDrag = { [weak self] dx in self?.dragWidth(by: dx) }
-        resizeHandle.onEnd = { [weak self] in guard let self else { return }; self.onWidthChanged?(self.bounds.width) }
+        resizeHandle.onEnd = { [weak self] in self?.endWidthDrag() }
         [threadsTab, contextTab, newThreadButton, searchBox, scroll, context, resizeHandle, newThreadCard].forEach(addSubview)
         refreshTabs()
         rebuild()
@@ -354,11 +359,21 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
 
     // MARK: Width
 
+    /// (Review L1/L2) A drag starts from the width the person chose (not the frame, which a narrow window may have
+    /// shrunk), follows the pointer with only a relayout, and is kept once, when the drag ends.
     private func dragWidth(by dx: CGFloat) {
-        let width = min(Self.maxWidth, max(Self.minWidth, frame.width - dx))
-        guard width != frame.width else { return }
-        onWidthChanged?(width)
+        let raw = (dragRawWidth ?? preferredWidth()) - dx
+        dragRawWidth = raw
+        onWidthDragging?(Self.clampWidth(raw))
     }
+
+    private func endWidthDrag() {
+        guard let raw = dragRawWidth else { return }
+        dragRawWidth = nil
+        onWidthChanged?(Self.clampWidth(raw))
+    }
+
+    static func clampWidth(_ width: CGFloat) -> CGFloat { min(maxWidth, max(minWidth, width)) }
 
     // MARK: Rows
 
@@ -586,15 +601,30 @@ final class ProjectSearchBox: FlippedDrawnView {
         hint.alignment = .right
         hint.setAccessibilityElement(false)
         [field, clearButton, hint].forEach(addSubview)
+        refreshHint()
         refresh()
+        // (Review L3) The hint shows the shortcut as it is bound now (people can rebind it).
+        NotificationCenter.default.addObserver(self, selector: #selector(bindingsChanged), name: ShortcutBindings.didChangeNotification,
+                                               object: nil)
     }
+
+    @objc private func bindingsChanged() { refreshHint() }
+
+    /// "⌥⌘F" (the first key bound to Search Threads; nothing when it has none).
+    func refreshHint() {
+        let combo = AereSettings.shared.shortcuts.combos(for: .searchThreads).first
+        hint.stringValue = combo?.display ?? ""
+        needsLayout = true
+    }
+
+    var hintText: String { hint.stringValue }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func refresh() {
         let empty = field.stringValue.isEmpty
         clearButton.isHidden = empty
-        hint.isHidden = !empty
+        hint.isHidden = !empty || hint.stringValue.isEmpty
     }
 
     @objc private func clearPressed() { onClear?() }
@@ -606,7 +636,8 @@ final class ProjectSearchBox: FlippedDrawnView {
         let h = ceil(field.fittingSize.height)
         field.frame = NSRect(x: 32, y: (bounds.height - h) / 2, width: bounds.width - 32 - 46, height: h)
         clearButton.frame = NSRect(x: bounds.width - 30, y: (bounds.height - 22) / 2, width: 22, height: 22)
-        hint.frame = NSRect(x: bounds.width - 54, y: (bounds.height - 15) / 2, width: 44, height: 15)
+        let hintWidth = min(90, ceil(hint.attributedStringValue.size().width) + 4)
+        hint.frame = NSRect(x: bounds.width - 10 - hintWidth, y: (bounds.height - 15) / 2, width: hintWidth, height: 15)
     }
 
     override func draw(_ dirtyRect: NSRect) {

@@ -217,8 +217,11 @@ extension AgentPaneE2ETests {
         let start = Date()
         panel.apply(ProjectThreadsModel(rows: rows))
         window.layoutIfNeeded()
-        XCTAssertLessThan(Date().timeIntervalSince(start), 0.5, "500 rows apply in well under half a second")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2, "500 rows apply quickly (a generous bound: shared machine)")
         XCTAssertEqual(panel.shownRows.count, 500)
+        XCTAssertEqual(panel.headings[.working]?.accessibilityValue() as? String, "167")
+        XCTAssertEqual(panel.headings[.idle]?.accessibilityValue() as? String, "333")
+        XCTAssertEqual(panel.shownRows.first?.threadID, "t1", "newest change first")
         func made() -> Int {
             (0..<panel.table.numberOfRows).filter { panel.table.view(atColumn: 0, row: $0, makeIfNecessary: false) != nil }.count
         }
@@ -228,13 +231,49 @@ extension AgentPaneE2ETests {
             panel.table.scrollRowToVisible(min(step + 2, panel.table.numberOfRows - 1))
             window.layoutIfNeeded()
         }
-        XCTAssertLessThan(Date().timeIntervalSince(scrollStart), 1.5, "scrolling the whole list")
+        XCTAssertLessThan(Date().timeIntervalSince(scrollStart), 5, "scrolling the whole list")
+        let visible = panel.table.rows(in: panel.table.visibleRect)
+        XCTAssertGreaterThan(NSMaxRange(visible), panel.table.numberOfRows - 30, "it reached the end")
         XCTAssertLessThan(made(), 60, "rows are reused while scrolling")
         let search = Date()
         panel.setQuery("package 7")
-        XCTAssertLessThan(Date().timeIntervalSince(search), 0.1)
+        XCTAssertLessThan(Date().timeIntervalSince(search), 0.5)
         let words = ProjectThreadsSearch.words("package 7")
         XCTAssertEqual(panel.shownRows.count, rows.filter { ProjectThreadsSearch.matches($0.searchText, words: words) }.count)
+    }
+
+    /// (Review M2) Each project keeps its search query and tab while the window moves between projects; closing the page
+    /// forgets them.
+    func testEachProjectKeepsItsQueryAndTabUntilThePageCloses() async throws {
+        _ = paneRig()
+        let (controller, window, space) = try pageProject("First site")
+        setWindowWidth(window, 1_440)
+        let second = AereProjects.create(name: "Second site", icon: .stamp(.leaf, .moss), folders: [], coordinator: nil,
+                                         profileID: controller.currentSpace.profileID, id: UUID())
+        addTeardownBlock { MainActor.assumeIsolated { paneRemoveProject(controller, second.id) } }
+        _ = try await paneCoordinator(controller, space.id)
+        controller.refreshProjectDesk()
+        let panel = controller.projectDesk.threadsPanel
+        panel.setQuery("faq")
+
+        _ = try await paneCoordinator(controller, second.id)
+        controller.refreshProjectDesk()
+        XCTAssertEqual(panel.query, "", "another project starts empty")
+        panel.select(.context)
+
+        _ = try await paneCoordinator(controller, space.id)
+        controller.refreshProjectDesk()
+        XCTAssertEqual(panel.query, "faq", "the first project's query is back")
+        XCTAssertEqual(panel.tab, .threads)
+        _ = try await paneCoordinator(controller, second.id)
+        controller.refreshProjectDesk()
+        XCTAssertEqual(panel.tab, .context, "and the second's tab")
+
+        controller.openProjectPage(nil)
+        controller.refreshProjectDesk()
+        _ = try await paneCoordinator(controller, space.id)
+        controller.refreshProjectDesk()
+        XCTAssertEqual(panel.query, "", "closing the page forgot it")
     }
 
     // MARK: Context

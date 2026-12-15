@@ -42,8 +42,9 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
     var onNeedsYou: (() -> Void)?
     var onPanel: (() -> Void)?
     var onClose: (() -> Void)?
-    /// A new name typed in place (the project's, or the thread's when one is on screen).
-    var onRename: ((String) -> Void)?
+    /// A new name typed in place, and the header as it was when the field opened (what it renames: the project, or the
+    /// thread then on screen).
+    var onRename: ((String, Model) -> Void)?
 
     let stamp = ProjectIconView(frame: .zero)
     /// The project's name and ▾: one button.
@@ -59,6 +60,8 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
     /// The rename field (shown while renaming in place).
     let renameField = NSTextField(string: "")
     private(set) var isRenaming = false
+    /// What the open rename field renames (the header as it was when it opened).
+    private(set) var renameTarget: Model?
 
     static let height: CGFloat = 52
     static let sidePadding: CGFloat = 20
@@ -119,7 +122,9 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
         needsYouPill.count = model.needsYou
         needsYouPill.isHidden = model.needsYou == 0
         panelButton.isOn = model.panelShown
-        if old.thread == nil, inThread || old.projectName != model.projectName { endRename(commit: false) }
+        // (Review M1) A rename left open is cancelled when what it renames changes (a thread opened or closed, another
+        // thread, the project renamed elsewhere).
+        if old.thread != model.thread || old.projectName != model.projectName { endRename(commit: false) }
         if old != model { needsLayout = true; needsDisplay = true }
     }
 
@@ -131,6 +136,7 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
     func beginRename() {
         guard !isRenaming else { return }
         isRenaming = true
+        renameTarget = model
         let inThread = model.thread != nil
         renameField.font = inThread ? AereTheme.nsBodyFont(size: 15, weight: .semibold) : AereTheme.nsTitleFont(size: 17, weight: .semibold)
         // A thread's title is renamed without its id ("Fix export", not "t3 · Fix export").
@@ -148,11 +154,13 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
     func endRename(commit: Bool) {
         guard isRenaming else { return }
         isRenaming = false
+        let target = renameTarget ?? model
+        renameTarget = nil
         let text = renameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         renameField.isHidden = true
         if window?.firstResponder === renameField.currentEditor() { window?.makeFirstResponder(nil) }
         apply(model)
-        if commit, !text.isEmpty { onRename?(text) }
+        if commit, !text.isEmpty { onRename?(text, target) }
         needsLayout = true
     }
 

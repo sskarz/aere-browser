@@ -299,9 +299,14 @@ final class ProjectThreadsSearch {
     /// Searches run (tests).
     private(set) var runs = 0
 
-    /// The rows changed: the index is rebuilt from them.
+    /// Bumped by each rebuild: a search started on an older index never answers (review M3).
+    private(set) var generation = 0
+
+    /// The rows changed: the index is rebuilt from them, and a search still waiting on the old one is dropped.
     func rebuild(_ rows: [ProjectThreadsModel.Row]) {
         index = rows.map { ($0.id, $0.searchText) }
+        generation += 1
+        cancel()
     }
 
     /// Runs `query` after the debounce, off the main thread; `done` gets the matching ids on the main actor. A newer
@@ -309,13 +314,14 @@ final class ProjectThreadsSearch {
     func search(_ query: String, done: @escaping @MainActor (Set<ProjectThreadsModel.RowID>) -> Void) {
         task?.cancel()
         let snapshot = index
+        let started = generation
         let delay = Self.debounce
         task = Task { @MainActor [weak self] in
             if delay > .zero { try? await Task.sleep(for: delay) }
             guard !Task.isCancelled else { return }
             let result = await Task.detached(priority: .userInitiated) { Self.match(snapshot, query: query) }.value
-            guard !Task.isCancelled else { return }
-            self?.runs += 1
+            guard !Task.isCancelled, let self, self.generation == started else { return }
+            self.runs += 1
             done(result)
         }
     }

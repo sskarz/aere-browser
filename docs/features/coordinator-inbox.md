@@ -17,7 +17,7 @@ The line also says when the thread is waiting for the person. Context engineerin
 - **Only when idle.** A note goes only while the coordinator is ready or resting, with nothing queued and no question waiting. Otherwise it waits for the coordinator's turn to end (`ProjectInbox.turnEnded` for the coordinator).
 - **No loops.** After `maxNotesWithoutPerson` (6) notes with nothing from the person, notes wait until the person writes (`ProjectMessageGuard.personWrote` → `ProjectInbox.personWrote`). This stops "thread ends → note → coordinator messages the thread → thread ends → …" cycles.
 - **Labelled.** The message comes from `AgentPaneChat.aereNoteSource` ("Aere · thread updates"). The agent gets "From Aere (an update about this project's threads, not the person):" as its first line, so it is never the person's word (`latestMessageIsThePersons` stays false).
-- **Per project, on by default.** "Tell it when threads finish" in the coordinator's "How the coordinator works" menu (`aere.projects.coordinatorHears`).
+- **Always on.** The coordinator always hears about its threads. (The per-project "Tell it when threads finish" switch, `aere.projects.coordinatorHears`, was removed in Agent experience PR A; its saved value is cleared once.)
 - When the person is watching the thread and talking to it, its turn ends make no note.
 
 The skill (`ProjectSkill.text`) tells the coordinator what these notes are and that it doesn't have to answer them.

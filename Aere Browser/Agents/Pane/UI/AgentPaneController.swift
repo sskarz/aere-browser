@@ -725,6 +725,12 @@ final class AgentPaneController {
             showCoordinator(of: current)
             return nil
         }
+        // (Agent experience PR A, review L5) An archived project is read-only: no new coordinator or thread starts in it
+        // (its saved coordinator chat above still comes back, to read).
+        if project == nil, resume == nil, workplace == nil, browser?.openProject?.isArchived == true {
+            dropCarriedAttachments()
+            return nil
+        }
         if project == nil, resume == nil, workplace == nil, let current = browser?.openProject, !threadBoxRequested,
            ProjectSpaces.coordinator(in: current.id) == nil, ProjectChatStore.coordinatorRecord(in: current.id) == nil,
            let place = ProjectCoordinator.workplace(for: current) {

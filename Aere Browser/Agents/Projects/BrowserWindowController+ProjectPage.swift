@@ -39,7 +39,7 @@ extension BrowserWindowController {
         header.onNeedsYou = { [weak self] in self?.needsYouPressed() }
         header.onPanel = { [weak self] in self?.toggleProjectPanel() }
         header.onClose = { [weak self] in self?.openProjectPage(nil) }
-        header.onRename = { [weak self] name in self?.renameFromHeader(name) }
+        header.onRename = { [weak self] name, target in self?.renameFromHeader(name, target: target) }
         let panel = desk.threadsPanel
         panel.onOpen = { [weak self] id in self?.openThreadsPanelRow(id) }
         panel.onStartThread = { [weak self] kind, task in self?.startThreadFromPanel(kind, task: task) }
@@ -53,6 +53,11 @@ extension BrowserWindowController {
         panel.onEscape = { [weak self] in
             guard let self, self.hasAgentPaneController else { return }
             self.agentPaneController.focusComposer()
+        }
+        panel.preferredWidth = { [weak desk] in desk?.panelWidth ?? ProjectThreadsPanel.defaultWidth }
+        panel.onWidthDragging = { [weak desk] width in
+            desk?.panelWidth = width
+            desk?.layoutSubtreeIfNeeded()
         }
         panel.onWidthChanged = { [weak self, weak desk] width in
             guard let desk else { return }
@@ -86,7 +91,8 @@ extension BrowserWindowController {
             }
         }
         context.onShowInFinder = { [weak self] index in
-            guard let folder = self?.openProject?.folders[safe: index] else { return }
+            guard let folders = self?.openProject?.folders, folders.indices.contains(index) else { return }
+            let folder = folders[index]
             if AgentPaneController.testRevealsInFinder { NSWorkspace.shared.activateFileViewerSelecting([folder.url]) }
         }
         context.onRevoke = { [weak self] kind in
@@ -122,7 +128,26 @@ extension BrowserWindowController {
         let shown = hasAgentPaneController ? agentPaneController.chat : nil
         guard let project = openProject, shown.map({ $0.projectSpaceID == project.id }) ?? true else {
             desk.showsThreads = false
+            if openProjectID == nil, desk.pageProjectID != nil {
+                // The project page closed: its queries and tabs are forgotten.
+                desk.pageProjectID = nil
+                desk.savedQueries = [:]
+                desk.savedTabs = [:]
+                desk.threadsPanel.setQuery("")
+                desk.threadsPanel.select(.threads)
+            }
             return
+        }
+        if desk.pageProjectID != project.id {
+            // Another project: this one's query and tab are kept, the new one's come back.
+            if let old = desk.pageProjectID {
+                desk.savedQueries[old] = desk.threadsPanel.query
+                desk.savedTabs[old] = desk.threadsPanel.tab
+            }
+            desk.pageProjectID = project.id
+            desk.threadsPanel.closeNewThreadCard()
+            desk.threadsPanel.select(desk.savedTabs[project.id] ?? .threads)
+            desk.threadsPanel.setQuery(desk.savedQueries[project.id] ?? "")
         }
         let model = ProjectThreadsModel.build(for: project.id, shown: shown)
         desk.threadsPanel.apply(model)
@@ -189,6 +214,7 @@ extension BrowserWindowController {
             desk.panelShown = true
             AereSettings.shared.defaults.set(true, forKey: Self.panelShownKey)
         }
+        if let id = openProjectID { desk.savedTabs[id] = .context }
         desk.threadsPanel.select(.context)
         refreshProjectDesk()
     }
@@ -255,13 +281,21 @@ extension BrowserWindowController {
 
     // MARK: Renaming
 
-    func renameFromHeader(_ name: String) {
-        if let chat = projectPageThread {
+    /// (Review M1) Only what the field was opened for is renamed: the project, or the thread then on screen.
+    func renameFromHeader(_ name: String, target: ProjectPageHeaderView.Model) {
+        guard let id = openProjectID, target.projectName == openProject?.name else { return }
+        if let thread = target.thread {
+            guard let chat = projectPageThread, desk(showsThread: thread) else { return }
             chat.rename(name)
-        } else if let id = openProjectID {
+        } else {
+            guard projectPageThread == nil else { return }
             AereProjects.edit(id) { $0.name = name }
         }
         refreshProjectDesk()
+    }
+
+    private func desk(showsThread thread: ProjectPageHeaderView.Model.Thread) -> Bool {
+        projectDeskStorage?.header.model.thread == thread
     }
 
     /// "Rename…" in the project menu: the header's name field, in place.
@@ -398,8 +432,4 @@ extension BrowserWindowController {
             }
         }
     }
-}
-
-extension Array {
-    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }

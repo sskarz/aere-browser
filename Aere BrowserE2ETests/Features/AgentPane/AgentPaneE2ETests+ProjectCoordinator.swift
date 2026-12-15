@@ -347,6 +347,8 @@ extension AgentPaneE2ETests {
         _ = paneRig()
         let (controller, window, space, _) = try coordinatorProject("panel-site")
         let coordinator = try await paneCoordinator(controller, space.id, message: "Split it up")
+        // Before any question arrives: a refresh while it waits would otherwise ring it under this Mac's setting.
+        controller.projectDesk.threadsPanel.reduceMotion = { false }
         let mcp = try projectMCP(coordinator)
         for task in ["Write docs", "Fix the build", "[ask] delete old logs"] {
             let started = await projectCall(mcp, "start_thread", ["agent": "claude", "task": task])
@@ -362,7 +364,6 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 3) { ProjectChatStore.record(ended.projectKey)?.resolved == true }
 
         let panel = controller.projectDesk.threadsPanel
-        panel.reduceMotion = { false }
         controller.refreshProjectDesk()
         window.layoutIfNeeded()
         let model = panel.model
