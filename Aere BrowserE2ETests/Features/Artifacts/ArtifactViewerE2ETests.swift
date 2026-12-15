@@ -201,7 +201,8 @@ final class ArtifactViewerE2ETests: AereE2ETestCase {
         XCTAssertEqual(engine.savePanelRequests.last?.purpose, .artifact)
         let copy = try XCTUnwrap(menu.item(withIdentifier: "aere.menu.artifact.copy"))
         _ = copy.target?.perform(copy.action, with: copy)
-        XCTAssertEqual(URLCopier.pasteboard.string(forType: .string), "<h1>One</h1>")
+        let copied = await waitUntil { URLCopier.pasteboard.string(forType: .string) == "<h1>One</h1>" }
+        XCTAssertTrue(copied)
         let reveal = try XCTUnwrap(menu.item(withIdentifier: "aere.menu.artifact.reveal"))
         _ = reveal.target?.perform(reveal.action, with: reveal)
         XCTAssertEqual(ArtifactExport.lastRevealed?.lastPathComponent, "index.html")

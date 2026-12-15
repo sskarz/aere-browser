@@ -73,20 +73,23 @@ enum ArtifactExport {
         }
     }
 
-    /// Copies the version's text (an image: the picture). Returns whether there was something to copy.
+    /// Copies the version's text (an image: the picture), read off the main thread. Returns whether there was something
+    /// to copy; if the person copied something else meanwhile, theirs stays.
     @discardableResult
-    static func copy(_ artifact: AereArtifact, version: AereArtifactVersion) -> Bool {
+    static func copy(_ artifact: AereArtifact, version: AereArtifactVersion) async -> Bool {
         let board = URLCopier.pasteboard
-        let storage = AereArtifacts.storage
-        guard let data = ArtifactFiles.data(artifact.id, version: version.version, file: version.entry, storage: storage) else { return false }
-        if artifact.kind == .image {
-            guard let image = NSImage(data: data) else { return false }
-            board.clearContents()
-            return board.writeObjects([image])
-        }
-        guard let text = String(data: data, encoding: .utf8) else { return false }
+        let before = board.changeCount
+        let (id, number, entry, storage) = (artifact.id, version.version, version.entry, AereArtifacts.storage)
+        let isImage = artifact.kind == .image
+        let read = await Task.detached(priority: .userInitiated) { () -> (text: String?, tiff: Data?) in
+            guard let data = ArtifactFiles.data(id, version: number, file: entry, storage: storage) else { return (nil, nil) }
+            return isImage ? (nil, NSBitmapImageRep(data: data)?.tiffRepresentation) : (String(data: data, encoding: .utf8), nil)
+        }.value
+        guard read.text != nil || read.tiff != nil else { return false }
+        guard board.changeCount == before else { return true }
         board.clearContents()
-        return board.setString(text, forType: .string)
+        if let text = read.text { return board.setString(text, forType: .string) }
+        return board.setData(read.tiff, forType: .tiff)
     }
 
     // MARK: Show in Finder

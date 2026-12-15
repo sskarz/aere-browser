@@ -82,8 +82,10 @@ extension ArtifactViewerView {
         guard let artifact, let shown = shownVersion else { return nil }
         let menu = newMenu()
         menu.addAction(ArtifactExport.copyTitle(artifact, entry: shown.entry), "aere.menu.artifact.copy") { [weak self] in
-            let copied = ArtifactExport.copy(artifact, version: shown)
-            self?.notice(copied ? "Copied \(artifact.title)." : "That version’s file is missing.", copied ? .saved : .problem)
+            Task { @MainActor in
+                let copied = await ArtifactExport.copy(artifact, version: shown)
+                self?.notice(copied ? "Copied \(artifact.title)." : "That version’s file is missing.", copied ? .saved : .problem)
+            }
         }
         menu.addItem(.separator())
         let files = ArtifactFiles.list(artifact.id, version: shown.version, storage: AereArtifacts.storage).count
