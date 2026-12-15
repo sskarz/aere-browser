@@ -26,17 +26,18 @@
 
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync, appendFileSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
 // Token budgets for what Aere adds once, on the first request (tools + server instructions), measured by the API.
-// Measured with tool search off (every tool in the prompt, as most harnesses do), 2026-12-15, plus headroom (measured 5,073 and 4,327 API tokens).
-const BUDGET = { coordinator: 6000, thread: 5200 };
+// Measured with tool search off (every tool in the prompt, as most harnesses do), 2026-12-15: 5,073 and 4,327 API
+// tokens, but Claude Code's own first request varies by up to ~2,800 between runs, so the headroom is wide.
+const BUDGET = { coordinator: 8000, thread: 8000 };
 // Later turns: cache hit ratio may trail the harness alone by at most this, and add at most this many uncached tokens more.
 const HIT_SLACK = 0.03;
 const UNCACHED_SLACK = 200;
@@ -264,6 +265,15 @@ async function main() {
     return;
   } finally {
     rmSync(work, { recursive: true, force: true });
+    // Claude Code keeps each run's chat under ~/.claude/projects/<the folder's path, with every other character as
+    // "-">: only this run's (its temp folder's unique name) go.
+    const projects = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'projects');
+    const unique = basename(work).replace(/[^A-Za-z0-9]/g, '-');
+    try {
+      for (const entry of readdirSync(projects)) {
+        if (entry.includes(unique)) rmSync(join(projects, entry), { recursive: true, force: true });
+      }
+    } catch { /* no projects folder */ }
   }
   const checks = ['coordinator', 'thread'].map((role) => check(runs.baseline, runs[role], role));
   const report = { at: new Date().toISOString(), model: model ?? null, toolSearch, budget: BUDGET, runs, totals: Object.fromEntries(Object.entries(runs).map(([k, v]) => [k, sum(v)])), checks };
