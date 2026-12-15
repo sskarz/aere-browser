@@ -36,7 +36,8 @@
 //
 //  Create (2026-12-15, owner: "why can i not make a new sketchbook here"): Notes, Sketchbooks and Captures have a small
 //  pill on the title row, right-aligned ("＋ New Note", "＋ New Sketchbook", "＋ New Capture"; `aere.library.new.<section>`).
-//  When the section has nothing at all the same pill sits centred under the empty line instead ("No notes yet."). A
+//  When the section has nothing at all the same pill sits centred under the empty line instead ("No notes yet."), once
+//  the stored lists have arrived (`hasStoredContent`): until then it keeps its place on the title row with no line. A
 //  search that matches nothing keeps it on the title row. The window makes the item in the current Space and closes the
 //  drawer (New Capture closes it and starts Capture Region). Downloads and History have none; neither has a private
 //  window (it lists Downloads only).
@@ -129,6 +130,9 @@ final class LibraryCard: OverlayCardView {
     private(set) var createButton: ScribbleNSButton!
     /// The section has nothing at all and the create pill sits under the empty line.
     private(set) var showsEmptyCreate = false
+    /// The stored lists (captures, archived Notes and Sketchbooks, history) are in `content`, so a section with nothing in
+    /// it really is empty. The window sets it just before it merges them; a private window has none to wait for.
+    var hasStoredContent: Bool
     let thumbnails = LibraryThumbnails()
     var actions = LibraryActions()
 
@@ -192,6 +196,7 @@ final class LibraryCard: OverlayCardView {
 
     init(isPrivate: Bool, section: LibrarySection) {
         self.isPrivate = isPrivate
+        hasStoredContent = isPrivate
         sections = isPrivate ? [.downloads] : LibrarySection.allCases
         self.section = isPrivate ? .downloads : (LibrarySection.allCases.contains(section) ? section : .downloads)
         detailPicture = LibraryPictureView(seed: AereTheme.seed(for: "aere.libraryCaptureDetail.picture"))
@@ -473,7 +478,11 @@ final class LibraryCard: OverlayCardView {
                 emptyLabel.stringValue = "No tabs put away. Today tabs you leave alone, and closed Sketchbooks and Notes, move here."
             } else {
                 emptyLabel.stringValue = section.emptyMessage
-                showsEmptyCreate = !createButton.isHidden
+                // (Review) Not known to be empty before the stored lists are in: no "No … yet" that a capture then replaces,
+                // and the pill doesn't jump from under it to the title row while the drawer opens.
+                let isKnownEmpty = hasStoredContent || section == .downloads
+                emptyLabel.isHidden = !isKnownEmpty
+                showsEmptyCreate = isKnownEmpty && !createButton.isHidden
             }
             emptyLabel.setAccessibilityValue(emptyLabel.stringValue)
         }

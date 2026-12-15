@@ -54,7 +54,7 @@ The tabs put away appear in History because the owner asked whether archived tab
 
 - **New Note** and **New Sketchbook** close the drawer with its exit motion, make the item in the current Space and select it. A new note has the insertion point.
 - **New Capture** closes the drawer and starts Capture Region.
-- A section with nothing in it shows one line ("No notes yet.") with the same pill centred under it. A search that matches nothing keeps the pill on the title row.
+- A section with nothing in it shows one line ("No notes yet.") with the same pill centred under it. Until the stored lists have arrived (`LibraryCard.hasStoredContent`) the pill stays on the title row and no line shows. A search that matches nothing keeps the pill on the title row.
 - Downloads, History and private windows have no pill.
 
 ## Motion (`Features/Library/LibraryDrawerMotion.swift`)
@@ -90,7 +90,7 @@ All of it runs in Core Animation on the render server: `CABasicAnimation` with s
   - History's archive and visits, the filter, search, and Restore with a real press;
   - + ▸ Archived Tabs and Downloads opening their sections, and a private window listing Downloads only;
   - Dark snapshots.
-- `LibraryE2ETests+Create.swift`: each New button with the section empty and not, the current Space, the exit motion, selection, the capture picker and cancelling it, Light and Dark empty states, and a private window with none.
+- `LibraryE2ETests+Create.swift`: each New button with the section empty and not, the current Space, the exit motion, selection, the capture picker and cancelling it, the pill's place before the stored lists arrive, Light and Dark empty states, and a private window with none.
 - Archive tests moved to the drawer through `Harness/LibraryDrawerTestSupport.swift`: `archivedRow(i)`, `pressArchivedRestore(i)`, and `downloadID(.row, "<file name>")` for the old name-based Downloads card ids.
 
 ## Not done / for the owner

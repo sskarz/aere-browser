@@ -127,7 +127,12 @@ extension BrowserWindowController {
 
     /// Reads the stored lists (archived Easels and Notes, note text, captures) and merges them into the card.
     private func loadLibraryStored(into card: LibraryCard, profileID: UUID, generation: Int, started: CFAbsoluteTime) {
-        guard !isIncognito, let store = workspace.store else { return }
+        guard !isIncognito, let store = workspace.store else {
+            // Nothing stored to wait for: what is live is all there is.
+            card.hasStoredContent = true
+            card.updateContent { _ in }
+            return
+        }
         let captureStore = workspace.captures
         Task { [weak self, weak card] in
             guard let self else { return }
@@ -139,6 +144,7 @@ extension BrowserWindowController {
             async let visits = self.workspace.historyEntries(profileID: profileID, limit: Self.libraryHistoryLimit)
             let (archivedRecords, noteSummaries, captureRecords, visitHits) = await (archived, summaries, captures, visits)
             guard let card, self.library.generation == generation, self.libraryCard === card else { return }
+            card.hasStoredContent = true
             card.updateContent { content in
                 var next = self.libraryLiveContent(profileID: profileID)
                 self.mergeLibraryStored(into: &next, archived: archivedRecords, summaries: noteSummaries, captures: captureRecords,

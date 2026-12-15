@@ -55,6 +55,8 @@ extension LibraryE2ETests {
         XCTAssertFalse(card.showsEmptyCreate, file: file, line: line)
         XCTAssertEqual(pill.frame.midY, card.titleLabel.frame.midY, accuracy: 3, "On the title row", file: file, line: line)
         XCTAssertGreaterThanOrEqual(pill.frame.minX, card.titleLabel.frame.maxX, "Clear of the title", file: file, line: line)
+        XCTAssertLessThanOrEqual(ceil(card.titleLabel.attributedStringValue.size().width), card.titleLabel.frame.width,
+                                 "\(section.title): the whole title fits beside the pill", file: file, line: line)
         let list = try XCTUnwrap(driver.findView(identifier: "aere.libraryList", in: window), file: file, line: line)
         XCTAssertEqual(pill.frame.maxX, list.frame.maxX - 6, accuracy: 1.5, "Right-aligned with the pane", file: file, line: line)
         XCTAssertLessThanOrEqual(pill.frame.maxY, card.searchBox.frame.minY, "Above the search field", file: file, line: line)
@@ -179,6 +181,52 @@ extension LibraryE2ETests {
         XCTAssertTrue(again, "The capture picker is up again")
         XCTAssertTrue(browser.cancelCapture())
         AereMotion.finishAll()
+    }
+
+    // MARK: Before the stored lists arrive
+
+    /// (Review) The drawer opens with the live content only; captures and archived items come a moment later. Until they
+    /// do the pill keeps its place on the title row and no "No … yet" line shows, so nothing jumps when they land.
+    func testCreatePillKeepsItsPlaceUntilTheStoredListsArrive() async throws {
+        let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let store = try XCTUnwrap(try workspace.captures)
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 30, pixelsHigh: 20, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        _ = store.save(png: try XCTUnwrap(rep.representation(using: .png, properties: [:])), profileID: browser.currentSpace.profileID,
+                       sourceURL: nil, title: "Kept", pixelWidth: 30, pixelHeight: 20, kind: .region)
+        store.drain()
+
+        for section in [LibrarySection.captures, .notes, .easels] {
+            let loads = browser.library.loadCount
+            browser.showLibrary(section: section)
+            // No await since the drawer opened: the stored lists can't be in yet.
+            let card = try XCTUnwrap(browser.libraryCard)
+            window.layoutIfNeeded()
+            XCTAssertEqual(browser.library.loadCount, loads)
+            XCTAssertFalse(card.hasStoredContent)
+            XCTAssertEqual(card.shownCount, 0, "\(section.title): nothing live")
+            let empty = try XCTUnwrap(driver.findView(identifier: "aere.libraryEmptyLabel", in: window) as? NSTextField)
+            XCTAssertTrue(empty.isHidden, "\(section.title): not called empty before that is known")
+            try assertTitleRow(card, section, in: window)
+            let place = try XCTUnwrap(createPill(section, in: window)).frame
+
+            let loaded = await waitUntil(timeout: 5) { browser.library.loadCount > loads }
+            XCTAssertTrue(loaded)
+            AereMotion.finishAll()
+            window.layoutIfNeeded()
+            XCTAssertTrue(card.hasStoredContent)
+            if section == .captures {
+                XCTAssertEqual(card.shownCount, 1)
+                XCTAssertTrue(empty.isHidden)
+                try assertTitleRow(card, section, in: window)
+                XCTAssertEqual(createPill(section, in: window)?.frame, place, "The pill didn't move")
+            } else {
+                try assertEmptyState(card, section, message: section.emptyMessage, in: window)
+            }
+            browser.dismissOverlay()
+            AereMotion.finishAll()
+        }
     }
 
     // MARK: Private windows, Dark
