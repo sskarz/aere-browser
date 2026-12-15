@@ -108,14 +108,25 @@ enum ProjectSpaces {
     }
 
     private static var threadCounters: [UUID: Int] = [:]
+    /// (R2-2) The highest number each project gave a thread (project id: number), kept across launches: a deleted
+    /// thread's number is never given again (the coordinator, reports and artifacts may still name it). It goes with
+    /// the project (`ProjectDeletion.perProjectKeys`).
+    static let lastThreadNumberKey = "aere.projects.lastThreadNumber"
 
-    /// The next thread number of a project (1, 2, 3…; never reused while Aere runs).
+    /// The next thread number of a project (1, 2, 3…; never reused, also after a thread is deleted and Aere relaunched).
     static func nextThreadNumber(in spaceID: UUID) -> Int {
+        let defaults = AereSettings.shared.defaults
+        var given = defaults.dictionary(forKey: lastThreadNumberKey) as? [String: Int] ?? [:]
         // (PR 4) Saved threads (from before a quit) keep their numbers.
-        let next = max(threadCounters[spaceID] ?? 0, ProjectChatStore.maxNumber(in: spaceID)) + 1
+        let next = max(threadCounters[spaceID] ?? 0, ProjectChatStore.maxNumber(in: spaceID), given[spaceID.uuidString] ?? 0) + 1
         threadCounters[spaceID] = next
+        given[spaceID.uuidString] = next
+        defaults.set(given, forKey: lastThreadNumberKey)
         return next
     }
+
+    /// (Tests) As after a relaunch: only what is saved is known.
+    static func forgetThreadCountersForTests() { threadCounters = [:] }
 
     /// (PR 2 review) A project's thread gets its number when its first message goes (an empty box burns none).
     static func numberIfNeeded(_ chat: AgentPaneChat) {

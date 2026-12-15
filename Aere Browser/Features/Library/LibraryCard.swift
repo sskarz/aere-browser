@@ -483,7 +483,7 @@ final class LibraryCard: OverlayCardView {
     private func refresh(resetScroll: Bool) {
         shown = content.filtered(by: searchWords)
         for (key, tab) in tabs { tab.setCount(shown.total(key)) }
-        clearArchiveLink.isHidden = section != .history || filter == .visited || content.archived.isEmpty
+        clearArchiveLink.isHidden = section != .history || filter == .visited || !content.archived.contains { $0.record.kind == "tab" }
         clearDownloadsLink.isHidden = section != .downloads || !content.downloads.contains { !$0.item.status.isActive }
         items = Self.items(for: section, shown: shown, filter: filter, retention: archiveRetention)
         needsLayout = true

@@ -123,7 +123,7 @@ Tests: `ArtifactCommentsUnitTests`, `AgentPaneE2ETests+ArtifactComments.swift`.
 
 - **Size:** 55% of the chat and panel together, at least 480 pt; the chat keeps 420 pt. The panel folds behind it and its button brings it back on top. When both don't fit, the viewer covers the chat and has "← Chat". Esc closes it.
 - **Toolbar:** kind glyph, title (double-click renames), versions (who, note, time, "Make this the latest"), page width (pages only, while the viewer is under 1280 pt), Open in tab, Share, ···, ×.
-- **Share:** Copy, Save as HTML / Markdown / Mermaid / SVG / image, PDF or PNG as the kind allows, Show in Finder. Several files save as a folder.
+- **Share:** Copy, Save as HTML / Markdown / Mermaid / SVG / image, PDF or PNG as the kind allows, Show in Finder. Several files save as a folder, never over one already there (Aere says to pick another name).
 - **A new version** reloads in place, keeps the scroll position and says "Updated to v4 · Undo". Undo shows the version before, in that view only.
 - **Delete** asks in place, hides the artifact for 8 s with Undo, then removes it and its files. Closing the window or quitting makes it final; after a crash the artifact is back.
 

@@ -431,7 +431,35 @@ extension AgentPaneE2ETests {
         _ = rig
     }
 
-    /// At quit nothing can wait for git: a copy the person chose not to keep is gone when `finishAll` returns.
+    /// (R2-1) A copy the person chose not to keep, that the agent changed after the sheet showed it, is kept all the same.
+    func testACopyThatChangedSinceTheSheetIsKeptWhateverTheBoxSays() async throws {
+        let rig = paneRig()
+        _ = useDeleteCopiesFolder()
+        let app = try makeGitProject("changed-app")
+        let (controller, _, space) = try deleteProjectRig("Changed copies", folders: [app])
+        _ = try await paneCoordinator(controller, space.id)
+        let thread = try await deleteTestThread(controller, space.id, task: "Fix the export")
+        let copy = try XCTUnwrap(thread.workplace.copy)
+        try "new\n".write(to: copy.appendingPathComponent("NOTES.md"), atomically: true, encoding: .utf8)
+        ProjectDeletion.undoSeconds = 60
+        BrowserWindowController.testDeleteAnswer = { _ in false }
+        controller.deleteProject(space.id)
+        await soon(8) { !ProjectDeletion.pending.isEmpty }
+        let summary = try XCTUnwrap(BrowserWindowController.lastDeleteSheet).content.summary
+        XCTAssertEqual(summary.copies.map(\.files), [1])
+        for name in ["A.md", "B.md", "C.md"] { try "more\n".write(to: copy.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+        ProjectDeletion.finish(space.id)
+        await soon(10) { !ProjectDeletion.isSettling }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+        let moved = try XCTUnwrap(ProjectDeletion.keptPlaces[copy.standardizedFileURL.path], "kept, not removed")
+        for name in ["NOTES.md", "A.md", "B.md", "C.md"] {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: moved.appendingPathComponent(name).path), name)
+        }
+        _ = rig
+    }
+
+    /// At quit nothing can wait for git, so nothing can tell whether a listed copy changed since the sheet: it is kept
+    /// (moved) when `finishAll` returns, even with the box off (R2-1).
     func testQuittingSettlesTheListedCopiesAtOnce() async throws {
         let rig = paneRig()
         _ = useDeleteCopiesFolder()
@@ -449,7 +477,9 @@ extension AgentPaneE2ETests {
         ProjectDeletion.finishAll()
         XCTAssertFalse(ProjectDeletion.isSettling)
         XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
-        XCTAssertFalse(try git(["worktree", "list"], in: app).contains(copy.lastPathComponent), "git's record went too")
+        let moved = try XCTUnwrap(ProjectDeletion.keptPlaces[copy.standardizedFileURL.path], "kept, not removed")
+        XCTAssertEqual(try String(contentsOf: moved.appendingPathComponent("NOTES.md"), encoding: .utf8), "new\n")
+        XCTAssertTrue(try git(["worktree", "list"], in: app).contains(moved.lastPathComponent), "git's record followed it")
         XCTAssertTrue(FileManager.default.fileExists(atPath: app.appendingPathComponent("README.md").path))
         _ = rig
     }

@@ -186,8 +186,8 @@ enum ProjectDeletion {
     /// Copies waiting to be settled after a final delete.
     struct Settlement {
         var worktrees: [Worktree]
-        /// The copies the person saw listed, and whether they chose to keep them.
-        var listed: Set<String>
+        /// The copies the person saw listed (path: the uncommitted files shown), and whether they chose to keep them.
+        var listed: [String: Int]
         var keep: Bool
         var name: String
         var date: Date
@@ -212,7 +212,8 @@ enum ProjectDeletion {
                 if files == 0 {
                     // (A copy whose chat wasn't open is left to the sweep at launch, which checks more.)
                     if let place = worktree.workplace { _ = try? await AgentWorktrees.removeCopy(place, discardChanges: false) }
-                } else if !settlement.keep, settlement.listed.contains(worktree.url.path) {
+                } else if !settlement.keep, let seen = settlement.listed[worktree.url.path], seen == files {
+                    // (R2-1) Only as the sheet showed it: one that changed since is kept, whatever the box said.
                     remove(worktree)
                 } else if move(worktree, name: settlement.name, date: settlement.date) == nil {
                     failed.append(worktree.url)
@@ -227,13 +228,19 @@ enum ProjectDeletion {
         }
     }
 
-    /// At quit, where git can't be waited for: the listed copies are kept or removed as the person chose. The others stay
-    /// where they are; the sweep at the next launch removes clean ones and keeps the rest.
+    /// At quit, where git can't be waited for: the listed copies are kept (moved), even one the person chose not to keep:
+    /// nothing can tell whether it changed since the sheet (R2-1). The others stay where they are; the sweep at the next
+    /// launch removes clean ones and keeps the rest.
     private static func settleNow(_ settlement: Settlement) {
-        for worktree in settlement.worktrees where settlement.listed.contains(worktree.url.path) && !isUsed(worktree.url) {
-            if settlement.keep { _ = move(worktree, name: settlement.name, date: settlement.date) } else { remove(worktree) }
+        for worktree in settlement.worktrees where settlement.listed[worktree.url.path] != nil && !isUsed(worktree.url) {
+            _ = move(worktree, name: settlement.name, date: settlement.date)
             tidyHolder(of: worktree.url)
         }
+    }
+
+    /// The copies a sheet or a confirm showed: path to the uncommitted files it said.
+    private static func shown(_ copies: [Copy]) -> [String: Int] {
+        Dictionary(copies.map { ($0.url.path, $0.files) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// Whether a chat that isn't being deleted works in the copy (it was handed over with Switch agent).
@@ -313,9 +320,9 @@ enum ProjectDeletion {
         var projectID: UUID
         var name: String
         var keepCopies: Bool
-        /// Its threads' copies, and which of them the sheet listed.
+        /// Its threads' copies, and which of them the sheet listed (with the files it showed).
         var worktrees: [Worktree]
-        var listed: Set<String>
+        var listed: [String: Int]
         var chats: [AgentPaneChat]
         /// The window it was deleted in (its closing makes it final).
         weak var window: NSWindow?
@@ -347,7 +354,7 @@ enum ProjectDeletion {
         NotificationCenter.default.post(name: AereArtifacts.changed, object: nil)
         let work = DispatchWorkItem { MainActor.assumeIsolated { finish(id) } }
         pending[id] = Pending(projectID: id, name: summary.name, keepCopies: keepCopies, worktrees: worktrees,
-                              listed: Set(summary.copies.map(\.url.path)), chats: chats, window: window, timer: work, startedAt: Date())
+                              listed: shown(summary.copies), chats: chats, window: window, timer: work, startedAt: Date())
         DispatchQueue.main.asyncAfter(deadline: .now() + undoSeconds, execute: work)
         afterChange()
         return true
@@ -423,7 +430,7 @@ enum ProjectDeletion {
     }
 
     /// Dictionaries keyed by project id that go with it (PR C adds its shelf keys).
-    static var perProjectKeys: [String] = ["aere.projects.shelfFolded"]
+    static var perProjectKeys: [String] = ["aere.projects.shelfFolded", ProjectSpaces.lastThreadNumberKey]
 
     // MARK: Threads
 
@@ -432,7 +439,7 @@ enum ProjectDeletion {
         var projectID: UUID
         var projectName: String
         var worktrees: [Worktree]
-        var listed: Set<String>
+        var listed: [String: Int]
         var chats: [AgentPaneChat]
         /// The agent's own ids of its chat (its row among the recent chats).
         var sessions: Set<String>
@@ -479,7 +486,7 @@ enum ProjectDeletion {
         let chats = close(open)
         let work = DispatchWorkItem { MainActor.assumeIsolated { finishThread(key) } }
         pendingThreads[key] = PendingThread(key: key, projectID: project.id, projectName: project.name, worktrees: worktrees,
-                                            listed: Set(copies.map(\.url.path)), chats: chats, sessions: sessions, timer: work, window: window,
+                                            listed: shown(copies), chats: chats, sessions: sessions, timer: work, window: window,
                                             startedAt: Date())
         DispatchQueue.main.asyncAfter(deadline: .now() + undoSeconds, execute: work)
         afterChange()

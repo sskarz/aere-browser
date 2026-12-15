@@ -2523,14 +2523,15 @@ final class Workspace {
         }
     }
 
-    func clearArchive(for profileID: UUID) {
+    /// `kinds`: only the put-away items of these kinds ("tab", "note", "easel"); nil: all of them.
+    func clearArchive(for profileID: UUID, kinds: Set<String>? = nil) {
         guard let store else { return }
         // Archived Easels end with the archive: their pictures go too (the store drops their documents).
         Task { [weak self] in
             let archived = await store.archivedTabs(profileID: profileID, limit: 100_000)
             guard let self else { return }
-            store.clearArchive(profileID: profileID)
-            for record in archived where record.kind == "easel" {
+            store.clearArchive(profileID: profileID, kinds: kinds)
+            for record in archived where record.kind == "easel" && kinds?.contains("easel") ?? true {
                 self.easelImages?.removeEasel(profileID: profileID, easelID: record.id)
             }
         }

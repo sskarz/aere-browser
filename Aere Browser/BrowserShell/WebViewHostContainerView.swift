@@ -868,8 +868,10 @@ final class TabPaneView: FlippedView {
             }
         case .failure(let failure):
             // (Pages 2026-12-13) A bad certificate: "Show details" (issuer, expiry, the reason in plain words) and, under
-            // it, the one way past the warning for this host and this certificate, never in an agent's tab.
+            // it, the one way past the warning for this host and this certificate, never in an agent's tab nor
+            // (Nightly 2026-12-15, SEC-W1) in a sign-in slip.
             let isAgentTab = hostedTab?.state.agentControl != nil
+                || (hostedTab as? WebKitTab)?.refusesCertificateBypass == true
             let disclosure = failure.certificate.map { problem in
                 TabNoticeView.DisclosureSpec(
                     show: .init(title: "Show details", identifier: "aere.certificateDetailsButton"),

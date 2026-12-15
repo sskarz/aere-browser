@@ -1932,18 +1932,29 @@ nonisolated final class AereStore: @unchecked Sendable {
         let easelID: UUID
     }
 
-    func clearArchive(profileID: UUID) {
+    /// `kinds`: only the put-away items of these kinds ("tab", "note", "easel"); nil: all of them.
+    func clearArchive(profileID: UUID, kinds: Set<String>? = nil) {
         write("clearArchive") { db in
             try db.transaction {
                 // An archived Easel's document (and, M14, an archived note's text) is only kept for its restore:
                 // clearing the archive ends it.
-                try db.run("""
-                    DELETE FROM notes WHERE id IN (SELECT id FROM archived_tabs WHERE profile_id = ? AND kind = 'note')
-                    """, [.uuid(profileID)])
-                try db.run("""
-                    DELETE FROM easels WHERE id IN (SELECT id FROM archived_tabs WHERE profile_id = ? AND kind = 'easel')
-                    """, [.uuid(profileID)])
-                try db.run("DELETE FROM archived_tabs WHERE profile_id = ?", [.uuid(profileID)])
+                if kinds?.contains("note") ?? true {
+                    try db.run("""
+                        DELETE FROM notes WHERE id IN (SELECT id FROM archived_tabs WHERE profile_id = ? AND kind = 'note')
+                        """, [.uuid(profileID)])
+                }
+                if kinds?.contains("easel") ?? true {
+                    try db.run("""
+                        DELETE FROM easels WHERE id IN (SELECT id FROM archived_tabs WHERE profile_id = ? AND kind = 'easel')
+                        """, [.uuid(profileID)])
+                }
+                if let kinds {
+                    for kind in kinds.sorted() {
+                        try db.run("DELETE FROM archived_tabs WHERE profile_id = ? AND kind = ?", [.uuid(profileID), .text(kind)])
+                    }
+                } else {
+                    try db.run("DELETE FROM archived_tabs WHERE profile_id = ?", [.uuid(profileID)])
+                }
             }
         }
     }

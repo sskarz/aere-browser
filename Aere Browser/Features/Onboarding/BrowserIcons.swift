@@ -50,13 +50,21 @@ nonisolated enum InstalledApps {
     }
 
     /// A Launch Services answer is used only when the app is really there: not a stale entry, not in the Trash and
-    /// not on a mounted disk image (an installer that was never copied in).
-    static func usable(_ url: URL?) -> URL? {
+    /// not on a mounted disk image (an installer that was never copied in). (IMP-1) Only a read-only volume counts as
+    /// one: a browser kept on a second or external drive (`/Volumes/Apps/Applications/…`) is installed.
+    static func usable(_ url: URL?, isReadOnlyVolume: (String) -> Bool = InstalledApps.isOnReadOnlyVolume) -> URL? {
         guard let url else { return nil }
         let path = url.standardizedFileURL.path
-        guard FileManager.default.fileExists(atPath: path), !path.contains("/.Trash/"), !path.hasPrefix("/Volumes/")
+        guard FileManager.default.fileExists(atPath: path), !path.contains("/.Trash/"), !isReadOnlyVolume(path)
         else { return nil }
         return url
+    }
+
+    /// `/Volumes/<name>/…` on a read-only volume (a mounted disk image).
+    static func isOnReadOnlyVolume(_ path: String) -> Bool {
+        guard let root = AgentConnectPlacement.volumeRoot(path) else { return false }
+        let values = try? URL(fileURLWithPath: root, isDirectory: true).resourceValues(forKeys: [.volumeIsReadOnlyKey])
+        return values?.volumeIsReadOnly == true
     }
 
     static func scan(_ roots: [URL], depth: Int = 1) -> [String: URL] {
