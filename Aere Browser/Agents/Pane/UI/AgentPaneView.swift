@@ -230,6 +230,8 @@ final class AgentPaneCoordinatorLine: FlippedView {
     var onFolder: ((URL) -> Void)?
     var onMode: ((NSView) -> Void)?
     private var folders: [URL] = []
+    /// "Coordinator · Antigravity" (the label adds " ·" only when a folder chip follows).
+    private var baseText = ""
     static let height: CGFloat = 26
 
     override init(frame frameRect: NSRect) {
@@ -246,7 +248,9 @@ final class AgentPaneCoordinatorLine: FlippedView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func apply(agent: String, folders: [URL], plansFirst: Bool) {
-        label.stringValue = "Coordinator · \(agent) ·"
+        // The dot only leads into folder chips (layout drops it again when none fits).
+        baseText = "Coordinator · \(agent)"
+        label.stringValue = baseText + (folders.isEmpty ? "" : " ·")
         label.setAccessibilityValue("Coordinator · \(agent)")
         setAccessibilityValue("Coordinator · \(agent)")
         modeChip.title = ProjectCoordinator.modeName(plansFirst: plansFirst)
@@ -278,7 +282,7 @@ final class AgentPaneCoordinatorLine: FlippedView {
     override func layout() {
         super.layout()
         // (2026-12-14) "Coordinator · Antigravity ·" ends in a dot only when a folder chip follows it.
-        let full = (label.accessibilityValue() as? String) ?? label.stringValue
+        let full = baseText
         let font = label.font ?? AereTheme.nsBodyFont(size: 11.5)
         let lw = min(bounds.width * 0.5, ceil(NSAttributedString(string: full + " ·", attributes: [.font: font]).size().width) + 6)
         var x = lw + 4
