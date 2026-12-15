@@ -374,7 +374,8 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
         let view = try await page("""
         <style>body{margin:0}</style><svg width="300" height="100" style="display:block"><rect width="300" height="100" fill="#eee"/>
         <g><rect x="10" y="10" width="80" height="40" fill="#fff"/><text x="20" y="35">Start</text></g>
-        <g class="node default"><rect x="110" y="10" width="80" height="40" fill="#fff"/><g class="label"><text x="125" y="35">Build</text></g></g></svg>
+        <g class="node default"><rect x="110" y="10" width="80" height="40" fill="#fff"/><g class="label"><text x="125" y="35">Build</text></g></g>
+        <g class="node"><title>All</title><circle cx="220" cy="80" r="10"/><circle cx="280" cy="20" r="10"/></g></svg>
         <div id="deep" style="height:40px">Hi</div><p style="margin:0">End</p>
         """)
         let node = await ask(view, "at", ["x": 30, "y": 30, "full": true]) as? [String: Any]
@@ -382,6 +383,8 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
         let words = await ask(view, "at", ["x": 132, "y": 32, "full": true]) as? [String: Any]
         XCTAssertEqual(words?["text"] as? String, "Build")
         XCTAssertEqual(ArtifactCommentsController.rect(words?["view"])?.width ?? 0, 80, accuracy: 1, "the node's shape, not only its words")
+        let silent = await ask(view, "at", ["x": 220, "y": 80, "full": true]) as? [String: Any]
+        XCTAssertEqual(silent?["what"] as? String, "drawing", "a group without words a person sees isn't a node")
         _ = try await view.evaluateJavaScript("""
         const d = document.getElementById('deep');
         for (let i = 0; i < 60000; i++) { const s = document.createElement('span'); s.style.fontSize = 0; s.textContent = 'evil'; d.append(s); }

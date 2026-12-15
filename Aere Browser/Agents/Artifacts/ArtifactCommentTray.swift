@@ -198,15 +198,15 @@ final class ArtifactCommentRowView: FlippedDrawnView {
         // (A long place would push the person's own words out of the line.)
         add(Self.short(row.place) + ": ", .inkSecondary)
         add(row.body, row.sentTo == nil ? .ink : .inkSecondary)
-        if row.isMissing { add(" · not on this version", .inkSecondary) }
-        if let sentTo = row.sentTo { add(" · sent to \(sentTo)", .inkSecondary) }
+        let state = (row.isMissing ? " · not on this version" : "") + (row.sentTo.map { " · sent to \($0)" } ?? "")
+        add(state, .inkSecondary)
         let oneLine = NSMutableParagraphStyle()
         oneLine.lineBreakMode = .byTruncatingTail
         text.addAttribute(.paragraphStyle, value: oneLine, range: NSRange(location: 0, length: text.length))
         label.attributedStringValue = text
         label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = 1
-        let whole = "\(row.place): " + text.string.dropFirst(Self.short(row.place).count + 2)
+        let whole = "\(row.place): \(row.body)\(state)"
         toolTip = whole
         ScribbleLabels.identify(self, "aere.artifact.comments.\(name)", label: "Comment \(row.number). \(whole)")
         needsLayout = true
