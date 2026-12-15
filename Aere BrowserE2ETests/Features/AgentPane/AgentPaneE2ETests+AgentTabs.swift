@@ -272,6 +272,42 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(lister.listCalls, 1, "the woken agent was asked")
     }
 
+    /// (Review R3-2) The menu closed while the chat woke, and the chat came back: its time limit passing later never says
+    /// "didn't start in time"; the next open lists the chats.
+    func testHistoryMenuClosedWhileTheChatWakesListsTheChatsLater() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = sampleHistory()
+        let oldTimeout = AgentPaneController.historyTimeout
+        AgentPaneController.historyTimeout = 0.5
+        AgentPaneChat.restAfter = 0.3
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                AgentPaneController.historyTimeout = oldTimeout
+                AgentPaneChat.restAfter = 600
+            }
+        }
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let chat = try XCTUnwrap(controller.agentPaneController.chat)
+        try await paneSend("remember me", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let rested = await waitUntil(timeout: 3) { chat.phase == .resting }
+        XCTAssertTrue(rested, "idle past restAfter, it rests")
+        AgentPaneChat.restAfter = 600
+
+        try paneOpenMenu("history", in: window)
+        try paneView(controller).closeMenu()
+        let ready = await waitUntil(timeout: 5) { chat.phase == .ready }
+        XCTAssertTrue(ready, "it woke with the menu closed")
+        try await Task.sleep(for: .seconds(1.5))  // past twice the time limit
+
+        try paneOpenMenu("history", in: window)
+        _ = try await waitForView("aere.agentPane.history.0", in: window, timeout: 5)
+        let menuText = (try paneView(controller).popUpMenu?.rows.map(\.item.title) ?? []).joined(separator: " | ")
+        XCTAssertFalse(menuText.contains("didn't start in time"), menuText)
+        XCTAssertNil(driver.findView(identifier: AgentPaneController.historyRetryID, in: window))
+    }
+
     func testHistoryNewestFirstSortsUndatedLast() {
         let now = Date()
         let list = [
