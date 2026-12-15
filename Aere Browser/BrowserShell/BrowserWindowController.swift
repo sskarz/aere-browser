@@ -58,10 +58,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     private(set) lazy var linkPreviews = LinkPreviewController(browser: self)
     let isTesting: Bool
 
-    private(set) var currentSpaceID: UUID
-    private(set) var selectedItemID: UUID?
-    /// (Easel canvas round) What this window closed, newest last: ⇧⌘T reopens the latest of any kind.
-    private(set) var closedItems = ClosedItemsStack()
+    /// The window's Space, selection and closed items, and every rule about them (WindowTabs.swift). This class shows them.
+    let windowTabs: WindowTabs
+    var currentSpaceID: UUID { windowTabs.currentSpaceID }
+    var selectedItemID: UUID? { windowTabs.selectedItemID }
+    var closedItems: ClosedItemsStack { windowTabs.closedItems }
     /// The addresses of the closed Today tabs (tests; the stack holds Easels too).
     var recentlyClosedURLs: [URL] { closedItems.tabURLs }
     private var titleBinding: ObservationLoop?
@@ -104,16 +105,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     var engine: TabEngine { workspace.engine }
     var isIncognito: Bool { workspace.isIncognito }
-    var currentSpace: Space { workspace.space(currentSpaceID) ?? workspace.defaultSpace }
+    var currentSpace: Space { windowTabs.currentSpace }
     var currentProfile: Profile? { workspace.profile(currentSpace.profileID) }
     /// The current Space's Today tabs, top first.
     var tabs: [BrowserTabHandle] { workspace.todayItems(in: currentSpace).compactMap { workspace.tab(for: $0) } }
     /// Every tab reachable in the sidebar, in order: favorites, pinned (expanded folders), Today.
     var visibleTabs: [BrowserTabHandle] { workspace.visibleTabItems(in: currentSpace).compactMap { workspace.tab(for: $0) } }
     var selectedTabID: UUID? { selectedItemID }
-    var selectedTab: BrowserTabHandle? {
-        selectedItemID.flatMap { workspace.items[$0] }.flatMap { workspace.tab(for: $0) }
-    }
+    var selectedTab: BrowserTabHandle? { windowTabs.selectedTab }
     var space: SpaceTheme { currentSpace.theme }
     /// (Space colour) What the open colour picker is previewing on this window, until Done / Cancel.
     private(set) var spaceColorPreview: (spaceID: UUID, theme: SpaceTheme, color: SpaceColor?)?
@@ -180,8 +179,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             if wakesSelection {
                 selectTab(id: id)
             } else if selectedItemID != id {
-                selectedItemID = id
-                workspace.setSelectedItem(id, in: currentSpace)
+                windowTabs.selectWithoutWaking(id)
                 reloadSidebar()
                 refreshSelection()
             }
@@ -199,8 +197,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
          contentRect: NSRect = NSRect(x: 0, y: 0, width: 1240, height: 800), wakesSelection: Bool = true) {
         self.workspace = workspace
         self.isTesting = options.isXCTestHost
-        let initialSpace = spaceID.flatMap(workspace.space(_:)) ?? workspace.defaultSpace
-        currentSpaceID = initialSpace.id
+        windowTabs = WindowTabs(workspace: workspace, spaceID: spaceID, wakesSelection: false)
         let window = BrowserWindow(contentRect: contentRect,
                                    styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                    backing: .buffered, defer: false)
@@ -460,14 +457,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
         workspace.addObserver(self)
         setUpSidebarLayout()
-        if let saved = initialSpace.selectedItemID, let item = workspace.items[saved],
-           workspace.isItem(item, visibleIn: initialSpace), item.isSelectable {
-            selectedItemID = saved
-            // Session restore: only the selected tab loads; the rest stay unloaded until selected. (M17) Not even
-            // that one while the app opens links first (`wakesSelection: false`).
-            if wakesSelection { workspace.tab(for: item)?.wake() }
-        }
-        workspace.setLastSpace(currentSpaceID)
+        windowTabs.host = self
+        // Session restore: only the selected tab loads; the rest stay unloaded until selected. (M17) Not even
+        // that one while the app opens links first (`wakesSelection: false`).
+        if wakesSelection { selectedTab?.wake() }
         reloadSidebar()
         refreshSelection()
     }
@@ -499,21 +492,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             return
         }
         agentChatIsFront = false
-        if selectedItemID != id { noteLeavingSelection() }
-        // (M16b QA, #711) A tab selected inside a collapsed Today folder (⌃Tab, a closed neighbour, ⌘1…9) opens the folder:
-        // the selected row is never hidden.
-        if item.section == .today, let parentID = item.parentID, let folder = workspace.items[parentID], folder.kind == .folder,
-           !folder.isExpanded {
-            workspace.setFolderExpanded(parentID, true)
-        }
-        selectedItemID = id
+        windowTabs.select(id)
         // (Flip side) An agent's tab selected on the Tabs side opens the "Agent tabs" folder it sits in.
         if projectSide == .tabs, ProjectSpaces.chat(owningTab: id) != nil {
             agentTabsFolderExpanded = true
         }
-        workspace.noteActivity(id)
-        workspace.setSelectedItem(id, in: currentSpace)
-        workspace.tab(for: item)?.wake()
         reloadSidebar()
         refreshSelection()
         focusSelectedContent()
@@ -556,34 +539,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             easelCanvases[id] = nil
         }
         if item.kind == .note { releaseNoteEditor(id) }  // (M14) pending edits are saved before the note is archived
-        // A tab in a folder remembers its spot so ⇧⌘T puts it back there.
-        let spot = workspace.closedTabSpot(of: item)
-        // (2026-12-12) Not an agent's tab: ⇧⌘T would reopen its page with the person's cookies.
-        let reopenable = item.kind == .tab && item.section == .today && item.dataProfileID == nil
-        let closed = reopenable ? closedTabPage(of: item) : nil
-        if selectedItemID == id {
-            selectedItemID = fallbackSelection(closing: item)
-            workspace.setSelectedItem(selectedItemID, in: currentSpace)
-        }
-        workspace.closeItem(id)
-        if let closed {
-            closedItems.push(.tab(url: closed.url, spot: spot, history: closed.history), profileID: item.profileID)
-        }
-        if item.kind != .tab {
-            // A Today Easel is in the archive now (restored with its drawing); a pinned one is only freed (its row
-            // stays), so reopening it selects it again. (M14) The same for a note: a Today note is archived with its
-            // text, a pinned one is only unloaded.
-            let isEasel = item.kind == .easel
-            if workspace.items[id] == nil {
-                closedItems.push(isEasel ? .archivedEasel(id: id) : .archivedNote(id: id), profileID: item.profileID)
-            } else if item.section != .today, !isIncognito {
-                closedItems.push(isEasel ? .pinnedEasel(id: id) : .pinnedNote(id: id), profileID: item.profileID)
-            }
-        }
-        if let selectedItemID {
-            workspace.noteActivity(selectedItemID)
-            selectedTab?.wake()
-        }
+        windowTabs.close(id)
         reloadSidebar()
         refreshSelection()
     }
@@ -633,29 +589,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// moves as Close Tab's does (its opener, else its Today neighbour) and is saved.
     func archiveTab(id: UUID) {
         guard let item = workspace.items[id], item.section == .today, item.kind == .tab else { return }
-        if selectedItemID == id {
-            selectedItemID = fallbackSelection(closing: item)
-            workspace.setSelectedItem(selectedItemID, in: currentSpace)
-        }
-        workspace.archive(id)
-        if let selectedItemID {
-            workspace.noteActivity(selectedItemID)
-            selectedTab?.wake()
-        }
+        windowTabs.archive(id)
         reloadSidebar()
         refreshSelection()
-    }
-
-    /// (Playtest 2026-12-12) What ⇧⌘T brings back for a closed tab: the page it shows with its back / forward list (read
-    /// before the web view goes), as Duplicate Tab takes it. The list holds committed pages only, so while a navigation
-    /// is still pending (or nothing has committed) the history is dropped and the address it was going to loads plainly:
-    /// restoring the list alone would show the old page under the new address, or a blank page.
-    private func closedTabPage(of item: SidebarItem) -> (url: URL, history: Data?)? {
-        guard let tab = item.tab else { return item.url.map { ($0, item.interactionState) } }
-        if !tab.state.isLoading, let shown = Workspace.pageOnScreenURL(of: tab) {
-            return (shown, tab.captureInteractionState())
-        }
-        return (tab.state.url ?? item.url).map { ($0, nil) }
     }
 
     /// Delete Folder: the folder goes with everything in it (Today tabs close; pinned tabs, Easels and notes go to the
@@ -669,24 +605,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         for window in windows.contains(where: { $0 === self }) ? windows : windows + [self] {
             window.flushEditors(of: inside)
         }
-        // (Review) The selection inside the folder moves to a neighbour that stays, and is saved, as closing a tab does.
-        let gone = Set(inside.map(\.id)).union([id])
-        if let selected = selectedItemID, gone.contains(selected) {
-            let today = workspace.todayItems(in: currentSpace)
-            let index = today.firstIndex { gone.contains($0.id) } ?? 0
-            let remaining = today.filter { !gone.contains($0.id) }
-            selectedItemID = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)].id
-            workspace.setSelectedItem(selectedItemID, in: currentSpace)
-        }
-        let profileID = folder.profileID
-        guard let deleted = workspace.deleteFolder(id) else { return }
-        closedItems.push(.folder(deleted), profileID: profileID)
+        guard let deleted = windowTabs.deleteFolder(id) else { return }
         updatePageMenu()
         showFolderDeletedNotice(deleted)
-        if let selectedItemID {
-            workspace.noteActivity(selectedItemID)
-            selectedTab?.wake()
-        }
         reloadSidebar()
         refreshSelection()
     }
@@ -724,108 +645,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         reloadSidebar()
     }
 
-    /// The idle clocks (hibernation, archive) start when you leave a tab, not when you entered it: a tab read
-    /// for an hour mustn't hibernate the moment you switch away.
-    private func noteLeavingSelection() {
-        if let selectedItemID {
-            workspace.noteActivity(selectedItemID)
-            noteEditors[selectedItemID]?.flush()  // (M14) typing is saved when the note stops being the selection
-        }
-    }
-
     /// (M15a) Another window took this tab (a sidebar drag between windows): select its neighbour here.
     func releaseSelection(of itemID: UUID) {
-        guard selectedItemID == itemID, let item = workspace.items[itemID] else { return }
-        let next = fallbackSelection(closing: item).flatMap { $0 == itemID ? nil : $0 }
-        selectedItemID = next.flatMap { workspace.items[$0] }.flatMap { workspace.isItem($0, visibleIn: currentSpace) ? $0.id : nil }
-            ?? workspace.todayItems(in: currentSpace).first { $0.id != itemID }?.id
-        workspace.setSelectedItem(selectedItemID, in: currentSpace)
-        selectedTab?.wake()
+        guard windowTabs.release(itemID) else { return }
         reloadSidebar()
         refreshSelection()
     }
 
-    private func fallbackSelection(closing item: SidebarItem) -> UUID? {
-        // Closing a pane of a Split View focuses the pane that takes its place.
-        if let group = workspace.splitGroup(containing: item.id), group.spaceID == currentSpaceID,
-           let index = group.itemIDs.firstIndex(of: item.id) {
-            let others = group.itemIDs.filter { $0 != item.id }
-            if !others.isEmpty { return others[min(index, others.count - 1)] }
-        }
-        let today = workspace.todayItems(in: currentSpace)
-        if let openerID = item.tab?.openerID, openerID != item.id, let opener = workspace.items[openerID],
-           workspace.isItem(opener, visibleIn: currentSpace) {
-            return openerID
-        }
-        guard let index = today.firstIndex(where: { $0 === item }) else { return today.first?.id }
-        let remaining = today.filter { $0 !== item }
-        return remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)].id
-    }
-
-    /// ⇧⌘T: brings back the most recently closed item of any kind (a tab, an Easel), in the order they were closed.
-    /// An entry that can't come back any more (an archived Easel restored from the drawer, cleared or expired; a
-    /// deleted Easel) is skipped for the next one. Entries are taken at once and run one after another, so quick
-    /// repeats keep their order even though an Easel comes back from the archive asynchronously.
+    /// ⇧⌘T: brings back the most recently closed item of any kind (`WindowTabs.reopenClosed`).
     func reopenClosedTab() {
         commandBar.dismiss()
-        let profileID = currentSpace.profileID
-        guard let entry = closedItems.pop(profileID: profileID) else { return }
-        updatePageMenu()
-        let previous = reopenChain
-        reopenChain = Task { [weak self] in
-            await previous?.value
-            guard let self else { return }
-            var next: ClosedItem? = entry
-            while let current = next {
-                if await self.reopen(current, profileID: profileID) { break }
-                next = self.closedItems.pop(profileID: profileID)
-            }
-            self.updatePageMenu()
-        }
+        windowTabs.reopenClosed()
     }
-
-    private var reopenChain: Task<Void, Never>?
 
     /// Waits for the reopens started so far (tests).
-    func waitForReopens() async { await reopenChain?.value }
-
-    /// Brings one closed item back; false when it can't (the caller tries the next entry). The case to extend for a
-    /// new kind of item (see `ClosedItem`).
-    private func reopen(_ item: ClosedItem, profileID: UUID) async -> Bool {
-        switch item {
-        case .tab(let url, let spot, let history):
-            // (Playtest review) The Space in front may have changed since the entry was taken: its back / forward list
-            // only comes along into the profile it was closed in (as the archive's restore does).
-            let history = currentSpace.profileID == profileID ? history : nil
-            let item = workspace.reopenTab(url: url, at: spot, in: currentSpace, interactionState: history)
-            selectTab(id: item.id)
-            return true
-        case .archivedEasel(let id):
-            return await restoreClosed(id) { await self.workspace.restoreArchived(id, into: $0) }
-        case .archivedNote(let id):
-            return await restoreClosed(id) { await self.workspace.restoreArchivedNote(id, into: $0) }
-        case .folder(let deleted):
-            folderDeletedNotice?.removeFromSuperview()
-            return await workspace.restoreFolder(deleted) != nil
-        case .pinnedEasel(let id), .pinnedNote(let id):
-            let kind: SidebarItemKind
-            if case .pinnedEasel = item { kind = .easel } else { kind = .note }
-            guard let shown = workspace.items[id], shown.kind == kind, workspace.isItem(shown, visibleIn: currentSpace) else {
-                return false
-            }
-            selectTab(id: id)
-            return true
-        }
-    }
-
-    /// An archived Easel or note back into the current Space (selected if the window is still on it).
-    private func restoreClosed(_ id: UUID, _ restore: (Space) async -> SidebarItem?) async -> Bool {
-        guard !isIncognito, workspace.items[id] == nil else { return false }
-        let space = currentSpace
-        guard let restored = await restore(space) else { return false }
-        if currentSpaceID == space.id { selectTab(id: restored.id) }
-        return true
-    }
+    func waitForReopens() async { await windowTabs.waitForReopens() }
 
     /// Keys and commands about the page that were ignored because an Easel is selected (tests read it).
     var ignoredPageRequests = 0
@@ -840,9 +674,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     /// Detaches the window from its tabs (they stay in the Workspace).
     func deselectAll() {
-        noteLeavingSelection()
+        windowTabs.noteLeavingSelection()
         flushNoteEdits()
-        selectedItemID = nil
+        windowTabs.deselect()
         rootView.container.show(tab: nil)
         rootView.header.bind(to: nil)
         rootView.sidebar.addressPill.bind(to: nil)
@@ -884,21 +718,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     func replaceSplitPane(_ paneIndex: Int, with itemID: UUID) -> Bool {
         guard let group = currentSplitGroup, group.itemIDs.indices.contains(paneIndex) else { return false }
         let replaced = group.itemIDs[paneIndex]
-        let previous = selectedItemID
-        if previous != itemID { noteLeavingSelection() }
-        // Selection moves first, so the workspace's notification shows the new panes straight away. Selecting
-        // afterwards would leave one refresh with the old selection: a replaced focused pane shown full-card, and
-        // the other panes briefly leaving the window (auto picture in picture would pop their videos out).
-        selectedItemID = itemID
         do {
-            try workspace.replaceInSplit(replaced, with: itemID, in: currentSpace)
+            try windowTabs.replaceInSplit(replaced, with: itemID)
         } catch {
-            selectedItemID = previous
             AereSound.beep()
             return false
         }
-        // Its idle clocks (hibernation, archive) start now that it left the screen.
-        workspace.noteActivity(replaced)
         selectTab(id: itemID)
         return true
     }
@@ -915,13 +740,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     func closePane(_ index: Int) {
         guard let group = currentSplitGroup, group.itemIDs.indices.contains(index) else { return }
         let id = group.itemIDs[index]
-        if let item = workspace.items[id], item.section != .today {
-            if selectedItemID == id {
-                selectedItemID = fallbackSelection(closing: item)
-                workspace.setSelectedItem(selectedItemID, in: currentSpace)
-            }
-            workspace.removeFromSplit(id)
-        }
+        windowTabs.leaveSplitBeforeClosing(id)
         closeTab(id: id)
     }
 
@@ -1298,7 +1117,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     /// The switch itself: the model, the selection, the sidebar and the page card (no animation).
     func performSwitch(to id: UUID) {
-        guard let space = workspace.space(id) else { return }
+        guard workspace.space(id) != nil else { return }
         // (2026-12-12) Another Space shows its own selection, not the agent chat (its row stays).
         agentChatIsFront = false
         // (Flip side) A thread shown on a project's Agents side stays with that side.
@@ -1306,19 +1125,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         rootView.sidebar.clearPress()
         commandBar.dismiss()
         rootView.dismissOverlay()
-        noteLeavingSelection()
-        currentSpaceID = id
-        workspace.setLastSpace(id)
-        if let saved = space.selectedItemID, let item = workspace.items[saved], item.isSelectable,
-           workspace.isItem(item, visibleIn: space) {
-            selectedItemID = saved
-        } else {
-            selectedItemID = workspace.todayItems(in: space).first?.id
-        }
-        if let selectedItemID {
-            workspace.noteActivity(selectedItemID)
-            selectedTab?.wake()
-        }
+        windowTabs.switchToSpace(id)
         reloadSidebar()
         refreshSelection()
         scheduleNeighbourWarming()
@@ -1384,28 +1191,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     func workspaceDidChange(_ workspace: Workspace) {
         // (#480) A Space deleted under a swipe or slide ends it (before the sidebar is rebuilt).
         spaceSlide.workspaceChanged()
-        if workspace.space(currentSpaceID) == nil, let fallback = workspace.visibleSpaces.first {
+        if windowTabs.spaceIsGone, !workspace.visibleSpaces.isEmpty {
             // (M7) The Space (or its whole profile) was deleted under this window: whatever was open over it —
             // a Peek of that profile's pages, an extension popup, the Command Bar, the find bar — goes with it.
             commandBar.dismiss()
             rootView.dismissOverlay()
             if isFindBarVisible { closeFind() }
-            currentSpaceID = fallback.id
-            selectedItemID = fallback.selectedItemID
         }
+        windowTabs.workspaceDidChange()
         // (M7) Canvases of Easels that no longer exist (deleted with their Space or profile).
         for id in easelCanvases.keys where workspace.items[id] == nil { easelCanvases[id] = nil }
         // (M14) Editors of notes that no longer exist (deleted with their Space or profile, or archived).
         for id in noteEditors.keys where workspace.items[id] == nil { noteEditors[id] = nil }
         // (M15b) A renamed Easel's canvas takes the new name.
         for (id, canvas) in easelCanvases { if let title = workspace.items[id]?.title { canvas.setTitle(title) } }
-        if let id = selectedItemID {
-            let valid = workspace.items[id].map { $0.isSelectable && workspace.isItem($0, visibleIn: currentSpace) } ?? false
-            if !valid {
-                selectedItemID = workspace.todayItems(in: currentSpace).first?.id
-                selectedTab?.wake()
-            }
-        }
         recentTabs.prune(in: workspace)
         tabSwitcher.workspaceChanged()
         syncTidyTitles()  // (AI extras) saved short titles reach new handles; the automatic mode wires new tabs
@@ -2122,10 +1921,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     }
 
     func deleteEasel(_ id: UUID) {
-        if selectedItemID == id {
-            selectedItemID = workspace.todayItems(in: currentSpace).first?.id
-            workspace.setSelectedItem(selectedItemID, in: currentSpace)
-        }
+        windowTabs.leaveBeforeDeleting(id)
         easelCanvases[id] = nil
         workspace.deleteEasel(id)
         selectedTab?.wake()
@@ -2137,10 +1933,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     func deleteNote(_ id: UUID) {
         guard workspace.items[id]?.kind == .note else { return }
         noteEditors[id] = nil
-        if selectedItemID == id {
-            selectedItemID = workspace.todayItems(in: currentSpace).first { $0.id != id }?.id
-            workspace.setSelectedItem(selectedItemID, in: currentSpace)
-        }
+        windowTabs.leaveBeforeDeleting(id)
         workspace.deleteNote(id)
         selectedTab?.wake()
         reloadSidebar()
@@ -3559,4 +3352,18 @@ extension BrowserWindowController {
         if !AereSettings.shared.agentsEnabled { return (true, "Agents are off in Settings ▸ Agents") }
         return (true, nil)
     }
+}
+
+// MARK: - WindowTabsHost
+
+extension BrowserWindowController: WindowTabsHost {
+    func windowTabs(_ tabs: WindowTabs, willLeave itemID: UUID) {
+        noteEditors[itemID]?.flush()  // (M14) typing is saved when the note stops being the selection
+    }
+
+    func windowTabs(_ tabs: WindowTabs, showReopened itemID: UUID) { selectTab(id: itemID) }
+
+    func windowTabsWillRestoreFolder(_ tabs: WindowTabs) { folderDeletedNotice?.removeFromSuperview() }
+
+    func windowTabsClosedItemsDidChange(_ tabs: WindowTabs) { updatePageMenu() }
 }
