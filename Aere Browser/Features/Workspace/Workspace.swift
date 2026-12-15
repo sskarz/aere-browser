@@ -437,7 +437,7 @@ final class Workspace {
     /// How long a tab's place waits to be saved after its page moved within itself, and the longest that wait grows to on
     /// a page that keeps moving (a map, an address that follows the scrolling).
     var placeSaveDelay: TimeInterval = 2
-    static let placeSaveMaximumDelay: TimeInterval = 30
+    static let placeSaveMaximumDelay: TimeInterval = 10
     private static let log = Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "workspace")
 
     private struct SiteKey: Hashable {

@@ -20,6 +20,8 @@ final class ForceQuitE2ETests: AereE2ETestCase {
             """)
         }
 
+        fixtureServer.registerRoute("/fq/app/inbox") { _ in .html("<!doctype html><title>FQ Inbox</title>") }
+
         // A normal session first: a Space with a pinned tab in a folder.
         let storageID = UUID()
         _ = relaunchSession(storageID: storageID)
@@ -39,18 +41,20 @@ final class ForceQuitE2ETests: AereE2ETestCase {
         let gone = await waitUntil(timeout: 5) { kill(copy, 0) != 0 }
         XCTAssertTrue(gone, "The second copy is gone")
 
+        // From here on no page moves by itself: a back list can only be the saved one.
+        for path in ["/fq/first", "/fq/app"] { fixtureServer.registerRoute(path) { _ in .html("<!doctype html><title>FQ Plain</title>") } }
         _ = relaunchSession(storageID: storageID)
         let workspace = try browser.workspace
         XCTAssertEqual(workspace.items[pinned]?.parentID, folder, "The pinned tab is in its folder")
         let today = workspace.items.values.filter { $0.section == .today && $0.kind == .tab }
         XCTAssertEqual(Set(today.compactMap { $0.url?.absoluteString }), expected, "Both tabs are back, where they were")
-        for item in today {
+        for (item, address) in today.map({ ($0, $0.url) }) {
             try browser.selectTab(id: item.id)
             let tab = try XCTUnwrap(try browser.selectedTab)
-            let loaded = await waitUntil(timeout: 10) { tab.isLoaded && !tab.state.isLoading && tab.state.url == item.url }
-            XCTAssertTrue(loaded, "\(item.url?.path ?? "?") loads again")
+            let loaded = await waitUntil(timeout: 10) { tab.isLoaded && !tab.state.isLoading && tab.state.url == address }
+            XCTAssertTrue(loaded, "\(address?.path ?? "?") loads again")
             let canGoBack = await waitUntil(timeout: 5) { tab.state.canGoBack }
-            XCTAssertTrue(canGoBack, "\(item.url?.path ?? "?") has its back list")
+            XCTAssertTrue(canGoBack, "\(address?.path ?? "?") has its back list")
         }
         await assertTabsMatchWebKit()
     }
@@ -96,6 +100,7 @@ final class ForceQuitE2ETests: AereE2ETestCase {
             found = (try? self.run("/usr/bin/pgrep", ["-f", "--", storageFlag]))?.split(separator: "\n").compactMap { pid_t($0) }.first
             return found != nil
         }
+        if found == nil { _ = try run("/usr/bin/pkill", ["-9", "-f", "--", storageFlag]) }
         let pid = try XCTUnwrap(found, "The second copy started")
         guard pid > 1, pid != getpid() else { throw CocoaError(.executableNotLoadable) }
         return pid
@@ -113,12 +118,17 @@ final class ForceQuitE2ETests: AereE2ETestCase {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// The addresses of the Today tabs in the session's database, as another process sees them.
+    private static let savedAddressesQuery = """
+        SELECT url FROM sidebar_items WHERE section = 'today' AND kind = 'tab' AND instr(interaction_state, CAST(url AS BLOB)) > 0
+        """
+
+    /// The addresses of the Today tabs whose saved back/forward list has that address too (the two are written one after
+    /// the other), in the session's database as another process sees them.
     private func savedTodayAddresses(_ root: URL) -> Set<String> {
         var db: OpaquePointer?, statement: OpaquePointer?
         defer { sqlite3_finalize(statement); sqlite3_close(db) }
         guard sqlite3_open_v2(root.appendingPathComponent("aere.sqlite").path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
-              sqlite3_prepare_v2(db, "SELECT url FROM sidebar_items WHERE section = 'today' AND kind = 'tab'", -1, &statement, nil) == SQLITE_OK
+              sqlite3_prepare_v2(db, Self.savedAddressesQuery, -1, &statement, nil) == SQLITE_OK
         else { return [] }
         var found: Set<String> = []
         while sqlite3_step(statement) == SQLITE_ROW {

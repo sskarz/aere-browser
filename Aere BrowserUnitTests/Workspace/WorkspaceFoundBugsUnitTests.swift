@@ -101,9 +101,9 @@ final class WorkspaceFoundBugsUnitTests: AereUnitTestCase {
         }
         XCTAssertEqual(next(.infinity, 0), 2)
         XCTAssertEqual(next(0.1, 2), 4)
-        XCTAssertEqual(next(0.1, 16), 30)
-        XCTAssertEqual(next(0.1, 30), 30)
-        XCTAssertEqual(next(31, 30), 2, "quiet for a while: quick again")
+        XCTAssertEqual(next(0.1, 8), 10)
+        XCTAssertEqual(next(0.1, 10), 10)
+        XCTAssertEqual(next(11, 10), 2, "quiet for a while: quick again")
     }
 
     func testUndoingATidyBringsBackARemovedFolderForGood() async throws {
