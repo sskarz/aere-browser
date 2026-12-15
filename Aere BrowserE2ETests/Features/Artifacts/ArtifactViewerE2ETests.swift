@@ -192,7 +192,7 @@ final class ArtifactViewerE2ETests: AereE2ETestCase {
             try? FileManager.default.removeItem(at: folder)
         }
         engine.savePanelResponder = { folder.appendingPathComponent($0.suggestedFilename) }
-        let menu = try XCTUnwrap(viewer.shareMenu())
+        let menu = try XCTUnwrap(viewer.shareMenu(fileCount: 1))
         let save = try XCTUnwrap(menu.item(withIdentifier: "aere.menu.artifact.save.html"))
         _ = save.target?.perform(save.action, with: save)
         let file = folder.appendingPathComponent("Pricing page.html")
