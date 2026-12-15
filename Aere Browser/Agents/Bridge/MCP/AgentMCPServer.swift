@@ -126,7 +126,7 @@ final class AgentMCPServer {
         case "initialize": initialize(requestID, params)
         case "ping": reply(id: requestID, result: [:])
         // (Project Spaces, step 3) A project's chats also get its tools (PR 4: the coordinator its tools, a thread its own).
-        case "tools/list": reply(id: requestID, result: ["tools": AgentMCPTools.definitions() + ProjectMCPTools.definitions(for: paneSessionID)])
+        case "tools/list": reply(id: requestID, result: ["tools": AgentMCPTools.definitions() + ProjectMCPTools.definitions(for: paneSessionID) + ArtifactMCPTools.definitions(for: paneSessionID)])
         case "tools/call": toolsCall(requestID, params)
         case "resources/list":
             reply(id: requestID, result: ["resources": resources.map {
@@ -207,6 +207,9 @@ final class AgentMCPServer {
         if let name = params["name"] as? String, ProjectMCPTools.handles(name) {
             return projectToolCall(id, name: name, arguments: params["arguments"] as? [String: Any] ?? [:])
         }
+        if let name = params["name"] as? String, ArtifactMCPTools.handles(name) {
+            return projectToolCall(id, name: name, arguments: params["arguments"] as? [String: Any] ?? [:])
+        }
         guard let name = params["name"] as? String, let tool = AgentTool(rawValue: name) else {
             return reply(id: id, error: -32602, "Unknown tool \(params["name"] as? String ?? "(none)").")
         }
@@ -235,12 +238,14 @@ final class AgentMCPServer {
     /// (Project Spaces, step 3) A project tool: only for a pane chat of a project (`ProjectMCPTools` checks which).
     private func projectToolCall(_ id: Any, name: String, arguments: [String: Any]) {
         guard let paneSessionID else {
-            return reply(id: id, error: -32602, "Unknown tool \(name). Project tools are only for Aere's own agent chats in a project.")
+            return reply(id: id, error: -32602, "Unknown tool \(name). Project and artifact tools are only for Aere's own agent chats.")
         }
         guard let key = Self.key(id) else { return }
         if let old = calls[key] { old.cancel() }
         calls[key] = Task { @MainActor [weak self] in
-            let result = await ProjectMCPTools.call(name, arguments: arguments, session: paneSessionID)
+            let result = ArtifactMCPTools.handles(name)
+                ? await ArtifactMCPTools.call(name, arguments: arguments, session: paneSessionID)
+                : await ProjectMCPTools.call(name, arguments: arguments, session: paneSessionID)
             guard let self, !Task.isCancelled, !self.isClosed, self.calls[key] != nil else { return }
             self.calls[key] = nil
             self.reply(id: id, result: result)

@@ -1,0 +1,147 @@
+@testable import Aere_Browser
+import Foundation
+import XCTest
+
+/// (Agent experience PR C) Artifact files: payloads from content and paths, the path rules (symlinks resolved, roots),
+/// limits, the atomic version write, the content hash, the sandbox's file mapping and CSP, and the status-line rate.
+@MainActor
+final class ArtifactFilesUnitTests: AereUnitTestCase {
+    private var scratch: URL!
+
+    override func setUp() async throws {
+        try await super.setUp()
+        scratch = FileManager.default.temporaryDirectory.appendingPathComponent("artifact-files-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: scratch)
+        try await super.tearDown()
+    }
+
+    private func write(_ text: String, _ path: String) throws -> URL {
+        let url = scratch.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url)
+        return url
+    }
+
+    func testContentPayloadsPickTheKindsEntry() throws {
+        XCTAssertEqual(try ArtifactFiles.payload(content: "<p>hi</p>", kind: .page).entry, "index.html")
+        XCTAssertEqual(try ArtifactFiles.payload(content: "# Hi", kind: .doc).entry, "doc.md")
+        XCTAssertEqual(try ArtifactFiles.payload(content: "flowchart LR\nA-->B", kind: .diagram).entry, "diagram.mmd")
+        XCTAssertEqual(try ArtifactFiles.payload(content: "  <svg xmlns='http://www.w3.org/2000/svg'/>", kind: .diagram).entry, "diagram.svg")
+        XCTAssertThrowsError(try ArtifactFiles.payload(content: "x", kind: .image), "an image needs a path")
+    }
+
+    func testPathMustStayInsideARootAfterSymlinks() throws {
+        let work = scratch.appendingPathComponent("work", isDirectory: true)
+        let other = scratch.appendingPathComponent("other", isDirectory: true)
+        _ = try write("<h1>in</h1>", "work/page.html")
+        _ = try write("<h1>secret</h1>", "other/secret.html")
+        try FileManager.default.createSymbolicLink(at: work.appendingPathComponent("link.html"), withDestinationURL: other.appendingPathComponent("secret.html"))
+        XCTAssertEqual(try ArtifactFiles.payload(path: "page.html", kind: .page, base: work, roots: [work]).entry, "index.html", "relative to the working folder")
+        XCTAssertThrowsError(try ArtifactFiles.payload(path: "link.html", kind: .page, base: work, roots: [work]), "a link out is refused") { error in
+            XCTAssertTrue((error as? ArtifactRefusal)?.text.hasPrefix("path is outside your working folder") == true, "\(error)")
+        }
+        XCTAssertThrowsError(try ArtifactFiles.payload(path: "../other/secret.html", kind: .page, base: work, roots: [work]), "dot-dot out is refused")
+        XCTAssertThrowsError(try ArtifactFiles.payload(path: other.appendingPathComponent("secret.html").path, kind: .page, base: work, roots: [work]))
+        XCTAssertThrowsError(try ArtifactFiles.payload(path: "/dev/null", kind: .page, base: work, roots: [URL(fileURLWithPath: "/dev")]), "device files are refused")
+    }
+
+    func testFolderPayloadSkipsDotFilesAndNeedsTheEntry() throws {
+        _ = try write("<link rel=stylesheet href=style.css>", "site/index.html")
+        _ = try write("body{}", "site/style.css")
+        _ = try write("x", "site/.env")
+        _ = try write("x", "site/node_modules/a.js")
+        _ = try write("x", "site/.git/HEAD")
+        let site = scratch.appendingPathComponent("site", isDirectory: true)
+        let payload = try ArtifactFiles.payload(path: site.path, kind: .page, base: nil, roots: [scratch])
+        XCTAssertEqual(Set(payload.files.keys), ["index.html", "style.css"])
+        _ = try write("x", "empty/readme.txt")
+        XCTAssertThrowsError(try ArtifactFiles.payload(path: scratch.appendingPathComponent("empty").path, kind: .page, base: nil, roots: [scratch])) { error in
+            XCTAssertEqual((error as? ArtifactRefusal)?.text, "No index.html in that folder.")
+        }
+    }
+
+    func testTooManyFilesIsRefusedBeforeReading() throws {
+        for index in 0...ArtifactLimits.filesPerVersion { _ = try write("x", "many/f\(index).txt") }
+        _ = try write("<p>", "many/index.html")
+        XCTAssertThrowsError(try ArtifactFiles.payload(path: scratch.appendingPathComponent("many").path, kind: .page, base: nil, roots: [scratch]))
+    }
+
+    func testImagesAreCheckedByTheirBytes() throws {
+        let fake = try write("not a png", "fake.png")
+        XCTAssertThrowsError(try ArtifactFiles.payload(path: fake.path, kind: .image, base: nil, roots: [scratch]))
+        XCTAssertEqual(ArtifactFiles.imageType(Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A])), "png")
+        XCTAssertEqual(ArtifactFiles.imageType(Data([0xFF, 0xD8, 0xFF, 0xE0])), "jpg")
+        XCTAssertEqual(ArtifactFiles.imageType(Data("RIFF\0\0\0\0WEBP".utf8)), "webp")
+    }
+
+    func testSafeRelativePaths() {
+        for good in ["index.html", "a/b.css", "fonts/x y.woff2"] { XCTAssertTrue(ArtifactFiles.isSafeRelative(good), good) }
+        for bad in ["", "/etc/passwd", "../x", "a/../../x", "a//b", "./a", "a\\b"] { XCTAssertFalse(ArtifactFiles.isSafeRelative(bad), bad) }
+    }
+
+    func testVersionWriteIsWholeAndHashIsStable() throws {
+        let id = UUID()
+        let payload = ArtifactPayload(files: ["index.html": Data("<p>1</p>".utf8), "css/a.css": Data("p{}".utf8)], entry: "index.html")
+        try ArtifactFiles.write(payload, artifactID: id, version: 1, storage: scratch)
+        XCTAssertEqual(ArtifactFiles.text(id, version: 1, file: "index.html", storage: scratch), "<p>1</p>")
+        XCTAssertEqual(ArtifactFiles.list(id, version: 1, storage: scratch).map(\.path), ["css/a.css", "index.html"])
+        XCTAssertNil(ArtifactFiles.data(id, version: 1, file: "../v1/index.html", storage: scratch))
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: ArtifactFiles.root(storage: scratch).path).filter { $0.hasPrefix(".incoming") }
+        XCTAssertEqual(leftovers, [], "the temporary folder was renamed into place")
+        let again = ArtifactPayload(files: ["css/a.css": Data("p{}".utf8), "index.html": Data("<p>1</p>".utf8)], entry: "index.html")
+        XCTAssertEqual(payload.sha256, again.sha256, "order doesn't change the hash")
+        let changed = ArtifactPayload(files: ["index.html": Data("<p>2</p>".utf8), "css/a.css": Data("p{}".utf8)], entry: "index.html")
+        XCTAssertNotEqual(payload.sha256, changed.sha256)
+        let mode = try FileManager.default.attributesOfItem(atPath: ArtifactFiles.folder(id, version: 1, storage: scratch).appendingPathComponent("index.html").path)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(mode?.intValue, 0o600)
+    }
+
+    func testSchemeHandlerServesOnlyItsOwnVersion() {
+        let id = UUID()
+        let mine = ArtifactSchemeHandler.url(id, version: 3, entry: "index.html")
+        XCTAssertEqual(ArtifactSchemeHandler.file(for: mine, artifactID: id, version: 3), "index.html")
+        XCTAssertNil(ArtifactSchemeHandler.file(for: mine, artifactID: id, version: 2), "another version")
+        XCTAssertNil(ArtifactSchemeHandler.file(for: mine, artifactID: UUID(), version: 3), "another artifact")
+        let up = URL(string: "aere-artifact://\(ArtifactSchemeHandler.host(id, version: 3))/a/%2E%2E/%2E%2E/x")!
+        XCTAssertNil(ArtifactSchemeHandler.file(for: up, artifactID: id, version: 3), "encoded dot-dot")
+        XCTAssertNil(ArtifactSchemeHandler.file(for: URL(string: "file:///etc/passwd")!, artifactID: id, version: 3))
+    }
+
+    func testCSPBlocksEveryWayOut() {
+        let csp = ArtifactSchemeHandler.csp
+        for rule in ["default-src 'none'", "connect-src 'none'", "frame-src 'none'", "form-action 'none'", "base-uri 'none'"] {
+            XCTAssertTrue(csp.contains(rule), rule)
+        }
+        let page = String(data: ArtifactSchemeHandler.withCSPMeta(Data("<!doctype html><html><head><title>x</title></head></html>".utf8)), encoding: .utf8)!
+        XCTAssertTrue(page.contains("<head><meta http-equiv=\"Content-Security-Policy\""), page)
+        let svg = String(data: ArtifactSchemeHandler.strippedSVG(Data("<svg onload=\"x()\"><script>alert(1)</script><a href=\"javascript:x\"/></svg>".utf8)), encoding: .utf8)!
+        XCTAssertFalse(svg.contains("script"))
+        XCTAssertFalse(svg.contains("onload"))
+        XCTAssertFalse(svg.contains("javascript:"))
+    }
+
+    func testStatusLinesAreRateLimited() {
+        ThreadStatusLines.resetForTests()
+        let key = UUID()
+        let now = Date()
+        XCTAssertEqual(ThreadStatusLines.set("Running tests", for: key, now: now), .ok)
+        XCTAssertEqual(ThreadStatusLines.set("Again", for: key, now: now.addingTimeInterval(3)), .wait(7))
+        XCTAssertEqual(ThreadStatusLines.text(for: key), "Running tests")
+        XCTAssertEqual(ThreadStatusLines.set("Waiting on review", for: key, now: now.addingTimeInterval(11)), .ok)
+        XCTAssertEqual(ThreadStatusLines.text(for: key), "Waiting on review")
+        ThreadStatusLines.resetForTests()
+    }
+
+    func testSkillTextSaysWhatTheToolsDo() {
+        XCTAssertTrue(ArtifactSkill.text.hasPrefix("---\nname: aere-artifacts\n"))
+        XCTAssertEqual(ArtifactSkill.relativeFolder(for: .claude), ".claude/skills/aere-artifacts")
+        XCTAssertEqual(ArtifactSkill.relativeFolder(for: .opencode), ".config/opencode/skills/aere-artifacts")
+        for tool in ["create_artifact", "update_artifact", "edit_artifact", "list_artifacts", "read_artifact", "update_status"] {
+            XCTAssertTrue(ArtifactSkill.text.contains(tool), tool)
+        }
+    }
+}
