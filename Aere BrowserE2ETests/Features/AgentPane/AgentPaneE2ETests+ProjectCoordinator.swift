@@ -144,7 +144,8 @@ extension AgentPaneE2ETests {
         let startDescription = (((startTool?["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? [])
             .first { $0["name"] as? String == "start_thread" }?["description"] as? String ?? ""
         XCTAssertTrue(startDescription.contains("Use it when a request has parts that can be done independently"), startDescription)
-        XCTAssertEqual(Array(names.suffix(ProjectMCPTools.coordinatorTools.count)), ProjectMCPTools.coordinatorTools)
+        XCTAssertEqual(Array(names.suffix(ProjectMCPTools.coordinatorTools.count + ArtifactMCPTools.artifactTools.count)),
+                       ProjectMCPTools.coordinatorTools + ArtifactMCPTools.artifactTools)
         XCTAssertTrue(names.contains("navigate"), "the browser tools stay")
         let empty = await projectCall(mcp, "list_threads")
         XCTAssertTrue(empty.text.hasPrefix("No threads yet"), empty.text)
@@ -204,7 +205,8 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(threadInstructions.hasSuffix(ProjectMCPTools.threadRole), threadInstructions)
         XCTAssertFalse(threadInstructions.contains("start_thread"), "a thread isn't told to start threads")
         let threadNames = await projectToolNames(threadMCP)
-        XCTAssertEqual(Array(threadNames.suffix(ProjectMCPTools.threadTools.count)), ProjectMCPTools.threadTools)
+        let threadsOwn = ProjectMCPTools.threadTools + ArtifactMCPTools.artifactTools + [ArtifactMCPTools.statusTool]
+        XCTAssertEqual(Array(threadNames.suffix(threadsOwn.count)), threadsOwn)
         let refused = await projectCall(threadMCP, "start_thread", ["agent": "claude", "task": "spawn"])
         XCTAssertTrue(refused.isError)
         XCTAssertTrue(refused.text.contains("Only the project's coordinator"), refused.text)
@@ -631,7 +633,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(fromPlan.entries.first?.from, "the coordinator's plan", "but its words are the coordinator's")
         try pressCard(controller, window, coordinator.card(plan.id) ?? plan, "startAll")
         _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).count == 3 }
-        XCTAssertEqual(Set(ProjectSpaces.threads(in: space.id).compactMap(\.title)), ["Write the docs", "Add tests", "Draw icons"])
+        XCTAssertEqual(Set(ProjectSpaces.threads(in: space.id).compactMap(\.title)), ["Docs", "Tests", "Icons"], "named as in the plan")
         _ = await waitUntil(timeout: 3) { if case .plan(let now)? = coordinator.card(plan.id)?.kind { now.allSatisfy { $0.started?.hasPrefix("t") ?? false } } else { false } }
 
         // (Agent experience PR A) No "Plans first" mode: the coordinator always has start_thread and propose_threads

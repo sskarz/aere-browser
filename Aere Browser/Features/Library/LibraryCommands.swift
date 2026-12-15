@@ -15,6 +15,8 @@
 //  - Notes: the same for Notes, with the start of their text (one read over `notes`).
 //  - Captures: `CaptureStore.list` (decoded thumbnails come later, off the main actor).
 //
+//  - Artifacts: the profile's (`AereArtifacts.list`, in memory); the drawer follows `AereArtifacts.changed`.
+//
 //  The drawer opens at once with what is in memory (downloads, the live Easels and Notes by title) and fills in the
 //  stored lists when the store answers (`library.loadCount`); each answer replaces the drawer's content, minus anything
 //  the drawer already deleted. Nothing is read again until it is opened again or an action changes a list.
@@ -52,6 +54,19 @@ extension BrowserWindowController {
     /// The downloads this window lists (like the Downloads card), newest first.
     private func libraryDownloads() -> [DownloadItem] {
         return engine.downloads.items.filter { listsDownload($0) }.sorted { $0.startedAt > $1.startedAt }
+    }
+
+    /// (Agent experience PR C) The profile's artifacts with their projects' names, newest change first (none in a
+    /// private window).
+    private func libraryArtifacts(profileID: UUID) -> [LibraryArtifactEntry] {
+        guard !isIncognito else { return [] }
+        let live = Set(ProjectSpaces.allChats.map(\.projectKey))
+        return AereArtifacts.list(profileID: profileID).map { artifact in
+            LibraryArtifactEntry(id: artifact.id, number: artifact.number, title: artifact.title, kind: artifact.kind,
+                                 version: artifact.latestVersion, maker: ArtifactLook.maker(artifact, liveChats: live),
+                                 projectID: artifact.projectID, projectName: AereProjects.project(artifact.projectID)?.name ?? "Project",
+                                 updatedAt: artifact.updatedAt, thumbnail: ArtifactLook.thumbnailStamp(artifact))
+        }
     }
 
     // MARK: Opening
@@ -116,6 +131,7 @@ extension BrowserWindowController {
         let live = libraryLiveContent(profileID: profileID)
         library.listSignature = Self.librarySignature(of: live) + "\n" + libraryTabSignature(profileID: profileID)
         card.setContent(live)
+        card.followArtifacts { [weak self] in self?.libraryArtifacts(profileID: profileID) ?? [] }
         card.followDownloads { [weak self] in self?.libraryDownloads() ?? [] }
         rootView.downloadTag.fold()  // the drawer says it all now
         presentCard(card, .drawer(trailing: rootView.isSidebarOnRight, inset: LibraryCard.inset), identifier: "aere.libraryOverlay")
@@ -210,6 +226,7 @@ extension BrowserWindowController {
         var content = LibraryContent()
         content.downloads = libraryDownloads().map(LibraryDownloadEntry.init(item:))
         guard !isIncognito else { return content }
+        content.artifacts = libraryArtifacts(profileID: profileID)
         let spaces = workspace.spaces.filter { $0.profileID == profileID }
         var names: [UUID: String] = [:]
         for space in spaces { names[space.id] = space.name }
@@ -356,7 +373,7 @@ extension BrowserWindowController {
                 self.newEasel()
             case .captures:
                 self.captureRegion()  // closes the drawer itself before the picker comes up
-            case .downloads, .history:
+            case .downloads, .history, .artifacts:
                 break
             }
         }
@@ -384,6 +401,14 @@ extension BrowserWindowController {
             card.remove(id: entry.id)
             card.setNotice("Deleted “\(entry.title)”")
         }
+        // (PR C) An artifact opens in its own tab: the Library isn't a project's page, so there may be no chat to open beside.
+        actions.openArtifact = { [weak self] entry in
+            guard let self else { return }
+            self.dismissOverlay()
+            self.openArtifactTab(entry.id)
+        }
+        actions.artifactMenu = { [weak self] entry in self?.artifactCardMenu(entry.id) }
+        actions.artifactPicture = { entry in AereArtifacts.artifact(entry.id).flatMap(ArtifactLook.picture) }
         actions.captureFile = { [weak self] record in
             self?.workspace.captures?.fileURL(profileID: record.profileID, id: record.id) ?? URL(fileURLWithPath: "/dev/null")
         }

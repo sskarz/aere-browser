@@ -457,6 +457,17 @@ final class ProjectDeskView: FlippedDrawnView {
     var savedQueries: [UUID: String] = [:]
     var savedTabs: [UUID: ProjectThreadsPanel.Tab] = [:]
 
+    /// (PR C) The artifact viewer beside the chat (nil: closed). The panel folds behind it; the panel button brings the
+    /// panel back over it (`panelOverViewer`), which doesn't change the window's own panel setting.
+    private(set) var viewer: ArtifactViewerView?
+    var panelOverViewer = false { didSet { if panelOverViewer != oldValue { refreshVisibility() } } }
+    /// The viewer takes this share of the room (chat and panel), at least `viewerMinWidth`; the chat keeps `chatMinWidth`.
+    static let viewerShare: CGFloat = 0.55
+    static let viewerMinWidth: CGFloat = 480
+    static let chatMinWidth: CGFloat = 420
+    /// Under this window width (or where both don't fit) the viewer covers the chat.
+    static let fullViewerWindowWidth: CGFloat = 760
+
     static let columnWidth: CGFloat = 220
     /// Under this window width the panel overlays the chat instead of sitting beside it.
     static let narrowWindowWidth: CGFloat = 1_100
@@ -509,8 +520,37 @@ final class ProjectDeskView: FlippedDrawnView {
     /// The window is narrow: the panel overlays the chat from the right.
     var isNarrow: Bool { (windowWidthOverride ?? window?.frame.width ?? bounds.width) < Self.narrowWindowWidth }
 
+    /// The panel button's state: the window's own setting, or, with an artifact open, whether it is back over the viewer.
+    var panelWanted: Bool { viewer == nil ? panelShown : panelOverViewer }
+
     /// The panel is on screen.
-    var panelVisible: Bool { showsThreads && panelShown }
+    var panelVisible: Bool { showsThreads && panelWanted }
+
+    /// Opens the viewer (or gives the open one); the panel folds behind it.
+    func showViewer() -> ArtifactViewerView {
+        panelOverViewer = false
+        if let viewer { return viewer }
+        let viewer = ArtifactViewerView(place: .besideChat)
+        addSubview(viewer, positioned: .below, relativeTo: threadsPanel)
+        self.viewer = viewer
+        refreshVisibility()
+        return viewer
+    }
+
+    func closeViewer() {
+        guard let viewer else { return }
+        viewer.close()
+        viewer.removeFromSuperview()
+        self.viewer = nil
+        panelOverViewer = false
+        refreshVisibility()
+    }
+
+    /// The viewer’s width: the whole desk where it and the chat don't both fit.
+    static func viewerWidth(desk: CGFloat, window: CGFloat) -> CGFloat {
+        guard window >= fullViewerWindowWidth, desk >= viewerMinWidth + chatMinWidth else { return desk }
+        return min(max((desk * viewerShare).rounded(), viewerMinWidth), desk - chatMinWidth)
+    }
 
     private func refreshVisibility() {
         header.isHidden = !showsThreads
@@ -532,7 +572,8 @@ final class ProjectDeskView: FlippedDrawnView {
 
     override func layout() {
         super.layout()
-        let narrow = isNarrow
+        // (PR C) With an artifact open the panel is never docked: it folds away, or overlays the viewer.
+        let narrow = isNarrow || viewer != nil
         let docked = panelVisible && !narrow
         let panelRoom = docked ? min(panelWidth, max(0, bounds.width - 420)) : 0
         threadsPanel.isOverlay = panelVisible && narrow
@@ -542,7 +583,15 @@ final class ProjectDeskView: FlippedDrawnView {
             threadsPanel.frame = NSRect(x: bounds.width - (narrow ? width : panelRoom), y: 0, width: narrow ? width : panelRoom,
                                         height: bounds.height)
         }
-        let room = bounds.width - panelRoom
+        var room = bounds.width - panelRoom
+        if let viewer {
+            let width = Self.viewerWidth(desk: bounds.width, window: windowWidthOverride ?? window?.frame.width ?? bounds.width)
+            viewer.coversChat = width >= bounds.width
+            viewer.topBarHeight = showsThreads ? ProjectPageHeaderView.height : ArtifactViewerView.barHeight
+            viewer.frame = NSRect(x: bounds.width - width, y: 0, width: width, height: bounds.height)
+            // Covered, the chat keeps its size under the viewer.
+            if !viewer.coversChat { room = bounds.width - width }
+        }
         var top: CGFloat = 0
         if showsThreads {
             header.frame = NSRect(x: 0, y: 0, width: room, height: ProjectPageHeaderView.height)
@@ -552,13 +601,14 @@ final class ProjectDeskView: FlippedDrawnView {
                 top += ProjectArchivedStrip.height
             }
         }
-        let columnWidth = showsColumn ? min(Self.columnWidth, room * 0.35) : 0
-        column.isHidden = !showsColumn
+        // (PR C) The viewer takes the room of the pages column.
+        let columnWidth = showsColumn && viewer == nil ? min(Self.columnWidth, room * 0.35) : 0
+        column.isHidden = columnWidth == 0
         if let chatView, chatView.superview === self {
             chatView.frame = NSRect(x: 0, y: top, width: room - columnWidth, height: max(0, bounds.height - top))
             (chatView as? AgentPaneView)?.coveredTrailing = threadsPanel.isOverlay ? max(0, chatView.frame.maxX - threadsPanel.frame.minX) : 0
         }
-        guard showsColumn else { return }
+        guard columnWidth > 0 else { return }
         column.frame = NSRect(x: room - columnWidth, y: top, width: columnWidth, height: max(0, bounds.height - top))
         var y: CGFloat = 16
         heading.frame = NSRect(x: 12, y: y, width: columnWidth - 24, height: 14)
@@ -583,7 +633,7 @@ final class ProjectDeskView: FlippedDrawnView {
             ctx.addLine(to: CGPoint(x: header.frame.maxX, y: header.frame.maxY - 0.5))
             ctx.strokePath()
         }
-        guard showsColumn else { return }
+        guard showsColumn, viewer == nil else { return }
         // The column sits on paper, a faint hand-drawn rule between it and the chat.
         ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
         ctx.fill(column.frame)

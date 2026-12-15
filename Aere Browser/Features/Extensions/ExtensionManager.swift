@@ -88,7 +88,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
     nonisolated static func isOpenableByExtension(_ url: URL?) -> Bool {
         guard let url else { return true }
         guard let scheme = url.scheme?.lowercased() else { return !url.isFileURL }
-        return !url.isFileURL && scheme != "file" && scheme != "javascript"
+        return !url.isFileURL && scheme != "file" && scheme != "javascript" && !ArtifactAddress.isAere(url)
     }
 
     /// (SEC-W1) True for an address WebKit doesn't render (`smb:`, `ssh:`, an app's custom scheme): loading it would

@@ -51,7 +51,7 @@ extension LibraryE2ETests {
         XCTAssertNil(driver.findView(identifier: "aere.library.section.highlights", in: window))
         XCTAssertNil(driver.findView(identifier: "aere.library.section.spaces", in: window))
         XCTAssertNotNil(driver.findView(identifier: "aere.library.close", in: window))
-        XCTAssertEqual(card.railTabs.map(\.section), [.downloads, .history, .notes, .easels, .captures])
+        XCTAssertEqual(card.railTabs.map(\.section), [.downloads, .history, .notes, .easels, .captures, .artifacts])
 
         // Every section from the rail: its title, subtitle and search placeholder follow.
         for section in LibrarySection.allCases {

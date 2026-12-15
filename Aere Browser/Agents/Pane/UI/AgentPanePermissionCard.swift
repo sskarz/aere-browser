@@ -280,7 +280,7 @@ enum AgentPanePermissionText {
     /// Aere's own project tools and the arguments each takes (`ProjectMCPTools.definition`).
     static let aereToolArguments: [String: Set<String>] = [
         ProjectMCPTools.askTool: ["question", "options", "header", "multi_select"],
-        "start_thread": ["agent", "task", "workplace"],
+        "start_thread": ["agent", "title", "task", "workplace"],
         "propose_threads": ["threads"],
         "message_thread": ["thread", "text"],
         "read_thread": ["thread", "last"],
@@ -288,6 +288,13 @@ enum AgentPanePermissionText {
         "read_reports": ["last"],
         "ask_coordinator": ["question"],
         "report": ["text"],
+        // (Agent experience PR C)
+        "create_artifact": ["title", "kind", "content", "path", "summary", "open"],
+        "update_artifact": ["artifact", "content", "path", "title", "summary", "note"],
+        "edit_artifact": ["artifact", "edits", "file", "note"],
+        "list_artifacts": ["query", "made_by", "last"],
+        "read_artifact": ["artifact", "version", "file"],
+        ArtifactMCPTools.statusTool: ["text"],
     ]
 
     /// Kinds a call to an Aere tool can have (an agent marks an MCP call "other", "mcp" or nothing). (Review) A shell
@@ -433,6 +440,13 @@ enum AgentPanePermissionText {
         case "read_reports": return "wants to read the threads' reports"
         case "ask_coordinator": return "wants to ask the coordinator something"
         case "report": return "wants to report back to the coordinator"
+        case "create_artifact": return "wants to save an artifact for you"
+        case "update_artifact", "edit_artifact":
+            return "wants to change " + ((arguments["artifact"] as? String).map { AgentAttentionCaption.singleLine($0, limit: 12) } ?? "an artifact")
+        case "list_artifacts": return "wants to see the artifacts"
+        case "read_artifact":
+            return "wants to read " + ((arguments["artifact"] as? String).map { AgentAttentionCaption.singleLine($0, limit: 12) } ?? "an artifact")
+        case ArtifactMCPTools.statusTool: return "wants to set its status line"
         case "navigate": return "wants to open a page in Aere"
         case "read", "page": return "wants to read the page in Aere"
         case "screenshot": return "wants to take a screenshot in Aere"
@@ -461,7 +475,12 @@ enum AgentPanePermissionText {
         case "start_thread":
             let agent = string("agent").map { "\($0): " } ?? ""
             return string("task").map { agent + $0 } ?? ""
-        case "message_thread", "report":
+        case "create_artifact":
+            // Where it comes from matters: a path is a file Aere would read.
+            return [string("title").map { "“\($0)”" }, string("kind"), string("path").map { "from \($0)" }].compactMap { $0 }.joined(separator: " · ")
+        case "update_artifact", "edit_artifact":
+            return [string("note"), string("path").map { "from \($0)" }].compactMap { $0 }.joined(separator: " · ")
+        case "message_thread", "report", ArtifactMCPTools.statusTool:
             return string("text") ?? ""
         case "ask_coordinator":
             return string("question") ?? ""

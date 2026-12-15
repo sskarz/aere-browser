@@ -1094,10 +1094,13 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     private static func sameKind(_ a: AgentPaneEntry.Kind, _ b: AgentPaneEntry.Kind) -> Bool {
         switch (a, b) {
-        case (.user, .user), (.agent, .agent), (.activity, .activity), (.notice, .notice), (.card, .card): return true
+        case (.user, .user), (.agent, .agent), (.activity, .activity), (.notice, .notice): return true
+        case (.card(let a), .card(let b)): return isArtifact(a) == isArtifact(b)
         default: return false
         }
     }
+
+    private static func isArtifact(_ card: AgentPaneCard) -> Bool { if case .artifact = card.kind { true } else { false } }
 
     private func makeRow(_ entry: AgentPaneEntry) -> AgentPaneRowView {
         let row: AgentPaneRowView
@@ -1106,6 +1109,10 @@ final class AgentPaneTranscriptView: NSScrollView {
         case .agent: row = AgentPaneAgentRow(entry: entry)
         case .activity: row = AgentPaneActivityRow(entry: entry)
         case .notice: row = AgentPaneNoticeRow(entry: entry)
+        case .card(let shown) where Self.isArtifact(shown):
+            let card = ArtifactCardRow(entry: entry)
+            card.onAction = { [weak self] value, action in self?.onCardAction?(value, action) }
+            row = card
         case .card:
             let card = AgentPaneCardRow(entry: entry)
             card.onAction = { [weak self] value, action in self?.onCardAction?(value, action) }
@@ -1199,6 +1206,9 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     /// (PR 4) The card rows (tests).
     var cardRows: [AgentPaneCardRow] { rows.compactMap { $0 as? AgentPaneCardRow } }
+
+    /// (Agent experience PR C) The artifact cards' rows (tests).
+    var artifactRows: [ArtifactCardRow] { rows.compactMap { $0 as? ArtifactCardRow } }
 
     /// The activity row of entry `id` (tests).
     func activityRow(_ id: Int) -> AgentPaneActivityRow? {

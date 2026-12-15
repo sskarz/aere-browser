@@ -799,6 +799,9 @@ nonisolated final class AereStore: @unchecked Sendable {
             CREATE INDEX IF NOT EXISTS projects_profile ON projects(profile_id);
             """)
         },
+        // v32 (Agent experience PR C): artifacts (pages, docs, diagrams, images agents made), their versions and the
+        // person's comments on them; SQL in AereStore+Artifacts.swift. The files live under `<storage>/Artifacts/`.
+        { db in try AereStore.createArtifactTables(db) },
     ]
 
     private static func migrate(_ db: SQLiteConnection) throws {

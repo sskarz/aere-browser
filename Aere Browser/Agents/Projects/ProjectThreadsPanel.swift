@@ -20,6 +20,10 @@
 //  branch (copies it). Click opens the thread; right-click: Open, Open in a tab, Rename, Resolve or Reopen, Delete
 //  thread…; dragging a row onto the composer inserts its id ("t3").
 //
+//  (PR C) Above the groups: the Artifacts shelf (ArtifactShelfView.swift), one row of the same list, hidden when the
+//  project has none. "All ›" puts the artifact grid in the list's place (ArtifactGridView.swift). The search covers both;
+//  a row's "▤ 2" chip shows only that thread's artifacts on the shelf.
+//
 //  The Context tab is `ProjectContextView` (ProjectContextView.swift). The panel's width (280–460 pt, default 340) is
 //  dragged at its left edge and kept per window by the window (`aere.projects.panelWidth`).
 //
@@ -39,6 +43,12 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         case row(ProjectThreadsModel.Row)
         case empty
         case noMatch(String)
+        /// (PR C) The Artifacts shelf (the panel's one `shelf` view shows its content).
+        case shelf(showsCards: Bool)
+        /// (PR C) Two cards of the artifact grid.
+        case artifacts([ArtifactListItem])
+        /// (PR C) The grid's filters leave nothing.
+        case noArtifact
     }
 
     var onOpen: ((ProjectThreadsModel.RowID) -> Void)?
@@ -62,6 +72,18 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     /// The width the person chose (where a drag starts).
     var preferredWidth: () -> CGFloat = { ProjectThreadsPanel.defaultWidth }
     private var dragRawWidth: CGFloat?
+    // (PR C) Artifacts: open one, its right-click menu, and where a filter's menu pops up.
+    var onOpenArtifact: ((UUID) -> Void)?
+    var artifactMenu: ((UUID) -> NSMenu?)?
+    var popUpMenu: ((NSMenu, NSView) -> Void)?
+    let shelf = ArtifactShelfView(frame: .zero)
+    let gridHeader = ArtifactGridHeaderView()
+    let gridFilterBar = ArtifactGridFilterBar()
+    /// The artifact grid is in the list's place.
+    private(set) var showsGrid = false
+    private(set) var gridFilters = ArtifactGridFilters()
+    /// The thread whose chip filters the shelf.
+    private(set) var shelfThread: (key: UUID, name: String)?
     /// The tab changed.
     var onTabChanged: ((Tab) -> Void)?
 
@@ -142,7 +164,8 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         newThreadCard.onCancel = { [weak self] in self?.closeNewThreadCard() }
         resizeHandle.onDrag = { [weak self] dx in self?.dragWidth(by: dx) }
         resizeHandle.onEnd = { [weak self] in self?.endWidthDrag() }
-        [threadsTab, contextTab, newThreadButton, searchBox, scroll, context, resizeHandle, newThreadCard].forEach(addSubview)
+        wireArtifacts()
+        [threadsTab, contextTab, newThreadButton, searchBox, gridHeader, gridFilterBar, scroll, context, resizeHandle, newThreadCard].forEach(addSubview)
         refreshTabs()
         rebuild()
     }
@@ -164,7 +187,9 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
             // The rows changed under a query: match again at once (the agent changed them, not the person typing).
             if !trimmedQuery.isEmpty { matched = ProjectThreadsSearch.match(searcher.index, query: trimmedQuery) }
         }
-        rebuild()
+        // Another project starts on its list; so does one whose last artifact was deleted.
+        if old.artifacts.projectID != model.artifacts.projectID || (showsGrid && model.artifacts.isEmpty) { resetArtifacts() }
+        rebuild(changes: old.artifacts == model.artifacts ? ([], []) : model.artifacts.changes(since: old.artifacts))
         // A question that was answered is forgotten, so a later one (an agent may reuse its request ids) rings again.
         // (PR 97 review) Only this project's threads are pruned: another project's rings don't replay on a switch back.
         let current = Set(model.rows.compactMap(\.question))
@@ -210,32 +235,37 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
 
     /// The empty state's view, when shown.
     var emptyView: ProjectThreadsEmptyView? {
-        guard items == [.empty] else { return nil }
+        guard let index = items.firstIndex(of: .empty) else { return nil }
         layoutSubtreeIfNeeded()
-        return table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? ProjectThreadsEmptyView
+        return table.view(atColumn: 0, row: index, makeIfNecessary: true) as? ProjectThreadsEmptyView
     }
 
     /// The no-match view, when shown.
     var noMatchView: ProjectThreadsNoMatchView? {
-        guard items.count == 1, case .noMatch = items[0] else { return nil }
+        guard items.count == 1, items[0].isNoMatch else { return nil }
         layoutSubtreeIfNeeded()
         return table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? ProjectThreadsNoMatchView
     }
 
-    private func rebuild() {
+    private func rebuild(changes: (new: Set<UUID>, updated: Set<UUID>) = ([], [])) {
         var next: [Item] = []
         let text = trimmedQuery
-        if !text.isEmpty {
+        let hasArtifacts = !showsGrid && showShelf(query: text, changes: changes)
+        if hasArtifacts { next.append(.shelf(showsCards: shelf.state.showsCards)) }
+        if showsGrid {
+            next = gridItems(query: text)
+        } else if !text.isEmpty {
             let ids = matched ?? ProjectThreadsSearch.match(searcher.index, query: text)
             let list = model.rows.filter { ids.contains($0.id) }.sorted(by: ProjectThreadsModel.newestFirst)
             if list.isEmpty {
-                next = [.noMatch(text)]
+                // (PR C) Only artifacts match: the shelf says so.
+                if !hasArtifacts { next = [.noMatch(text)] }
             } else {
                 next.append(.matches(list.count))
                 next += list.map(Item.row)
             }
         } else if model.rows.isEmpty {
-            next = [.empty]
+            next.append(.empty)
         } else {
             for group in ProjectThreadsModel.Group.allCases {
                 let list = model.rows(in: group)
@@ -259,6 +289,7 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     /// Unfolds `group` and scrolls to it (the Needs you pill).
     func reveal(_ group: ProjectThreadsModel.Group) {
         if tab != .threads { select(.threads) }
+        closeArtifactGrid()
         if !query.isEmpty { setQuery("") }
         folded.remove(group)
         rebuild()
@@ -316,6 +347,10 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     /// Opens the first thread listed (Return in the search field). False when none is.
     @discardableResult
     func openFirstMatch() -> Bool {
+        if let artifact = firstArtifactMatch {
+            onOpenArtifact?(artifact)
+            return true
+        }
         for item in items {
             guard case .row(let row) = item else { continue }
             onOpen?(row.id)
@@ -357,6 +392,8 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         contextTab.isSelected = tab == .context
         searchBox.isHidden = tab != .threads
         scroll.isHidden = tab != .threads
+        gridHeader.isHidden = tab != .threads || !showsGrid
+        gridFilterBar.isHidden = gridHeader.isHidden
         context.isHidden = tab != .context
         if tab == .context { closeNewThreadCard() }
         needsLayout = true
@@ -402,6 +439,147 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
 
     static func clampWidth(_ width: CGFloat) -> CGFloat { min(maxWidth, max(minWidth, width)) }
 
+    // MARK: Artifacts (PR C)
+
+    private func wireArtifacts() {
+        shelf.onOpen = { [weak self] id in self?.onOpenArtifact?(id) }
+        shelf.menuProvider = { [weak self] id in self?.artifactMenu?(id) }
+        shelf.onAll = { [weak self] in self?.openArtifactGrid() }
+        shelf.onShowAll = { [weak self] in self?.showAllArtifacts() }
+        shelf.onFold = { [weak self] in
+            // A search or a thread's chip shows the cards anyway: nothing to fold.
+            guard let self, self.trimmedQuery.isEmpty, self.shelfThread == nil else { return }
+            let project = self.model.artifacts.projectID
+            ArtifactShelfModel.setFolded(!ArtifactShelfModel.isFolded(project), for: project)
+            self.rebuild()
+        }
+        gridHeader.backButton.onPress = { [weak self] in self?.closeArtifactGrid() }
+        gridFilterBar.kindChip.onPress = { [weak self] view in
+            guard let self else { return }
+            self.popUpMenu?(self.kindMenu(), view)
+        }
+        gridFilterBar.makerChip.onPress = { [weak self] view in
+            guard let self else { return }
+            self.popUpMenu?(self.makerMenu(), view)
+        }
+    }
+
+    /// Another project: its list, unfiltered.
+    private func resetArtifacts() {
+        showsGrid = false
+        gridFilters = ArtifactGridFilters()
+        shelfThread = nil
+        refreshTabs()
+    }
+
+    /// Gives the shelf what matches; false when there is nothing to show.
+    private func showShelf(query: String, changes: (new: Set<UUID>, updated: Set<UUID>)) -> Bool {
+        // The thread's last artifact went: the whole shelf again.
+        if let thread = shelfThread, !model.artifacts.items.contains(where: { $0.chatKey == thread.key }) { shelfThread = nil }
+        // A search looks through every artifact; the chip's thread is back once it is cleared.
+        let thread = query.isEmpty ? shelfThread : nil
+        let found = model.artifacts.matching(query, chat: thread?.key)
+        guard !found.isEmpty else { return false }
+        let project = model.artifacts.projectID
+        shelf.show(.init(items: found, isFolded: ArtifactShelfModel.isFolded(project), madeBy: thread?.name, query: query),
+                   new: changes.new, updated: changes.updated)
+        return true
+    }
+
+    /// A row's "▤ 2": the shelf shows only what that thread made ("Show all" goes back).
+    func showArtifacts(of row: ProjectThreadsModel.Row) {
+        shelfThread = (row.id.key, row.threadID ?? row.name)
+        // Its artifacts' names need not match what was searched for.
+        if !query.isEmpty { setQuery("") } else { rebuild() }
+        if !items.isEmpty { table.scrollRowToVisible(0) }
+    }
+
+    func showAllArtifacts() {
+        shelfThread = nil
+        rebuild()
+    }
+
+    /// "All ›": the grid in the list's place.
+    func openArtifactGrid() {
+        guard !showsGrid, !model.artifacts.isEmpty else { return }
+        showsGrid = true
+        gridFilters = ArtifactGridFilters()
+        shelfThread = nil
+        refreshTabs()
+        rebuild()
+        if !items.isEmpty { table.scrollRowToVisible(0) }
+    }
+
+    /// "← Threads".
+    func closeArtifactGrid() {
+        guard showsGrid else { return }
+        showsGrid = false
+        refreshTabs()
+        rebuild()
+    }
+
+    private func gridItems(query: String) -> [Item] {
+        let found = model.artifacts.matching(query, kind: gridFilters.kind, madeBy: gridFilters.madeBy)
+        gridHeader.show(count: found.count, bytes: ArtifactLook.bytes(of: found.lazy.map(\.id)))
+        gridFilterBar.show(gridFilters)
+        guard !found.isEmpty else {
+            return [!query.isEmpty && gridFilters.isEmpty ? .noMatch(query) : .noArtifact]
+        }
+        let columns = ArtifactGridRowView.columns
+        return stride(from: 0, to: found.count, by: columns).map { .artifacts(Array(found[$0..<min($0 + columns, found.count)])) }
+    }
+
+    /// The grid's cards in view, in order (tests).
+    var gridCards: [ArtifactCardView] {
+        layoutSubtreeIfNeeded()
+        return items.indices.flatMap { index -> [ArtifactCardView] in
+            guard case .artifacts = items[index] else { return [] }
+            return (table.view(atColumn: 0, row: index, makeIfNecessary: true) as? ArtifactGridRowView)?.cards ?? []
+        }
+    }
+
+    func setGridFilters(_ filters: ArtifactGridFilters) {
+        gridFilters = filters
+        rebuild()
+    }
+
+    /// Clear under "No artifacts match these filters.".
+    private func clearArtifactFilters() {
+        gridFilters = ArtifactGridFilters()
+        setQuery("")
+    }
+
+    /// What Return in the search field opens when an artifact comes first: the grid's, or the shelf's when no thread matches.
+    private var firstArtifactMatch: UUID? {
+        if showsGrid { return items.lazy.compactMap { if case .artifacts(let pair) = $0 { pair.first?.id } else { nil } }.first }
+        guard shownRows.isEmpty, items.contains(where: { if case .shelf = $0 { true } else { false } }) else { return nil }
+        return shelf.state.items.first?.id
+    }
+
+    /// Kind: All, then the kinds.
+    func kindMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addAction("All", "aere.menu.artifacts.kind.all") { [weak self] in self?.gridFilters.kind = nil; self?.rebuild() }
+            .state = gridFilters.kind == nil ? .on : .off
+        for kind in ArtifactKind.allCases {
+            menu.addAction(kind.label, "aere.menu.artifacts.kind.\(kind.rawValue)") { [weak self] in self?.gridFilters.kind = kind; self?.rebuild() }
+                .state = gridFilters.kind == kind ? .on : .off
+        }
+        return menu
+    }
+
+    /// Made by: Anyone, then who made something here.
+    func makerMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addAction("Anyone", "aere.menu.artifacts.madeBy.anyone") { [weak self] in self?.gridFilters.madeBy = nil; self?.rebuild() }
+            .state = gridFilters.madeBy == nil ? .on : .off
+        for maker in model.artifacts.makers {
+            menu.addAction(maker, "aere.menu.artifacts.madeBy.\(maker)") { [weak self] in self?.gridFilters.madeBy = maker; self?.rebuild() }
+                .state = gridFilters.madeBy == maker ? .on : .off
+        }
+        return menu
+    }
+
     // MARK: Rows
 
     /// The ink ring's state for `row`'s question: played already (still), or to play now.
@@ -426,7 +604,9 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         case .heading, .matches: return 32
         case .row(let thread): return ProjectThreadsRowView.height(for: thread, width: width)
         case .empty: return 150
-        case .noMatch: return 96
+        case .noMatch, .noArtifact: return 96
+        case .shelf: return ArtifactShelfView.height(for: shelf.state)
+        case .artifacts: return ArtifactGridRowView.height(width: width)
         }
     }
 
@@ -453,7 +633,9 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
             let id = thread.id
             view.onOpen = { [weak self] in self?.onOpen?(id) }
             view.menuProvider = { [weak self] in self?.rowMenu?(id) }
-            view.onChip = { [weak self] chip in self?.chipPressed(chip) }
+            view.onChip = { [weak self] chip in
+                if case .artifacts = chip { self?.showArtifacts(of: thread) } else { self?.chipPressed(chip) }
+            }
             return view
         case .empty:
             let view = ProjectThreadsEmptyView()
@@ -463,6 +645,18 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
             let view = ProjectThreadsNoMatchView()
             view.show(text)
             view.onClear = { [weak self] in self?.clearSearch() }
+            return view
+        case .shelf:
+            return ArtifactShelfHostView(shelf)
+        case .artifacts(let pair):
+            let view = tableView.makeView(withIdentifier: ArtifactGridRowView.reuse, owner: nil) as? ArtifactGridRowView ?? ArtifactGridRowView()
+            view.configure(pair, query: trimmedQuery, onOpen: { [weak self] id in self?.onOpenArtifact?(id) },
+                           menu: { [weak self] id in self?.artifactMenu?(id) })
+            return view
+        case .noArtifact:
+            let view = ProjectThreadsNoMatchView()
+            view.showLine("No artifacts match these filters.")
+            view.onClear = { [weak self] in self?.clearArtifactFilters() }
             return view
         }
     }
@@ -487,6 +681,8 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(branch, forType: .string)
             onNotice?("Copied \(branch)")
+        case .artifacts:
+            break  // `showArtifacts(of:)`, with the row
         }
     }
 
@@ -504,8 +700,16 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         contextTab.frame = NSRect(x: threadsTab.frame.maxX + 14, y: mid - 15, width: contextTab.preferredWidth, height: 30)
         newThreadButton.frame = NSRect(x: bounds.width - pad - 26, y: mid - 14, width: 28, height: 28)
         var y = Self.tabRowHeight + 12
+        if showsGrid {
+            gridHeader.frame = NSRect(x: left + pad, y: y - 4, width: inner, height: ArtifactGridHeaderView.height)
+            y += ArtifactGridHeaderView.height + 2
+        }
         searchBox.frame = NSRect(x: left + pad, y: y, width: inner, height: 32)
         y += 32 + 8
+        if showsGrid {
+            gridFilterBar.frame = NSRect(x: left + pad, y: y, width: inner, height: ArtifactGridFilterBar.height)
+            y += ArtifactGridFilterBar.height + 10
+        }
         let oldWidth = scroll.frame.width
         scroll.frame = NSRect(x: left, y: y, width: bounds.width - left, height: max(0, bounds.height - y))
         if let column = table.tableColumns.first, column.width != scroll.contentSize.width { column.width = scroll.contentSize.width }
@@ -538,6 +742,15 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         ctx.move(to: CGPoint(x: left, y: Self.tabRowHeight - 0.5))
         ctx.addLine(to: CGPoint(x: bounds.width, y: Self.tabRowHeight - 0.5))
         ctx.strokePath()
+    }
+}
+
+private extension ProjectThreadsPanel.Item {
+    var isNoMatch: Bool {
+        switch self {
+        case .noMatch, .noArtifact: true
+        default: false
+        }
     }
 }
 
@@ -868,6 +1081,12 @@ final class ProjectThreadsNoMatchView: FlippedView {
         text.setAccessibilityValue(text.stringValue)
     }
 
+    /// (PR C) A line of its own (the artifact grid's filters).
+    func showLine(_ line: String) {
+        text.stringValue = line
+        text.setAccessibilityValue(line)
+    }
+
     @objc private func pressed() { onClear?() }
 
     override func layout() {
@@ -885,8 +1104,11 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
     enum Chip: Equatable {
         case pullRequest(ProjectThreadsModel.PullRequest)
         case branch(String)
+        /// (PR C) "▤ 2": the artifacts it made.
+        case artifacts(Int)
         var label: String {
             switch self {
+            case .artifacts(let count): String(count)
             case .pullRequest(let pr): pr.label
             case .branch(let branch): branch
             }
@@ -1018,7 +1240,7 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
     }
 
     static func chips(of row: ProjectThreadsModel.Row) -> [Chip] {
-        row.pullRequests.map(Chip.pullRequest) + (row.branch.map { [.branch($0)] } ?? [])
+        row.pullRequests.map(Chip.pullRequest) + (row.branch.map { [.branch($0)] } ?? []) + (row.artifacts > 0 ? [.artifacts(row.artifacts)] : [])
     }
 
     static func highlighted(_ text: String, query: String, font: NSFont, color: AereTheme.Swatch) -> NSAttributedString {
@@ -1275,6 +1497,7 @@ final class ProjectThreadChipButton: FlippedDrawnView {
         let id: String = switch chip {
         case .pullRequest(let pr): "aere.threads.chip.pr.\(pr.number)"
         case .branch: "aere.threads.chip.branch"
+        case .artifacts: "aere.threads.chip.artifacts"
         }
         ScribbleLabels.identify(self, id, label: chip.label)
         setAccessibilityElement(true)
@@ -1283,6 +1506,9 @@ final class ProjectThreadChipButton: FlippedDrawnView {
         switch chip {
         case .pullRequest(let pr): toolTip = pr.url.map { "Open \($0.absoluteString)" } ?? "Copy \(pr.label)"
         case .branch(let branch): toolTip = "Copy \(branch)"
+        case .artifacts(let count):
+            toolTip = "Show its \(count == 1 ? "artifact" : "\(count) artifacts")"
+            setAccessibilityLabel(count == 1 ? "1 artifact" : "\(count) artifacts")
         }
         label.stringValue = chip.label
         label.font = AereTheme.nsBodyFont(size: 11, weight: .medium)
@@ -1317,6 +1543,13 @@ final class ProjectThreadChipButton: FlippedDrawnView {
         ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
         ctx.setLineWidth(1.1)
         ctx.strokePath()
+        if case .artifacts = chip {
+            ctx.addPath(ScribbleGlyph.note.path(in: CGRect(x: 2, y: bounds.midY - 9, width: 18, height: 18), seed: 3))
+            ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
+            ctx.setLineWidth(1.1)
+            ctx.strokePath()
+            return
+        }
         // A small branch / pull mark.
         let m = CGRect(x: 6, y: bounds.midY - 5, width: 10, height: 10)
         ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))

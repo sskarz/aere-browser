@@ -504,6 +504,8 @@ final class Workspace {
         loadSpaceIcons()
         // (Agents redesign PR 3) The profile's projects, and project Spaces moved over to them (once).
         AereProjects.load(for: self)
+        // (Agent experience PR C) The things agents made, and their pictures.
+        AereArtifacts.load(for: self)
     }
 
     /// (2026-12-10) Space icons live beside the Space rows (schema v21), not in `SpaceRecord`: read them right after
@@ -2217,6 +2219,7 @@ final class Workspace {
         captures?.removeProfile(id)  // (M14 Capture) its captured pictures
         if !isIncognito { WebAppCenter.shared.profileWasDeleted(id) }  // (Apps 2026-12-10) its web apps' icons and launchers
         if !isIncognito { ReadingList.profileWasDeleted(id) }  // (#1402) its Reading List saved copies, even when unused this launch
+        if !isIncognito { AereArtifacts.profileWasDeleted(id) }  // (Agent experience PR C) its artifacts, files included
         engine.downloads.discardItems(ofProfiles: [id])  // (Separate profiles) its entries leave the Downloads list
         // (M12e) Its site settings (notification permissions included) go from memory as the store cascades them,
         // and its delivered notifications are removed from Notification Center.

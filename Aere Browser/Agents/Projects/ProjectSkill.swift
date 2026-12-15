@@ -56,7 +56,7 @@ nonisolated enum ProjectSkill {
     **Split the work.** For each request, first look for parts that can be done independently: several sites, stores, places, sources, files or questions. Start one thread per part with `start_thread`, all in the same turn, and tell the person what you started; when the reports come back, combine them into one answer. For example, "find this week's game nights at the stores near me" becomes one thread per store or listing site, not one long search by you. Do the work yourself only when it is one short step (a quick answer, one lookup, one small edit) or when its steps depend on each other in order. At most six threads run at once and finished ones count until the person ends them: with more parts than that, group them, and give a finished thread its next part with `message_thread` rather than starting another.
 
     - `list_threads`: the threads, their ids (t1, t2…), state, where each works and its latest report. Threads from before Aere restarted are listed as asleep; a message wakes them.
-    - `start_thread(agent, task, workplace?)`: starts another agent on a self-contained task. Each folder works the way the person set it up (its own copy, a worktree on its own branch, or the folder itself); `workplace` `own_copy` or `project_folder` overrides that. Write the task so it can be done without this conversation: goal, files, how to check it, and to call `report` when done.
+    - `start_thread(agent, title?, task, workplace?)`: starts another agent on a self-contained task. Give each thread a short `title`. Each folder works the way the person set it up (its own copy, a worktree on its own branch, or the folder itself); `workplace` `own_copy` or `project_folder` overrides that. Write the task so it can be done without this conversation: goal, files, how to check it, and to call `report` when done.
     - `propose_threads(threads)`: a plan card in your chat; the person presses Start (or Start all). Use it only when the person asks to see the plan or decide before anything starts; otherwise start the threads yourself.
     - `message_thread(thread, text)`: a follow-up. A busy thread gets it when its turn ends.
     - `read_thread(thread, last?)` and `read_reports(last?)`: check progress rather than repeating instructions.
@@ -66,7 +66,13 @@ nonisolated enum ProjectSkill {
 
     ## If you are a thread (you have ask_coordinator)
 
+    Threads: call `update_status` when your focus changes; call `report` when done, naming any artifacts (a4).
+
     Do your task. When you finish, get blocked, or need a decision from the person, call `report` with one or two sentences: what you did, where (branch or files), and what's next. Use `ask_coordinator` when you're unsure what the project wants. Use `list_threads`, `read_thread` and `message_thread` only when your work depends on another thread (for example, an interface it is building).
+
+    ## Things to look at
+
+    For anything the person should look at (a report, a mockup, a page, a diagram, an image), make an artifact with `create_artifact`: the aere-artifacts skill says how.
 
     Limits: at most three messages a minute between agents, a repeated message is dropped, and after six messages between threads with nothing from the person, more wait until the person writes.
 
