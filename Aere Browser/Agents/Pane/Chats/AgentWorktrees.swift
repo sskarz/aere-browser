@@ -397,6 +397,83 @@ nonisolated enum AgentWorktrees {
         }
     }
 
+    // MARK: Deleting a project (Agent experience PR B)
+
+    /// How many files in `copy` have changes nobody committed (nil: git couldn't say).
+    static func uncommittedFileCount(in copy: URL) async -> Int? {
+        guard let status = try? await git(["status", "--porcelain", "--untracked-files=normal"], in: copy) else { return nil }
+        return status.split(whereSeparator: \.isNewline).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
+    }
+
+    /// A worktree has a `.git` file; a repository has a folder (and a link is neither).
+    nonisolated static func isWorktreeFolder(_ folder: URL) -> Bool {
+        var info = stat()
+        return lstat(folder.appendingPathComponent(".git").path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
+    }
+
+    /// Whether `url` is really inside the copies folder once links are followed (a link put in the way leads elsewhere).
+    static func isInsideCopies(_ url: URL) -> Bool {
+        guard isAereCopy(url) else { return false }
+        let base = root.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+        return url.standardizedFileURL.resolvingSymlinksInPath().path.hasPrefix(base)
+    }
+
+    /// The `.git` folder shared by the worktrees of the project that holds `folder` (it or a folder above it), read from
+    /// the project itself.
+    nonisolated static func commonGitFolder(of folder: URL) -> URL? {
+        let fm = FileManager.default
+        var top = folder.standardizedFileURL
+        while true {
+            let dot = top.appendingPathComponent(".git")
+            var isDirectory: ObjCBool = false
+            if fm.fileExists(atPath: dot.path, isDirectory: &isDirectory) {
+                if isDirectory.boolValue { return dot }
+                // The project is itself a worktree (or a submodule): its git folder names the shared one.
+                guard let own = path(in: dot, after: "gitdir:", from: top) else { return nil }
+                return path(in: own.appendingPathComponent("commondir"), after: "", from: own) ?? own
+            }
+            guard top.path != "/" else { return nil }
+            top = top.deletingLastPathComponent().standardizedFileURL
+        }
+    }
+
+    /// The path on the first line of a git pointer file (after `prefix`), taken from `base` when it is relative.
+    nonisolated private static func path(in file: URL, after prefix: String, from base: URL) -> URL? {
+        guard let text = try? String(contentsOf: file, encoding: .utf8),
+              let line = text.split(whereSeparator: \.isNewline).first, line.hasPrefix(prefix) else { return nil }
+        let path = line.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
+        guard !path.isEmpty else { return nil }
+        return (path.hasPrefix("/") ? URL(fileURLWithPath: path) : base.appendingPathComponent(path)).standardizedFileURL
+    }
+
+    /// (Review H1) git's record of the copy at `copy`: the one `<shared .git>/worktrees/<id>` of a project in `projects`
+    /// whose `gitdir` file points back at it. Found from the project's side only: the copy's own `.git` file can be
+    /// rewritten by the agent that works there, so what it says is never used.
+    nonisolated static func entry(of copy: URL, in projects: [URL]) -> URL? {
+        let fm = FileManager.default
+        let target = copy.standardizedFileURL.resolvingSymlinksInPath().path
+        for project in projects {
+            guard let common = commonGitFolder(of: project) else { continue }
+            let entries = common.appendingPathComponent("worktrees", isDirectory: true)
+            for id in (try? fm.contentsOfDirectory(at: entries, includingPropertiesForKeys: [.isSymbolicLinkKey])) ?? [] {
+                guard (try? id.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink != true,
+                      let gitFile = path(in: id.appendingPathComponent("gitdir"), after: "", from: id),
+                      gitFile.lastPathComponent == ".git",
+                      gitFile.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().path == target else { continue }
+                return id
+            }
+        }
+        return nil
+    }
+
+    /// A copy moved to `moved`, whose record is `entry` (found before the move): each points at the other again, as
+    /// `git worktree repair` would do.
+    nonisolated static func connect(_ moved: URL, to entry: URL) {
+        let gitFile = moved.appendingPathComponent(".git")
+        try? "gitdir: \(entry.path)\n".write(to: gitFile, atomically: true, encoding: .utf8)
+        try? "\(gitFile.path)\n".write(to: entry.appendingPathComponent("gitdir"), atomically: true, encoding: .utf8)
+    }
+
     // MARK: Leftovers (Project Spaces, step 1 follow-up)
 
     /// What the launch sweep did.

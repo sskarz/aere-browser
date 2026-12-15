@@ -18,7 +18,7 @@ extension BrowserWindowController {
             guard let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == key }) else { return }
             openProjectThread(ObjectIdentifier(chat))
         case .saved(let key):
-            guard let record = ProjectChatStore.record(key) else { return }
+            guard !ProjectDeletion.isHidden(thread: key), let record = ProjectChatStore.record(key) else { return }
             let pane = agentPaneController
             if pane.reopenProjectChat(record, shows: true) == nil {
                 rootView.pageNotice.show("\(AereAgent(kind: record.kind).displayName) isn't set up on this Mac any more, so that thread can't be reopened.",

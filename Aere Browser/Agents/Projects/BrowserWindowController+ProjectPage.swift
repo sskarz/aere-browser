@@ -174,7 +174,7 @@ extension BrowserWindowController {
 
     func contextModel(for project: AereProject) -> ProjectContextView.Model {
         let threads = ProjectSpaces.threads(in: project.id).count
-            + ProjectChatStore.records(in: project.id).filter { record in
+            + ProjectDeletion.shownRecords(in: project.id).filter { record in
                 record.role == .thread && !ProjectSpaces.allChats.contains { $0.projectKey == record.key && $0.phase != .closed }
             }.count
         let made = project.createdAt.formatted(.dateTime.month(.abbreviated).day())
@@ -355,7 +355,11 @@ extension BrowserWindowController {
                 ProjectSpaces.changed()
             }
         }
-        // (PR B) "Delete thread…" comes with the delete sheet and its Undo.
+        // (Agent experience PR B) An in-place confirm, then 8 s to undo.
+        let key: UUID = switch id { case .live(let key), .saved(let key): key }
+        menu.addAction("Delete Thread…", "aere.menu.thread.delete") { [weak self] in
+            self?.deleteThread(key, anchor: self?.projectDeskStorage?.threadsPanel.rowView(for: id))
+        }
         Self.lastProjectMenu = menu
         return menu
     }

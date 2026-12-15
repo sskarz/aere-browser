@@ -178,6 +178,16 @@ enum AgentPaneRecentChats {
         if kept.count != list.count { save(kept) }
     }
 
+    /// (Agent experience PR B) Forgets every saved chat that `matches`, the last chat included (its project or thread was
+    /// deleted).
+    @MainActor
+    static func forget(where matches: (AgentPaneLastChat) -> Bool) {
+        let list = load()
+        let kept = list.filter { !matches($0) }
+        if kept.count != list.count { save(kept) }
+        if let last = AgentPaneLastChat.load(), matches(last) { AgentPaneLastChat.clear() }
+    }
+
     @MainActor
     static func clear() { AereSettings.shared.defaults.removeObject(forKey: defaultsKey) }
 
@@ -367,6 +377,9 @@ final class AgentPaneChat {
     /// (PR 97 review) Reopened from its record only to take a message (`message_thread`): if its agent can't start,
     /// it goes back to sleep. Cleared once it starts.
     var wokenForMessage = false
+    /// (Agent experience PR B) Closed because it or its project is being deleted: its copy stays through the Undo, and
+    /// `ProjectDeletion` settles it when the delete is final.
+    var isBeingDeleted = false
     /// (Coordinator inbox) The thread called `report` during the turn that runs (or ran last): its end needs no card.
     var reportedThisTurn = false
     /// (Review) The person pressed Stop this turn (a cancel the agent reports on its own isn't theirs).

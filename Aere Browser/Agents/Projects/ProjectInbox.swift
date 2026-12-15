@@ -442,7 +442,7 @@ enum ProjectInbox {
         queue.async { try? FileManager.default.removeItem(at: file) }
     }
 
-    /// (Tests) Waits, blocking, for the writes queued so far.
+    /// Waits, blocking, for the writes queued so far (at quit, so a delete is really done; and for tests).
     nonisolated static func flushNow() { queue.sync {} }
 
     static func resetForTests() {

@@ -117,10 +117,12 @@ extension AgentPaneE2ETests {
         // Closing the chat (the strip's ×) ends the process, the key and the session. The pane's × keeps a chat that
         // was talked in (Project Spaces, step 1).
         XCTAssertEqual(AgentPaneKeys.shared.liveKeyCount, 1, "the chat holds one key")
+        XCTAssertTrue(AgentPaneKeys.shared.hasLiveKey(for: sessionID))
         paneClick(try paneFind("aere.agentPane.chatClose", in: window), in: window)
         let gone = await processIsGone(pid, timeout: 6)
         XCTAssertTrue(gone, "closing the chat ends the agent process")
-        XCTAssertEqual(AgentPaneKeys.shared.liveKeyCount, 0, "the chat's key is revoked")
+        // (This chat's own key: the empty pane starts a new chat by itself, which may hold a key of its own by now.)
+        XCTAssertFalse(AgentPaneKeys.shared.hasLiveKey(for: sessionID), "the chat's key is revoked")
         XCTAssertFalse(AgentServices.shared.sessions?.openSessionIDs.contains(sessionID) ?? false, "its session ended")
     }
 

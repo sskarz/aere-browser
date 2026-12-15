@@ -284,6 +284,12 @@ enum ArtifactPageErrors {
         ArtifactMCPTools.pageErrors[id] = nil
     }
 
+    /// The artifact was deleted: a view still showing it adds nothing more.
+    static func forget(_ id: UUID) {
+        versions[id] = nil
+        ArtifactMCPTools.pageErrors[id] = nil
+    }
+
     static func add(_ text: String, to id: UUID, version: Int) {
         guard versions[id] == version else { return }
         var list = ArtifactMCPTools.pageErrors[id] ?? []

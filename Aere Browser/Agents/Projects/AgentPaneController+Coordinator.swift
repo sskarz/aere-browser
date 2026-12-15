@@ -70,7 +70,9 @@ extension AgentPaneController {
     /// up here (any more), or the window is full.
     @discardableResult
     func reopenProjectChat(_ record: ProjectChatRecord, shows: Bool) -> AgentPaneChat? {
-        guard !ProjectSpaces.allChats.contains(where: { $0.projectKey == record.key && $0.phase != .closed }),
+        // (Agent experience PR B) A thread being deleted (its Undo is still offered) is never woken.
+        guard !ProjectDeletion.isHidden(thread: record.key),
+              !ProjectSpaces.allChats.contains(where: { $0.projectKey == record.key && $0.phase != .closed }),
               let project = AereProjects.project(record.projectID),
               let choice = readyChoices.first(where: { $0.kind == record.kind }) ?? knownChoices.first(where: { $0.kind == record.kind && $0.isAvailable })
         else { return nil }

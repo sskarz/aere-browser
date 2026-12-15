@@ -74,6 +74,8 @@ extension AereStore {
             updated_at REAL NOT NULL,
             UNIQUE (profile_id, project_id, number)
         );
+        -- (UNIQUE above takes every NULL project as a different one.)
+        CREATE UNIQUE INDEX IF NOT EXISTS artifacts_chats_number ON artifacts (profile_id, number) WHERE project_id IS NULL;
         CREATE INDEX IF NOT EXISTS artifacts_project ON artifacts (project_id, updated_at DESC);
         CREATE TABLE IF NOT EXISTS artifact_versions (
             artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,

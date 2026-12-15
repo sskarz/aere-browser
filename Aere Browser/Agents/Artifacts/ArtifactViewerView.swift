@@ -339,7 +339,15 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     }
 
     @objc private func openInTabPressed() { if let artifactID { onOpenInTab?(artifactID) } }
-    @objc private func sharePressed() { popUp { $0.shareMenu() } from: { $0.shareButton } }
+    @objc private func sharePressed() {
+        guard let id = artifactID, let shown = shownVersion else { return }
+        let storage = AereArtifacts.storage
+        Task { @MainActor [weak self] in
+            let files = await Task.detached(priority: .userInitiated) { ArtifactFiles.list(id, version: shown.version, storage: storage).count }.value
+            guard let self, self.window != nil, self.artifactID == id, self.shownVersion?.version == shown.version else { return }
+            self.popUp { $0.shareMenu(fileCount: files) } from: { $0.shareButton }
+        }
+    }
     @objc private func morePressed() { popUp { $0.moreMenu() } from: { $0.moreButton } }
     @objc private func closePressed() { onClose?() }
 

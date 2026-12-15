@@ -151,7 +151,7 @@ enum AereArtifacts {
     /// so two updates at once become v4 and v5 and an edit never starts from a version that is being replaced.
     private static var turns: [UUID: (number: Int, done: Task<Void, Never>)] = [:]
     private static var turnCount = 0
-    /// Creates still being written, per scope and (their bytes) per profile: they count against the limits.
+    /// Creates still being written per scope, and the bytes of creates and updates per profile: they count against the limits.
     private static var creating: [String: Int] = [:]
     private static var creatingBytes: [UUID: Int64] = [:]
     /// Projects deleted while Aere runs: a create still being written for one saves nothing.
@@ -167,27 +167,34 @@ enum AereArtifacts {
     private static var unsaved = Set<UUID>()
     /// When each artifact got its recent versions (10 a minute at most).
     private static var recent: [UUID: [Date]] = [:]
-    /// Hidden during a project delete's Undo (PR B): listed nowhere, deleted for good later.
+    /// When each chat made its recent artifacts (`ArtifactLimits.createsPerMinute` at most).
+    private static var recentCreates: [UUID: [Date]] = [:]
+    /// Deleted, with Undo still offered: listed nowhere, gone for good later.
     static var hidden = Set<UUID>()
+
+    /// Hidden itself, or with its project (whose delete may still be undone).
+    private static func isHidden(_ artifact: AereArtifact) -> Bool {
+        hidden.contains(artifact.id) || artifact.projectID.map(AereProjects.hidden.contains) ?? false
+    }
 
     static var storage: URL { storageOverride ?? AereAppController.shared.launchOptions.isolatedStorageRoot }
 
     // MARK: Reading
 
-    static func artifact(_ id: UUID?) -> AereArtifact? { id.flatMap { all[$0] }.flatMap { hidden.contains($0.id) ? nil : $0 } }
+    static func artifact(_ id: UUID?) -> AereArtifact? { id.flatMap { all[$0] }.flatMap { isHidden($0) ? nil : $0 } }
 
     /// The artifact was there and isn't any more (the person deleted it, or is about to: the Undo still runs).
-    static func isGone(_ id: UUID) -> Bool { hidden.contains(id) || deleted.contains(id) || (isLoaded && all[id] == nil) }
+    static func isGone(_ id: UUID) -> Bool { all[id].map(isHidden) ?? (isLoaded || deleted.contains(id)) }
 
     /// A project's artifacts, newest change first (`projectID` nil: the profile's chats outside projects).
     static func list(projectID: UUID?, profileID: UUID) -> [AereArtifact] {
-        all.values.filter { $0.profileID == profileID && $0.projectID == projectID && !hidden.contains($0.id) }
+        all.values.filter { $0.profileID == profileID && $0.projectID == projectID && !isHidden($0) }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
     /// Every artifact of a profile (Library › Artifacts), newest change first.
     static func list(profileID: UUID) -> [AereArtifact] {
-        all.values.filter { $0.profileID == profileID && !hidden.contains($0.id) }.sorted { $0.updatedAt > $1.updatedAt }
+        all.values.filter { $0.profileID == profileID && !isHidden($0) }.sorted { $0.updatedAt > $1.updatedAt }
     }
 
     /// The artifact named "a4" (or "A4", "4") in a project, or among a profile's chats outside projects.
@@ -243,11 +250,20 @@ enum AereArtifacts {
         await waitUntilLoaded()
         let scope = scopeKey(maker.projectID, maker.profileID)
         let size = Int64(payload.bytes)
-        if maker.projectID != nil,
-           all.values.filter({ $0.projectID == maker.projectID }).count + (creating[scope] ?? 0) >= ArtifactLimits.perProject {
-            throw ArtifactRefusal("This project already has \(ArtifactLimits.perProject) artifacts, the most it can hold. Update one instead.")
+        if all.values.filter({ scopeKey($0.projectID, $0.profileID) == scope }).count + (creating[scope] ?? 0) >= ArtifactLimits.perProject {
+            let full = maker.projectID != nil ? "This project already has \(ArtifactLimits.perProject) artifacts, the most it can hold."
+                : "The chats outside projects already have \(ArtifactLimits.perProject) artifacts, the most they can hold."
+            throw ArtifactRefusal(full + " Update one instead, or ask the person to delete some.")
         }
         try checkStorage(adding: size, profileID: maker.profileID)
+        if !maker.agent.isEmpty {  // (not the person's Duplicate)
+            let asked = Date()
+            let lastMinute = (recentCreates[maker.chatKey] ?? []).filter { asked.timeIntervalSince($0) < 60 }
+            guard lastMinute.count < ArtifactLimits.createsPerMinute else {
+                throw ArtifactRefusal("This chat already made \(ArtifactLimits.createsPerMinute) artifacts this minute. Wait a minute, and put things that belong together in one artifact.")
+            }
+            recentCreates[maker.chatKey] = lastMinute + [asked]
+        }
         creating[scope, default: 0] += 1
         creatingBytes[maker.profileID, default: 0] += size
         defer {
@@ -371,7 +387,11 @@ enum AereArtifacts {
         guard lastMinute.count < ArtifactLimits.versionsPerMinute else {
             throw ArtifactRefusal("\(artifact.handle) already got \(ArtifactLimits.versionsPerMinute) versions this minute. Wait a minute, and put the changes in one update.")
         }
-        try checkStorage(adding: Int64(payload.bytes), profileID: artifact.profileID)
+        // Counted while it is written, as in `create`: updates to several artifacts at once can't pass the limit together.
+        let size = Int64(payload.bytes)
+        try checkStorage(adding: size, profileID: artifact.profileID)
+        creatingBytes[artifact.profileID, default: 0] += size
+        defer { creatingBytes[artifact.profileID, default: size] -= size }
         let number = artifact.latestVersion + 1
         let storage = storage
         try await Task.detached(priority: .userInitiated) { try ArtifactFiles.write(payload, artifactID: id, version: number, storage: storage) }.value
@@ -447,6 +467,7 @@ enum AereArtifacts {
         unsaved.remove(id)
         versions[id] = nil
         recent[id] = nil
+        ArtifactPageErrors.forget(id)
         deleted.insert(id)
         hidden.remove(id)
         store?.deleteArtifact(id: id)
@@ -592,6 +613,7 @@ enum AereArtifacts {
         loading?.cancel()
         loading = nil
         recent = [:]
+        recentCreates = [:]
         AereSettings.shared.defaults.removeObject(forKey: numbersKey)
         AereSettings.shared.defaults.removeObject(forKey: toRemoveKey)
         hidden = []

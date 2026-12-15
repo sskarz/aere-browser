@@ -83,6 +83,9 @@ final class AgentPaneKeys: AgentPaneSessionKeying {
     /// Tests: how many keys are live.
     var liveKeyCount: Int { liveByHash.count }
 
+    /// Tests: whether `session` holds a live key.
+    func hasLiveKey(for session: AgentSessionID) -> Bool { hashBySession[session] != nil }
+
     func resetForTests() {
         for session in Array(hashBySession.keys) { revokeKey(for: session) }
         liveByHash = [:]

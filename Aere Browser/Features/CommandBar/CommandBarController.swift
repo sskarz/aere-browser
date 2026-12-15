@@ -50,6 +50,8 @@ struct CommandBarSuggestion: Equatable {
         case startThreadInNewProject(AgentPaneAgentKind, task: String)
         /// (Agents redesign PR 3) Open a project's page.
         case openProject(UUID)
+        /// (Agent experience PR B) "Delete project" then a project: its delete sheet.
+        case deleteProject(UUID)
     }
 
     let kind: Kind
@@ -234,6 +236,20 @@ struct CommandBarSuggestion: Equatable {
             for project in projects where !projectRows.contains(where: { $0.id == project.id }) {
                 guard projectRows.count < 4 else { break }
                 projectRows.append(project)
+            }
+        }
+        // (Agent experience PR B) "delete project" (or "delete" and a project's name): a row per project for its sheet.
+        let deleteWords = ["delete project", "delete projects"]
+        if lowered.hasPrefix("delete "), lowered.count >= 8 {
+            let rest = String(lowered.dropFirst("delete ".count)).trimmingCharacters(in: .whitespaces)
+            let asksForAll = deleteWords.contains { $0.hasPrefix(lowered) || lowered.hasPrefix($0) }
+            let named = rest.hasPrefix("project") ? String(rest.dropFirst("project".count)).trimmingCharacters(in: .whitespaces) : rest
+            let hits = projects.filter { project in
+                asksForAll && named.isEmpty || (!named.isEmpty && project.name.lowercased().contains(named))
+            }
+            for project in hits.prefix(4) {
+                results.append(CommandBarSuggestion(kind: .project, title: project.name, subtitle: "Delete project…",
+                                                    action: .deleteProject(project.id), projectIcon: project.icon))
             }
         }
         for project in projectRows {
@@ -1538,6 +1554,7 @@ final class CommandBarRowView: NSView {
         }
         if [.project, .artifact].contains(suggestion.kind), let icon = suggestion.projectIcon {
             ProjectStampPainter.draw(icon, in: glyphRect.insetBy(dx: -2, dy: -2), ctx: ctx, dark: dark, seed: 5)
+            return
         } else if suggestion.kind == .space, let spaceIcon {
             SpaceIcon.draw(spaceIcon, in: glyphRect, dark: dark, look: spaceLook)
             return
