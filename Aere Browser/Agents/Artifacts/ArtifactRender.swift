@@ -66,7 +66,9 @@ nonisolated enum ArtifactRender {
 
     static func docHTML(_ markdown: String) -> String {
         var anchors: [String: Int] = [:]
-        return AgentPaneMarkdownParser.parse(markdown).map { block -> String in
+        let budget = SearchBudget()
+        func inline(_ text: String) -> String { Self.inline(text, budget: budget) }
+        return AgentPaneMarkdownParser.parse(markdown, wholeTables: true).map { block -> String in
             switch block {
             case .heading(let level, let text):
                 let name = slug(text)
@@ -78,14 +80,14 @@ nonisolated enum ArtifactRender {
             case .rule: return "<hr>\n"
             case .code(let language, let text):
                 return language.lowercased() == "mermaid" ? mermaidHTML(text) : "<pre><code>\(escape(text))</code></pre>\n"
-            case .list(let items): return list(items)
+            case .list(let items): return list(items, inline)
             case .table(let header, let rows, let alignments):
                 func row(_ cells: [String], _ tag: String) -> String {
                     "<tr>" + cells.enumerated().map { index, cell in
                         let side = index < alignments.count ? alignments[index] : .left
                         let name = side == .center ? "center" : side == .right ? "right" : "left"
                         return "<\(tag) style=\"text-align:\(name)\">\(inline(cell))</\(tag)>"
-                    }.joined() + "</tr>\n"
+                    }.joined() + (cells.count < header.count ? "<\(tag) colspan=\"\(min(1_000, header.count - cells.count))\"></\(tag)>" : "") + "</tr>\n"
                 }
                 return "<div class=\"table\"><table><thead>\(row(header, "th"))</thead><tbody>\(rows.map { row($0, "td") }.joined())</tbody></table></div>\n"
             }
@@ -98,7 +100,7 @@ nonisolated enum ArtifactRender {
         return String(String.UnicodeScalarView(kept)).split(separator: " ").joined(separator: "-")
     }
 
-    private static func list(_ items: [AgentPaneMarkdownListItem]) -> String {
+    private static func list(_ items: [AgentPaneMarkdownListItem], _ inline: (String) -> String) -> String {
         var html = ""
         var open: [(depth: Int, tag: String)] = []
         for item in items {
@@ -121,54 +123,146 @@ nonisolated enum ArtifactRender {
         return html + "\n"
     }
 
+    /// How much text the searches for closing marks may still go through in one doc. The text is an agent's: one long
+    /// paragraph of marks that never close would otherwise be searched to its end from each of them. Plenty for any real
+    /// doc (at most 2 MB); once it is used up, the rest shows as plain text.
+    final class SearchBudget {
+        private var left: Int
+        init(_ bytes: Int = 24_000_000) { left = bytes }
+
+        var isUsedUp: Bool { left <= 0 }
+
+        func spend(_ bytes: Int) { left -= bytes + 1 }
+
+        /// The first `mark` in `text`.
+        func find(_ mark: String, in text: Substring) -> Range<Substring.Index>? {
+            let found = text.range(of: mark, options: .literal)
+            spend(text.utf8.distance(from: text.startIndex, to: found?.lowerBound ?? text.endIndex))
+            return found
+        }
+    }
+
     /// One line of Markdown as HTML: `code`, pictures, links, bare addresses, **bold**, *italic*, ~~struck~~.
-    static func inline(_ text: String, depth: Int = 0) -> String {
+    static func inline(_ text: String, depth: Int = 0, budget: SearchBudget = SearchBudget()) -> String {
         guard depth < 8 else { return escape(text) }
+        budget.spend(text.utf8.count)
         var html = ""
         var rest = text[...]
-        while let first = rest.first {
-            if first == "\n" { html += "<br>"; rest = rest.dropFirst(); continue }
-            if first == "\\", let next = rest.dropFirst().first, "\\`*_{}[]()#+-.!~|<>".contains(next) {
-                html += escape(String(next)); rest = rest.dropFirst(2); continue
-            }
-            if first == "`" {
+        var plain = rest.startIndex  // the plain text from here to `rest` isn't in `html` yet
+        func flush() { html += escape(String(text[plain..<rest.startIndex])) }
+        func take(_ piece: String, upTo end: Substring.Index) {
+            flush()
+            html += piece
+            rest = text[end...]
+            plain = end
+        }
+        while let first = rest.first, !budget.isUsedUp {
+            switch first {
+            case "\n":
+                take("<br>", upTo: rest.index(after: rest.startIndex))
+                continue
+            case "\\":
+                if let next = rest.dropFirst().first, "\\`*_{}[]()#+-.!~|<>".contains(next) {
+                    take(escape(String(next)), upTo: rest.index(rest.startIndex, offsetBy: 2))
+                    continue
+                }
+            case "`":
                 let fence = String(rest.prefix { $0 == "`" })
                 let after = rest.dropFirst(fence.count)
-                if let end = after.range(of: fence) {
-                    html += "<code>\(escape(String(after[..<end.lowerBound])))</code>"
-                    rest = after[end.upperBound...]
+                if let end = budget.find(fence, in: after) {
+                    take("<code>\(escape(String(after[..<end.lowerBound])))</code>", upTo: end.upperBound)
                 } else {
-                    html += fence; rest = after
+                    rest = after
                 }
                 continue
-            }
-            if first == "!" || first == "[", let match = rest.prefixMatch(of: /(!?)\[((?:[^\[\]\\]|\\.|\[[^\]]*\](?:\([^)]*\))?)*)\]\(\s*<?([^\s<>()]*(?:\([^\s<>()]*\)[^\s<>()]*)*)>?(?:\s+["'][^"']*["'])?\s*\)/) {
-                let (label, target) = (String(match.2), String(match.3))
-                html += match.1.isEmpty ? link(target, inline(label, depth: depth + 1)) : picture(target, label)
-                rest = rest[match.range.upperBound...]
-                continue
-            }
-            if first == "h" || first == "<", let match = rest.prefixMatch(of: /<?(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]*_])>?/) {
-                html += link(String(match.1), escape(String(match.1)))
-                rest = rest[match.range.upperBound...]
-                continue
-            }
-            if let (mark, tag) = [("**", "strong"), ("__", "strong"), ("~~", "del"), ("*", "em"), ("_", "em")].first(where: { rest.hasPrefix($0.0) }) {
+            case "!", "[":
+                if let found = linkParts(rest, budget: budget) {
+                    let label = String(found.label)
+                    take(first == "!" ? picture(found.target, label) : link(found.target, inline(label, depth: depth + 1, budget: budget)), upTo: found.end)
+                    continue
+                }
+            case "h", "<":
+                if rest.hasPrefix("http") || rest.hasPrefix("<http"),
+                   let match = rest.prefixMatch(of: /<?(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]*_])>?/) {
+                    take(link(String(match.1), escape(String(match.1))), upTo: match.range.upperBound)
+                    continue
+                }
+            case "*", "_", "~":
+                guard let (mark, tag) = [("**", "strong"), ("__", "strong"), ("~~", "del"), ("*", "em"), ("_", "em")].first(where: { rest.hasPrefix($0.0) }) else { break }
                 let after = rest.dropFirst(mark.count)
                 let wordBefore = rest.startIndex > text.startIndex && (text[text.index(before: rest.startIndex)].isLetter || text[text.index(before: rest.startIndex)].isNumber)
                 if !(mark.hasPrefix("_") && wordBefore), let start = after.first, !start.isWhitespace,
-                   let end = after.range(of: mark), end.lowerBound > after.startIndex, !after[after.index(before: end.lowerBound)].isWhitespace {
-                    html += "<\(tag)>\(inline(String(after[..<end.lowerBound]), depth: depth + 1))</\(tag)>"
-                    rest = after[end.upperBound...]
+                   let end = budget.find(mark, in: after), end.lowerBound > after.startIndex, !after[after.index(before: end.lowerBound)].isWhitespace {
+                    take("<\(tag)>\(inline(String(after[..<end.lowerBound]), depth: depth + 1, budget: budget))</\(tag)>", upTo: end.upperBound)
                 } else {
-                    html += mark; rest = after
+                    rest = after
                 }
                 continue
+            default: break
             }
-            html += escape(String(first))
             rest = rest.dropFirst()
         }
+        rest = text[text.endIndex...]
+        flush()
         return html
+    }
+
+    /// The link or picture `text` starts with, `[label](target "title")`: brackets in the label and parentheses in the
+    /// target may nest. Read once, left to right (no pattern: those go back and try again, which an agent's text can
+    /// make take for ever), and a label or a target ends somewhere.
+    private static func linkParts(_ text: Substring, budget: SearchBudget) -> (label: Substring, target: String, end: Substring.Index)? {
+        let limit = 4_000
+        var at = text.startIndex
+        var steps = 0
+        defer { budget.spend(steps) }
+        func next() { at = text.index(after: at); steps += 1 }
+        func skipSpace() { while at < text.endIndex, text[at].isWhitespace, steps < 3 * limit { next() } }
+
+        if text[at] == "!" { next() }
+        guard at < text.endIndex, text[at] == "[" else { return nil }
+        next()
+        let labelStart = at
+        var open = 1
+        while at < text.endIndex, steps < limit {
+            let character = text[at]
+            if character == "\\" {
+                next()
+                if at < text.endIndex { next() }
+                continue
+            }
+            if character == "[" { open += 1 } else if character == "]" { open -= 1 }
+            if open == 0 { break }
+            next()
+        }
+        guard open == 0, at < text.endIndex, text[at] == "]" else { return nil }
+        let label = text[labelStart..<at]
+        next()
+        guard at < text.endIndex, text[at] == "(" else { return nil }
+        next()
+        skipSpace()
+        if at < text.endIndex, text[at] == "<" { next() }
+        let targetStart = at
+        open = 0
+        while at < text.endIndex, steps < 2 * limit {
+            let character = text[at]
+            if character.isWhitespace || character == "<" || character == ">" || (character == ")" && open == 0) { break }
+            if character == "(" { open += 1 } else if character == ")" { open -= 1 }
+            next()
+        }
+        guard open == 0 else { return nil }
+        let target = String(text[targetStart..<at])
+        if at < text.endIndex, text[at] == ">" { next() }
+        let beforeSpace = at
+        skipSpace()
+        if at > beforeSpace, at < text.endIndex, text[at] == "\"" || text[at] == "'" {  // a title: read over
+            next()
+            while at < text.endIndex, text[at] != "\"", text[at] != "'", steps < 3 * limit { next() }
+            guard at < text.endIndex else { return nil }
+            next()
+            skipSpace()
+        }
+        guard at < text.endIndex, text[at] == ")" else { return nil }
+        return (label, target, text.index(after: at))
     }
 
     private static func link(_ target: String, _ label: String) -> String {

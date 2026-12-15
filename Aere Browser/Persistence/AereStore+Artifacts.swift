@@ -103,19 +103,27 @@ extension AereStore {
 
     // MARK: Artifacts
 
-    func saveArtifact(_ record: ArtifactRecord) {
+    /// Writes the artifact's row, with `versions` (new ones) in the same step: never one without the other.
+    func saveArtifact(_ record: ArtifactRecord, versions: [ArtifactVersionRecord] = []) {
         write("saveArtifact") { db in
-            try db.run("""
-            INSERT INTO artifacts (id, profile_id, project_id, chat_key, number, title, kind, summary, made_by,
-                                   made_by_agent, latest_version, thumbnail, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET title = excluded.title, summary = excluded.summary,
-                latest_version = excluded.latest_version, thumbnail = excluded.thumbnail, updated_at = excluded.updated_at
-            """, [.uuid(record.id), .uuid(record.profileID), record.projectID.map { .uuid($0) } ?? .null, .uuid(record.chatKey),
-                  .int(record.number), .text(record.title), .text(record.kind), .text(record.summary), .text(record.madeBy),
-                  .text(record.madeByAgent), .int(record.latestVersion), .optionalBlob(record.thumbnail),
-                  .date(record.createdAt), .date(record.updatedAt)])
+            try db.transaction {
+                try Self.upsert(record, in: db)
+                for version in versions { try Self.upsert(version, in: db) }
+            }
         }
+    }
+
+    private static func upsert(_ record: ArtifactRecord, in db: SQLiteConnection) throws {
+        try db.run("""
+        INSERT INTO artifacts (id, profile_id, project_id, chat_key, number, title, kind, summary, made_by,
+                               made_by_agent, latest_version, thumbnail, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET title = excluded.title, summary = excluded.summary,
+            latest_version = excluded.latest_version, thumbnail = excluded.thumbnail, updated_at = excluded.updated_at
+        """, [.uuid(record.id), .uuid(record.profileID), record.projectID.map { .uuid($0) } ?? .null, .uuid(record.chatKey),
+              .int(record.number), .text(record.title), .text(record.kind), .text(record.summary), .text(record.madeBy),
+              .text(record.madeByAgent), .int(record.latestVersion), .optionalBlob(record.thumbnail),
+              .date(record.createdAt), .date(record.updatedAt)])
     }
 
     func setArtifactThumbnail(id: UUID, png: Data?) {
@@ -135,8 +143,9 @@ extension AereStore {
         }
     }
 
-    func artifacts() async -> [ArtifactRecord] {
-        await read([]) { db in
+    /// nil: they couldn't be read (so nothing may be concluded from one that is missing).
+    func artifacts() async -> [ArtifactRecord]? {
+        await read(nil) { db in
             var result: [ArtifactRecord] = []
             try db.query("""
             SELECT id, profile_id, project_id, chat_key, number, title, kind, summary, made_by, made_by_agent, latest_version,
@@ -156,15 +165,13 @@ extension AereStore {
 
     // MARK: Versions
 
-    func saveArtifactVersion(_ record: ArtifactVersionRecord) {
-        write("saveArtifactVersion") { db in
-            try db.run("""
-            INSERT OR REPLACE INTO artifact_versions (artifact_id, version, made_by, made_by_agent, note, entry, bytes, sha256,
-                                                      created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, [.uuid(record.artifactID), .int(record.version), .text(record.madeBy), .text(record.madeByAgent),
-                  .text(record.note), .text(record.entry), .int(record.bytes), .text(record.sha256), .date(record.createdAt)])
-        }
+    private static func upsert(_ record: ArtifactVersionRecord, in db: SQLiteConnection) throws {
+        try db.run("""
+        INSERT OR REPLACE INTO artifact_versions (artifact_id, version, made_by, made_by_agent, note, entry, bytes, sha256,
+                                                  created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, [.uuid(record.artifactID), .int(record.version), .text(record.madeBy), .text(record.madeByAgent),
+              .text(record.note), .text(record.entry), .int(record.bytes), .text(record.sha256), .date(record.createdAt)])
     }
 
     func deleteArtifactVersion(artifactID: UUID, version: Int) {

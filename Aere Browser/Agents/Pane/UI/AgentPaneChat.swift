@@ -791,7 +791,6 @@ final class AgentPaneChat {
             if let resume, info.canLoadSessions {
                 do {
                     isReplayingHistory = true
-                    keepKey(of: resume.id)
                     // (Review) A saved folder that is gone (e.g. its own copy was removed) isn't sent: the chat's
                     // working folder is (nil = where the agent was started). Aere's own temporary folders are made again.
                     let cwd = resume.cwd.flatMap { path -> String? in
@@ -799,6 +798,8 @@ final class AgentPaneChat {
                         return AgentWorkplaceMemory.isFolder(path) || AgentChatResumeFolder.isAereChatFolder(folder) ? path : nil
                     } ?? workplace.workingFolder?.path
                     id = try await client.loadSession(resume.id, cwd: cwd, options: options)
+                    // Only now: when it can't be loaded, the chat's key is the new session's.
+                    keepKey(of: resume.id)
                     guard phase == .starting else { return }
                     await waitForHistory()
                     reopened = true

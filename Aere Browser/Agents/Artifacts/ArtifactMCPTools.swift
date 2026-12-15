@@ -282,7 +282,7 @@ enum ArtifactMCPTools {
     }
 
     /// An edit that doesn't fit the text: the agent reads it and tries again (no card).
-    struct EditSlip: Error { var text: String }
+    nonisolated struct EditSlip: Error { var text: String }
 
     /// `text` with `edits` made one after another, or which one doesn't fit and why. `name`: "a4 v5".
     nonisolated static func apply(_ edits: [(old: String, new: String)], to text: String, name: String) throws -> String {
@@ -293,13 +293,14 @@ enum ArtifactMCPTools {
             var from = text.startIndex
             while from < text.endIndex, let found = text.range(of: edit.old, options: .literal, range: from..<text.endIndex) {
                 places.append(found)
+                if places.count > 100 { break }  // enough to say no (a space is in a long file a million times)
                 from = text.unicodeScalars.index(after: found.lowerBound)
             }
             guard let place = places.first else {
                 throw EditSlip(text: "Edit \(index + 1): old_text isn't in \(name) (the latest). Read it again with read_artifact.")
             }
             guard places.count == 1 else {
-                throw EditSlip(text: "Edit \(index + 1): old_text appears \(places.count) times in \(name); include more around it.")
+                throw EditSlip(text: "Edit \(index + 1): old_text appears \(places.count > 100 ? "over 100" : "\(places.count)") times in \(name); include more around it.")
             }
             text.replaceSubrange(place, with: edit.new)
         }
@@ -326,17 +327,16 @@ enum ArtifactMCPTools {
         }
         let given = (arguments["file"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let ticket = ticket(chat, maker, "edit_artifact", arguments, artifact)
-        var bytes = 0
         do {
+            let (handle, changes) = (artifact.handle, edits)
             let done = try await AereArtifacts.edit(artifact.id, note: note, by: maker) { payload, latest in
                 let file = given ?? latest.entry
-                let name = "\(artifact.handle) v\(latest.version)"
+                let name = "\(handle) v\(latest.version)"
                 guard let text = payload.files[file].flatMap({ String(data: $0, encoding: .utf8) }) else {
                     throw EditSlip(text: "\(name) has no text file \(file).")
                 }
                 var payload = payload
-                payload.files[file] = Data(try apply(edits, to: text, name: name).utf8)
-                bytes = payload.bytes
+                payload.files[file] = Data(try apply(changes, to: text, name: name).utf8)
                 return payload
             }
             switch done {
@@ -346,7 +346,7 @@ enum ArtifactMCPTools {
                 ticket.saved(current, version: version, isUpdate: true, note: note)
                 announce(chat, current, version: version, isUpdate: true, note: note, open: false)
                 return result("Saved \(current.handle) v\(version) (\(edits.count) edit\(edits.count == 1 ? "" : "s"): \(note)).",
-                              structured(current, version: version, bytes: bytes))
+                              structured(current, version: version, bytes: AereArtifacts.version(version, of: current.id)?.bytes))
             }
         } catch let slip as EditSlip {
             return error(slip.text)
@@ -401,11 +401,13 @@ enum ArtifactMCPTools {
             "v\(item.version) · by \(item.madeBy) · \(AgentsSideRowView.ago(item.createdAt)) ago" + (item.note.isEmpty ? "" : " · \(item.note)")
         }.joined(separator: "\n")
         let fileLines = files.map { "\($0.path) (\(ByteCountFormatter.string(fromByteCount: Int64($0.bytes), countStyle: .file)))" }.joined(separator: "\n")
-        var head = "\(artifact.handle) · \(artifact.title) · \(artifact.kind.rawValue) · v\(number) of \(artifact.latestVersion) · \(file)"
-        if let errors = pageErrors[artifact.id], !errors.isEmpty {
+        // Titles and file names are some agent's words too: inside the fence, with the notes and the text.
+        var head = "\(artifact.handle) · \(artifact.kind.rawValue) · v\(number) of \(artifact.latestVersion) · \(file)"
+        if number == artifact.latestVersion, let errors = pageErrors[artifact.id], !errors.isEmpty {
             head += "\nPage errors the person's view saw (\(errors.count)):\n" + AgentBridgeFormat.untrusted(errors.joined(separator: "\n"))
         }
-        let footer = "\n\nFiles:\n" + fileLines + "\n\nVersions:\n" + AgentBridgeFormat.untrusted(history)
+        let footer = "\n\nTitle, files and versions:\n"
+            + AgentBridgeFormat.untrusted("\(artifact.title)\n\nFiles:\n\(fileLines)\n\nVersions:\n\(history)")
         if artifact.kind == .image, let png = await Task.detached(operation: { ArtifactFiles.scaledPNG(data) }).value {
             return ["content": [["type": "text", "text": head + footer],
                                 ["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"]]]
