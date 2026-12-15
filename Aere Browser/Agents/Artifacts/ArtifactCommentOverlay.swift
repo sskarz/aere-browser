@@ -53,6 +53,7 @@ final class ArtifactCommentOverlay: FlippedDrawnView {
 
     override var acceptsFirstResponder: Bool { isCommenting }
     override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
@@ -215,6 +216,7 @@ final class ArtifactPinView: FlippedDrawnView {
     }
 
     override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onPress?() } }
     override func accessibilityPerformPress() -> Bool { onPress?(); return true }
@@ -302,6 +304,7 @@ final class ArtifactCommentNoteView: FlippedDrawnView, NSTextFieldDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}
     override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
 
@@ -371,6 +374,7 @@ final class ArtifactCommentButton: ScribbleDrawnButton {
 
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var intrinsicContentSize: NSSize {
         isCompact ? NSSize(width: 28, height: 28) : NSSize(width: ceil(("Comment" as NSString).size(withAttributes: [.font: Self.font]).width) + 42, height: 28)
     }

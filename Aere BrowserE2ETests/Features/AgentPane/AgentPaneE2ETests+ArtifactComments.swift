@@ -57,6 +57,7 @@ extension AgentPaneE2ETests {
             }
         }
         let pane = paneRig()
+        pane.launcher.historyByKind[.claude] = []  // reopens its own sessions, as Claude Code does
         let (controller, window) = try paneWindow()
         let space = controller.currentSpace
         paneUseProjectChatFolder()
@@ -106,7 +107,7 @@ extension AgentPaneE2ETests {
     private func comment(_ note: String, at point: NSPoint, _ rig: CommentRig) async throws {
         driver.clickInWindow(at: point, in: rig.window)
         let opened = await waitUntil(timeout: 5) { rig.viewer.comments.overlay.note != nil }
-        XCTAssertTrue(opened, "a click opens a note")
+        XCTAssertTrue(opened, "a click opens a note (also in a window that isn't active): \(note)")
         let view = try XCTUnwrap(rig.viewer.comments.overlay.note)
         view.field.currentEditor()?.string = note
         view.field.stringValue = note

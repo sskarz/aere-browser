@@ -78,6 +78,7 @@ final class ArtifactCommentTray: FlippedDrawnView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}
 
     private var hasBar: Bool { look.target != nil || look.showsClear }
@@ -212,6 +213,7 @@ final class ArtifactCommentRowView: FlippedDrawnView {
 
     @objc private func removePressed() { onRemove?() }
     override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onOpen?() } }
     override func accessibilityPerformPress() -> Bool { onOpen?(); return true }
