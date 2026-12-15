@@ -1296,7 +1296,11 @@ final class AgentPaneChat {
 
     static func workingPhrase(for call: AgentChatToolCall) -> String {
         let title = call.title.lowercased()
-        if title.hasPrefix("aere.") || title.contains("mcp__aere") || AgentPanePermissionText.aereTool(call) != nil { return "using the browser" }
+        if let tool = AgentPanePermissionText.aereTool(call) {
+            // (Review) Aere's project tools (report, start_thread…) aren't the browser.
+            return AgentPanePermissionText.aereToolArguments[tool] != nil ? "working with the project" : "using the browser"
+        }
+        if title.hasPrefix("aere.") || title.contains("mcp__aere") { return "using the browser" }
         if call.kind == "execute" || call.kind.isEmpty || call.kind == "other", isAereCommand(title) { return "using the browser" }
         switch call.kind {
         case "read": return title.contains("page") ? "reading the page" : "reading files"

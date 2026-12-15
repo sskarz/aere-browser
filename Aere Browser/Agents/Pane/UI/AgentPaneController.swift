@@ -502,7 +502,7 @@ final class AgentPaneController {
             pane.unavailableLabel.stringValue = "Agents are switched off. Turn them on to chat with a coding agent (Claude Code, Codex, Antigravity or Copilot) here. It's the same switch as Settings ▸ AI Agents ▸ Let AI agents use Aere."
             pane.titleLabel.stringValue = "Agent"
             pane.headerLogo.logo = nil
-            pane.statusLabel.stringValue = "off"
+            pane.status = "off"
             pane.setExternalRows([])
             pane.showsChatStrip = false
             refreshChips()
@@ -565,7 +565,7 @@ final class AgentPaneController {
         choicesLoaded = true
         if chat == nil {
             pane.empty.show(noAgent: readyChoices.isEmpty)
-            pane.statusLabel.stringValue = readyChoices.isEmpty ? "no agent ready" : "new chat"
+            pane.status = readyChoices.isEmpty ? "no agent ready" : "new chat"
             pane.needsLayout = true
             scheduleAutoStart()
         }
@@ -604,33 +604,33 @@ final class AgentPaneController {
         switch chat?.phase {
         case nil where AereSettings.shared.agentsEnabled && chats.count >= Self.maxChats:
             // (Review) Full: say so, rather than a box that does nothing.
-            pane.statusLabel.stringValue = "\(Self.maxChats) chats open"
+            pane.status = "\(Self.maxChats) chats open"
         case nil:
-            pane.statusLabel.stringValue = !AereSettings.shared.agentsEnabled ? "off"
+            pane.status = !AereSettings.shared.agentsEnabled ? "off"
                 : (choicesLoaded && readyChoices.isEmpty ? "no agent ready" : "new chat")
         case .idle, .starting:
-            pane.statusLabel.stringValue = chat?.startingNote ?? "starting…"
+            pane.status = chat?.startingNote ?? "starting…"
             pane.composer.placeholder = "Starting \(name)…"
         case .ready:
-            pane.statusLabel.stringValue = "ready"
+            pane.status = "ready"
             pane.composer.placeholder = "Ask \(name)…"
         case .waiting:
-            pane.statusLabel.stringValue = AgentRunSlots.shared.isUnderPressure ? "waiting for memory" : "waiting for a free slot"
+            pane.status = AgentRunSlots.shared.isUnderPressure ? "waiting for memory" : "waiting for a free slot"
             pane.composer.placeholder = "Your message starts as soon as a slot is free…"
         case .resting:
-            pane.statusLabel.stringValue = "resting"
+            pane.status = "resting"
             pane.composer.placeholder = "Ask \(name)… it picks up where it left off"
         case .running where isWaitingForYou:
-            pane.statusLabel.stringValue = "waiting for you"
+            pane.status = "waiting for you"
             pane.composer.placeholder = "Answer the card to let \(name) go on…"
         case .running:
-            pane.statusLabel.stringValue = "working · \(Self.elapsed(chat?.turnStartedAt))"
+            pane.status = "working · \(Self.elapsed(chat?.turnStartedAt))"
             pane.composer.placeholder = "Steer \(name) after this turn…"
         case .failed(let why):
-            pane.statusLabel.stringValue = AgentAttentionCaption.singleLine(why, limit: 60)
+            pane.status = AgentAttentionCaption.singleLine(why, limit: 60)
             pane.composer.placeholder = "Start a new chat to try again"
         case .closed:
-            pane.statusLabel.stringValue = "ended"
+            pane.status = "ended"
         }
         // (Agents redesign PR 2) The new chat box asks the same thing whatever the agent (it may still be starting).
         if chat == nil, chats.count >= Self.maxChats {
@@ -2386,7 +2386,7 @@ final class AgentPaneController {
         }
         // Never a second process on a session another window's chat is using (or is starting on).
         if Self.sessionInUse(session.id, besides: self) {
-            pane.statusLabel.stringValue = "open in another window"
+            pane.status = "open in another window"
             browser?.rootView.pageNotice.show("That chat is open in another window.", kind: .problem)
             return
         }

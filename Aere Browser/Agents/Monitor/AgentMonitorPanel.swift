@@ -154,7 +154,7 @@ final class AgentMonitorPanel: NSPanel {
     /// Screen rects of the Agent panes open on the side of visible windows (not as a tab: then the pane is the page).
     static func openAgentPaneRects() -> [NSRect] {
         AgentPaneController.all.compactMap { controller in
-            guard let view = controller.view, let window = view.window, window.isVisible, !view.isHidden, !view.isInTab else { return nil }
+            guard let view = controller.view, let window = view.window, window.isVisible, !view.isHiddenOrHasHiddenAncestor, !view.isInTab else { return nil }
             return window.convertToScreen(view.convert(view.bounds, to: nil))
         }
     }
@@ -181,7 +181,8 @@ final class AgentMonitorPanel: NSPanel {
             let y = visible.minY + AgentMonitorLayout.screenMargin - outset
             // (2026-12-14) Not over an open Agent pane on the side (it covered the permission card's buttons and the
             // composer): it starts just left of the pane instead, when there's room there.
-            for pane in Self.openAgentPaneRects() {
+            // Right to left, so a move past one pane is checked against the panes further left.
+            for pane in Self.openAgentPaneRects().sorted(by: { $0.maxX > $1.maxX }) {
                 let target = NSRect(x: x, y: y, width: size.width, height: size.height)
                 guard target.intersects(pane) else { continue }
                 let left = pane.minX - AgentMonitorLayout.screenMargin - size.width + outset

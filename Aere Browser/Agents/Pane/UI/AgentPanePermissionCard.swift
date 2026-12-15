@@ -299,38 +299,63 @@ enum AgentPanePermissionText {
     /// its kind is an MCP call's, and its arguments are only ones that tool takes. Anything else: nil (the card shows
     /// the title and input as they are).
     static func aereTool(_ call: AgentChatToolCall) -> String? {
-        // (Play-test) Antigravity marks its MCP calls "execute"; only its envelope naming Aere's server counts then.
-        if call.kind.lowercased() == "execute", let wrapped = mcpEnvelope(call) {
-            if let allowed = aereToolArguments[wrapped.tool] {
-                return Set(wrapped.arguments.keys).isSubset(of: allowed) ? wrapped.tool : nil
-            }
-            return AgentTool(rawValue: wrapped.tool).map { AgentMCPTools.all.contains($0) } == true ? wrapped.tool : nil
+        let kind = call.kind.lowercased()
+        // (Play-test) Antigravity marks its MCP calls "execute": then only its exact envelope naming Aere's server, with
+        // its own title form ("MCP Tool <name>"), counts.
+        if kind == "execute" {
+            guard call.title.lowercased().hasPrefix("mcp tool "), let wrapped = mcpEnvelope(call) else { return nil }
+            return checked(wrapped.tool, wrapped.arguments)
         }
-        guard aereKinds.contains(call.kind.lowercased()) else { return nil }
-        if let wrapped = mcpEnvelope(call) {
-            if let allowed = aereToolArguments[wrapped.tool] {
-                return Set(wrapped.arguments.keys).isSubset(of: allowed) ? wrapped.tool : nil
-            }
-            return AgentTool(rawValue: wrapped.tool).map { AgentMCPTools.all.contains($0) } == true ? wrapped.tool : nil
-        }
+        guard aereKinds.contains(kind) else { return nil }
+        if let wrapped = mcpEnvelope(call) { return checked(wrapped.tool, wrapped.arguments) }
         let title = call.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pattern = #"^(?:mcp_+aere_+|aere[./:])?([a-z_]+)(?:\s*\(.*\)|\s*\{.*\})?$"#
+        let pattern = #"^(?:mcp_+aere_+|aere[./:])?([a-z_]+)(?:\s*\((.*)\)|\s*(\{.*\}))?$"#
         guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]),
               let match = regex.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
               let nameRange = Range(match.range(at: 1), in: title) else { return nil }
         let name = title[nameRange].lowercased()
-        guard let allowed = aereToolArguments[name] else { return nil }
-        let arguments = jsonObject(in: call.detail ?? "") ?? jsonObject(in: title) ?? [:]
-        guard Set(arguments.keys).isSubset(of: allowed) else { return nil }
-        return name
+        guard aereToolArguments[name] != nil else { return nil }
+        // Arguments: the whole detail as JSON (strictly), else the title's own braces, else none; a detail that isn't
+        // exactly one JSON object isn't an Aere call's.
+        let detail = (call.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let inTitle = [2, 3].lazy.compactMap { Range(match.range(at: $0), in: title).map { String(title[$0]) } }.first
+        let arguments: [String: Any]
+        if !detail.isEmpty {
+            guard let parsed = strictJSONObject(detail) else { return nil }
+            arguments = parsed
+        } else if let inTitle, !inTitle.trimmingCharacters(in: .whitespaces).isEmpty {
+            guard let parsed = strictJSONObject(inTitle) else { return nil }
+            arguments = parsed
+        } else {
+            arguments = [:]
+        }
+        return checked(name, arguments)
+    }
+
+    /// `tool` when it is one of Aere's (project or browser tools) and `arguments` are only ones it takes.
+    private static func checked(_ tool: String, _ arguments: [String: Any]) -> String? {
+        let keys = Set(arguments.keys)
+        if let allowed = aereToolArguments[tool] { return keys.isSubset(of: allowed) ? tool : nil }
+        guard let browserTool = AgentTool(rawValue: tool), AgentMCPTools.all.contains(browserTool) else { return nil }
+        return keys.isSubset(of: Set(AgentMCPTools.schema(browserTool).properties.keys)) ? tool : nil
+    }
+
+    /// Aere's browser tools whose input is code or typed text: their detail stays as it is (mono), not prose.
+    static let literalTools: Set<String> = ["run", "type", "fill", "batch", "select", "key"]
+
+    /// `text` as one JSON object, nothing before or after it.
+    static func strictJSONObject(_ text: String) -> [String: Any]? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("{"), trimmed.hasSuffix("}"), trimmed.utf8.count <= 64 * 1024 else { return nil }
+        return (try? JSONSerialization.jsonObject(with: Data(trimmed.utf8))) as? [String: Any]
     }
 
     /// (Play-test 2026-12-14) Antigravity's real permission request for an MCP tool: the title "MCP Tool navigate" and
     /// the detail {"Arguments": {…} (or the same as a JSON string), "ServerName": "aere_5bf1d3d7", "ToolName": "navigate"}.
-    /// Only Aere's own server ("aere", or "aere_" and a hex id) and only those three keys; the tool's name must be the
-    /// title's ("MCP Tool <name>" or the bare name). Returns the tool and its arguments, nil for anything else.
+    /// Only the whole detail as that one object (review: nothing around it), only Aere's own server ("aere", or "aere_"
+    /// and a hex id), only those three keys; the tool's name must be the title's ("MCP Tool <name>" or the bare name).
     static func mcpEnvelope(_ call: AgentChatToolCall) -> (tool: String, arguments: [String: Any])? {
-        guard let object = jsonObject(in: call.detail ?? ""),
+        guard let object = strictJSONObject(call.detail ?? ""),
               Set(object.keys).isSubset(of: ["Arguments", "ServerName", "ToolName"]),
               let server = object["ServerName"] as? String,
               server.range(of: #"^aere(_[0-9a-f]{4,})?$"#, options: .regularExpression) != nil,
@@ -344,7 +369,7 @@ enum AgentPanePermissionText {
         case let dictionary as [String: Any]: arguments = dictionary
         case let text as String:
             if text.trimmingCharacters(in: .whitespaces).isEmpty { arguments = [:] }
-            else if let parsed = jsonObject(in: text) { arguments = parsed } else { return nil }
+            else if let parsed = strictJSONObject(text) { arguments = parsed } else { return nil }
         default: return nil
         }
         return (tool, arguments)
@@ -354,10 +379,12 @@ enum AgentPanePermissionText {
         let rawTitle = call.title.trimmingCharacters(in: .whitespacesAndNewlines)
         // Some agents put the arguments in the title ("ask_person({…})").
         let titleJSON = jsonObject(in: rawTitle)
-        var arguments = jsonObject(in: call.detail ?? "") ?? titleJSON
-        if let wrapped = mcpEnvelope(call) { arguments = wrapped.arguments }
+        let arguments = jsonObject(in: call.detail ?? "") ?? titleJSON
         if let tool = aereTool(call) {
-            return Shown(title: "\(agentName) \(phrase(tool, arguments ?? [:]))", detail: aereDetail(tool, arguments ?? [:]), isProse: true)
+            // (Review) The envelope's arguments only for a call that is Aere's; anything else shows its input as is.
+            let toolArguments = mcpEnvelope(call)?.arguments ?? arguments ?? [:]
+            return Shown(title: "\(agentName) \(phrase(tool, toolArguments))", detail: aereDetail(tool, toolArguments),
+                         isProse: !literalTools.contains(tool))
         }
         var what = rawTitle
         if titleJSON != nil, let brace = rawTitle.firstIndex(of: "{"), brace != rawTitle.startIndex {
@@ -409,7 +436,12 @@ enum AgentPanePermissionText {
         case "navigate": return "wants to open a page in Aere"
         case "read", "page": return "wants to read the page in Aere"
         case "screenshot": return "wants to take a screenshot in Aere"
-        case "browser", "tabs": return "wants to see your tabs in Aere"
+        case "browser": return "wants to see your open tabs in Aere"
+        case "tabs": return "wants to see its tabs in Aere"
+        case "run": return "wants to run JavaScript on a page in Aere"
+        case "type", "fill", "select": return "wants to type into a page in Aere"
+        case "click": return "wants to click on a page in Aere"
+        case "key": return "wants to press a key on a page in Aere"
         case "history": return "wants to look at your history in Aere"
         default: return "wants to use Aere's \(tool) tool"
         }

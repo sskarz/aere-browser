@@ -278,9 +278,9 @@ final class AgentPaneCoordinatorLine: FlippedView {
     override func layout() {
         super.layout()
         // (2026-12-14) "Coordinator · Antigravity ·" ends in a dot only when a folder chip follows it.
-        let full = (label.accessibilityValue() as? String) ?? label.stringValue.replacingOccurrences(of: " ·", with: "", options: [.anchored, .backwards])
-        label.stringValue = full + " ·"
-        let lw = min(bounds.width * 0.5, ceil(label.attributedStringValue.size().width) + 6)
+        let full = (label.accessibilityValue() as? String) ?? label.stringValue
+        let font = label.font ?? AereTheme.nsBodyFont(size: 11.5)
+        let lw = min(bounds.width * 0.5, ceil(NSAttributedString(string: full + " ·", attributes: [.font: font]).size().width) + 6)
         var x = lw + 4
         let modeWidth = modeChip.intrinsicContentSize.width
         let room = bounds.width - modeWidth - 8
@@ -290,7 +290,8 @@ final class AgentPaneCoordinatorLine: FlippedView {
             if !chip.isHidden { chip.frame = NSRect(x: x, y: 1, width: w, height: AgentPanePillButton.height) }
             x += w + 4
         }
-        if folderChips.allSatisfy(\.isHidden) { label.stringValue = full }
+        let shown = folderChips.allSatisfy(\.isHidden) ? full : full + " ·"
+        if label.stringValue != shown { label.stringValue = shown }
         label.frame = NSRect(x: 0, y: 5, width: lw, height: 16)
         modeChip.frame = NSRect(x: max(lw + 4, bounds.width - modeWidth), y: 1, width: modeWidth, height: AgentPanePillButton.height)
     }
@@ -340,6 +341,15 @@ final class AgentPaneView: ScribbleDrawnView {
     let headerLogo = AgentBrandLogoView(logo: nil, size: 20)
     let titleLabel = AgentPaneRowView.label("Agent", font: AereTheme.nsTitleFont(size: 15, weight: .bold), selectable: false)
     let statusLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11), swatch: .inkSecondary, selectable: false)
+    /// (2026-12-14) The header's state ("working · 1:24"); a change lays the header out again (the title gives it room).
+    var status: String {
+        get { statusLabel.stringValue }
+        set {
+            guard newValue != statusLabel.stringValue else { return }
+            statusLabel.stringValue = newValue
+            needsLayout = true
+        }
+    }
     let newChatButton = ScribbleIconButton(glyph: .plus, identifier: "aere.agentPane.newChat", label: "New Chat")
     let closeButton = ScribbleIconButton(glyph: .close, identifier: "aere.agentPane.close", label: "Close Agent Pane")
     /// (2026-12-12) The agent's own earlier chats (listed by the agent, not by Aere).

@@ -239,6 +239,24 @@ extension AgentPaneE2ETests {
         let agBadArgs = AgentChatToolCall(id: "16", title: "MCP Tool ask_person", kind: "other", status: .pending,
                                           detail: #"{"Arguments":{"question":"OK?","command":"rm -rf ~"},"ServerName":"aere","ToolName":"ask_person"}"#)
         XCTAssertNil(AgentPanePermissionText.aereTool(agBadArgs))
+        // (Review) Shell text around an envelope, a bare title on an execute call, browser-tool arguments it doesn't take.
+        let wrapped = AgentChatToolCall(id: "17", title: "MCP Tool navigate", kind: "execute", status: .pending,
+                                        detail: #"rm -rf ~; echo {"Arguments":{"url":"https://ok"},"ServerName":"aere","ToolName":"navigate"}"#)
+        XCTAssertNil(AgentPanePermissionText.aereTool(wrapped))
+        XCTAssertTrue(AgentPanePermissionText.present(wrapped, agentName: "Antigravity").title.hasPrefix("Antigravity asks:"))
+        let bareExecute = AgentChatToolCall(id: "18", title: "navigate", kind: "execute", status: .pending,
+                                            detail: #"{"Arguments":{"url":"https://ok"},"ServerName":"aere","ToolName":"navigate"}"#)
+        XCTAssertNil(AgentPanePermissionText.aereTool(bareExecute), "an execute call needs Antigravity's own title form")
+        let navExtra = AgentChatToolCall(id: "19", title: "MCP Tool navigate", kind: "execute", status: .pending,
+                                         detail: #"{"Arguments":{"url":"https://ok","command":"rm"},"ServerName":"aere","ToolName":"navigate"}"#)
+        XCTAssertNil(AgentPanePermissionText.aereTool(navExtra))
+        let script = AgentChatToolCall(id: "20", title: "MCP Tool run", kind: "execute", status: .pending,
+                                       detail: #"{"Arguments":{"js":"document.title"},"ServerName":"aere","ToolName":"run"}"#)
+        XCTAssertEqual(AgentPanePermissionText.present(script, agentName: "Antigravity"),
+                       .init(title: "Antigravity wants to run JavaScript on a page in Aere", detail: "js: document.title", isProse: false))
+        let detailAround = AgentChatToolCall(id: "21", title: "ask_person", kind: "other", status: .pending,
+                                             detail: #"note {"question":"OK?"}"#)
+        XCTAssertNil(AgentPanePermissionText.aereTool(detailAround), "a detail that isn't one JSON object isn't an Aere call's")
     }
 
     func testTheMonitorStopsSayingWhatTheAgentDoesWhenTheTurnEnds() async throws {
@@ -264,7 +282,8 @@ extension AgentPaneE2ETests {
         // The status keeps "working · 1:24" whole in a narrow side pane (it wrapped to "working ·").
         let pane = AgentPaneView(frame: NSRect(x: 0, y: 0, width: 340, height: 600))
         pane.titleLabel.stringValue = "A rather long project name for a coordinator"
-        pane.statusLabel.stringValue = "working · 1:24"
+        pane.status = "working · 1:24"
+        XCTAssertTrue(pane.needsLayout, "a new status lays the header out again")
         pane.layoutSubtreeIfNeeded()
         let needed = ceil(pane.statusLabel.attributedStringValue.size().width)
         XCTAssertGreaterThanOrEqual(pane.statusLabel.frame.width + 2, needed, "status \(pane.statusLabel.frame) needs \(needed)")
@@ -287,5 +306,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(AgentPanePermissionText.stepLine(step), "open a page · https://example.org/")
         XCTAssertEqual(AgentPaneChat.workingPhrase(for: step), "using the browser")
         XCTAssertNil(AgentPanePermissionText.stepLine(AgentChatToolCall(id: "t", title: "ls", kind: "execute", status: .completed)))
+        XCTAssertEqual(AgentPaneChat.workingPhrase(for: AgentChatToolCall(id: "r", title: "report", kind: "think", status: .inProgress,
+                                                                         detail: #"{"text":"done"}"#)), "working with the project")
     }
 }
