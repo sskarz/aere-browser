@@ -117,7 +117,7 @@ final class ArtifactFilesUnitTests: AereUnitTestCase {
             XCTAssertTrue(csp.contains(rule), rule)
         }
         let page = String(data: ArtifactSchemeHandler.withCSPMeta(Data("<!doctype html><html><head><title>x</title></head></html>".utf8)), encoding: .utf8)!
-        XCTAssertTrue(page.contains("<head><meta http-equiv=\"Content-Security-Policy\""), page)
+        XCTAssertTrue(page.hasPrefix("<!doctype html><meta http-equiv=\"Content-Security-Policy\""), page)
         let svg = String(data: ArtifactSchemeHandler.strippedSVG(Data("<svg onload=\"x()\"><script>alert(1)</script><a href=\"javascript:x\"/></svg>".utf8)), encoding: .utf8)!
         XCTAssertFalse(svg.contains("script"))
         XCTAssertFalse(svg.contains("onload"))

@@ -11,8 +11,11 @@
 //  - a Content-Security-Policy on every response (header, and a <meta> in HTML so it holds even if a header is
 //    dropped): scripts, styles and fonts only from the page itself and a few CDNs; no fetch/XHR/WebSocket, frames,
 //    form posts or base changes. A page can load common libraries but can never send data anywhere.
-//  - the web view (`ArtifactWebView.configuration`) has a non-persistent data store, no Aere bridge or user scripts of
-//    the page's, refuses navigation, popups and downloads, and asks for no camera, microphone or location.
+//  - the web view (`ArtifactWebView.configuration`) has a non-persistent data store and no bridge the page can reach,
+//    refuses navigation, popups and downloads, and gives no camera, microphone or location. A CSP doesn't cover WebRTC,
+//    preconnect or WebTransport (tried 2026-12-14: both of the first reached a local server), so those WebKit features
+//    are off.
+//  - docs, diagrams and images are shown by Aere's own HTML (`ArtifactRender`), served here under dot names.
 //
 
 import Foundation
@@ -31,11 +34,15 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     let artifactID: UUID
     let version: Int
     let storage: URL
+    let kind: ArtifactKind
+    let entry: String
     private var stopped = Set<ObjectIdentifier>()
 
-    init(artifactID: UUID, version: Int, storage: URL? = nil) {
+    init(artifactID: UUID, version: Int, kind: ArtifactKind = .page, entry: String = "index.html", storage: URL? = nil) {
         self.artifactID = artifactID
         self.version = version
+        self.kind = kind
+        self.entry = entry
         self.storage = storage ?? AereArtifacts.storage
     }
 
@@ -43,9 +50,12 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     nonisolated static func host(_ artifactID: UUID, version: Int) -> String { "\(artifactID.uuidString.lowercased())-v\(version)" }
 
     /// The address of a version's entry file.
-    static func url(_ artifactID: UUID, version: Int, entry: String) -> URL {
+    nonisolated static func url(_ artifactID: UUID, version: Int, entry: String) -> URL {
         URL(string: "\(scheme)://\(host(artifactID, version: version))/\(entry.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? entry)")!
     }
+
+    /// The one address this view may load.
+    var viewURL: URL { ArtifactRender.viewURL(artifactID, version: version, kind: kind, entry: entry) }
 
     /// Which file a request asks for (nil: not one this view may load).
     nonisolated static func file(for url: URL, artifactID: UUID, version: Int) -> String? {
@@ -65,16 +75,23 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
             return respond(task, url: url, data: Data(ArtifactKit.notebookCSS.utf8), mime: "text/css")
         }
         guard let file = Self.file(for: url, artifactID: artifactID, version: version) else { return fail(task, url) }
-        let (artifactID, version, storage) = (artifactID, version, storage)
+        let (artifactID, version, storage, kind, entry) = (artifactID, version, storage, kind, entry)
+        let mime = Self.mime(for: file)
         Task { @MainActor in
-            let data = await Task.detached(priority: .userInitiated) {
-                ArtifactFiles.data(artifactID, version: version, file: file, storage: storage)
+            let data = await Task.detached(priority: .userInitiated) { () -> Data? in
+                switch file {
+                case ArtifactRender.scriptFile: return Data(ArtifactRender.script.utf8)
+                case ArtifactRender.mermaidFile: return ArtifactRender.mermaidSource
+                case ArtifactRender.viewFile:
+                    guard kind != .page, let data = ArtifactFiles.data(artifactID, version: version, file: entry, storage: storage) else { return nil }
+                    return Self.withCSPMeta(Data(ArtifactRender.viewHTML(kind: kind, entry: entry, data: data).utf8))
+                default:
+                    guard let data = ArtifactFiles.data(artifactID, version: version, file: file, storage: storage) else { return nil }
+                    return mime == "text/html" ? Self.withCSPMeta(data) : mime == "image/svg+xml" ? Self.strippedSVG(data) : data
+                }
             }.value
             guard !self.stopped.contains(key) else { return }
-            guard var data else { return self.fail(task, url) }
-            let mime = Self.mime(for: file)
-            if mime == "text/html" { data = Self.withCSPMeta(data) }
-            if mime == "image/svg+xml" { data = Self.strippedSVG(data) }
+            guard let data else { return self.fail(task, url) }
             self.respond(task, url: url, data: data, mime: mime)
         }
     }
@@ -88,6 +105,8 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
                        "Content-Length": String(data.count),
                        "Content-Security-Policy": Self.csp,
                        "X-Content-Type-Options": "nosniff",
+                       "X-DNS-Prefetch-Control": "off",
+                       "Permissions-Policy": "camera=(), microphone=(), geolocation=(), display-capture=()",
                        "Cache-Control": "no-store"]
         guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) else {
             return fail(task, url)
@@ -132,21 +151,16 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
         }
     }
 
-    /// The page with Aere's CSP as its first <meta> (after <head>, or at the start of the document).
+    /// The page with Aere's CSP as its first element: right after a leading doctype (so it keeps standards mode), else
+    /// at the very start. Never looks for <head>: one in a comment or a <header> would fool it, and the parser opens the
+    /// head for a leading <meta> by itself.
     nonisolated static func withCSPMeta(_ data: Data) -> Data {
-        guard let html = String(data: data, encoding: .utf8) else { return data }
+        guard var html = String(data: data, encoding: .utf8) else { return data }
+        if html.unicodeScalars.first == "\u{FEFF}" { html.unicodeScalars.removeFirst() }  // the charset is in the header
         let meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
-        if let head = html.range(of: "<head[^>]*>", options: [.regularExpression, .caseInsensitive]) {
-            var copy = html
-            copy.insert(contentsOf: meta, at: head.upperBound)
-            return Data(copy.utf8)
-        }
-        if let doctype = html.range(of: "<!doctype[^>]*>", options: [.regularExpression, .caseInsensitive]) {
-            var copy = html
-            copy.insert(contentsOf: "<head>" + meta + "</head>", at: doctype.upperBound)
-            return Data(copy.utf8)
-        }
-        return Data(("<head>" + meta + "</head>" + html).utf8)
+        let doctype = html.range(of: "^\\s*(<!--[\\s\\S]*?-->\\s*)*<!doctype[^>]*>", options: [.regularExpression, .caseInsensitive])
+        html.insert(contentsOf: meta, at: doctype?.upperBound ?? html.startIndex)
+        return Data(html.utf8)
     }
 
     /// An SVG shown as a diagram: scripts, event handlers and foreign objects removed.
@@ -172,20 +186,42 @@ enum ArtifactWebView {
         configuration.preferences.isElementFullscreenEnabled = false
         configuration.mediaTypesRequiringUserActionForPlayback = .all
         configuration.allowsAirPlayForMediaPlayback = false
+        shutOffSideChannels(configuration)
         return configuration
     }
 
-    /// Whether a navigation may happen inside the view: only its own first load (and same-document jumps).
+    /// WebKit features that reach the network without asking the CSP.
+    static let sideChannels: Set<String> = ["PeerConnectionEnabled", "WebTransportEnabled", "LinkPreconnect", "LinkPreconnectEarlyHintsEnabled",
+                                            "LinkPrefetchEnabled", "SpeculationRulesPrefetchEnabled"]
+
+    private static func shutOffSideChannels(_ configuration: WKWebViewConfiguration) {
+        let preferences = configuration.preferences
+        let list = NSSelectorFromString("_features"), set = NSSelectorFromString("_setEnabled:forFeature:")
+        if WKPreferences.responds(to: list), preferences.responds(to: set),
+           let features = WKPreferences.perform(list)?.takeUnretainedValue() as? [NSObject] {
+            typealias Setter = @convention(c) (NSObject, Selector, Bool, NSObject) -> Void
+            let setter = unsafeBitCast(preferences.method(for: set), to: Setter.self)
+            for feature in features where sideChannels.contains(feature.value(forKey: "key") as? String ?? "") { setter(preferences, set, false, feature) }
+        }
+        // Should a later WebKit drop those switches: a page's frames still get no WebRTC.
+        let script = "for (const n of ['RTCPeerConnection','webkitRTCPeerConnection','WebTransport']) { try { delete window[n] } catch {} }"
+        configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    }
+
+    /// Whether a navigation may happen inside the view: only its own first load and jumps inside that document.
     /// Everything else (a link click) is opened by the caller in a normal tab after showing its address.
     static func allows(_ action: WKNavigationAction, handler: ArtifactSchemeHandler) -> Bool {
-        guard let url = action.request.url else { return false }
-        if action.targetFrame?.isMainFrame == false { return false }
-        if url.scheme == ArtifactSchemeHandler.scheme,
-           ArtifactSchemeHandler.file(for: url, artifactID: handler.artifactID, version: handler.version) != nil,
-           action.navigationType == .other || action.navigationType == .reload {
-            return true
+        guard let url = action.request.url, action.targetFrame?.isMainFrame == true, !action.shouldPerformDownload else { return false }
+        return url.absoluteString.prefix { $0 != "#" } == handler.viewURL.absoluteString
+    }
+
+    /// The links that may leave the sandbox (in a normal tab, or the mail app).
+    nonisolated static func opensOutside(_ url: URL) -> Bool {
+        switch url.scheme?.lowercased() {
+        case "http", "https": url.host?.isEmpty == false
+        case "mailto": true
+        default: false
         }
-        return url.absoluteString == "about:blank"
     }
 }
 
