@@ -72,6 +72,8 @@ struct ProjectThreadsModel: Equatable {
         var pullRequests: [PullRequest] = []
         /// The branch it works on ("aere/claude-3f2a"), when it has its own copy.
         var branch: String?
+        /// (PR C) How many artifacts it made (the "▤ 2" chip).
+        var artifacts = 0
 
         /// "t3 · Fix export".
         var title: String { threadID.map { "\($0) · \(name)" } ?? name }
@@ -97,6 +99,8 @@ struct ProjectThreadsModel: Equatable {
     }
 
     var rows: [Row] = []
+    /// (PR C) The project's artifacts (the shelf and the grid).
+    var artifacts = ArtifactShelfModel()
 
     /// The rows of `group`, the newest change first.
     func rows(in group: Group) -> [Row] {
@@ -263,6 +267,10 @@ struct ProjectThreadsModel: Equatable {
                                   group: record.resolved ? .resolved : .idle, question: nil, isSelected: false,
                                   firstTask: first, latestReport: own.last ?? "", pullRequests: pullRequests(in: texts), branch: branch))
         }
+        // (PR C) The artifacts are read once, and counted once for every row's chip.
+        model.artifacts = ArtifactShelfModel.build(projectID: projectID)
+        let made = model.artifacts.counts
+        if !made.isEmpty { for index in model.rows.indices { model.rows[index].artifacts = made[model.rows[index].id.key] ?? 0 } }
         return model
     }
 }

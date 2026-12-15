@@ -278,6 +278,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             guard let self, !self.isIncognito, AereSettings.shared.agentsEnabled else { return [] }
             return AereProjects.list(profileID: self.currentSpace.profileID).map { ($0.id, $0.name, $0.icon) }
         }
+        // (Agent experience PR C) The profile's artifacts by title or id.
+        commandBar.artifactRowsProvider = { [weak self] text in
+            guard let self, !self.isIncognito else { return [] }
+            return ArtifactCommandRows.rows(for: text, in: AereArtifacts.list(profileID: self.currentSpace.profileID)) { id in
+                AereProjects.project(id).map { ($0.name, $0.icon) }
+            }
+        }
         if let store = workspace.store, !workspace.isIncognito {
             commandBar.historyProvider = { [weak self] text in
                 guard let profileID = self?.currentSpace.profileID else { return [] }
@@ -1925,6 +1932,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             break  // (M13b) Handled inside the Command Bar (it enters "Search <site>" mode).
         case .askAI(let destination):
             askAI(destination)
+        case .openArtifact(let id, let beside):
+            if beside { openArtifact(id) } else { openArtifactTab(id) }  // (Agent experience PR C)
         case .startThread(let kind, let task):
             startAgentThread(kind, task: task)  // (Project Spaces, step 2) "@codex fix the tests"
         case .startThreadInNewProject(let kind, let task):
