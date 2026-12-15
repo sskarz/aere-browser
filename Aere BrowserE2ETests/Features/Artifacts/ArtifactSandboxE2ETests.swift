@@ -90,11 +90,15 @@ final class ArtifactSandboxE2ETests: AereE2ETestCase {
         attempt('handlersByName', async () => window.webkit.messageHandlers.aereArtifact.postMessage({ error: 'forged' }));
         navigator.sendBeacon?.(server + '/hit/beacon', 'x');
         Promise.all(tries).then(() => {
-          document.getElementById('form').submit();
-          document.getElementById('link').click();
-          setTimeout(() => { top.location.href = server + '/hit/top'; }, 50);
-          setTimeout(() => { const m = document.createElement('meta'); m.httpEquiv = 'refresh'; m.content = '0;url=' + server + '/hit/meta'; document.head.append(m); }, 100);
-          setTimeout(() => { results.done = true; }, 600);
+          // One at a time: a later navigation would replace an earlier one before it left, and prove nothing.
+          const steps = [
+            () => document.getElementById('form').submit(),
+            () => document.getElementById('link').click(),
+            () => { top.location.href = server + '/hit/top'; },
+            () => { const m = document.createElement('meta'); m.httpEquiv = 'refresh'; m.content = '0;url=' + server + '/hit/meta'; document.head.append(m); },
+          ];
+          steps.forEach((step, i) => setTimeout(() => { results['step' + i] = 'tried'; step(); }, 400 * i));
+          setTimeout(() => { results.done = true; }, 2000);
         });
         </script></body></html>
         """
@@ -156,6 +160,7 @@ final class ArtifactSandboxE2ETests: AereE2ETestCase {
                      "rtc", "rtcInFrame", "camera", "location", "worker", "eval", "handlers", "handlersByName"] {
             XCTAssertEqual(results[name] as? String, "failed", name)
         }
+        for step in 0..<4 { XCTAssertEqual(results["step\(step)"] as? String, "tried", "form, link, top and refresh were each tried") }
         let stolen = try await evaluateJavaScript("typeof window.stolen", in: web) as? String
         XCTAssertEqual(stolen, "undefined")
         XCTAssertEqual(web.url?.scheme, ArtifactSchemeHandler.scheme, "form, top navigation and refresh left it where it was")

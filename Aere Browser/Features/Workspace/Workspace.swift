@@ -504,6 +504,8 @@ final class Workspace {
         loadSpaceIcons()
         // (Agents redesign PR 3) The profile's projects, and project Spaces moved over to them (once).
         AereProjects.load(for: self)
+        // (Agent experience PR C) The things agents made, and their pictures.
+        AereArtifacts.load(for: self)
     }
 
     /// (2026-12-10) Space icons live beside the Space rows (schema v21), not in `SpaceRecord`: read them right after
