@@ -548,13 +548,22 @@ enum ProjectCoordinator {
             }
             let card = AgentPaneCard(kind: .permission(
                 thread: thread.projectKey, threadTitle: threadLabel(thread), requestID: request.id,
-                // (2026-12-14) Aere's own tools (a thread's Antigravity asks before ask_person) in words, not raw JSON.
-                tool: AgentAttentionCaption.singleLine(AgentPanePermissionText.aereSummary(request.toolCall) ?? request.toolCall.title, limit: 200),
+                tool: needsYouTool(request.toolCall),
                 toolKind: request.toolCall.kind,
                 offersAlways: wouldHold(request, in: thread), answer: nil))
             permissionCards[cardKey(thread, request.id)] = (coordinator.projectKey, card.id)
             coordinator.appendCard(card)
         }
+    }
+
+    /// What a thread's permission card in the coordinator chat says it wants (one line). (2026-12-14) Aere's own tools
+    /// (a thread's Antigravity asks before ask_person) in words, not raw JSON. (Review R3-3) Only those read as a
+    /// sentence on the card: a raw title that starts the same way is quoted, so the card still names its kind
+    /// ("Run commands: “Wants to …”").
+    static func needsYouTool(_ call: AgentChatToolCall) -> String {
+        if let summary = AgentPanePermissionText.aereSummary(call) { return AgentAttentionCaption.singleLine(summary, limit: 200) }
+        let raw = AgentAttentionCaption.singleLine(call.title, limit: 196)
+        return raw.lowercased().hasPrefix("wants to") ? "“\(raw)”" : raw
     }
 
     /// The person answered a thread's question somewhere: remembered for its card.
