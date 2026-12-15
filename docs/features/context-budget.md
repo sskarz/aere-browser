@@ -9,9 +9,9 @@ alone would, beyond Aere's tools themselves, and never breaks the harness's prom
 | What | When it is in the prompt | Size (estimated) | Cache-safe because |
 |---|---|---|---|
 | Browser tools (`AgentMCPTools`, 21) | every request of every Aere chat | ≈ 1,800 tokens | fixed text; sorted JSON keys; one list per connection |
-| Project tools (`ProjectMCPTools`) | every request of a project chat | coordinator ≤ 1,300, thread ≤ 800 (+ ask_person ≤ 260 for agents without their own question tool) | as above; the set depends only on the chat's role |
+| Project tools (`ProjectMCPTools`) | every request of a project chat | coordinator ≤ 1,300, thread ≤ 800 (+ ask_person ≤ 260 for agents without their own question tool) | as above; the set depends only on the chat's role ("Plans first" refuses start_thread at call time instead of hiding it) |
 | Server `instructions` (+ the role) | every request (harnesses put it in the system prompt) | base ≤ 250, role ≤ 200 | fixed per connection (sent once at `initialize`) |
-| `aere-projects` skill description | every session of that agent on the Mac, in Aere or not | ≤ 300 characters | changes only when Aere updates |
+| `aere-projects` skill description | every session of that agent on the Mac, in Aere or not | ≤ 320 characters | changes only when Aere updates |
 | `aere-projects` skill body | only when the agent opens the skill | ≈ 1,500 tokens | the agent's own skill loading |
 | Thread notes to the coordinator | one appended user turn per batch | six notes ≤ 700 tokens | appended at the end, never edits earlier text |
 | Messages between agents | appended user turns ("From thread t2 (an agent, not the person):") | the sender's words | appended |
@@ -46,7 +46,7 @@ and Aere never edits system prompts, settings or launch flags.
   agent text): runs Claude Code headless for a scripted 4-turn chat alone, as a coordinator and as a thread. A recording
   MCP server replays the fixture's exact `initialize` instructions and `tools/list` (tools/context-budget/fixtures/);
   turn 3 is Aere's thread note. Claude Code reports each API call's `input`, `cache_creation_input_tokens` and
-  `cache_read_input_tokens`, and the script checks: tools/list asked once with the fixture's bytes; turns 2-4 read from
+  `cache_read_input_tokens`, and the script checks: tools/list asked once per session (the unit test is what proves the fixture equals the app's bytes on every launch); turns 2-4 read from
   cache as well as the harness alone (within 3 points); no more uncached tokens per turn than alone (+200); the
   first-request overhead under budget (coordinator 6,000, thread 5,000). It writes report.md / report.json (default
   /tmp/aere-context-budget) and spends a little of the signed-in account's usage.

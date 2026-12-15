@@ -13,7 +13,8 @@
 // MCP servers stay out of both sides. Claude Code reports every API call's usage (input, cache_creation, cache_read),
 // so the checks are about the real prompt the model saw:
 //
-//   1. tools/list is asked once per session and the bytes match the fixture (no tool-list churn);
+//   1. tools/list is asked once per session (no tool-list churn; that the fixture equals the app's bytes on every
+//      launch is ContextBudgetUnitTests' job);
 //   2. from turn 2 on, the prompt is read from cache as well as the harness alone manages (no per-turn text inserted
 //      before the cached prefix);
 //   3. what each later turn adds uncached is no more than the harness alone adds (nothing injected per turn);
@@ -124,9 +125,12 @@ async function runSession(name, { fixture, model, work }) {
   const note = JSON.parse(readFileSync(join(here, 'fixtures', 'coordinator.json'), 'utf8')).note;
   const prompts = TURNS.map((t) => t ?? note);
 
+  let rejectTurn;
   const child = spawn('claude', args, { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
   let stderr = '';
   child.stderr.on('data', (d) => { stderr += d; });
+  child.stdin.on('error', () => {}); // EPIPE when claude died: the close handler reports it
+  child.on('error', (error) => rejectTurn?.(new Error(`${name}: couldn't run claude: ${error.message}`)));
   const turns = prompts.map(() => ({ calls: [], seen: new Set(), result: null }));
   let turn = 0;
   let resolveTurn;
@@ -137,13 +141,14 @@ async function runSession(name, { fixture, model, work }) {
     if (event.type === 'assistant') {
       const usage = usageOf(event);
       // One API call can stream as several assistant events with the same message id: count it once.
+      // Input and cache numbers come with the first; output grows, so the last one's output counts.
       if (usage && !turns[turn].seen.has(usage.id)) { turns[turn].seen.add(usage.id); turns[turn].calls.push(usage); }
+      else if (usage) { const call = turns[turn].calls.find((c) => c.id === usage.id); if (call) call.output = Math.max(call.output, usage.output); }
     } else if (event.type === 'result') {
       turns[turn].result = { isError: !!event.is_error, text: String(event.result ?? '').slice(0, 200), cost: event.total_cost_usd };
       resolveTurn?.();
     }
   });
-  let rejectTurn;
   const exited = new Promise((resolve) => child.on('close', (code) => {
     rejectTurn?.(new Error(`${name}: claude exited (${code}) before the turn ended: ${stderr.slice(-800)}`));
     resolve(code);
@@ -189,7 +194,7 @@ function check(baseline, run, role) {
   const fixture = JSON.parse(readFileSync(join(here, 'fixtures', `${role}.json`), 'utf8'));
   const expectedHash = createHash('sha256').update(JSON.stringify(fixture.tools)).digest('hex');
   if (run.toolLists !== 1) failures.push(`${role}: tools/list was asked ${run.toolLists} times (expected once per session)`);
-  if (run.toolHashes.length !== 1 || run.toolHashes[0] !== expectedHash) failures.push(`${role}: the tool list sent differs from the fixture`);
+  if (run.toolHashes.length !== 1 || run.toolHashes[0] !== expectedHash) failures.push(`${role}: the stub served something other than the fixture`);
   for (const [i, t] of run.turns.entries()) {
     if (!t.calls.length) failures.push(`${role}: turn ${i + 1} reported no API usage`);
     if (t.result?.isError) failures.push(`${role}: turn ${i + 1} ended in an error: ${t.result.text}`);

@@ -621,12 +621,14 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(Set(ProjectSpaces.threads(in: space.id).compactMap(\.title)), ["Write the docs", "Add tests", "Draw icons"])
         _ = await waitUntil(timeout: 3) { if case .plan(let now)? = coordinator.card(plan.id)?.kind { now.allSatisfy { $0.started?.hasPrefix("t") ?? false } } else { false } }
 
-        // "Plans first": only the tools change — start_thread goes.
+        // "Plans first": start_thread is refused. (Context budget) The tool list stays the same, so the harness's
+        // prompt cache does too.
         let pane = try XCTUnwrap(controller.agentPaneController.view)
+        let before = await projectToolNames(mcp)
         controller.agentPaneController.setCoordinatorMode(plansFirst: true)
         XCTAssertEqual(pane.coordinatorLine.modeChip.title, "Plans first")
         let names = await projectToolNames(mcp)
-        XCTAssertFalse(names.contains("start_thread"))
+        XCTAssertEqual(names, before, "one tool list for the whole session")
         XCTAssertTrue(names.contains("propose_threads"))
         let refused = await projectCall(mcp, "start_thread", ["agent": "claude", "task": "x"])
         XCTAssertTrue(refused.isError)
@@ -634,6 +636,8 @@ extension AgentPaneE2ETests {
         controller.agentPaneController.setCoordinatorMode(plansFirst: false)
         let back = await projectToolNames(mcp)
         XCTAssertTrue(back.contains("start_thread"))
+        let allowed = await projectCall(mcp, "start_thread", ["agent": "claude", "task": "x"])
+        XCTAssertFalse(allowed.text.contains("plans first"), allowed.text)
     }
 
     // MARK: Limits

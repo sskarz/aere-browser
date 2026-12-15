@@ -26,7 +26,11 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         static let noteBatch = 700
     }
 
-    private func tokens(_ object: Any) -> Int { AgentMCPTools.estimatedTokens(object).tokens }
+    /// JSON's estimate; text by its UTF-8 bytes / 3.5 (JSONSerialization refuses a bare string).
+    private func tokens(_ object: Any) -> Int {
+        if let text = object as? String { return Int((Double(text.utf8.count) / 3.5).rounded(.up)) }
+        return AgentMCPTools.estimatedTokens(object).tokens
+    }
 
     private func projectTools(_ names: [String]) -> [[String: Any]] { names.map(ProjectMCPTools.definition) }
 

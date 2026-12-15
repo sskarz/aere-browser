@@ -16,7 +16,7 @@ import Foundation
 nonisolated enum ProjectSkill {
     static let folderName = "aere-projects"
     /// (Context budget) The frontmatter description's limit (unit test).
-    static let maxDescriptionCharacters = 300
+    static let maxDescriptionCharacters = 320
     /// (Tests) The home folder the skill goes under, instead of the real one.
     nonisolated(unsafe) static var homeOverride: URL?
 
@@ -35,7 +35,7 @@ nonisolated enum ProjectSkill {
     static let text = """
     ---
     name: aere-projects
-    description: How to work as the coordinator or a thread of an Aere project (when to hand parts of the work to threads, how to keep the person in the loop). Use for every request in an Aere project chat, that is whenever Aere's MCP server offers list_threads.
+    description: How to work as the coordinator or a thread of an Aere project, when to hand parts of the work to threads and how to keep the person in the loop. Use for every request in an Aere project chat, whatever it is about (research, a search, code, writing), that is whenever Aere's MCP server offers list_threads.
     ---
 
     # Aere projects

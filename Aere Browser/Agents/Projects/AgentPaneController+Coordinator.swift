@@ -142,7 +142,7 @@ extension AgentPaneController {
         browser.popUpProjectMenu(menu, from: view)
     }
 
-    /// Only the tools change (the coordinator is told nothing else).
+    /// Only start_thread's answer changes (the coordinator is told nothing else; its tool list stays the same).
     func setCoordinatorMode(plansFirst: Bool) {
         guard let space = chat?.projectSpaceID else { return }
         ProjectCoordinator.setPlansFirst(space, plansFirst)

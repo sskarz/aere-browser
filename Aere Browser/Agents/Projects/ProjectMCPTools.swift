@@ -45,15 +45,13 @@ enum ProjectMCPTools {
         }
     }
 
-    /// The coordinator's tools for `projectID` ("Plans first": no start_thread).
-    static func coordinatorTools(for projectID: UUID) -> [String] {
-        ProjectCoordinator.plansFirst(projectID) ? coordinatorTools.filter { $0 != "start_thread" } : coordinatorTools
-    }
-
-    /// The project tools the chat with session `id` may use (none outside a project).
+    /// The project tools the chat with session `id` is offered (none outside a project). (Context budget, 2026-12-15)
+    /// They depend only on the chat's role, never on a setting: a list that changes mid-session breaks the harness's
+    /// prompt cache, and a harness that listed once never sees a tool added later. "Plans first" refuses start_thread
+    /// when it is called instead (`call`).
     static func names(for id: AgentSessionID?) -> [String] {
-        guard let id, let chat = ProjectSpaces.chat(withSession: id), let project = chat.projectSpaceID else { return [] }
-        let base = chat.isCoordinator ? coordinatorTools(for: project) : threadTools
+        guard let id, let chat = ProjectSpaces.chat(withSession: id), chat.projectSpaceID != nil else { return [] }
+        let base = chat.isCoordinator ? coordinatorTools : threadTools
         return hasOwnQuestionTool(chat.choice.kind) ? base : base + [askTool]
     }
 
@@ -127,9 +125,8 @@ enum ProjectMCPTools {
                 + "has parts that can be done independently (several sites, stores, places, sources, files or questions): "
                 + "one thread per part, all started in the same turn, then combine their reports for the person. Do a "
                 + "single short step, or steps that depend on each other in order, yourself. `task` is its first message: write it so the thread needs nothing else "
-                + "(goal, where, how to check, call report when done). Each folder works "
-                + "the way the person set it up (its own copy, a git worktree on its own branch, or the folder itself) unless "
-                + "`workplace` says otherwise. The "
+                + "(goal, where, how to check, call report when done). Each folder "
+                + "works the way the person set it up unless `workplace` says otherwise. The "
                 + "person sees it in the threads panel and answers its permission questions; you can't. At most "
                 + "\(ProjectSpaces.maxThreadsForCoordinator) threads at once. Returns the thread's id.",
              ["agent": ["type": "string", "enum": agents, "description": "Which agent: \(agents.joined(separator: ", "))."],
@@ -197,10 +194,10 @@ enum ProjectMCPTools {
         guard let chat = ProjectSpaces.chat(withSession: id), let space = chat.projectSpaceID else {
             return error("This chat isn't part of an Aere project, so it has no project tools.")
         }
+        if name == "start_thread", chat.isCoordinator, ProjectCoordinator.plansFirst(space) {
+            return error("This project's coordinator plans first: propose threads with propose_threads and the person starts them.")
+        }
         guard names(for: id).contains(name) else {
-            if name == "start_thread", chat.isCoordinator {
-                return error("This project's coordinator plans first: propose threads with propose_threads and the person starts them.")
-            }
             return error(chat.isCoordinator ? "The coordinator can't use \(name)."
                          : "Only the project's coordinator can use \(name). A thread can list, read and message threads, ask the coordinator and report.")
         }
