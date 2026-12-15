@@ -94,6 +94,103 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(ProjectInbox.waitingNotes(in: space.id).isEmpty)
     }
 
+    /// (2026-12-15) A thread that leaves a command running ends its turn at once, but it isn't done: its card and the
+    /// coordinator's note wait for the command and for what the agent says about it.
+    func testAThreadWithWorkInTheBackgroundIsNotFinishedYet() async throws {
+        let rig = paneRig()
+        let (controller, _, space) = try inboxProject("background-site")
+        let settle = AgentPaneChat.backgroundSettle, limit = AgentPaneChat.maxBackgroundWait
+        defer {
+            AgentPaneChat.backgroundSettle = settle
+            AgentPaneChat.maxBackgroundWait = limit
+        }
+        AgentPaneChat.backgroundSettle = .milliseconds(400)
+        _ = try await paneCoordinator(controller, space.id, message: "Plan it")
+        func notes() -> [String] { ProjectInbox.waitingNotes(in: space.id) }
+
+        /// A thread whose turn just ended with a command still running.
+        func backgrounded(_ task: String) async throws -> (AgentPaneChat, FakePaneChatClient) {
+            let thread = try await startPersonThread(controller, space.id, task: "[slow] " + task)
+            _ = await waitUntil(timeout: 8) { thread.phase == .running && thread.entries.count >= 2 }
+            let client = try XCTUnwrap(rig.launcher.clients.last)
+            client.emitForTests(.background(tasks: 1, inTurn: true))
+            _ = await waitUntil(timeout: 3) { thread.backgroundTasks == 1 }
+            client.endSlowTurn()
+            _ = await waitUntil(timeout: 8) { thread.phase == .ready }
+            client.emitForTests(.background(tasks: 1, inTurn: false))
+            return (thread, client)
+        }
+
+        let (thread, client) = try await backgrounded("Run the tests")
+        try? await Task.sleep(for: .milliseconds(900))
+        XCTAssertTrue(thread.isWorkingInBackground)
+        XCTAssertEqual(notes(), [], "no early update")
+        XCTAssertFalse(thread.hasUnseenFinish, "nothing to review yet")
+        XCTAssertEqual(ProjectSpaces.status(of: thread).line, "Working in the background")
+        XCTAssertEqual(ProjectThreadsModel.build(for: space.id, shown: nil).rows.first?.group, .working)
+        XCTAssertTrue(ProjectMCPTools.listThreads(in: space.id).contains("Working in the background"), "the coordinator sees it too")
+
+        // The command ends; the agent starts a turn of its own about it. Still not done while it writes.
+        client.emitForTests(.background(tasks: 0, inTurn: false))
+        client.emitForTests(.background(tasks: 0, inTurn: true))
+        client.emitForTests(.messageChunk("All 12 tests passed."))
+        try? await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(notes(), [], "it is still writing")
+        client.emitForTests(.background(tasks: 0, inTurn: false))
+        _ = await waitUntil(timeout: 5) { !notes().isEmpty }
+        XCTAssertEqual(notes().count, 1, "one note, at the end")
+        XCTAssertTrue(notes().first?.contains("finished its turn without a report") == true, "\(notes())")
+        XCTAssertTrue(notes().first?.contains("All 12 tests passed.") == true, "with its last words: \(notes())")
+        XCTAssertFalse(thread.isWorkingInBackground)
+        XCTAssertTrue(thread.hasUnseenFinish)
+        XCTAssertEqual(ProjectSpaces.status(of: thread).line, "Ready")
+
+        // Another thread's note waits for a thread that works in the background, as for any working thread.
+        let (second, secondClient) = try await backgrounded("Build the site")
+        XCTAssertTrue(second.isWorkingInBackground)
+        XCTAssertNotNil(ProjectInbox.holdTime(space.id), "the first thread's note waits for the second")
+        // Its program ends: that's news at once.
+        secondClient.emitForTests(.exited(1))
+        _ = await waitUntil(timeout: 5) { notes().count == 2 }
+        XCTAssertTrue(notes().last?.contains("failed") == true, "\(notes())")
+        XCTAssertFalse(second.isWorkingInBackground)
+
+        // A command that never ends (a dev server) doesn't keep it "working" forever: the note says what still runs.
+        AgentPaneChat.maxBackgroundWait = .milliseconds(500)
+        let (third, _) = try await backgrounded("Start the server")
+        _ = await waitUntil(timeout: 5) { notes().count == 3 }
+        XCTAssertTrue(notes().last?.contains("still runs in the background") == true, "\(notes())")
+        XCTAssertFalse(third.isWorkingInBackground)
+    }
+
+    /// Resting closes the agent's program, and with it what the agent left running: not until that has ended.
+    func testAThreadDoesNotRestWhileItsCommandRunsInTheBackground() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []
+        let (controller, _, space) = try inboxProject("rest-site")
+        let settle = AgentPaneChat.backgroundSettle, rest = AgentPaneChat.restAfter
+        defer {
+            AgentPaneChat.backgroundSettle = settle
+            AgentPaneChat.restAfter = rest
+        }
+        AgentPaneChat.backgroundSettle = .milliseconds(200)
+        let thread = try await startPersonThread(controller, space.id, task: "[slow] Run the tests")
+        _ = await waitUntil(timeout: 8) { thread.phase == .running && thread.entries.count >= 2 }
+        AgentPaneChat.restAfter = 0.3
+        let client = try XCTUnwrap(rig.launcher.clients.last)
+        client.emitForTests(.background(tasks: 1, inTurn: true))
+        _ = await waitUntil(timeout: 3) { thread.backgroundTasks == 1 }
+        client.endSlowTurn()
+        _ = await waitUntil(timeout: 8) { thread.phase == .ready }
+        client.emitForTests(.background(tasks: 1, inTurn: false))
+        try? await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(thread.phase, .ready, "its program stays open")
+        XCTAssertTrue(client.isAlive)
+        client.emitForTests(.background(tasks: 0, inTurn: false))
+        let rested = await waitUntil(timeout: 5) { thread.phase == .resting }
+        XCTAssertTrue(rested, "done: it rests as usual")
+    }
+
     func testNotesAreBatchedHeldWhileBusyAndStopWithoutThePerson() async throws {
         _ = paneRig()
         let (controller, _, space) = try inboxProject("notes-site")

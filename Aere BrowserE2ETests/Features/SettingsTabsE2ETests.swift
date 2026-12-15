@@ -16,6 +16,11 @@ final class SettingsTabsE2ETests: AereE2ETestCase {
         try super.tearDownWithError()
     }
 
+    /// The transition for parts that must catch the window between two sizes. The curve starts fast, so of a 0.5 s switch
+    /// only the first ~0.2 s has an in-between size; a machine busy that long (several suites at once) jumped past it and
+    /// the part failed although the animation ran.
+    static let watchedTransition: TimeInterval = 3
+
     func resetSettingsHooks() {
         AereSettingsTabsView.transitionDuration = nil
         AereAppController.shared.settingsController?.window?.orderOut(nil)

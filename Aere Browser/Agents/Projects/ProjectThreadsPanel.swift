@@ -915,6 +915,11 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
     static let textX: CGFloat = 14 + 16 + 10
     static let lineFont = AereTheme.nsBodyFont(size: 12)
     static let titleFont = AereTheme.nsBodyFont(size: 13, weight: .medium)
+    private static let titleParagraph: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        return style
+    }()
     static var lineHeight: CGFloat { ceil(lineFont.ascender - lineFont.descender + lineFont.leading) + 1 }
 
     init() {
@@ -970,10 +975,14 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         setAccessibilityLabel(row.spoken)
         setAccessibilityValue(row.group.key)
         setAccessibilityHelp(row.line)
-        toolTip = row.line
+        toolTip = row.line.isEmpty ? row.title : row.title + "\n" + row.line
         let red = row.group == .needsYou
-        titleLabel.attributedStringValue = Self.highlighted(row.title, query: query, font: Self.titleFont,
-                                                            color: row.group == .resolved ? .inkSecondary : .ink)
+        let title = NSMutableAttributedString(attributedString: Self.highlighted(row.title, query: query, font: Self.titleFont,
+                                                                                 color: row.group == .resolved ? .inkSecondary : .ink))
+        // Styled text ignores the label's own line break mode: without this the title wrapped, so a long word was
+        // dropped whole and nothing said the title went on.
+        title.addAttribute(.paragraphStyle, value: Self.titleParagraph, range: NSRange(location: 0, length: title.length))
+        titleLabel.attributedStringValue = title
         lineLabel.attributedStringValue = Self.highlighted(row.line, query: query, font: Self.lineFont, color: red ? .accent : .inkSecondary)
         logo.logo = AgentBrandLogo.forAgent(row.kind.rawValue)
         timeLabel.stringValue = row.since.map { AgentsSideRowView.ago($0) } ?? ""
@@ -1005,6 +1014,14 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
 
     /// The row's title (tests).
     var titleText: String { titleLabel.stringValue }
+    /// The title's and the time's frames, and how the title ends when it's too long (tests).
+    var titleFrame: NSRect { titleLabel.frame }
+    var timeFrame: NSRect { timeLabel.frame }
+    var titleLineBreakMode: NSLineBreakMode? {
+        let text = titleLabel.attributedStringValue
+        guard text.length > 0 else { return nil }
+        return (text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.lineBreakMode
+    }
     /// The row's status line (tests).
     var lineText: String { lineLabel.stringValue }
     /// The ranges of the title underlined as matches (tests).
@@ -1220,9 +1237,11 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         super.layout()
         let pad = Self.pad
         let x = Self.textX
-        let timeWidth: CGFloat = 44
+        // Only as wide as what it says ("now", "5m", "12 Dec"): the title gets the rest of the row.
+        let timeWidth = timeLabel.stringValue.isEmpty ? 0 : ceil(timeLabel.attributedStringValue.size().width) + 4
         timeLabel.frame = NSRect(x: bounds.width - pad - timeWidth, y: 11, width: timeWidth, height: 15)
-        let titleRoom = timeLabel.frame.minX - 8 - x - 18
+        // After the title: 4 pt, the agent's logo (12 pt), and a gap before the time.
+        let titleRoom = timeLabel.frame.minX - (timeWidth > 0 ? 6 : 0) - x - 16
         let titleWidth = min(titleRoom, ceil(titleLabel.attributedStringValue.size().width) + 4)
         titleLabel.frame = NSRect(x: x, y: 9, width: max(20, titleWidth), height: 18)
         logo.frame = NSRect(x: titleLabel.frame.maxX + 4, y: 12, width: 12, height: 12)

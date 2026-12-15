@@ -10,7 +10,8 @@
 //    is kept (on disk) until the coordinator chat starts (`coordinatorReady`). Permission cards are made then for the
 //    questions that still wait (answered ones need none).
 //  - **Safety net.** A thread whose turn ends without a `report`, while the person wasn't watching it, gets an "ended"
-//    card with its last words (`turnEnded`).
+//    card with its last words (`turnEnded`). A thread that left a command running in the background hasn't ended:
+//    its card and note wait until the command, and the agent's follow-up on it, are over (`AgentPaneChat`).
 //  - **Short notes for the coordinator agent.** When a thread reports or ends, the coordinator agent gets one compact
 //    line (thread, what happened, a few hundred characters of outcome, whether it waits for the person). Lines that land
 //    close together go as one message, and only while the coordinator is idle; never a transcript (it reads a thread
@@ -135,7 +136,10 @@ enum ProjectInbox {
 
     /// A project chat's turn ended. A thread that didn't report, and that the person wasn't watching, gets an "ended"
     /// card and a note for the coordinator; the coordinator's own turn ending lets waiting notes go.
-    static func turnEnded(_ chat: AgentPaneChat, outcome: AgentPaneChat.TurnOutcome) {
+    ///
+    /// A turn that left a command running in the background isn't the thread's end: the chat calls this when the command,
+    /// and what the agent does about it, is over (or with `stillInBackground` when that takes too long).
+    static func turnEnded(_ chat: AgentPaneChat, outcome: AgentPaneChat.TurnOutcome, stillInBackground: Bool = false) {
         guard let project = chat.projectSpaceID else { return }
         if chat.isCoordinator {
             scheduleDelivery(project, after: .seconds(1))
@@ -158,7 +162,9 @@ enum ProjectInbox {
         }
         let shown = AgentAttentionCaption.singleLine(text, limit: endedCharacters)
         post(AgentPaneCard(kind: .ended(thread: chat.projectKey, from: ProjectCoordinator.threadLabel(chat), text: shown, how: how)), in: project)
-        tellCoordinator(about: chat, what: how == "Failed" ? "failed" : "finished its turn without a report", text: shown)
+        let what = stillInBackground ? "ended its turn without a report; a command it started still runs in the background"
+            : "finished its turn without a report"
+        tellCoordinator(about: chat, what: how == "Failed" ? "failed" : what, text: shown)
         noteAway(project, "\(ProjectCoordinator.threadLabel(chat)) \(how == "Failed" ? "failed" : "finished"): \(AgentAttentionCaption.singleLine(shown, limit: 140))")
         awayDigestIfQuiet(project)
     }
@@ -204,10 +210,10 @@ enum ProjectInbox {
         guard !urgent.contains(project), let since = heldSince[project] else { return nil }
         let left = maxHold - now.timeIntervalSince(since)
         guard left > 0 else { return nil }
-        // Working: a turn running or waiting for its slot, not stopped on the person's answer.
+        // Working: a turn running or waiting for its slot, or work left in the background; not stopped on the person's answer.
         let senders = heldFrom[project] ?? []
         let working = ProjectSpaces.threads(in: project).contains {
-            !senders.contains($0.projectKey) && $0.isBusy && $0.pendingPermission == nil
+            !senders.contains($0.projectKey) && ($0.isBusy || $0.isWorkingInBackground) && $0.pendingPermission == nil
         }
         guard working else { return nil }
         return min(.milliseconds(Int(left * 1000)), holdRecheck)
@@ -325,7 +331,7 @@ enum ProjectInbox {
     static func awayDigestIfQuiet(_ project: UUID) {
         guard awaySince != nil || !isAppActive(), !ProjectSpaces.isMuted(project),
               let lines = awayLines[project], !lines.isEmpty,
-              !ProjectSpaces.threads(in: project).contains(where: \.isBusy),
+              !ProjectSpaces.threads(in: project).contains(where: { $0.isBusy || $0.isWorkingInBackground }),
               let name = AereProjects.project(project)?.name else { return }
         digested.insert(project)
         AgentAttentionSignals.system.postNote(identifier: digestID(project), title: AgentAttentionCaption.singleLine(name, limit: 60),

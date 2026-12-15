@@ -474,6 +474,10 @@ nonisolated public enum AgentChatEvent: Sendable, Equatable {
     case historyLoaded
     /// The current prompt's turn ended.
     case turnEnded(AgentChatStopReason)
+    /// What the agent still does on its own outside a prompt: how many commands it left running in the background (the
+    /// whole number, each time it changes), and whether it is in a turn now, its own follow-up turns included (they come
+    /// after such a command ends, with the usual events but no `turnEnded`).
+    case background(tasks: Int, inTurn: Bool)
     /// Something went wrong that the person should see (one line, already cleaned); the chat may continue.
     case failed(String)
     /// The agent program ended (exit status, or nil when it was killed). Always the last event.

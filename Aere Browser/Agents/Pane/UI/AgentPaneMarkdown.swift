@@ -813,7 +813,52 @@ final class AgentPaneTableBlockView: FlippedDrawnView {
         }
         setAccessibilityValue(([header] + rows).map { $0.joined(separator: " | ") }.joined(separator: "\n"))
         measuredWidth = -1
+        columnNeeds = nil
         needsLayout = true
+    }
+
+    /// A label draws its text this much inside its frame, left and right together.
+    private static let labelInset: CGFloat = 4
+    /// A column asks for at most this much by itself (a longer word, such as a web address, may break).
+    private static let widestColumn: CGFloat = 260
+    /// What each column wants: all of its text on one line, and the least that keeps every word whole. Measured once
+    /// per content, not per width.
+    private var columnNeeds: [(natural: CGFloat, least: CGFloat)]?
+    /// The columns as laid out (tests).
+    var columnWidthsForTests: [CGFloat] { columnWidths }
+
+    /// The widest piece of `text` that a line can't be broken inside (a word; one character in Chinese or Japanese).
+    static func longestWordWidth(_ text: NSAttributedString) -> CGFloat {
+        let string = text.string as NSString
+        guard string.length > 0, let pieces = CFStringTokenizerCreate(nil, string, CFRange(location: 0, length: string.length),
+                                                                      kCFStringTokenizerUnitLineBreak, nil) else { return 0 }
+        var widest: CGFloat = 0
+        while !CFStringTokenizerAdvanceToNextToken(pieces).isEmpty {
+            let piece = CFStringTokenizerGetCurrentTokenRange(pieces)
+            var range = NSRange(location: piece.location, length: piece.length)
+            // The space after a word hangs past the line's end.
+            while range.length > 0, let last = Unicode.Scalar(string.character(at: NSMaxRange(range) - 1)),
+                  CharacterSet.whitespacesAndNewlines.contains(last) { range.length -= 1 }
+            if range.length > 0 { widest = max(widest, text.attributedSubstring(from: range).size().width) }
+        }
+        return ceil(widest)
+    }
+
+    private func needs(columns: Int) -> [(natural: CGFloat, least: CGFloat)] {
+        if let columnNeeds { return columnNeeds }
+        let around = Self.cellPadding * 2 + Self.labelInset
+        var needs = Array(repeating: (natural: CGFloat(40), least: CGFloat(40)), count: columns)
+        for row in cells {
+            for (c, field) in row.enumerated() where c < columns {
+                let text = field.attributedStringValue
+                needs[c].natural = max(needs[c].natural, min(Self.widestColumn, ceil(text.size().width) + around))
+                needs[c].least = max(needs[c].least, min(Self.widestColumn, Self.longestWordWidth(text) + around))
+            }
+        }
+        // Text that wraps isn't squeezed below 70 pt, even when its words are short.
+        needs = needs.map { (natural: max($0.natural, $0.least), least: max($0.least, min($0.natural, 70))) }
+        columnNeeds = needs
+        return needs
     }
 
     private func measure(_ width: CGFloat) {
@@ -822,21 +867,18 @@ final class AgentPaneTableBlockView: FlippedDrawnView {
         let columns = header.count
         guard columns > 0 else { columnWidths = []; rowHeights = []; return }
         let pad = Self.cellPadding * 2
-        var natural = Array(repeating: CGFloat(40), count: columns)
-        for row in cells {
-            for (c, field) in row.enumerated() where c < columns {
-                natural[c] = max(natural[c], min(260, ceil(field.attributedStringValue.size().width) + pad))
-            }
-        }
-        let total = natural.reduce(0, +)
+        let needs = needs(columns: columns)
+        let total = needs.reduce(0) { $0 + $1.natural }
+        let least = needs.reduce(0) { $0 + $1.least }
         if total < width {
             // Spread the spare room so the table fills the answer's width.
             let extra = (width - total) / CGFloat(columns)
-            columnWidths = natural.map { $0 + extra }
+            columnWidths = needs.map { $0.natural + extra }
         } else {
-            // Squeeze long columns down to a fair share, but never below 70 pt (then it scrolls).
-            let fair = max(70, width / CGFloat(columns))
-            columnWidths = natural.map { min($0, max(fair, 70)) }
+            // Every column keeps its longest word whole, and the room left goes to the columns with more text to show.
+            // When even that doesn't fit, the table scrolls sideways.
+            let share = total > least ? max(0, width - least) / (total - least) : 0
+            columnWidths = needs.map { $0.least + ($0.natural - $0.least) * share }
         }
         rowHeights = cells.map { row in
             row.enumerated().reduce(CGFloat(18)) { best, pair in

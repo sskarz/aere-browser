@@ -225,7 +225,7 @@ struct ProjectThreadsModel: Equatable {
             var since: Date?
             switch status.kind {
             case .needsYou: group = .needsYou; since = chat.turnStartedAt ?? chat.lastTurnEndedAt
-            case .working, .starting, .waiting: group = .working; since = chat.turnStartedAt
+            case .working, .starting, .waiting: group = .working; since = chat.turnStartedAt ?? (chat.isWorkingInBackground ? chat.lastTurnEndedAt : nil)
             default: group = .idle; since = chat.lastTurnEndedAt
             }
             let own = reportsOf(chat.projectKey)
@@ -234,7 +234,7 @@ struct ProjectThreadsModel: Equatable {
             case .waiting, .failed, .resting: status.line
             case .starting: chat.entries.isEmpty ? status.line : nil
             // (Play-test) A thread that is thinking between tools said "Starting…".
-            case .working: "Working…"
+            case .working: chat.isWorkingInBackground ? "Working in the background…" : "Working…"
             default: nil
             }
             let line = statusLine(question: group == .needsYou ? status.line : nil, status: statusText(chat.projectKey),

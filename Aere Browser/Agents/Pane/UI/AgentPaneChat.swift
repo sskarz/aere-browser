@@ -384,6 +384,29 @@ final class AgentPaneChat {
     var reportedThisTurn = false
     /// (Review) The person pressed Stop this turn (a cancel the agent reports on its own isn't theirs).
     private var stopAskedThisTurn = false
+    // (2026-12-15) Background work: a thread that leaves a command running ends its turn at once, and Claude Code starts
+    // a turn of its own when the command ends. Such a thread isn't finished: its project hears about it only then.
+
+    /// Commands the agent left running in the background, as it last said (0 for agents that don't say).
+    private(set) var backgroundTasks = 0
+    /// The agent is in a turn, one it started by itself included (only agents that say so).
+    private var agentInTurn = false
+    /// How a project thread's finished turn waits for what it left in the background.
+    private enum BackgroundHold {
+        case none, waiting
+        /// It took longer than `maxBackgroundWait`: its project was told that much, and hears again when it ends.
+        case overdue
+    }
+    private var backgroundHold = BackgroundHold.none
+    private var backgroundSettling: Task<Void, Never>?
+    private var backgroundTimer: Task<Void, Never>?
+    /// The turn ended, but the thread still works: something it started runs on, or the agent follows up on it.
+    var isWorkingInBackground: Bool { backgroundHold == .waiting }
+    /// After the last command ended: how long the agent has to start its follow-up turn before the thread counts as done.
+    static var backgroundSettle: Duration = .seconds(3)
+    /// A command that never ends (a dev server) doesn't keep its thread "working" forever.
+    static var maxBackgroundWait: Duration = .seconds(15 * 60)
+
     /// (Project Spaces, step 3) The thread's number in its project ("t3" to the project tools); nil for the coordinator
     /// and chats outside a project.
     var projectThreadNumber: Int?
@@ -1000,6 +1023,8 @@ final class AgentPaneChat {
         sessionOnDisk = true
         reportedThisTurn = false
         stopAskedThisTurn = false
+        // This turn's end says it all now.
+        endBackgroundHold()
         setPhase(.running)
         turnStartedAt = Date()
         lastChunkAt = nil
@@ -1206,14 +1231,72 @@ final class AgentPaneChat {
         }
         turnStartedAt = nil
         lastTurnEndedAt = Date()
-        if !isOnScreen() { hasUnseenFinish = true }
+        if outcome == .finished, backgroundTasks > 0, projectSpaceID != nil, !isCoordinator {
+            backgroundHold = .waiting
+            backgroundTimer = Task { [weak self] in
+                try? await Task.sleep(for: Self.maxBackgroundWait)
+                guard !Task.isCancelled else { return }
+                self?.backgroundWaitIsOver()
+            }
+        }
+        let waitsForBackground = isWorkingInBackground
+        if !isOnScreen(), !waitsForBackground { hasUnseenFinish = true }
         releaseSlot()
         cancelAllPermissions(client)
         // (2026-12-13) The chooser's "2 h ago" counts from the last turn, not the chat's start.
         if let agentSessionID, let last = AgentPaneLastChat.load(), last.sessionID == agentSessionID { AgentPaneLastChat.save(last) }
         if phase == .running { setPhase(.ready) }
         ProjectCoordinator.persist(self)
-        ProjectInbox.turnEnded(self, outcome: outcome)
+        if !waitsForBackground { ProjectInbox.turnEnded(self, outcome: outcome) }
+    }
+
+    /// The agent said what it still does outside a prompt.
+    private func backgroundChanged(tasks: Int, inTurn: Bool) {
+        backgroundTasks = tasks
+        agentInTurn = inTurn
+        if phase == .ready { scheduleRest() }
+        guard backgroundHold != .none, phase == .ready || phase == .resting else { return }
+        guard tasks == 0, !inTurn else {
+            backgroundSettling?.cancel()
+            backgroundSettling = nil
+            return
+        }
+        backgroundSettling?.cancel()
+        backgroundSettling = Task { [weak self] in
+            try? await Task.sleep(for: Self.backgroundSettle)
+            guard !Task.isCancelled else { return }
+            self?.backgroundWorkEnded()
+        }
+    }
+
+    /// Nothing runs any more and the agent has said its last word: the thread finished now.
+    private func backgroundWorkEnded() {
+        guard backgroundHold != .none else { return }
+        endBackgroundHold()
+        if phase == .ready { scheduleRest() }
+        finishActivity()
+        revealAll()
+        lastTurnEndedAt = Date()
+        if !isOnScreen() { hasUnseenFinish = true }
+        onChange?(.phase)
+        ProjectCoordinator.persist(self)
+        ProjectInbox.turnEnded(self, outcome: .finished)
+    }
+
+    private func backgroundWaitIsOver() {
+        guard backgroundHold == .waiting else { return }
+        backgroundHold = .overdue
+        if !isOnScreen() { hasUnseenFinish = true }
+        onChange?(.phase)
+        ProjectInbox.turnEnded(self, outcome: .finished, stillInBackground: true)
+    }
+
+    private func endBackgroundHold() {
+        backgroundTimer?.cancel()
+        backgroundTimer = nil
+        backgroundSettling?.cancel()
+        backgroundSettling = nil
+        backgroundHold = .none
     }
 
     // MARK: Settings (model, mode, thinking)
@@ -1483,6 +1566,8 @@ final class AgentPaneChat {
             // `prompt`'s answer ends the turn; this marks where its events end in the stream (#1747).
             clientSendsTurnEnded = true
             turnEndsSeen += 1
+        case .background(let tasks, let inTurn):
+            backgroundChanged(tasks: tasks, inTurn: inTurn)
         case .failed(let message):
             appendEntry(.notice(text: AgentAttentionCaption.singleLine(message, limit: 300), isProblem: true))
         case .exited(let code):
@@ -1498,7 +1583,7 @@ final class AgentPaneChat {
             appendEntry(.notice(text: why, isProblem: true))
             // (Review) A crash mid-turn is the safety net's most important case: `fail` below ends the phase, so the
             // prompt's own failure path returns early and never reaches `endTurn`.
-            let wasInTurn = turnStartedAt != nil || phase == .running
+            let wasInTurn = turnStartedAt != nil || phase == .running || backgroundHold != .none
             turnStartedAt = nil
             if !permissionQueue.isEmpty {
                 let waiting = permissionQueue
@@ -1920,7 +2005,8 @@ final class AgentPaneChat {
 
     private func scheduleRest() {
         cancelRest()
-        guard canRest, onlyLocalQuestionsWait, Self.restAfter > 0 else { return }
+        // Closing the program would end what it runs in the background.
+        guard backgroundTasks == 0, !agentInTurn, !isWorkingInBackground, canRest, onlyLocalQuestionsWait, Self.restAfter > 0 else { return }
         restTimer = Timer.scheduledTimer(withTimeInterval: Self.restAfter, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { _ = self?.rest() }
         }
@@ -1937,6 +2023,9 @@ final class AgentPaneChat {
     func rest() -> Bool {
         guard phase == .ready, canRest, onlyLocalQuestionsWait, let client else { return false }
         cancelRest()
+        endBackgroundHold()
+        backgroundTasks = 0
+        agentInTurn = false
         restCount += 1
         eventsTask?.cancel()
         eventsTask = nil
@@ -2082,6 +2171,9 @@ final class AgentPaneChat {
 
     /// Stops the process, revokes the key, closes the session (the transcript and phase stay).
     private func shutDownAgent() {
+        endBackgroundHold()
+        backgroundTasks = 0
+        agentInTurn = false
         revealAll()
         attachments.removeAll()
         releaseSlot()

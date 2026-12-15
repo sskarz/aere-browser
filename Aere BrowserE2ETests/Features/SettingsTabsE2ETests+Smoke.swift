@@ -125,7 +125,7 @@ extension SettingsTabsE2ETests {
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let (window, view) = openSettings()
         defer { window.orderOut(nil) }
-        AereSettingsTabsView.transitionDuration = 0.5
+        AereSettingsTabsView.transitionDuration = Self.watchedTransition
         let startFrame = window.frame
         let startHeight = contentHeight(window)
         // The tab whose height differs most from the open page (General's height changes as rows are added, #1409).
