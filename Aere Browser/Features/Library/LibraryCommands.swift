@@ -127,7 +127,12 @@ extension BrowserWindowController {
 
     /// Reads the stored lists (archived Easels and Notes, note text, captures) and merges them into the card.
     private func loadLibraryStored(into card: LibraryCard, profileID: UUID, generation: Int, started: CFAbsoluteTime) {
-        guard !isIncognito, let store = workspace.store else { return }
+        guard !isIncognito, let store = workspace.store else {
+            // Nothing stored to wait for: what is live is all there is.
+            card.hasStoredContent = true
+            card.updateContent { _ in }
+            return
+        }
         let captureStore = workspace.captures
         Task { [weak self, weak card] in
             guard let self else { return }
@@ -139,6 +144,7 @@ extension BrowserWindowController {
             async let visits = self.workspace.historyEntries(profileID: profileID, limit: Self.libraryHistoryLimit)
             let (archivedRecords, noteSummaries, captureRecords, visitHits) = await (archived, summaries, captures, visits)
             guard let card, self.library.generation == generation, self.libraryCard === card else { return }
+            card.hasStoredContent = true
             card.updateContent { content in
                 var next = self.libraryLiveContent(profileID: profileID)
                 self.mergeLibraryStored(into: &next, archived: archivedRecords, summaries: noteSummaries, captures: captureRecords,
@@ -336,6 +342,23 @@ extension BrowserWindowController {
             guard let self else { return }
             self.dismissOverlay()
             _ = self.openTab(url: entry.hit.url)
+        }
+        // (2026-12-15) The create pill: like File ▸ New Note / New Sketchbook / Capture Region, from the drawer. The drawer
+        // closes with its exit motion first, so the new item is selected (and a note has the insertion point) after it.
+        actions.create = { [weak self] section in
+            guard let self, !self.isIncognito else { return }
+            switch section {
+            case .notes:
+                self.dismissOverlay()
+                self.newNote()
+            case .easels:
+                self.dismissOverlay()
+                self.newEasel()
+            case .captures:
+                self.captureRegion()  // closes the drawer itself before the picker comes up
+            case .downloads, .history:
+                break
+            }
         }
         actions.openEasel = { [weak self, weak card] entry in self?.openFromLibrary(id: entry.id, card: card) }
         actions.openNote = { [weak self, weak card] entry in self?.openFromLibrary(id: entry.id, card: card) }
