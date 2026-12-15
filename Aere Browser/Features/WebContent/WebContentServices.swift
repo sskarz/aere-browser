@@ -204,6 +204,8 @@ final class WebContentServices: WebContentConfigurator {
 
     /// Number of user-script rebuilds (tests).
     private(set) var userScriptRebuilds = 0
+    /// (Perf 2026-12-15) Rebuilds skipped because the web view already had exactly the scripts it would get (tests).
+    private(set) var unchangedUserScriptRebuilds = 0
 
     /// Rebuilds a web view's user scripts: Aere's page scripts (and the M12e notification shim), then the profile's
     /// Boosts. (Extension content scripts are injected by the extension controller, not as user scripts, so they are
@@ -212,13 +214,36 @@ final class WebContentServices: WebContentConfigurator {
         rebuildUserScripts(of: tab, targetURL: tab.webView?.url ?? tab.state.url)
     }
 
+    /// (Perf 2026-12-15) Runs on every main-frame navigation decision (`tab(_:willNavigateTo:)`), fragment jumps and
+    /// reloads included. The scripts are built into a scratch controller first (the same calls in the same order) and
+    /// the tab's controller is only cleared and refilled when they differ from what it already holds: each add sends
+    /// the script's whole source (about 100 KB in all) to every web process using the controller, for nothing when the
+    /// list is the same. A script added some other way makes the lists differ, so it is still cleared as before.
     private func rebuildUserScripts(of tab: WebKitTab, targetURL: URL?) {
         guard let controller = tab.webView?.configuration.userContentController else { return }
+        let scratch = WKUserContentController()
+        engine.addPageScripts(to: scratch, for: tab)
+        addBoostScripts(to: scratch, profileID: tab.profile.id)
+        addDynamicUserScripts(to: scratch, for: tab, url: targetURL)
+        let wanted = scratch.userScripts
+        if Self.sameUserScripts(controller.userScripts, wanted) {
+            unchangedUserScriptRebuilds += 1
+            return
+        }
         controller.removeAllUserScripts()
-        engine.addPageScripts(to: controller, for: tab)
-        addBoostScripts(to: controller, profileID: tab.profile.id)
-        addDynamicUserScripts(to: controller, for: tab, url: targetURL)
+        for script in wanted { controller.addUserScript(script) }
         userScriptRebuilds += 1
+    }
+
+    /// Same scripts in the same order: source, injection time and frames. (A script's world can't be read back from a
+    /// `WKUserScript`; every feature's scripts live in one fixed world and no two worlds get the same source.)
+    static func sameUserScripts(_ current: [WKUserScript], _ wanted: [WKUserScript]) -> Bool {
+        guard current.count == wanted.count else { return false }
+        for (a, b) in zip(current, wanted) where a !== b {
+            guard a.injectionTime == b.injectionTime, a.isForMainFrameOnly == b.isForMainFrameOnly,
+                  a.source == b.source else { return false }
+        }
+        return true
     }
 
     private func boostDidChange(_ change: BoostLibrary.Change) {

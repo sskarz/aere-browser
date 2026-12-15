@@ -298,6 +298,9 @@ final class AskAutoSubmitter {
                 "openedPath": openedPath,
                 "baseCount": baseCount,
                 "initialCount": initialCount ?? 0,
+                // (Perf 2026-12-15) When the page's count is read below (the script skips the whole-page read otherwise).
+                "countFirst": initialCount == nil,
+                "countBase": phase == .start && sendTries == 0 && refills == 0,
                 "hosts": plan.hosts,
                 "composerSelectors": plan.composerSelectors,
                 "sendSelectors": plan.sendSelectors,
@@ -474,7 +477,12 @@ final class AskAutoSubmitter {
         const ours = holdsQuestion || (weFilled && inBox.length > 0);
         // How often the question shows on the page outside any message box (a box hidden behind a dialog is still in
         // innerText and must not read as a sent question).
-        const shown = (() => {
+        // (Perf 2026-12-15) Read only when something asks for it, at most once a step: `document.body.innerText` lays out
+        // and walks the whole page, every tick, while the provider's page is still loading too. Native code asks for
+        // the count only on the first look (`countFirst`) and, before any send, when there is a box (`countBase`);
+        // without those arguments it is always read, as before.
+        let shownCache = -1;
+        const shown = () => shownCache >= 0 ? shownCache : (shownCache = (() => {
             if (!needle) return 0;
             const body = norm(document.body ? document.body.innerText : "");
             let n = body.split(needle).length - 1;
@@ -482,7 +490,11 @@ final class AskAutoSubmitter {
             if (composer && !isField(composer)) boxes.add(composer);
             for (const el of boxes) if (el.getClientRects().length) n -= norm(el.innerText || "").split(needle).length - 1;
             return Math.max(0, n);
-        })();
+        })());
+        const reportsCount = typeof countFirst === "undefined" || typeof countBase === "undefined"
+            || countFirst === true || (countBase === true && !!composer);
+        // Read here, before this step fills or sends anything, when native code uses it (the same moment as before).
+        if (reportsCount) shown();
         // The page is writing an answer (a visible Stop button).
         const answering = () => !!query('button, [role="button"]').find(b => visible(b)
             && /^\\s*stop\\b|stop (generating|response|streaming)/i.test([b.getAttribute("aria-label"), b.getAttribute("data-testid"), b.getAttribute("title"), (b.innerText || "").slice(0, 30)].join(" ")));
@@ -494,7 +506,7 @@ final class AskAutoSubmitter {
         const out = (s) => {
             // Remember a send in this document: a step that answered too late for Aere still sent it.
             if (s === "clicked" || s === "entered") globalThis.__aereAskSent = {mark, s, path: here};
-            return {s, path: here, count: shown, composer: !!composer};
+            return {s, path: here, count: reportsCount ? shown() : 0, composer: !!composer};
         };
         const strip = (p) => p.replace(/\\/+$/, "") || "/";
         const movedFrom = (p) => p !== "" && strip(here) !== strip(p);
@@ -503,7 +515,7 @@ final class AskAutoSubmitter {
         if (phase === "verify") {
             // Any sign it was sent wins, whatever the box holds (a search box keeps the query; a provider can put the
             // text back after a hiccup).
-            if (movedFrom(basePath) || shown > baseCount || answering()) return out("sent");
+            if (movedFrom(basePath) || shown() > baseCount || answering()) return out("sent");
             if (!ours) {
                 // The provider took it and asks for a sign-in first (it keeps the question for after).
                 if (loginPage()) return out("sent");
@@ -514,7 +526,7 @@ final class AskAutoSubmitter {
             if (!pressAgain) return out("stillThere");
         } else {
             // The address sent it (the page shows it more often than when Aere first looked, or is answering).
-            if (mayBeSent && (answering() || (shown > 0 && (watch || shown > initialCount || movedFrom(openedPath))))) return out("sent");
+            if (mayBeSent && (answering() || (shown() > 0 && (watch || shown() > initialCount || movedFrom(openedPath))))) return out("sent");
             if (loginPage()) return out("login");
             if (!composer) {
                 if (behindDialog()) return out("blocked");

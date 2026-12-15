@@ -46,7 +46,7 @@ nonisolated enum FilterListConverter {
             }
             if let urlRegex {
                 let target = FilterListConverter.matchTarget(for: url)
-                guard let regex = try? NSRegularExpression(pattern: urlRegex, options: [.caseInsensitive]),
+                guard let regex = FilterRegexCache.regex(urlRegex, options: [.caseInsensitive]),
                       regex.firstMatch(in: target, range: NSRange(target.startIndex..., in: target)) != nil else {
                     return false
                 }
