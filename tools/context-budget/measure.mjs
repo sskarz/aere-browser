@@ -3,6 +3,7 @@
 //
 //   node tools/context-budget/measure.mjs                    baseline, coordinator and thread runs, then the checks
 //   node tools/context-budget/measure.mjs --model <id>       pass a model to the harness (default: the person's own)
+//   node tools/context-budget/measure.mjs --tool-search      keep Claude Code's tool search on (MCP tools load on demand)
 //   node tools/context-budget/measure.mjs --out <dir>        where report.json / report.md go (default /tmp/aere-context-budget)
 //   node tools/context-budget/measure.mjs --stub <fixture> <log>   (internal) the recording MCP server
 //
@@ -34,7 +35,8 @@ import { createInterface } from 'node:readline';
 const here = dirname(fileURLToPath(import.meta.url));
 
 // Token budgets for what Aere adds once, on the first request (tools + server instructions), measured by the API.
-const BUDGET = { coordinator: 6000, thread: 5000 };
+// Measured with tool search off (every tool in the prompt, as most harnesses do), 2026-12-15, plus headroom.
+const BUDGET = { coordinator: 9000, thread: 7600 };
 // Later turns: cache hit ratio may trail the harness alone by at most this, and add at most this many uncached tokens more.
 const HIT_SLACK = 0.03;
 const UNCACHED_SLACK = 200;
@@ -109,7 +111,7 @@ function usageOf(event) {
   return { input, creation, read, total: input + creation + read, output: u.output_tokens ?? 0, id: event.message.id };
 }
 
-async function runSession(name, { fixture, model, work }) {
+async function runSession(name, { fixture, model, work, toolSearch }) {
   const dir = join(work, name);
   mkdirSync(dir, { recursive: true });
   const log = join(dir, 'mcp.log');
@@ -126,7 +128,9 @@ async function runSession(name, { fixture, model, work }) {
   const prompts = TURNS.map((t) => t ?? note);
 
   let rejectTurn;
-  const child = spawn('claude', args, { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
+  // Tool search off by default: Claude Code would otherwise defer MCP tools, hiding most of their cost.
+  const env = toolSearch ? process.env : { ...process.env, ENABLE_TOOL_SEARCH: 'false' };
+  const child = spawn('claude', args, { cwd: dir, env, stdio: ['pipe', 'pipe', 'pipe'] });
   let stderr = '';
   child.stderr.on('data', (d) => { stderr += d; });
   child.stdin.on('error', () => {}); // EPIPE when claude died: the close handler reports it
@@ -245,14 +249,15 @@ async function main() {
   if (argv[0] === '--stub') return runStub(argv[1], argv[2]);
   const opt = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined; };
   const model = opt('--model');
+  const toolSearch = argv.includes('--tool-search');
   const out = opt('--out') ?? '/tmp/aere-context-budget';
   mkdirSync(out, { recursive: true });
   const work = mkdtempSync(join(tmpdir(), 'aere-context-budget-'));
   const runs = {};
   try {
-    runs.baseline = await runSession('baseline', { model, work });
-    runs.coordinator = await runSession('coordinator', { fixture: join(here, 'fixtures', 'coordinator.json'), model, work });
-    runs.thread = await runSession('thread', { fixture: join(here, 'fixtures', 'thread.json'), model, work });
+    runs.baseline = await runSession('baseline', { model, work, toolSearch });
+    runs.coordinator = await runSession('coordinator', { fixture: join(here, 'fixtures', 'coordinator.json'), model, work, toolSearch });
+    runs.thread = await runSession('thread', { fixture: join(here, 'fixtures', 'thread.json'), model, work, toolSearch });
   } catch (error) {
     console.error(String(error?.message ?? error));
     process.exitCode = 2;
@@ -261,7 +266,7 @@ async function main() {
     rmSync(work, { recursive: true, force: true });
   }
   const checks = ['coordinator', 'thread'].map((role) => check(runs.baseline, runs[role], role));
-  const report = { at: new Date().toISOString(), model: model ?? null, budget: BUDGET, runs, totals: Object.fromEntries(Object.entries(runs).map(([k, v]) => [k, sum(v)])), checks };
+  const report = { at: new Date().toISOString(), model: model ?? null, toolSearch, budget: BUDGET, runs, totals: Object.fromEntries(Object.entries(runs).map(([k, v]) => [k, sum(v)])), checks };
   writeFileSync(join(out, 'report.json'), JSON.stringify(report, null, 2));
   const md = markdown(report);
   writeFileSync(join(out, 'report.md'), md);

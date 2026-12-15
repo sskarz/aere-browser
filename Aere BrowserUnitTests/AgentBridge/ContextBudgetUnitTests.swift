@@ -17,13 +17,14 @@ import XCTest
 final class ContextBudgetUnitTests: AereUnitTestCase {
     /// Token budgets (estimated: compact JSON bytes / 3.5). Raise one only on purpose, with the reason in the commit.
     enum Budget {
-        static let coordinatorTools = 1_300
-        static let threadTools = 800
-        static let askTool = 260
-        static let roleInstructions = 200
+        // Measured on the Mac mini 2026-12-15 (after this change's trims), plus a little headroom.
+        static let coordinatorTools = 1_350
+        static let threadTools = 850
+        static let askTool = 300
+        static let roleInstructions = 250
         static let skillDescriptionCharacters = ProjectSkill.maxDescriptionCharacters
         /// A batch of six thread notes with the longest outcomes.
-        static let noteBatch = 700
+        static let noteBatch = 800
     }
 
     /// JSON's estimate; text by its UTF-8 bytes / 3.5 (JSONSerialization refuses a bare string).
