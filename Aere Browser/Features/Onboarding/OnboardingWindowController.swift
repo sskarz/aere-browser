@@ -15,6 +15,7 @@
 
 import AppKit
 import Foundation
+import os
 import UniformTypeIdentifiers
 
 // MARK: - Window
@@ -239,23 +240,32 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// Where the importer looks: `--import-home=<path>` (tests and the demo); the real home folder in the app;
+    /// Where the importer looks (only browsers whose app is installed are offered): `--import-home=<path>` (tests and the demo); the real home folder in the app;
     /// under the test host without `--import-home` a folder that doesn't exist, so tests can never read the
     /// user's real browser data.
     static func sources(for options: AereLaunchOptions) -> ImportSources {
         if let home = options.importHome {
+            // With an install list the fixture acts like a real Mac.
             let installed = options.importInstalledApps
             return ImportSources(home: home, appLocator: { identifier in
                 installed.contains(identifier)
                     ? home.appendingPathComponent("Applications/\(identifier).app", isDirectory: true) : nil
-            })
+            }, requiresInstalledApp: !installed.isEmpty)
         }
         if options.isXCTestHost {
             return ImportSources(home: URL(fileURLWithPath: "/tmp/aere-no-import-home-\(options.storageID)", isDirectory: true),
                                  appLocator: { _ in nil })
         }
+        // The Applications folders are scanned at most once per import panel, and only if Launch Services misses.
+        let scanned = OSAllocatedUnfairLock<[String: URL]?>(initialState: nil)
         return ImportSources.live(appLocator: { identifier in
-            NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier)
+            if let app = InstalledApps.usable(NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier)) {
+                return app
+            }
+            return scanned.withLock { apps in
+                if apps == nil { apps = InstalledApps.inApplicationsFolders() }
+                return apps?[identifier]
+            }
         })
     }
 
