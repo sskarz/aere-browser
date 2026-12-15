@@ -1,0 +1,342 @@
+@testable import Aere_Browser
+import AereAgentKit
+import AppKit
+import XCTest
+
+/// (Agent experience PR A) A project's page: the 52 pt header and its path inside a thread, the right panel (Threads |
+/// Context, +, search, groups, its width and ⌥⌘P / ⌥⌘F), the New thread card, the Context tab, the empty page, a narrow
+/// window and an archived project. design.md "The project page", mockups 01–09 and 16.
+extension AgentPaneE2ETests {
+    private func pageProject(_ name: String, folder: Bool = true) throws -> (BrowserWindowController, NSWindow, Space) {
+        addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-skill-home-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        ProjectSkill.homeOverride = home
+        let defaults = AereSettings.shared.defaults
+        let width = defaults.object(forKey: BrowserWindowController.panelWidthKey)
+        let shown = defaults.object(forKey: BrowserWindowController.panelShownKey)
+        defaults.removeObject(forKey: BrowserWindowController.panelWidthKey)
+        defaults.removeObject(forKey: BrowserWindowController.panelShownKey)
+        addTeardownBlock {
+            ProjectSkill.homeOverride = nil
+            try? FileManager.default.removeItem(at: home)
+            MainActor.assumeIsolated {
+                BrowserWindowController.testPickedFolders = nil
+                let defaults = AereSettings.shared.defaults
+                if let width { defaults.set(width, forKey: BrowserWindowController.panelWidthKey) } else { defaults.removeObject(forKey: BrowserWindowController.panelWidthKey) }
+                if let shown { defaults.set(shown, forKey: BrowserWindowController.panelShownKey) } else { defaults.removeObject(forKey: BrowserWindowController.panelShownKey) }
+            }
+        }
+        paneUseProjectChatFolder()
+        let (controller, window) = try paneWindow()
+        let space = controller.currentSpace
+        if folder {
+            paneMakeProject(controller, space.id, folder: try makePlainFolder(name), name: name)
+        } else {
+            paneMakeProject(controller, space.id, folders: [], name: name)
+        }
+        ProjectSides.set(.agents, for: space.id)
+        addTeardownBlock { MainActor.assumeIsolated { paneRemoveProject(controller, space.id) } }
+        return (controller, window, space)
+    }
+
+    private func setWindowWidth(_ window: NSWindow, _ width: CGFloat) {
+        var frame = window.frame
+        frame.size.width = width
+        window.setFrame(frame, display: true)
+        window.layoutIfNeeded()
+    }
+
+    // MARK: The header and the empty page
+
+    func testAnEmptyProjectPageHasOneHeaderAndACentredStart() async throws {
+        _ = paneRig()
+        let (controller, window, space) = try pageProject("Aere Docs", folder: false)
+        setWindowWidth(window, 1_440)
+        _ = try await paneCoordinator(controller, space.id)
+        controller.refreshProjectDesk()
+        window.layoutIfNeeded()
+        let desk = controller.projectDesk
+        let header = desk.header
+
+        // One 52 pt header: stamp, name ⌄ (the project menu), the panel button and ×. No second title row.
+        XCTAssertEqual(header.frame.height, 52)
+        XCTAssertEqual(header.nameButton.title, "Aere Docs")
+        for id in ["aere.project.header.menu", "aere.project.header.panel", "aere.project.header.close"] {
+            XCTAssertNotNil(driver.findView(identifier: id, in: window), id)
+        }
+        XCTAssertTrue(header.backButton.isHidden)
+        XCTAssertTrue(header.needsYouPill.isHidden, "nothing needs the person")
+        let pane = try XCTUnwrap(controller.agentPaneController.view)
+        XCTAssertTrue(pane.titleLabel.isHidden || pane.titleLabel.stringValue.isEmpty, "the pane's own title row is gone")
+
+        // Empty: the 56 pt stamp, the 28 pt name, "Coordinator · <agent>" and a 640 pt composer.
+        XCTAssertFalse(pane.projectHero.isHidden)
+        XCTAssertEqual(pane.projectHero.stamp.frame.width, 56)
+        XCTAssertEqual(pane.projectHero.nameLabel.font?.pointSize, 28)
+        XCTAssertEqual(pane.projectHero.agentLabel.stringValue, "Coordinator · Claude Code")
+        XCTAssertEqual(pane.composer.placeholder, "What should we work on in Aere Docs?")
+        XCTAssertEqual(pane.composerCard.frame.width, 640, accuracy: 1)
+        XCTAssertNotNil(driver.findView(identifier: "aere.project.empty.changeInContext", in: window))
+        // A project's chat shows no folder / own-copy chips (they are in Context).
+        XCTAssertTrue(pane.composerCard.folderButton.isHidden)
+        XCTAssertTrue(pane.composerCard.copyButton.isHidden)
+
+        // The panel: 340 pt, Threads | Context, +, search, and the empty line.
+        let panel = desk.threadsPanel
+        XCTAssertEqual(panel.frame.width, 340, accuracy: 1)
+        XCTAssertTrue(panel.threadsTab.isSelected)
+        XCTAssertEqual(panel.search.placeholderAttributedString?.string ?? panel.search.placeholderString, "Search threads and artifacts")
+        XCTAssertEqual(panel.search.identifier?.rawValue, "aere.threads.search")
+        let empty = try XCTUnwrap(panel.emptyView)
+        XCTAssertEqual(empty.line, "Threads the coordinator starts show up here.")
+        empty.button.performClick(nil)
+        XCTAssertFalse(panel.newThreadCard.isHidden, "New thread opens the card")
+        panel.closeNewThreadCard()
+
+        // The chat column: at most 720 pt, centred.
+        let column = pane.transcript.convert(pane.transcript.bounds, to: nil)
+        XCTAssertLessThanOrEqual(column.width, 720 + 1)
+        await paneSnapshot(window, "agent-experience-a-empty-light")
+        await paneSnapshot(window, "agent-experience-a-empty-dark")
+    }
+
+    func testTheProjectMenuHasOnlyWhatAProjectIs() async throws {
+        _ = paneRig()
+        let (controller, _, space) = try pageProject("Menu site")
+        let menu = try XCTUnwrap(controller.projectMenu(space.id))
+        let ids = menu.items.compactMap { $0.identifier?.rawValue }
+        XCTAssertEqual(ids, ["aere.menu.project.rename", "aere.menu.project.icon", "aere.menu.project.folders", "aere.menu.muteProject",
+                             "aere.menu.project.archive"])
+        XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
+                       ["Rename…", "Change Icon…", "Folders…", "Mute Notifications", "Archive"])
+        for gone in ["aere.menu.project.coordinator", "aere.menu.project.showsFinished", "aere.menu.project.allowed"] {
+            XCTAssertNil(menu.item(withIdentifier: gone), gone)
+        }
+        // Folders… opens the panel's Context tab.
+        _ = try await paneCoordinator(controller, space.id)
+        menu.performActionForItem(at: menu.index(of: try XCTUnwrap(menu.item(withIdentifier: "aere.menu.project.folders"))))
+        XCTAssertEqual(controller.projectDesk.threadsPanel.tab, .context)
+    }
+
+    // MARK: The panel
+
+    func testANewThreadFromPlusStartsUnderWorkingAndSearchFindsIt() async throws {
+        let rig = paneRig()
+        let (controller, window, space) = try pageProject("Plus site")
+        setWindowWidth(window, 1_440)
+        _ = try await paneCoordinator(controller, space.id)
+        let panel = controller.projectDesk.threadsPanel
+        panel.reduceMotion = { true }
+
+        // + opens the card: a task, the agent chip and Start (off until there is a task).
+        panel.newThreadButton.performClick(nil)
+        let card = panel.newThreadCard
+        XCTAssertFalse(card.isHidden)
+        XCTAssertEqual(card.taskField.placeholderAttributedString?.string ?? card.taskField.placeholderString, "What should this thread do?")
+        XCTAssertFalse(card.startButton.isEnabled)
+        card.taskField.stringValue = "Write the FAQ"
+        card.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: card.taskField))
+        card.choose(.claude)
+        XCTAssertTrue(card.startButton.isEnabled)
+        card.startButton.performClick(nil)
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).count == 1 }
+        let thread = try XCTUnwrap(ProjectSpaces.threads(in: space.id).first)
+        XCTAssertFalse(thread.startedByCoordinator, "the person's thread, started as start_thread starts one")
+        XCTAssertTrue(card.isHidden)
+        _ = await waitUntil(timeout: 8) { thread.phase == .running || thread.entries.count >= 1 }
+        controller.refreshProjectDesk()
+        window.layoutIfNeeded()
+        XCTAssertEqual(panel.shownRows.count, 1)
+        XCTAssertEqual(panel.rows.first?.accessibilityIdentifier(), "aere.threads.row.0")
+        XCTAssertTrue([.working, .idle].contains(panel.shownRows.first?.group), "Working while it runs (the test agent answers at once)")
+        _ = rig
+
+        // Search: every word, any field, a flat list with the match underlined; no match says so with Clear.
+        ProjectThreadsSearch.debounce = .zero
+        addTeardownBlock { MainActor.assumeIsolated { ProjectThreadsSearch.debounce = .milliseconds(120) } }
+        panel.setQuery("faq")
+        XCTAssertEqual(panel.shownRows.map(\.title), ["t1 · Write the FAQ"])
+        XCTAssertEqual(panel.table.view(atColumn: 0, row: 0, makeIfNecessary: true)?.accessibilityIdentifier(), "aere.threads.matches")
+        let shown = try XCTUnwrap(panel.rows.first)
+        XCTAssertFalse(shown.highlightedTitleRanges.isEmpty, "the match is underlined")
+        panel.setQuery("zebra")
+        XCTAssertEqual(panel.noMatchView?.line, "Nothing matches “zebra”.")
+        panel.noMatchView?.clear.performClick(nil)
+        XCTAssertEqual(panel.query, "")
+        XCTAssertEqual(panel.shownRows.count, 1)
+
+        // ⌥⌘F focuses search; Esc clears it, then goes back to the composer. ⌥⌘P hides and shows the panel.
+        XCTAssertTrue(controller.perform(.searchThreads))
+        _ = await waitUntil(timeout: 2) { (window.firstResponder as? NSTextView)?.delegate as? NSTextField === panel.search }
+        panel.setQuery("faq")
+        XCTAssertTrue(controller.projectPageEscape())
+        XCTAssertEqual(panel.query, "")
+        XCTAssertTrue(controller.perform(.toggleProjectPanel))
+        XCTAssertFalse(controller.projectDesk.panelVisible)
+        XCTAssertFalse(AereSettings.shared.defaults.bool(forKey: BrowserWindowController.panelShownKey))
+        XCTAssertTrue(controller.perform(.toggleProjectPanel))
+        XCTAssertTrue(controller.projectDesk.panelVisible)
+        controller.openProjectPage(nil)
+        XCTAssertFalse(controller.perform(.toggleProjectPanel), "only on a project's page")
+    }
+
+    func testThePanelWidthIsClampedAndKept() async throws {
+        _ = paneRig()
+        let (controller, window, space) = try pageProject("Width site")
+        setWindowWidth(window, 1_440)
+        _ = try await paneCoordinator(controller, space.id)
+        controller.refreshProjectDesk()
+        let desk = controller.projectDesk
+        desk.threadsPanel.onWidthChanged?(600)
+        XCTAssertEqual(desk.panelWidth, ProjectThreadsPanel.maxWidth)
+        desk.threadsPanel.onWidthChanged?(100)
+        XCTAssertEqual(desk.panelWidth, ProjectThreadsPanel.minWidth)
+        desk.threadsPanel.onWidthChanged?(400)
+        window.layoutIfNeeded()
+        XCTAssertEqual(desk.threadsPanel.frame.width, 400, accuracy: 1)
+        XCTAssertEqual(AereSettings.shared.defaults.double(forKey: BrowserWindowController.panelWidthKey), 400)
+    }
+
+    func testFiveHundredThreadsScrollWithReusedRows() async throws {
+        _ = paneRig()
+        let (controller, window, space) = try pageProject("Busy site")
+        setWindowWidth(window, 1_440)
+        _ = try await paneCoordinator(controller, space.id)
+        controller.refreshProjectDesk()
+        let panel = controller.projectDesk.threadsPanel
+        let now = Date()
+        let rows = (0..<500).map { n -> ProjectThreadsModel.Row in
+            var row = ProjectThreadsModel.Row(id: .saved(UUID()), kind: .codex, threadID: "t\(n + 1)", name: "Task number \(n)",
+                                              agentName: "Codex", line: "Running npm test in package \(n % 13)",
+                                              since: now.addingTimeInterval(TimeInterval(-n * 60)),
+                                              group: n % 3 == 0 ? .working : .idle, question: nil, isSelected: false)
+            row.pullRequests = n % 5 == 0 ? [.init(number: n, url: nil)] : []
+            return row
+        }
+        let start = Date()
+        panel.apply(ProjectThreadsModel(rows: rows))
+        window.layoutIfNeeded()
+        XCTAssertLessThan(Date().timeIntervalSince(start), 0.5, "500 rows apply in well under half a second")
+        XCTAssertEqual(panel.shownRows.count, 500)
+        func made() -> Int {
+            (0..<panel.table.numberOfRows).filter { panel.table.view(atColumn: 0, row: $0, makeIfNecessary: false) != nil }.count
+        }
+        XCTAssertLessThan(made(), 60, "only the visible rows have views (\(made()))")
+        let scrollStart = Date()
+        for step in stride(from: 0, to: 500, by: 25) {
+            panel.table.scrollRowToVisible(min(step + 2, panel.table.numberOfRows - 1))
+            window.layoutIfNeeded()
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(scrollStart), 1.5, "scrolling the whole list")
+        XCTAssertLessThan(made(), 60, "rows are reused while scrolling")
+        let search = Date()
+        panel.setQuery("package 7")
+        XCTAssertLessThan(Date().timeIntervalSince(search), 0.1)
+        let words = ProjectThreadsSearch.words("package 7")
+        XCTAssertEqual(panel.shownRows.count, rows.filter { ProjectThreadsSearch.matches($0.searchText, words: words) }.count)
+    }
+
+    // MARK: Context
+
+    func testTheContextTabListsFoldersRulesAndAbout() async throws {
+        _ = paneRig()
+        let (controller, window, space) = try pageProject("Context site", folder: false)
+        setWindowWidth(window, 1_440)
+        _ = try await paneCoordinator(controller, space.id)
+        controller.showProjectContext()
+        controller.refreshProjectDesk()
+        window.layoutIfNeeded()
+        let context = controller.projectDesk.threadsPanel.context
+        XCTAssertFalse(context.isHidden)
+        for id in ["aere.context.folders", "aere.context.allowed", "aere.context.about", "aere.context.addFirstFolder"] {
+            XCTAssertNotNil(driver.findView(identifier: id, in: window), id)
+        }
+        XCTAssertEqual(context.noFoldersLine, "No folders. Threads work in a scratch folder of their own.")
+        XCTAssertEqual(context.noAllowedLine, "Nothing yet. Threads ask before they act.")
+        XCTAssertTrue(context.aboutText.contains("0 threads"), context.aboutText)
+        XCTAssertNil(driver.findView(identifier: "aere.context.instructions", in: window), "no instructions field")
+
+        // + Add a folder.
+        let folder = try makePlainFolder("context-docs")
+        BrowserWindowController.testPickedFolders = { [folder] }
+        context.addFirstFolderButton.performClick(nil)
+        _ = await waitUntil(timeout: 5) { AereProjects.project(space.id)?.folders.count == 1 }
+        controller.refreshProjectDesk()
+        window.layoutIfNeeded()
+        XCTAssertEqual(context.folderRows.count, 1)
+        XCTAssertNotNil(driver.findView(identifier: "aere.context.folder.0", in: window))
+        XCTAssertEqual(context.folderRows[0].menu().items.last?.title, "Remove from project")
+        await paneSnapshot(window, "agent-experience-a-context-light")
+        await paneSnapshot(window, "agent-experience-a-context-dark")
+    }
+
+    // MARK: Narrow windows and archived projects
+
+    func testANarrowWindowOverlaysThePanel() async throws {
+        _ = paneRig()
+        let (controller, window, space) = try pageProject("Narrow site")
+        _ = try await paneCoordinator(controller, space.id)
+        controller.refreshProjectDesk()
+        let desk = controller.projectDesk
+        desk.windowWidthOverride = 1_440
+        desk.needsLayout = true
+        window.layoutIfNeeded()
+        XCTAssertFalse(desk.isNarrow)
+        XCTAssertFalse(desk.threadsPanel.isOverlay)
+        desk.windowWidthOverride = 1_000
+        desk.needsLayout = true
+        window.layoutIfNeeded()
+        XCTAssertTrue(desk.isNarrow)
+        XCTAssertTrue(desk.threadsPanel.isOverlay, "under 1,100 pt the panel lies over the chat")
+        XCTAssertEqual(desk.threadsPanel.frame.maxX, desk.bounds.maxX, accuracy: 1)
+        desk.windowWidthOverride = nil
+    }
+
+    func testAnArchivedProjectShowsTheStripAndAnOffComposer() async throws {
+        _ = paneRig()
+        let (controller, window, space) = try pageProject("Old site")
+        _ = try await paneCoordinator(controller, space.id)
+        controller.archiveProject(space.id)
+        controller.refreshProjectDesk()
+        window.layoutIfNeeded()
+        let desk = controller.projectDesk
+        XCTAssertFalse(desk.archivedStrip.isHidden)
+        XCTAssertNotNil(driver.findView(identifier: "aere.project.archivedStrip", in: window))
+        let pane = try XCTUnwrap(controller.agentPaneController.view)
+        XCTAssertTrue(pane.composerCard.isArchivedOff)
+        XCTAssertEqual(pane.composer.placeholder, "This project is archived. Unarchive it to carry on.")
+        desk.archivedStrip.unarchiveButton.performClick(nil)
+        _ = await waitUntil(timeout: 3) { AereProjects.project(space.id)?.isArchived == false }
+        controller.refreshProjectDesk()
+        XCTAssertTrue(desk.archivedStrip.isHidden)
+        XCTAssertFalse(pane.composerCard.isArchivedOff)
+    }
+
+    // MARK: The New project sheet
+
+    func testTheNewProjectSheetIsANameAnIconAndOptionalFolders() throws {
+        _ = paneRig()
+        let sheet = ProjectSheetController(mode: .new)
+        let view = sheet.content
+        guard case .stamp(let shape, _) = view.value.icon else { return XCTFail("a stamp") }
+        XCTAssertEqual(shape, .star, "a star in a random ink")
+        XCTAssertNotNil(view.iconButton.identifier)
+        XCTAssertEqual(view.iconButton.identifier?.rawValue, "aere.projectSheet.icon")
+        XCTAssertFalse(view.createButton.isEnabled)
+        view.setName("2025")
+        XCTAssertFalse(view.createButton.isEnabled, "a name needs a letter")
+        view.setName("Aere Docs")
+        XCTAssertTrue(view.createButton.isEnabled)
+        XCTAssertEqual(view.createButton.title, "Create")
+        XCTAssertEqual(view.stampButtons.count, 12)
+        XCTAssertEqual(view.colorButtons.count, 6)
+        view.pick(color: .blue)
+        view.pick(shape: .bolt)
+        XCTAssertEqual(view.value.icon, .stamp(.bolt, .blue))
+        XCTAssertEqual(view.iconButton.icon, .stamp(.bolt, .blue))
+        XCTAssertEqual(view.iconPicker.view.usePictureButton.identifier?.rawValue, "aere.projectSheet.usePicture")
+        XCTAssertEqual(view.dropZone.identifier?.rawValue, "aere.projectSheet.dropZone")
+        XCTAssertNil(view.subviews.first { $0.identifier?.rawValue == "aere.projectSheet.coordinator" }, "no coordinator menu")
+    }
+}

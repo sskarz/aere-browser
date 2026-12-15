@@ -237,7 +237,7 @@ extension AgentPaneE2ETests {
         // (PR 3) Mute is in the project's ··· menu.
         let spaceMenu = try XCTUnwrap(controller.projectMenu(space.id))
         let mute = try XCTUnwrap(spaceMenu.item(withIdentifier: "aere.menu.muteProject"))
-        XCTAssertEqual(mute.title, "Mute this project (no notifications)")
+        XCTAssertEqual(mute.title, "Mute Notifications")
         spaceMenu.performActionForItem(at: spaceMenu.index(of: mute))
         XCTAssertTrue(ProjectSpaces.isMuted(space.id))
         ProjectSpaces.setMuted(space.id, false)
