@@ -469,6 +469,37 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         XCTAssertNotEqual(key, ArtifactCards.chatKey(.codex, sessionID: "s1"))
     }
 
+    /// (Review R1-1) A long replay whose last rows made artifacts: the cards it gets back never trim the rows under the
+    /// walk (that went past the end and crashed Aere). Rows are trimmed once, after.
+    func testALongReplayWithArtifactsAtItsEndGetsItsCardsBack() async throws {
+        let (maxEntries, batch) = (AgentPaneChat.maxEntries, AgentPaneChat.entryTrimBatch)
+        AgentPaneChat.maxEntries = 8
+        AgentPaneChat.entryTrimBatch = 4
+        defer { (AgentPaneChat.maxEntries, AgentPaneChat.entryTrimBatch) = (maxEntries, batch) }
+        let chat = makeChat()
+        for i in 1...4 {
+            _ = try await AereArtifacts.create(title: "T\(i)", kind: .page, summary: "", payload: ArtifactFiles.payload(content: "<p>\(i)</p>", kind: .page),
+                                               by: maker(chat))
+        }
+        for i in 0..<2 {
+            chat.handle(.messageChunk("m\(i)"))
+            chat.handle(.toolCall(step("r\(i)", "Read file", status: .completed, kind: "read")))
+        }
+        for i in 1...4 {
+            chat.handle(.messageChunk("made \(i)"))
+            chat.handle(.toolCall(step("a\(i)", "Read file", status: .completed, kind: "read")))
+            var made = step("c\(i)", "mcp__aere__create_artifact", "{\"title\":\"T\(i)\",\"kind\":\"page\"}", status: .completed)
+            made.output = "Saved a\(i) · \"T\(i)\" (page, v1, 1 KB)."
+            chat.handle(.toolCall(made))
+            chat.handle(.toolCall(step("b\(i)", "Read file", status: .completed, kind: "read")))
+        }
+        XCTAssertEqual(chat.entries.count, 12, "\(rows(chat))")
+        chat.restoreReplayedArtifacts()
+        XCTAssertLessThanOrEqual(chat.entries.count, AgentPaneChat.maxEntries + 1, "trimmed once, at the end")
+        XCTAssertEqual(cards(chat).map(\.handle), ["a3", "a4"], "\(rows(chat))")
+        XCTAssertEqual(Set(chat.entries.map(\.id)).count, chat.entries.count, "each row its own id")
+    }
+
     // MARK: The coordinator
 
     func testAThreadsArtifactReachesTheCoordinatorWithACardAndALine() async throws {
