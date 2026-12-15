@@ -165,7 +165,7 @@ extension BrowserWindowController {
 
     func contextModel(for project: AereProject) -> ProjectContextView.Model {
         let threads = ProjectSpaces.threads(in: project.id).count
-            + ProjectChatStore.records(in: project.id).filter { record in
+            + ProjectDeletion.shownRecords(in: project.id).filter { record in
                 record.role == .thread && !ProjectSpaces.allChats.contains { $0.projectKey == record.key && $0.phase != .closed }
             }.count
         let made = project.createdAt.formatted(.dateTime.month(.abbreviated).day())

@@ -1073,6 +1073,7 @@ final class AgentPaneController {
     /// After a chat with its own copy ends: a copy with nothing in it goes (its branch too unless it has commits); one
     /// with uncommitted changes is kept, unless the person (asked, when `ask`) deletes it.
     private func finishWorkplace(of chat: AgentPaneChat, ask: Bool) {
+        if chat.isBeingDeleted { return }  // (Agent experience PR B)
         let workplace = chat.workplace
         if workplace.mode == .workbench, workplace.workbench != nil { return finishWorkbench(of: chat, ask: ask) }
         guard workplace.mode == .ownCopy, let copy = workplace.copy else { return }

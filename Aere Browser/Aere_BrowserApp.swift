@@ -602,9 +602,12 @@ final class AereAppController {
     func prepareForTermination() {
         // (Sign-in Slip) Windows get no `windowWillClose` on quit: every open app sign-in hears "cancelled" now.
         AppSignInCenter.shared.cancelAll()
-        // (Agent experience PR B) Deletes still in their 8 s Undo become final before the store closes.
-        ProjectDeletion.finishAll()
         endAgentsForTermination()
+        // (Agent experience PR B) Deletes still in their 8 s Undo become final before the store closes: after the agents
+        // ended (nothing writes in their copies any more), and waited for (their files go on background queues).
+        ProjectDeletion.finishAll()
+        ProjectChatStore.flushNow()
+        ProjectInbox.flushNow()
         engine.downloads.prepareForTermination()
         // (M14) Notes typed in the last half second are saved before the store closes.
         for controller in browserControllers { controller.flushNoteEdits() }
