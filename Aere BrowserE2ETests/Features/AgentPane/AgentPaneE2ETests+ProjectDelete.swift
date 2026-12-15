@@ -84,6 +84,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(toast.message, "Deleted Delete site")
         XCTAssertNotNil(driver.findView(identifier: "aere.projectDelete.undo", in: window))
         XCTAssertEqual(toast.undoTitle, "Undo · 8")
+        await paneSnapshot(window, "project-deleted-toast-light")
+        await paneSnapshot(window, "project-deleted-toast-dark")
         let stored = await controller.workspace.store?.projects() ?? []
         XCTAssertTrue(stored.contains { $0.id == space.id }, "nothing is removed during the 8 s")
         XCTAssertFalse(ProjectChatStore.records(in: space.id).isEmpty)
@@ -242,5 +244,49 @@ extension AgentPaneE2ETests {
         AereProjects.edit(space.id) { $0.isArchived = true }
         let archived = controller.archivedProjectsMenu()
         XCTAssertTrue(archived.items.contains { $0.identifier?.rawValue == "aere.menu.project.delete.\(space.id.uuidString)" })
+    }
+
+    /// Every line of the fullest sheet fits, in order and without overlaps (mockup 10).
+    func testTheDeleteSheetLaysOutEveryLine() async throws {
+        let copies = [ProjectDeletion.Copy(label: "t3 · Fix export", files: 4, url: URL(fileURLWithPath: "/tmp/a")),
+                      ProjectDeletion.Copy(label: "t4 · Write the FAQ", files: 1, url: URL(fileURLWithPath: "/tmp/b"))]
+        let summary = ProjectDeletion.Summary(projectID: UUID(), name: "Aere Site", threads: 4, allowedRules: 3, working: 2,
+                                              copies: copies, artifacts: (count: 6, bytes: 12_000_000))
+        let sheet = ProjectDeleteSheetController(summary: summary, icon: .stamp(.star, .ink)).content
+        let size = sheet.fittingSize(width: ProjectDeleteSheetView.width)
+        let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: 80, y: 80), size: size), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = sheet
+        window.orderFront(nil)
+        defer { window.close() }
+        window.layoutIfNeeded()
+        var lines: [NSView] = [sheet.titleLabel]
+        lines += sheet.deleteLines
+        lines += sheet.keepLines
+        if let warning = sheet.warningLabel { lines.append(warning) }
+        if let heading = sheet.copiesHeading { lines.append(heading) }
+        lines += sheet.copyLines
+        if let box = sheet.keepCopiesBox { lines.append(box) }
+        XCTAssertEqual(lines.count, 12, "title, 4 that go, 2 that stay, the warning, the copies and the box")
+        for (above, below) in zip(lines, lines.dropFirst()) {
+            XCTAssertLessThanOrEqual(above.frame.maxY, below.frame.minY, "\(above) over \(below)")
+        }
+        for line in lines {
+            XCTAssertLessThanOrEqual(line.fittingSize.width, line.frame.width + 0.5, "cut off: \(line)")
+            XCTAssertTrue(sheet.bounds.contains(line.frame))
+        }
+        for button in [sheet.cancelButton, sheet.deleteButton] {
+            XCTAssertTrue(sheet.bounds.contains(button.frame))
+            XCTAssertGreaterThan(button.frame.minY, lines.last!.frame.maxY)
+        }
+        XCTAssertLessThan(sheet.cancelButton.frame.maxX, sheet.deleteButton.frame.minX)
+        XCTAssertTrue(sheet.keepCopies, "on by default")
+        await paneSnapshot(window, "project-delete-sheet-light")
+        await paneSnapshot(window, "project-delete-sheet-dark")
+
+        let confirm = ProjectThreadDeleteConfirm(question: "Delete t3? Its chat goes; its artifacts stay.")
+        window.contentView = confirm.view
+        window.setContentSize(NSSize(width: 300, height: 92))
+        await paneSnapshot(window, "thread-delete-confirm-light")
     }
 }
