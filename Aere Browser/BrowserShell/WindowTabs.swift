@@ -258,7 +258,9 @@ final class WindowTabs {
     func workspaceDidChange() {
         if spaceIsGone, let fallback = workspace.visibleSpaces.first {
             currentSpaceID = fallback.id
-            selectedItemID = fallback.selectedItemID
+            // As `switchToSpace`: a Space that remembers no selection shows its first Today item, not an empty window.
+            selectedItemID = fallback.selectedItemID ?? workspace.todayItems(in: fallback).first?.id
+            selectedTab?.wake()
         }
         if let id = selectedItemID, !canShow(id) {
             selectedItemID = workspace.todayItems(in: currentSpace).first?.id
@@ -274,7 +276,7 @@ final class WindowTabs {
     /// repeats keep their order even though an Easel comes back from the archive asynchronously.
     func reopenClosed() {
         let profileID = currentSpace.profileID
-        guard let entry = closedItems.pop(profileID: profileID) else { return }
+        guard let entry = popClosed(profileID) else { return }
         host?.windowTabsClosedItemsDidChange(self)
         let previous = reopenChain
         reopenChain = Task { [weak self] in
@@ -283,10 +285,14 @@ final class WindowTabs {
             var next: ClosedItem? = entry
             while let current = next {
                 if await self.reopen(current, profileID: profileID) { break }
-                next = self.closedItems.pop(profileID: profileID)
+                next = self.popClosed(profileID)
             }
             self.host?.windowTabsClosedItemsDidChange(self)
         }
+    }
+
+    private func popClosed(_ profileID: UUID) -> ClosedItem? {
+        closedItems.pop(profileID: profileID) { workspace.space($0)?.profileID }
     }
 
     private var reopenChain: Task<Void, Never>?

@@ -17,12 +17,13 @@ final class WorkspaceRandomSecondHalfUnitTests: WorkspaceRandomTestCase {
 }
 
 /// Bug class: a random test that notices nothing. A move that unpins, and a close that takes a neighbour along, are put in
-/// on purpose: each is found and cut down to a few actions.
+/// on purpose, and a close that selects the wrong tab: each is found and cut down to a few actions.
 final class WorkspaceRandomChecksUnitTests: WorkspaceRandomTestCase {
     func testPlantedBugsAreFoundAndShrunk() async throws {
         for (bug, rule, longest) in [
             (WorkspaceRunner.PlantedBug.moveToSpaceUnpins, "a pinned item stays pinned unless the action unpins it", 4),
             (.closeTakesANeighbour, "no action deletes something it wasn't aimed at", 3),
+            (.closeSelectsTheLastTab, "closing a tab selects its opener, a pane beside it or a neighbour", 8),
         ] {
             var found: Failure?
             for seed in UInt64(1)...50 where found == nil {

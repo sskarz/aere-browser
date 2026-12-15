@@ -5526,3 +5526,19 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `Engine/WebKitTab.swift` (`syncState`), `TabHost.tabDidMoveWithinPage`, `Features/Workspace/Workspace.swift`.
 - **Fix / Mitigation:** Such a move saves the tab too, after 2 seconds, and up to 10 on a page that keeps moving. Back and Forward inside a page count as loading for a moment, so the move is reported when the loading ends. Every relaunch test missed this because ending a test session saves like a normal quit. Lesson: only killing the process tests what is saved without a quit.
 - **Verification:** `ForceQuitE2ETests`, `WorkspaceFoundBugsUnitTests.testAMoveWithinAPageIsSavedWithoutAQuit`.
+
+### 2216. Deleting the Space in front could leave an empty window (2026-12-15)
+- **Area:** Spaces
+- **Symptom:** Delete the Space you are in. Aere goes to another Space, but shows no page although that Space has tabs, when none was selected there yet.
+- **Root Cause:** The window took the next Space's remembered selection and nothing else. Clicking a Space falls back to its first Today tab; this path didn't.
+- **Files / Symbols:** `BrowserShell/WindowTabs.swift` (`workspaceDidChange`).
+- **Fix / Mitigation:** The same fallback as `switchToSpace`. Found by the random test once it drove real windows.
+- **Verification:** `WindowTabsUnitTests.testDeletingTheSpaceInFrontShowsATabOfTheNextOne`.
+
+### 2217. ⇧⌘T couldn't bring a deleted folder back after its Space changed profile (2026-12-15)
+- **Area:** ⇧⌘T
+- **Symptom:** Delete a folder, give its Space another profile, press ⇧⌘T: nothing happens, or something older comes back.
+- **Root Cause:** Each closed item is kept under the profile it was closed in. A folder goes back to its own Space, whose profile had changed.
+- **Files / Symbols:** `ClosedItemsStack.pop(profileID:spaceProfile:)`, `WindowTabs.popClosed`.
+- **Fix / Mitigation:** A folder is matched on the profile its Space has now.
+- **Verification:** `WindowTabsUnitTests.testADeletedFolderComesBackAfterItsSpaceMovedToAnotherProfile`.

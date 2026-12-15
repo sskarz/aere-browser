@@ -70,9 +70,15 @@ struct ClosedItemsStack: Equatable {
     }
 
     /// The most recently closed entry of `profileID` (entries pushed without a profile belong to every profile),
-    /// removed.
-    mutating func pop(profileID: UUID) -> ClosedItem? {
-        guard let index = entries.lastIndex(where: { $0.profileID == nil || $0.profileID == profileID }) else { return nil }
+    /// removed. A folder comes back into its own Space, so it belongs to the profile that Space has now
+    /// (`spaceProfile`; nil when the Space is gone), not the one it had when the folder was deleted.
+    mutating func pop(profileID: UUID, spaceProfile: (UUID) -> UUID? = { _ in nil }) -> ClosedItem? {
+        guard let index = entries.lastIndex(where: { entry in
+            if case .folder(let deleted) = entry.item, let current = deleted.rows.first?.record.spaceID.flatMap(spaceProfile) {
+                return current == profileID
+            }
+            return entry.profileID == nil || entry.profileID == profileID
+        }) else { return nil }
         return entries.remove(at: index).item
     }
 

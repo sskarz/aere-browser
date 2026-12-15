@@ -179,25 +179,25 @@ final class FakeTabEngine: TabEngine {
     func forgetWebsiteData(for profile: TabProfile, site: String) async -> [String] { [] }
 }
 
-/// The part of a browser window a `Workspace` asks about: which Space is in front, what is selected and shown.
-/// What to select after a close is `BrowserWindowController`'s own rule, so it isn't copied here: the selection is
-/// cleared instead.
-final class FakeWindow: WorkspaceObserver {
-    var currentSpaceID: UUID
-    var selectedItemID: UUID?
-    private unowned let workspace: Workspace
-    /// A page asked to close, and what does the closing (the runner, which knows what a close should change).
-    var onCloseRequest: ((UUID) -> Void)?
+/// A browser window without its views: the real `WindowTabs` (its Space, selection and closed items) and the calls
+/// `BrowserWindowController` passes on to it.
+final class FakeWindow: WorkspaceObserver, WindowTabsHost {
+    let tabs: WindowTabs
+    /// What ⇧⌘T should bring back in this window, newest last (kept by `WorkspaceRunner`).
+    var closed: [WorkspaceRunner.Closed] = []
 
-    init(workspace: Workspace) {
-        self.workspace = workspace
-        currentSpaceID = workspace.defaultSpace.id
-        selectedItemID = nil
+    init(workspace: Workspace, spaceID: UUID? = nil) {
+        tabs = WindowTabs(workspace: workspace, spaceID: spaceID)
+        tabs.host = self
+        workspace.addObserver(self)
+        wakePanes()
     }
 
+    var currentSpaceID: UUID { tabs.currentSpaceID }
+    var selectedItemID: UUID? { tabs.selectedItemID }
     var displayedItemIDs: [UUID] {
         guard let selectedItemID else { return [] }
-        guard let group = workspace.splitGroup(containing: selectedItemID), group.spaceID == currentSpaceID else {
+        guard let group = tabs.workspace.splitGroup(containing: selectedItemID), group.spaceID == currentSpaceID else {
             return [selectedItemID]
         }
         return group.itemIDs
@@ -207,25 +207,37 @@ final class FakeWindow: WorkspaceObserver {
     let previewedItemIDs: Set<UUID> = []
 
     func select(_ id: UUID) {
-        guard let item = workspace.items[id], item.kind != .folder, let space = workspace.space(currentSpaceID),
-              workspace.isItem(item, visibleIn: space) else { return }
-        selectedItemID = id
-        workspace.noteActivity(id)
-        workspace.setSelectedItem(id, in: space)
-        for shown in displayedItemIDs { workspace.items[shown].flatMap { workspace.tab(for: $0) }?.wake() }
+        tabs.select(id)
+        wakePanes()
+    }
+
+    func switchToSpace(_ id: UUID) {
+        tabs.switchToSpace(id)
+        wakePanes()
+    }
+
+    func close(_ id: UUID) {
+        tabs.close(id)
+        wakePanes()
+    }
+
+    /// Every pane on screen is loaded (`BrowserWindowController.refreshSelection`).
+    func wakePanes() {
+        for id in displayedItemIDs { tabs.workspace.items[id].flatMap { tabs.workspace.tab(for: $0) }?.wake() }
     }
 
     func workspaceDidChange(_ workspace: Workspace) {
-        if workspace.space(currentSpaceID) == nil {
-            currentSpaceID = workspace.defaultSpace.id
-            selectedItemID = nil
-        }
-        guard let id = selectedItemID, let space = workspace.space(currentSpaceID) else { return }
-        if !(workspace.items[id].map { workspace.isItem($0, visibleIn: space) } ?? false) { selectedItemID = nil }
+        tabs.workspaceDidChange()
+        wakePanes()
     }
 
     func workspace(_ workspace: Workspace, shouldSelect itemID: UUID) { select(itemID) }
-    func workspace(_ workspace: Workspace, closeRequestedFor itemID: UUID) { onCloseRequest?(itemID) }
+    func workspace(_ workspace: Workspace, closeRequestedFor itemID: UUID) { close(itemID) }
     func workspace(_ workspace: Workspace, peek url: URL, from itemID: UUID) {}
     func workspace(_ workspace: Workspace, mediaDidChangeFor itemID: UUID) {}
+
+    func windowTabs(_ tabs: WindowTabs, willLeave itemID: UUID) {}
+    func windowTabs(_ tabs: WindowTabs, showReopened itemID: UUID) { select(itemID) }
+    func windowTabsWillRestoreFolder(_ tabs: WindowTabs) {}
+    func windowTabsClosedItemsDidChange(_ tabs: WindowTabs) {}
 }
