@@ -300,7 +300,7 @@ Every significant bug, SDK quirk, build failure, or architectural pitfall encoun
 ### 32. Idle Clocks Must Start When You Leave a Tab
 - **Area:** Hibernation / archive
 - **Finding:** `lastActiveAt` was set only when a tab was selected. A tab read for 40 minutes therefore became eligible for hibernation (default 30 min) the moment you switched away, because its clock had started when you opened it.
-- **Fix:** `BrowserWindowController.noteLeavingSelection()` bumps the outgoing tab's `lastActiveAt` when the selection moves: another tab, another Space, or the window being closed or detached.
+- **Fix:** `WindowTabs.noteLeavingSelection()` bumps the outgoing tab's `lastActiveAt` when the selection moves: another tab, another Space, or the window being closed or detached.
 
 
 ## Logo ("Window") Findings

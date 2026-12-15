@@ -5,18 +5,18 @@
 //  (Easel canvas round) One stack of what a window closed, newest last: ⇧⌘T ("Reopen Closed Item") brings back the
 //  most recent entry of ANY kind, in the order they were closed. Per window, in memory only (an incognito window has
 //  its own stack and never saves anything). Closing never needs to know how an item comes back: each case says so
-//  here and `BrowserWindowController.reopen(_:)` runs it.
+//  here and `WindowTabs.reopen(_:)` runs it.
 //
 //  Notes (M14) use the same two cases as Easels: a Today note is archived on close (`archivedNote`, restored with
 //  its text through `Workspace.restoreArchivedNote`), a Pinned note is only unloaded (`pinnedNote`, reselected).
-//  `BrowserWindowController.closeTab(id:)` is the one place that pushes (⌘W, ×, the row's Close / Archive / Unload);
+//  `WindowTabs.close(_:)` is the one place that pushes (⌘W, ×, the row's Close / Archive / Unload);
 //  incognito windows refuse notes, so they never push one.
 //
-//  A folder deleted with its contents (`BrowserWindowController.deleteFolder(_:)`) pushes `.folder`, so ⇧⌘T brings it
+//  A folder deleted with its contents (`WindowTabs.deleteFolder(_:)`) pushes `.folder`, so ⇧⌘T brings it
 //  back with everything that was in it (as the Undo button on its notice does).
 //
 //  Adding a kind: add a case, push it from the place that closes it, and handle it in
-//  `BrowserWindowController.reopen(_:)` (return false when it can't come back any more, so the next entry is tried).
+//  `WindowTabs.reopen(_:)` (return false when it can't come back any more, so the next entry is tried).
 //
 
 import Foundation
