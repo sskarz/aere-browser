@@ -3,6 +3,8 @@
 #
 #   tools/check-test-sleeps.sh             # check (prints the count and the 15 files that sleep longest)
 #   tools/check-test-sleeps.sh --update    # lower the budget to the current count (never raises it)
+#   tools/check-test-sleeps.sh --against=<ref>   # also pass over the budget when this branch added none since it left
+#                                          # <ref> (tools/e2e.sh --premerge: someone else's sleeps don't block you)
 #
 # (Test speed, step D 2026-12-14) The app-hosted E2E target spent ~11 minutes of every full run in fixed
 # `Task.sleep`s. Most "let it settle" sleeps wait for something a test can name and wait for (`waitUntil { … }`,
@@ -22,20 +24,23 @@ set -euo pipefail
 ROOT="${0:A:h:h}"
 BUDGET_FILE="$ROOT/tools/test-sleep-budget.txt"
 UPDATE=0
+AGAINST=""
 case "${1:-}" in
   "") ;;
   --update) UPDATE=1 ;;
-  *) echo "usage: check-test-sleeps.sh [--update]" >&2; exit 64 ;;
+  --against=?*) AGAINST="${1#--against=}" ;;
+  *) echo "usage: check-test-sleeps.sh [--update | --against=<ref>]" >&2; exit 64 ;;
 esac
 
-dirs=()
+# sleeps_in <root>: one line per file with sleeps: "<count>\t<seconds>\t<path relative to the root>"
+sleeps_in() {
+local root="$1" d
+local -a dirs
 for d in "Aere BrowserE2ETests" "Aere BrowserUnitTests"; do
-  [[ -d "$ROOT/$d" ]] && dirs+=("$ROOT/$d")
+  [[ -d "$root/$d" ]] && dirs+=("$root/$d")
 done
-(( ${#dirs} )) || { echo "error: no test folders under $ROOT" >&2; exit 1; }
-
-# One line per file with sleeps: "<count>\t<seconds>\t<path relative to the repo>"
-report="$(find "${dirs[@]}" -type f -name '*.swift' -print0 | ROOT="$ROOT" perl -0 -ne '
+(( ${#dirs} )) || { echo "error: no test folders under $root" >&2; return 1; }
+find "${dirs[@]}" -type f -name '*.swift' -print0 | ROOT="$root" perl -0 -ne '
   chomp; my $file = $_; local $/ = "\n"; open(my $fh, "<", $file) or die "cannot read $file\n";
   my ($n, $s) = (0, 0);
   while (my $line = <$fh>) {
@@ -54,7 +59,9 @@ report="$(find "${dirs[@]}" -type f -name '*.swift' -print0 | ROOT="$ROOT" perl 
   close($fh);
   (my $rel = $file) =~ s{^\Q$ENV{ROOT}\E/}{};
   printf("%d\t%.2f\t%s\n", $n, $s, $rel) if $n;
-')"
+'
+}
+report="$(sleeps_in "$ROOT")"
 
 count=0; seconds=0
 while IFS=$'\t' read -r n s _; do
@@ -82,6 +89,18 @@ if (( UPDATE )); then
   exit 0
 fi
 
+if (( count > budget )) && [[ -n "$AGAINST" ]]; then
+  base="$(git -C "$ROOT" merge-base "$AGAINST" HEAD)" || { echo "error: no merge base with $AGAINST (fetch it first)" >&2; exit 1; }
+  old="$(mktemp -d)"
+  trap 'rm -rf "$old"' EXIT
+  git -C "$ROOT" archive "$base" -- "Aere BrowserE2ETests" "Aere BrowserUnitTests" | tar -x -C "$old"
+  before="$(sleeps_in "$old" | awk -F '\t' '{ n += $1 } END { print n + 0 }')"
+  if (( count <= before )); then
+    echo "==> Over the budget of $budget, but this branch adds none ($before before it, $count now)"
+    exit 0
+  fi
+  echo "error: this branch adds $(( count - before )) fixed sleep(s)" >&2
+fi
 if (( count > budget )); then
   echo "error: $count fixed sleeps, budget $budget (tools/test-sleep-budget.txt). Don't add fixed sleeps: wait for the" >&2
   echo "       condition the next assertion checks (waitUntil { … }, Harness/Awaiters.swift); a negative wait is the" >&2

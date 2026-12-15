@@ -6,6 +6,8 @@
 #   tools/unit.sh --quick                                  after every change: all but the slow classes, about 10 s of tests
 #   AERE_SEED=72 tools/unit.sh --quick                     replays one failure of the random tab and Space test (AERE_STEPS
 #                                                          as its report says); AERE_FIRST_SEED and AERE_SEQUENCES run others
+#   tools/unit.sh --nightly                                also the few tests over 5 s, left out of every other run
+#   tools/unit.sh --build-only                             compile the app and the unit tests, run nothing
 #   tools/unit.sh -only-testing:"Aere BrowserUnitTests/CommandBarCommandsUnitTests"
 #   tools/unit.sh -test-iterations 3 -run-tests-until-failure ...   extra xcodebuild arguments go through as they are
 #   tools/unit.sh --verbose ...                            stream the whole xcodebuild log
@@ -28,14 +30,22 @@ cd "$ROOT"
 # Left out of --quick: they start real child processes, draw artifacts or chew through huge inputs (over 1 s a class).
 slow_classes=(AgentPaneUnitTests AgentBridgeUnitTests ArtifactCommentsUnitTests ArtifactRenderUnitTests ArtifactToolsUnitTests)
 
+# Left out unless --nightly (or named with -only-testing): huge or hostile inputs, 33 s of the tier's 77 s of test time.
+nightly_tests=(ArtifactCommentsUnitTests/testADiagramsNodeHasItsWordsAndAHugePageStillAnswers
+               ArtifactRenderUnitTests/testHostileTextIsQuick AgentBridgeUnitTests/testQAHugeJSONAndTOML)
+
 verbose=0
 quick=0
+nightly=0
+build_only=0
 args=()
 while (( $# )); do
   case "$1" in
     --verbose) verbose=1; shift ;;
     --quick) quick=1; shift ;;
-    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --nightly) nightly=1; shift ;;
+    --build-only) build_only=1; shift ;;
+    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) args+=("$1"); shift ;;
   esac
 done
@@ -100,6 +110,7 @@ if (( ! has_only )); then
   else
     props=1
     only_values=("Aere BrowserUnitTests")
+    if (( ! nightly )); then for t in "${nightly_tests[@]}"; do args+=(-skip-testing:"Aere BrowserUnitTests/$t"); done; fi
     if (( quick )); then for c in "${slow_classes[@]}"; do args+=(-skip-testing:"Aere BrowserUnitTests/$c"); done; fi
   fi
   args=(-only-testing:"${only_values[1]}" "${args[@]}")
@@ -156,6 +167,15 @@ echo "    tests: ${(j: :)shown_joined}  (same as: ${(j: :)shown_separate})"
 echo "    log: $log"
 
 started=$SECONDS
+if (( build_only )); then
+  xcodebuild build-for-testing -skipPackagePluginValidation -project "Aere Browser.xcodeproj" -scheme "Aere Browser Unit" \
+    -destination "platform=macOS" -derivedDataPath "$dd" "AERE_BUNDLE_SUFFIX=.unit" > "$log" 2>&1
+  rc=$?
+  if (( rc == 0 && props )); then (cd tools/props && swift build --build-tests -j 2) >> "$log" 2>&1; rc=$?; fi
+  rm -rf "$hosts" "$run_start"
+  (( rc == 0 )) && echo "==> Built in $(( SECONDS - started )) s" || { echo "==> Build failed: see $log"; grep -E 'error:' "$log" | head -10; }
+  exit $rc
+fi
 cmd=(xcodebuild test -skipPackagePluginValidation
   -project "Aere Browser.xcodeproj"
   -scheme "Aere Browser Unit"

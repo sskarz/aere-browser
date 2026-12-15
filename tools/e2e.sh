@@ -28,6 +28,10 @@
 #   tools/e2e.sh --changed[=<ref>] ...             only the classes this branch touches against origin/main (or <ref>),
 #                                                  picked by tools/e2e-affected.py; for review runs, never for releases
 #   tools/e2e.sh --timings ...                     also print the slowest classes and tests from the result
+#   tools/e2e.sh --premerge                        before a merge, under 3 minutes after the build: the fixed-sleep check,
+#                                                  tools/unit.sh, the [premerge] tests of tools/e2e-expectations.txt, then
+#                                                  the tests nearest this branch's change that still fit (by the times in
+#                                                  tools/e2e-times.tsv). The full suite runs at night and before a release
 #
 # Flakes and new tests (docs/features/build-flavors-and-parallel-testing.md, "Flakes, retries and --verify"):
 #   Every run retries each failed test once, alone (one worker, after the other passes), and reports it as
@@ -83,6 +87,8 @@ build_only=0
 no_build=0
 workers=1
 changed=""
+premerge=0
+workers_given=0
 timings=0
 strict=0
 verify=0
@@ -104,8 +110,9 @@ while (( $# )); do
     --real-ai) real_ai=1; shift ;;
     --build-only) build_only=1; shift ;;
     --no-build) no_build=1; shift ;;
-    --workers) workers="${2:-}"; shift 2 || { echo "error: --workers needs a number" >&2; exit 64; } ;;
-    --workers=*) workers="${1#--workers=}"; shift ;;
+    --premerge) premerge=1; shift ;;
+    --workers) workers_given=1; workers="${2:-}"; shift 2 || { echo "error: --workers needs a number" >&2; exit 64; } ;;
+    --workers=*) workers_given=1; workers="${1#--workers=}"; shift ;;
     --changed) changed="origin/main"; shift ;;
     --changed=*) changed="${1#--changed=}"; shift ;;
     --timings) timings=1; shift ;;
@@ -118,7 +125,7 @@ while (( $# )); do
     --include-quarantined) include_quarantined=1; shift ;;
     --nightly) nightly=1; shift ;;
     --no-preflight) preflight=0; shift ;;
-    -h|--help) sed -n '2,64p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,68p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) args+=("$1"); shift ;;
   esac
 done
@@ -175,6 +182,13 @@ if [[ "$verify" != 0 ]]; then
   workers=1
 fi
 
+if (( premerge )); then
+  if (( has_only || build_only || verify || strict || nightly )) || [[ -n "$changed" ]]; then
+    echo "error: --premerge picks the tests itself; it goes only with --slot, --workers, --no-build and --timings" >&2; exit 64
+  fi
+  (( workers_given )) || workers=3
+fi
+
 # The expectations file must name real tests, and no quarantine may have expired.
 "${support[@]}" expectations check || { echo "error: fix tools/e2e-expectations.txt first" >&2; exit 65; }
 if [[ ! "$workers" =~ '^[1-3]$' ]]; then
@@ -185,7 +199,7 @@ if (( build_only )) && { (( workers > 1 )) || [[ -n "$changed" ]] || (( timings 
 fi
 
 # --changed and --verify compare with origin/main: bring it up to date first (a stale ref picks other PRs' tests).
-if [[ -n "$changed" || "$verify" != 0 ]] && [[ "${changed:-origin/main}" == origin/main ]]; then
+if [[ -n "$changed" || "$verify" != 0 ]] || (( premerge )) && [[ "${changed:-origin/main}" == origin/main ]]; then
   git fetch -q origin main 2>/dev/null || echo "warning: could not fetch origin/main; comparing with the local copy, which may be stale" >&2
 fi
 
@@ -217,6 +231,17 @@ if (( verify )) && (( ! has_only )); then
   has_only=1
   echo "==> --verify: ${#picked_tests} changed test methods against origin/main"
   (( ${#picked_tests} > 30 )) && echo "    note: that many tests may not finish $verify runs inside the 20-minute cap; name fewer with -only-testing" >&2
+fi
+# --premerge: the cheap checks first, then the tests that fit (picked by tools/e2e-support.py premerge).
+premerge_cap=180
+if (( premerge )); then
+  echo "==> --premerge"
+  sleeps="$("$ROOT/tools/check-test-sleeps.sh" --against=origin/main 2>&1)" || { print -r -- "$sleeps" | grep -v '^    ' >&2; exit 65; }
+  print -r -- "$sleeps" | tail -1 | sed 's/^==> /    sleep check: /'
+  picked="$("${support[@]}" premerge --workers "$workers" --base origin/main)" || exit 65
+  picked_tests=(${(f)picked})
+  for t in "${picked_tests[@]}"; do args+=("-only-testing:Aere BrowserE2ETests/$t"); done
+  has_only=1
 fi
 (( has_only )) || args+=("-only-testing:Aere BrowserE2ETests")
 
@@ -484,6 +509,13 @@ if (( build_only )); then
   exit 0
 fi
 
+# --premerge: the 3 minutes start here, with everything built. A failing unit test stops it before any window opens.
+if (( premerge )); then
+  (( no_build )) || "$ROOT/tools/unit.sh" --build-only || exit 65
+  premerge_start=$SECONDS
+  "$ROOT/tools/unit.sh" || { echo "==> --premerge FAILED: unit tests"; exit 1; }
+fi
+
 # Preflight: what a failure needs to be read later, and what would make tests fail for reasons of their own.
 # It only looks and reports; the one thing it changes is the pointer's position, and only when no other run is
 # going (tests that use the real pointer fail when it is parked bottom-right, and another run's pointer tests
@@ -602,8 +634,19 @@ else
   # hands out, so a slow class still runs on one worker.
   (( workers > 1 )) && cmd+=(-parallel-testing-enabled YES -parallel-testing-worker-count "$workers"
                              -maximum-parallel-testing-workers "$workers")
+  if (( premerge )); then
+    left=$(( premerge_cap - (SECONDS - premerge_start) )); (( left < 30 )) && left=30
+    start_watchdog "$left" "$result"
+  fi
   run_xcodebuild "$log" "${cmd[@]}"
+  stop_watchdog
   first_rc=$rc
+  if [[ -e "$capped_flag" ]]; then
+    echo "==> --premerge FAILED: stopped at its 3-minute limit. A test hangs, the Mac is busy, or tools/e2e-times.tsv is" >&2
+    echo "    out of date (after a full run: tools/e2e-support.py times <result bundles>)" >&2
+    exit 124
+  fi
+  (( premerge )) && echo "==> --premerge: $(( SECONDS - premerge_start )) s after the build"
   results=("$result")
 
   if (( ${#solo} )); then

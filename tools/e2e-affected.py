@@ -4,6 +4,8 @@
     tools/e2e-affected.py                 changes against origin/main (committed, staged, unstaged, untracked)
     tools/e2e-affected.py --base <ref>    changes against another ref
     tools/e2e-affected.py --explain       also say why each class was picked (on stderr)
+    tools/e2e-affected.py --rank          instead, "<score> <tab> <test file>" for every test file near the change, nearest
+                                          first (tools/e2e.sh --premerge fills its 3 minutes from the top)
 
 Prints one test class name per line, or the single word ALL when the change needs the whole suite, or nothing
 when no test can be affected (docs, brand art, benchmarks). Exit status 0, or 2 if git fails.
@@ -79,6 +81,53 @@ def test_files():
     return out
 
 
+def rank(files, base, tests, file_classes, all_classes):
+    """How near each test file is to the change. A changed test file comes first, then the tests named after a changed
+    feature folder, then those naming a changed type: the fewer tests name it, the more it says."""
+    score = {}
+
+    def add(path, points):
+        score[path] = score.get(path, 0) + points
+
+    for f in files:
+        if f.startswith(TEST_DIR):
+            if f in tests:
+                add(f, 1000)
+            else:
+                folder = os.path.dirname(f) + "/"
+                for p in tests:
+                    if p.startswith(folder):
+                        add(p, 100)
+            continue
+        if not f.startswith(APP_DIRS) or not f.endswith(".swift"):
+            continue
+        text = read(f)
+        if not text:
+            try:
+                text = git("show", f"{base}:{f}")
+            except subprocess.CalledProcessError:
+                continue
+        for name in {n for _, n in DECL.findall(text)} - GENERIC:
+            word = re.compile(rf"\b{re.escape(name)}\b")
+            users = [p for p, t in tests.items() if file_classes[p] and word.search(t)]
+            for p in users:
+                add(p, 50 / len(users))
+        parts = f.split("/")
+        if "Features" in parts and parts.index("Features") + 1 < len(parts) - 1:
+            area = parts[parts.index("Features") + 1].lower()
+            for p, classes in file_classes.items():
+                if any(c.lower().startswith(area) for c in classes):
+                    add(p, 20)
+        if f.startswith("Aere AgentKit/") or f.startswith("Aere Browser/Agents/"):
+            for p, classes in file_classes.items():
+                if any(c.startswith("Agent") for c in classes):
+                    add(p, 1)
+    for p, points in sorted(score.items(), key=lambda kv: (-kv[1], kv[0])):
+        if file_classes.get(p):
+            print(f"{points:.2f}\t{p}")
+    return 0
+
+
 def main():
     argv = sys.argv[1:]
     base = "origin/main"
@@ -99,6 +148,9 @@ def main():
     all_classes = {c for text in tests.values() for c in TEST_CLASS.findall(text)} & declared
     # Which classes each test file belongs to (a file extending FooE2ETests belongs to Foo).
     file_classes = {p: {c for c in TEST_CLASS.findall(t) if c in all_classes} for p, t in tests.items()}
+
+    if "--rank" in argv:
+        return rank(files, base, tests, file_classes, all_classes)
 
     picked, why = set(), {}
 

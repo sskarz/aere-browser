@@ -13,6 +13,10 @@ Run with /usr/bin/python3 -I (no third-party modules). Subcommands:
   flake-report [--days N] [--log P]  top offenders in the flake log
   changed-tests [--base REF]         the test methods the branch adds or changes against REF (default origin/main),
                                      committed or not, as <Class>/<testMethod>
+  times <xcresult>...                write the seconds of every passed test to tools/e2e-times.tsv (after a full run)
+  premerge [--workers N] [--seconds S] [--base REF]
+                                     the tests tools/e2e.sh --premerge runs: the [premerge] list, the tests this branch
+                                     changes, then those nearest the change that still fit S seconds on N workers
 
 Test ids are written as <Class>/<testMethod> (no "()"), the form -only-testing takes after "Aere BrowserE2ETests/".
 """
@@ -28,7 +32,8 @@ from collections import Counter, defaultdict
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS_DIR = os.path.join(ROOT, "Aere BrowserE2ETests")
 EXPECTATIONS = os.path.join(ROOT, "tools", "e2e-expectations.txt")
-SECTIONS = ("solo", "flaky", "slow", "quarantined", "nightly", "ultrawide")
+SECTIONS = ("solo", "flaky", "slow", "quarantined", "nightly", "ultrawide", "premerge")
+TIMES = os.path.join(ROOT, "tools", "e2e-times.tsv")
 DEFAULT_LOG = os.path.expanduser("~/Library/Logs/Aere/e2e-flakes.tsv")
 LOG_FIELDS = ("time", "commit", "branch", "slot", "workers", "test", "outcome", "seconds", "message")
 
@@ -530,6 +535,111 @@ def cmd_changed_tests(args):
     return 0
 
 
+# MARK: --premerge
+
+NEW_TEST_SECONDS = 4.0      # what a test without a recorded time counts as
+
+
+def cmd_times(args):
+    cases, readable = load_cases(args.bundles)
+    if not readable or not cases:
+        print("error: could not read every result bundle", file=sys.stderr)
+        return 1
+    passed = {i: s for i, (result, s, _) in cases.items() if result in ("Passed", "Expected Failure")}
+    _, known = all_tests()
+    with open(TIMES, "w", encoding="utf-8") as f:
+        f.write("# Seconds each E2E test took in the last recorded full run (tools/e2e-support.py times <xcresult>...).\n"
+                "# tools/e2e.sh --premerge uses them to stay under its time limit; a test not listed was skipped or is new.\n")
+        for ident in sorted(i for i in passed if i in known):
+            f.write("{}\t{:.1f}\n".format(ident, max(passed[ident], 0.1)))
+    print("{} tests, {:.0f} s".format(len(passed), sum(passed.values())))
+    return 0
+
+
+def read_times():
+    times = {}
+    if os.path.exists(TIMES):
+        with open(TIMES, encoding="utf-8") as f:
+            for line in f:
+                ident, _, seconds = line.rstrip("\n").partition("\t")
+                if seconds and not line.startswith("#"):
+                    times[ident] = float(seconds)
+    return times
+
+
+def longest_worker(class_seconds, workers):
+    """Seconds the busiest worker needs: XCTest hands out whole classes."""
+    loads = [0.0] * workers
+    for seconds in sorted(class_seconds.values(), reverse=True):
+        loads[loads.index(min(loads))] += seconds
+    return max(loads)
+
+
+def cmd_premerge(args):
+    entries, errors = parse_expectations()
+    if errors:
+        print("error: fix tools/e2e-expectations.txt first", file=sys.stderr)
+        return 65
+    listed = defaultdict(set)
+    for section, ident, *_ in entries:
+        listed[section].add(ident)
+    # Never in a parallel, capped run: they need the screen to themselves, are parked, or are slow by design.
+    out = listed["solo"] | listed["quarantined"] | listed["nightly"]
+
+    def held(ident):
+        return ident in out or ident.split("/")[0] in out
+
+    times = read_times()
+    class_seconds, picked = defaultdict(float), []
+
+    def add(ident, must=False):
+        seconds, cls = times.get(ident, NEW_TEST_SECONDS), ident.split("/")[0]
+        class_seconds[cls] += seconds
+        if not must and longest_worker(class_seconds, args.workers) > args.seconds:
+            class_seconds[cls] -= seconds
+            return False
+        picked.append(ident)
+        return True
+
+    core = [i for section, i, *_ in entries if section == "premerge"]
+    for ident in core:
+        add(ident, must=True)
+    if longest_worker(class_seconds, args.workers) > args.seconds:
+        print("error: the [premerge] list alone needs more than {:.0f} s; shorten it".format(args.seconds), file=sys.stderr)
+        return 65
+    changed, _ = changed_tests(args.base)
+    changed = [i for i in changed if i not in picked]
+    left_changed = [i for i in changed if held(i) or not add(i)]
+    ranked = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "e2e-affected.py"), "--rank", "--base", args.base],
+                            capture_output=True, text=True, check=False)
+    if ranked.returncode != 0:
+        print("error: tools/e2e-affected.py --rank failed: {}".format(ranked.stderr.strip()), file=sys.stderr)
+        return 65
+    classes = test_classes(list(swift_files()))
+    near = left_near = 0
+    for line in ranked.stdout.splitlines():
+        path = os.path.join(ROOT, line.split("\t", 1)[1])
+        tests = ["{}/{}".format(cls, method) for cls, method, _, _ in test_methods(path, classes)]
+        # The quick ones first: more of the change is touched before the time is used up.
+        for ident in sorted(tests, key=lambda i: times.get(i, 0)):
+            if ident in picked or ident in changed or held(ident) or ident not in times:
+                continue
+            if add(ident):
+                near += 1
+            else:
+                left_near += 1
+    for ident in picked:
+        print(ident)
+    print("    {} always, {} changed by this branch, {} near the change; about {:.0f} s on {} worker(s)".format(
+        len(core), len(changed) - len(left_changed), near, longest_worker(class_seconds, args.workers), args.workers), file=sys.stderr)
+    if left_changed:
+        print("    NOT run, though this branch changes them (no room, or they need a run of their own): {}".format(
+            ", ".join(left_changed)), file=sys.stderr)
+    if left_near:
+        print("    left for the nightly run: {} more tests near the change".format(left_near), file=sys.stderr)
+    return 0
+
+
 # MARK: Exported attachments
 
 def cmd_name_attachments(args):
@@ -606,6 +716,12 @@ def main():
     a.add_argument("folder")
     c = sub.add_parser("changed-tests")
     c.add_argument("--base", default="origin/main")
+    t = sub.add_parser("times")
+    t.add_argument("bundles", nargs="+")
+    m = sub.add_parser("premerge")
+    m.add_argument("--workers", type=int, default=3)
+    m.add_argument("--seconds", type=float, default=110)
+    m.add_argument("--base", default="origin/main")
     args = p.parse_args()
 
     if args.cmd == "expectations":
@@ -641,6 +757,10 @@ def main():
         return cmd_name_attachments(args)
     if args.cmd == "changed-tests":
         return cmd_changed_tests(args)
+    if args.cmd == "times":
+        return cmd_times(args)
+    if args.cmd == "premerge":
+        return cmd_premerge(args)
     return 64
 
 
