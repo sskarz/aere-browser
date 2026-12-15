@@ -1,0 +1,413 @@
+//
+//  ArtifactFiles.swift
+//  Aere Browser
+//
+//  (Agent experience PR C) An artifact's bytes on disk: `<storage>/Artifacts/<artifact-id>/v<version>/<files>`
+//  (folders 0700, files 0600). A version is written to a temporary folder first and renamed into place, so it is either
+//  whole or absent; a version's folder is never changed after it is written. Everything here runs off the main thread.
+//
+//  It also checks what an agent hands over: `content` text, or a `path` that must stay inside the calling chat's own
+//  folders (symlinks resolved), within the limits in `ArtifactLimits`.
+//
+
+import CryptoKit
+import Darwin
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+/// What an artifact is (the `kind` argument and column).
+nonisolated enum ArtifactKind: String, CaseIterable, Sendable, Codable {
+    case page, doc, diagram, image
+
+    /// "Page", "Doc", "Diagram", "Image".
+    var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+}
+
+/// (Agent experience PR C) The limits; each refusal names the one it hit.
+nonisolated enum ArtifactLimits {
+    /// UTF-8 bytes (the tools' schema gives it as a character count, which is never more).
+    static let contentCharacters = 2_000_000
+    static let versionBytes = 25 * 1_024 * 1_024
+    static let filesPerVersion = 200
+    static let fileBytes = 20 * 1_024 * 1_024
+    static let svgBytes = 2 * 1_024 * 1_024
+    static let versionsKept = 50
+    static let perProject = 500
+    /// Artifacts one chat may make in a minute (a runaway agent; the person's own copies don't count).
+    static let createsPerMinute = 20
+    static let versionsPerMinute = 10
+    static let profileBytes: Int64 = 2 * 1_024 * 1_024 * 1_024
+    static let titleCharacters = 80
+    static let summaryCharacters = 200
+    static let noteCharacters = 140
+    static let readCharacters = 60_000
+    static let imageSide: CGFloat = 2_048
+    static let maxEdits = 50
+    static let statusCharacters = 100
+}
+
+/// The files of one version, ready to write: relative path → bytes.
+nonisolated struct ArtifactPayload: Sendable {
+    var files: [String: Data]
+    /// The kind's entry file ("index.html", "doc.md", "diagram.mmd", "diagram.svg", "image.png").
+    var entry: String
+
+    var bytes: Int { files.values.reduce(0) { $0 + $1.count } }
+
+    /// sha256 of the files, sorted by path (path, a 0 byte, the bytes): equal hash = the same content.
+    var sha256: String {
+        var hasher = SHA256()
+        for path in files.keys.sorted() {
+            hasher.update(data: Data(path.utf8))
+            hasher.update(data: Data([0]))
+            hasher.update(data: files[path] ?? Data())
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+nonisolated struct ArtifactRefusal: Error, Sendable {
+    var text: String
+    init(_ text: String) { self.text = text }
+}
+
+nonisolated enum ArtifactFiles {
+    /// (Tests) The folder artifacts go in, instead of `<storage>/Artifacts`.
+    nonisolated(unsafe) static var rootOverride: URL?
+
+    static func root(storage: URL) -> URL {
+        rootOverride ?? storage.appendingPathComponent("Artifacts", isDirectory: true)
+    }
+
+    static func folder(_ artifactID: UUID, version: Int, storage: URL) -> URL {
+        root(storage: storage).appendingPathComponent(artifactID.uuidString.lowercased(), isDirectory: true)
+            .appendingPathComponent("v\(version)", isDirectory: true)
+    }
+
+    // MARK: Building a payload
+
+    static let imageExtensions = ["png", "jpg", "jpeg", "webp", "gif"]
+    private static let skipped: Set<String> = [".git", "node_modules"]
+
+    /// The payload for `content` text of `kind`.
+    static func payload(content: String, kind: ArtifactKind) throws -> ArtifactPayload {
+        guard content.utf8.count <= ArtifactLimits.contentCharacters else {  // bytes, as the limit says: "é" is 2
+            throw ArtifactRefusal("content is longer than the 2 MB limit; save it to a file and pass path instead.")
+        }
+        let data = Data(content.utf8)
+        switch kind {
+        case .page: return ArtifactPayload(files: ["index.html": data], entry: "index.html")
+        case .doc: return ArtifactPayload(files: ["doc.md": data], entry: "doc.md")
+        case .diagram:
+            if looksLikeSVG(content) {
+                guard data.count <= ArtifactLimits.svgBytes else { throw ArtifactRefusal("An SVG diagram can be at most 2 MB.") }
+                return ArtifactPayload(files: ["diagram.svg": data], entry: "diagram.svg")
+            }
+            return ArtifactPayload(files: ["diagram.mmd": data], entry: "diagram.mmd")
+        case .image: throw ArtifactRefusal("An image needs path (a PNG, JPEG, WebP or GIF file), not content.")
+        }
+    }
+
+    static func looksLikeSVG(_ text: String) -> Bool {
+        let head = text.prefix(512).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return head.hasPrefix("<svg") || (head.hasPrefix("<?xml") && head.contains("<svg"))
+    }
+
+    /// The payload for a file or folder at `path` (absolute, or relative to `base`), which must resolve inside one of
+    /// `roots` (symlinks followed). A folder is copied recursively, skipping `.git`, `node_modules` and dot files.
+    static func payload(path raw: String, kind: ArtifactKind, base: URL?, roots: [URL]) throws -> ArtifactPayload {
+        let expanded = (raw as NSString).expandingTildeInPath
+        let given: URL
+        if expanded.hasPrefix("/") {
+            given = URL(fileURLWithPath: expanded)
+        } else if let base {
+            given = base.appendingPathComponent(expanded)
+        } else {
+            throw ArtifactRefusal("path must be absolute (this chat has no working folder).")
+        }
+        let resolved = given.standardizedFileURL.resolvingSymlinksInPath()
+        let resolvedRoots = roots.map { $0.standardizedFileURL.resolvingSymlinksInPath() }
+        guard resolvedRoots.contains(where: { isInside(resolved, $0) }) else {
+            let shown = roots.first.map { " (\($0.path))" } ?? ""
+            throw ArtifactRefusal("path is outside your working folder\(shown).")
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDirectory) else {
+            throw ArtifactRefusal("Nothing at \(raw).")
+        }
+        if isDirectory.boolValue {
+            return try folderPayload(resolved, kind: kind, roots: resolvedRoots)
+        }
+        return try filePayload(resolved, kind: kind, roots: resolvedRoots)
+    }
+
+    static func isInside(_ url: URL, _ root: URL) -> Bool {
+        let path = url.path
+        let rootPath = root.path.hasSuffix("/") ? String(root.path.dropLast()) : root.path
+        return path == rootPath || path.hasPrefix(rootPath + "/")
+    }
+
+    private static func regularFileSize(_ url: URL) throws -> Int {
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey])
+        guard values.isRegularFile == true else { throw ArtifactRefusal("\(url.lastPathComponent) isn't a regular file.") }
+        return values.fileSize ?? 0
+    }
+
+    /// The bytes of the file at `url` (its links already followed). (Security) The agent's own programs may swap the
+    /// file or a folder above it at any moment, so the checks are made on the file that was opened, not on its name: a
+    /// regular file (opening never waits for a pipe), inside one of `roots` where it really is, and at most `limit` bytes.
+    static func read(_ url: URL, limit: Int, roots: [URL]) throws -> Data {
+        let name = url.lastPathComponent
+        let file = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard file >= 0 else {
+            throw ArtifactRefusal(errno == ELOOP ? "\(name) changed while Aere read it. Try again." : "Aere couldn't read \(name): \(String(cString: strerror(errno))).")
+        }
+        defer { close(file) }
+        var facts = stat()
+        guard fstat(file, &facts) == 0, facts.st_mode & S_IFMT == S_IFREG else { throw ArtifactRefusal("\(name) isn't a regular file.") }
+        // A second name for a file from elsewhere (a hard link) is a regular file inside the folder too.
+        guard facts.st_nlink <= 1 else {
+            throw ArtifactRefusal("\(name) isn't a plain file: it is a hard link, so it may belong to another folder. Make a copy of it and use that.")
+        }
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard fcntl(file, F_GETPATH, &buffer) != -1 else { throw ArtifactRefusal("Aere couldn't read \(name).") }
+        let place = URL(fileURLWithPath: String(cString: buffer))
+        guard roots.contains(where: { isInside(place, realPlace($0)) }) else { throw ArtifactRefusal("\(name) is outside your working folder.") }
+        let tooBig = ArtifactRefusal("\(name) is over the limit for one file (20 MB, SVG 2 MB).")
+        guard facts.st_size <= limit else { throw tooBig }
+        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: false)
+        var data = Data()
+        while data.count <= limit, let more = try handle.read(upToCount: min(1 << 20, limit + 1 - data.count)), !more.isEmpty { data.append(more) }
+        guard data.count <= limit else { throw tooBig }  // it grew meanwhile
+        return data
+    }
+
+    /// `folder` as the system names it ("/private/tmp", which `resolvingSymlinksInPath` calls "/tmp").
+    private static func realPlace(_ folder: URL) -> URL {
+        guard let real = realpath(folder.path, nil) else { return folder }
+        defer { free(real) }
+        return URL(fileURLWithPath: String(cString: real))
+    }
+
+    private static func filePayload(_ url: URL, kind: ArtifactKind, roots: [URL]) throws -> ArtifactPayload {
+        let size = try regularFileSize(url)
+        let ext = url.pathExtension.lowercased()
+        let limit = ext == "svg" ? ArtifactLimits.svgBytes : ArtifactLimits.fileBytes
+        guard size <= limit else { throw ArtifactRefusal("\(url.lastPathComponent) is over the \(ext == "svg" ? "2" : "20") MB limit for one file.") }
+        let data = try read(url, limit: limit, roots: roots)
+        switch kind {
+        case .page:
+            guard ["html", "htm"].contains(ext) else { throw ArtifactRefusal("A page needs an .html file, or a folder with index.html.") }
+            return ArtifactPayload(files: ["index.html": data], entry: "index.html")
+        case .doc:
+            guard ["md", "markdown", "txt"].contains(ext) else { throw ArtifactRefusal("A doc needs a Markdown (.md) file, or a folder with doc.md.") }
+            return ArtifactPayload(files: ["doc.md": data], entry: "doc.md")
+        case .diagram:
+            if ext == "svg" { return ArtifactPayload(files: ["diagram.svg": data], entry: "diagram.svg") }
+            guard ["mmd", "mermaid"].contains(ext) else { throw ArtifactRefusal("A diagram needs a Mermaid (.mmd) or .svg file.") }
+            return ArtifactPayload(files: ["diagram.mmd": data], entry: "diagram.mmd")
+        case .image:
+            guard let found = imageType(data) else { throw ArtifactRefusal("An image must be a PNG, JPEG, WebP or GIF file.") }
+            let name = "image.\(found)"
+            return ArtifactPayload(files: [name: data], entry: name)
+        }
+    }
+
+    /// The image's real type from its first bytes (not its name): png, jpg, webp or gif.
+    static func imageType(_ data: Data) -> String? {
+        let bytes = [UInt8](data.prefix(12))
+        if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return "png" }
+        if bytes.starts(with: [0xFF, 0xD8, 0xFF]) { return "jpg" }
+        if bytes.starts(with: Array("GIF8".utf8)) { return "gif" }
+        if bytes.count >= 12, bytes.starts(with: Array("RIFF".utf8)), Array(bytes[8..<12]) == Array("WEBP".utf8) { return "webp" }
+        return nil
+    }
+
+    private static func folderPayload(_ folder: URL, kind: ArtifactKind, roots: [URL]) throws -> ArtifactPayload {
+        let entry: String
+        switch kind {
+        case .page: entry = "index.html"
+        case .doc: entry = "doc.md"
+        case .diagram, .image: throw ArtifactRefusal("A \(kind.rawValue) is one file: pass its path, not a folder.")
+        }
+        guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey],
+                                                          options: [], errorHandler: nil) else {
+            throw ArtifactRefusal("Couldn't read that folder.")
+        }
+        // First pass: count and size everything, so an oversized folder is refused before anything is read.
+        var found: [(relative: String, url: URL)] = []
+        var total = 0
+        for case let url as URL in walker {
+            let name = url.lastPathComponent
+            if name.hasPrefix(".") || skipped.contains(name) {
+                walker.skipDescendants()
+                continue
+            }
+            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey])
+            if values.isDirectory == true { continue }
+            var target = url
+            if values.isSymbolicLink == true {
+                // A link inside the folder may only lead to a file inside an allowed root.
+                target = url.resolvingSymlinksInPath()
+                guard roots.contains(where: { isInside(target, $0) }) else {
+                    throw ArtifactRefusal("\(name) links outside your working folder.")
+                }
+            }
+            let size = try regularFileSize(target)
+            let limit = url.pathExtension.lowercased() == "svg" ? ArtifactLimits.svgBytes : ArtifactLimits.fileBytes
+            guard size <= limit else { throw ArtifactRefusal("\(name) is over the limit for one file (20 MB, SVG 2 MB).") }
+            total += size
+            let relative = String(url.standardizedFileURL.path.dropFirst(folder.path.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            found.append((relative, target))
+            guard found.count <= ArtifactLimits.filesPerVersion else {
+                throw ArtifactRefusal("That folder has more than \(ArtifactLimits.filesPerVersion) files, the limit for one version.")
+            }
+            guard total <= ArtifactLimits.versionBytes else {
+                throw ArtifactRefusal("That folder is over 25 MB, the limit for one version.")
+            }
+        }
+        guard found.contains(where: { $0.relative == entry }) else { throw ArtifactRefusal("No \(entry) in that folder.") }
+        var files: [String: Data] = [:]
+        var left = ArtifactLimits.versionBytes
+        for item in found {
+            let limit = item.relative.lowercased().hasSuffix(".svg") ? ArtifactLimits.svgBytes : ArtifactLimits.fileBytes
+            let data = try read(item.url, limit: limit, roots: roots)
+            left -= data.count
+            guard left >= 0 else { throw ArtifactRefusal("That folder is over 25 MB, the limit for one version.") }
+            files[item.relative] = data
+        }
+        return ArtifactPayload(files: files, entry: entry)
+    }
+
+    /// Checks the whole payload against the per-version limits.
+    static func check(_ payload: ArtifactPayload) throws {
+        guard payload.files.count <= ArtifactLimits.filesPerVersion else {
+            throw ArtifactRefusal("More than \(ArtifactLimits.filesPerVersion) files, the limit for one version.")
+        }
+        guard payload.bytes <= ArtifactLimits.versionBytes else { throw ArtifactRefusal("Over 25 MB, the limit for one version.") }
+        for (path, data) in payload.files {
+            guard isSafeRelative(path) else {
+                throw ArtifactRefusal("\(String(path.unicodeScalars.map { isUnseen($0) ? "?" : Character($0) })) isn't a name Aere can store.")
+            }
+            let limit = path.lowercased().hasSuffix(".svg") ? ArtifactLimits.svgBytes : ArtifactLimits.fileBytes
+            guard data.count <= limit else { throw ArtifactRefusal("\(path) is over the limit for one file (20 MB, SVG 2 MB).") }
+        }
+    }
+
+    /// Line breaks and other characters that don't show: in a file's name they could pass for Aere's own words.
+    private static func isUnseen(_ scalar: Unicode.Scalar) -> Bool {
+        CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar)
+    }
+
+    /// A relative path with no `..`, no leading `/`, no empty or dot-only parts, and no line breaks or the like.
+    static func isSafeRelative(_ path: String) -> Bool {
+        guard !path.isEmpty, !path.hasPrefix("/"), !path.contains("\\"), !path.unicodeScalars.contains(where: isUnseen) else { return false }
+        return path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { part in
+            !part.isEmpty && part != "." && part != ".."
+        }
+    }
+
+    // MARK: Disk
+
+    /// Writes `payload` as version `version` of `artifactID`: into a temporary folder, then renamed into place.
+    static func write(_ payload: ArtifactPayload, artifactID: UUID, version: Int, storage: URL) throws {
+        let manager = FileManager.default
+        let base = root(storage: storage)
+        let destination = folder(artifactID, version: version, storage: storage)
+        let temporary = base.appendingPathComponent(".incoming-\(UUID().uuidString.lowercased())", isDirectory: true)
+        let owner: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        try manager.createDirectory(at: base, withIntermediateDirectories: true, attributes: owner)
+        try manager.createDirectory(at: temporary, withIntermediateDirectories: true, attributes: owner)
+        do {
+            for (path, data) in payload.files {
+                let file = temporary.appendingPathComponent(path)
+                try manager.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: owner)
+                guard manager.createFile(atPath: file.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+                    throw ArtifactRefusal("Aere couldn't save \(path).")
+                }
+            }
+            try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: owner)
+            if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }  // a version that never got its row
+            try manager.moveItem(at: temporary, to: destination)
+        } catch {
+            try? manager.removeItem(at: temporary)
+            throw error
+        }
+    }
+
+    /// The text of `file` in a version (nil: not there or not text).
+    static func text(_ artifactID: UUID, version: Int, file: String, storage: URL) -> String? {
+        guard isSafeRelative(file) else { return nil }
+        let url = folder(artifactID, version: version, storage: storage).appendingPathComponent(file)
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func data(_ artifactID: UUID, version: Int, file: String, storage: URL) -> Data? {
+        guard isSafeRelative(file) else { return nil }
+        let url = folder(artifactID, version: version, storage: storage).appendingPathComponent(file)
+        // (Security) Only a regular file inside the version's folder: never a link out of it.
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    /// The version's files with their sizes, sorted by path.
+    static func list(_ artifactID: UUID, version: Int, storage: URL) -> [(path: String, bytes: Int)] {
+        let folder = folder(artifactID, version: version, storage: storage)
+        guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]) else { return [] }
+        var result: [(String, Int)] = []
+        for case let url as URL in walker {
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), values.isRegularFile == true else { continue }
+            result.append((String(url.standardizedFileURL.path.dropFirst(folder.standardizedFileURL.path.count + 1)), values.fileSize ?? 0))
+        }
+        return result.sorted { $0.0 < $1.0 }
+    }
+
+    /// The whole payload of a version (to copy it forward as a new one, or to edit it).
+    static func payload(of artifactID: UUID, version: Int, entry: String, storage: URL) throws -> ArtifactPayload {
+        var files: [String: Data] = [:]
+        for item in list(artifactID, version: version, storage: storage) {
+            guard let data = data(artifactID, version: version, file: item.path, storage: storage) else {
+                throw ArtifactRefusal("\(item.path) of that version couldn't be read.")  // never a copy with a file missing
+            }
+            files[item.path] = data
+        }
+        guard files[entry] != nil else { throw ArtifactRefusal("That version's files are missing.") }
+        return ArtifactPayload(files: files, entry: entry)
+    }
+
+    static func removeVersion(_ artifactID: UUID, version: Int, storage: URL) {
+        try? FileManager.default.removeItem(at: folder(artifactID, version: version, storage: storage))
+    }
+
+    static func remove(_ artifactID: UUID, storage: URL) {
+        try? FileManager.default.removeItem(at: root(storage: storage).appendingPathComponent(artifactID.uuidString.lowercased(), isDirectory: true))
+    }
+
+    /// Temporary folders a crash left behind (at launch).
+    static func sweepIncoming(storage: URL) {
+        let base = root(storage: storage)
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return }
+        for name in names where name.hasPrefix(".incoming-") {
+            try? FileManager.default.removeItem(at: base.appendingPathComponent(name))
+        }
+    }
+
+    // MARK: Images
+
+    /// The image as PNG, at most `ArtifactLimits.imageSide` on its long side (for read_artifact).
+    static func scaledPNG(_ data: Data, maxSide: CGFloat = ArtifactLimits.imageSide) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: Int(maxSide),
+                                        kCGImageSourceCreateThumbnailWithTransform: true]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return output as Data
+    }
+}

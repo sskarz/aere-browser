@@ -35,6 +35,11 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
 
     private func projectTools(_ names: [String]) -> [[String: Any]] { names.map(ProjectMCPTools.definition) }
 
+    /// The artifact tools every Agent pane chat gets; a thread also has its status line.
+    private func artifactTools(thread: Bool = false) -> [[String: Any]] {
+        (ArtifactMCPTools.artifactTools + (thread ? [ArtifactMCPTools.statusTool] : [])).map(ArtifactMCPTools.definition)
+    }
+
     /// The JSON a line carries, written again with sorted keys and no other change.
     private func canonical(_ data: Data) throws -> Data {
         let object = try JSONSerialization.jsonObject(with: data)
@@ -43,9 +48,9 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
 
     func testWireBytesAreSortedAndTheSameEveryTime() throws {
         let roles: [(String, [[String: Any]])] = [
-            ("plain", AgentMCPTools.definitions()),
-            ("coordinator", AgentMCPTools.definitions() + projectTools(ProjectMCPTools.coordinatorTools)),
-            ("thread", AgentMCPTools.definitions() + projectTools(ProjectMCPTools.threadTools + [ProjectMCPTools.askTool])),
+            ("plain", AgentMCPTools.definitions() + artifactTools()),
+            ("coordinator", AgentMCPTools.definitions() + projectTools(ProjectMCPTools.coordinatorTools) + artifactTools()),
+            ("thread", AgentMCPTools.definitions() + projectTools(ProjectMCPTools.threadTools + [ProjectMCPTools.askTool]) + artifactTools(thread: true)),
         ]
         for (role, tools) in roles {
             let message: [String: Any] = ["jsonrpc": "2.0", "id": 1, "result": ["tools": tools]]
@@ -55,7 +60,8 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
             // Built again from scratch (new dictionaries): the same bytes.
             let again: [String: Any] = ["jsonrpc": "2.0", "id": 1, "result": ["tools": AgentMCPTools.definitions()
                 + (role == "plain" ? [] : projectTools(role == "coordinator" ? ProjectMCPTools.coordinatorTools
-                                                        : ProjectMCPTools.threadTools + [ProjectMCPTools.askTool]))]]
+                                                        : ProjectMCPTools.threadTools + [ProjectMCPTools.askTool]))
+                + artifactTools(thread: role == "thread")]]
             var second = AgentBridgeWire.line(again)
             if second.last == 0x0A { second.removeLast() }
             XCTAssertEqual(line, second, role)
@@ -81,6 +87,7 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         let thread = tokens(projectTools(ProjectMCPTools.threadTools))
         let ask = tokens(projectTools([ProjectMCPTools.askTool]))
         let browser = tokens(AgentMCPTools.definitions())
+        print("AGENT-METRIC context.tools artifacts=\(tokens(artifactTools())) threadArtifacts=\(tokens(artifactTools(thread: true)))")
         let coordinatorRole = tokens(ProjectMCPTools.coordinatorRole)
         let threadRole = tokens(ProjectMCPTools.threadRole)
         print("AGENT-METRIC context.tools browser=\(browser) coordinator=\(coordinator) thread=\(thread) ask=\(ask)")
@@ -122,12 +129,12 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
             .deletingLastPathComponent().appendingPathComponent("tools/context-budget/fixtures", isDirectory: true)
         let base = AgentMCPServer.instructions
         let fixtures: [(String, String, [[String: Any]])] = [
-            ("plain", base, AgentMCPTools.definitions()),
+            ("plain", base, AgentMCPTools.definitions() + artifactTools()),
             // Claude Code has its own question tool, so no ask_person (`ProjectMCPTools.hasOwnQuestionTool`).
             ("coordinator", base + "\n\n" + ProjectMCPTools.coordinatorRole,
-             AgentMCPTools.definitions() + projectTools(ProjectMCPTools.coordinatorTools)),
+             AgentMCPTools.definitions() + projectTools(ProjectMCPTools.coordinatorTools) + artifactTools()),
             ("thread", base + "\n\n" + ProjectMCPTools.threadRole,
-             AgentMCPTools.definitions() + projectTools(ProjectMCPTools.threadTools)),
+             AgentMCPTools.definitions() + projectTools(ProjectMCPTools.threadTools) + artifactTools(thread: true)),
         ]
         let note = ProjectInbox.noteMessage([
             ProjectInbox.noteLine(thread: "t1 · Check store A", agent: "Claude Code", what: "reported", waits: false,

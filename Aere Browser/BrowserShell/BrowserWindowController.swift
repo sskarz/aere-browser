@@ -278,6 +278,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             guard let self, !self.isIncognito, AereSettings.shared.agentsEnabled else { return [] }
             return AereProjects.list(profileID: self.currentSpace.profileID).map { ($0.id, $0.name, $0.icon) }
         }
+        // (Agent experience PR C) The profile's artifacts by title or id.
+        commandBar.artifactRowsProvider = { [weak self] text in
+            guard let self, !self.isIncognito else { return [] }
+            return ArtifactCommandRows.rows(for: text, in: AereArtifacts.list(profileID: self.currentSpace.profileID)) { id in
+                AereProjects.project(id).map { ($0.name, $0.icon) }
+            }
+        }
         if let store = workspace.store, !workspace.isIncognito {
             commandBar.historyProvider = { [weak self] text in
                 guard let profileID = self?.currentSpace.profileID else { return [] }
@@ -1911,6 +1918,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             let item = workspace.openTab(url: url, in: currentSpace, after: selectedItemID)
             if !addToSplit(item.id) { selectTab(id: item.id) }
             focusSelectedContent()
+        case .open(let url) where ArtifactAddress.isAere(url):
+            openAereAddress(url)  // (Agent experience PR C) an artifact's own tab, never this tab's page
         case .switchTab(let id):
             jumpToTab(id: id)
         case .switchSpace(let id):
@@ -1925,6 +1934,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             break  // (M13b) Handled inside the Command Bar (it enters "Search <site>" mode).
         case .askAI(let destination):
             askAI(destination)
+        case .openArtifact(let id, let beside):
+            if beside { openArtifact(id) } else { openArtifactTab(id) }  // (Agent experience PR C)
         case .startThread(let kind, let task):
             startAgentThread(kind, task: task)  // (Project Spaces, step 2) "@codex fix the tests"
         case .startThreadInNewProject(let kind, let task):
@@ -3217,6 +3228,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     func windowWillClose(_ notification: Notification) {
         isClosingWindow = true
+        // (Agent experience PR C) An artifact deleted here less than 8 s ago goes for good with the window.
+        if let window { ArtifactDeletion.finishAll(in: window) }
         // (Agent experience PR B) A project or thread deleted here is deleted for good when its window closes.
         if let window { ProjectDeletion.finishAll(in: window) }
         // (M18 Phase 5) The Agent pane's chat ends with its window (process, key, session; a watched page goes back).

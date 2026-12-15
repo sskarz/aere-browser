@@ -50,8 +50,9 @@ nonisolated enum AgentPaneMarkdownBlock: Equatable {
 }
 
 nonisolated enum AgentPaneMarkdownParser {
-    /// Blocks of `text` (CommonMark's common subset plus GitHub tables and task lists).
-    static func parse(_ text: String) -> [AgentPaneMarkdownBlock] {
+    /// Blocks of `text` (CommonMark's common subset plus GitHub tables and task lists). `wholeTables` (an artifact's
+    /// doc): every column and row is kept, and a short row stays short; else a table stops at 12 columns and 200 rows.
+    static func parse(_ text: String, wholeTables: Bool = false) -> [AgentPaneMarkdownBlock] {
         let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         var blocks: [AgentPaneMarkdownBlock] = []
         var paragraph: [String] = []
@@ -151,11 +152,12 @@ nonisolated enum AgentPaneMarkdownParser {
                     guard row.contains("|"), !row.isEmpty else { break }
                     rows.append(cells(row))
                     index += 1
-                    if rows.count >= 200 { break }
+                    if rows.count >= 200, !wholeTables { break }
                 }
-                let width = max(1, min(12, header.count))
+                let width = wholeTables ? header.count : max(1, min(12, header.count))
                 func fit(_ row: [String]) -> [String] {
-                    Array((row + Array(repeating: "", count: max(0, width - row.count))).prefix(width))
+                    if wholeTables { return Array(row.prefix(width)) }
+                    return Array((row + Array(repeating: "", count: max(0, width - row.count))).prefix(width))
                 }
                 let aligned = Array((alignments + Array(repeating: NSTextAlignment.left, count: max(0, width - alignments.count))).prefix(width))
                 blocks.append(.table(header: fit(header), rows: rows.map(fit), alignments: aligned))

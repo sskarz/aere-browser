@@ -252,10 +252,16 @@ final class LibraryRailView: FlippedDrawnView {
 
     override func layout() {
         super.layout()
-        let size = LibraryTabButton.size
-        let gap: CGFloat = 6
+        var size = LibraryTabButton.size
+        var gap: CGFloat = 6
+        // (PR C) Six sections in the shortest window: they close up, so none sits under the back arrow.
+        let room = bounds.height - 8 - 48
+        if tabs.count > 0, CGFloat(tabs.count) * (size.height + gap) - gap > room {
+            gap = 0
+            size.height = min(size.height, floor(room / CGFloat(tabs.count)))
+        }
         let total = CGFloat(tabs.count) * size.height + CGFloat(max(0, tabs.count - 1)) * gap
-        var y = max(16, (bounds.height - total) / 2 - 10)
+        var y = max(gap == 0 ? 8 : 16, (bounds.height - total) / 2 - 10)
         for tab in tabs {
             tab.frame = NSRect(x: (bounds.width - size.width) / 2, y: y, width: size.width, height: size.height)
             y += size.height + gap

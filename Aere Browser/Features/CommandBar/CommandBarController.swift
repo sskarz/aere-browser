@@ -28,6 +28,8 @@ struct CommandBarSuggestion: Equatable {
         case agentThread = "agent.thread"
         /// (Agents redesign PR 3) A project of the window's profile: opens its page on the Agents side.
         case project
+        /// (Agent experience PR C) An artifact by its title or id ("a4").
+        case artifact
     }
     enum Action: Equatable {
         case open(URL)
@@ -40,6 +42,8 @@ struct CommandBarSuggestion: Equatable {
         case siteSearch(UUID)
         /// (M16d) "Ask <provider>": open the provider's page in a new tab with the question (never the first row).
         case askAI(AskAIDestination)
+        /// (Agent experience PR C) An artifact's tab; `beside` (⌥Return): beside the chat.
+        case openArtifact(UUID, beside: Bool)
         /// (Project Spaces, step 2) Start a thread with this agent; `task` is its first message (empty: just open it).
         case startThread(AgentPaneAgentKind, task: String)
         /// (Front door) Pick a folder, make it a project, and start this agent there as its first thread.
@@ -827,6 +831,8 @@ final class CommandBarController: NSObject {
     /// (Project Spaces, step 2) Whether the window's Space is a project (the @agent rows say "thread").
     var agentThreadsInProjectProvider: () -> Bool = { false }
     /// (PR 3) The window profile's projects (Open project rows).
+    /// (Agent experience PR C) "Open artifact" rows for the typed text (none in a private window).
+    var artifactRowsProvider: (String) -> [CommandBarSuggestion] = { _ in [] }
     var projectsProvider: () -> [(id: UUID, name: String, icon: ProjectIcon)] = { [] }
     /// (Play-test 2026-12-12) Whether "@agent" rows can start anything (Agents on, not a private window); when not, "@…"
     /// text searches first.
@@ -1158,6 +1164,7 @@ final class CommandBarController: NSObject {
                                                            answers: answers, webSuggestions: webSuggestions.results,
                                                            agentsAvailable: agentsAvailableProvider(),
                                                            openedName: openedNameProvider(text))
+            suggestions = ArtifactCommandRows.adding(artifactRowsProvider(text), to: suggestions)
         }
         // Late history rows append below; keep the cursor on the row the user had. New text starts at the top.
         if keepingSelection, let previous, let index = suggestions.firstIndex(of: previous) {
@@ -1177,6 +1184,17 @@ final class CommandBarController: NSObject {
         guard !suggestions.isEmpty else { return }
         selectedIndex = (max(0, selectedIndex) + delta + suggestions.count) % suggestions.count
         card.setRows(suggestions, selected: selectedIndex)
+    }
+
+    /// (Agent experience PR C) ⌥Return: an artifact opens beside the chat. False on any other row (the key does what it did).
+    func commitArtifactBeside() -> Bool {
+        guard suggestions.indices.contains(selectedIndex), case .openArtifact(let id, _) = suggestions[selectedIndex].action else { return false }
+        let row = suggestions[selectedIndex]
+        let mode = self.mode
+        dismiss()
+        onCommit?(CommandBarSuggestion(kind: row.kind, title: row.title, subtitle: row.subtitle, action: .openArtifact(id, beside: true),
+                                       projectIcon: row.projectIcon), mode)
+        return true
     }
 
     func commitSelection() {
@@ -1237,6 +1255,8 @@ extension CommandBarController: NSTextFieldDelegate, NSWindowDelegate {
         case #selector(NSResponder.insertNewline(_:)):
             commitSelection()
             return true
+        case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
+            return commitArtifactBeside()  // ⌥Return
         case #selector(NSResponder.cancelOperation(_:)):
             dismiss()
             return true
@@ -1524,6 +1544,7 @@ final class CommandBarRowView: NSView {
         case .searchSuggestion: .reload
         case .agentThread: .agent
         case .project: .folder
+        case .artifact: .note
         }
         let glyphRect = CGRect(x: 16, y: bounds.midY - 9, width: 18, height: 18)
         if let favicon {
@@ -1531,7 +1552,7 @@ final class CommandBarRowView: NSView {
                          hints: [.interpolation: NSImageInterpolation.high.rawValue])
             return
         }
-        if suggestion.kind == .project, let icon = suggestion.projectIcon {
+        if [.project, .artifact].contains(suggestion.kind), let icon = suggestion.projectIcon {
             ProjectStampPainter.draw(icon, in: glyphRect.insetBy(dx: -2, dy: -2), ctx: ctx, dark: dark, seed: 5)
             return
         } else if suggestion.kind == .space, let spaceIcon {

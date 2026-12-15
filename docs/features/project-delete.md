@@ -45,7 +45,7 @@ The pane's recent chats and its last chat (`AgentPaneRecentChats`, `AgentPaneLas
 rows too. During the Undo those rows are only hidden. The agent's own session history (Claude Code's, Codex's…) is the
 agent's and stays.
 
-Artifacts are a hook until they exist: `ProjectDeletion.artifactSummary` and `deleteArtifacts`.
+Its artifacts are hidden with the project, come back with Undo, and go with their files when the delete is final (`AereArtifacts.deleteAll(inProject:)`). The sheet gives their number and size.
 
 ## Tests
 

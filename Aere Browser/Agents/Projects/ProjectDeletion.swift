@@ -44,7 +44,7 @@ enum ProjectDeletion {
         var allowedRules: Int
         var working: Int
         var copies: [Copy]
-        /// (PR C) Artifacts and their size; nil until artifacts exist.
+        /// (PR C) Artifacts and their size.
         var artifacts: (count: Int, bytes: Int64)?
 
         static func == (a: Summary, b: Summary) -> Bool {
@@ -90,9 +90,13 @@ enum ProjectDeletion {
         }
     }
 
-    /// (PR C) Artifacts of a project (count, bytes) for the sheet, and their removal when the delete is final.
-    static var artifactSummary: (UUID) -> (count: Int, bytes: Int64)? = { _ in nil }
-    static var deleteArtifacts: (UUID) -> Void = { _ in }
+    /// (PR C) The project's artifacts with their size, for the sheet. They are hidden with the project
+    /// (`AereArtifacts.isHidden`) and go when the delete is final (`finish`).
+    private static func artifactSummary(of projectID: UUID, profileID: UUID) async -> (count: Int, bytes: Int64) {
+        await AereArtifacts.waitUntilLoaded()
+        let artifacts = AereArtifacts.list(projectID: projectID, profileID: profileID)
+        return (artifacts.count, artifacts.reduce(0) { $0 + Int64(AereArtifacts.bytes(of: $1.id)) })
+    }
 
     /// Looks at the project's threads and their copies (git answers for each copy).
     static func summary(of projectID: UUID) async -> Summary? {
@@ -101,9 +105,10 @@ enum ProjectDeletion {
         let keys = Set(live.map(\.projectKey)).union(shownRecords(in: projectID).filter { $0.role == .thread }.map(\.key))
         let working = live.filter { [.running, .starting, .waiting].contains($0.phase) }.count
         let copies = await uncommitted(in: worktrees(of: project, threads: keys))
+        let artifacts = await artifactSummary(of: projectID, profileID: project.profileID)
         return Summary(projectID: projectID, name: project.name, threads: keys.count,
                        allowedRules: ProjectCoordinator.allowedKinds(in: projectID).count, working: working, copies: copies,
-                       artifacts: artifactSummary(projectID))
+                       artifacts: artifacts)
     }
 
     private static func liveThreads(in projectID: UUID) -> [AgentPaneChat] {
@@ -339,6 +344,7 @@ enum ProjectDeletion {
         let worktrees = worktrees(of: project, threads: keys)
         let chats = close(ProjectSpaces.allChats.filter { $0.projectSpaceID == id })
         AereProjects.setHidden(id, true)
+        NotificationCenter.default.post(name: AereArtifacts.changed, object: nil)
         let work = DispatchWorkItem { MainActor.assumeIsolated { finish(id) } }
         pending[id] = Pending(projectID: id, name: summary.name, keepCopies: keepCopies, worktrees: worktrees,
                               listed: Set(summary.copies.map(\.url.path)), chats: chats, window: window, timer: work, startedAt: Date())
@@ -364,6 +370,7 @@ enum ProjectDeletion {
         guard let entry = pending.removeValue(forKey: id) else { return false }
         entry.timer?.cancel()
         AereProjects.setHidden(id, false)
+        NotificationCenter.default.post(name: AereArtifacts.changed, object: nil)
         afterChange()
         return true
     }
@@ -374,7 +381,7 @@ enum ProjectDeletion {
         entry.timer?.cancel()
         // Its threads deleted just before it go with it.
         for (key, thread) in pendingThreads where thread.projectID == id { finishThread(key) }
-        deleteArtifacts(id)
+        AereArtifacts.deleteAll(inProject: id)
         AereProjects.delete(id)
         forgetKeys(of: id)
         settle(Settlement(worktrees: entry.worktrees, listed: entry.listed, keep: entry.keepCopies, name: entry.name,

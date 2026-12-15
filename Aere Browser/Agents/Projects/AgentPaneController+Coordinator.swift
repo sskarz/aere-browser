@@ -169,6 +169,10 @@ extension AgentPaneController {
             openThread(thread)
         case .catchUp:
             break
+        case .artifact(let artifact):
+            if action == "manage" { browser?.showLibrary(section: .artifacts); return }
+            guard let id = artifact.artifact else { return }
+            if action == "openTab" { browser?.openArtifactTab(id) } else { browser?.openArtifact(id) }
         case .question(let thread, _, let request, _, _):
             // (Decision cards) A choice or Skip answers it; anything else opens the thread.
             guard action.hasPrefix("choice.") || action == AgentChatQuestion.skipID else { return openThread(thread) }
@@ -206,7 +210,7 @@ extension AgentPaneController {
                     coordinator.updateCard(cardID) { card in
                         if case .plan(var list) = card.kind { list[index].started = "…"; card.kind = .plan(items: list) }
                     }
-                    let result = await ProjectMCPTools.startThread(item.agent, task: item.task, in: space, byCoordinator: nil, fromPlan: true, owner: self)
+                    let result = await ProjectMCPTools.startThread(item.agent, title: item.title, task: item.task, in: space, byCoordinator: nil, fromPlan: true, owner: self)
                     let label: String? = switch result {
                     case .success(let started): started.id
                     case .failure(let why):

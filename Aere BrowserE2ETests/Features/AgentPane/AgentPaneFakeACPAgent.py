@@ -35,6 +35,7 @@
 #   stream  three message chunks          think   thought chunks then a message     tool    a tool call + updates
 #   plan    a plan                        permission  request_permission, reports the outcome in a message
 #   cancel  waits for cancel, then ends   fsread:<path> / fswrite:<path>  ask the client for a file, report the answer
+#   mcp:<tool> {json}              the same with arguments, told as a tool call first and after (like Claude Code)
 #   mcp:tabs | mcp:navigate <url>  spawns the MCP server it was given, calls the tool, reports the result text
 #   echo    reports every prompt block    caps  reports the client's capabilities / thread config
 #   bigline writes a 9 MiB line, then a message   malformed  writes a non-JSON line, then a message
@@ -342,6 +343,8 @@ def mcp_request(text):
     rest = text.split("mcp:", 1)[1].strip()
     parts = rest.split(None, 1)
     tool = parts[0]
+    if len(parts) > 1 and parts[1].startswith("{"):
+        return tool, json.JSONDecoder().raw_decode(parts[1])[0]
     arguments = {"url": parts[1].strip()} if len(parts) > 1 else {}
     return tool, arguments
 
@@ -400,7 +403,18 @@ def acp_answer(msg, text, blocks):
             acp_message("mcp: no server given")
         else:
             tool, arguments = mcp_request(text)
-            acp_message("mcp result: " + run_mcp(spec, tool, arguments))
+            told = "{" in text
+            if told:
+                state["calls"] = state.get("calls", 0) + 1
+                call = "mcp-%d" % state["calls"]
+                acp_update({"sessionUpdate": "tool_call", "toolCallId": call, "title": "mcp__aere__" + tool, "kind": "other",
+                            "status": "in_progress", "rawInput": arguments})
+            result = run_mcp(spec, tool, arguments)
+            if told:
+                acp_update({"sessionUpdate": "tool_call_update", "toolCallId": call,
+                            "status": "failed" if result.startswith("isError") else "completed",
+                            "content": [{"type": "content", "content": {"type": "text", "text": result}}]})
+            acp_message("mcp result: " + result)
     elif text.strip() == "roots":
         acp_message("roots: " + json.dumps({"cwd": state.get("cwd"), "additional": state.get("roots")}, sort_keys=True))
     elif "fsread:" in text:

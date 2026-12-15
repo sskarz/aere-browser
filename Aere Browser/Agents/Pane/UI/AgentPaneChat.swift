@@ -535,6 +535,128 @@ final class AgentPaneChat {
         ProjectCoordinator.persist(self)
     }
 
+    // MARK: Artifact cards (Agent experience PR C)
+
+    /// The agent's tool calls a card stands for: their steps are gone from "Used N tools", and later updates of them too.
+    private var cardedCalls = Set<String>()
+    /// Cards whose call the agent hasn't told of yet (its events come on their own stream, so they may be later).
+    private var cardsAwaitingCall: [ArtifactToolCall] = []
+
+    /// Shows `card` for the agent's call `call`: where that call's step is, in its place; again with the same call, the
+    /// card changes where it stands.
+    func showArtifactCard(_ card: ArtifactCard, for call: ArtifactToolCall) {
+        if self.card(call.cardID) != nil { return updateCard(call.cardID) { $0.kind = .artifact(card) } }
+        let kind = AgentPaneEntry.Kind.card(AgentPaneCard(id: call.cardID, kind: .artifact(card)))
+        revealAll()
+        if let step = artifactStep(for: call, onlyRunning: true) {
+            takeStep(step, leaving: kind)
+        } else {
+            finishActivity()
+            appendEntry(kind)
+            if ![.ready, .resting, .closed].contains(phase) { cardsAwaitingCall.append(call) }
+        }
+        scheduleFlush()
+        ProjectCoordinator.persist(self)
+    }
+
+    /// The step of this turn that fits `call` best (nil: the agent hasn't told of it).
+    private func artifactStep(for call: ArtifactToolCall, onlyRunning: Bool) -> (entry: Int, tool: Int)? {
+        var best: (entry: Int, tool: Int)?
+        var bestFit = 0
+        for index in entries.indices.reversed().prefix(Self.earlierToolSearch) {
+            if case .user = entries[index].kind { break }
+            guard case .activity(let activity) = entries[index].kind else { continue }
+            for tool in activity.tools.indices.reversed() {
+                let step = activity.tools[tool]
+                guard !onlyRunning || step.status == .pending || step.status == .inProgress,
+                      let fit = ArtifactCards.fit(step, call), fit > bestFit || (onlyRunning && fit == bestFit) else { continue }
+                // Two running that fit as well: the earlier, which was called first. Told of late: the newest.
+                best = (index, tool)
+                bestFit = fit
+            }
+        }
+        return best
+    }
+
+    /// Takes a step out of its activity row. `card`: what stands there instead (between the steps before and after it).
+    private func takeStep(_ step: (entry: Int, tool: Int), leaving card: AgentPaneEntry.Kind?) {
+        guard case .activity(var before) = entries[step.entry].kind else { return }
+        cardedCalls.insert(before.tools[step.tool].id)
+        var after = AgentPaneActivity()
+        if card != nil {
+            after.tools = Array(before.tools[(step.tool + 1)...])
+            after.isRunning = before.isRunning
+            before.tools.removeSubrange(step.tool...)
+            before.isRunning = false
+            if before.thoughtStarted != nil, before.thoughtEnded == nil { before.thoughtEnded = Date() }
+        } else {
+            before.tools.remove(at: step.tool)
+        }
+        func isEmpty(_ activity: AgentPaneActivity) -> Bool { activity.tools.isEmpty && activity.droppedTools == 0 && activity.thought.isEmpty }
+        var rows: [AgentPaneEntry] = []
+        if !isEmpty(before) {
+            rows.append(AgentPaneEntry(id: entries[step.entry].id, kind: .activity(before)))
+        }
+        for kind in [card, isEmpty(after) ? nil : .activity(after)].compactMap({ $0 }) {
+            rows.append(AgentPaneEntry(id: nextEntryID, kind: kind))
+            nextEntryID += 1
+        }
+        let wasLast = step.entry == entries.count - 1
+        entries.replaceSubrange(step.entry...step.entry, with: rows)
+        if wasLast, !rows.isEmpty {
+            for index in step.entry..<entries.count { markDirty(index) }
+        } else {
+            needsReload = true
+            dirty = []
+            scheduleFlush()
+        }
+        trimEntriesIfNeeded()
+    }
+
+    /// A step the agent told of after its card was shown goes too.
+    private func claimAwaitingCards() {
+        guard !cardsAwaitingCall.isEmpty else { return }
+        cardsAwaitingCall.removeAll { call in
+            guard let step = artifactStep(for: call, onlyRunning: false) else { return false }
+            takeStep(step, leaving: nil)
+            return true
+        }
+    }
+
+    /// The turn or the agent is over: nothing is being made any more. (A save that still lands changes its card then.)
+    private func settleArtifactCards() {
+        cardsAwaitingCall = []
+        for index in entries.indices {
+            guard case .card(var card) = entries[index].kind, case .artifact(var shown) = card.kind, shown.state == .making else { continue }
+            shown.state = .refused
+            shown.note = ArtifactCards.interrupted
+            card.kind = .artifact(shown)
+            entries[index].kind = .card(card)
+            markDirty(index)
+        }
+    }
+
+    /// A chat outside projects takes its key from the agent's session, so its artifacts are still its own when it is
+    /// reopened later. Only once: a new session in the same chat (the agent was started again) keeps what it made.
+    private func keepKey(of sessionID: String) {
+        guard projectSpaceID == nil, !hasSessionKey else { return }
+        hasSessionKey = true
+        projectKey = ArtifactCards.chatKey(choice.kind, sessionID: sessionID)
+    }
+
+    private var hasSessionKey = false
+
+    /// A reopened chat outside projects shows the agent's own replay: its artifact calls get their cards back.
+    private func restoreReplayedArtifacts() {
+        for index in entries.indices.reversed() {
+            guard case .activity(let activity) = entries[index].kind else { continue }
+            for tool in activity.tools.indices.reversed() {
+                guard let card = ArtifactCards.replayed(activity.tools[tool], chat: self) else { continue }
+                takeStep((index, tool), leaving: .card(AgentPaneCard(kind: .artifact(card))))
+            }
+        }
+    }
+
     /// (PR 4) The card `id` as it stands.
     func card(_ id: UUID) -> AgentPaneCard? {
         for entry in entries { if case .card(let card) = entry.kind, card.id == id { return card } }
@@ -558,6 +680,10 @@ final class AgentPaneChat {
                !ProjectCoordinator.isLive(card: card.id) {
                 card.kind = .question(thread: t, threadTitle: title, requestID: request, question: question,
                                       answer: "No longer asked (Aere restarted)")
+                kind = .card(card)
+            }
+            if case .card(var card) = kind, case .artifact(let shown) = card.kind, shown.state == .making {
+                card.kind = .artifact(ArtifactCards.settled(shown, chat: self))
                 kind = .card(card)
             }
             appendEntry(kind)
@@ -708,9 +834,16 @@ final class AgentPaneChat {
                         return AgentWorkplaceMemory.isFolder(path) || AgentChatResumeFolder.isAereChatFolder(folder) ? path : nil
                     } ?? workplace.workingFolder?.path
                     id = try await client.loadSession(resume.id, cwd: cwd, options: options)
+                    // Only now: when it can't be loaded, the chat's key is the new session's.
+                    keepKey(of: resume.id)
                     guard phase == .starting else { return }
                     await waitForHistory()
                     reopened = true
+                    if projectSpaceID == nil {
+                        await AereArtifacts.waitUntilLoaded()
+                        guard phase == .starting else { return }
+                        restoreReplayedArtifacts()
+                    }
                     // (PR 4) A saved project chat shows its own transcript (with Aere's cards) rather than the replay.
                     if restoredEntries != nil {
                         dropReplayedEntries()
@@ -761,6 +894,7 @@ final class AgentPaneChat {
             }
             guard phase == .starting else { return }
             agentSessionID = id
+            keepKey(of: id)
             sessionOnDisk = reopened
             sessionCwd = await client.sessionWorkingDirectory() ?? (reopened ? resume?.cwd : workplace.workingFolder?.path)
             guard phase == .starting else { return }
@@ -1381,6 +1515,9 @@ final class AgentPaneChat {
                 return Self.workingPhrase(for: running)
             }
             return "thinking"
+        case .card(let card):
+            if case .artifact(let artifact) = card.kind, artifact.state == .making { return "making an artifact" }
+            return "thinking"
         default: return "thinking"
         }
     }
@@ -1406,6 +1543,7 @@ final class AgentPaneChat {
         let title = call.title.lowercased()
         if let tool = AgentPanePermissionText.aereTool(call) {
             // (Review) Aere's project tools (report, start_thread…) aren't the browser.
+            if ArtifactMCPTools.handles(tool) { return "working on an artifact" }
             return AgentPanePermissionText.aereToolArguments[tool] != nil ? "working with the project" : "using the browser"
         }
         if title.hasPrefix("aere.") || title.contains("mcp__aere") { return "using the browser" }
@@ -1457,7 +1595,8 @@ final class AgentPaneChat {
         }
     }
 
-    private func handle(_ event: AgentChatEvent) {
+    /// (Not private: the unit tests send a chat events without an agent.)
+    func handle(_ event: AgentChatEvent) {
         eventsHandled += 1
         guard phase != .closed else { return }
         if isWaking {
@@ -1498,6 +1637,8 @@ final class AgentPaneChat {
             }
         case .toolCall(let raw):
             let call = Self.bounded(raw)
+            if cardedCalls.contains(call.id) { return }
+            defer { claimAwaitingCards() }
             // (2026-12-14) The same step sent again after the agent wrote more: updated where it is, not copied.
             if updateEarlierTool(call) { return }
             updateActivity { activity in
@@ -1510,6 +1651,8 @@ final class AgentPaneChat {
             }
         case .toolCallUpdate(let raw):
             let call = Self.bounded(raw)
+            if cardedCalls.contains(call.id) { return }
+            defer { claimAwaitingCards() }
             // (2026-12-14) A step that finishes after the agent already wrote more (Antigravity does) is updated where it
             // is, in its own row: it used to start a new row with a copy of the step, and its first copy spun forever.
             if updateEarlierTool(call) { return }
@@ -1669,6 +1812,7 @@ final class AgentPaneChat {
     /// (2026-12-14) The turn is over: its steps that never said they finished stop spinning. They count as done after a
     /// turn that ended normally, as failed after one that stopped or failed.
     private func settleTurnTools(failed: Bool) {
+        settleArtifactCards()
         var index = entries.count - 1
         while index >= 0 {
             defer { index -= 1 }
@@ -2124,6 +2268,7 @@ final class AgentPaneChat {
     private func fail(_ reason: String) {
         guard phase != .closed else { return }
         turnStartedAt = nil
+        settleArtifactCards()
         dropQueuedMessages()
         setPhase(.failed(reason))
         // (PR 97 review) A thread woken only to take a message, whose agent then couldn't start, goes back to sleep
@@ -2153,6 +2298,7 @@ final class AgentPaneChat {
     func close() {
         guard phase != .closed else { return }
         closeCount += 1
+        settleArtifactCards()
         // The client's close answers every question it still holds `cancelled`.
         let waiting = permissionQueue
         permissionQueue = []

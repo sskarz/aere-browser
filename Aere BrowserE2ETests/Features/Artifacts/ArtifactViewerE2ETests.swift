@@ -1,0 +1,226 @@
+@testable import Aere_Browser
+import AppKit
+import WebKit
+import XCTest
+
+/// (Agent experience PR C) An artifact's own tab: `aere://artifact/…` opened from code and typed, its title and icon, live
+/// updates with Undo, rename, versions, Share, deleting with Undo, and the tab after a relaunch. Beside the chat:
+/// AgentPaneE2ETests+ArtifactViewer.swift. design.md "The viewer", mockup 15.
+final class ArtifactViewerE2ETests: AereE2ETestCase {
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                BrowserWindowController.testArtifactDeleteAnswer = nil
+                BrowserWindowController.lastArtifactDeleteConfirm = nil
+                ArtifactDeletion.resetForTests()
+            }
+        }
+    }
+
+    private func makeArtifact(_ browser: BrowserWindowController, content: String = "<h1>One</h1>", title: String = "Pricing page") async throws -> AereArtifact {
+        let loaded = await waitUntil { AereArtifacts.isLoaded }
+        XCTAssertTrue(loaded, "the store's artifacts are read at launch")
+        return try await AereArtifacts.create(title: title, kind: .page, summary: "", payload: ArtifactFiles.payload(content: content, kind: .page),
+                                              by: maker(browser))
+    }
+
+    private func maker(_ browser: BrowserWindowController) -> ArtifactMaker {
+        ArtifactMaker(profileID: browser.currentSpace.profileID, projectID: nil, chatKey: UUID(), label: "t1", agent: "codex")
+    }
+
+    private func update(_ artifact: AereArtifact, _ content: String, note: String, _ browser: BrowserWindowController) async throws {
+        _ = try await AereArtifacts.update(artifact.id, payload: ArtifactFiles.payload(content: content, kind: .page), note: note,
+                                           title: nil, summary: nil, by: maker(browser))
+    }
+
+    func testTheTabOpensFollowsUpdatesAndUndoes() async throws {
+        let browser = try browser
+        let window = try XCTUnwrap(browser.window)
+        let artifact = try await makeArtifact(browser)
+        browser.openArtifact(artifact.id)  // no chat fills the window: its own tab
+        let tab = try XCTUnwrap(browser.selectedTab as? ArtifactTab)
+        let viewer = try XCTUnwrap(tab.viewer)
+        window.layoutIfNeeded()
+        XCTAssertEqual(tab.state.url, artifact.tabURL)
+        XCTAssertEqual(tab.state.title, "Pricing page")
+        XCTAssertNotNil(tab.state.favicon)
+        XCTAssertEqual(viewer.version, 1)
+        XCTAssertTrue(viewer.window === window, "the card shows the viewer")
+        XCTAssertEqual(viewer.titleLabel.stringValue, "aere://artifact/chats/a1")
+        XCTAssertNotNil(driver.findView(identifier: "aere.artifact.versions", in: window))
+        XCTAssertTrue(viewer.closeButton.isHidden, "the tab has its own close")
+
+        // Again, and by its short address: the same tab.
+        let count = browser.workspace.visibleTabItems(in: browser.currentSpace).count
+        browser.openArtifactTab(artifact.id)
+        browser.openAereAddress(try XCTUnwrap(URL(string: "aere://artifact/chats/a1")))
+        XCTAssertEqual(browser.workspace.visibleTabItems(in: browser.currentSpace).count, count)
+
+        try await update(artifact, "<h1>Two</h1>", note: "Yearly price line", browser)
+        XCTAssertEqual(viewer.version, 2)
+        XCTAssertEqual(viewer.toast?.message, "Updated to v2 by t1 · “Yearly price line”")
+        XCTAssertNotNil(driver.findView(identifier: "aere.artifactUpdatedToast.undo", in: window))
+        viewer.toast?.onUndo?()
+        XCTAssertEqual(viewer.version, 1)
+        XCTAssertFalse(viewer.followsLatest)
+
+        // "Make v1 the Latest" copies it forward and follows it.
+        let make = try XCTUnwrap(viewer.versionMenu()?.item(withIdentifier: "aere.menu.artifact.makeLatest"))
+        XCTAssertEqual(make.title, "Make v1 the Latest")
+        viewer.makeShownLatest()
+        let made = await waitUntil { viewer.version == 3 }
+        XCTAssertTrue(made)
+        XCTAssertEqual(AereArtifacts.version(3, of: artifact.id)?.note, "Back to v1")
+
+        // A rename reaches the tab's title.
+        viewer.beginRename()
+        viewer.renameField.stringValue = "Plans"
+        viewer.endRename(commit: true)
+        XCTAssertEqual(tab.state.title, "Plans")
+        XCTAssertEqual(browser.workspace.items[tab.id]?.displayTitle, "Plans")
+    }
+
+    func testDeletingAsksHidesAndUndoes() async throws {
+        let browser = try browser
+        let artifact = try await makeArtifact(browser)
+        browser.openArtifactTab(artifact.id)
+        let tab = try XCTUnwrap(browser.selectedTab as? ArtifactTab)
+        let viewer = try XCTUnwrap(tab.viewer)
+
+        browser.deleteArtifactAsking(artifact.id)
+        let confirm = try XCTUnwrap(BrowserWindowController.lastArtifactDeleteConfirm)
+        XCTAssertEqual(confirm.questionLabel.stringValue, "Delete a1 · Pricing page?")
+        XCTAssertNotNil(AereArtifacts.artifact(artifact.id), "nothing goes before Delete is pressed")
+        confirm.confirm()
+        XCTAssertNil(AereArtifacts.artifact(artifact.id))
+        XCTAssertEqual(viewer.message, "This artifact was deleted")
+        XCTAssertFalse(viewer.messageCloseButton.isHidden)
+        let toast = try XCTUnwrap(BrowserWindowController.artifactDeletedToast)
+        XCTAssertEqual(toast.message, "Deleted Pricing page")
+        toast.onUndo?()
+        XCTAssertNil(viewer.message)
+        XCTAssertEqual(viewer.version, 1)
+
+        ArtifactDeletion.undoSeconds = 0.1
+        BrowserWindowController.testArtifactDeleteAnswer = true
+        browser.deleteArtifactAsking(artifact.id)
+        let gone = await waitUntil { AereArtifacts.all[artifact.id] == nil }
+        XCTAssertTrue(gone)
+        XCTAssertEqual(viewer.message, "This artifact was deleted")
+        viewer.messageCloseButton.performClick(nil)
+        let closed = await waitUntil { browser.workspace.items[tab.id] == nil }
+        XCTAssertTrue(closed, "Close closes the tab")
+    }
+
+    func testTheTabComesBackAfterARelaunch() async throws {
+        let storageID = UUID()
+        _ = relaunchSession(storageID: storageID)
+        var browser = try browser
+        let artifact = try await makeArtifact(browser)
+        browser.openArtifactTab(artifact.id)
+        let id = try XCTUnwrap(browser.selectedTab?.id)
+        let named = await waitUntil { browser.workspace.items[id]?.title == "Pricing page" }
+        XCTAssertTrue(named)
+        browser.workspace.saveSession()
+
+        _ = relaunchSession(storageID: storageID)
+        browser = try self.browser
+        let item = try XCTUnwrap(browser.workspace.items[id], "the tab is restored")
+        XCTAssertEqual(item.url, artifact.tabURL)
+        XCTAssertEqual(item.displayTitle, "Pricing page")
+        browser.selectTab(id: id)
+        let tab = try XCTUnwrap(browser.selectedTab as? ArtifactTab)
+        let shown = await waitUntil { tab.viewer?.version == 1 }
+        XCTAssertTrue(shown, "it shows once the artifacts are read; message: \(tab.viewer?.message ?? "none")")
+        XCTAssertNotNil(tab.state.favicon)
+    }
+
+    func testTypedAddressesAndWebTabs() async throws {
+        let browser = try browser
+        let artifact = try await makeArtifact(browser)
+        let web = browser.openTab(url: fixtureServer.primaryBaseURL)
+        // Typed over a web page: a tab of its own, the page stays.
+        browser.commit(.init(kind: .address, title: "", subtitle: "", action: .open(artifact.tabURL)), mode: .currentTab)
+        XCTAssertEqual((browser.selectedTab as? ArtifactTab)?.artifactID, artifact.id)
+        XCTAssertFalse(web.state.url.map(ArtifactAddress.isAere) ?? false)
+        // And a web address typed over an artifact.
+        let artifactTab = try XCTUnwrap(browser.selectedTab as? ArtifactTab)
+        browser.commit(.init(kind: .address, title: "", subtitle: "", action: .open(fixtureServer.primaryBaseURL)), mode: .currentTab)
+        XCTAssertTrue(browser.selectedTab is WebKitTab)
+        XCTAssertEqual(artifactTab.state.url, artifact.tabURL)
+        // An address that names nothing.
+        browser.openAereAddress(try XCTUnwrap(URL(string: "aere://settings")))
+        XCTAssertEqual((browser.selectedTab as? ArtifactTab)?.viewer?.message, "There’s no artifact at this address.")
+    }
+
+    func testAWebPageCantOpenAnArtifact() async throws {
+        let browser = try browser
+        let artifact = try await makeArtifact(browser)
+        let address = artifact.tabURL.absoluteString
+        fixtureServer.registerRoute("/artifact-link") { _ in
+            .html("<a id='plain' href='\(address)'>a</a><a id='blank' target='_blank' href='\(address)'>b</a><iframe id='f'></iframe>")
+        }
+        let tab = try XCTUnwrap(browser.openTab(url: fixtureServer.primaryBaseURL.appendingPathComponent("artifact-link")) as? WebKitTab)
+        let loaded = await waitUntil { !tab.state.isLoading && tab.webView?.url?.path == "/artifact-link" }
+        XCTAssertTrue(loaded)
+        let before = browser.workspace.visibleTabItems(in: browser.currentSpace).count
+        let blocked = tab.blockedNavigationCount
+        for script in ["document.getElementById('plain').click()", "location.href = '\(address)'", "window.open('\(address)')",
+                       "document.getElementById('blank').click()", "document.getElementById('f').src = '\(address)'"] {
+            _ = try? await tab.webView?.evaluateJavaScript(script + "; 1")
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        XCTAssertGreaterThan(tab.blockedNavigationCount, blocked)
+        XCTAssertEqual(browser.workspace.visibleTabItems(in: browser.currentSpace).count, before)
+        XCTAssertEqual(tab.webView?.url?.path, "/artifact-link")
+        XCTAssertNil(tab.state.pendingPrompt, "nor is it offered to another app")
+        tab.load(artifact.tabURL)
+        XCTAssertEqual(tab.webView?.url?.path, "/artifact-link")
+    }
+
+    func testShareSavesThroughTheSeamAndCopies() async throws {
+        let browser = try browser
+        let artifact = try await makeArtifact(browser)
+        browser.openArtifactTab(artifact.id)
+        let viewer = try XCTUnwrap((browser.selectedTab as? ArtifactTab)?.viewer)
+        let engine = AereAppController.shared.engine
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("artifact-save-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock {
+            MainActor.assumeIsolated { engine.savePanelResponder = nil }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        engine.savePanelResponder = { folder.appendingPathComponent($0.suggestedFilename) }
+        let menu = try XCTUnwrap(viewer.shareMenu(fileCount: 1))
+        let save = try XCTUnwrap(menu.item(withIdentifier: "aere.menu.artifact.save.html"))
+        _ = save.target?.perform(save.action, with: save)
+        let file = folder.appendingPathComponent("Pricing page.html")
+        let saved = await waitUntil { FileManager.default.fileExists(atPath: file.path) }
+        XCTAssertTrue(saved)
+        XCTAssertEqual(engine.savePanelRequests.last?.purpose, .artifact)
+        let copy = try XCTUnwrap(menu.item(withIdentifier: "aere.menu.artifact.copy"))
+        _ = copy.target?.perform(copy.action, with: copy)
+        let copied = await waitUntil { URLCopier.pasteboard.string(forType: .string) == "<h1>One</h1>" }
+        XCTAssertTrue(copied)
+        let reveal = try XCTUnwrap(menu.item(withIdentifier: "aere.menu.artifact.reveal"))
+        _ = reveal.target?.perform(reveal.action, with: reveal)
+        XCTAssertEqual(ArtifactExport.lastRevealed?.lastPathComponent, "index.html")
+    }
+
+    func testAnotherProfileAndPrivateWindowsRefuse() async throws {
+        let browser = try browser
+        _ = await waitUntil { AereArtifacts.isLoaded }
+        let other = ArtifactMaker(profileID: UUID(), projectID: nil, chatKey: UUID(), label: "chat", agent: "codex")
+        let artifact = try await AereArtifacts.create(title: "Theirs", kind: .page, summary: "", payload: ArtifactFiles.payload(content: "<p>x</p>", kind: .page), by: other)
+        let count = browser.workspace.visibleTabItems(in: browser.currentSpace).count
+        browser.openArtifact(artifact.id)
+        XCTAssertEqual(browser.workspace.visibleTabItems(in: browser.currentSpace).count, count)
+        XCTAssertEqual(browser.rootView.pageNotice.message, "That artifact is in another profile.")
+        // Typed all the same: the tab says so and names nothing.
+        browser.openAereAddress(artifact.tabURL)
+        let tab = try XCTUnwrap(browser.selectedTab as? ArtifactTab)
+        XCTAssertEqual(tab.viewer?.message, "This artifact is in another profile")
+        XCTAssertNotEqual(tab.state.title, "Theirs")
+    }
+}

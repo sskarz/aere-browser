@@ -6,8 +6,8 @@
 //  (`aere.libraryCard`, ⇧⌘L, Window ▸ Library, the Command Bar's "Library", the footer's Library button). It replaced
 //  the floating M14 Library card. A paper panel about 470 pt wide, 8 pt from the window's edges, 2.5 pt ink border and
 //  the checker shadow of every Aere card:
-//  - LEFT an 84 pt icon rail (a slightly darker paper, a hairline on its right): the five sections stacked and centred
-//    (`aere.library.section.<name>`: Downloads, History, Notes, Sketchbooks, Captures), each a 22 pt Scribble glyph
+//  - LEFT an 84 pt icon rail (a slightly darker paper, a hairline on its right): the six sections stacked and centred
+//    (`aere.library.section.<name>`: Downloads, History, Notes, Sketchbooks, Captures, Artifacts), each a 22 pt Scribble glyph
 //    over a small label; a red hand-drawn loop round the chosen one; the back arrow at the bottom closes
 //    (`aere.library.close`).
 //  - RIGHT the pane: a big title (21 pt heavy) with a short red ink wave under it, a one-line subtitle, History's filter
@@ -28,6 +28,8 @@
 //  - Notes: cards (bold title, first line, "Space · date"); Sketchbooks: two columns of tiles with the drawing;
 //    Captures: three columns of thumbnails with the detail pane's Copy, Add to Sketchbook, Show in Finder, Open Page,
 //    Delete.
+//  - Artifacts (agent experience PR C): what agents made, by project (the chats outside projects last); a click opens
+//    the artifact's tab; right-click: Open, Open in Tab, Delete artifact…
 //  Incognito windows list Downloads only (their own).
 //
 //  The drawer never reads a store or deletes anything itself: `LibraryCommands.swift` hands it content and runs the
@@ -85,6 +87,10 @@ struct LibraryActions {
     var revealCapture: (CaptureRecord) -> Void = { _ in }
     var openCapturePage: (CaptureRecord) -> Void = { _ in }
     var deleteCapture: (CaptureRecord) -> Void = { _ in }
+    /// (Agent experience PR C) Open an artifact, its right-click menu, its thumbnail.
+    var openArtifact: (LibraryArtifactEntry) -> Void = { _ in }
+    var artifactMenu: (LibraryArtifactEntry) -> NSMenu? = { _ in nil }
+    var artifactPicture: (LibraryArtifactEntry) -> NSImage? = { _ in nil }
     /// The picture file of a capture.
     var captureFile: (CaptureRecord) -> URL = { _ in URL(fileURLWithPath: "/dev/null") }
     /// An Easel's saved document (a live Easel's from memory, an archived one's from the store).
@@ -100,6 +106,7 @@ enum LibraryListItem {
     case archived(LibraryArchivedEntry)
     case visit(LibraryVisitEntry)
     case note(LibraryNoteEntry)
+    case artifact(LibraryArtifactEntry)
 
     var height: CGFloat {
         switch self {
@@ -108,6 +115,7 @@ enum LibraryListItem {
         case .archived: 52
         case .visit: 48
         case .note: LibraryNoteCardCell.height
+        case .artifact: LibraryRowView.height
         }
     }
 }
@@ -170,6 +178,7 @@ final class LibraryCard: OverlayCardView {
     private var downloadsProvider: () -> [DownloadItem] = { [] }
     private var downloadsBinding: ObservationLoop?
     private var downloadsSignature = ""
+    private var artifactsObserver: (any NSObjectProtocol)?
     private var downloadsStructure = ""
     /// The text of the notice line (tests).
     private(set) var noticeText = ""
@@ -273,6 +282,8 @@ final class LibraryCard: OverlayCardView {
     override func overlayDidDismiss() {
         downloadsBinding?.cancel()
         downloadsBinding = nil
+        if let artifactsObserver { NotificationCenter.default.removeObserver(artifactsObserver) }
+        artifactsObserver = nil
         onClosed?()
     }
 
@@ -287,6 +298,7 @@ final class LibraryCard: OverlayCardView {
             content.notes.removeAll { $0.id == id }
             content.captures.removeAll { $0.id == id }
             content.archived.removeAll { $0.id == id }
+            content.artifacts.removeAll { $0.id == id }
         }
     }
 
@@ -319,6 +331,17 @@ final class LibraryCard: OverlayCardView {
     func followDownloads(_ provider: @escaping () -> [DownloadItem]) {
         downloadsProvider = provider
         downloadsBinding = ObservationLoop { [weak self] in self?.downloadsChanged() }
+    }
+
+    /// (PR C) Follows the profile's artifacts while the drawer is open: one made, updated, renamed or deleted.
+    func followArtifacts(_ provider: @escaping () -> [LibraryArtifactEntry]) {
+        artifactsObserver = NotificationCenter.default.addObserver(forName: AereArtifacts.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.isPrivate else { return }
+                let next = provider()
+                if next != self.content.artifacts { self.updateContent { $0.artifacts = next } }
+            }
+        }
     }
 
     private func downloadsChanged() {
@@ -423,7 +446,7 @@ final class LibraryCard: OverlayCardView {
         switch section {
         case .downloads: "Click to open · drag a file anywhere"
         case .history: "Click a page to open it in a new tab"
-        case .notes, .easels: "Click to open"
+        case .notes, .easels, .artifacts: "Click to open"
         case .captures: "Click a capture to see it larger"
         }
     }
@@ -524,6 +547,12 @@ final class LibraryCard: OverlayCardView {
             }
         case .notes:
             items = shown.notes.map(LibraryListItem.note)
+        case .artifacts:
+            // (PR C) By project, the latest change first; the chats outside projects last.
+            for group in LibraryArtifactEntry.grouped(shown.artifacts) {
+                items.append(.header(title: group.name, slug: "artifacts." + (group.projectID?.uuidString ?? "chats")))
+                items += group.entries.map(LibraryListItem.artifact)
+            }
         case .easels, .captures:
             break
         }
@@ -572,6 +601,7 @@ final class LibraryCard: OverlayCardView {
             case .archived(let entry): return archivedRow(entry)
             case .visit(let entry): return visitRow(entry)
             case .note(let entry): return noteCard(entry)
+            case .artifact(let entry): return artifactRow(entry)
             }
         }
     }
@@ -729,6 +759,28 @@ final class LibraryCard: OverlayCardView {
         return cell
     }
 
+    /// (PR C) An artifact: its picture (or its kind's glyph), the title, "a4 · Page · v2 · by t3" and the last change.
+    private func artifactRow(_ entry: LibraryArtifactEntry) -> NSView {
+        let seed = AereTheme.seed(for: entry.id.uuidString)
+        let leading: NSView
+        if let image = actions.artifactPicture(entry) {
+            let picture = LibraryPictureView(seed: seed)
+            picture.image = image
+            picture.frame = NSRect(x: 0, y: 0, width: 56, height: 40)
+            leading = picture
+        } else {
+            leading = LibraryFaviconView(image: nil, title: entry.title, glyph: ArtifactLook.glyph(entry.kind), archived: false, seed: seed)
+            leading.frame.size = NSSize(width: 56, height: 28)
+        }
+        let detail = ["a\(entry.number)", entry.kind.label, "v\(entry.version)", entry.maker].filter { !$0.isEmpty }.joined(separator: " · ")
+        let row = LibraryRowView(identifier: rowID(.artifacts, entry.id), title: entry.title, detail: detail,
+                                 accessory: LibraryFormat.shortDay(entry.updatedAt), leading: leading, buttons: [], primaryLabel: "Open in a Tab")
+        row.setAccessibilityLabel("Artifact \(entry.title)")
+        row.onPrimary = { [weak self] in self?.actions.openArtifact(entry) }
+        row.contextMenu = { [weak self] in self?.actions.artifactMenu(entry) }
+        return row
+    }
+
     private func easelTile(_ entry: LibraryEaselEntry) -> NSView {
         let key = "easels.\(entry.id.uuidString)"
         let armed = armedKey == key
@@ -825,6 +877,8 @@ final class LibraryCard: OverlayCardView {
         case .easels: if let entry = shown.easels.first { actions.openEasel(entry) }
         case .notes: if let entry = shown.notes.first { actions.openNote(entry) }
         case .captures: if let entry = shown.captures.first { selectCapture(entry.id) }
+        case .artifacts:
+            for item in items { if case .artifact(let entry) = item { return actions.openArtifact(entry) } }
         }
     }
 

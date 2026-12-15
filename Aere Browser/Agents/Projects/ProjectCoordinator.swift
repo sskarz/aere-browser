@@ -56,6 +56,8 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
         /// Skip when one choice answers it, else "Answer in thread"; View thread. `answer` says how it ended (nil: it
         /// still waits).
         case question(thread: UUID, threadTitle: String, requestID: String, question: AgentChatQuestion, answer: String?)
+        /// (Agent experience PR C) An artifact this chat made or changed, or (in the coordinator chat) one of a thread's.
+        case artifact(ArtifactCard)
     }
 
     var id = UUID()
@@ -196,6 +198,7 @@ enum ProjectChatStore {
 
     static func remove(_ key: UUID) {
         records[key] = nil
+        ThreadStatusLines.forget(key)
         let file = folder.appendingPathComponent("\(key.uuidString).json")
         queue.async { try? FileManager.default.removeItem(at: file) }
     }
@@ -687,6 +690,7 @@ enum ProjectCoordinator {
         guard var record = ProjectChatStore.record(chat.projectKey) else { return }
         record.resolved = true
         ProjectChatStore.save(record)
+        ThreadStatusLines.forget(chat.projectKey)  // a finished thread isn't still "running the tests"
         ProjectSpaces.changed()
     }
 
@@ -721,6 +725,9 @@ enum ProjectCoordinator {
                 case .ended(_, let from, let text, let how)?:
                     line = "(\(AgentAttentionCaption.singleLine(from, limit: 60)) \(how.lowercased()) without a report; its last words, an agent's, not the person's:\n"
                         + AgentBridgeFormat.untrusted(AgentAttentionCaption.singleLine(text, limit: 300)) + ")"
+                case .artifact(let card)? where card.artifact != nil && card.state != .refused:
+                    // Without its title (it can be a thread's words): the id is what the tools take.
+                    line = "(\(card.isFromThread ? card.by : "You") \(card.state == .updated ? "updated" : "made") artifact \(card.handle), v\(card.version); read_artifact shows it)"
                 default: continue
                 }
             default: continue
