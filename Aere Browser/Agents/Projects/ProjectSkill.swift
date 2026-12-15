@@ -6,7 +6,8 @@
 //  agent how a project's tools work and how to route things (the person, another agent; only the person answers
 //  permissions). (PR 4) Aere writes it to the agent's own skills folder when a project's coordinator starts with that
 //  agent (and brings an installed copy up to date at launch), next to the "aere" skill Connect
-//  writes, and rewrites it only when its text changed. It holds no key and changes no setting: the agent reads it like
+//  writes, and rewrites it only when its text changed. (Context budget, 2026-12-15) Its `description` is in every session
+//  of that agent, in Aere or not (skill lists are always loaded), so it stays short: `maxDescriptionCharacters`. It holds no key and changes no setting: the agent reads it like
 //  any other skill (owner rule: Aere provides UI, skill and MCP, never changes how a harness behaves).
 //
 
@@ -14,6 +15,8 @@ import Foundation
 
 nonisolated enum ProjectSkill {
     static let folderName = "aere-projects"
+    /// (Context budget) The frontmatter description's limit (unit test).
+    static let maxDescriptionCharacters = 320
     /// (Tests) The home folder the skill goes under, instead of the real one.
     nonisolated(unsafe) static var homeOverride: URL?
 
@@ -32,7 +35,7 @@ nonisolated enum ProjectSkill {
     static let text = """
     ---
     name: aere-projects
-    description: Work as the coordinator (or a thread) of an Aere project. Use for every request in an Aere project chat, that is whenever Aere's MCP server offers list_threads, read_thread, start_thread, propose_threads, message_thread, read_reports, ask_coordinator, ask_person or report, whatever the request is about (research, a search, code, writing). It says when to hand parts of the work to threads that run at the same time and how to keep the person in the loop.
+    description: How to work as the coordinator or a thread of an Aere project, when to hand parts of the work to threads and how to keep the person in the loop. Use for every request in an Aere project chat, whatever it is about (research, a search, code, writing), that is whenever Aere's MCP server offers list_threads.
     ---
 
     # Aere projects

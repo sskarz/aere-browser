@@ -1,0 +1,153 @@
+@testable import Aere_Browser
+import Foundation
+import XCTest
+
+/// (Context budget, 2026-12-15) What Aere's project layer adds to a harness's prompt, checked without a harness:
+///
+/// - **Cache-stable bytes.** Everything Aere's MCP server sends is serialized with sorted keys, so the tool list a harness
+///   puts at the front of its prompt is the same bytes on every launch (a Swift dictionary's order is seeded per
+///   process), and one connection is offered one list for its whole life (`listChanged` is false).
+/// - **Budgets.** Tool definitions, the server's instructions, the skill's always-loaded description and the
+///   coordinator's thread notes stay under fixed token budgets (compact JSON bytes / 3.5, as `AgentMCPTools`).
+/// - **Fixtures.** The exact `initialize` instructions and `tools/list` Aere sends to a plain chat, a coordinator and a
+///   thread are kept in tools/context-budget/fixtures/. tools/context-budget/measure.mjs replays them to a real
+///   harness to measure cache reads with and without Aere (docs/features/context-budget.md). When the text changes,
+///   this test rewrites the fixture and fails once: review the diff and commit it.
+@MainActor
+final class ContextBudgetUnitTests: AereUnitTestCase {
+    /// Token budgets (estimated: compact JSON bytes / 3.5). Raise one only on purpose, with the reason in the commit.
+    enum Budget {
+        // Measured on the Mac mini 2026-12-15 (after this change's trims), plus a little headroom.
+        static let coordinatorTools = 1_350
+        static let threadTools = 850
+        static let askTool = 300
+        static let roleInstructions = 250
+        static let skillDescriptionCharacters = ProjectSkill.maxDescriptionCharacters
+        /// A batch of six thread notes with the longest outcomes.
+        static let noteBatch = 800
+    }
+
+    /// JSON's estimate; text by its UTF-8 bytes / 3.5 (JSONSerialization refuses a bare string).
+    private func tokens(_ object: Any) -> Int {
+        if let text = object as? String { return Int((Double(text.utf8.count) / 3.5).rounded(.up)) }
+        return AgentMCPTools.estimatedTokens(object).tokens
+    }
+
+    private func projectTools(_ names: [String]) -> [[String: Any]] { names.map(ProjectMCPTools.definition) }
+
+    /// The JSON a line carries, written again with sorted keys and no other change.
+    private func canonical(_ data: Data) throws -> Data {
+        let object = try JSONSerialization.jsonObject(with: data)
+        return try JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes, .sortedKeys])
+    }
+
+    func testWireBytesAreSortedAndTheSameEveryTime() throws {
+        let roles: [(String, [[String: Any]])] = [
+            ("plain", AgentMCPTools.definitions()),
+            ("coordinator", AgentMCPTools.definitions() + projectTools(ProjectMCPTools.coordinatorTools)),
+            ("thread", AgentMCPTools.definitions() + projectTools(ProjectMCPTools.threadTools + [ProjectMCPTools.askTool])),
+        ]
+        for (role, tools) in roles {
+            let message: [String: Any] = ["jsonrpc": "2.0", "id": 1, "result": ["tools": tools]]
+            var line = AgentBridgeWire.line(message)
+            if line.last == 0x0A { line.removeLast() }
+            XCTAssertEqual(line, try canonical(line), "\(role): keys go out sorted, so every launch sends the same bytes")
+            // Built again from scratch (new dictionaries): the same bytes.
+            let again: [String: Any] = ["jsonrpc": "2.0", "id": 1, "result": ["tools": AgentMCPTools.definitions()
+                + (role == "plain" ? [] : projectTools(role == "coordinator" ? ProjectMCPTools.coordinatorTools
+                                                        : ProjectMCPTools.threadTools + [ProjectMCPTools.askTool]))]]
+            var second = AgentBridgeWire.line(again)
+            if second.last == 0x0A { second.removeLast() }
+            XCTAssertEqual(line, second, role)
+        }
+    }
+
+    func testOneConnectionIsOfferedOneToolList() async throws {
+        var lines: [Data] = []
+        let server = AgentMCPServer(send: { make in lines.append(make()) }, close: {})
+        for id in 1...3 { server.receive(Data(#"{"jsonrpc":"2.0","id":\#(id),"method":"tools/list"}"#.utf8)) }
+        _ = await waitUntil(timeout: 2) { lines.count == 3 }
+        XCTAssertEqual(lines.count, 3)
+        XCTAssertEqual(server.toolListCount, 3)
+        let results = try lines.map { line -> Data in
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: line) as? [String: Any])
+            return try JSONSerialization.data(withJSONObject: try XCTUnwrap(object["result"]), options: [.sortedKeys])
+        }
+        XCTAssertEqual(Set(results).count, 1, "the same tools, byte for byte, every time")
+    }
+
+    func testProjectLayerStaysWithinBudget() {
+        let coordinator = tokens(projectTools(ProjectMCPTools.coordinatorTools))
+        let thread = tokens(projectTools(ProjectMCPTools.threadTools))
+        let ask = tokens(projectTools([ProjectMCPTools.askTool]))
+        let browser = tokens(AgentMCPTools.definitions())
+        let coordinatorRole = tokens(ProjectMCPTools.coordinatorRole)
+        let threadRole = tokens(ProjectMCPTools.threadRole)
+        print("AGENT-METRIC context.tools browser=\(browser) coordinator=\(coordinator) thread=\(thread) ask=\(ask)")
+        print("AGENT-METRIC context.role coordinator=\(coordinatorRole) thread=\(threadRole) base=\(tokens(AgentMCPServer.instructions))")
+        XCTAssertLessThanOrEqual(coordinator, Budget.coordinatorTools)
+        XCTAssertLessThanOrEqual(thread, Budget.threadTools)
+        XCTAssertLessThanOrEqual(ask, Budget.askTool)
+        XCTAssertLessThanOrEqual(coordinatorRole, Budget.roleInstructions)
+        XCTAssertLessThanOrEqual(threadRole, Budget.roleInstructions)
+
+        // The routing rule is said once per tool list (message_thread, which both roles have), not in every description.
+        for names in [ProjectMCPTools.coordinatorTools, ProjectMCPTools.threadTools] {
+            let descriptions = projectTools(names).compactMap { $0["description"] as? String }
+            XCTAssertEqual(descriptions.filter { $0.contains(ProjectMCPTools.routing) }.count, 1, "\(names)")
+        }
+
+        // The skill's description is loaded in every session of that agent, in Aere or not.
+        let frontmatter = ProjectSkill.text.components(separatedBy: "\n---\n").first ?? ""
+        let description = frontmatter.components(separatedBy: "\n").first { $0.hasPrefix("description: ") } ?? ""
+        print("AGENT-METRIC context.skill description=\(description.count) body=\(ProjectSkill.text.count)")
+        XCTAssertFalse(description.isEmpty)
+        XCTAssertLessThanOrEqual(description.count - "description: ".count, Budget.skillDescriptionCharacters)
+
+        // A full batch of thread notes (the coordinator's extra turn) stays small: details come from read_thread.
+        let long = String(repeating: "word ", count: 400)
+        let lines = (1...ProjectInbox.maxNotesWithoutPerson).map {
+            ProjectInbox.noteLine(thread: "t\($0) · A thread with a fairly long title for its work", agent: "Claude Code",
+                                  what: "reported", waits: $0 == 1, outcome: long)
+        }
+        let batch = tokens(ProjectInbox.noteMessage(lines))
+        print("AGENT-METRIC context.notes six=\(batch)")
+        XCTAssertLessThanOrEqual(batch, Budget.noteBatch)
+    }
+
+    /// The fixtures tools/context-budget/measure.mjs replays: exactly what Aere sends, so the live measurement can't
+    /// drift from the app.
+    func testFixturesMatchWhatAereSends() throws {
+        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("tools/context-budget/fixtures", isDirectory: true)
+        let base = AgentMCPServer.instructions
+        let fixtures: [(String, String, [[String: Any]])] = [
+            ("plain", base, AgentMCPTools.definitions()),
+            // Claude Code has its own question tool, so no ask_person (`ProjectMCPTools.hasOwnQuestionTool`).
+            ("coordinator", base + "\n\n" + ProjectMCPTools.coordinatorRole,
+             AgentMCPTools.definitions() + projectTools(ProjectMCPTools.coordinatorTools)),
+            ("thread", base + "\n\n" + ProjectMCPTools.threadRole,
+             AgentMCPTools.definitions() + projectTools(ProjectMCPTools.threadTools)),
+        ]
+        let note = ProjectInbox.noteMessage([
+            ProjectInbox.noteLine(thread: "t1 · Check store A", agent: "Claude Code", what: "reported", waits: false,
+                                  outcome: "Store A has a board game night on Friday at 7 PM; details in the thread."),
+            ProjectInbox.noteLine(thread: "t2 · Check store B", agent: "Claude Code", what: "finished its turn without a report",
+                                  waits: false, outcome: "Store B lists no events this week."),
+        ]).replacingOccurrences(of: #"nonce="[0-9a-f]+""#, with: #"nonce="0000000000000000""#, options: .regularExpression)
+        var stale: [String] = []
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (name, instructions, tools) in fixtures {
+            let object: [String: Any] = ["instructions": instructions, "tools": tools, "note": note]
+            var data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+            data.append(0x0A)
+            let file = folder.appendingPathComponent("\(name).json")
+            if (try? Data(contentsOf: file)) != data {
+                try data.write(to: file)
+                stale.append(name)
+            }
+        }
+        XCTAssertTrue(stale.isEmpty, "Rewrote tools/context-budget/fixtures/\(stale.joined(separator: ", ")).json: what Aere "
+                      + "sends changed. Review the diff, commit it, and re-run tools/context-budget/measure.mjs.")
+    }
+}

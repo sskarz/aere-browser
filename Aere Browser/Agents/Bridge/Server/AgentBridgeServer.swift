@@ -175,8 +175,11 @@ nonisolated struct AgentBridgeWireObject: @unchecked Sendable {
 
 /// JSON lines of the wire.
 nonisolated enum AgentBridgeWire {
+    /// (Context budget, 2026-12-15) Keys are sorted: a Swift dictionary's order changes with every launch (hashing is
+    /// seeded per process), and harnesses put tool schemas into the prompt in the order they arrive, so unsorted
+    /// `tools/list` bytes broke prompt caching for every chat reopened after Aere restarted.
     static func line(_ object: [String: Any]) -> Data {
-        (try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes])) ?? Data("{}".utf8)
+        (try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes, .sortedKeys])) ?? Data("{}".utf8)
     }
 
     static func errorLine(code: String, message: String, nextStep: String?) -> Data {

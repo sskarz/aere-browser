@@ -550,10 +550,10 @@ Cards are entries that the person sees; none of them is sent to the agent.
 | Coordinator | `list_threads`, `read_thread`, `start_thread`, `message_thread`, `read_reports`, `propose_threads` |
 | Thread | `list_threads`, `read_thread`, `message_thread`, `ask_coordinator`, `report` |
 
-- **How the coordinator works**: "Starts threads" (the default) or "Plans first". Under Plans first, `start_thread` is
-  removed from the coordinator's tools, and a call to it is refused with a pointer to `propose_threads`. Nothing else
-  changes: Aere injects no prompt and sets no flag. (Removed in Agent experience PR A: the coordinator always has both
-  tools and proposes when the person asked to pick.)
+- **How the coordinator works**: it always has both `start_thread` and `propose_threads`; it starts threads itself and
+  shows a plan card only when the person asks to see the plan or pick what starts. (The old "Starts threads" / "Plans
+  first" choice was removed in Agent experience PR A.) The tool list depends only on the chat's role, so it never
+  changes mid-session (context-budget.md).
 - **The role, in the MCP server's `instructions`** (2026-12-14). Over a project chat's own connection, `initialize`
   answers the browser instructions followed by one fixed paragraph for the chat's role
   (`ProjectMCPTools.coordinatorRole` / `threadRole`, from `AgentMCPServer.instructions(for:)`). The coordinator's says
