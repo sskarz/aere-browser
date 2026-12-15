@@ -61,6 +61,7 @@ final class AgentPaneCardRow: AgentPaneRowView {
 
     private func apply() {
         guard let card else { return }
+        rearmGuard()
         buttons.forEach { $0.removeFromSuperview() }
         planRows.forEach { $0.logo.removeFromSuperview(); $0.title.removeFromSuperview(); $0.task.removeFromSuperview() }
         buttons = []
@@ -192,8 +193,65 @@ final class AgentPaneCardRow: AgentPaneRowView {
 
     @objc private func pressed(_ sender: NSButton) {
         guard let card, let index = buttons.firstIndex(where: { $0 === sender }) else { return }
+        guard actions[index] == "view" || !isNeedsYou || acceptsAnswer else { return }
         if actions[index] == "other" { return sendOwnWords() }
         onAction?(card, actions[index])
+    }
+
+    // MARK: Press guard (SEC-B1)
+
+    /// (SEC-B1) The same guard as the thread's own card (`AgentPanePermissionCard`): a waiting permission or question
+    /// card ignores its buttons for `AgentPanePermissionCard.answerGuardDelay` after it appeared, changed or moved (new
+    /// rows arriving scroll the transcript, and could slide "Always allow in this project" under a press meant for
+    /// another card). "View thread" is never held back.
+    private var shownAt = ProcessInfo.processInfo.systemUptime
+    private var lastWindowOrigin: NSPoint?
+    private weak var watchedClip: NSClipView?
+    /// Presses ignored by the guard (tests).
+    private(set) var ignoredEarlyPresses = 0
+
+    /// Starts the guard again (the card appeared, changed or moved under the pointer).
+    func rearmGuard() { shownAt = ProcessInfo.processInfo.systemUptime }
+
+    private var acceptsAnswer: Bool {
+        noteWhereItIs()
+        guard ProcessInfo.processInfo.systemUptime - shownAt >= AgentPanePermissionCard.answerGuardDelay else {
+            ignoredEarlyPresses += 1
+            return false
+        }
+        return true
+    }
+
+    /// Rearms the guard when the card is somewhere else in its window than when last looked at.
+    private func noteWhereItIs() {
+        guard window != nil else {
+            lastWindowOrigin = nil
+            return
+        }
+        let origin = convert(NSPoint.zero, to: nil)
+        if let last = lastWindowOrigin, last != origin { rearmGuard() }
+        lastWindowOrigin = origin
+    }
+
+    @objc private func surroundingsMoved(_ note: Notification) { noteWhereItIs() }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NotificationCenter.default
+        if let watchedClip { center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: watchedClip) }
+        center.removeObserver(self, name: NSView.frameDidChangeNotification, object: self)
+        watchedClip = nil
+        lastWindowOrigin = nil
+        guard window != nil else { return }
+        rearmGuard()
+        noteWhereItIs()
+        postsFrameChangedNotifications = true
+        center.addObserver(self, selector: #selector(surroundingsMoved(_:)), name: NSView.frameDidChangeNotification, object: self)
+        if let clip = enclosingScrollView?.contentView {
+            clip.postsBoundsChangedNotifications = true
+            center.addObserver(self, selector: #selector(surroundingsMoved(_:)), name: NSView.boundsDidChangeNotification, object: clip)
+            watchedClip = clip
+        }
     }
 
     /// Return in the field sends it.
@@ -229,6 +287,7 @@ final class AgentPaneCardRow: AgentPaneRowView {
 
     override func layout() {
         super.layout()
+        noteWhereItIs()
         _ = measure(width: bounds.width, place: true)
     }
 
