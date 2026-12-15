@@ -300,6 +300,8 @@ extension PerformanceE2ETests {
             ((try? await self.evaluateJavaScript("location.search + location.hash", in: self.webView(of: tab)) as? String) ?? "") == "?route=two#deep"
         }
         XCTAssertTrue(forward, "And forward again")
+        await assertTabsMatchWebKit()
+        await assertClosedTabsAreFreed()
     }
 
     /// A pinned tab whose page is not its home: the home address survives the sleep and the wake shows the current page.
@@ -350,6 +352,8 @@ extension PerformanceE2ETests {
         XCTAssertTrue(loaded, "The slept tab restores the page it was on (\(String(describing: restored.state.url)))")
         let canBack = await waitUntil(timeout: 5) { restored.state.canGoBack }
         XCTAssertTrue(canBack, "Its back / forward list came back with it")
+        await assertTabsMatchWebKit()
+        await assertClosedTabsAreFreed()
     }
 
     // MARK: Typed text

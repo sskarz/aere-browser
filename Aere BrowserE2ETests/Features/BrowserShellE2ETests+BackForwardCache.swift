@@ -30,7 +30,7 @@ extension BrowserShellE2ETests {
             }
         }
         let tab = try await openTabAndWait(fixtureURL("/bf/a"))
-        let webView = try XCTUnwrap((tab as? WebKitTab)?.webView)
+        var webView: WKWebView { get throws { try self.webView(of: tab) } }  // never held: see assertClosedTabsAreFreed
         let markA = try await evaluateJavaScript("window.__bfLoadedAt", in: webView) as? Double
 
         // Two link-like navigations in the same tab (page script, as a click would).
@@ -83,5 +83,7 @@ extension BrowserShellE2ETests {
         XCTAssertEqual(shows, "[false,true]", "Page A's pageshow says it came from the back-forward cache")
         XCTAssertEqual(showsB, "[false,true,true]", "Page B came back from the cache twice (back from C, forward from A)")
         XCTAssertEqual(requestsAfter, requestsBefore, "Back and forward made no new request")
+        await assertTabsMatchWebKit()
+        await assertClosedTabsAreFreed()
     }
 }

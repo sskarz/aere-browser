@@ -769,7 +769,7 @@ extension EaselCanvasE2ETests {
             let items = titlesIn(mainMenu)
             for (title, enabled) in items where enabled {
                 for page in ["Find", "Reader", "Inspector", "Add Split Pane", "Remove Split Pane", "Reload", "Print", "Translate"] {
-                    XCTAssertFalse(title.localizedCaseInsensitiveContains(page) && !title.localizedCaseInsensitiveContains("Replace"),
+                    XCTAssertFalse(title.replacingOccurrences(of: "Finder", with: "").localizedCaseInsensitiveContains(page) && !title.localizedCaseInsensitiveContains("Replace"),
                                    "Enabled menu item \"\(title)\" acts on a page while a Sketchbook is selected")
                 }
             }

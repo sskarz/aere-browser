@@ -158,6 +158,8 @@ final class ProfilesE2ETests: AereE2ETestCase {
         XCTAssertEqual(personalAfter.local, "alice")
         saveSnapshot(window: window, "m4-profiles-home")
         XCTAssertFalse(NSApp.isActive)
+        await assertTabsMatchWebKit()
+        await assertClosedTabsAreFreed()
     }
 
     func profilesSmoke_profilesManagerCreatesRenamesAndDeletesProfileWithItsWebsiteData() async throws {

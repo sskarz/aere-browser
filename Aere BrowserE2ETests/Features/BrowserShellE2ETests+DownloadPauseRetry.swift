@@ -328,5 +328,7 @@ extension BrowserShellE2ETests {
         XCTAssertEqual(try Data(contentsOf: try XCTUnwrap(second.destination)), Self.resumableBody)
         XCTAssertEqual(second.filename, "again.bin")
         browser.dismissOverlay()
+        await assertTabsMatchWebKit()
+        await assertClosedTabsAreFreed()
     }
 }

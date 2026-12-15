@@ -647,6 +647,8 @@ final class BrowserShellE2ETests: AereE2ETestCase {
         let blankOpened = await waitUntil { browser.selectedTab?.state.title == "Fold Target" }
         XCTAssertTrue(blankOpened)
         XCTAssertEqual(browser.selectedTab?.openerID, home.id)
+        await assertTabsMatchWebKit()
+        await assertClosedTabsAreFreed()
     }
 
     func browserShellSmoke_webContentCrashShowsBannerOnlyInThatTabAndReloadRecovers() async throws {
@@ -654,12 +656,11 @@ final class BrowserShellE2ETests: AereE2ETestCase {
         let safeTab = try await openTabAndWait(fixtureURL("/form"))
         _ = try await evaluateJavaScript("document.getElementById('name-input').value = 'SafeValue'", in: webView(of: safeTab))
         let crashTab = try await openTabAndWait(fixtureURL("/crash-oom", secondary: true))
-        let crashWebView = try webView(of: crashTab)
 
         // SIGKILL this tab's WebContent process — a real crash, as an out-of-memory kill would be. (The PID comes
         // from WebKit SPI; WebKit's own _killWebContentProcess is reported as "requested by client" and does not
         // reach webViewWebContentProcessDidTerminate.)
-        let pid = try XCTUnwrap(crashWebView.value(forKey: "_webProcessIdentifier") as? Int32, "WebContent PID")
+        let pid = try XCTUnwrap(try webView(of: crashTab).value(forKey: "_webProcessIdentifier") as? Int32, "WebContent PID")
         let safePID = try XCTUnwrap(try webView(of: safeTab).value(forKey: "_webProcessIdentifier") as? Int32)
         XCTAssertNotEqual(pid, safePID, "Each tab has its own WebContent process")
         XCTAssertGreaterThan(pid, 0)
@@ -690,6 +691,8 @@ final class BrowserShellE2ETests: AereE2ETestCase {
         XCTAssertNil(driver.findView(identifier: "aere.crashBanner", in: window))
         let heading = try await text("h1", in: crashTab)
         XCTAssertEqual(heading, "CRASH-TARGET")
+        await assertTabsMatchWebKit()
+        await assertClosedTabsAreFreed()
     }
 
     func browserShellSmoke_navigationErrorsForUnreachablePortAndUnknownScheme() async throws {
@@ -732,6 +735,8 @@ final class BrowserShellE2ETests: AereE2ETestCase {
         let notFoundHeading = try await text("h1", in: notFound)
         XCTAssertEqual(notFoundHeading, "STATUS-404")
         XCTAssertFalse(NSApp.isActive)
+        await assertTabsMatchWebKit()
+        await assertClosedTabsAreFreed()
     }
 
     func browserShellSmoke_javaScriptDialogsAppearInsideTheTab() async throws {
@@ -809,6 +814,8 @@ final class BrowserShellE2ETests: AereE2ETestCase {
         let second = await waitUntil(timeout: 10) { engine.downloads.items.count == 2 && engine.downloads.items[1].status == .finished }
         XCTAssertTrue(second)
         XCTAssertEqual(engine.downloads.items[1].filename, "aere-sample (2).txt")
+        await assertTabsMatchWebKit()
+        await assertClosedTabsAreFreed()
     }
 
     func browserShellSmoke_fileInputUsesOpenPanelHook() async throws {
@@ -939,6 +946,7 @@ final class BrowserShellE2ETests: AereE2ETestCase {
         XCTAssertTrue(browser.perform(.reload))
         let askedLast = await waitUntil(timeout: 5) { self.driver.findView(identifier: "aere.formResubmitPrompt", in: window) != nil }
         XCTAssertTrue(askedLast)
+        await assertTabsMatchWebKit()
         browser.closeTab(id: tab.id)
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertEqual(posts.value, 4, "Closing the tab answers Cancel")

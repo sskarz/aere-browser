@@ -366,6 +366,8 @@ final class PageSafetyE2ETests: AereE2ETestCase {
         let askedAgain = await waitUntil(timeout: 8) { tab.state.navigationFailure?.certificate != nil }
         XCTAssertTrue(askedAgain, "A different certificate isn't covered by the first one's exception")
         XCTAssertEqual(server.requestCount(path: "/"), 1)
+        await assertTabsMatchWebKit()
+        await assertClosedTabsAreFreed()
     }
 
     private func caseWrongHostReason() async throws {
@@ -443,6 +445,8 @@ final class PageSafetyE2ETests: AereE2ETestCase {
         let back = await waitForLoad(of: tab, title: "Back")
         XCTAssertTrue(back)
         XCTAssertNil(tab.state.navigationFailure)
+        await assertTabsMatchWebKit()
+        await assertClosedTabsAreFreed()
     }
 
     // MARK: Helpers
