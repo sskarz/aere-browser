@@ -837,6 +837,11 @@ final class AgentPaneTableBlockView: FlippedDrawnView {
     /// What each column wants: all of its text on one line, and the least that keeps every word whole. Measured once
     /// per content, not per width.
     private var columnNeeds: [(natural: CGFloat, least: CGFloat)]?
+    private struct CellText: Hashable { var text: String; var isHeader: Bool }
+    /// What each cell of the last measured content asked for.
+    private var measuredCells: [CellText: (natural: CGFloat, least: CGFloat)] = [:]
+    /// Cells measured so far (tests: a streamed row doesn't measure the others again).
+    private(set) var cellsMeasuredForTests = 0
     /// The columns as laid out (tests).
     var columnWidthsForTests: [CGFloat] { columnWidths }
 
@@ -861,13 +866,27 @@ final class AgentPaneTableBlockView: FlippedDrawnView {
         if let columnNeeds { return columnNeeds }
         let around = Self.cellPadding * 2 + Self.labelInset
         var needs = Array(repeating: (natural: CGFloat(40), least: CGFloat(40)), count: columns)
-        for row in cells {
-            for (c, field) in row.enumerated() where c < columns {
-                let text = field.attributedStringValue
-                needs[c].natural = max(needs[c].natural, min(Self.widestColumn, ceil(text.size().width) + around))
-                needs[c].least = max(needs[c].least, min(Self.widestColumn, Self.longestWordWidth(text) + around))
+        // While an answer streams in, the table changes with every piece but nearly all its cells stay: only new text
+        // is measured.
+        var measured: [CellText: (natural: CGFloat, least: CGFloat)] = [:]
+        for (r, row) in ([header] + rows).enumerated() where r < cells.count {
+            for (c, source) in row.enumerated() where c < columns && c < cells[r].count {
+                let key = CellText(text: source, isHeader: r == 0)
+                let cell: (natural: CGFloat, least: CGFloat)
+                if let known = measured[key] ?? measuredCells[key] {
+                    cell = known
+                } else {
+                    let text = cells[r][c].attributedStringValue
+                    cell = (natural: min(Self.widestColumn, ceil(text.size().width) + around),
+                            least: min(Self.widestColumn, Self.longestWordWidth(text) + around))
+                    cellsMeasuredForTests += 1
+                }
+                measured[key] = cell
+                needs[c].natural = max(needs[c].natural, cell.natural)
+                needs[c].least = max(needs[c].least, cell.least)
             }
         }
+        measuredCells = measured
         // Text that wraps isn't squeezed below 70 pt, even when its words are short.
         needs = needs.map { (natural: max($0.natural, $0.least), least: max($0.least, min($0.natural, 70))) }
         columnNeeds = needs
@@ -936,9 +955,10 @@ final class AgentPaneTableBlockView: FlippedDrawnView {
 
     /// The scroll bar only shows while scrolling, so a table cut between two columns looked whole: its edge says there's more.
     @objc private func scrolled() {
-        let shown = scroll.contentView.bounds
-        moreLeft.isHidden = shown.minX <= 1
-        moreRight.isHidden = shown.maxX >= grid.frame.width - 1
+        // The width is the table's own: the clip view still has its old one until the scroll view lays itself out.
+        let x = scroll.contentView.bounds.minX
+        moreLeft.isHidden = x <= 1
+        moreRight.isHidden = x + bounds.width >= grid.frame.width - 1
     }
 
     override func draw(_ dirtyRect: NSRect) {

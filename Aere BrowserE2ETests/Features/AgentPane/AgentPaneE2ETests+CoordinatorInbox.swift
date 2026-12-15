@@ -127,7 +127,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(notes(), [], "no early update")
         XCTAssertFalse(thread.hasUnseenFinish, "nothing to review yet")
         XCTAssertEqual(ProjectSpaces.status(of: thread).line, "Working in the background")
-        XCTAssertEqual(ProjectThreadsModel.build(for: space.id, shown: nil).rows.first?.group, .working)
+        XCTAssertEqual(ProjectThreadsModel.build(for: space.id, shown: nil).rows.first { $0.id.key == thread.projectKey }?.group, .working)
         XCTAssertTrue(ProjectMCPTools.listThreads(in: space.id).contains("Working in the background"), "the coordinator sees it too")
 
         // The command ends; the agent starts a turn of its own about it. Still not done while it writes.
@@ -161,6 +161,94 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { notes().count == 3 }
         XCTAssertTrue(notes().last?.contains("still runs in the background") == true, "\(notes())")
         XCTAssertFalse(third.isWorkingInBackground)
+    }
+
+    /// (Review) What else can happen to a thread that waits for its background work: it reported before, a message is
+    /// queued and taken back, its agent never says its turn ended, its program is closed.
+    func testBackgroundWorkIsToldAfterAReportAQuietAgentAndAnEarlyClose() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []
+        let (controller, _, space) = try inboxProject("holds-site")
+        let settle = AgentPaneChat.backgroundSettle, limit = AgentPaneChat.maxBackgroundWait
+        let stale = AgentPaneChat.agentTurnStaleAfter, rest = AgentPaneChat.restAfter, longRest = AgentPaneChat.restWithBackgroundAfter
+        defer {
+            AgentPaneChat.backgroundSettle = settle
+            AgentPaneChat.maxBackgroundWait = limit
+            AgentPaneChat.agentTurnStaleAfter = stale
+            AgentPaneChat.restAfter = rest
+            AgentPaneChat.restWithBackgroundAfter = longRest
+        }
+        AgentPaneChat.backgroundSettle = .milliseconds(300)
+        _ = try await paneCoordinator(controller, space.id, message: "Plan it")
+        func notes() -> [String] { ProjectInbox.waitingNotes(in: space.id) }
+        func backgrounded(_ task: String, reports: Bool = false) async throws -> (AgentPaneChat, FakePaneChatClient) {
+            let thread = try await startPersonThread(controller, space.id, task: "[slow] " + task)
+            _ = await waitUntil(timeout: 8) { thread.phase == .running && thread.entries.count >= 2 }
+            let client = try XCTUnwrap(rig.launcher.clients.last)
+            client.emitForTests(.background(tasks: 1, inTurn: true))
+            _ = await waitUntil(timeout: 3) { thread.backgroundTasks == 1 }
+            if reports { thread.reportedThisTurn = true }
+            client.endSlowTurn()
+            _ = await waitUntil(timeout: 8) { thread.phase == .ready }
+            client.emitForTests(.background(tasks: 1, inTurn: false))
+            return (thread, client)
+        }
+
+        // It reported, then its command ended and the agent said more: that reaches the coordinator too.
+        let (first, firstClient) = try await backgrounded("Run the tests", reports: true)
+        XCTAssertTrue(first.isWorkingInBackground)
+        firstClient.emitForTests(.background(tasks: 0, inTurn: true))
+        firstClient.emitForTests(.messageChunk("Two tests failed after all."))
+        firstClient.emitForTests(.background(tasks: 0, inTurn: false))
+        _ = await waitUntil(timeout: 5) { !notes().isEmpty }
+        XCTAssertTrue(notes().last?.contains("Two tests failed after all.") == true, "\(notes())")
+
+        // It reported and nothing new was said: the report is enough.
+        let (second, secondClient) = try await backgrounded("Build it", reports: true)
+        secondClient.emitForTests(.background(tasks: 0, inTurn: false))
+        _ = await waitUntil(timeout: 5) { !second.isWorkingInBackground }
+        XCTAssertFalse(second.isWorkingInBackground)
+        XCTAssertEqual(notes().count, 1, "\(notes())")
+
+        // The agent never says that its own turn ended: quiet for long enough, it counts as over.
+        AgentPaneChat.agentTurnStaleAfter = .milliseconds(700)
+        let (third, thirdClient) = try await backgrounded("Check the links")
+        thirdClient.emitForTests(.background(tasks: 0, inTurn: true))
+        thirdClient.emitForTests(.messageChunk("All links work."))
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(notes().count, 1, "not yet")
+        _ = await waitUntil(timeout: 5) { notes().count == 2 }
+        XCTAssertTrue(notes().last?.contains("finished its turn without a report") == true, "\(notes())")
+        XCTAssertFalse(third.isWorkingInBackground)
+
+        // A message that leaves the line again gives the thread its wait back.
+        let (fourth, fourthClient) = try await backgrounded("Measure it")
+        let slots = AgentRunSlots.shared.chosenLimit
+        AgentRunSlots.shared.chosenLimit = 1
+        defer { AgentRunSlots.shared.chosenLimit = slots }
+        let busy = try await startPersonThread(controller, space.id, task: "[slow] Hold the slot")
+        _ = await waitUntil(timeout: 8) { busy.phase == .running }
+        XCTAssertTrue(fourth.send("And the images", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 3) { fourth.phase == .waiting }
+        XCTAssertEqual(fourth.phase, .waiting)
+        XCTAssertFalse(fourth.isWorkingInBackground, "its next turn will say it")
+        fourth.cancel()
+        XCTAssertTrue(fourth.isWorkingInBackground)
+
+        // Its program is closed while the command runs: the coordinator hears that it was stopped.
+        _ = fourthClient
+        XCTAssertTrue(fourth.rest())
+        XCTAssertEqual(notes().count, 3, "\(notes())")
+        XCTAssertTrue(notes().last?.contains("was stopped before it ended") == true, "\(notes())")
+
+        // A command that never ends doesn't keep the agent's program open forever.
+        AgentRunSlots.shared.chosenLimit = slots
+        AgentPaneChat.restAfter = 0.3
+        AgentPaneChat.restWithBackgroundAfter = 1
+        let (fifth, _) = try await backgrounded("Start the server")
+        let rested = await waitUntil(timeout: 6) { fifth.phase == .resting }
+        XCTAssertTrue(rested)
+        XCTAssertEqual(notes().count, 4, "\(notes())")
     }
 
     /// Resting closes the agent's program, and with it what the agent left running: not until that has ended.

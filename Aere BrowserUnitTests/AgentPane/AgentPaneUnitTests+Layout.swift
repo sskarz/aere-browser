@@ -75,8 +75,8 @@ extension AgentPaneUnitTests {
                    alignments: [.left, .left, .left, .left])
         func lay(_ width: CGFloat) {
             table.frame = NSRect(x: 0, y: 0, width: width, height: table.height(forWidth: width))
-            table.needsLayout = true
-            table.layoutSubtreeIfNeeded()
+            // One pass, as on screen: the arrows can't wait for the scroll view to lay itself out.
+            table.layout()
         }
         lay(900)
         XCTAssertTrue(table.hiddenColumnsForTests == (left: false, right: false), "it all fits")
@@ -87,6 +87,16 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(table.hiddenColumnsForTests == (left: true, right: true))
         scroll?.contentView.scroll(to: NSPoint(x: table.columnWidthsForTests.reduce(0, +) - 260, y: 0))
         XCTAssertTrue(table.hiddenColumnsForTests == (left: true, right: false), "scrolled to the last column")
+    }
+
+    func testAStreamedRowMeasuresOnlyItsOwnCells() {
+        let table = AgentPaneTableBlockView()
+        table.show(header: ["City", "Weather"], rows: [["Kathmandu", "Cool"]], alignments: [.left, .left])
+        _ = table.height(forWidth: 300)
+        XCTAssertEqual(table.cellsMeasuredForTests, 4)
+        table.show(header: ["City", "Weather"], rows: [["Kathmandu", "Cool"], ["Reykjavik", "Cool"]], alignments: [.left, .left])
+        _ = table.height(forWidth: 300)
+        XCTAssertEqual(table.cellsMeasuredForTests, 5, "one new text")
     }
 
     func testLongestWordKnowsWhereALineMayBreak() {

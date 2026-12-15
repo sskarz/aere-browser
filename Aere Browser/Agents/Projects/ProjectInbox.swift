@@ -156,8 +156,8 @@ enum ProjectInbox {
     /// card and a note for the coordinator; the coordinator's own turn ending lets waiting notes go.
     ///
     /// A turn that left a command running in the background isn't the thread's end: the chat calls this when the command,
-    /// and what the agent does about it, is over (or with `stillInBackground` when that takes too long).
-    static func turnEnded(_ chat: AgentPaneChat, outcome: AgentPaneChat.TurnOutcome, stillInBackground: Bool = false) {
+    /// and what the agent does about it, is over (or with how it stands, `background`, when that takes too long).
+    static func turnEnded(_ chat: AgentPaneChat, outcome: AgentPaneChat.TurnOutcome, background: BackgroundWork = .none) {
         guard let project = chat.projectSpaceID else { return }
         if chat.isCoordinator {
             scheduleDelivery(project, after: .seconds(1))
@@ -180,12 +180,19 @@ enum ProjectInbox {
         }
         let shown = AgentAttentionCaption.singleLine(text, limit: endedCharacters)
         post(AgentPaneCard(kind: .ended(thread: chat.projectKey, from: ProjectCoordinator.threadLabel(chat), text: shown, how: how)), in: project)
-        let what = stillInBackground ? "ended its turn without a report; a command it started still runs in the background"
-            : "finished its turn without a report"
+        let what = switch background {
+        case .none: "finished its turn without a report"
+        case .running: "ended its turn without a report; a command it started still runs in the background"
+        case .stopped: "ended its turn without a report; a command it started in the background was stopped before it ended"
+        }
         tellCoordinator(about: chat, what: how == "Failed" ? "failed" : what, text: shown)
         noteAway(project, "\(ProjectCoordinator.threadLabel(chat)) \(how == "Failed" ? "failed" : "finished"): \(AgentAttentionCaption.singleLine(shown, limit: 140))")
         awayDigestIfQuiet(project)
     }
+
+    /// What a thread that ended left in the background: nothing (any more), a command that still runs, or one that was
+    /// stopped with the agent's program.
+    enum BackgroundWork { case none, running, stopped }
 
     /// The agent's last answer in the chat.
     static func lastWords(of chat: AgentPaneChat) -> String? {

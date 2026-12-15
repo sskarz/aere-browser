@@ -398,12 +398,24 @@ final class AgentPaneChat {
         case overdue
     }
     private var backgroundHold = BackgroundHold.none
+    /// The hold a message waiting for its slot took over: back if the message leaves the line, gone once its turn runs.
+    private var holdBeforeMessage = BackgroundHold.none
+    /// The hold began after a turn that reported, and the last words then: only what's new since is worth another note.
+    private var wordsAtReportedHold: (reported: Bool, words: String?) = (false, nil)
+    /// When the agent last sent anything, and the wait for it to go quiet (`watchAgentTurn`).
+    private var lastEventAt = ContinuousClock.now
+    private var agentTurnWatch: Task<Void, Never>?
     private var backgroundSettling: Task<Void, Never>?
     private var backgroundTimer: Task<Void, Never>?
     /// The turn ended, but the thread still works: something it started runs on, or the agent follows up on it.
     var isWorkingInBackground: Bool { backgroundHold == .waiting }
     /// After the last command ended: how long the agent has to start its follow-up turn before the thread counts as done.
-    static var backgroundSettle: Duration = .seconds(3)
+    static var backgroundSettle: Duration = .seconds(8)
+    /// "In a turn" is the agent's word, and its end could get lost (another version of its adapter): a turn the agent
+    /// started by itself counts as over after this long without a sign of it, or `maxBackgroundWait` while a step runs.
+    static var agentTurnStaleAfter: Duration = .seconds(60)
+    /// A chat whose command never ends rests too, after this long without a word about it.
+    static var restWithBackgroundAfter: TimeInterval = 2 * 60 * 60
     /// A command that never ends (a dev server) doesn't keep its thread "working" forever.
     static var maxBackgroundWait: Duration = .seconds(15 * 60)
 
@@ -1135,6 +1147,9 @@ final class AgentPaneChat {
     /// Waits for a slot (`.waiting`), then runs the turn. A free slot starts it right away.
     private func takeSlot(for content: [AgentChatContent]) {
         cancelRest()
+        // This message's turn will say it all.
+        holdBeforeMessage = backgroundHold
+        endBackgroundHold()
         setPhase(.waiting)
         // (Review) If the chat is gone by the time the slot comes, the slot goes straight back.
         weak var made: AgentRunSlots.Ticket?
@@ -1157,8 +1172,7 @@ final class AgentPaneChat {
         sessionOnDisk = true
         reportedThisTurn = false
         stopAskedThisTurn = false
-        // This turn's end says it all now.
-        endBackgroundHold()
+        holdBeforeMessage = .none
         setPhase(.running)
         turnStartedAt = Date()
         lastChunkAt = nil
@@ -1221,6 +1235,14 @@ final class AgentPaneChat {
             releaseSlot()
             appendEntry(.notice(text: "Stopped before it started.", isProblem: false))
             setPhase(.ready)
+            // The thread still waits for what it left in the background.
+            if holdBeforeMessage != .none {
+                backgroundHold = holdBeforeMessage
+                holdBeforeMessage = .none
+                if backgroundHold == .waiting { startBackgroundTimer() }
+                backgroundChanged(tasks: backgroundTasks, inTurn: agentInTurn)
+                onChange?(.phase)
+            }
             return
         }
         guard phase == .running, let client else { return }
@@ -1367,11 +1389,10 @@ final class AgentPaneChat {
         lastTurnEndedAt = Date()
         if outcome == .finished, backgroundTasks > 0, projectSpaceID != nil, !isCoordinator {
             backgroundHold = .waiting
-            backgroundTimer = Task { [weak self] in
-                try? await Task.sleep(for: Self.maxBackgroundWait)
-                guard !Task.isCancelled else { return }
-                self?.backgroundWaitIsOver()
-            }
+            // What comes out of the background is news of its own, also when this turn reported.
+            wordsAtReportedHold = (reportedThisTurn, ProjectInbox.lastWords(of: self))
+            reportedThisTurn = false
+            startBackgroundTimer()
         }
         let waitsForBackground = isWorkingInBackground
         if !isOnScreen(), !waitsForBackground { hasUnseenFinish = true }
@@ -1408,21 +1429,70 @@ final class AgentPaneChat {
         guard backgroundHold != .none else { return }
         endBackgroundHold()
         if phase == .ready { scheduleRest() }
-        finishActivity()
-        revealAll()
         lastTurnEndedAt = Date()
-        if !isOnScreen() { hasUnseenFinish = true }
-        onChange?(.phase)
+        tellAboutBackground(.none)
         ProjectCoordinator.persist(self)
-        ProjectInbox.turnEnded(self, outcome: .finished)
+    }
+
+    private func startBackgroundTimer(_ wait: Duration? = nil) {
+        let wait = wait ?? Self.maxBackgroundWait
+        backgroundTimer?.cancel()
+        backgroundTimer = Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled else { return }
+            self?.backgroundWaitIsOver()
+        }
     }
 
     private func backgroundWaitIsOver() {
         guard backgroundHold == .waiting else { return }
+        guard backgroundTasks > 0 else {
+            // Nothing runs any more. Either the agent still writes about it (`watchAgentTurn` ends that when it goes
+            // quiet), or it's done.
+            if agentInTurn { startBackgroundTimer(Self.agentTurnStaleAfter) } else { backgroundWorkEnded() }
+            return
+        }
         backgroundHold = .overdue
+        tellAboutBackground(.running)
+    }
+
+    /// The project hears how the background work of a thread stands, unless the thread's own report said it already.
+    private func tellAboutBackground(_ left: ProjectInbox.BackgroundWork) {
+        finishActivity()
+        revealAll()
         if !isOnScreen() { hasUnseenFinish = true }
         onChange?(.phase)
-        ProjectInbox.turnEnded(self, outcome: .finished, stillInBackground: true)
+        let nothingNew = left != .stopped && wordsAtReportedHold.reported && ProjectInbox.lastWords(of: self) == wordsAtReportedHold.words
+        if nothingNew { reportedThisTurn = true }
+        ProjectInbox.turnEnded(self, outcome: .finished, background: left)
+    }
+
+    /// The agent says it's in a turn of its own: that holds until it says otherwise, or goes quiet for too long.
+    private func watchAgentTurn() {
+        agentTurnWatch?.cancel()
+        agentTurnWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.agentInTurn, self.phase == .ready else { return }
+                let limit = self.hasOpenStep ? Self.maxBackgroundWait : Self.agentTurnStaleAfter
+                let left = limit - (ContinuousClock.now - self.lastEventAt)
+                if left <= .zero {
+                    self.backgroundChanged(tasks: self.backgroundTasks, inTurn: false)
+                    return
+                }
+                // Short sleeps: a step can end in between, and the shorter limit counts then.
+                try? await Task.sleep(for: min(left, Self.agentTurnStaleAfter))
+            }
+        }
+    }
+
+    /// A step since the last message still runs (a long command the agent waits for sends nothing meanwhile).
+    private var hasOpenStep: Bool {
+        for entry in entries.reversed() {
+            if case .user = entry.kind { return false }
+            if case .activity(let activity) = entry.kind,
+               activity.tools.contains(where: { $0.status == .pending || $0.status == .inProgress }) { return true }
+        }
+        return false
     }
 
     private func endBackgroundHold() {
@@ -1598,6 +1668,7 @@ final class AgentPaneChat {
     /// (Not private: the unit tests send a chat events without an agent.)
     func handle(_ event: AgentChatEvent) {
         eventsHandled += 1
+        lastEventAt = .now
         guard phase != .closed else { return }
         if isWaking {
             // (Project Spaces, step 1) The agent replays the transcript the chat already shows: only its settings,
@@ -1726,7 +1797,7 @@ final class AgentPaneChat {
             appendEntry(.notice(text: why, isProblem: true))
             // (Review) A crash mid-turn is the safety net's most important case: `fail` below ends the phase, so the
             // prompt's own failure path returns early and never reaches `endTurn`.
-            let wasInTurn = turnStartedAt != nil || phase == .running || backgroundHold != .none
+            let wasInTurn = turnStartedAt != nil || phase == .running || backgroundHold != .none || holdBeforeMessage != .none
             turnStartedAt = nil
             if !permissionQueue.isEmpty {
                 let waiting = permissionQueue
@@ -2149,9 +2220,11 @@ final class AgentPaneChat {
 
     private func scheduleRest() {
         cancelRest()
-        // Closing the program would end what it runs in the background.
-        guard backgroundTasks == 0, !agentInTurn, !isWorkingInBackground, canRest, onlyLocalQuestionsWait, Self.restAfter > 0 else { return }
-        restTimer = Timer.scheduledTimer(withTimeInterval: Self.restAfter, repeats: false) { [weak self] _ in
+        // Closing the program would end what it runs in the background, so that gets much longer (not forever).
+        if agentInTurn { return watchAgentTurn() }
+        guard canRest, onlyLocalQuestionsWait, Self.restAfter > 0 else { return }
+        let wait = backgroundTasks == 0 && !isWorkingInBackground ? Self.restAfter : max(Self.restAfter, Self.restWithBackgroundAfter)
+        restTimer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { _ = self?.rest() }
         }
     }
@@ -2159,6 +2232,8 @@ final class AgentPaneChat {
     private func cancelRest() {
         restTimer?.invalidate()
         restTimer = nil
+        agentTurnWatch?.cancel()
+        agentTurnWatch = nil
     }
 
     /// Idle long enough: the agent's program closes (its MCP key with it); the transcript, the browser session and its
@@ -2167,7 +2242,12 @@ final class AgentPaneChat {
     func rest() -> Bool {
         guard phase == .ready, canRest, onlyLocalQuestionsWait, let client else { return false }
         cancelRest()
-        endBackgroundHold()
+        // Its project still waits for what runs in the background, and that ends here (idle for too long, or another
+        // agent takes over its folder): it hears so now.
+        if backgroundHold != .none {
+            endBackgroundHold()
+            tellAboutBackground(backgroundTasks > 0 ? .stopped : .none)
+        }
         backgroundTasks = 0
         agentInTurn = false
         restCount += 1
@@ -2318,6 +2398,7 @@ final class AgentPaneChat {
     /// Stops the process, revokes the key, closes the session (the transcript and phase stay).
     private func shutDownAgent() {
         endBackgroundHold()
+        holdBeforeMessage = .none
         backgroundTasks = 0
         agentInTurn = false
         revealAll()
