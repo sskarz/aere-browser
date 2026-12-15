@@ -83,12 +83,12 @@ The person presses **Comment** in the viewer (beside the chat or in the tab), cl
 | `ArtifactCommentSending.swift` | Who comments can go to, and sending them |
 
 - **The page can't see it.** The outline, pins and note are native views over the web view, and they take every click in comment mode. WebKit is told to send the page only scrolling (`_setIgnoresNonWheelEvents:`); without that switch a page would still notice the pointer moving. The script runs in its own content world and only reads. A page can still guess that someone comments, never what they write: the tray makes it shorter, scrolling arrives with the pointer's place, and pressing a row scrolls to its element.
-- **The page isn't trusted.** The script takes DOM getters from the prototypes, so a field named `parentElement` can't answer for the page. `ArtifactCommentAnchor(page:)` checks every answer: known words for the kind, a plain selector, finite numbers, and text on one line of at most 80 characters (200 for a selection), without characters that don't show, with its quotation marks made single. Ids and classes are named only when short (`btn-primary`), so one can't be a sentence.
+- **The page isn't trusted.** The script takes DOM getters from the prototypes, so a field named `parentElement` can't answer for the page. `ArtifactCommentAnchor(page:)` checks every answer: known words for the kind, a plain selector, finite numbers, and text on one line of at most 80 characters (200 for a selection), without characters that don't show, with its quotation marks made single. Only text the page shows is quoted: what is hidden, see-through, tiny, clipped away or off the page is left out, as are `alt` and `aria-label`. The note shows the whole line that will be sent. The artifact's title, an agent's words too, is quoted and cleaned the same way. Ids and classes are named only when short (`btn-primary`), so one can't be a sentence.
 - **Pins** follow scrolling, resizing and the width menu. A picture, a drawing without words or an empty part of the page gets a position ("At 40% across, 25% down the picture"). After an update a pin finds its element again by selector and words. If it can't for half a second, the comment stays in the tray as "not on this version". While a new version loads behind the old one, clicks wait. A page that doesn't answer gives a place "in the part of the page on screen", without a pin.
 - **Send** posts one message through the chat's own `send`, as if the person had typed it:
 
   ```
-  Comments on a4 · Pricing page (v3):
+  Comments on a4 · “Pricing page” (v3):
   1. On the heading “Simple pricing for teams”: make it shorter.
   2. On the button “Start free” (a.cta, 2nd): this should be red.
   ```

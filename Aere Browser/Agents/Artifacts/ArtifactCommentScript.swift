@@ -46,21 +46,108 @@ final class ArtifactCommentScript: NSObject, WKScriptMessageHandler {
       const method = (proto, name) => { const f = proto[name]; return (o, ...a) => f.apply(o, a); };
       const D = Document.prototype, E = Element.prototype, N = Node.prototype;
       const root = getter(D, 'documentElement'), fromPoint = method(D, 'elementFromPoint'), caretAt = method(D, 'caretRangeFromPoint');
-      const newRange = method(D, 'createRange'), walker = method(D, 'createTreeWalker'), all = method(D, 'querySelectorAll');
+      const newRange = method(D, 'createRange'), all = method(D, 'querySelectorAll');
       const tagOf = getter(E, 'localName'), attr = method(E, 'getAttribute'), box = method(E, 'getBoundingClientRect'), closest = method(E, 'closest');
-      const textOf = getter(N, 'textContent'), shown = getter(HTMLElement.prototype, 'innerText');
+      const textOf = getter(N, 'textContent');
       const parentOf = getter(N, 'parentElement'), connected = getter(N, 'isConnected'), holds = method(N, 'contains'), typeOf = getter(N, 'nodeType');
       const wide = getter(E, 'scrollWidth'), tall = getter(E, 'scrollHeight'), into = method(E, 'scrollIntoView');
 
       const line = (text) => String(text ?? '').slice(0, 20000).replace(/\s+/g, ' ').trim();
       /// What two texts are compared by: letters and digits only, so quotes and cuts made in Swift don't matter.
       const key = (text) => String(text ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+|\p{Default_Ignorable_Code_Point}+/gu, '');
+      // The words a person sees: text that is hidden, see-through, tiny, clipped away or off the page is left out, so it
+      // can't go to an agent as if they had quoted it. One question looks at `budget` nodes, and for a fifth
+      // of a second, at most.
+      const treeOf = method(D, 'createTreeWalker'), valueOf = getter(HTMLInputElement.prototype, 'value');
+      const areaValueOf = getter(HTMLTextAreaElement.prototype, 'value');
+      let states = new Map(), budget = 0, until = 0;
+      const begin = () => { states = new Map(); budget = 20000; until = performance.now() + 200; };
+      const isSpent = () => { if (budget > 0 && performance.now() > until) budget = 0; return budget <= 0; };
+      const top = { off: false, opacity: 1, clip: null, fixedClip: null, painted: false, block: null };
+      const meet = (a, b) => !a ? b : !b ? a : [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])];
+      const stateFrom = (el, up) => {
+        const s = getComputedStyle(el), r = box(el), tag = tagOf(el), opacity = up.opacity * (parseFloat(s.opacity) || 0);
+        const cut = s.clipPath ?? 'none', old = s.clip ?? 'auto';
+        const nothing = /^inset\((?:[5-9]\d|\d{3,})(?:\.\d+)?%|^(?:circle|ellipse)\(0(?:px|%)?[\s)]/.test(cut) || /^rect\((?:0px|1px)[, ]+(?:0px|1px)[, ]+(?:0px|1px)[, ]+(?:0px|1px)\)$/.test(old);
+        // What is taken out of the flow is clipped by the positioned elements around it only.
+        let clip = s.position === 'fixed' ? null : s.position === 'absolute' ? up.fixedClip : up.clip;
+        const small = r.width < 8 || r.height < 8, flows = `${s.overflowX} ${s.overflowY}`;
+        if (tag !== 'html' && tag !== 'body' && !/^inline$|^contents$/.test(s.display) && (/hidden|clip/.test(flows) || (small && /auto|scroll/.test(flows)))) {
+          const x = s.overflowX !== 'visible', y = s.overflowY !== 'visible';
+          clip = meet(clip, [x ? r.left : -Infinity, y ? r.top : -Infinity, x ? r.right : Infinity, y ? r.bottom : Infinity]);
+        }
+        const painted = up.painted || (s.webkitBackgroundClip ?? s.backgroundClip ?? '').includes('text');
+        const ink = s.webkitTextFillColor ?? s.color, clear = !(el instanceof SVGElement) && !painted && /^rgba\(.*,\s*0(?:\.0\d*)?\)$/.test(ink);
+        const off = up.off || s.display === 'none' || s.contentVisibility === 'hidden' || opacity < 0.1 || nothing;
+        return { off, opacity, clip, fixedClip: s.position === 'static' ? up.fixedClip : clip, painted,
+          mute: off || s.visibility !== 'visible' || clear || parseFloat(s.fontSize) < 3, block: /^inline|^contents|^ruby/.test(s.display) ? up.block ?? el : el };
+      };
+      const stateOf = (el) => {
+        const chain = [];
+        let at = el, state = top;
+        for (; at; at = parentOf(at)) {
+          const known = states.get(at);
+          if (known) { state = known; break; }
+          chain.push(at);
+          // (Deeper than any real page: nothing can be said about it.)
+          if (chain.length > 400) return { ...top, off: true, mute: true };
+        }
+        while (chain.length) { const one = chain.pop(); budget--; state = stateFrom(one, state); states.set(one, state); }
+        return state;
+      };
+      const isSeen = (r, clip) => {
+        if (r.width < 0.5 || r.height < 2) return false;
+        if (r.bottom + scrollY <= 0 || (r.right + scrollX <= 0 && document.dir !== 'rtl')) return false;
+        return !clip || (Math.min(r.right, clip[2]) - Math.max(r.left, clip[0]) >= Math.min(2, r.width) && Math.min(r.bottom, clip[3]) - Math.max(r.top, clip[1]) >= 2);
+      };
+      const inside = (r, clip) => !clip || (r.left >= clip[0] - 1 && r.top >= clip[1] - 1 && r.right <= clip[2] + 1 && r.bottom <= clip[3] + 1);
+      /// The seen text in `within` (only what `range` holds, then also cut where a box cuts a text): its words, and the
+      /// pieces of text nodes they are.
+      const seen = (within, range, most) => {
+        const pieces = [], part = newRange(document);
+        let text = '', block = null;
+        const walk = treeOf(document, within, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, (node) =>
+          isSpent() || (typeOf(node) === 1 && stateOf(node).off) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
+        const rectOf = (node, from, to) => { budget--; part.setStart(node, from); part.setEnd(node, to); return part.getBoundingClientRect(); };
+        const add = (node, from, to, said) => { text += said; pieces.push([node, from, to]); };
+        let node = within, began = false;
+        if (range) { walk.currentNode = range.startContainer; node = range.startContainer; }
+        for (; node && !isSpent() && text.length < most; node = walk.nextNode()) {
+          budget--;
+          if (range && !range.intersectsNode(node)) { if (began) break; continue; }
+          began = true;
+          if (typeOf(node) === 1) { if (tagOf(node) === 'br') text += ' '; continue; }
+          const parent = typeOf(node) === 3 ? parentOf(node) : null;
+          if (!parent) continue;
+          const state = stateOf(parent);
+          if (state.mute) continue;
+          const data = textOf(node), from = range && node === range.startContainer ? range.startOffset : 0;
+          const to = Math.min(range && node === range.endContainer ? range.endOffset : data.length, from + (most - text.length) * 4);
+          if (from >= to) continue;
+          if (state.block !== block) { text += ' '; block = state.block; }
+          const said = data.slice(from, to);
+          if (!/\S/.test(said)) { text += ' '; continue; }
+          const whole = parent instanceof SVGElement ? box(parent) : rectOf(node, from, to);
+          if (!isSeen(whole, state.clip)) continue;
+          if (!range || parent instanceof SVGElement || inside(whole, state.clip)) { add(node, from, to, said); continue; }
+          for (const word of said.matchAll(/\S+\s*/g)) {
+            if (isSpent() || text.length >= most) break;
+            const start = from + word.index;
+            if (isSeen(rectOf(node, start, start + word[0].trimEnd().length), state.clip)) add(node, start, start + word[0].length, word[0]);
+          }
+        }
+        return { text: line(text).slice(0, most), pieces };
+      };
       const label = (el) => {
         const tag = tagOf(el);
-        if (tag === 'img') return line(attr(el, 'alt'));
-        if (['input', 'textarea', 'select'].includes(tag)) return line(attr(el, 'aria-label') || attr(el, 'placeholder') || attr(el, 'name'));
-        const said = line(el instanceof HTMLElement ? shown(el) : textOf(el));
-        return said || line(attr(el, 'aria-label') || attr(el, 'title'));
+        if (tag === 'img' || tag === 'select') return '';
+        if (tag === 'input' || tag === 'textarea') {
+          if (stateOf(el).mute) return '';
+          const type = (attr(el, 'type') ?? '').toLowerCase();
+          if (tag === 'input' && /^(button|submit|reset)$/.test(type)) return line(attr(el, 'value')).slice(0, 400);
+          return (tag === 'input' ? valueOf(el) : areaValueOf(el)) ? '' : line(attr(el, 'placeholder')).slice(0, 400);
+        }
+        return seen(el, null, 400).text;
       };
 
       const kinds = { p: 'text', span: 'text', li: 'list item', dt: 'list item', dd: 'list item', td: 'table cell', th: 'table cell', table: 'table',
@@ -129,7 +216,9 @@ final class ArtifactCommentScript: NSObject, WKScriptMessageHandler {
 
       const at = (x, y, full) => {
         const [px, py] = toPage(x, y);
-        const el = meant(fromPoint(document, px, py)), kind = what(el), page = kind === 'page', r = box(el);
+        const hit = fromPoint(document, px, py);
+        begin();  // (what WebKit takes to find it doesn't count)
+        const el = meant(hit), kind = what(el), page = kind === 'page', r = box(el);
         const isSpot = page || ['picture', 'drawing', 'video'].includes(kind);
         if (!full) return { view: page ? null : toView(r) };
         const said = page ? '' : label(el);
@@ -142,17 +231,18 @@ final class ArtifactCommentScript: NSObject, WKScriptMessageHandler {
       const between = (x, y, toX, toY, full) => {
         const a = caretAt(document, ...toPage(x, y)), b = caretAt(document, ...toPage(toX, toY));
         if (!a || !b) return null;
+        begin();
         const range = newRange(document);
         range.setStart(a.startContainer, a.startOffset); range.setEnd(b.startContainer, b.startOffset);
         if (range.collapsed) { range.setStart(b.startContainer, b.startOffset); range.setEnd(a.startContainer, a.startOffset); }
-        const said = line(range.toString());
+        let around = range.commonAncestorContainer;
+        if (typeOf(around) !== 1) around = parentOf(around);
+        if (!around) return null;
+        const said = seen(around, range, full ? 1600 : 40).text;
         if (!said) return null;
         const lines = [...range.getClientRects()].slice(0, 60).map(toView);
         if (!full) return { lines };
-        let el = range.commonAncestorContainer;
-        if (typeOf(el) !== 1) el = parentOf(el);
-        if (!el) return null;
-        el = meant(el);
+        const el = meant(around);
         const r = range.getBoundingClientRect();
         return { ...name(el), what: what(el), text: said.slice(0, 1600), quoted: true, alike: false, spot: null, lines,
           rect: [r.left + scrollX, r.top + scrollY, r.width, r.height], view: toView(r) };
@@ -163,17 +253,17 @@ final class ArtifactCommentScript: NSObject, WKScriptMessageHandler {
       const sameText = (pin, el) => {
         const want = key(pin.text);
         if (!want) return true;
-        if (pin.quoted) return key(textOf(el)).includes(want);
+        if (pin.quoted) return key(seen(el, null, 20000).text).includes(want);
         const have = key(label(el));
         return pin.text.endsWith('…') ? have.startsWith(want) : have === want;
       };
       /// The selected words again, in `el`.
       const quote = (el, want) => {
-        const walk = walker(document, el, NodeFilter.SHOW_TEXT), places = [];
+        const places = [];
         let text = '';
-        for (let node = walk.nextNode(); node && text.length < 20000; node = walk.nextNode()) {
+        for (const [node, start, end] of seen(el, null, 20000).pieces) {
           const data = textOf(node);
-          for (let i = 0; i < data.length; i++) { const k = key(data[i]); for (const c of k) { text += c; places.push([node, i]); } }
+          for (let i = start; i < end; i++) { const k = key(data[i]); for (const c of k) { text += c; places.push([node, i]); } }
         }
         const from = text.indexOf(want);
         if (from < 0 || !want) return null;
@@ -210,7 +300,7 @@ final class ArtifactCommentScript: NSObject, WKScriptMessageHandler {
         const v = toView(r);
         return pin.spot ? [v[0] + v[2] * pin.spot[0], v[1] + v[3] * pin.spot[1], 0, 0] : v;
       };
-      const places = () => { const now = performance.now(); return pins.map((pin) => place(pin, now)); };
+      const places = () => { begin(); const now = performance.now(); return pins.map((pin) => place(pin, now)); };
       const report = () => {
         asked = false;
         told = performance.now();
@@ -238,7 +328,7 @@ final class ArtifactCommentScript: NSObject, WKScriptMessageHandler {
         last = JSON.stringify(found);
         return found;
       };
-      const reveal = (pin) => { const found = find(pin); if (found && pin.selector) into(found.el, { block: 'center', behavior: 'smooth' }); return !!found; };
+      const reveal = (pin) => { begin(); const found = find(pin); if (found && pin.selector) into(found.el, { block: 'center', behavior: 'smooth' }); return !!found; };
 
       globalThis.aereComments = { at, between, watch, reveal };
     })();

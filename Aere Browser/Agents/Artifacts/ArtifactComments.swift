@@ -230,7 +230,7 @@ nonisolated struct ArtifactComment: Equatable, Sendable, Identifiable {
 
     /// The message that takes `comments` to an agent, from the person:
     /// ```
-    /// Comments on a4 · Pricing page (v3):
+    /// Comments on a4 · “Pricing page” (v3):
     /// 1. On the heading “Simple pricing for teams”: make it shorter.
     /// ```
     /// The header names the newest version commented on; a comment made on another says so on its line.
@@ -240,7 +240,7 @@ nonisolated struct ArtifactComment: Equatable, Sendable, Identifiable {
         let lines = comments.enumerated().map { index, comment in
             "\(index + 1). \(comment.anchor.place)\(comment.version == newest ? "" : " (v\(comment.version))"): \(cleanBody(comment.body))"
         }
-        return (["Comments on \(artifact.handle) · \(title) (v\(newest)):"] + lines).joined(separator: "\n")
+        return (["Comments on \(artifact.handle) · “\(title)” (v\(newest)):"] + lines).joined(separator: "\n")
     }
 }
 

@@ -284,11 +284,19 @@ final class ArtifactCommentNoteView: FlippedDrawnView, NSTextFieldDelegate {
         otherButton.target = self
         otherButton.action = #selector(otherPressed)
         [placeLabel, field, saveButton, otherButton].forEach(addSubview)
-        placeLabel.frame = NSRect(x: 14, y: 11, width: 252, height: 17)
-        field.frame = NSRect(x: 12, y: 33, width: 256, height: 56)
+        // All of it, however many lines: these are the page's words that go out with the note.
+        placeLabel.lineBreakMode = .byWordWrapping
+        placeLabel.maximumNumberOfLines = 0
+        placeLabel.cell?.wraps = true
+        placeLabel.preferredMaxLayoutWidth = 252
+        let lines = max(17, ceil(placeLabel.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 252, height: 10_000)).height ?? 17))
+        placeLabel.frame = NSRect(x: 14, y: 11, width: 252, height: lines)
+        let below = lines - 17
+        setFrameSize(NSSize(width: 284, height: 142 + below))
+        field.frame = NSRect(x: 12, y: 33 + below, width: 256, height: 56)
         let height = 28 + AereTheme.compactShadowOffset
-        saveButton.frame = NSRect(x: 196, y: 99, width: 72, height: height)
-        otherButton.frame = NSRect(x: isSent ? 188 : 108, y: 99, width: 80, height: height)
+        saveButton.frame = NSRect(x: 196, y: 99 + below, width: 72, height: height)
+        otherButton.frame = NSRect(x: isSent ? 188 : 108, y: 99 + below, width: 80, height: height)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }

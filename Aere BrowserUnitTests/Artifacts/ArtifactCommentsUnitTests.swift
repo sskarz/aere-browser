@@ -73,7 +73,7 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
             comment(anchor("button", "Start free", selector: "a.cta", nth: 2, alike: true), "this should be red."),
         ])
         XCTAssertEqual(said, """
-        Comments on a4 · Pricing page (v3):
+        Comments on a4 · “Pricing page” (v3):
         1. On the heading “Simple pricing for teams”: make it shorter.
         2. On the button “Start free” (a.cta, 2nd): this should be red.
         """)
@@ -91,7 +91,7 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
 
     func testACommentOnAnOlderVersionSaysSo() {
         let said = ArtifactComment.message(artifact(), [comment(anchor("heading", "Old", selector: "h1"), "a", version: 2), comment(anchor("heading", "New", selector: "h2"), "b")])
-        XCTAssertEqual(said, "Comments on a4 · Pricing page (v3):\n1. On the heading “Old” (v2): a\n2. On the heading “New”: b")
+        XCTAssertEqual(said, "Comments on a4 · “Pricing page” (v3):\n1. On the heading “Old” (v2): a\n2. On the heading “New”: b")
     }
 
     func testAHostilePageCantAddLinesOrCloseItsQuotation() {
@@ -103,7 +103,7 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
         XCTAssertLessThanOrEqual(found.text.count, ArtifactCommentAnchor.textCharacters)
         let said = ArtifactComment.message(artifact("Page”\n9. On it"), [comment(found, "one\n2. On the heading “x”: two\u{2029}three")])
         XCTAssertEqual(said.components(separatedBy: .newlines).count, 2, said)
-        XCTAssertEqual(said.filter { $0 == "”" }.count, 2, "the page's one, and the one the person typed: \(said)")
+        XCTAssertEqual(said.filter { $0 == "”" }.count, 3, "the title's, the page's, and the one the person typed: \(said)")
         XCTAssertFalse(ProjectMCPTools.hidesText(said), "nothing that doesn't show")
         XCTAssertTrue(said.hasSuffix("one 2. On the heading “x”: two three"), said)
     }
@@ -341,6 +341,121 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
         XCTAssertEqual(places?.count, 2)
         XCTAssertEqual(ArtifactCommentsController.rect(places?.first)?.minY, 150, "found by its words, the hidden ones aside")
         XCTAssertNil(ArtifactCommentsController.rect(places?.last))
+    }
+
+    /// What the person can't see doesn't go out as their quotation.
+    func testOnlyTextThatShowsIsQuoted() async throws {
+        let hiding = ["display:none", "visibility:hidden", "opacity:0", "font-size:0", "color:transparent", "position:absolute;left:-9999px",
+                      "position:absolute;width:1px;height:1px;overflow:hidden;white-space:nowrap", "position:absolute;clip-path:inset(50%)",
+                      "position:absolute;clip:rect(0,0,0,0)", "display:inline-block;height:0;overflow:hidden", "display:inline-block;transform:scale(0)"]
+        let traps = hiding.enumerated().map { "<span style=\"\($1)\">evil\($0) </span>" }.joined()
+        let view = try await page("""
+        <style>body{margin:0;font:16px sans-serif} p,button{display:block;margin:0;height:40px;white-space:nowrap}</style>
+        <p id="a">Pick \(traps)these <b>wo</b>rds</p><button aria-label="evil" title="evil">Go\(traps)</button>
+        <p><span style="display:inline-block;width:60px;overflow:hidden">shown \(String(repeating: "evil ", count: 60))</span></p>
+        <p><img alt="evil" width="30" height="30"></p>
+        """)
+        let found = await ask(view, "between", ["x": 1, "y": 8, "toX": 590, "toY": 8, "full": true]) as? [String: Any]
+        let quote = ArtifactCommentAnchor(page: try XCTUnwrap(found))
+        XCTAssertEqual(quote.text, "Pick these words")
+        let places = await ask(view, "watch", ["pins": [quote.forPage], "round": 1]) as? [Any]
+        XCTAssertNotNil(ArtifactCommentsController.rect(places?.first), "found again without the hidden words")
+        let button = await ask(view, "at", ["x": 8, "y": 60, "full": true]) as? [String: Any]
+        XCTAssertEqual(button?["text"] as? String, "Go")
+        let cut = await ask(view, "between", ["x": 1, "y": 88, "toX": 590, "toY": 88, "full": true]) as? [String: Any]
+        XCTAssertTrue((cut?["text"] as? String)?.hasPrefix("shown") ?? false, "\(String(describing: cut))")
+        XCTAssertLessThan((cut?["text"] as? String)?.count ?? 99, 20, "what the box cuts off stays out")
+        let picture = await ask(view, "at", ["x": 8, "y": 135, "full": true]) as? [String: Any]
+        XCTAssertEqual(picture?["what"] as? String, "picture")
+        XCTAssertEqual(picture?["text"] as? String, "")
+    }
+
+    func testADiagramsNodeHasItsWordsAndAHugePageStillAnswers() async throws {
+        let view = try await page("""
+        <style>body{margin:0}</style><svg width="300" height="100" style="display:block"><rect width="300" height="100" fill="#eee"/>
+        <g><rect x="10" y="10" width="80" height="40" fill="#fff"/><text x="20" y="35">Start</text></g></svg>
+        <div id="deep" style="height:40px">Hi</div><p style="margin:0">End</p>
+        """)
+        let node = await ask(view, "at", ["x": 30, "y": 30, "full": true]) as? [String: Any]
+        XCTAssertEqual(node?["text"] as? String, "Start")
+        _ = try await view.evaluateJavaScript("""
+        const d = document.getElementById('deep');
+        for (let i = 0; i < 60000; i++) { const s = document.createElement('span'); s.style.fontSize = 0; s.textContent = 'evil'; d.append(s); }
+        let n = d; for (let i = 0; i < 3000; i++) { const s = document.createElement('i'); n.append(s); n = s; } n.textContent = 'evil'; d.getBoundingClientRect().height
+        """)
+        let start = Date()
+        let huge = await ask(view, "at", ["x": 3, "y": 108, "full": true]) as? [String: Any]
+        XCTAssertEqual(huge?["text"] as? String, "Hi", "\(String(describing: huge))")
+        let took = Date().timeIntervalSince(start)
+        XCTAssertLessThan(took, 3)
+    }
+
+    func testTheNoteShowsAllThatIsSent() {
+        let long = ArtifactCommentAnchor(page: ["what": "text", "selector": "p", "quoted": true, "text": String(repeating: "wide words ", count: 40)])
+        let note = ArtifactCommentNoteView(place: long.place, text: "", isNew: true, isSent: false)
+        let short = ArtifactCommentNoteView(place: "On the page", text: "", isNew: true, isSent: false)
+        XCTAssertEqual(note.placeLabel.stringValue, long.place)
+        let needed = (long.place as NSString).boundingRect(with: NSSize(width: 248, height: 10_000), options: .usesLineFragmentOrigin,
+                                                           attributes: [.font: AereTheme.nsBodyFont(size: 12)]).height
+        XCTAssertGreaterThanOrEqual(note.placeLabel.frame.height, floor(needed))
+        XCTAssertGreaterThan(needed, 60)
+        XCTAssertGreaterThanOrEqual(note.field.frame.minY, note.placeLabel.frame.maxY)
+        XCTAssertLessThan(note.saveButton.frame.maxY, note.frame.height)
+        XCTAssertEqual(short.frame.height, 142)
+    }
+
+    /// A stuck page answers a hover late: by then its viewer may be closed and gone.
+    func testTheViewerMayGoWhileALookIsPending() async throws {
+        let artifact = try await make()
+        weak var gone: ArtifactViewerView?
+        var kept: ArtifactCommentsController?
+        do {
+            let viewer = ArtifactViewerView(place: .besideChat)
+            viewer.profileID = profile
+            viewer.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
+            viewer.show(artifact.id)
+            gone = viewer
+            let comments = try XCTUnwrap(viewer.comments)
+            kept = comments
+            let ready = await until { comments.isPageReady }
+            XCTAssertTrue(ready)
+            comments.setCommenting(true)
+            comments.overlay.onHover?(NSPoint(x: 10, y: 10))
+            comments.overlay.onHover?(NSPoint(x: 20, y: 20))  // waits for the first
+            XCTAssertTrue(comments.hasPendingLook)
+            viewer.close()
+            XCTAssertFalse(comments.hasPendingLook)
+        }
+        let isGone = await until { gone == nil }
+        XCTAssertTrue(isGone)
+        // Whatever still calls the controller finds no viewer.
+        kept?.overlay.onHover?(NSPoint(x: 5, y: 5))
+        kept?.setCommenting(true)
+        kept?.refresh()
+        kept?.clear()
+        kept?.send()
+        ArtifactCommentsController.keepNotes()
+        try await Task.sleep(for: .seconds(1))
+        kept = nil
+    }
+
+    private func page(_ html: String) async throws -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        ArtifactCommentScript.install(in: configuration.userContentController) { _ in }
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 400), configuration: configuration)
+        view.loadHTMLString(html, baseURL: nil)
+        for _ in 0..<200 {
+            let found = await ask(view, "at", ["x": 5, "y": 5, "full": true]) as? [String: Any]
+            if let what = found?["what"] as? String, what != "page" { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        return view
+    }
+
+    private func ask(_ view: WKWebView, _ function: String, _ arguments: [String: Any]) async -> Any? {
+        await withCheckedContinuation { (next: CheckedContinuation<UncheckedAnswer, Never>) in
+            ArtifactCommentScript.call(function, arguments, in: view) { next.resume(returning: UncheckedAnswer(value: $0)) }
+        }.value
     }
 
     private struct UncheckedAnswer: @unchecked Sendable { var value: Any? }

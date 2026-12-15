@@ -23,7 +23,8 @@ final class ArtifactCommentsController: NSObject {
         var isSent: Bool
     }
 
-    private unowned let viewer: ArtifactViewerView
+    /// Weak: a page's answer, a send or a timer may come after the viewer is gone.
+    private weak var viewer: ArtifactViewerView?
     let button = ArtifactCommentButton()
     let overlay = ArtifactCommentOverlay()
     let tray = ArtifactCommentTray()
@@ -51,13 +52,14 @@ final class ArtifactCommentsController: NSObject {
     // One question at a time goes to the page while the pointer moves; the latest place waits.
     private var isAsking = false
     private var nextLook: (() -> Void)?
+    var hasPendingLook: Bool { nextLook != nil }
 
     /// Every viewer's (the same artifact may show in two).
     private static let open = NSHashTable<ArtifactCommentsController>.weakObjects()
 
     /// Keeps the notes being written as comments (quit, or `window` closes).
     static func keepNotes(in window: NSWindow? = nil) {
-        for one in open.allObjects where one.writing != nil && (window == nil || one.viewer.window === window) { one.endNote(saving: true) }
+        for one in open.allObjects where one.writing != nil && (window == nil || one.viewer?.window === window) { one.endNote(saving: true) }
     }
 
     /// The comments whose note is open with other words than were saved.
@@ -111,14 +113,17 @@ final class ArtifactCommentsController: NSObject {
 
     func setCommenting(_ on: Bool) {
         guard on != isCommenting, !on || artifactID != nil else { return }
-        if !on { endNote(saving: true) }
+        if !on {
+            endNote(saving: true)
+            nextLook = nil
+        }
         overlay.isCommenting = on
         button.isOn = on
-        (viewer.surface.webView as? ArtifactPageView)?.setIgnoresPointer(on)
+        (viewer?.surface.webView as? ArtifactPageView)?.setIgnoresPointer(on)
         if on {
-            viewer.window?.makeFirstResponder(overlay)
-        } else if let window = viewer.window, (window.firstResponder as? NSView)?.isDescendant(of: overlay) == true {
-            window.makeFirstResponder(viewer.surface.webView)  // Space and the arrow keys scroll it again
+            viewer?.window?.makeFirstResponder(overlay)
+        } else if let window = viewer?.window, (window.firstResponder as? NSView)?.isDescendant(of: overlay) == true {
+            window.makeFirstResponder(viewer?.surface.webView)  // Space and the arrow keys scroll it again
         }
         refresh()
     }
@@ -134,6 +139,7 @@ final class ArtifactCommentsController: NSObject {
     /// The viewer closes: what was typed is kept.
     func close() {
         endNote(saving: true)
+        nextLook = nil
         overlay.isCommenting = false
         NotificationCenter.default.removeObserver(self)
     }
@@ -146,7 +152,7 @@ final class ArtifactCommentsController: NSObject {
 
     /// Follows the viewer (another artifact, version or size) and the comments.
     func refresh() {
-        let shown = viewer.version == nil ? nil : viewer.artifactID
+        let shown = viewer?.version == nil ? nil : viewer?.artifactID
         if shown != artifactID {
             endNote(saving: true)
             artifactID = shown
@@ -154,7 +160,7 @@ final class ArtifactCommentsController: NSObject {
             clearedToast?.removeFromSuperview()
             if let shown { ArtifactComments.load(shown) } else { setCommenting(false) }
         }
-        guard let artifactID, let artifact = viewer.artifact else {
+        guard let artifactID, let artifact = viewer?.artifact else {
             tray.show(.init())
             overlay.setPins([]) { _ in }
             return
@@ -184,7 +190,7 @@ final class ArtifactCommentsController: NSObject {
         look.isProblem = !look.isBusy && (problem != nil || !drafts.isEmpty && ArtifactCommentSending.cameBack[artifactID] != nil)
         look.caption = caption(artifactID, drafts: drafts, sent: sent)
         tray.show(look)
-        viewer.needsLayout = true
+        viewer?.needsLayout = true
         track()
         placeAll()
     }
@@ -222,7 +228,7 @@ final class ArtifactCommentsController: NSObject {
         // A page that never finishes loading still gets its pins.
         Task { @MainActor [weak self, weak view] in
             try? await Task.sleep(for: .seconds(4))
-            guard let self, let view, view === self.viewer.surface.webView, !self.isPageReady else { return }
+            guard let self, let view, view === self.viewer?.surface.webView, !self.isPageReady else { return }
             self.pageIsReady()
         }
     }
@@ -238,8 +244,8 @@ final class ArtifactCommentsController: NSObject {
 
     /// The page on screen and its version (nil: it is still loading, or the version before it still shows).
     private var page: (view: WKWebView, version: Int)? {
-        guard isPageReady, !viewer.surface.isReplacing, let view = viewer.surface.webView, let version = viewer.surface.shownVersion,
-              viewer.surface.artifactID == artifactID else { return nil }
+        guard isPageReady, let surface = viewer?.surface, !surface.isReplacing, let view = surface.webView, let version = surface.shownVersion,
+              surface.artifactID == artifactID else { return nil }
         return (view, version)
     }
 
@@ -253,7 +259,7 @@ final class ArtifactCommentsController: NSObject {
 
     /// Tells the page's script which pins to follow, when they changed.
     private func track() {
-        guard isPageReady, let view = viewer.surface.webView, let artifactID else { return }
+        guard isPageReady, let view = viewer?.surface.webView, let artifactID else { return }
         var list = ArtifactComments.open(artifactID).map { ($0.id, $0.anchor) }
         if let writing, writing.isNew { list.append((writing.id, writing.anchor)) }
         // (A place on the screen isn't one on the page. The script follows 120 at most.)
@@ -322,13 +328,13 @@ final class ArtifactCommentsController: NSObject {
 
     /// Between the script's points and the overlay's: the page may be laid out wider than it shows (`layoutWidth`).
     private func toOverlay(_ rect: NSRect) -> NSRect {
-        guard let view = viewer.surface.webView else { return rect }
+        guard let view = viewer?.surface.webView else { return rect }
         let zoom = view.pageZoom
         return overlay.convert(NSRect(x: rect.minX * zoom, y: rect.minY * zoom, width: rect.width * zoom, height: rect.height * zoom), from: view)
     }
 
     private func toPage(_ point: NSPoint) -> NSPoint {
-        guard let view = viewer.surface.webView else { return point }
+        guard let view = viewer?.surface.webView else { return point }
         let at = view.convert(point, from: overlay)
         return NSPoint(x: at.x / view.pageZoom, y: at.y / view.pageZoom)
     }
@@ -341,7 +347,7 @@ final class ArtifactCommentsController: NSObject {
     }
 
     private func call(_ function: String, _ arguments: [String: Any], then: @escaping (Any?) -> Void) {
-        guard let view = viewer.surface.webView else { return then(nil) }
+        guard let view = viewer?.surface.webView else { return then(nil) }
         isAsking = true
         var isDone = false
         let finish: (Any?) -> Void = { [weak self] found in
@@ -370,7 +376,7 @@ final class ArtifactCommentsController: NSObject {
             return
         }
         ask { [weak self] in
-            guard let self, let page = self.page else { return }
+            guard let self, self.isCommenting, let page = self.page else { return }
             let at = self.toPage(point)
             self.call("at", ["x": at.x, "y": at.y, "full": false]) { found in
                 guard self.writing == nil, self.isCommenting, self.page?.view === page.view else { return }
@@ -455,7 +461,7 @@ final class ArtifactCommentsController: NSObject {
         let place = (places[next.id] ?? nil).map(toOverlay)
         overlay.placeNote(at: place ?? NSRect(x: overlay.bounds.midX, y: overlay.bounds.maxY, width: 0, height: 0))
         overlay.outline = place
-        if !next.isSent { viewer.window?.makeFirstResponder(note.field) }
+        if !next.isSent { viewer?.window?.makeFirstResponder(note.field) }
     }
 
     private var noteText: String? { overlay.note.map { $0.field.currentEditor()?.string ?? $0.field.stringValue } }
@@ -464,10 +470,10 @@ final class ArtifactCommentsController: NSObject {
     func endNote(saving: Bool) {
         guard let done = writing, let note = overlay.note, let text = noteText else { return }
         writing = nil
-        let hadFocus = (viewer.window?.firstResponder as? NSView)?.isDescendant(of: note) ?? false
+        let hadFocus = (viewer?.window?.firstResponder as? NSView)?.isDescendant(of: note) ?? false
         overlay.show(note: nil)
         overlay.outline = nil
-        if hadFocus { viewer.window?.makeFirstResponder(isCommenting ? overlay : viewer) }
+        if hadFocus { viewer?.window?.makeFirstResponder(isCommenting ? overlay : viewer as NSView?) }
         if saving, !done.isSent {
             if done.isNew {
                 let added = ArtifactComments.add(done.anchor, body: text, to: done.artifactID, version: done.version)
@@ -487,7 +493,7 @@ final class ArtifactCommentsController: NSObject {
 
     private func reveal(_ id: UUID) {
         guard let artifactID, let comment = ArtifactComments.comment(id, of: artifactID) else { return }
-        if isPageReady, !isMissing(id), !comment.anchor.onScreen, let view = viewer.surface.webView {
+        if isPageReady, !isMissing(id), !comment.anchor.onScreen, let view = viewer?.surface.webView {
             ArtifactCommentScript.call("reveal", ["pin": comment.anchor.forPage], in: view) { _ in }
         }
         edit(id)
@@ -515,6 +521,7 @@ final class ArtifactCommentsController: NSObject {
             toast?.removeFromSuperview()
             ArtifactComments.restore(gone)
         }
+        guard let viewer else { return }
         viewer.layoutSubtreeIfNeeded()
         toast.present(gone.count == 1 ? "\(verb) 1 comment" : "\(verb) \(gone.count) comments", seconds: 8, in: viewer, anchor: viewer.surface.frame)
         clearedToast = toast
@@ -525,16 +532,16 @@ final class ArtifactCommentsController: NSObject {
     private func target(in targets: [ArtifactCommentTarget]) -> ArtifactCommentTarget? { targets.first { $0.label == picked } ?? targets.first }
 
     /// Who Send sends to.
-    var target: ArtifactCommentTarget? { viewer.artifact.flatMap { target(in: ArtifactCommentSending.targets(for: $0)) } }
+    var target: ArtifactCommentTarget? { viewer?.artifact.flatMap { target(in: ArtifactCommentSending.targets(for: $0)) } }
 
     private func pickPressed() {
         guard let menu = targetMenu() else { return }
-        viewer.browser?.popUpProjectMenu(menu, from: tray.pickButton)
+        viewer?.browser?.popUpProjectMenu(menu, from: tray.pickButton)
     }
 
     /// The maker, the coordinator and the running threads; picking one changes who Send sends to.
     func targetMenu() -> NSMenu? {
-        guard let artifact = viewer.artifact else { return nil }
+        guard let artifact = viewer?.artifact else { return nil }
         let menu = NSMenu()
         menu.autoenablesItems = false
         let targets = ArtifactCommentSending.targets(for: artifact), current = target(in: targets)
@@ -553,7 +560,7 @@ final class ArtifactCommentsController: NSObject {
         endNote(saving: true)
         guard let artifactID, let target else { return }
         problem = nil
-        let browser = viewer.browser, pane = browser?.agentPaneController
+        let browser = viewer?.browser, pane = browser?.agentPaneController
         Task { @MainActor [weak self, weak browser] in
             let outcome = await ArtifactCommentSending.send(artifactID, to: target, pane: pane)
             // Said also where the viewer closed or shows something else by now.
@@ -570,5 +577,5 @@ final class ArtifactCommentsController: NSObject {
         }
     }
 
-    private func notice(_ text: String, _ kind: PageNoticeView.Kind) { viewer.browser?.rootView.pageNotice.show(text, kind: kind) }
+    private func notice(_ text: String, _ kind: PageNoticeView.Kind) { viewer?.browser?.rootView.pageNotice.show(text, kind: kind) }
 }
