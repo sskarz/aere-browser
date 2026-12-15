@@ -1911,6 +1911,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             let item = workspace.openTab(url: url, in: currentSpace, after: selectedItemID)
             if !addToSplit(item.id) { selectTab(id: item.id) }
             focusSelectedContent()
+        case .open(let url) where ArtifactAddress.isAere(url):
+            openAereAddress(url)  // (Agent experience PR C) an artifact's own tab, never this tab's page
         case .switchTab(let id):
             jumpToTab(id: id)
         case .switchSpace(let id):
@@ -3215,6 +3217,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     func windowWillClose(_ notification: Notification) {
         isClosingWindow = true
+        // (Agent experience PR C) An artifact deleted here less than 8 s ago goes for good with the window.
+        if let window { ArtifactDeletion.finishAll(in: window) }
         // (M18 Phase 5) The Agent pane's chat ends with its window (process, key, session; a watched page goes back).
         if hasAgentPaneController { agentPaneController.windowWillClose() }
         let submitter = askSubmitter

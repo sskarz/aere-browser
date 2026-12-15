@@ -1,0 +1,207 @@
+//
+//  ArtifactExport.swift
+//  Aere Browser
+//
+//  (Agent experience PR C) Share ▾ in the artifact viewer: Copy, Save as… (what the kind allows) and Show in Finder.
+//  Files are read from the stored version; a PDF or picture is made from the sandboxed view showing it. The save panel is
+//  the engine's (`presentSavePanel`), so tests answer it and never see one.
+//
+
+import AppKit
+import UniformTypeIdentifiers
+import WebKit
+
+@MainActor
+enum ArtifactExport {
+    enum Format: String, CaseIterable {
+        /// The version's own file(s), in the artifact's own format.
+        case html, folder, markdown, mermaid, svg, image
+        /// Made from the view.
+        case pdf, png
+
+        var title: String {
+            switch self {
+            case .html: "HTML"
+            case .folder: "HTML Folder"
+            case .markdown: "Markdown"
+            case .mermaid: "Mermaid"
+            case .svg: "SVG"
+            case .image: "Original Image"
+            case .pdf: "PDF"
+            case .png: "PNG"
+            }
+        }
+
+        var needsView: Bool { self == .pdf || self == .png }
+    }
+
+    /// Where "Show in Finder" went (tests; nothing opens under them).
+    private(set) static var lastRevealed: URL?
+
+    private static var isTesting: Bool { AereLaunchOptions.current.isXCTestHost || AereLaunchOptions.current.isUITesting }
+
+    static func formats(_ artifact: AereArtifact, version: AereArtifactVersion, fileCount: Int) -> [Format] {
+        let ext = (version.entry as NSString).pathExtension.lowercased()
+        switch artifact.kind {
+        case .page: return [fileCount > 1 ? .folder : .html, .pdf, .png]
+        case .doc: return [fileCount > 1 ? .folder : .markdown, .pdf, .png]
+        case .diagram: return [ext == "svg" ? .svg : .mermaid, .pdf, .png]
+        case .image: return ext == "png" ? [.png] : [.image, .png]
+        }
+    }
+
+    static func fileExtension(_ format: Format, entry: String) -> String {
+        switch format {
+        case .html: "html"
+        case .markdown: "md"
+        case .folder: ""
+        case .mermaid, .svg, .image: (entry as NSString).pathExtension.lowercased()
+        case .pdf: "pdf"
+        case .png: "png"
+        }
+    }
+
+    // MARK: Copy
+
+    /// What Copy puts on the clipboard, for the menu ("Copy Markdown").
+    static func copyTitle(_ artifact: AereArtifact, entry: String) -> String {
+        switch artifact.kind {
+        case .page: "Copy HTML"
+        case .doc: "Copy Markdown"
+        case .diagram: entry.lowercased().hasSuffix(".svg") ? "Copy SVG" : "Copy Mermaid"
+        case .image: "Copy Image"
+        }
+    }
+
+    /// Copies the version's text (an image: the picture). Returns whether there was something to copy.
+    @discardableResult
+    static func copy(_ artifact: AereArtifact, version: AereArtifactVersion) -> Bool {
+        let board = URLCopier.pasteboard
+        let storage = AereArtifacts.storage
+        guard let data = ArtifactFiles.data(artifact.id, version: version.version, file: version.entry, storage: storage) else { return false }
+        if artifact.kind == .image {
+            guard let image = NSImage(data: data) else { return false }
+            board.clearContents()
+            return board.writeObjects([image])
+        }
+        guard let text = String(data: data, encoding: .utf8) else { return false }
+        board.clearContents()
+        return board.setString(text, forType: .string)
+    }
+
+    // MARK: Show in Finder
+
+    static func reveal(_ artifact: AereArtifact, version: AereArtifactVersion) {
+        let url = ArtifactFiles.folder(artifact.id, version: version.version, storage: AereArtifacts.storage)
+            .appendingPathComponent(version.entry)
+        lastRevealed = url
+        if !isTesting { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+    }
+
+    // MARK: Save as…
+
+    enum Outcome: Equatable {
+        case saved(URL)
+        case cancelled
+        case failed(String)
+    }
+
+    /// Asks where, then writes. `webView`: the view showing that version (needed for a PDF or PNG of it).
+    static func save(_ artifact: AereArtifact, version: AereArtifactVersion, as format: Format, webView: WKWebView?,
+                     window: NSWindow?, done: @escaping (Outcome) -> Void) {
+        let ext = fileExtension(format, entry: version.entry)
+        let name: String
+        if ext.isEmpty {
+            name = DownloadCenter.sanitizedFilename(artifact.title)
+        } else {
+            name = PageOutput.suggestedFilename(title: artifact.title, url: nil, pathExtension: ext)
+        }
+        let types = ext.isEmpty ? [] : [UTType(filenameExtension: ext)].compactMap { $0 }
+        let request = SavePanelRequest(purpose: .artifact, suggestedFilename: name, allowedContentTypes: types, directory: nil,
+                                       title: "Save as \(format.title)")
+        AereAppController.shared.engine.presentSavePanel(request, for: window) { url in
+            guard let url else { return done(.cancelled) }
+            Task { @MainActor in
+                do {
+                    try await write(artifact, version: version, as: format, webView: webView, to: url)
+                    done(.saved(url))
+                } catch let refusal as ArtifactRefusal {
+                    done(.failed(refusal.text))
+                } catch {
+                    done(.failed(error.localizedDescription))
+                }
+            }
+        }
+    }
+
+    static func write(_ artifact: AereArtifact, version: AereArtifactVersion, as format: Format, webView: WKWebView?,
+                      to url: URL) async throws {
+        let storage = AereArtifacts.storage
+        let id = artifact.id, number = version.version, entry = version.entry
+        if format == .folder {
+            return try await Task.detached(priority: .userInitiated) {
+                try writeFolder(ArtifactFiles.payload(of: id, version: number, entry: entry, storage: storage), to: url)
+            }.value
+        }
+        let data: Data
+        if format == .pdf || (format == .png && artifact.kind != .image) {
+            guard let webView else { throw ArtifactRefusal("Wait until the artifact shows, then try again.") }
+            let pdf = try await WebKitTab.createPDF(webView, rect: nil)
+            data = format == .pdf ? pdf : try await Task.detached(priority: .userInitiated) { try picture(ofPDF: pdf) }.value
+        } else {
+            guard let file = ArtifactFiles.data(id, version: number, file: entry, storage: storage) else {
+                throw ArtifactRefusal("That version’s file is missing.")
+            }
+            if format == .png, !entry.lowercased().hasSuffix(".png") {
+                guard let png = NSBitmapImageRep(data: file)?.representation(using: .png, properties: [:]) else {
+                    throw ArtifactRefusal("The image couldn’t be read.")
+                }
+                data = png
+            } else {
+                data = file
+            }
+        }
+        try await Task.detached(priority: .userInitiated) { try data.write(to: url, options: .atomic) }.value
+    }
+
+    /// Writes the files beside `url` first, then moves them into place (the panel already asked about replacing).
+    nonisolated static func writeFolder(_ payload: ArtifactPayload, to url: URL) throws {
+        let fm = FileManager.default
+        let temporary = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: temporary) }
+        for (path, data) in payload.files where ArtifactFiles.isSafeRelative(path) {
+            let file = temporary.appendingPathComponent(path)
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: file)
+        }
+        if fm.fileExists(atPath: url.path) {
+            _ = try fm.replaceItemAt(url, withItemAt: temporary)
+        } else {
+            try fm.moveItem(at: temporary, to: url)
+        }
+    }
+
+    /// WebKit's one tall PDF page as a 2x PNG (a very long page is scaled down to 16,000 pixels).
+    nonisolated static func picture(ofPDF pdf: Data) throws -> Data {
+        guard let provider = CGDataProvider(data: pdf as CFData), let document = CGPDFDocument(provider), let page = document.page(at: 1) else {
+            throw ArtifactRefusal("The picture couldn’t be made.")
+        }
+        let box = page.getBoxRect(.mediaBox)
+        let scale = min(2, 16_000 / max(box.width, box.height, 1))
+        let width = Int((box.width * scale).rounded(.up)), height = Int((box.height * scale).rounded(.up))
+        guard width > 0, height > 0,
+              let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            throw ArtifactRefusal("The picture couldn’t be made.")
+        }
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: -box.minX, y: -box.minY)
+        ctx.drawPDFPage(page)
+        guard let image = ctx.makeImage(), let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+            throw ArtifactRefusal("The picture couldn’t be made.")
+        }
+        return png
+    }
+}

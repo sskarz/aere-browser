@@ -126,9 +126,12 @@ extension BrowserWindowController {
     /// The header, the panel and the Context tab follow the project and the chat on screen.
     func refreshProjectPage(_ desk: ProjectDeskView) {
         let shown = hasAgentPaneController ? agentPaneController.chat : nil
+        // (PR C) An artifact open beside the chat never stays over another profile's chats.
+        if let profile = desk.viewer?.profileID, profile != currentSpace.profileID { desk.closeViewer() }
         guard let project = openProject, shown.map({ $0.projectSpaceID == project.id }) ?? true else {
             desk.showsThreads = false
             if openProjectID == nil, desk.pageProjectID != nil {
+                desk.closeViewer()
                 // The project page closed: its queries and tabs are forgotten.
                 desk.pageProjectID = nil
                 desk.savedQueries = [:]
@@ -144,6 +147,8 @@ extension BrowserWindowController {
                 desk.savedQueries[old] = desk.threadsPanel.query
                 desk.savedTabs[old] = desk.threadsPanel.tab
             }
+            // (PR C) The artifact open beside the last project's (or a plain chat's) chat closes with it.
+            if desk.viewer?.artifact?.projectID != project.id { desk.closeViewer() }
             desk.pageProjectID = project.id
             desk.threadsPanel.closeNewThreadCard()
             desk.threadsPanel.select(desk.savedTabs[project.id] ?? .threads)
@@ -159,7 +164,7 @@ extension BrowserWindowController {
             thread = .init(kind: shown.choice.kind, title: title)
         }
         desk.header.apply(.init(projectName: project.name, icon: project.icon, thread: thread, needsYou: model.needsYouCount,
-                                panelShown: desk.panelShown))
+                                panelShown: desk.panelWanted))
         if desk.threadsPanel.tab == .context { desk.threadsPanel.context.apply(contextModel(for: project)) }
     }
 
@@ -184,9 +189,13 @@ extension BrowserWindowController {
     /// ⌥⌘P and the header's panel button: the panel shows or hides (kept per window).
     func toggleProjectPanel() {
         guard let desk = projectDeskStorage, showsProjectPage else { return }
-        desk.panelShown.toggle()
-        AereSettings.shared.defaults.set(desk.panelShown, forKey: Self.panelShownKey)
-        if !desk.panelShown, let responder = window?.firstResponder as? NSView, responder.isDescendant(of: desk.threadsPanel) {
+        if desk.viewer != nil {
+            desk.panelOverViewer.toggle()  // (PR C) over the artifact; the window's own setting stays
+        } else {
+            desk.panelShown.toggle()
+            AereSettings.shared.defaults.set(desk.panelShown, forKey: Self.panelShownKey)
+        }
+        if !desk.panelWanted, let responder = window?.firstResponder as? NSView, responder.isDescendant(of: desk.threadsPanel) {
             if hasAgentPaneController { agentPaneController.focusComposer() }
         }
         refreshProjectDesk()
@@ -194,7 +203,7 @@ extension BrowserWindowController {
 
     /// Shows the panel (if hidden).
     func showProjectPanel() {
-        guard let desk = projectDeskStorage, showsProjectPage, !desk.panelShown else { return }
+        guard let desk = projectDeskStorage, showsProjectPage, !desk.panelWanted else { return }
         toggleProjectPanel()
     }
 
@@ -210,7 +219,9 @@ extension BrowserWindowController {
     /// (Also while the page is still opening: the tab is chosen now and shows with the page.)
     func showProjectContext() {
         guard let desk = projectDeskStorage, openProjectID != nil else { return }
-        if !desk.panelShown {
+        if desk.viewer != nil {
+            desk.panelOverViewer = true
+        } else if !desk.panelShown {
             desk.panelShown = true
             AereSettings.shared.defaults.set(true, forKey: Self.panelShownKey)
         }
@@ -233,10 +244,10 @@ extension BrowserWindowController {
 
     // MARK: Back
 
-    /// Esc on a project's page: a rename, the New thread card or the search field first; then, in a thread, back to
-    /// the coordinator.
+    /// Esc on a project's page: a rename, the New thread card or the search field first; then (PR C) an artifact open
+    /// beside the chat closes; then, in a thread, back to the coordinator.
     func projectPageEscape() -> Bool {
-        guard let desk = projectDeskStorage, showsProjectPage else { return false }
+        guard let desk = projectDeskStorage, showsProjectPage else { return artifactViewerEscape() }
         if desk.header.isRenaming {
             desk.header.endRename(commit: false)
             return true
@@ -249,6 +260,7 @@ extension BrowserWindowController {
             desk.threadsPanel.escapeInSearch()
             return true
         }
+        if artifactViewerEscape() { return true }
         return projectPageBack()
     }
 
