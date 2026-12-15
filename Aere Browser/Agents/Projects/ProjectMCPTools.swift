@@ -64,6 +64,33 @@ enum ProjectMCPTools {
 
     static func definitions(for id: AgentSessionID?) -> [[String: Any]] { names(for: id).map(definition) }
 
+    // MARK: Role
+
+    /// (2026-12-14, coordinator delegation) What the MCP server's `instructions` add for a project chat: its role and
+    /// when to hand work to threads. Without it the tools were the only sign of being a coordinator, so an Antigravity
+    /// coordinator asked to find events across many stores searched them all itself. It names no tool the session
+    /// isn't offered, and doesn't depend on any setting: the coordinator starts threads itself.
+    /// Fixed text, nothing the person or a page wrote; nil outside a project.
+    static func roleInstructions(for id: AgentSessionID?) -> String? {
+        guard let id, let chat = ProjectSpaces.chat(withSession: id), chat.projectSpaceID != nil else { return nil }
+        return chat.isCoordinator ? coordinatorRole : threadRole
+    }
+
+    static var coordinatorRole: String {
+        "You are the coordinator of an Aere project: the person talks with you here, and you "
+        + "hand work to threads (other agents working at the same time). When a request has parts that can be done "
+        + "independently (several sites, stores, places, sources, files or questions), start one thread per part with "
+        + "start_thread, all in the same turn, tell the person what you started, and combine the threads' reports for "
+        + "them. Do it yourself when it is one short step or its steps depend on each other in order. At most "
+        + "\(ProjectSpaces.maxThreadsForCoordinator) threads at once, finished ones included: with more parts, group "
+        + "them, and give a finished thread its next part with message_thread. Only when the person asks to decide "
+        + "first, propose the same threads with propose_threads instead. The aere-projects skill has the details."
+    }
+
+    static let threadRole = "You are a thread of an Aere project: another agent (the coordinator) or the person gave "
+        + "you one piece of the work. Do it, and call report when you finish, get blocked or need the person's decision. "
+        + "The aere-projects skill has the details."
+
     static func handles(_ name: String) -> Bool { coordinatorTools.contains(name) || threadTools.contains(name) || name == askTool }
 
     // MARK: Definitions
@@ -90,7 +117,11 @@ enum ProjectMCPTools {
               "last": ["type": "integer", "minimum": 1, "maximum": maxReadEntries, "description": "How many entries (default 10)."]],
              ["thread"], true)
         case "start_thread":
-            ("Start a thread: another agent that works on this project. `task` is its first message. Each folder works "
+            ("Start a thread: another agent that works on this project at the same time as you. Use it when a request "
+                + "has parts that can be done independently (several sites, stores, places, sources, files or questions): "
+                + "one thread per part, all started in the same turn, then combine their reports for the person. Do a "
+                + "single short step, or steps that depend on each other in order, yourself. `task` is its first message: write it so the thread needs nothing else "
+                + "(goal, where, how to check, call report when done). Each folder works "
                 + "the way the person set it up (its own copy, a git worktree on its own branch, or the folder itself) unless "
                 + "`workplace` says otherwise. The "
                 + "person sees it in the threads panel and answers its permission questions; you can't. At most "
@@ -114,7 +145,9 @@ enum ProjectMCPTools {
              [], true)
         case "propose_threads":
             ("Propose threads for the person to start: Aere shows a plan card in your chat with Start for each and Start "
-                + "all. Nothing starts until the person presses it. Use it when the person asked to pick which threads start; at most \(maxProposals) at once. " + routing,
+                + "all. Nothing starts until the person presses it. Use it instead of start_thread only when the person "
+                + "asks to see the plan or decide before anything starts: one thread per independent part of the "
+                + "request; at most \(maxProposals) at once. " + routing,
              ["threads": ["type": "array", "maxItems": maxProposals, "items": [
                  "type": "object",
                  "properties": ["agent": ["type": "string", "enum": agents],

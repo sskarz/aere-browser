@@ -41,6 +41,7 @@ extension AgentBridgeE2ETests {
         XCTAssertLessThanOrEqual(tokens(instructions), 250)
         XCTAssertTrue(instructions.contains("<untrusted nonce="))
         XCTAssertTrue(instructions.contains("resource"))
+        XCTAssertEqual(instructions, AgentMCPServer.instructions, "outside a project: no role")
         print("AGENT-METRIC bridge.instructions bytes=\(instructions.utf8.count) tokens=\(tokens(instructions))")
         _ = await waitUntil(timeout: 5) { self.consent.shownCard != nil }
         XCTAssertNotNil(consent.shownCard, "the consent card is up as soon as the agent connects")

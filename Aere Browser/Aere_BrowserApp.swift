@@ -313,6 +313,9 @@ final class AereAppController {
     @ObservationIgnored private var pendingLittleArcURLs: [URL] = []
     @ObservationIgnored private var isOpeningStore = false
     @ObservationIgnored private var wantsWindowAfterLaunch = false
+    /// (Sign-in Slip) The last session's windows, kept back at a launch macOS made only for an app's sign-in; restored by
+    /// the first `openBrowserWindow` (the Dock icon, a link, ⌘N).
+    @ObservationIgnored var windowsHeldForSignIn: [WindowRecord]?
     private static let log = Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "app")
 
     private init() {
@@ -547,6 +550,9 @@ final class AereAppController {
             SystemServices.workspaceDidOpen(self, arguments: ProcessInfo.processInfo.arguments)
             WebAppCenter.shared.workspaceDidOpen()
             self.isOpeningStore = false
+            // (Sign-in Slip) App sign-ins that arrived while the store was opening get their windows last, on top of
+            // whatever this launch opens (onboarding, restored windows, links): opened first, they ended up behind.
+            defer { AppSignInCenter.shared.workspaceDidOpen() }
             let urls = self.pendingURLs
             self.pendingURLs.removeAll()
             let littleArcURLs = self.pendingLittleArcURLs
@@ -557,6 +563,13 @@ final class AereAppController {
                 self.wantsWindowAfterLaunch = false
                 onboarding.queue(urls + littleArcURLs)
                 return
+            }
+            // (Sign-in Slip) Launched only for an app's sign-in: show just the sign-in. The last session's windows come
+            // back when the person asks for a window (Dock icon, a link, ⌘N), not now.
+            if AppSignInCenter.holdsWindowsAtLaunch(launchedForSignIn: AppSignInCenter.shared.launchedForSignIn,
+                                                     links: urls.count + littleArcURLs.count) {
+                self.wantsWindowAfterLaunch = false
+                self.windowsHeldForSignIn = opened.snapshot.windows
             }
             if self.wantsWindowAfterLaunch || !urls.isEmpty {
                 self.wantsWindowAfterLaunch = false
@@ -587,6 +600,8 @@ final class AereAppController {
     }
 
     func prepareForTermination() {
+        // (Sign-in Slip) Windows get no `windowWillClose` on quit: every open app sign-in hears "cancelled" now.
+        AppSignInCenter.shared.cancelAll()
         endAgentsForTermination()
         engine.downloads.prepareForTermination()
         // (M14) Notes typed in the last half second are saved before the store closes.
@@ -610,6 +625,18 @@ final class AereAppController {
         AgentPaneFeature.endAgentsForQuit()
     }
 
+    // MARK: Windows held at a launch for a sign-in
+
+    /// (Sign-in Slip) Restores the windows kept back at a launch macOS made only for an app's sign-in, once, when the
+    /// person first asks for a normal window by any path (⌘N, the Dock icon, a link routed to a Space). Returns the front
+    /// one, nil when nothing was held or nothing could be restored.
+    @discardableResult
+    func restoreWindowsHeldForSignIn() -> BrowserWindowController? {
+        guard let held = windowsHeldForSignIn, workspace != nil else { return nil }
+        windowsHeldForSignIn = nil
+        return restoreWindows(held, wakesSelections: true).first
+    }
+
     // MARK: Window restore (M9)
 
     /// Saves the open browser windows of the persistent workspace, front to back (see WindowRestore). With
@@ -622,7 +649,11 @@ final class AereAppController {
             !$0.isIncognito && $0.workspace === workspace && !workspace.isProfileHidden($0.currentSpace.profileID)
         }
         let remaining = open.filter { $0 !== closing }
-        if !remaining.isEmpty {
+        // (Sign-in Slip) Windows still held back from a launch for a sign-in are part of the session: never dropped.
+        let held = windowsHeldForSignIn ?? []
+        if !held.isEmpty {
+            store.saveWindows(remaining.compactMap { $0.windowRecord() } + held)
+        } else if !remaining.isEmpty {
             store.saveWindows(remaining.compactMap { $0.windowRecord() })
         } else if let closing, !closing.isIncognito, closing.workspace === workspace,
                   !workspace.isProfileHidden(closing.currentSpace.profileID), let record = closing.windowRecord() {
@@ -728,6 +759,11 @@ final class AereAppController {
             wantsWindowAfterLaunch = true
             if !launchOptions.isXCTestHost { launch() }
             return nil
+        }
+        // (Sign-in Slip) The first window asked for after a launch made only for a sign-in: the last session's windows.
+        if let front = restoreWindowsHeldForSignIn() {
+            for url in urls { front.openTab(url: url) }
+            return front
         }
         // (M17) A window opened for links doesn't load the Space's previously selected tab: the first link replaces
         // that selection at once, and loading it too would delay the link's first paint (it stays unloaded until chosen).
@@ -1385,6 +1421,7 @@ final class AereAppController {
             openLittleArc(url: url)
             return
         }
+        restoreWindowsHeldForSignIn()  // (Sign-in Slip)
         if let browser = browserWindow(for: workspace) {
             if browser.currentSpaceID != spaceID { browser.switchToSpace(spaceID) }
             browser.openTab(url: url)
@@ -1424,6 +1461,8 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         let launchOptions = AereLaunchOptions.current
+        // (Sign-in Slip) Before any window is restored: macOS may have launched Aere only for an app's sign-in.
+        AppSignInCenter.shared.install(launchOptions: launchOptions)
         if !launchOptions.isUITesting { WebKitTabEngine.prewarmWebProcess() }
         // Nothing has set an appearance yet, so "no style" leaves it as it is (nil).
         AereAppController.applyAppearance(launchOptions.interfaceStyle)
@@ -1479,6 +1518,11 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         let controller = AereAppController.shared
+        // (Sign-in Slip) A sign-in window open on its own counts as no window: the Dock icon brings the held ones back.
+        if controller.windowsHeldForSignIn != nil, controller.browserControllers.isEmpty, !controller.launchOptions.isXCTestHost {
+            controller.openBrowserWindow()
+            return true
+        }
         if !flag && !controller.launchOptions.isXCTestHost {
             if let onboarding = controller.onboarding {
                 onboarding.window?.makeKeyAndOrderFront(nil)

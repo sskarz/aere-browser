@@ -30,6 +30,14 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private(set) var pinnedLinkPeeks = 0
     /// Peek and Little Arc: window.open / target=_blank load in this tab instead of opening another one.
     var opensNewWindowsInPlace = false
+    /// (Sign-in Slip, 2026-12-14) Asked first about every address this tab's main frame is about to load (a link, a script,
+    /// a form, a server redirect, a new window's first address), whatever its scheme. True = the owner took the address
+    /// (an app's sign-in finishing at its callback) and the tab must not load it. Nil for every other tab.
+    var mainFrameAddressTaker: ((URL) -> Bool)?
+    /// (Sign-in Slip) Headers the first request of `load(_:fromExtension:headers:)` carried. A server redirect would carry
+    /// them on (the network copies a request's headers to its redirect), so the first redirect is loaded again without
+    /// them; then this is cleared. Only the first page gets an app's headers.
+    private var firstLoadHeaderNames: Set<String> = []
     /// The link under the last right-click (reported by AerePageScript), for "Open Link in Peek".
     private(set) var contextLinkURL: URL?
     /// (M16d) The link the pointer is over (from WebKit's native hover callback), for modifier-key changes.
@@ -566,6 +574,12 @@ final class WebKitTab: NSObject, BrowserTabHandle {
 
     /// `fromExtension`: an extension asked for this address (SEC-W1), so a scheme of another app asks first.
     func load(_ requested: URL, fromExtension: Bool) {
+        load(requested, fromExtension: fromExtension, headers: [:])
+    }
+
+    /// (Sign-in Slip) `headers` go on this first request only (an app's sign-in may ask for some); the redirects and
+    /// pages after it never carry them.
+    func load(_ requested: URL, fromExtension: Bool, headers: [String: String]) {
         // (M7) Script URLs never come in through the address path (see AddressResolver).
         guard !isClosed, requested.scheme?.lowercased() != "javascript" else { return }
         // (Privacy) Typed text without a scheme whose host fell back to http earlier goes straight to http.
@@ -586,11 +600,15 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         cancelledHTTPAuthSpaces.removeAll()
         userInitiatedURL = url
         extensionRequestedURL = fromExtension ? url : nil
+        firstLoadHeaderNames = []
         state.navigationFailure = nil
         if url.isFileURL {
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         } else {
-            let navigation = webView.load(URLRequest(url: url))
+            var request = URLRequest(url: url)
+            for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+            firstLoadHeaderNames = Set(headers.keys)
+            let navigation = webView.load(request)
             privacyNavigation.userDidLoad(url, navigation: navigation, tab: self)
         }
     }
@@ -1330,6 +1348,23 @@ extension WebKitTab: WKNavigationDelegate {
         // it; and the person's own link or form is never the restore.
         restoreContinuesAfterCancel = false
         let decisionHandler = restoreAwareDecisionHandler(navigationAction, originalHandler)
+        // (Sign-in Slip) An app's sign-in ends at its callback address: the slip takes it before anything else looks at
+        // it (a custom scheme would otherwise be offered to another app, an https one loaded). A new window's first
+        // address (no target frame yet) counts too.
+        if let taker = mainFrameAddressTaker, navigationAction.targetFrame?.isMainFrame ?? true,
+           let url = navigationAction.request.url, taker(url) {
+            return decisionHandler(.cancel)
+        }
+        // (Sign-in Slip) The first page's redirect is loaded again without the app's extra headers.
+        // The first decision is the headed request itself; only its redirect is reloaded. (The action's request doesn't
+        // show the copied headers; the redirect would still send them.)
+        if !firstLoadHeaderNames.isEmpty, navigationAction.targetFrame?.isMainFrame == true,
+           AgentNavigationHooks.isRedirect(navigationAction), let url = navigationAction.request.url {
+            firstLoadHeaderNames = []
+            decisionHandler(.cancel)
+            webView.load(URLRequest(url: url))
+            return
+        }
         // (Bundle fixes 2026-12-13) A page or frame load (HTTP sign-in: `noteLoadForHTTPAuth`).
         noteLoadForHTTPAuth(navigationAction.request.url, mainFrame: navigationAction.targetFrame?.isMainFrame == true,
                             redirect: AgentNavigationHooks.isRedirect(navigationAction))
@@ -1688,6 +1723,18 @@ extension WebKitTab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
         // (Bundle fixes 2026-12-13) The main frame's redirect target is part of the same load (HTTP sign-in).
         noteLoadForHTTPAuth(webView.url, mainFrame: true, redirect: true)
+        // (Sign-in Slip) A redirect WebKit didn't put through the policy callback can still be the app's callback.
+        if let taker = mainFrameAddressTaker, let url = webView.url, taker(url) {
+            webView.stopLoading()
+            return
+        }
+        // (Sign-in Slip) Nor would it have dropped the app's extra headers: load it again without them.
+        if !firstLoadHeaderNames.isEmpty, let url = webView.url {
+            firstLoadHeaderNames = []
+            webView.stopLoading()
+            webView.load(URLRequest(url: url))
+            return
+        }
         guard AgentNavigationHooks.applies(to: self) else { return }
         let url = webView.url
         if let url, url == lastGatedRedirectURL { return }
@@ -1768,6 +1815,8 @@ extension WebKitTab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        // (Sign-in Slip) The headed first page committed without a redirect: nothing left to strip.
+        firstLoadHeaderNames = []
         state.navigationFailure = nil
         if isRestoringSession { restoreDidCommit = true }
         // (Pages 2026-12-13) A sign-in sheet still up belongs to a load that is over; a host whose certificate the
@@ -1849,7 +1898,15 @@ extension WebKitTab: WKNavigationDelegate {
         restoreSkipsURLs = []
         ForceDark.navigationEndedWithoutCommit(self)
         // (Privacy) An upgraded https load that failed falls back to http instead of showing the error.
+        firstLoadHeaderNames = []
         if privacyNavigation.didFailProvisional(navigation, error: error, tab: self) { return }
+        // (Sign-in Slip) The last chance for a callback address WebKit refused to load ("unsupported URL").
+        if let taker = mainFrameAddressTaker,
+           let url = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL, taker(url) {
+            abandonHTTPAuth()
+            syncState()
+            return
+        }
         abandonHTTPAuth()
         handleFailure(error)
     }

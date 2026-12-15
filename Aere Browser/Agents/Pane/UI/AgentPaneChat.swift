@@ -545,6 +545,12 @@ final class AgentPaneChat {
     /// Where this chat's waiting message is in line (1 = next), nil when nothing waits.
     var queuePosition: Int? { ticket.flatMap { AgentRunSlots.shared.position(of: $0) } }
 
+    /// (2026-12-14) The agent's program while it runs (what it starts runs under it).
+    var agentProcessIdentifier: pid_t? {
+        guard let pid = client?.processIdentifier, pid > 0 else { return nil }
+        return pid
+    }
+
     /// (Project Spaces, step 1) The memory the agent's program (and what it runs) uses now, nil when it isn't running.
     /// (Nightly review) Read at most every 10 s: the strip refreshes every second while a chat works, and each read walks
     /// the process list (and a changing number redrew every chip each second).
@@ -1125,7 +1131,14 @@ final class AgentPaneChat {
         // (Review) Not the question's text (an agent's words read back as the person's), and a skip grants nothing.
         let text: String
         if let labels = question.labels(for: answer) {
-            text = "They picked: \(labels.joined(separator: ", "))"
+            // (2026-12-14) Their own words read as theirs, not as a pick from the choices.
+            let choices = Set(question.options.map(\.label))
+            let own = labels.filter { !choices.contains($0) }
+            let picked = labels.filter { choices.contains($0) }
+            var parts: [String] = []
+            if !picked.isEmpty { parts.append("They picked: \(picked.joined(separator: ", "))") }
+            if !own.isEmpty { parts.append("They answered in their own words: \(own.joined(separator: " "))") }
+            text = parts.joined(separator: "\n")
         } else {
             text = "They skipped the question without answering."
         }
@@ -1135,6 +1148,7 @@ final class AgentPaneChat {
     private func turnEnded(_ reason: AgentChatStopReason) {
         guard phase == .running else { return }
         finishActivity()
+        settleTurnTools(failed: reason != .endTurn)
         switch reason {
         case .endTurn: break
         case .cancelled: appendEntry(.notice(text: "Stopped.", isProblem: false))
@@ -1156,6 +1170,7 @@ final class AgentPaneChat {
     private func turnFailed(_ error: Error) {
         guard phase == .running else { return }
         finishActivity()
+        settleTurnTools(failed: true)
         let text = Self.describe(error, agent: choice.displayName)
         // The agent often reports the same error twice (an error event, then the failed turn): show it once.
         var repeated = false
@@ -1168,6 +1183,13 @@ final class AgentPaneChat {
 
     private func endTurn(outcome: TurnOutcome) {
         revealAll()
+        // (2026-12-14) The monitor stops saying what the agent was doing (its session, and the command line its agent used).
+        if let id = openSessionID { AgentAttentionModel.shared.turnEnded(id) }
+        if let pid = agentProcessIdentifier {
+            for entry in AgentMonitorCenter.shared.entries where AgentSessionCallers.session(entry.sessionID, wasStartedUnder: pid) {
+                AgentAttentionModel.shared.turnEnded(entry.sessionID)
+            }
+        }
         turnStartedAt = nil
         lastTurnEndedAt = Date()
         if !isOnScreen() { hasUnseenFinish = true }
@@ -1266,9 +1288,31 @@ final class AgentPaneChat {
         }
     }
 
+    /// (2026-12-14) A shell step that runs Aere's own command line (`aere read`, `~/bin/aere click 3`): the agent is
+    /// using the browser, not "running a command".
+    static func isAereCommand(_ title: String) -> Bool {
+        // Each command of the line (split at ;, &&, ||, |), its first word (after `env` / assignments): `aere` or a path
+        // ending in /aere, then a command (not mcp or help).
+        let commands = title.lowercased().replacingOccurrences(of: "`", with: " ")
+            .components(separatedBy: CharacterSet(charactersIn: ";&|\n"))
+        for command in commands {
+            var words = command.split(separator: " ").map(String.init)
+            while let first = words.first, first == "env" || first.contains("=") || first == "$" || first.hasSuffix(":")
+                    || ["run", "running", "ran", "command"].contains(first) { words.removeFirst() }
+            guard let first = words.first, first == "aere" || first.hasSuffix("/aere"), words.count > 1 else { continue }
+            if !["mcp", "--help", "-h", "help", "--version"].contains(words[1]) { return true }
+        }
+        return false
+    }
+
     static func workingPhrase(for call: AgentChatToolCall) -> String {
         let title = call.title.lowercased()
+        if let tool = AgentPanePermissionText.aereTool(call) {
+            // (Review) Aere's project tools (report, start_thread…) aren't the browser.
+            return AgentPanePermissionText.aereToolArguments[tool] != nil ? "working with the project" : "using the browser"
+        }
         if title.hasPrefix("aere.") || title.contains("mcp__aere") { return "using the browser" }
+        if call.kind == "execute" || call.kind.isEmpty || call.kind == "other", isAereCommand(title) { return "using the browser" }
         switch call.kind {
         case "read": return title.contains("page") ? "reading the page" : "reading files"
         case "edit": return "editing files"
@@ -1357,6 +1401,8 @@ final class AgentPaneChat {
             }
         case .toolCall(let raw):
             let call = Self.bounded(raw)
+            // (2026-12-14) The same step sent again after the agent wrote more: updated where it is, not copied.
+            if updateEarlierTool(call) { return }
             updateActivity { activity in
                 activity.thoughtEnded = activity.thoughtEnded ?? (activity.thoughtStarted == nil ? nil : Date())
                 if let index = activity.tools.lastIndex(where: { $0.id == call.id }) {
@@ -1367,17 +1413,12 @@ final class AgentPaneChat {
             }
         case .toolCallUpdate(let raw):
             let call = Self.bounded(raw)
+            // (2026-12-14) A step that finishes after the agent already wrote more (Antigravity does) is updated where it
+            // is, in its own row: it used to start a new row with a copy of the step, and its first copy spun forever.
+            if updateEarlierTool(call) { return }
             updateActivity { activity in
                 if let index = activity.tools.lastIndex(where: { $0.id == call.id }) {
-                    var merged = activity.tools[index]
-                    merged.status = call.status
-                    if !call.title.isEmpty { merged.title = call.title }
-                    if call.detail != nil { merged.detail = call.detail }
-                    if call.output != nil { merged.output = call.output }
-                    if !call.diffs.isEmpty { merged.diffs = call.diffs }
-                    if !call.paths.isEmpty { merged.paths = call.paths }
-                    if merged.kind.isEmpty || merged.kind == "other", !call.kind.isEmpty { merged.kind = call.kind }
-                    activity.tools[index] = merged
+                    Self.merge(call, into: &activity.tools[index])
                 } else if activity.droppedTools == 0 {
                     Self.appendTool(call, to: &activity)
                 }
@@ -1439,6 +1480,7 @@ final class AgentPaneChat {
                 return
             }
             finishActivity()
+            settleTurnTools(failed: true)
             appendEntry(.notice(text: why, isProblem: true))
             // (Review) A crash mid-turn is the safety net's most important case: `fail` below ends the phase, so the
             // prompt's own failure path returns early and never reaches `endTurn`.
@@ -1485,6 +1527,63 @@ final class AgentPaneChat {
             var activity = AgentPaneActivity()
             change(&activity)
             appendEntry(.activity(activity))
+        }
+    }
+
+    /// Folds a tool call update into the call it updates.
+    static func merge(_ call: AgentChatToolCall, into merged: inout AgentChatToolCall) {
+        merged.status = call.status
+        if !call.title.isEmpty { merged.title = call.title }
+        if call.detail != nil { merged.detail = call.detail }
+        if call.output != nil { merged.output = call.output }
+        if !call.diffs.isEmpty { merged.diffs = call.diffs }
+        if !call.paths.isEmpty { merged.paths = call.paths }
+        if merged.kind.isEmpty || merged.kind == "other", !call.kind.isEmpty { merged.kind = call.kind }
+    }
+
+    /// How far back (rows) an update looks for its step in this turn's earlier activity rows.
+    private static let earlierToolSearch = 60
+
+    /// (2026-12-14) Updates `call` in an activity row of this turn that is no longer the open one. False when it isn't
+    /// there (the open row, or a new call, takes it).
+    private func updateEarlierTool(_ call: AgentChatToolCall) -> Bool {
+        var index = entries.count - 1
+        var looked = 0
+        while index >= 0, looked < Self.earlierToolSearch {
+            defer { index -= 1; looked += 1 }
+            switch entries[index].kind {
+            case .user: return false
+            case .activity(var activity):
+                guard let at = activity.tools.lastIndex(where: { $0.id == call.id }) else { continue }
+                // The open row (the last, still running) is `updateActivity`'s.
+                if index == entries.count - 1, activity.isRunning { return false }
+                Self.merge(call, into: &activity.tools[at])
+                entries[index].kind = .activity(activity)
+                markDirty(index)
+                return true
+            default: continue
+            }
+        }
+        return false
+    }
+
+    /// (2026-12-14) The turn is over: its steps that never said they finished stop spinning. They count as done after a
+    /// turn that ended normally, as failed after one that stopped or failed.
+    private func settleTurnTools(failed: Bool) {
+        var index = entries.count - 1
+        while index >= 0 {
+            defer { index -= 1 }
+            switch entries[index].kind {
+            case .user: return
+            case .activity(var activity):
+                guard activity.tools.contains(where: { $0.status == .pending || $0.status == .inProgress }) else { continue }
+                for tool in activity.tools.indices where activity.tools[tool].status == .pending || activity.tools[tool].status == .inProgress {
+                    activity.tools[tool].status = failed ? .failed : .completed
+                }
+                entries[index].kind = .activity(activity)
+                markDirty(index)
+            default: continue
+            }
         }
     }
 

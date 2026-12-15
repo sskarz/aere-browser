@@ -506,10 +506,13 @@ final class AgentPaneToolStepView: FlippedDrawnView {
     }
 
     private func apply() {
-        let title = NSMutableAttributedString(string: AgentPaneToolKind.verb(for: call) + "  ", attributes: [
+        // (2026-12-14) A call of Aere's own tools reads as what it does ("Aere  open a page · https://…").
+        let aereLine = AgentPanePermissionText.stepLine(call)
+        let title = NSMutableAttributedString(string: (aereLine == nil ? AgentPaneToolKind.verb(for: call) : "Aere") + "  ", attributes: [
             .font: AereTheme.nsBodyFont(size: 12.5, weight: .bold), .foregroundColor: AereTheme.Swatch.ink.nsColor,
         ])
-        let shown = call.title.isEmpty ? call.kind : AgentAttentionCaption.singleLine(call.title, limit: 160)
+        let shown = aereLine.map { AgentAttentionCaption.singleLine($0, limit: 160) }
+            ?? (call.title.isEmpty ? call.kind : AgentAttentionCaption.singleLine(call.title, limit: 160))
         title.append(NSAttributedString(string: shown, attributes: [
             .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
             .foregroundColor: (call.status == .failed ? AereTheme.Swatch.accent : AereTheme.Swatch.inkSecondary).nsColor,
@@ -1025,6 +1028,8 @@ final class AgentPaneTranscriptView: NSScrollView {
     var onOpenLink: ((URL) -> Void)?
     /// (PR 4) A button of one of Aere's cards (the controller acts on it).
     var onCardAction: ((AgentPaneCard, String) -> Void)?
+    /// (2026-12-14) A question card answered in the person's own words.
+    var onCardWords: ((AgentPaneCard, [String]) -> Void)?
     static let rowGap: CGFloat = 10
     static let inset: CGFloat = 14
 
@@ -1104,6 +1109,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         case .card:
             let card = AgentPaneCardRow(entry: entry)
             card.onAction = { [weak self] value, action in self?.onCardAction?(value, action) }
+            card.onWords = { [weak self] value, words in self?.onCardWords?(value, words) }
             row = card
         }
         row.onHeightChange = { [weak self, weak row] in
@@ -1148,15 +1154,35 @@ final class AgentPaneTranscriptView: NSScrollView {
         reflectScrolledClipView(contentView)
     }
 
+    /// (2026-12-14) Whether the end was in view before the last change of size (a permission card or the plan coming
+    /// up shrinks the transcript from below: the end stays in view, not under the card).
+    private var followAfterResize: Bool?
+    private var laidOutHeight: CGFloat = 0
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let heightChanges = newSize.height != frame.height
+        if heightChanges, followAfterResize == nil { followAfterResize = isAtBottom || rows.isEmpty }
+        super.setFrameSize(newSize)
+        if heightChanges { needsLayout = true }
+    }
+
     override func layout() {
         super.layout()
         let width = rowWidth
-        guard abs(width - laidOutWidth) > 0.5 else { return }
-        laidOutWidth = width
-        let follow = isAtBottom
-        heights = rows.map { $0.height(forWidth: width) }
-        place()
-        if follow { scrollToBottom() }
+        let pending = followAfterResize
+        followAfterResize = nil
+        let heightChanged = abs(contentSize.height - laidOutHeight) > 0.5
+        laidOutHeight = contentSize.height
+        if abs(width - laidOutWidth) > 0.5 {
+            laidOutWidth = width
+            let follow = pending ?? isAtBottom
+            heights = rows.map { $0.height(forWidth: width) }
+            place()
+            if follow { scrollToBottom() }
+        } else if heightChanged {
+            place()
+            if pending ?? false { scrollToBottom() }
+        }
     }
 
     /// Shows the working mark with `phrase` (nil hides it).
