@@ -456,7 +456,7 @@ Mockups: Aere projects, threads and artifacts: mockups, 15 screens, each light a
 
 ```
 =====
-Comments on a4 · Pricing page (v3):
+Comments on a4 · “Pricing page” (v3):
 1. On the heading “Simple pricing for teams”: make it shorter.
 2. On the button “Start free” (a.cta, 2nd): this should be red.
 =====

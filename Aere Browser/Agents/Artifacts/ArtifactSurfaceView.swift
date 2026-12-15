@@ -26,6 +26,10 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
     var onLoaded: (() -> Void)?
     /// Console errors the shown version logged (also kept in `ArtifactMCPTools.pageErrors`).
     var onErrors: (([String]) -> Void)?
+    /// (PR D) A sandboxed view was made, its page or size changed, and where the comments' pins are on its page now.
+    var onWebView: ((WKWebView) -> Void)?
+    var onLayout: (() -> Void)?
+    var onPins: (([Any]) -> Void)?
     /// The width the page is laid out at, scaled down to fit (nil: the view's own width).
     var layoutWidth: CGFloat? { didSet { needsLayout = true } }
 
@@ -33,6 +37,8 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
     private var errors: [String] = []
     /// The version shown before, kept on top until the new one has loaded (no flash of paper on a live update).
     private var previous: WKWebView?
+    /// (PR D) The page on screen isn't `webView` yet.
+    var isReplacing: Bool { previous != nil }
     private var scroll: CGPoint?
     private var loading = 0
 
@@ -79,6 +85,10 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
             guard let self, let view, view === self.webView else { return }
             self.note(text)
         }, hover: { [weak self] url in self?.onHoverLink?(url) })
+        ArtifactCommentScript.install(in: configuration.userContentController) { [weak self, weak view] places in
+            guard let self, let view, view === self.webView else { return }
+            self.onPins?(places)
+        }
         view.navigationDelegate = self
         view.uiDelegate = self
         view.allowsMagnification = artifact.kind != .page
@@ -88,6 +98,7 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
         webView = view
         addSubview(view, positioned: .below, relativeTo: old)
         needsLayout = true
+        onWebView?(view)
         view.load(URLRequest(url: handler.viewURL))
         if old != nil {
             // A page that never finishes loading still replaces the old version.
@@ -137,6 +148,7 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
 
     override func layout() {
         super.layout()
+        defer { onLayout?() }
         for view in [previous, webView].compactMap({ $0 }) {
             guard let wide = layoutWidth, wide > 0, bounds.width > 0 else {
                 view.pageZoom = 1
@@ -201,6 +213,16 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
 /// load, open or save something outside the sandbox.
 final class ArtifactPageView: WKWebView {
     private var gesture: Date?
+
+    /// (PR D) While the person comments, the page gets no pointer events: the clicks go to the comments' overlay, and
+    /// WebKit's own tracking would still tell the page about hovering. Scrolling goes on. (Without this WebKit switch the
+    /// page only notices the pointer moving: the overlay keeps its clicks either way.)
+    func setIgnoresPointer(_ ignores: Bool) {
+        let set = NSSelectorFromString("_setIgnoresNonWheelEvents:")
+        guard responds(to: set) else { return }
+        typealias Setter = @convention(c) (NSObject, Selector, Bool) -> Void
+        unsafeBitCast(method(for: set), to: Setter.self)(self, set, ignores)
+    }
 
     /// Whether the person clicked or pressed a key just now (once per press).
     func takeGesture() -> Bool {
