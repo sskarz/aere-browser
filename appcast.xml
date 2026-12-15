@@ -5,6 +5,17 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.29)</title>
+            <pubDate>Tue, 15 Dec 2026 06:43:24 +0000</pubDate>
+            <sparkle:version>897</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.29</link>
+            <description sparkle:format="markdown"><![CDATA[Agent projects, redesigned: a cleaner project page with searchable threads, delete with Undo, and artifacts. Agents can make pages, docs, diagrams and images you open and comment on in Aere.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.29/Aere-Browser-1.0.0-897.dmg" length="24769861" type="application/octet-stream" sparkle:edSignature="J3/mFzGhH1igfLNVMxThoB09aP0cGdZMgIQcBz7HbDKQZiK6HoLPTb1kpL1zn9ncU4VNSn9Ty9DCjZnOIFvyCA=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.28)</title>
             <pubDate>Mon, 14 Dec 2026 21:35:00 +0000</pubDate>
             <sparkle:version>881</sparkle:version>
@@ -210,17 +221,6 @@
 - Right-click Download Image / Linked File / Video work again.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.20/Aere-Browser-1.0.0-663.dmg" length="21490061" type="application/octet-stream" sparkle:edSignature="/lx6OyyL3y2RaqZdmvCfjunFB6o/sIwjGisAwWPY7az3+ay4Z9NJAs5UrEyQw/gSytEnZbZHwTZtfOfX5TNhDg=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.19)</title>
-            <pubDate>Sat, 12 Dec 2026 01:17:27 +0000</pubDate>
-            <sparkle:version>655</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.19</link>
-            <description sparkle:format="markdown"><![CDATA[- Claude Code works in the Agent pane: one press sets up its add-on.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.19/Aere-Browser-1.0.0-655.dmg" length="21405117" type="application/octet-stream" sparkle:edSignature="7ZaQWfRLdWG8VL8viAQhj7s1mjDljfm3OhvnnBN4JaauYRpV+W/1An8IXWECL91PUQJSkx/6fwwyYJcA02qZAQ=="/>
         </item>
     </channel>
 </rss>
