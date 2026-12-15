@@ -102,7 +102,7 @@ extension AgentPaneUnitTests {
             AgentChatToolCall(id: "4", title: "npm test", kind: "execute", status: .inProgress, detail: "npm test --silent"),
             AgentChatToolCall(id: "5", title: "Thinking about the export", kind: "think", status: .inProgress),
             AgentChatToolCall(id: "6", title: "create_artifact (aere MCP Server)", kind: "other", status: .pending,
-                              detail: #"{"title":"Plan","kind":"doc","content":"# Plan"}"#),
+                              detail: ##"{"title":"Plan","kind":"doc","content":"# Plan"}"##),
         ]
         let expected = ["working with the project", "working with the project", "reading files", "running a command",
                         "thinking", "working on an artifact"]

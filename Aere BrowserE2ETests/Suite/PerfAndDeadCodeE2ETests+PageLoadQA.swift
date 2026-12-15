@@ -131,11 +131,15 @@ extension PerfAndDeadCodeE2ETests {
         func count(_ result: [String: Any]) -> Int { (result["count"] as? NSNumber)?.intValue ?? -1 }
 
         // No box: counted on the first look (and without the new arguments, as before), not on later waits.
-        XCTAssertEqual(count(await step([:])), 2, "Old callers: always counted")
-        XCTAssertEqual(count(await step(["countFirst": true, "countBase": true])), 2, "First look")
-        XCTAssertEqual(count(await step(["countFirst": false, "countBase": true])), 0, "No box, not the first look: not read")
+        let plain = await step([:])
+        XCTAssertEqual(count(plain), 2, "Old callers: always counted")
+        let first = await step(["countFirst": true, "countBase": true])
+        XCTAssertEqual(count(first), 2, "First look")
+        let later = await step(["countFirst": false, "countBase": true])
+        XCTAssertEqual(count(later), 0, "No box, not the first look: not read")
         // Watch mode's address may have sent it: the count is still read for that check and finds it.
-        XCTAssertEqual((await step(["countFirst": false, "countBase": false, "mayBeSent": true, "watch": true]))["s"] as? String, "sent")
+        let watched = await step(["countFirst": false, "countBase": false, "mayBeSent": true, "watch": true])
+        XCTAssertEqual(watched["s"] as? String, "sent")
 
         // A box (empty, Aere may not fill yet): the base count is read before any send.
         _ = try await evaluateJavaScript("""
@@ -146,7 +150,8 @@ extension PerfAndDeadCodeE2ETests {
         XCTAssertEqual(withBox["composer"] as? Bool, true)
         XCTAssertEqual(withBox["s"] as? String, "empty")
         XCTAssertEqual(count(withBox), 2)
-        XCTAssertEqual(count(await step(["countFirst": false, "countBase": false])), 0, "After a send: not read")
+        let afterSend = await step(["countFirst": false, "countBase": false])
+        XCTAssertEqual(count(afterSend), 0, "After a send: not read")
         // Verify phase: the count decides "sent" when the address didn't move.
         _ = try await evaluateJavaScript("document.body.insertAdjacentHTML('beforeend', '<p>How tall is Mont Blanc</p>'); 0", in: webView)
         let verify = await step(["phase": "verify", "countFirst": false, "countBase": false, "basePath": "/page-a", "baseCount": 2])
