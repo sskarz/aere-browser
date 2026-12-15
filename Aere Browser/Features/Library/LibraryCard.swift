@@ -36,6 +36,14 @@
 //  actions it asks for. It builds only the rows in view (`LibraryListView`), decodes pictures off the main actor, and
 //  ticks nothing while idle. Motion is in `LibraryDrawerMotion.swift`.
 //
+//  Create (2026-12-15, owner: "why can i not make a new sketchbook here"): Notes, Sketchbooks and Captures have a small
+//  pill on the title row, right-aligned ("＋ New Note", "＋ New Sketchbook", "＋ New Capture"; `aere.library.new.<section>`).
+//  When the section has nothing at all the same pill sits centred under the empty line instead ("No notes yet."), once
+//  the stored lists have arrived (`hasStoredContent`): until then it keeps its place on the title row with no line. A
+//  search that matches nothing keeps it on the title row. The window makes the item in the current Space and closes the
+//  drawer (New Capture closes it and starts Capture Region). Downloads and History have none; neither has a private
+//  window (it lists Downloads only).
+//
 //  Delete (Sketchbooks, Notes, Captures) takes two presses on the same button: the first arms it (the row says "Delete
 //  “name”? Press × again", the value is "armed"), the second deletes. Anything else disarms it.
 //
@@ -71,6 +79,8 @@ struct LibraryActions {
     var openEasel: (LibraryEaselEntry) -> Void = { _ in }
     var deleteEasel: (LibraryEaselEntry) -> Void = { _ in }
     var openNote: (LibraryNoteEntry) -> Void = { _ in }
+    /// (2026-12-15) The create pill: a new Note / Sketchbook in the current Space, or Capture Region.
+    var create: (LibrarySection) -> Void = { _ in }
     var deleteNote: (LibraryNoteEntry) -> Void = { _ in }
     var copyCapture: (CaptureRecord) -> Void = { _ in }
     var addCaptureToEasel: (CaptureRecord) -> Void = { _ in }
@@ -124,6 +134,13 @@ final class LibraryCard: OverlayCardView {
     let openFolderLink = LibraryLinkButton(title: "Open folder", identifier: "aere.library.openDownloadsFolder")
     let clearDownloadsLink = LibraryLinkButton(title: "Clear", identifier: "aere.library.clearDownloads")
     let clearArchiveLink = LibraryLinkButton(title: "Clear put-away tabs", identifier: "aere.library.clearArchive")
+    /// (2026-12-15) "＋ New Note" / "＋ New Sketchbook" / "＋ New Capture": on the title row, or centred under the empty line.
+    private(set) var createButton: ScribbleNSButton!
+    /// The section has nothing at all and the create pill sits under the empty line.
+    private(set) var showsEmptyCreate = false
+    /// The stored lists (captures, archived Notes and Sketchbooks, history) are in `content`, so a section with nothing in
+    /// it really is empty. The window sets it just before it merges them; a private window has none to wait for.
+    var hasStoredContent: Bool
     let thumbnails = LibraryThumbnails()
     var actions = LibraryActions()
 
@@ -188,6 +205,7 @@ final class LibraryCard: OverlayCardView {
 
     init(isPrivate: Bool, section: LibrarySection) {
         self.isPrivate = isPrivate
+        hasStoredContent = isPrivate
         sections = isPrivate ? [.downloads] : LibrarySection.allCases
         self.section = isPrivate ? .downloads : (LibrarySection.allCases.contains(section) ? section : .downloads)
         detailPicture = LibraryPictureView(seed: AereTheme.seed(for: "aere.libraryCaptureDetail.picture"))
@@ -240,9 +258,11 @@ final class LibraryCard: OverlayCardView {
         pageButton = .make("Open Page", identifier: "aere.libraryCapturePageButton", target: self, action: #selector(pagePressed))
         deleteButton = .make("Delete", identifier: "aere.libraryCaptureDeleteButton", target: self, action: #selector(deletePressed))
         for button in [copyButton!, easelButton!, revealButton!, pageButton!, deleteButton!] { button.titleSize = 11.5 }
+        createButton = .make("", identifier: "aere.library.new", target: self, action: #selector(createPressed))
+        createButton.titleSize = 11.5
         [detailPicture, detailTitle, detailInfo, copyButton, easelButton, revealButton, pageButton, deleteButton].forEach(detailBox.addSubview)
         [rail, wave, subtitleLabel, historyFilter, searchBox, list, emptyLabel, detailBox, noticeLabel, openFolderLink,
-         clearDownloadsLink, clearArchiveLink].forEach(addSubview)
+         clearDownloadsLink, clearArchiveLink, createButton].forEach(addSubview)
         tabs[self.section]?.isChosen = true
         applySectionChrome()
         onSubmit = { [weak self] in self?.activateFirst() }
@@ -444,6 +464,17 @@ final class LibraryCard: OverlayCardView {
         openFolderLink.isHidden = section != .downloads
         clearDownloadsLink.isHidden = section != .downloads
         clearArchiveLink.isHidden = section != .history || filter == .visited
+        if let create = isPrivate ? nil : section.createTitle {
+            let identifier = "aere.library.new.\(section.rawValue)"
+            createButton.title = "＋ \(create)"
+            createButton.seed = AereTheme.seed(for: identifier)
+            ScribbleLabels.identify(createButton, identifier, label: create)
+            createButton.toolTip = create
+            createButton.isHidden = false
+        } else {
+            ScribbleLabels.identify(createButton, "aere.library.new", label: "New")
+            createButton.isHidden = true
+        }
         if noticeText.isEmpty { setNotice("") }
         needsLayout = true
         needsDisplay = true
@@ -461,6 +492,7 @@ final class LibraryCard: OverlayCardView {
         defer { if window != nil { layoutSubtreeIfNeeded() } }
         let count = shownCount
         emptyLabel.isHidden = count > 0
+        showsEmptyCreate = false
         if count == 0 {
             let typed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !searchWords.isEmpty, content.total(section) > 0 {
@@ -469,9 +501,15 @@ final class LibraryCard: OverlayCardView {
                 emptyLabel.stringValue = "No tabs put away. Today tabs you leave alone, and closed Sketchbooks and Notes, move here."
             } else {
                 emptyLabel.stringValue = section.emptyMessage
+                // (Review) Not known to be empty before the stored lists are in: no "No … yet" that a capture then replaces,
+                // and the pill doesn't jump from under it to the title row while the drawer opens.
+                let isKnownEmpty = hasStoredContent || section == .downloads
+                emptyLabel.isHidden = !isKnownEmpty
+                showsEmptyCreate = isKnownEmpty && !createButton.isHidden
             }
             emptyLabel.setAccessibilityValue(emptyLabel.stringValue)
         }
+        emptyLabel.alignment = showsEmptyCreate ? .center : .natural
         list.isHidden = count == 0
         markShownDownloadsSeen()
     }
@@ -798,6 +836,11 @@ final class LibraryCard: OverlayCardView {
     // MARK: Actions
 
     @objc private func openFolderPressed() { actions.openDownloadsFolder() }
+    @objc private func createPressed() {
+        guard !isPrivate, section.createTitle != nil else { return }
+        disarm()
+        actions.create(section)
+    }
     @objc private func clearDownloadsPressed() { actions.clearDownloads() }
     @objc private func clearArchivePressed() { actions.clearArchive() }
 
@@ -918,7 +961,16 @@ final class LibraryCard: OverlayCardView {
         let face = faceRect
         rail.frame = NSRect(x: face.minX + 1.5, y: face.minY + 1.5, width: LibraryRailView.width, height: face.height - 3)
         let pane = paneRect
-        titleLabel.frame = NSRect(x: pane.minX, y: pane.minY + 4, width: pane.width, height: 28)
+        // The create pill on the title row, right-aligned (the title gives it room); under the empty line when empty.
+        let createSize = createButton.intrinsicContentSize
+        let createHeight = min(createSize.height, 30)
+        let createOnTitleRow = !createButton.isHidden && !showsEmptyCreate
+        let titleRoom = createOnTitleRow ? max(0, pane.width - createSize.width - 10) : pane.width
+        titleLabel.frame = NSRect(x: pane.minX, y: pane.minY + 4, width: titleRoom, height: 28)
+        if createOnTitleRow {
+            createButton.frame = NSRect(x: pane.maxX - createSize.width, y: titleLabel.frame.midY - createHeight / 2 + 1,
+                                        width: createSize.width, height: createHeight)
+        }
         let titleWidth = min(pane.width, ceil(titleLabel.attributedStringValue.size().width))
         let waveRect = NSRect(x: pane.minX - 1, y: titleLabel.frame.maxY - 1, width: max(48, min(96, titleWidth * 0.62)), height: 12)
         wave.frame = waveRect
@@ -949,7 +1001,14 @@ final class LibraryCard: OverlayCardView {
         list.frame = NSRect(x: pane.minX - 6, y: y, width: pane.width + 12, height: max(0, detailTop - (detailVisible ? 8 : 0) - y))
         // As many lines as the sentence needs (#1925: a fixed box cut the archive's sentence short).
         let emptyHeight = emptyLabel.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: pane.width, height: .greatestFiniteMagnitude)).height ?? 36
-        emptyLabel.frame = NSRect(x: pane.minX, y: y + 6, width: pane.width, height: ceil(emptyHeight) + 2)
+        if showsEmptyCreate {
+            // The friendly empty state: one line and the create pill, centred a little way down the list's space.
+            emptyLabel.frame = NSRect(x: pane.minX, y: y + 48, width: pane.width, height: ceil(emptyHeight) + 2)
+            createButton.frame = NSRect(x: pane.midX - createSize.width / 2, y: emptyLabel.frame.maxY + 12,
+                                        width: createSize.width, height: createHeight)
+        } else {
+            emptyLabel.frame = NSRect(x: pane.minX, y: y + 6, width: pane.width, height: ceil(emptyHeight) + 2)
+        }
         detailBox.frame = NSRect(x: pane.minX, y: detailTop, width: pane.width, height: detailVisible ? Self.detailHeight : 0)
         if detailVisible { layoutDetail() }
     }

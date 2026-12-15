@@ -29,6 +29,7 @@ The + card's **Archived Tabs** and **Downloads**, and the Command Bar's Download
   - The back arrow at the bottom (`aere.library.close`) closes the drawer.
 - **Pane, from the top:**
   - the title (21 pt heavy) with a short red ink wave under it;
+  - in Notes, Sketchbooks and Captures, a small pill on the title row, right-aligned: **＋ New Note**, **＋ New Sketchbook**, **＋ New Capture** (`aere.library.new.notes|easels|captures`). See "New buttons";
   - a one-line subtitle;
   - History's filter (`aere.library.historyFilter.everything|away|visited`);
   - the search field, "Search <Section>…" (`aere.librarySearchField`). It filters every section, and each rail item's value is its count of matches;
@@ -49,6 +50,13 @@ The + card's **Archived Tabs** and **Downloads**, and the Command Bar's Download
 A private window lists Downloads only (its own): the rail has one item and the archive routes stay on Downloads.
 
 The tabs put away appear in History because the owner asked whether archived tabs and history should be separate. Zen keeps them as separate Library sections; we merged them because both answer "where did that page go?".
+
+## New buttons
+
+- **New Note** and **New Sketchbook** close the drawer with its exit motion, make the item in the current Space and select it. A new note has the insertion point.
+- **New Capture** closes the drawer and starts Capture Region.
+- A section with nothing in it shows one line ("No notes yet.") with the same pill centred under it. Until the stored lists have arrived (`LibraryCard.hasStoredContent`) the pill stays on the title row and no line shows. A search that matches nothing keeps the pill on the title row.
+- Downloads, History and private windows have no pill.
 
 ## Motion (`Features/Library/LibraryDrawerMotion.swift`)
 
@@ -83,6 +91,7 @@ All of it runs in Core Animation on the render server: `CABasicAnimation` with s
   - History's archive and visits, the filter, search, and Restore with a real press;
   - + ▸ Archived Tabs and Downloads opening their sections, and a private window listing Downloads only;
   - Dark snapshots.
+- `LibraryE2ETests+Create.swift`: each New button with the section empty and not, the current Space, the exit motion, selection, the capture picker and cancelling it, the pill's place before the stored lists arrive, Light and Dark empty states, and a private window with none.
 - Archive tests moved to the drawer through `Harness/LibraryDrawerTestSupport.swift`: `archivedRow(i)`, `pressArchivedRestore(i)`, and `downloadID(.row, "<file name>")` for the old name-based Downloads card ids.
 
 ## Not done / for the owner
