@@ -32,6 +32,12 @@ final class AgentMCPServer {
     instead of asking.
     """
 
+    /// `instructions`, with a project chat's role after it (`ProjectMCPTools.roleInstructions`).
+    static func instructions(for paneSession: AgentSessionID?) -> String {
+        guard let role = ProjectMCPTools.roleInstructions(for: paneSession) else { return instructions }
+        return instructions + "\n\n" + role
+    }
+
     static var serverVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
     }
@@ -180,7 +186,7 @@ final class AgentMCPServer {
             "protocolVersion": version,
             "capabilities": ["tools": ["listChanged": false], "resources": [:] as [String: Any]],
             "serverInfo": ["name": "aere", "version": Self.serverVersion],
-            "instructions": Self.instructions,
+            "instructions": Self.instructions(for: paneSessionID),
         ])
         startConsent()
     }
