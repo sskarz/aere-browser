@@ -65,6 +65,13 @@ final class ArtifactCommentScript: NSObject, WKScriptMessageHandler {
       const isSpent = () => { if (budget > 0 && performance.now() > until) budget = 0; return budget <= 0; };
       const top = { off: false, opacity: 1, clip: null, fixedClip: null, painted: false, block: null };
       const meet = (a, b) => !a ? b : !b ? a : [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])];
+      // (In a drawing the size is in its own units, which its viewBox may scale up.)
+      const matrixOf = method(SVGGraphicsElement.prototype, 'getScreenCTM');
+      const isTiny = (el, size) => {
+        if (!(size < 3)) return false;
+        const m = el instanceof SVGGraphicsElement ? matrixOf(el) : null;
+        return !m || size * Math.hypot(m.c, m.d) < 3;
+      };
       const stateFrom = (el, up) => {
         const s = getComputedStyle(el), r = box(el), tag = tagOf(el), opacity = up.opacity * (parseFloat(s.opacity) || 0);
         const cut = s.clipPath ?? 'none', old = s.clip ?? 'auto';
@@ -80,7 +87,7 @@ final class ArtifactCommentScript: NSObject, WKScriptMessageHandler {
         const ink = s.webkitTextFillColor ?? s.color, clear = !(el instanceof SVGElement) && !painted && /^rgba\(.*,\s*0(?:\.0\d*)?\)$/.test(ink);
         const off = up.off || s.display === 'none' || s.contentVisibility === 'hidden' || opacity < 0.1 || nothing;
         return { off, opacity, clip, fixedClip: s.position === 'static' ? up.fixedClip : clip, painted,
-          mute: off || s.visibility !== 'visible' || clear || parseFloat(s.fontSize) < 3, block: /^inline|^contents|^ruby/.test(s.display) ? up.block ?? el : el };
+          mute: off || s.visibility !== 'visible' || clear || isTiny(el, parseFloat(s.fontSize)), block: /^inline|^contents|^ruby/.test(s.display) ? up.block ?? el : el };
       };
       const stateOf = (el) => {
         const chain = [];
@@ -172,14 +179,16 @@ final class ArtifactCommentScript: NSObject, WKScriptMessageHandler {
           const whole = box(svg);
           // (Mermaid's shape with its words, not only the words.)
           const shape = closest(el, 'g.node');
-          if (shape && holds(svg, shape)) {
-            const r = box(shape), said = label(shape);
-            if (said && said.length <= 160 && r.width * r.height < whole.width * whole.height * 0.8) return shape;
-          }
+          // (The area first: reading the words of a whole map on every movement is slow.)
+          const isNamed = (g, most) => {
+            const r = box(g);
+            if (r.width * r.height >= whole.width * whole.height * most) return false;
+            const said = label(g);
+            return !!said && said.length <= 160;
+          };
+          if (shape && holds(svg, shape) && isNamed(shape, 0.8)) return shape;
           for (let at = el; at && at !== svg; at = parentOf(at)) {
-            if (tagOf(at) !== 'g') continue;
-            const r = box(at), said = label(at);
-            if (said && said.length <= 160 && r.width * r.height < whole.width * whole.height * 0.5) return at;
+            if (tagOf(at) === 'g' && isNamed(at, 0.5)) return at;
           }
           return closest(svg, 'button,a[href],[role=button]') ?? svg;
         }

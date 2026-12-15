@@ -397,12 +397,29 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
         XCTAssertLessThan(took, 3)
     }
 
+    func testADrawingsTextIsMeasuredAsItShowsAndAWholeDrawingIsNoNode() async throws {
+        let view = try await page("""
+        <style>body{margin:0}</style><svg viewBox="0 0 100 60" width="500" height="300" style="display:block">
+        <g class="node"><rect x="5" y="5" width="30" height="12" fill="#ddd"/><text x="8" y="12" font-size="2.5">Small units</text></g>
+        <g class="node"><rect x="60" y="5" width="30" height="12" fill="#ddd"/><text x="62" y="12" font-size="0.4">Too small to read</text></g></svg>
+        <svg width="200" height="100" style="display:block"><g class="node"><rect width="200" height="100" fill="#ddd"/><text x="20" y="50">All of it</text></g></svg>
+        """)
+        let node = await ask(view, "at", ["x": 30, "y": 70, "full": true]) as? [String: Any]
+        XCTAssertEqual(node?["text"] as? String, "Small units")
+        let tiny = await ask(view, "at", ["x": 420, "y": 70, "full": true]) as? [String: Any]
+        XCTAssertEqual(tiny?["what"] as? String, "drawing", "words nobody can read don't name it")
+        let whole = await ask(view, "at", ["x": 150, "y": 380, "full": true]) as? [String: Any]
+        XCTAssertEqual(whole?["what"] as? String, "drawing", "a group as large as the drawing is the drawing")
+    }
+
     func testALongPlaceLeavesRoomForTheWordsInTheTray() {
         XCTAssertEqual(ArtifactCommentRowView.short("On “Start free”"), "On “Start free”")
         let place = "On “Starter $0/mo 1 project Community support Basic analytics Start free”"
         let row = ArtifactCommentRowView(.init(id: UUID(), number: 1, place: place, body: "say it shorter", sentTo: nil, isMissing: false))
         XCTAssertEqual(row.label.stringValue, "On “Starter $0/mo 1 project Comm…”: say it shorter")
         XCTAssertEqual(row.toolTip, "\(place): say it shorter")
+        let sent = ArtifactCommentRowView(.init(id: UUID(), number: 1, place: place, body: "🏻 tone", sentTo: "t2", isMissing: true))
+        XCTAssertEqual(sent.toolTip, "\(place): 🏻 tone · not on this version · sent to t2")
     }
 
     func testTheNoteShowsAllThatIsSent() {
