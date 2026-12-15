@@ -7,8 +7,8 @@
 //  belong to a project:
 //
 //  - the project's **coordinator** gets `list_threads`, `read_thread`, `start_thread`, `message_thread`,
-//    `read_reports` and `propose_threads` (a plan card the person starts). "Plans first" (the coordinator chip) leaves
-//    `start_thread` out;
+//    `read_reports` and `propose_threads` (a plan card the person starts). (Agent experience PR A, 2026-12-15) There is
+//    no coordinator mode any more: `start_thread` is always offered;
 //  - every **thread** gets `list_threads`, `read_thread`, `message_thread` (only when its work depends on that
 //    thread), `ask_coordinator` and `report`.
 //
@@ -47,8 +47,7 @@ enum ProjectMCPTools {
 
     /// The project tools the chat with session `id` is offered (none outside a project). (Context budget, 2026-12-15)
     /// They depend only on the chat's role, never on a setting: a list that changes mid-session breaks the harness's
-    /// prompt cache, and a harness that listed once never sees a tool added later. "Plans first" refuses start_thread
-    /// when it is called instead (`call`).
+    /// prompt cache, and a harness that listed once never sees a tool added later.
     static func names(for id: AgentSessionID?) -> [String] {
         guard let id, let chat = ProjectSpaces.chat(withSession: id), chat.projectSpaceID != nil else { return [] }
         let base = chat.isCoordinator ? coordinatorTools : threadTools
@@ -193,9 +192,6 @@ enum ProjectMCPTools {
     static func call(_ name: String, arguments: [String: Any], session id: AgentSessionID) async -> [String: Any] {
         guard let chat = ProjectSpaces.chat(withSession: id), let space = chat.projectSpaceID else {
             return error("This chat isn't part of an Aere project, so it has no project tools.")
-        }
-        if name == "start_thread", chat.isCoordinator, ProjectCoordinator.plansFirst(space) {
-            return error("This project's coordinator plans first: propose threads with propose_threads and the person starts them.")
         }
         guard names(for: id).contains(name) else {
             return error(chat.isCoordinator ? "The coordinator can't use \(name)."

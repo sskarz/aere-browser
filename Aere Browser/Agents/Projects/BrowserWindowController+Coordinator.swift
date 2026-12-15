@@ -2,9 +2,9 @@
 //  BrowserWindowController+Coordinator.swift
 //  Aere Browser
 //
-//  (Agents redesign PR 4, 2026-12-14) The window's side of a project's coordinator: the threads panel's rows, changing
-//  the coordinator's agent (it carries on with a summary, like Switch agent), and "Things threads may do without
-//  asking…".
+//  (Agents redesign PR 4, 2026-12-14) The window's side of a project's coordinator: the threads panel's rows, and
+//  changing the coordinator's agent (it carries on with a summary, like Switch agent). (Agent experience PR A) What
+//  threads may do without asking moved to the panel's Context tab (BrowserWindowController+ProjectPage.swift).
 //
 
 import AppKit
@@ -29,61 +29,6 @@ extension BrowserWindowController {
                 ProjectChatStore.save(reopened)
             }
             refreshProjectDesk()
-        }
-    }
-
-    /// "Change coordinator agent…": a coordinator that was talked to carries on with the other agent, from a summary
-    /// the person can edit (as Switch agent); otherwise the project's coordinator agent just changes.
-    func changeCoordinatorAgent(of id: UUID, to kind: AgentPaneAgentKind) {
-        let live = ProjectSpaces.coordinator(in: id)
-        if let live, live.choice.kind == kind { return AereProjects.edit(id) { $0.coordinator = kind } }
-        if let live, let owner = ProjectSpaces.controller(of: live), !live.isNewCoordinatorBox {
-            Task { @MainActor in
-                guard let choice = await ProjectSpaces.availableChoice(kind) else { return }
-                owner.switchAgent(of: live, to: choice)
-            }
-            return
-        }
-        AereProjects.edit(id) { $0.coordinator = kind }
-        if let live, let owner = ProjectSpaces.controller(of: live), owner.chat === live,
-           let choice = owner.readyChoices.first(where: { $0.kind == kind }) {
-            owner.restartNewChat(with: choice)
-        }
-    }
-
-    /// (Tests) What the "Things threads may do without asking" sheet answers (it isn't shown): the kinds to keep.
-    static var testThingsThreadsMayDoAnswer: (([String]) -> [String])?
-
-    /// Lists what the person said this project's threads may do without asking; unticking one takes it back.
-    func showThingsThreadsMayDo(_ id: UUID) {
-        let kinds = ProjectCoordinator.allowedKinds(in: id)
-        guard !kinds.isEmpty else { return }
-        let apply: ([String]) -> Void = { keep in
-            for kind in kinds where !keep.contains(kind) { ProjectCoordinator.revoke(kind, in: id) }
-        }
-        if let answer = Self.testThingsThreadsMayDoAnswer { return apply(answer(kinds)) }
-        guard let window else { return }
-        let alert = NSAlert()
-        alert.messageText = "Things threads may do without asking"
-        alert.informativeText = "In \(AereProjects.project(id)?.name ?? "this project"), threads do these without asking you first. "
-            + "Untick one to be asked again."
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        let boxes = kinds.map { kind -> NSButton in
-            let box = NSButton(checkboxWithTitle: ProjectCoordinator.kindName(kind), target: nil, action: nil)
-            box.state = .on
-            box.identifier = NSUserInterfaceItemIdentifier("aere.allowed.\(kind)")
-            stack.addArrangedSubview(box)
-            return box
-        }
-        stack.frame = NSRect(x: 0, y: 0, width: 280, height: CGFloat(kinds.count) * 24)
-        alert.accessoryView = stack
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { response in
-            guard response == .alertFirstButtonReturn else { return }
-            MainActor.assumeIsolated { apply(zip(kinds, boxes).filter { $0.1.state == .on }.map(\.0)) }
         }
     }
 }

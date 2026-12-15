@@ -100,8 +100,9 @@ extension AgentPaneE2ETests {
         // Git folders default to each thread its own copy; plain folders work right in them.
         _ = await waitUntil(timeout: 10) { view.value.folders.first?.isGit == true }
         XCTAssertEqual(view.value.folders.map(\.mode), [.ownCopy, .inPlace])
-        XCTAssertEqual(view.folderRows[0].modeButton.itemTitles, ["Each thread gets its own copy", "Work right in it"])
-        XCTAssertEqual(view.folderRows[1].modeButton.itemTitles, ["Work right in it"])
+        // (PR A) The own-copy choice is in each row's ··· menu.
+        XCTAssertEqual(view.folderRows[0].menu().items.map(\.title).filter { !$0.isEmpty }, ["Own copy per thread", "Work right in it", "Remove"])
+        XCTAssertEqual(view.folderRows[1].menu().items.map(\.title), ["Remove"])
         view.setMode(.ownCopy, at: 1)
         XCTAssertEqual(view.value.folders[1].mode, .inPlace, "a plain folder can't be copied")
         view.setMode(.inPlace, at: 0)
@@ -190,44 +191,47 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(section.openProjectRow?.title, "Menu site")
         XCTAssertNotNil(section.openProjectRow?.moreButton, "the open project has its ··· button")
 
+        // (Agent experience PR A) Rename…, Change Icon…, Folders…, Mute Notifications, Archive.
         let menu = try XCTUnwrap(controller.projectMenu(project.id))
         XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
-                       ["Rename and change icon…", "Folders…", "Change coordinator agent…", "Things threads may do without asking…",
-                        "Mute this project (no notifications)", "Archive project"])
+                       ["Rename…", "Change Icon…", "Folders…", "Mute Notifications", "Archive"])
         await paneSnapshot(window, "agents-redesign-pr3-project-page-light")
         await paneSnapshot(window, "agents-redesign-pr3-project-page-dark")
 
-        // Rename and change icon… / Folders…: the same sheet, editing.
-        BrowserWindowController.testNewProjectAnswer = { _ in
-            ProjectSheetResult(name: "Menu site 2", icon: .stamp(.moon, .plum), folders: [self.paneFolder(folder), self.paneFolder(other)],
-                               coordinator: .claude)
-        }
+        // Rename…: the header's name becomes a field; Return keeps it.
+        _ = try await paneCoordinator(controller, project.id)
+        controller.refreshProjectDesk()
         menu.performActionForItem(at: menu.index(of: try XCTUnwrap(menu.item(withIdentifier: "aere.menu.project.rename"))))
-        var edited = try XCTUnwrap(AereProjects.project(project.id))
-        XCTAssertEqual(edited.name, "Menu site 2")
-        XCTAssertEqual(edited.icon, .stamp(.moon, .plum))
-        XCTAssertEqual(edited.folders.count, 2)
-        guard case .edit = try XCTUnwrap(BrowserWindowController.lastProjectSheet).mode else { return XCTFail("an edit sheet") }
+        let header = controller.projectDesk.header
+        XCTAssertTrue(header.isRenaming)
+        header.renameField.stringValue = "Menu site 2"
+        header.endRename(commit: true)
+        XCTAssertEqual(AereProjects.project(project.id)?.name, "Menu site 2")
+        XCTAssertFalse(header.isRenaming)
 
-        // Change coordinator agent…
-        // (Only agents that are set up are offered: the test rig's.)
-        AereProjects.edit(project.id) { $0.coordinator = nil }
-        let coordinator = try XCTUnwrap(controller.projectMenu(project.id)?.item(withIdentifier: "aere.menu.project.coordinator")?.submenu)
-        let first = try XCTUnwrap(coordinator.items.first { $0.identifier?.rawValue.hasPrefix("aere.menu.project.coordinator.") == true })
-        XCTAssertEqual(first.state, .off)
-        coordinator.performActionForItem(at: coordinator.index(of: first))
-        let picked = try XCTUnwrap(AereProjects.project(project.id)?.coordinator)
-        XCTAssertEqual(first.identifier?.rawValue, "aere.menu.project.coordinator.\(picked.rawValue)")
+        // Change Icon…: the icon popover.
+        menu.performActionForItem(at: menu.index(of: try XCTUnwrap(menu.item(withIdentifier: "aere.menu.project.icon"))))
+        let picker = try XCTUnwrap(BrowserWindowController.lastIconPicker)
+        picker.view.pick(shape: .moon)
+        picker.view.pick(color: .plum)
+        XCTAssertEqual(AereProjects.project(project.id)?.icon, .stamp(.moon, .plum))
 
-        // (PR 4) Things threads may do without asking…: off until the person says "Always allow in this project".
-        XCTAssertEqual(menu.item(withIdentifier: "aere.menu.project.allowed")?.isEnabled, false)
-        edited = try XCTUnwrap(AereProjects.project(project.id))
+        // Folders…: the Context tab, where folders are added.
+        menu.performActionForItem(at: menu.index(of: try XCTUnwrap(menu.item(withIdentifier: "aere.menu.project.folders"))))
+        XCTAssertEqual(controller.projectDesk.threadsPanel.tab, .context)
+        BrowserWindowController.testPickedFolders = { [other] }
+        addTeardownBlock { MainActor.assumeIsolated { BrowserWindowController.testPickedFolders = nil } }
+        controller.projectDesk.threadsPanel.context.addFolderButton.performClick(nil)
+        _ = await waitUntil(timeout: 5) { AereProjects.project(project.id)?.folders.count == 2 }
+        XCTAssertEqual(AereProjects.project(project.id)?.folders.count, 2)
 
-        // Archive project: it leaves the list; Archived brings it back.
+        // Archive: the page stays, readable, with "Archived · Unarchive"; it leaves the list; Archived brings it back.
         let again = try XCTUnwrap(controller.projectMenu(project.id))
         again.performActionForItem(at: again.index(of: try XCTUnwrap(again.item(withIdentifier: "aere.menu.project.archive"))))
         _ = await waitUntil(timeout: 2) { section.model?.archivedCount == 1 }
-        XCTAssertNil(controller.openProject)
+        XCTAssertEqual(controller.openProjectID, project.id, "the page on screen stays")
+        XCTAssertFalse(controller.projectDesk.archivedStrip.isHidden)
+        XCTAssertNotNil(controller.projectMenu(project.id)?.item(withIdentifier: "aere.menu.project.unarchive"))
         XCTAssertFalse(section.model?.projects.contains { $0.id == project.id } ?? true)
         window.layoutIfNeeded()
         XCTAssertNotNil(driver.findView(identifier: "aere.agents.archived", in: window))
@@ -236,6 +240,7 @@ extension AgentPaneE2ETests {
         archived.performActionForItem(at: archived.index(of: back))
         XCTAssertEqual(controller.openProjectID, project.id)
         XCTAssertEqual(AereProjects.project(project.id)?.isArchived, false)
+        _ = other
     }
 
     // MARK: Moving project Spaces over
@@ -408,7 +413,8 @@ extension AgentPaneE2ETests {
         // And back: a new chat box works right in the folder again.
         AereProjects.edit(project.id) { $0.folders[0].mode = .inPlace }
         panes.threadBoxRequested = true  // (PR 4) a new thread box, not the coordinator page
-        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        // (Agent experience PR A) On a project's page the pane's own header (and its +) is the page's header.
+        try XCTUnwrap(panes.view?.newChatButton).performClick(nil)
         let inPlace = await waitUntil(timeout: 10) { panes.chat?.isNewChat == true && panes.chat?.workplace.mode == .sameFolder }
         XCTAssertTrue(inPlace, "\(String(describing: panes.chat?.workplace.mode))")
     }

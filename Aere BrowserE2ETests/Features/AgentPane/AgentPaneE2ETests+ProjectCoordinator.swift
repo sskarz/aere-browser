@@ -98,8 +98,8 @@ extension AgentPaneE2ETests {
         window.layoutIfNeeded()
         XCTAssertNil(driver.findView(identifier: "aere.project.addLead", in: window), "no Lead, no chooser")
 
-        // The project's page is its coordinator chat: the project's stamp, name and ···, "Coordinator · <agent>", the
-        // folders, how it works, and "Message the coordinator…".
+        // (Agent experience PR A) The project's page is its coordinator chat: the 52 pt header (stamp, name ⌄), and,
+        // while it is empty, the centred stamp, name, "Coordinator · <agent>" and "What should we work on in <name>?".
         controller.openProjectPage(space.id)
         _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: space.id)?.phase == .ready }
         let coordinator = try XCTUnwrap(ProjectSpaces.coordinator(in: space.id))
@@ -109,14 +109,15 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(coordinator.workplace.mode, .sameFolder)
         window.layoutIfNeeded()
         let pane = try XCTUnwrap(panes.view)
-        XCTAssertEqual(pane.coordinatorHeader?.name, "coord-site")
-        XCTAssertEqual(pane.titleLabel.stringValue, "coord-site")
-        XCTAssertFalse(pane.headerStamp.isHidden)
-        XCTAssertNotNil(driver.findView(identifier: "aere.coordinator.menu", in: window))
-        XCTAssertEqual(pane.coordinatorLine.accessibilityValue() as? String, "Coordinator · Claude Code")
-        XCTAssertNotNil(driver.findView(identifier: "aere.coordinator.folder.0", in: window))
-        XCTAssertEqual(pane.coordinatorLine.modeChip.title, "Starts threads")
-        XCTAssertEqual(pane.composer.placeholder, "Message the coordinator…")
+        let header = controller.projectDesk.header
+        XCTAssertEqual(header.nameButton.title, "coord-site")
+        XCTAssertEqual(header.frame.height, ProjectPageHeaderView.height)
+        XCTAssertTrue(header.backButton.isHidden, "no path on the coordinator")
+        XCTAssertNil(driver.findView(identifier: "aere.coordinator.mode", in: window), "no Starts threads / Plans first")
+        XCTAssertFalse(pane.projectHero.isHidden)
+        XCTAssertEqual(pane.projectHero.nameLabel.stringValue, "coord-site")
+        XCTAssertEqual(pane.projectHero.agentLabel.stringValue, "Coordinator · Claude Code")
+        XCTAssertEqual(pane.composer.placeholder, "What should we work on in coord-site?")
         XCTAssertTrue(ProjectChatStore.records(in: space.id).isEmpty, "made on the first message")
         let skill = home.appendingPathComponent(".claude/skills/aere-projects/SKILL.md")
         _ = await waitUntil(timeout: 3) { FileManager.default.fileExists(atPath: skill.path) }
@@ -239,31 +240,39 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(AgentPaneUserRow(entry: question).accessibilityValue() as? String, askedPrompt)
         _ = await waitUntil(timeout: 5) { coordinator.phase == .ready }
 
-        // The threads panel beside the coordinator; the thread's row opens it, "Back to the coordinator" comes back.
+        // The threads panel beside the coordinator; the thread's row opens it (the header becomes a path), the path's
+        // back link and Esc come back.
         window.layoutIfNeeded()
         let desk = controller.projectDesk
         XCTAssertTrue(desk.showsThreads)
         controller.refreshProjectDesk()
         XCTAssertEqual(desk.threadsPanel.model.rows.count, 1)
-        XCTAssertTrue(desk.threadsPanel.backButton.isHidden)
+        XCTAssertTrue(desk.header.backButton.isHidden)
         let row = try XCTUnwrap(desk.threadsPanel.rows.first)
         XCTAssertTrue(row.accessibilityPerformPress())
         _ = await waitUntil(timeout: 3) { panes.chat === thread }
         controller.refreshProjectDesk()
-        XCTAssertFalse(desk.threadsPanel.backButton.isHidden)
         window.layoutIfNeeded()
-        // (2026-12-14) Laid out when it shows: it kept a zero frame (cut off) before.
-        let back = desk.threadsPanel.backButton
-        XCTAssertGreaterThanOrEqual(back.frame.width, back.textWidth, "the whole link shows: \(back.frame)")
-        XCTAssertTrue(desk.threadsPanel.bounds.contains(back.frame))
-        XCTAssertGreaterThanOrEqual(back.frame.minY, desk.threadsPanel.search.frame.maxY, "under the search field")
+        XCTAssertFalse(desk.header.backButton.isHidden)
+        XCTAssertTrue(desk.header.threadButton.title.hasPrefix("t1 · "), desk.header.threadButton.title)
+        // The path's back link is laid out whole (not a zero frame).
+        let back = desk.header.backButton
+        XCTAssertGreaterThan(back.frame.width, 20, "the whole link shows: \(back.frame)")
+        XCTAssertTrue(desk.header.bounds.contains(back.frame))
         // (PR 97 review) The bubble itself starts with Aere's "From …" line (no second one under it).
         let shownRow = driver.findView(identifier: "aere.agentPane.message.\(first.id)", in: window)
         XCTAssertEqual(shownRow?.accessibilityLabel(), "From the coordinator")
         XCTAssertEqual(shownRow?.accessibilityValue() as? String, "From the coordinator (an agent, not the person):\nWrite the README")
-        desk.threadsPanel.backButton.performClick(nil)
+        XCTAssertTrue(controller.projectPageEscape(), "Esc in a thread goes back to the coordinator")
         _ = await waitUntil(timeout: 3) { panes.chat === coordinator }
         XCTAssertTrue(panes.chat === coordinator)
+        XCTAssertFalse(controller.projectPageEscape(), "Esc on the coordinator does nothing more")
+        _ = row.accessibilityPerformPress()
+        _ = await waitUntil(timeout: 3) { panes.chat === thread }
+        controller.refreshProjectDesk()
+        _ = desk.header.backButton.accessibilityPerformPress()
+        _ = await waitUntil(timeout: 3) { panes.chat === coordinator }
+        XCTAssertTrue(panes.chat === coordinator, "the path's back link")
         controller.refreshProjectDesk()
         window.layoutIfNeeded()
         await paneSnapshot(window, "coordinator-light")
@@ -356,6 +365,8 @@ extension AgentPaneE2ETests {
         _ = paneRig()
         let (controller, window, space, _) = try coordinatorProject("panel-site")
         let coordinator = try await paneCoordinator(controller, space.id, message: "Split it up")
+        // Before any question arrives: a refresh while it waits would otherwise ring it under this Mac's setting.
+        controller.projectDesk.threadsPanel.reduceMotion = { false }
         let mcp = try projectMCP(coordinator)
         for task in ["Write docs", "Fix the build", "[ask] delete old logs"] {
             let started = await projectCall(mcp, "start_thread", ["agent": "claude", "task": task])
@@ -371,7 +382,6 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 3) { ProjectChatStore.record(ended.projectKey)?.resolved == true }
 
         let panel = controller.projectDesk.threadsPanel
-        panel.reduceMotion = { false }
         controller.refreshProjectDesk()
         window.layoutIfNeeded()
         let model = panel.model
@@ -382,7 +392,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panel.headings[.resolved]?.accessibilityValue() as? String, "1")
         XCTAssertFalse(panel.rows.contains { $0.row.group == .resolved }, "Resolved is folded")
         XCTAssertNotNil(driver.findView(identifier: "aere.threads.tab.context", in: window))
-        XCTAssertFalse(panel.contextTab.isEnabled, "Context comes later")
+        XCTAssertTrue(panel.threadsTab.isSelected)
 
         // The ink ring plays once for the question, and stays.
         XCTAssertEqual(panel.animatedRings, 1)
@@ -496,13 +506,16 @@ extension AgentPaneE2ETests {
         XCTAssertNil(thread.pendingPermission)
         XCTAssertTrue(thread.entries.contains { if case .notice(let text, _) = $0.kind { text.hasPrefix("Allowed without asking") } else { false } })
         XCTAssertNil(ProjectCoordinator.standingAnswer(for: request, in: coordinator), "the coordinator's own questions are always asked")
-        let menu = try XCTUnwrap(controller.projectMenu(space.id))
-        let things = try XCTUnwrap(menu.item(withIdentifier: "aere.menu.project.allowed"))
-        XCTAssertTrue(things.isEnabled)
-        XCTAssertEqual(things.toolTip, "Run `ls -la`")
-        BrowserWindowController.testThingsThreadsMayDoAnswer = { _ in [] }
-        addTeardownBlock { MainActor.assumeIsolated { BrowserWindowController.testThingsThreadsMayDoAnswer = nil } }
-        menu.performActionForItem(at: menu.index(of: things))
+        // (Agent experience PR A) What threads may do without asking is listed in the Context tab, each with its ×.
+        XCTAssertNil(try XCTUnwrap(controller.projectMenu(space.id)).item(withIdentifier: "aere.menu.project.allowed"), "not in the menu")
+        controller.showProjectContext()
+        controller.refreshProjectDesk()
+        let context = controller.projectDesk.threadsPanel.context
+        let allowedRow = try XCTUnwrap(context.allowedRows.first)
+        XCTAssertEqual(allowedRow.rule.name, "Run `ls -la`")
+        XCTAssertEqual(allowedRow.revokeButton.identifier?.rawValue, "aere.context.allowed.execute:ls -la.revoke")
+        allowedRow.revokeButton.performClick(nil)
+        controller.projectDesk.threadsPanel.select(.threads)
         XCTAssertTrue(ProjectCoordinator.allowedKinds(in: space.id).isEmpty, "taken back")
         XCTAssertTrue(thread.send("[ask] fifth try", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 5) { thread.pendingPermission != nil }
@@ -621,23 +634,12 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(Set(ProjectSpaces.threads(in: space.id).compactMap(\.title)), ["Write the docs", "Add tests", "Draw icons"])
         _ = await waitUntil(timeout: 3) { if case .plan(let now)? = coordinator.card(plan.id)?.kind { now.allSatisfy { $0.started?.hasPrefix("t") ?? false } } else { false } }
 
-        // "Plans first": start_thread is refused. (Context budget) The tool list stays the same, so the harness's
-        // prompt cache does too.
-        let pane = try XCTUnwrap(controller.agentPaneController.view)
-        let before = await projectToolNames(mcp)
-        controller.agentPaneController.setCoordinatorMode(plansFirst: true)
-        XCTAssertEqual(pane.coordinatorLine.modeChip.title, "Plans first")
+        // (Agent experience PR A) No "Plans first" mode: the coordinator always has start_thread and propose_threads
+        // (it proposes when the person asked to pick which threads start).
         let names = await projectToolNames(mcp)
-        XCTAssertEqual(names, before, "one tool list for the whole session")
+        XCTAssertTrue(names.contains("start_thread"))
         XCTAssertTrue(names.contains("propose_threads"))
-        let refused = await projectCall(mcp, "start_thread", ["agent": "claude", "task": "x"])
-        XCTAssertTrue(refused.isError)
-        XCTAssertTrue(refused.text.contains("plans first"), refused.text)
-        controller.agentPaneController.setCoordinatorMode(plansFirst: false)
-        let back = await projectToolNames(mcp)
-        XCTAssertTrue(back.contains("start_thread"))
-        let allowed = await projectCall(mcp, "start_thread", ["agent": "claude", "task": "x"])
-        XCTAssertFalse(allowed.text.contains("plans first"), allowed.text)
+        XCTAssertNil(driver.findView(identifier: "aere.coordinator.mode", in: window))
     }
 
     // MARK: Limits

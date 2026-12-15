@@ -20,6 +20,8 @@ nonisolated struct ProjectRecord: Sendable, Equatable {
     var folders: String
     var coordinator: String?
     var isArchived: Bool
+    /// (Agent experience PR A, 2026-12-15) `projects.shows_finished` stays in the table (SQLite can't drop a column
+    /// cheaply) but is no longer read: finished threads live in the threads panel's Resolved group. Written as false.
     var showsFinished: Bool
     var sortOrder: Int
     var createdAt: Date

@@ -221,124 +221,99 @@ final class AgentPaneEmptyView: FlippedView {
     }
 }
 
-/// (Agents redesign PR 4) The coordinator chat's sub-line: "Coordinator · <agent> ·", a chip per project folder (a click
-/// shows it in Finder) and "How the coordinator works" (Starts threads / Plans first).
-final class AgentPaneCoordinatorLine: FlippedView {
-    private let label = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: false)
-    private(set) var folderChips: [AgentPanePillButton] = []
-    let modeChip = AgentPanePillButton(identifier: "aere.coordinator.mode", label: "How the coordinator works")
-    var onFolder: ((URL) -> Void)?
-    var onMode: ((NSView) -> Void)?
-    private var folders: [URL] = []
-    /// "Coordinator · Antigravity" (the label adds " ·" only when a folder chip follows).
-    private var baseText = ""
-    static let height: CGFloat = 26
+/// (Agent experience PR A) A project's page before its first message (design.md "Page states"): the project's stamp
+/// (56 pt), its name (28 pt, underlined in red), "Coordinator · <agent>", then (under the composer) where threads work
+/// and "Change in Context".
+final class ProjectEmptyHeroView: FlippedDrawnView {
+    let stamp = ProjectIconView(frame: .zero)
+    let nameLabel = AgentPaneRowView.label("", font: AereTheme.nsTitleFont(size: 28, weight: .bold), selectable: false)
+    let agentLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12), swatch: .inkSecondary, selectable: false)
+    static let stampSize: CGFloat = 56
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        ScribbleLabels.identify(self, "aere.coordinator.line", label: "Coordinator")
-        label.maximumNumberOfLines = 1
-        label.lineBreakMode = .byTruncatingTail
-        modeChip.target = self
-        modeChip.action = #selector(modePressed)
-        modeChip.toolTip = "How the coordinator works: it starts threads itself, or plans first and you start them."
-        [label, modeChip].forEach(addSubview)
+        ScribbleLabels.identify(self, "aere.project.empty", label: "New project")
+        nameLabel.alignment = .center
+        nameLabel.lineBreakMode = .byTruncatingMiddle
+        agentLabel.alignment = .center
+        agentLabel.lineBreakMode = .byTruncatingTail
+        ScribbleLabels.identify(nameLabel, "aere.project.empty.name", label: "Project")
+        ScribbleLabels.identify(agentLabel, "aere.project.empty.coordinator", label: "Coordinator")
+        stamp.setAccessibilityElement(false)
+        [stamp, nameLabel, agentLabel].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func apply(agent: String, folders: [URL], plansFirst: Bool) {
-        // The dot only leads into folder chips (layout drops it again when none fits).
-        baseText = "Coordinator · \(agent)"
-        label.stringValue = baseText + (folders.isEmpty ? "" : " ·")
-        label.setAccessibilityValue("Coordinator · \(agent)")
-        setAccessibilityValue("Coordinator · \(agent)")
-        modeChip.title = ProjectCoordinator.modeName(plansFirst: plansFirst)
-        modeChip.setAccessibilityValue(plansFirst ? "plans" : "starts")
-        if folders != self.folders {
-            self.folders = folders
-            folderChips.forEach { $0.removeFromSuperview() }
-            folderChips = folders.enumerated().map { index, folder in
-                let chip = AgentPanePillButton(identifier: "aere.coordinator.folder.\(index)", label: folder.lastPathComponent)
-                chip.title = FileManager.default.displayName(atPath: folder.path)
-                chip.toolTip = "Show \(folder.path) in Finder"
-                chip.tag = index
-                chip.target = self
-                chip.action = #selector(folderPressed(_:))
-                addSubview(chip)
-                return chip
-            }
-        }
+    func show(name: String, icon: ProjectIcon, agent: String) {
+        stamp.icon = icon
+        nameLabel.stringValue = name
+        nameLabel.setAccessibilityValue(name)
+        agentLabel.stringValue = agent.isEmpty ? "Coordinator" : "Coordinator · \(agent)"
+        agentLabel.setAccessibilityValue(agentLabel.stringValue)
         needsLayout = true
+        needsDisplay = true
     }
 
-    @objc private func folderPressed(_ sender: NSButton) {
-        guard sender.tag < folders.count else { return }
-        onFolder?(folders[sender.tag])
-    }
-
-    @objc private func modePressed() { onMode?(modeChip) }
+    var preferredHeight: CGFloat { Self.stampSize + 16 + 38 + 10 + 18 }
 
     override func layout() {
         super.layout()
-        // (2026-12-14) "Coordinator · Antigravity ·" ends in a dot only when a folder chip follows it.
-        let full = baseText
-        let font = label.font ?? AereTheme.nsBodyFont(size: 11.5)
-        let lw = min(bounds.width * 0.5, ceil(NSAttributedString(string: full + " ·", attributes: [.font: font]).size().width) + 6)
-        var x = lw + 4
-        let modeWidth = modeChip.intrinsicContentSize.width
-        let room = bounds.width - modeWidth - 8
-        for chip in folderChips {
-            let w = min(chip.intrinsicContentSize.width, 160)
-            chip.isHidden = x + w > room
-            if !chip.isHidden { chip.frame = NSRect(x: x, y: 1, width: w, height: AgentPanePillButton.height) }
-            x += w + 4
-        }
-        let shown = folderChips.allSatisfy(\.isHidden) ? full : full + " ·"
-        if label.stringValue != shown { label.stringValue = shown }
-        label.frame = NSRect(x: 0, y: 5, width: lw, height: 16)
-        modeChip.frame = NSRect(x: max(lw + 4, bounds.width - modeWidth), y: 1, width: modeWidth, height: AgentPanePillButton.height)
+        stamp.frame = NSRect(x: (bounds.width - Self.stampSize) / 2, y: 0, width: Self.stampSize, height: Self.stampSize)
+        let nameWidth = min(bounds.width, ceil(nameLabel.attributedStringValue.size().width) + 8)
+        nameLabel.frame = NSRect(x: (bounds.width - nameWidth) / 2, y: stamp.frame.maxY + 14, width: nameWidth, height: 36)
+        agentLabel.frame = NSRect(x: 0, y: nameLabel.frame.maxY + 12, width: bounds.width, height: 17)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ScribbleCardPainter.drawUnderline(ctx, under: nameLabel.frame, textWidth: nameLabel.frame.width - 8,
+                                          seed: AereTheme.seed(for: nameLabel.stringValue), dark: AereTheme.Swatch.isDark(effectiveAppearance))
     }
 }
 
 final class AgentPaneView: ScribbleDrawnView {
-    /// (Agents redesign PR 4) What the header shows for a project's coordinator chat (nil: an ordinary chat).
-    struct CoordinatorHeader: Equatable {
+    /// (Agent experience PR A) The chat is on a project's page: the page's own header (`ProjectPageHeaderView`, in the
+    /// desk) replaces the pane's, the column is at most 720 pt wide, and the coordinator's first box is the project's
+    /// empty state. Nil: an ordinary chat.
+    struct ProjectPage: Equatable {
         var name: String
         var icon: ProjectIcon
+        /// The coordinator's agent ("Antigravity").
         var agent: String
-        var folders: [URL]
-        var plansFirst: Bool
+        var isCoordinator: Bool
+        /// Where threads work, under the empty state's composer ("aere-docs · own copy per thread").
+        var folderLine: String
+        var isArchived = false
     }
 
-    var coordinatorHeader: CoordinatorHeader? {
+    var projectPage: ProjectPage? {
         didSet {
-            guard coordinatorHeader != oldValue else { return }
-            if let header = coordinatorHeader {
-                headerStamp.icon = header.icon
-                titleLabel.stringValue = header.name
-                coordinatorLine.apply(agent: header.agent, folders: header.folders, plansFirst: header.plansFirst)
+            guard projectPage != oldValue else { return }
+            if let page = projectPage {
+                projectHero.show(name: page.name, icon: page.icon, agent: page.agent)
+                folderLineLabel.stringValue = page.folderLine
+                folderLineLabel.setAccessibilityValue(page.folderLine)
             }
-            headerStamp.isHidden = coordinatorHeader == nil
-            coordinatorMoreButton.isHidden = coordinatorHeader == nil
-            coordinatorLine.isHidden = coordinatorHeader == nil
+            composerCard.isArchivedOff = projectPage?.isArchived ?? false
+            closeMenu()
             needsLayout = true
             needsDisplay = true
         }
     }
-    /// The project's stamp before its name, and its ··· (the project menu).
-    let headerStamp = ProjectIconView(frame: .zero)
-    let coordinatorMoreButton = NSButton(title: "···", target: nil, action: nil)
-    let coordinatorLine = AgentPaneCoordinatorLine(frame: .zero)
-    var onCoordinatorMore: ((NSView) -> Void)?
-    var onCoordinatorFolder: ((URL) -> Void)? {
-        get { coordinatorLine.onFolder }
-        set { coordinatorLine.onFolder = newValue }
-    }
-    var onCoordinatorMode: ((NSView) -> Void)? {
-        get { coordinatorLine.onMode }
-        set { coordinatorLine.onMode = newValue }
-    }
+    /// The project's empty state, and the line under its composer.
+    let projectHero = ProjectEmptyHeroView(frame: .zero)
+    /// (Play-test) How much of the pane's right side the project panel lies over (a narrow window): the empty project's
+    /// stamp, name and composer centre in the part that shows instead of being cut off under the panel.
+    var coveredTrailing: CGFloat = 0 { didSet { if coveredTrailing != oldValue { needsLayout = true } } }
+    let folderLineLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: false)
+    let changeInContextButton = AgentPaneLinkButton(frame: .zero)
+    var onChangeInContext: (() -> Void)?
+    /// The page's chat column: at most this wide, centred.
+    static let projectColumnWidth: CGFloat = 720
+    static let projectMinColumnWidth: CGFloat = 420
+    /// The empty state's composer.
+    static let projectHeroComposerWidth: CGFloat = 640
 
     // Header
     /// (2026-12-12) The chat's agent logo before its name.
@@ -459,18 +434,18 @@ final class AgentPaneView: ScribbleDrawnView {
         workplaceButton.toolTip = "Show in Finder"
         ScribbleLabels.identify(workplaceButton, "aere.agentPane.workplace", label: "Where this chat works")
         menuShield.onClick = { [weak self] in self?.closeMenu() }
-        headerStamp.isHidden = true
-        coordinatorMoreButton.isHidden = true
-        coordinatorMoreButton.isBordered = false
-        coordinatorMoreButton.font = AereTheme.nsBodyFont(size: 14, weight: .heavy)
-        coordinatorMoreButton.contentTintColor = AereTheme.Swatch.inkSecondary.nsColor
-        coordinatorMoreButton.target = self
-        coordinatorMoreButton.action = #selector(coordinatorMorePressed)
-        coordinatorMoreButton.toolTip = "Rename, folders, coordinator, things threads may do without asking, archive"
-        ScribbleLabels.identify(coordinatorMoreButton, "aere.coordinator.menu", label: "Project options")
-        coordinatorLine.isHidden = true
+        projectHero.isHidden = true
+        folderLineLabel.lineBreakMode = .byTruncatingMiddle
+        folderLineLabel.alignment = .right
+        folderLineLabel.isHidden = true
+        ScribbleLabels.identify(folderLineLabel, "aere.project.empty.folders", label: "Where threads work")
+        changeInContextButton.title = "Change in Context"
+        changeInContextButton.target = self
+        changeInContextButton.action = #selector(changeInContextPressed)
+        changeInContextButton.isHidden = true
+        ScribbleLabels.identify(changeInContextButton, "aere.project.empty.changeInContext", label: "Change in Context")
 
-        [headerStamp, coordinatorMoreButton, coordinatorLine, headerLogo, titleLabel, statusLabel, historyButton, placementButton, newChatButton, closeButton, chatStrip, workplaceButton,
+        [projectHero, folderLineLabel, changeInContextButton, headerLogo, titleLabel, statusLabel, historyButton, placementButton, newChatButton, closeButton, chatStrip, workplaceButton,
          unavailableLabel, turnOnButton, transcript, empty, recentList, plan, composerCard].forEach(addSubview)
         registerForDraggedTypes(AgentPaneAttachmentStore.pasteboardTypes)
     }
@@ -480,7 +455,7 @@ final class AgentPaneView: ScribbleDrawnView {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
-    @objc private func coordinatorMorePressed() { onCoordinatorMore?(coordinatorMoreButton) }
+    @objc private func changeInContextPressed() { onChangeInContext?() }
 
     // MARK: Content
 
@@ -603,32 +578,36 @@ final class AgentPaneView: ScribbleDrawnView {
     override func layout() {
         super.layout()
         let off = AereTheme.shadowOffset
-        if isInTab {
+        let page = projectPage
+        if page != nil, isInTab {
+            // (Agent experience PR A) A project's page: a centred column, at most 720 pt (at least 420 pt when there is
+            // room), under the page's own header.
+            let width = min(bounds.width, max(min(bounds.width - 48, Self.projectColumnWidth), Self.projectMinColumnWidth))
+            cardRect = NSRect(x: floor((bounds.width - width) / 2), y: 0, width: width, height: bounds.height)
+        } else if isInTab {
             // In the page card: no card of its own; the content is one centred column.
             let width = min(bounds.width, Self.tabColumnWidth)
             cardRect = NSRect(x: floor((bounds.width - width) / 2), y: 0, width: width, height: bounds.height)
         } else {
             cardRect = NSRect(x: 0, y: 0, width: bounds.width - off, height: bounds.height - off)
         }
+        let onPage = page != nil && isInTab
         let left = cardRect.minX
         let pad: CGFloat = 14
         let inner = max(40, cardRect.width - 2 * pad)
-        // Header (right to left: close, new chat, placement, history)
+        // Header (right to left: close, new chat, placement, history). On a project's page the page's header replaces it.
         let buttonSize: CGFloat = 28
+        for view in [closeButton, newChatButton, placementButton, headerLogo, titleLabel, statusLabel] as [NSView] { view.isHidden = onPage }
         closeButton.frame = NSRect(x: cardRect.maxX - 10 - buttonSize, y: 10, width: buttonSize, height: buttonSize)
         newChatButton.frame = NSRect(x: closeButton.frame.minX - 4 - buttonSize, y: 10, width: buttonSize, height: buttonSize)
         placementButton.frame = NSRect(x: newChatButton.frame.minX - 4 - buttonSize, y: 10, width: buttonSize, height: buttonSize)
-        historyButton.isHidden = !offersHistory
+        historyButton.isHidden = !offersHistory || onPage
         historyButton.frame = NSRect(x: placementButton.frame.minX - 4 - buttonSize, y: 10, width: buttonSize, height: buttonSize)
         let leftmostButton = historyButton.isHidden ? placementButton.frame.minX : historyButton.frame.minX
-        let isCoordinator = coordinatorHeader != nil
-        headerLogo.isHidden = isCoordinator
-        let logoWidth: CGFloat = isCoordinator ? 28 : (headerLogo.isHidden ? 0 : 26)
+        let logoWidth: CGFloat = headerLogo.isHidden ? 0 : 26
         headerLogo.frame = NSRect(x: left + pad, y: 12, width: 20, height: 20)
-        headerStamp.frame = NSRect(x: left + pad, y: 10, width: 22, height: 22)
         let titleX = left + pad + logoWidth
-        let moreWidth: CGFloat = isCoordinator ? 30 : 0
-        let titleWidth = max(20, leftmostButton - 8 - titleX - moreWidth)
+        let titleWidth = max(20, leftmostButton - 8 - titleX)
         // The status sits beside the title, clear of the title's underline.
         // (2026-12-14) The status keeps room for "working · 1:24" (in a narrow side pane it wrapped and showed only
         // "working ·"); the title gives way first, down to a short stub.
@@ -636,22 +615,16 @@ final class AgentPaneView: ScribbleDrawnView {
         let titleRoom = max(min(titleWidth * 0.7, 60), titleWidth - 6 - statusWanted)
         let titleText = min(titleRoom, ceil(titleLabel.attributedStringValue.size().width) + 6)
         titleLabel.frame = NSRect(x: titleX, y: 12, width: titleText, height: 20)
-        coordinatorMoreButton.frame = NSRect(x: titleX + titleText + 2, y: 10, width: 26, height: 22)
-        statusLabel.frame = NSRect(x: titleX + titleText + 6 + moreWidth, y: 16, width: max(0, titleWidth - titleText - 6), height: 15)
-        var y = Self.headerHeight
-        if isCoordinator, mode == .chat {
-            coordinatorLine.frame = NSRect(x: left + pad, y: y - 6, width: inner, height: AgentPaneCoordinatorLine.height)
-            y += AgentPaneCoordinatorLine.height - 2
-        }
-        let bodyBottom = cardRect.maxY - 10
+        statusLabel.frame = NSRect(x: titleX + titleText + 6, y: 16, width: max(0, titleWidth - titleText - 6), height: 15)
+        var y = onPage ? 12 : Self.headerHeight
+        let bodyBottom = cardRect.maxY - (onPage ? 16 : 10)
         // (Project Spaces, step 1) The window's chats, then where the chat on screen works.
-        chatStrip.isHidden = !showsChatStrip || mode == .unavailable
+        chatStrip.isHidden = !showsChatStrip || mode == .unavailable || onPage
         if !chatStrip.isHidden {
             chatStrip.frame = NSRect(x: left + pad - 2, y: y - 6, width: inner + 4, height: AgentPaneChatStrip.height)
             y += AgentPaneChatStrip.height - 2
         }
-        workplaceButton.isHidden = mode != .chat || (workplaceLine ?? "").isEmpty || isCoordinator
-        coordinatorLine.isHidden = !(isCoordinator && mode == .chat)
+        workplaceButton.isHidden = mode != .chat || (workplaceLine ?? "").isEmpty || onPage
         if !workplaceButton.isHidden {
             workplaceButton.frame = NSRect(x: left + pad, y: y - 4, width: min(inner, workplaceButton.textWidth + 4), height: 18)
             y += 18
@@ -662,16 +635,22 @@ final class AgentPaneView: ScribbleDrawnView {
             row.frame = NSRect(x: left + pad, y: y, width: inner, height: h)
             y += h + 6
         }
-        // (Agents redesign PR 2) The new chat box: the heading, the composer under it, Recent under that.
+        // (Agents redesign PR 2) The new chat box: the heading, the composer under it, Recent under that. (PR A) On a
+        // project's page the coordinator's box is the project's empty state.
         let isBox = mode == .newChat || (mode == .chat && showsEmpty)
+        let isHero = onPage && isBox && page?.isCoordinator == true && mode == .chat
         var bottom = bodyBottom
         let showsComposer = mode == .chat
         composerCard.isHidden = !showsComposer
         let side: CGFloat = 10
-        let composerWidth = cardRect.width - 2 * side
+        // The part of the card the panel leaves (all of it unless a narrow window's panel lies over it).
+        let shownWidth = isHero && cardRect.width - coveredTrailing >= 320 ? cardRect.width - coveredTrailing : cardRect.width
+        let shownMidX = cardRect.minX + shownWidth / 2
+        let composerWidth = isHero ? min(shownWidth - 2 * side, Self.projectHeroComposerWidth) : cardRect.width - 2 * side
+        let composerX = isHero ? floor(shownMidX - composerWidth / 2) : left + side
         if showsComposer, !isBox {
             let h = composerCard.height(forWidth: composerWidth)
-            composerCard.frame = NSRect(x: left + side, y: bottom - h, width: composerWidth, height: h)
+            composerCard.frame = NSRect(x: composerX, y: bottom - h, width: composerWidth, height: h)
             bottom -= h + 8
         }
         // Permission card above the composer
@@ -690,8 +669,11 @@ final class AgentPaneView: ScribbleDrawnView {
         }
         // Middle: the transcript, the new chat box, or the off note.
         transcript.isHidden = mode != .chat || isBox
-        empty.isHidden = !isBox
-        recentList.isHidden = !isBox || recentList.rows.isEmpty
+        empty.isHidden = !isBox || isHero
+        projectHero.isHidden = !isHero
+        folderLineLabel.isHidden = !isHero || (page?.folderLine ?? "").isEmpty
+        changeInContextButton.isHidden = !isHero
+        recentList.isHidden = !isBox || recentList.rows.isEmpty || onPage
         unavailableLabel.isHidden = mode != .unavailable
         turnOnButton.isHidden = unavailableLabel.isHidden || !offersTurnOn
         if !transcript.isHidden { transcript.frame = NSRect(x: left, y: y, width: cardRect.width, height: max(0, bottom - y)) }
@@ -702,7 +684,24 @@ final class AgentPaneView: ScribbleDrawnView {
                 turnOnButton.frame = NSRect(x: left + pad, y: unavailableLabel.frame.maxY + 12, width: min(inner, size.width), height: size.height)
             }
         }
-        if isBox {
+        if isHero {
+            // Centred: the stamp, the name, the coordinator line; the composer; where threads work.
+            let room = max(0, bottom - y)
+            let hh = projectHero.preferredHeight
+            let ch = composerCard.height(forWidth: composerWidth)
+            let fixed = hh + 24 + ch + 14 + 18
+            var top = y + max(16, (room - fixed) * 0.45)
+            projectHero.frame = NSRect(x: left + pad, y: top, width: max(0, inner - (cardRect.width - shownWidth)), height: hh)
+            top += hh + 24
+            composerCard.frame = NSRect(x: composerX, y: top, width: composerWidth, height: ch)
+            top += ch + 14
+            let linkWidth = changeInContextButton.textWidth + 4
+            let lineWidth = folderLineLabel.isHidden ? 0 : min(composerWidth - linkWidth - 24, ceil(folderLineLabel.attributedStringValue.size().width) + 4)
+            let total = lineWidth + (lineWidth > 0 ? 17 : 0) + linkWidth
+            let x0 = floor(shownMidX - total / 2)
+            folderLineLabel.frame = NSRect(x: x0, y: top, width: lineWidth, height: 16)
+            changeInContextButton.frame = NSRect(x: x0 + total - linkWidth, y: top - 1, width: linkWidth, height: 18)
+        } else if isBox {
             let room = max(0, bottom - y)
             let eh = empty.preferredHeight(width: inner)
             let ch = showsComposer ? composerCard.height(forWidth: composerWidth) : 0
@@ -718,7 +717,7 @@ final class AgentPaneView: ScribbleDrawnView {
             top += eh
             if showsComposer {
                 top += 16
-                composerCard.frame = NSRect(x: left + side, y: top, width: composerWidth, height: ch)
+                composerCard.frame = NSRect(x: composerX, y: top, width: composerWidth, height: ch)
                 top += ch
             }
             if !recentList.isHidden {
@@ -745,6 +744,18 @@ final class AgentPaneView: ScribbleDrawnView {
             ctx.fill(bounds)
         } else {
             ScribbleCardPainter.drawCard(ctx, rect: cardRect, seed: seed, dark: dark, anchored: true)
+        }
+        if projectPage != nil, isInTab {
+            // The bar between where threads work and "Change in Context".
+            if !folderLineLabel.isHidden {
+                let x = folderLineLabel.frame.maxX + 8.5
+                ctx.move(to: CGPoint(x: x, y: folderLineLabel.frame.minY + 1))
+                ctx.addLine(to: CGPoint(x: x, y: folderLineLabel.frame.maxY - 1))
+                ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+                ctx.setLineWidth(1)
+                ctx.strokePath()
+            }
+            return
         }
         // Title underline (the pane's one red line while nothing needs the person).
         let width = min(titleLabel.frame.width, titleLabel.attributedStringValue.size().width + 6)

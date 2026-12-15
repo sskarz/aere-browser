@@ -1,0 +1,651 @@
+//
+//  ProjectContextView.swift
+//  Aere Browser
+//
+//  (Agent experience PR A, 2026-12-15) The panel's Context tab (design.md "Context tab"): what the project is made of.
+//  Nothing in it is sent to an agent as a prompt (owner's rule: Aere never injects prompts).
+//
+//    - Folders (`aere.context.folders`): "Folders" with "+ Add" at the right; a row per folder (`ProjectFolderRowView`:
+//      folder glyph, name, parent path, "Own copy per thread" / "Works in the folder" for git folders, `···` with Show in
+//      Finder, the own-copy choice and Remove from project; a missing folder says "Can't find this folder" and offers
+//      Locate…). No folders: "No folders. Threads work in a scratch folder of their own." and "+ Add a folder". A folder
+//      dropped anywhere on the tab is added.
+//    - Allowed without asking (`aere.context.allowed`): the rules made with "Always allow in this project", each with ×
+//      to take it back at once (the logic is PR 97's `ProjectCoordinator`; only its home moved here from a menu item).
+//    - About (`aere.context.about`): when it was made, its threads, and the coordinator's agent.
+//
+//  Also here: `ProjectNewThreadCard`, the small card the panel's + opens (task, agent chip, Start).
+//
+
+import AereAgentKit
+import AppKit
+import SwiftUI
+import Foundation
+
+final class ProjectContextView: FlippedDrawnView {
+    struct Model: Equatable {
+        var folders: [AereProject.Folder] = []
+        /// Folders that aren't there (paths).
+        var missing: Set<String> = []
+        /// The "without asking" rules: (rule key, its words).
+        var allowed: [Allowed] = []
+        var about = ""
+        var coordinator = ""
+        var isArchived = false
+    }
+
+    struct Allowed: Equatable {
+        var kind: String
+        var name: String
+    }
+
+    var onAddFolder: (() -> Void)?
+    var onAddFolders: (([URL]) -> Void)?
+    var onRemoveFolder: ((Int) -> Void)?
+    var onMode: ((Int, AereProject.Folder.Mode) -> Void)?
+    var onLocate: ((Int) -> Void)?
+    var onShowInFinder: ((Int) -> Void)?
+    var onRevoke: ((String) -> Void)?
+
+    private(set) var model = Model()
+    private let scroll = NSScrollView()
+    private let document = FlippedView()
+    private let foldersSection = FlippedView()
+    private let foldersHeading = ProjectContextView.heading("Folders")
+    let addFolderButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.addFolder")
+    private(set) var folderRows: [ProjectFolderRowView] = []
+    private let noFolders = ScribbleLabels.body("No folders. Threads work in a scratch folder of their own.", size: 12.5)
+    let addFirstFolderButton = ProjectTextLinkButton(title: "+ Add a folder", identifier: "aere.context.addFirstFolder")
+    private let allowedSection = FlippedView()
+    private let allowedHeading = ProjectContextView.heading("Allowed without asking")
+    private(set) var allowedRows: [ProjectAllowedRowView] = []
+    private let noAllowed = ScribbleLabels.body("Nothing yet. Threads ask before they act.", size: 12.5)
+    private let aboutSection = FlippedView()
+    private let aboutHeading = ProjectContextView.heading("About")
+    private let aboutLabel = ScribbleLabels.body("", size: 12)
+    private let coordinatorLabel = ScribbleLabels.body("", size: 12)
+    private var dropping = false { didSet { if dropping != oldValue { needsDisplay = true } } }
+
+    static let padding: CGFloat = 16
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.context", label: "Context")
+        setAccessibilityElement(false)
+        ScribbleLabels.identify(foldersSection, "aere.context.folders", label: "Folders")
+        ScribbleLabels.identify(allowedSection, "aere.context.allowed", label: "Allowed without asking")
+        ScribbleLabels.identify(aboutSection, "aere.context.about", label: "About")
+        for section in [foldersSection, allowedSection, aboutSection] {
+            section.setAccessibilityElement(true)
+            section.setAccessibilityRole(.group)
+        }
+        ScribbleLabels.identify(noFolders, "aere.context.folders.empty", label: noFolders.stringValue)
+        ScribbleLabels.identify(noAllowed, "aere.context.allowed.empty", label: noAllowed.stringValue)
+        ScribbleLabels.identify(aboutLabel, "aere.context.about.text", label: "About")
+        ScribbleLabels.identify(coordinatorLabel, "aere.context.about.coordinator", label: "Coordinator")
+        for label in [noFolders, noAllowed, aboutLabel, coordinatorLabel] {
+            label.lineBreakMode = .byWordWrapping
+            label.maximumNumberOfLines = 3
+            label.cell?.wraps = true
+        }
+        addFolderButton.onPress = { [weak self] in self?.onAddFolder?() }
+        addFirstFolderButton.onPress = { [weak self] in self?.onAddFolder?() }
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.documentView = document
+        addSubview(scroll)
+        [foldersHeading, addFolderButton, noFolders, addFirstFolderButton].forEach(foldersSection.addSubview)
+        [allowedHeading, noAllowed].forEach(allowedSection.addSubview)
+        [aboutHeading, aboutLabel, coordinatorLabel].forEach(aboutSection.addSubview)
+        [foldersSection, allowedSection, aboutSection].forEach(document.addSubview)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    static func heading(_ text: String) -> NSTextField {
+        let label = NSTextField(labelWithString: text)
+        label.attributedStringValue = ProjectThreadsHeadingView.smallCaps(text, red: false)
+        return label
+    }
+
+    func apply(_ model: Model) {
+        guard model != self.model || folderRows.count != model.folders.count else { return }
+        self.model = model
+        if folderRows.count != model.folders.count {
+            folderRows.forEach { $0.removeFromSuperview() }
+            folderRows = model.folders.indices.map { index in
+                let row = ProjectFolderRowView(identifier: "aere.context.folder.\(index)")
+                row.onRemove = { [weak self] in self?.onRemoveFolder?(index) }
+                row.onMode = { [weak self] mode in self?.onMode?(index, mode) }
+                row.onLocate = { [weak self] in self?.onLocate?(index) }
+                row.onShowInFinder = { [weak self] in self?.onShowInFinder?(index) }
+                foldersSection.addSubview(row)
+                return row
+            }
+        }
+        for (row, folder) in zip(folderRows, model.folders) { row.apply(folder, missing: model.missing.contains(folder.path)) }
+        noFolders.isHidden = !model.folders.isEmpty
+        addFirstFolderButton.isHidden = !model.folders.isEmpty
+        addFolderButton.isHidden = model.folders.isEmpty
+        allowedRows.forEach { $0.removeFromSuperview() }
+        allowedRows = model.allowed.map { rule in
+            let row = ProjectAllowedRowView(rule: rule)
+            row.onRevoke = { [weak self] in self?.onRevoke?(rule.kind) }
+            allowedSection.addSubview(row)
+            return row
+        }
+        noAllowed.isHidden = !model.allowed.isEmpty
+        aboutLabel.stringValue = model.about
+        aboutLabel.setAccessibilityValue(model.about)
+        coordinatorLabel.stringValue = model.coordinator
+        coordinatorLabel.setAccessibilityValue(model.coordinator)
+        foldersSection.setAccessibilityValue("\(model.folders.count)")
+        allowedSection.setAccessibilityValue("\(model.allowed.count)")
+        aboutSection.setAccessibilityValue(model.about)
+        needsLayout = true
+    }
+
+    /// The empty-folders line (tests).
+    var noFoldersLine: String? { noFolders.isHidden ? nil : noFolders.stringValue }
+    var noAllowedLine: String? { noAllowed.isHidden ? nil : noAllowed.stringValue }
+    var aboutText: String { aboutLabel.stringValue }
+
+    // MARK: Dropping folders
+
+    private func folders(in sender: NSDraggingInfo) -> [URL] {
+        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return urls.filter { AgentWorkplaceMemory.isFolder($0.path) }
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard !model.isArchived, !folders(in: sender).isEmpty else { return [] }
+        dropping = true
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) { dropping = false }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        dropping = false
+        let urls = folders(in: sender)
+        guard !urls.isEmpty else { return false }
+        onAddFolders?(urls)
+        return true
+    }
+
+    // MARK: Layout
+
+    override func layout() {
+        super.layout()
+        scroll.frame = bounds
+        let pad = Self.padding
+        let width = max(120, scroll.contentSize.width)
+        let inner = width - 2 * pad
+        var y: CGFloat = 18
+
+        // Folders.
+        var sy: CGFloat = 0
+        foldersHeading.frame = NSRect(x: 0, y: sy + 4, width: inner - 80, height: 16)
+        let addWidth = addFolderButton.preferredWidth
+        addFolderButton.frame = NSRect(x: inner - addWidth, y: sy, width: addWidth, height: 22)
+        sy += 30
+        if model.folders.isEmpty {
+            noFolders.frame = NSRect(x: 0, y: sy, width: inner, height: 34)
+            sy += 38
+            addFirstFolderButton.frame = NSRect(x: 0, y: sy, width: addFirstFolderButton.preferredWidth, height: 22)
+            sy += 26
+        }
+        for row in folderRows {
+            let h = row.preferredHeight
+            row.frame = NSRect(x: -6, y: sy, width: inner + 12, height: h)
+            sy += h + 4
+        }
+        foldersSection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
+        y += sy + 22
+
+        // Allowed without asking.
+        sy = 0
+        allowedHeading.frame = NSRect(x: 0, y: sy + 4, width: inner, height: 16)
+        sy += 30
+        if model.allowed.isEmpty {
+            noAllowed.frame = NSRect(x: 0, y: sy, width: inner, height: 34)
+            sy += 34
+        }
+        for row in allowedRows {
+            row.frame = NSRect(x: -6, y: sy, width: inner + 12, height: 30)
+            sy += 32
+        }
+        allowedSection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
+        y += sy + 22
+
+        // About.
+        sy = 0
+        aboutHeading.frame = NSRect(x: 0, y: sy + 4, width: inner, height: 16)
+        sy += 28
+        aboutLabel.frame = NSRect(x: 0, y: sy, width: inner, height: 32)
+        aboutLabel.sizeToFit()
+        aboutLabel.frame.size.width = inner
+        sy += aboutLabel.frame.height + 4
+        coordinatorLabel.frame = NSRect(x: 0, y: sy, width: inner, height: 32)
+        coordinatorLabel.sizeToFit()
+        coordinatorLabel.frame.size.width = inner
+        sy += coordinatorLabel.frame.height
+        aboutSection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
+        y += sy + 24
+
+        document.frame = NSRect(x: 0, y: 0, width: width, height: max(scroll.contentSize.height, y))
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard dropping, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let box = bounds.insetBy(dx: 8, dy: 8)
+        ctx.addPath(ScribblePen.roughRoundedRect(box, radius: 10, seed: 7, wobble: 0.5, outline: true).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+        ctx.setLineWidth(1.6)
+        ctx.setLineDash(phase: 0, lengths: [5, 4])
+        ctx.strokePath()
+    }
+}
+
+/// A quiet text button ("+ Add", "Locate…", "Unarchive").
+final class ProjectTextLinkButton: FlippedDrawnView {
+    private let label = NSTextField(labelWithString: "")
+    var onPress: (() -> Void)?
+    var swatch: AereTheme.Swatch = .ink { didSet { label.textColor = swatch.nsColor } }
+
+    init(title: String, identifier: String, size: CGFloat = 12.5) {
+        super.init(frame: .zero)
+        ScribbleLabels.identify(self, identifier, label: title)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        label.stringValue = title
+        label.font = AereTheme.nsBodyFont(size: size, weight: .semibold)
+        label.textColor = swatch.nsColor
+        label.setAccessibilityElement(false)
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    var title: String { label.stringValue }
+    var preferredWidth: CGFloat { ceil(label.attributedStringValue.size().width) + 8 }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { !isHidden && frame.contains(point) ? self : nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func accessibilityPerformPress() -> Bool { onPress?(); return true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onPress?() } }
+    /// (Tests) Presses it.
+    func performClick(_ sender: Any?) { onPress?() }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+
+    override func layout() {
+        super.layout()
+        let h = ceil(label.fittingSize.height)
+        label.frame = NSRect(x: 4, y: (bounds.height - h) / 2, width: bounds.width - 4, height: h)
+    }
+}
+
+/// One project folder (the Context tab and the New project sheet): glyph, name, parent path, how threads work in it,
+/// and `···` (Show in Finder, Own copy per thread / Work right in it, Remove from project). Missing: "Can't find this
+/// folder" and Locate….
+final class ProjectFolderRowView: FlippedDrawnView {
+    var onRemove: (() -> Void)?
+    var onMode: ((AereProject.Folder.Mode) -> Void)?
+    var onLocate: (() -> Void)?
+    var onShowInFinder: (() -> Void)?
+    /// The sheet's rows offer no Show in Finder / Locate (the folder was just picked).
+    var inSheet = false
+    private(set) var folder = AereProject.Folder(path: "/", mode: .inPlace, isGit: false)
+    private(set) var isMissing = false
+    private let nameLabel = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .medium)
+    private let pathLabel = ScribbleLabels.body("", size: 11)
+    private let modeLabel = ScribbleLabels.body("", size: 11)
+    let moreButton: ScribbleIconButton
+    let locateButton: ProjectTextLinkButton
+    private let baseID: String
+    private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
+
+    init(identifier: String) {
+        baseID = identifier
+        moreButton = ScribbleIconButton(glyph: .chevronDown, identifier: identifier + ".more", label: "Folder options")
+        locateButton = ProjectTextLinkButton(title: "Locate…", identifier: identifier + ".locate", size: 11.5)
+        super.init(frame: .zero)
+        ScribbleLabels.identify(self, identifier, label: "Folder")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        nameLabel.lineBreakMode = .byTruncatingMiddle
+        pathLabel.lineBreakMode = .byTruncatingMiddle
+        modeLabel.lineBreakMode = .byTruncatingTail
+        moreButton.target = self
+        moreButton.action = #selector(morePressed)
+        moreButton.lineWidth = 1.3
+        locateButton.onPress = { [weak self] in self?.onLocate?() }
+        locateButton.swatch = .warningText
+        [nameLabel, pathLabel, modeLabel, moreButton, locateButton].forEach(addSubview)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func apply(_ folder: AereProject.Folder, missing: Bool) {
+        self.folder = folder
+        isMissing = missing
+        nameLabel.stringValue = folder.name
+        pathLabel.stringValue = ProjectSpaces.shortPath(folder.url.deletingLastPathComponent())
+        if missing {
+            modeLabel.stringValue = "Can't find this folder"
+            modeLabel.textColor = AereTheme.Swatch.warningText.nsColor
+        } else {
+            modeLabel.stringValue = folder.isGit ? (folder.mode == .ownCopy ? "Own copy per thread" : "Works in the folder") : ""
+            modeLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
+        }
+        locateButton.isHidden = !missing || inSheet
+        setAccessibilityLabel(folder.name)
+        setAccessibilityValue([pathLabel.stringValue, modeLabel.stringValue].filter { !$0.isEmpty }.joined(separator: ", "))
+        toolTip = folder.path
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    var modeLine: String { modeLabel.stringValue }
+
+    var preferredHeight: CGFloat { modeLabel.stringValue.isEmpty ? 44 : 58 }
+
+    /// The `···` menu.
+    func menu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        if !inSheet {
+            menu.addAction("Show in Finder", "\(baseID).finder") { [weak self] in self?.onShowInFinder?() }
+            menu.items.last?.isEnabled = !isMissing
+        }
+        if folder.isGit {
+            if !inSheet { menu.addItem(.separator()) }
+            menu.addAction("Own copy per thread", "\(baseID).ownCopy") { [weak self] in self?.onMode?(.ownCopy) }
+            menu.items.last?.state = folder.mode == .ownCopy ? .on : .off
+            menu.addAction("Work right in it", "\(baseID).inPlace") { [weak self] in self?.onMode?(.inPlace) }
+            menu.items.last?.state = folder.mode == .inPlace ? .on : .off
+        }
+        if !inSheet && isMissing {
+            menu.addAction("Locate…", "\(baseID).locateItem") { [weak self] in self?.onLocate?() }
+        }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        menu.addAction(inSheet ? "Remove" : "Remove from project", "\(baseID).remove") { [weak self] in self?.onRemove?() }
+        return menu
+    }
+
+    @objc private func morePressed() {
+        menu().popUp(positioning: nil, at: NSPoint(x: moreButton.frame.minX, y: moreButton.frame.maxY + 2), in: self)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? { menu() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+
+    override func layout() {
+        super.layout()
+        let x: CGFloat = 36
+        let right = bounds.width - 34
+        moreButton.frame = NSRect(x: right + 4, y: 10, width: 24, height: 24)
+        nameLabel.frame = NSRect(x: x, y: 6, width: right - x - 4, height: 18)
+        pathLabel.frame = NSRect(x: x, y: 24, width: right - x - 4, height: 15)
+        if !modeLabel.stringValue.isEmpty {
+            let locate = locateButton.isHidden ? 0 : locateButton.preferredWidth + 6
+            modeLabel.frame = NSRect(x: x, y: 39, width: right - x - 4 - locate, height: 15)
+            locateButton.frame = NSRect(x: right - locate + 2, y: 36, width: locate - 6, height: 20)
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        if hovering {
+            ctx.addPath(ScribblePen.roughRoundedRect(bounds.insetBy(dx: 1, dy: 1), radius: 8, seed: AereTheme.seed(for: folder.path),
+                                                     wobble: 0.35, outline: false).cgPath)
+            ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.16) ?? .clear)
+            ctx.fillPath()
+        }
+        ctx.addPath(ScribbleGlyph.folder.path(in: CGRect(x: 10, y: 9, width: 18, height: 18), seed: AereTheme.seed(for: folder.name)))
+        ctx.setStrokeColor((isMissing ? AereTheme.Swatch.warningText : AereTheme.Swatch.ink).cgColor(dark: dark))
+        ctx.setLineWidth(1.4)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.strokePath()
+    }
+}
+
+/// One "without asking" rule and its ×.
+final class ProjectAllowedRowView: FlippedDrawnView {
+    let rule: ProjectContextView.Allowed
+    var onRevoke: (() -> Void)?
+    private let label = ScribbleLabels.body("", size: 12.5, swatch: .ink)
+    let revokeButton: ScribbleIconButton
+
+    init(rule: ProjectContextView.Allowed) {
+        self.rule = rule
+        revokeButton = ScribbleIconButton(glyph: .close, identifier: "aere.context.allowed.\(rule.kind).revoke", label: "Take back “\(rule.name)”")
+        super.init(frame: .zero)
+        ScribbleLabels.identify(self, "aere.context.allowed.\(rule.kind)", label: rule.name)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        label.stringValue = rule.name
+        label.lineBreakMode = .byTruncatingTail
+        revokeButton.target = self
+        revokeButton.action = #selector(revokePressed)
+        revokeButton.lineWidth = 1.3
+        revokeButton.toolTip = "Ask again before doing this"
+        [label, revokeButton].forEach(addSubview)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    @objc private func revokePressed() { onRevoke?() }
+
+    override func layout() {
+        super.layout()
+        revokeButton.frame = NSRect(x: bounds.width - 30, y: (bounds.height - 22) / 2, width: 22, height: 22)
+        label.frame = NSRect(x: 10, y: (bounds.height - 17) / 2, width: bounds.width - 46, height: 17)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        ctx.addPath(ScribblePen.roughRoundedRect(bounds.insetBy(dx: 1, dy: 1), radius: 7, seed: AereTheme.seed(for: rule.kind),
+                                                 wobble: 0.35, outline: true).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(1)
+        ctx.strokePath()
+    }
+}
+
+// MARK: - New thread card
+
+/// The card under the panel's +: "What should this thread do?", the agent chip (last used), Start. Return starts,
+/// Esc closes it.
+final class ProjectNewThreadCard: FlippedDrawnView, NSTextFieldDelegate {
+    var onStart: ((AgentPaneAgentKind, String) -> Void)?
+    var onCancel: (() -> Void)?
+    let taskField = NSTextField(string: "")
+    let agentChip = ProjectAgentChip(frame: .zero)
+    let startButton = ScribbleNSButton.make("Start", identifier: "aere.threads.newThread.start", style: .primary, target: nil, action: nil)
+    private let titleLabel = ScribbleLabels.body("New thread", size: 12, swatch: .inkSecondary, weight: .bold)
+    private(set) var agents: [AgentPaneAgentKind] = []
+    private(set) var agent: AgentPaneAgentKind?
+
+    static let placeholder = "What should this thread do?"
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.threads.newThread.card", label: "New thread")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        ScribbleLabels.makePlain(taskField, font: AereTheme.nsBodyFont(size: 13), multiline: true, placeholder: Self.placeholder)
+        ScribbleLabels.identify(taskField, "aere.threads.newThread.task", label: Self.placeholder)
+        taskField.delegate = self
+        taskField.maximumNumberOfLines = 4
+        taskField.lineBreakMode = .byWordWrapping
+        taskField.cell?.wraps = true
+        taskField.cell?.isScrollable = false
+        agentChip.onChoose = { [weak self] kind in self?.choose(kind) }
+        agentChip.agents = { [weak self] in self?.agents ?? [] }
+        startButton.target = self
+        startButton.action = #selector(startPressed)
+        titleLabel.setAccessibilityElement(false)
+        [titleLabel, taskField, agentChip, startButton].forEach(addSubview)
+        refresh()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    func prepare(agents: [AgentPaneAgentKind], chosen: AgentPaneAgentKind?) {
+        self.agents = agents
+        agent = chosen.flatMap { agents.contains($0) ? $0 : nil } ?? agents.first
+        taskField.stringValue = ""
+        refresh()
+    }
+
+    func choose(_ kind: AgentPaneAgentKind) {
+        agent = kind
+        refresh()
+    }
+
+    var task: String { taskField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func refresh() {
+        agentChip.show(agent)
+        startButton.isEnabled = agent != nil && !task.isEmpty
+        needsLayout = true
+    }
+
+    var preferredHeight: CGFloat { 136 }
+
+    func controlTextDidChange(_ obj: Notification) { refresh() }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)):
+            if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+                textView.insertNewlineIgnoringFieldEditor(nil)
+                return true
+            }
+            startPressed()
+            return true
+        case #selector(NSResponder.cancelOperation(_:)):
+            onCancel?()
+            return true
+        default:
+            return false
+        }
+    }
+
+    @objc func startPressed() {
+        guard let agent, !task.isEmpty else { return }
+        AgentPaneLastAgent.save(agent)
+        onStart?(agent, task)
+    }
+
+    override func layout() {
+        super.layout()
+        let pad: CGFloat = 14
+        let inner = bounds.width - 2 * pad - AereTheme.shadowOffset
+        titleLabel.frame = NSRect(x: pad, y: 12, width: inner, height: 15)
+        taskField.frame = NSRect(x: pad, y: 32, width: inner, height: 54)
+        let bottom = bounds.height - AereTheme.shadowOffset - 12 - 28
+        agentChip.frame = NSRect(x: pad - 2, y: bottom, width: min(inner - 90, agentChip.preferredWidth), height: 28)
+        let size = startButton.intrinsicContentSize
+        startButton.frame = NSRect(x: pad + inner - size.width + AereTheme.shadowOffset, y: bottom - 1, width: size.width, height: size.height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let face = NSRect(x: 1, y: 1, width: bounds.width - AereTheme.shadowOffset - 2, height: bounds.height - AereTheme.shadowOffset - 2)
+        ScribbleCardPainter.drawCard(ctx, rect: face, seed: 117, dark: dark, radius: 10)
+    }
+}
+
+/// The agent chip: the agent's logo and name and ▾; a click lists the agents.
+final class ProjectAgentChip: FlippedDrawnView {
+    var onChoose: ((AgentPaneAgentKind) -> Void)?
+    var agents: () -> [AgentPaneAgentKind] = { [] }
+    private let logo = AgentBrandLogoView(logo: nil, size: 14)
+    private let label = ScribbleLabels.body("", size: 12, swatch: .ink, weight: .medium)
+    private(set) var kind: AgentPaneAgentKind?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.threads.newThread.agent", label: "Agent")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.popUpButton)
+        logo.setAccessibilityElement(false)
+        label.setAccessibilityElement(false)
+        [logo, label].forEach(addSubview)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func show(_ kind: AgentPaneAgentKind?) {
+        self.kind = kind
+        logo.logo = kind.flatMap { AgentBrandLogo.forAgent($0.rawValue) }
+        label.stringValue = kind.map { AereAgent(kind: $0).displayName } ?? "No agent set up"
+        setAccessibilityValue(label.stringValue)
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    var preferredWidth: CGFloat { ceil(label.attributedStringValue.size().width) + 8 + 14 + 6 + 22 }
+
+    func menu() -> NSMenu {
+        let menu = NSMenu()
+        for kind in agents() {
+            menu.addAction(AereAgent(kind: kind).displayName, "aere.threads.newThread.agent.\(kind.rawValue)") { [weak self] in
+                self?.onChoose?(kind)
+            }
+            menu.items.last?.state = kind == self.kind ? .on : .off
+        }
+        return menu
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        menu().popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.maxY + 2), in: self)
+    }
+    override func accessibilityPerformPress() -> Bool {
+        menu().popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.maxY + 2), in: self)
+        return true
+    }
+
+    override func layout() {
+        super.layout()
+        logo.frame = NSRect(x: 8, y: (bounds.height - 14) / 2, width: 14, height: 14)
+        label.frame = NSRect(x: 28, y: (bounds.height - 16) / 2, width: max(0, bounds.width - 28 - 18), height: 16)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        ctx.addPath(ScribblePen.roughRoundedRect(bounds.insetBy(dx: 1, dy: 1), radius: bounds.height / 2, seed: 23, wobble: 0.35, outline: true).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(1.1)
+        ctx.strokePath()
+        let cx = bounds.width - 12, cy = bounds.midY
+        ctx.move(to: CGPoint(x: cx - 3.5, y: cy - 1.5)); ctx.addLine(to: CGPoint(x: cx, y: cy + 2)); ctx.addLine(to: CGPoint(x: cx + 3.5, y: cy - 1.5))
+        ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
+        ctx.setLineWidth(1.3)
+        ctx.setLineCap(.round)
+        ctx.strokePath()
+    }
+}

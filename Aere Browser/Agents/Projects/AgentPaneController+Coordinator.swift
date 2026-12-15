@@ -3,9 +3,9 @@
 //  Aere Browser
 //
 //  (Agents redesign PR 4, 2026-12-14) The pane's side of a project's coordinator chat: showing it (the live chat, the
-//  saved one reopened, or the box that becomes it on the first message), reopening saved threads, its header (stamp,
-//  project name, ···, "Coordinator · <agent> · <folders>" and "How the coordinator works"), and the buttons of Aere's
-//  cards in it. See ProjectCoordinator.swift.
+//  saved one reopened, or the box that becomes it on the first message), reopening saved threads, the project page's
+//  state in the pane (Agent experience PR A: the page's own header replaces the pane's), and the buttons of Aere's cards
+//  in it. See ProjectCoordinator.swift.
 //
 
 import AereAgentKit
@@ -96,57 +96,43 @@ extension AgentPaneController {
         return chat
     }
 
-    // MARK: The header
+    // MARK: The project's page
 
-    /// The coordinator's header when its chat is on screen: the project's stamp and name, ··· and the sub-line.
-    func refreshCoordinatorHeader() {
+    /// (Agent experience PR A) A chat of the open project shown on its page: the page's header replaces the pane's own,
+    /// and the coordinator's first box is the project's empty state ("What should we work on in Aere Docs?").
+    func refreshProjectPage() {
         guard let pane = view else { return }
-        guard let chat, chat.isCoordinator, let space = chat.projectSpaceID, let project = AereProjects.project(space) else {
-            pane.coordinatorHeader = nil
+        guard isDesk, let chat, let space = chat.projectSpaceID, let browser, browser.openProjectID == space,
+              let project = AereProjects.project(space) else {
+            pane.projectPage = nil
             return
         }
-        pane.coordinatorHeader = .init(name: project.name, icon: project.icon, agent: chat.choice.displayName,
-                                       folders: project.folders.map(\.url), plansFirst: ProjectCoordinator.plansFirst(space))
-        pane.titleLabel.stringValue = project.name
-        switch chat.phase {
-        case .ready, .idle, .starting, .resting: pane.composer.placeholder = "Message the coordinator…"
-        default: break
+        let agent = chat.isCoordinator ? chat.choice.displayName
+            : (ProjectSpaces.coordinator(in: space)?.choice.displayName ?? project.coordinator.map { AereAgent(kind: $0).displayName } ?? "")
+        pane.projectPage = .init(name: project.name, icon: project.icon, agent: agent, isCoordinator: chat.isCoordinator,
+                                 folderLine: Self.folderLine(of: project), isArchived: project.isArchived)
+        if project.isArchived {
+            pane.composer.placeholder = "This project is archived. Unarchive it to carry on."
+        } else if chat.isCoordinator {
+            switch chat.phase {
+            case .ready, .idle, .starting, .resting:
+                pane.composer.placeholder = chat.isNewChat || chat.entries.isEmpty ? "What should we work on in \(project.name)?"
+                    : "Message the coordinator…"
+            default: break
+            }
         }
     }
 
-    func coordinatorMorePressed(_ view: NSView) {
-        guard let space = chat?.projectSpaceID, let browser, let menu = browser.projectMenu(space) else { return }
-        browser.popUpProjectMenu(menu, from: view)
-    }
-
-    /// "How the coordinator works": Starts threads (default) or Plans first (it proposes; the person starts).
-    func coordinatorModePressed(_ view: NSView) {
-        guard let space = chat?.projectSpaceID, let browser else { return }
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        let plans = ProjectCoordinator.plansFirst(space)
-        let starts = menu.addAction("Starts threads", "aere.coordinator.mode.starts") { [weak self] in self?.setCoordinatorMode(plansFirst: false) }
-        starts.state = plans ? .off : .on
-        starts.toolTip = "The coordinator starts threads itself when the work calls for it."
-        let first = menu.addAction("Plans first", "aere.coordinator.mode.plans") { [weak self] in self?.setCoordinatorMode(plansFirst: true) }
-        first.state = plans ? .on : .off
-        first.toolTip = "The coordinator proposes threads in a plan card; you start them."
-        menu.addItem(.separator())
-        // (Coordinator inbox) Whether the coordinator gets a short note when a thread reports or finishes.
-        let hears = ProjectInbox.coordinatorHears(space)
-        let tell = menu.addAction("Tell it when threads finish", "aere.coordinator.hears") {
-            ProjectInbox.setCoordinatorHears(space, !hears)
+    /// Where a project's threads work, in a few words: "aere-docs · own copy per thread", "2 folders", "a scratch folder".
+    static func folderLine(of project: AereProject) -> String {
+        switch project.folders.count {
+        case 0: return "No folder · a scratch folder"
+        case 1:
+            let folder = project.folders[0]
+            guard folder.isGit else { return folder.name }
+            return folder.name + (folder.mode == .ownCopy ? " · own copy per thread" : " · works in the folder")
+        default: return "\(project.folders.count) folders"
         }
-        tell.state = hears ? .on : .off
-        tell.toolTip = "The coordinator gets a one-line note when a thread reports or finishes (never the whole chat), so it can plan the next step."
-        browser.popUpProjectMenu(menu, from: view)
-    }
-
-    /// Only start_thread's answer changes (the coordinator is told nothing else; its tool list stays the same).
-    func setCoordinatorMode(plansFirst: Bool) {
-        guard let space = chat?.projectSpaceID else { return }
-        ProjectCoordinator.setPlansFirst(space, plansFirst)
-        refreshCoordinatorHeader()
     }
 
     // MARK: Cards
