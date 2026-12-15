@@ -20,9 +20,13 @@ final class AgentsGroundworkE2ETests: AereE2ETestCase {
     }
 
     private var probe: ProbeFeature?
+    /// The driver's own, set once at launch and by no reset: later tests need it back.
+    private var restoreOpenPanel: (() -> Void)?
 
     override func setUpWithError() throws {
         try super.setUpWithError()
+        let installed = AgentDriverHooks.openPanel
+        restoreOpenPanel = { AgentDriverHooks.openPanel = installed }
         fixtureServer.registerRoute("/agents/page") { _ in
             .html("""
             <!doctype html><html><head><title>Agent Page</title></head><body>
@@ -51,7 +55,7 @@ final class AgentsGroundworkE2ETests: AereE2ETestCase {
         AgentMarkingHooks.drawCursorAction = nil
         AgentInputHooks.userInput = nil
         AgentInputHooks.stopRequested = nil
-        AgentDriverHooks.openPanel = nil
+        restoreOpenPanel?()
         AgentNavigationHooks.userTypedAddress = nil
         AgentNavigationHooks.contentRuleListsDidReset = nil
         AgentDataHooks.showsAgentActivityOption = nil
