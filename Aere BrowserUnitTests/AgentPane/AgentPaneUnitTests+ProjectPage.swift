@@ -142,6 +142,10 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(line(last: "\n  All done here.  \nMore"), "All done here.", "then its last message's first line")
         XCTAssertEqual(line(report: "   ", fallback: "Asleep · opens where it left off"), "Asleep · opens where it left off")
         XCTAssertEqual(line(), "Starting…")
+        // (Play-test) An agent's Markdown reads as plain words.
+        XCTAssertEqual(line(last: "Created [README.md](file:///Users/me/.aere-dev/scratch/p/README.md):"), "Created README.md:")
+        XCTAssertEqual(line(last: "## **Done**: ran `npm test`"), "Done: ran npm test")
+        XCTAssertEqual(line(last: "- fixed the header"), "fixed the header")
     }
 
     func testPullRequestsAreFoundInReports() {

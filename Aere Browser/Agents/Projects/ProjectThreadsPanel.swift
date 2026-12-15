@@ -294,9 +294,29 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     func controlTextDidEndEditing(_ obj: Notification) { searchBox.needsDisplay = true }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        guard control === searchBox.field, selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
-        escapeInSearch()
-        return true
+        guard control === searchBox.field else { return false }
+        if selector == #selector(NSResponder.cancelOperation(_:)) {
+            escapeInSearch()
+            return true
+        }
+        // (Play-test) Return opens the first match, so a search needs no pointer.
+        if selector == #selector(NSResponder.insertNewline(_:)), !trimmedQuery.isEmpty {
+            return openFirstMatch()
+        }
+        return false
+    }
+
+    /// Opens the first thread listed (Return in the search field). False when none is.
+    @discardableResult
+    func openFirstMatch() -> Bool {
+        for item in items {
+            guard case .row(let row) = item else { continue }
+            onOpen?(row.id)
+            // The thread's composer takes the focus (Esc then goes back to the coordinator, not into the field).
+            onEscape?()
+            return true
+        }
+        return false
     }
 
     /// Esc in the field: clears it; when it is empty, the composer gets the focus back.

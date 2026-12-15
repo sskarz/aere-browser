@@ -303,6 +303,9 @@ final class AgentPaneView: ScribbleDrawnView {
     }
     /// The project's empty state, and the line under its composer.
     let projectHero = ProjectEmptyHeroView(frame: .zero)
+    /// (Play-test) How much of the pane's right side the project panel lies over (a narrow window): the empty project's
+    /// stamp, name and composer centre in the part that shows instead of being cut off under the panel.
+    var coveredTrailing: CGFloat = 0 { didSet { if coveredTrailing != oldValue { needsLayout = true } } }
     let folderLineLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: false)
     let changeInContextButton = AgentPaneLinkButton(frame: .zero)
     var onChangeInContext: (() -> Void)?
@@ -640,8 +643,11 @@ final class AgentPaneView: ScribbleDrawnView {
         let showsComposer = mode == .chat
         composerCard.isHidden = !showsComposer
         let side: CGFloat = 10
-        let composerWidth = isHero ? min(cardRect.width - 2 * side, Self.projectHeroComposerWidth) : cardRect.width - 2 * side
-        let composerX = isHero ? floor(cardRect.midX - composerWidth / 2) : left + side
+        // The part of the card the panel leaves (all of it unless a narrow window's panel lies over it).
+        let shownWidth = isHero && cardRect.width - coveredTrailing >= 320 ? cardRect.width - coveredTrailing : cardRect.width
+        let shownMidX = cardRect.minX + shownWidth / 2
+        let composerWidth = isHero ? min(shownWidth - 2 * side, Self.projectHeroComposerWidth) : cardRect.width - 2 * side
+        let composerX = isHero ? floor(shownMidX - composerWidth / 2) : left + side
         if showsComposer, !isBox {
             let h = composerCard.height(forWidth: composerWidth)
             composerCard.frame = NSRect(x: composerX, y: bottom - h, width: composerWidth, height: h)
@@ -685,14 +691,14 @@ final class AgentPaneView: ScribbleDrawnView {
             let ch = composerCard.height(forWidth: composerWidth)
             let fixed = hh + 24 + ch + 14 + 18
             var top = y + max(16, (room - fixed) * 0.45)
-            projectHero.frame = NSRect(x: left + pad, y: top, width: inner, height: hh)
+            projectHero.frame = NSRect(x: left + pad, y: top, width: max(0, inner - (cardRect.width - shownWidth)), height: hh)
             top += hh + 24
             composerCard.frame = NSRect(x: composerX, y: top, width: composerWidth, height: ch)
             top += ch + 14
             let linkWidth = changeInContextButton.textWidth + 4
             let lineWidth = folderLineLabel.isHidden ? 0 : min(composerWidth - linkWidth - 24, ceil(folderLineLabel.attributedStringValue.size().width) + 4)
             let total = lineWidth + (lineWidth > 0 ? 17 : 0) + linkWidth
-            let x0 = floor(cardRect.midX - total / 2)
+            let x0 = floor(shownMidX - total / 2)
             folderLineLabel.frame = NSRect(x: x0, y: top, width: lineWidth, height: 16)
             changeInContextButton.frame = NSRect(x: x0 + total - linkWidth, y: top - 1, width: linkWidth, height: 18)
         } else if isBox {

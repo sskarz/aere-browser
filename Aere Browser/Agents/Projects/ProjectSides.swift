@@ -556,6 +556,7 @@ final class ProjectDeskView: FlippedDrawnView {
         column.isHidden = !showsColumn
         if let chatView, chatView.superview === self {
             chatView.frame = NSRect(x: 0, y: top, width: room - columnWidth, height: max(0, bounds.height - top))
+            (chatView as? AgentPaneView)?.coveredTrailing = threadsPanel.isOverlay ? max(0, chatView.frame.maxX - threadsPanel.frame.minX) : 0
         }
         guard showsColumn else { return }
         column.frame = NSRect(x: room - columnWidth, y: top, width: columnWidth, height: max(0, bounds.height - top))

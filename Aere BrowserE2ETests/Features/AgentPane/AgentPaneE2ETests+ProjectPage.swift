@@ -166,6 +166,16 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panel.query, "")
         XCTAssertEqual(panel.shownRows.count, 1)
 
+        // (Play-test) Return in the field opens the first match; Esc goes back to the coordinator.
+        panel.setQuery("faq")
+        XCTAssertTrue(panel.control(panel.search, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        _ = await waitUntil(timeout: 2) { controller.projectDesk.header.model.thread != nil }
+        XCTAssertTrue(controller.projectDesk.header.threadButton.title.hasPrefix("t1 · "), controller.projectDesk.header.threadButton.title)
+        XCTAssertTrue(controller.projectPageEscape())
+        _ = await waitUntil(timeout: 2) { controller.projectDesk.header.model.thread == nil }
+        XCTAssertNil(controller.projectDesk.header.model.thread)
+        panel.setQuery("")
+
         // ⌥⌘F focuses search; Esc clears it, then goes back to the composer. ⌥⌘P hides and shows the panel.
         XCTAssertTrue(controller.perform(.searchThreads))
         _ = await waitUntil(timeout: 2) { (window.firstResponder as? NSTextView)?.delegate as? NSTextField === panel.search }
@@ -329,6 +339,12 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(desk.isNarrow)
         XCTAssertTrue(desk.threadsPanel.isOverlay, "under 1,100 pt the panel lies over the chat")
         XCTAssertEqual(desk.threadsPanel.frame.maxX, desk.bounds.maxX, accuracy: 1)
+        // (Play-test) The empty project's stamp, name and composer centre in the part the panel leaves.
+        let pane = try XCTUnwrap(controller.agentPaneController.view)
+        pane.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(pane.coveredTrailing, 0)
+        let composer = desk.convert(pane.composerCard.frame, from: pane)
+        XCTAssertLessThanOrEqual(composer.maxX, desk.threadsPanel.frame.minX + 1, "the composer isn't under the panel: \(composer)")
         desk.windowWidthOverride = nil
     }
 

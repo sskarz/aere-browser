@@ -139,13 +139,28 @@ struct ProjectThreadsModel: Equatable {
     /// The status line of a thread from its parts (the first that exists; see the file's header).
     nonisolated static func statusLine(question: String?, status: String?, report: String?, activity: String?,
                                        lastMessage: String?, fallback: String?) -> String {
-        func clean(_ text: String?) -> String? {
+        func clean(_ text: String?, plain: Bool = true) -> String? {
             guard let text else { return nil }
-            let line = text.split(whereSeparator: \.isNewline).first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? ""
+            let first = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+            let line = (plain ? plainText(first) : first).trimmingCharacters(in: .whitespaces)
             return line.isEmpty ? nil : line
         }
-        if let question = clean(question) { return question.hasPrefix("Needs you") ? question : "Needs you · " + question }
+        if let question = clean(question, plain: false) { return question.hasPrefix("Needs you") ? question : "Needs you · " + question }
         return clean(status) ?? clean(report) ?? clean(activity) ?? clean(lastMessage) ?? clean(fallback) ?? "Starting…"
+    }
+
+    /// (Play-test) One line of an agent's Markdown as plain words: "Created [README.md](file:///…)" reads "Created
+    /// README.md"; a heading's "#", list marks, `code` ticks and **bold** stars go.
+    nonisolated static func plainText(_ line: String) -> String {
+        var text = line
+        if let links = try? NSRegularExpression(pattern: #"!?\[([^\]]*)\]\([^)]*\)"#) {
+            text = links.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$1")
+        }
+        if let marks = try? NSRegularExpression(pattern: #"^\s*(#{1,6}\s+|[-*+]\s+|>\s*)"#) {
+            text = marks.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
+        }
+        text = text.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "__", with: "").replacingOccurrences(of: "`", with: "")
+        return text
     }
 
     /// What a working thread does now: its running tool ("Running npm test"), from the last activity of its chat.
@@ -218,6 +233,8 @@ struct ProjectThreadsModel: Equatable {
             let fallback: String? = switch status.kind {
             case .waiting, .failed, .resting: status.line
             case .starting: chat.entries.isEmpty ? status.line : nil
+            // (Play-test) A thread that is thinking between tools said "Starting…".
+            case .working: "Working…"
             default: nil
             }
             let line = statusLine(question: group == .needsYou ? status.line : nil, status: statusText(chat.projectKey),

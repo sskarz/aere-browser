@@ -334,7 +334,8 @@ final class ProjectHeaderTextButton: FlippedDrawnView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    var preferredWidth: CGFloat { ceil(label.attributedStringValue.size().width) + 12 }
+    /// (Play-test) The text field's own padding counts: "Aere Site" was cut to "Aere S…".
+    var preferredWidth: CGFloat { ceil(max(label.fittingSize.width, label.attributedStringValue.size().width + 4)) + 12 }
 
     override func hitTest(_ point: NSPoint) -> NSView? { !isHidden && frame.contains(point) ? self : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
