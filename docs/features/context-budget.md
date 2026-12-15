@@ -48,7 +48,7 @@ and Aere never edits system prompts, settings or launch flags.
   turn 3 is Aere's thread note. Claude Code reports each API call's `input`, `cache_creation_input_tokens` and
   `cache_read_input_tokens`, and the script checks: tools/list asked once per session (the unit test is what proves the fixture equals the app's bytes on every launch); turns 2-4 read from
   cache as well as the harness alone (within 3 points); no more uncached tokens per turn than alone (+200); the
-  first-request overhead under budget (coordinator 9,000, thread 7,600 API tokens, measured with Claude Code's tool search off so every tool is in the prompt, as most harnesses do; `--tool-search` keeps it on). It writes report.md / report.json (default
+  first-request overhead under budget (coordinator 6,000, thread 5,200 API tokens (measured 5,073 and 4,327), measured with Claude Code's tool search off so every tool is in the prompt, as most harnesses do; `--tool-search` keeps it on). It writes report.md / report.json (default
   /tmp/aere-context-budget) and spends a little of the signed-in account's usage.
 - Other harnesses: Codex reports cached input tokens per turn (`thread/tokenUsage/updated`) and could get the same run
   once it is installed on the Mac mini; Antigravity, OpenCode and Copilot report no cache usage over ACP, so they are

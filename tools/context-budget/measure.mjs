@@ -35,8 +35,8 @@ import { createInterface } from 'node:readline';
 const here = dirname(fileURLToPath(import.meta.url));
 
 // Token budgets for what Aere adds once, on the first request (tools + server instructions), measured by the API.
-// Measured with tool search off (every tool in the prompt, as most harnesses do), 2026-12-15, plus headroom.
-const BUDGET = { coordinator: 9000, thread: 7600 };
+// Measured with tool search off (every tool in the prompt, as most harnesses do), 2026-12-15, plus headroom (measured 5,073 and 4,327 API tokens).
+const BUDGET = { coordinator: 6000, thread: 5200 };
 // Later turns: cache hit ratio may trail the harness alone by at most this, and add at most this many uncached tokens more.
 const HIT_SLACK = 0.03;
 const UNCACHED_SLACK = 200;
