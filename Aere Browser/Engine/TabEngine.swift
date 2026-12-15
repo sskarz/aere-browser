@@ -80,6 +80,9 @@ protocol TabHost: AnyObject {
     func tabDidRequestClose(_ tab: BrowserTabHandle)
     /// A main-frame navigation finished (history, session saving).
     func tabDidFinishNavigation(_ tab: BrowserTabHandle)
+    /// The page changed its own address without loading anything (`history.pushState`, a #fragment): no
+    /// `tabDidFinishNavigation` follows. Some pages do this many times a second.
+    func tabDidMoveWithinPage(_ tab: BrowserTabHandle)
     /// The page title changed after the navigation finished.
     func tabDidChangeTitle(_ tab: BrowserTabHandle)
     /// ⇧-click on a link, or "Open Link in Peek" (M5).
@@ -113,6 +116,7 @@ extension TabHost {
     func tab(_ tab: BrowserTabHandle, didRequestPeek url: URL) {}
     func tabMediaDidChange(_ tab: BrowserTabHandle) {}
     func tabDidCommitNavigation(_ tab: BrowserTabHandle) {}
+    func tabDidMoveWithinPage(_ tab: BrowserTabHandle) {}
     func tab(_ tab: BrowserTabHandle, rememberedDecisionFor permission: SitePermission, origin: String) -> Bool? { nil }
     func tab(_ tab: BrowserTabHandle, remember decision: Bool, for permission: SitePermission, origin: String) {}
     func tab(_ tab: BrowserTabHandle, routesNewTabLinkTo url: URL) -> Bool { false }

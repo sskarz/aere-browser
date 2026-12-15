@@ -95,6 +95,7 @@ PerformanceE2ETests/testPushStateHashScrollAndSessionStorageSurviveASleep | 2026
 PerformanceE2ETests/testSleptTabsKeepTheirHistoryAcrossARelaunch | 2026-12-15 | - | WebKit: sleeping tabs' history after a relaunch
 ProfilesE2ETests/testProfilesIsolateManageAndIncognito | 2026-12-15 | - | WebKit: cookies and storage kept apart per profile
 ContentBlockingE2ETests/testListedHostBlocksSubresourcesButNotAClickedTopLevelLink | 2026-12-15 | - | WebKit: content blocking
+ForceQuitE2ETests/testTabsSurviveAForceQuit | 2026-12-15 | - | WebKit: tabs after a force quit
 BrowserShellE2ETests/testChromeCommandBarAndNavigationControls | 2026-12-15 | - | critical flow: type an address, go back and forward
 BrowserShellE2ETests/testSidebarCollapseTabSwitchAndShortcuts | 2026-12-15 | - | critical flow: switch tabs, sidebar, shortcuts
 SpacesSidebarE2ETests/testSpaceEditorPinningFoldersAndMoves | 2026-12-15 | - | critical flow: Spaces, pinning, folders

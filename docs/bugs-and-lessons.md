@@ -5518,3 +5518,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `ListenToPageE2ETests.clickReader(in:)`.
 - **Fix / Mitigation:** Wait for the button itself. Lesson: wait for what the next step uses, not for the state that will lead to it; the failure's saved view tree showed the button still hidden.
 - **Verification:** `tools/e2e.sh --verify` on the two tests.
+
+### 2215. After a crash or force quit, a web app came back on its first page (2026-12-15)
+- **Area:** Session saving
+- **Symptom:** Open a mail or chat site, go to another view in it, and force quit Aere: the tab comes back on the address it first loaded, without the views visited since in its back list.
+- **Root Cause:** A tab's address and back/forward list were saved only when a load finished, or on a normal quit. A page that changes its own address (`history.pushState`, a #fragment) never finishes a load.
+- **Files / Symbols:** `Engine/WebKitTab.swift` (`syncState`), `TabHost.tabDidMoveWithinPage`, `Features/Workspace/Workspace.swift`.
+- **Fix / Mitigation:** Such a move saves the tab too, at most once every 2 seconds per tab. Every relaunch test missed this because ending a test session saves like a normal quit. Lesson: only killing the process tests what is saved without a quit.
+- **Verification:** `ForceQuitE2ETests.testTabsSurviveAForceQuit`.

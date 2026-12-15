@@ -94,8 +94,7 @@ extension ContentBlockingE2ETests {
         XCTAssertGreaterThanOrEqual(services.filterLists.blockedCounter.count(for: post.id), 2)
 
         // A real click on the link: the redirector and the page it sends to open in the same tab.
-        let postView = try webView(of: post)
-        let clicked = try await clickElement("#same", in: postView)
+        let clicked = try await clickElement("#same", in: try webView(of: post))
         XCTAssertTrue(clicked)
         let landed = await waitUntil(timeout: 10) { post.state.title == "Landed" && !post.state.isLoading }
         XCTAssertTrue(landed, "The clicked t.co-style link opens (title \(post.state.title), "
@@ -153,5 +152,7 @@ extension ContentBlockingE2ETests {
                        "A $generichide exception is not a network exception")
         XCTAssertTrue(plan.documentExceptions.contains { $0.disablesGenericHide && $0.matches(url: fixtureURL("/tco/post")) })
         _ = window
+        await assertTabsMatchWebKit()
+        await assertClosedTabsAreFreed()
     }
 }

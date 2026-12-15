@@ -494,6 +494,8 @@ final class PageRobustnessE2ETests: AereE2ETestCase {
             XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/page-a"), before + 1, "Exactly one reload per click")
             XCTAssertNil(driver.findView(identifier: "aere.crashBanner", in: window))
         }
+        await assertTabsMatchWebKit()
+        await assertClosedTabsAreFreed()
     }
 
     // MARK: - From AdversarialInputE2ETests

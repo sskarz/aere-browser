@@ -431,6 +431,8 @@ final class Workspace {
     private var observers: [WeakObserver] = []
     private var timers: [Timer] = []
     private var isShutDown = false
+    /// Tabs whose page moved within itself and whose place is about to be saved.
+    private var pendingPlaceSaves: Set<UUID> = []
     private static let log = Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "workspace")
 
     private struct SiteKey: Hashable {
@@ -3235,6 +3237,26 @@ extension Workspace: TabHost {
             if AereSettings.shared.aiFeatureEnabled(.historySearch) {
                 historyIndex?.noteVisit(profileID: historyProfile, url: url, title: state.title, tab: tab, itemID: item.id)
             }
+        }
+    }
+
+    /// Saves where a single-page app is, so a crash or a force quit brings that page back and not the one it first
+    /// loaded. At most once per tab every 2 seconds: some pages move on every scroll.
+    func tabDidMoveWithinPage(_ tab: BrowserTabHandle) {
+        guard !isShutDown, !isIncognito, store != nil, let item = items[tab.id], item.tab === tab,
+              pendingPlaceSaves.insert(tab.id).inserted else { return }
+        Task { [weak self, weak tab] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self else { return }
+            let id = item.id
+            self.pendingPlaceSaves.remove(id)
+            // A load under way saves the tab itself when it finishes.
+            guard !self.isShutDown, let tab, self.items[id]?.tab === tab, tab.isLoaded, !tab.state.isLoading else { return }
+            if item.section == .today {
+                self.keepShownPage(item)
+                self.save([item])
+            }
+            self.store?.saveInteractionState(tab.captureInteractionState(), for: id)
         }
     }
 

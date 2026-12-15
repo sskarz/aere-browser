@@ -113,6 +113,8 @@ final class HTTPSUpgradeE2ETests: AereE2ETestCase {
                 XCTAssertEqual(tab.state.httpsUpgradeStatus, .fellBack)
             }
         }
+        await assertTabsMatchWebKit()
+        await assertClosedTabsAreFreed()
     }
 
     /// Story: a site whose https never answers (I wait ~3 s, then get the http page), a site whose https redirects me
@@ -177,6 +179,8 @@ final class HTTPSUpgradeE2ETests: AereE2ETestCase {
             XCTAssertNotEqual(tab.state.httpsUpgradeStatus, .upgraded)
             XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/hs/to-own-https"), 1, "The http page was asked for once")
         }
+        await assertTabsMatchWebKit()
+        await assertClosedTabsAreFreed()
     }
 
     /// Story: hosts that must never be upgraded (loopback, IP literals, local names, ports, captive portals); the

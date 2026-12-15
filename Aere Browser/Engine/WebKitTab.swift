@@ -1288,7 +1288,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         let newURL = webView.url ?? state.url
         // (M15b) What extensions hear through tabs.onUpdated.
         var changed: WKWebExtension.TabChangedProperties = []
-        if newURL != state.url { changed.insert(.URL) }
+        let movedAddress = newURL != state.url
+        if movedAddress { changed.insert(.URL) }
         if title != state.title { changed.insert(.title) }
         if webView.isLoading != state.isLoading { changed.insert(.loading) }
         if Workspace.origin(of: newURL) != Workspace.origin(of: state.url) {
@@ -1317,6 +1318,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         if state.title != oldTitle, !state.isLoading, !state.title.isEmpty {
             host?.tabDidChangeTitle(self)
         }
+        if movedAddress, !state.isLoading { host?.tabDidMoveWithinPage(self) }
         if !changed.isEmpty { Self.extensionEvents?.tab(self, didChange: changed) }
     }
 
