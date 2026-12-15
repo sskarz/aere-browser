@@ -26,11 +26,11 @@ final class WorkspaceRandomChecksUnitTests: WorkspaceRandomTestCase {
             (.closeSelectsTheLastTab, "closing a tab selects its opener, a pane beside it or a neighbour", 8),
         ] {
             var found: Failure?
-            for seed in UInt64(1)...300 where found == nil {
+            for seed in UInt64(1)...200 where found == nil {
                 let failure = try await play(WorkspaceAction.sequence(seed: seed, count: 40), planting: bug)
                 if failure?.broken.rule == rule { found = failure }
             }
-            let shortest = try await shrink(XCTUnwrap(found, "\(bug) was not found in 300 sequences"), planting: bug, within: .seconds(120))
+            let shortest = try await shrink(XCTUnwrap(found, "\(bug) was not found in 200 sequences"), planting: bug, within: .seconds(120))
             XCTAssertEqual(shortest.broken.rule, rule)
             XCTAssertLessThanOrEqual(shortest.actions.count, longest, shortest.log.joined(separator: "\n"))
         }

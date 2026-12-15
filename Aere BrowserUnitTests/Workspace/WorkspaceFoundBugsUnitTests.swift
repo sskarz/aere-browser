@@ -15,6 +15,7 @@ final class WorkspaceFoundBugsUnitTests: AereUnitTestCase {
         workspace?.shutdown()
         store?.close()
         AereArtifacts.resetForTests()
+        UnitTestDefaults.remove([OpenedNameAddresses.defaultsKey])
         try? FileManager.default.removeItem(at: folder)
         try super.tearDownWithError()
     }

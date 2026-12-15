@@ -5545,8 +5545,8 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 
 ### 2218. A window could show an empty page for the tab it has selected (2026-12-15)
 - **Area:** Windows
-- **Symptom:** The selected tab is blank until it is clicked again: after the same pinned tab is closed in another window, after the Space in front gets another profile, or after the selected Sketchbook is deleted and a sleeping tab takes its place.
-- **Root Cause:** Each took the tab's page away, or selected a sleeping tab, and nothing loaded it. Only selecting a tab did.
+- **Symptom:** The selected tab is blank until it is clicked again: after the same pinned tab is closed in another window, or after the Space in front gets another profile.
+- **Root Cause:** Each took the tab's page away and nothing loaded it. Only selecting a tab did.
 - **Files / Symbols:** `WindowTabs.workspaceDidChange`, `waitsToWake`.
 - **Fix / Mitigation:** After any change, a window loads its selected tab if it isn't loaded, except while a launch opens links first. The random test's window first loaded every tab on screen itself, which hid this; a reviewer noticed. Lesson: a stand-in must not do more than the thing it stands in for.
 - **Verification:** `WindowTabsUnitTests.testAPinnedTabClosedInOneWindowLoadsAgainInTheOther`, `testTheTabOnScreenLoadsAgainWhenItsSpaceChangesProfile`, `WorkspaceRandomUnitTests`.

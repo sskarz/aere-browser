@@ -959,6 +959,7 @@ final class WorkspaceRunner {
             note("close window \(front + 1)")
             workspace.removeObserver(windows.remove(at: front))
             front = 0
+            store.saveWindows(windowRecords())
 
         case .switchWindow:
             guard windows.count > 1 else { return nil }
@@ -1244,14 +1245,18 @@ final class WorkspaceRunner {
         return expected
     }
 
+    private func windowRecords() -> [WindowRecord] {
+        ([window] + windows.filter { $0 !== window }).map {
+            WindowRecord(id: UUID(), spaceID: $0.currentSpaceID, frame: .zero, selectedItemID: $0.selectedItemID,
+                         isSidebarCollapsed: false, isFullScreen: false)
+        }
+    }
+
     /// Quits (or is killed) and starts again from the database: the same tabs and Spaces, in the same order.
     private func reopenApp(forced: Bool, _ before: WorkspaceState) async throws {
         note(forced ? "force quit and open again" : "quit and open again")
         // A quit saves the windows, the one in front first (`AereAppController.saveWindowSession`).
-        let shown = ([window] + windows.filter { $0 !== window }).map {
-            WindowRecord(id: UUID(), spaceID: $0.currentSpaceID, frame: .zero, selectedItemID: $0.selectedItemID,
-                         isSidebarCollapsed: false, isFullScreen: false)
-        }
+        let shown = windowRecords()
         if !forced { store.saveWindows(shown) }
         if forced {
             store.flush()
@@ -1282,8 +1287,8 @@ final class WorkspaceRunner {
         try require(after.order == before.order, "a relaunch keeps the order")
         try require(after.splits == before.splits, "a relaunch keeps the Split Views", "\(before.splits) became \(after.splits)")
 
-        // Windows are only saved on a quit: after a force quit the ones of the last quit come back, where they still can
-        // (`AereAppController.restoreWindows`, `BrowserWindowController.applyRestored`).
+        // Windows are saved on a quit and when one closes: after a force quit the last saved ones come back, where they
+        // still can (`AereAppController.restoreWindows`, `BrowserWindowController.applyRestored`).
         let saved = opened.1.windows
         if !forced { try require(saved == shown, "a quit keeps the windows") }
         front = 0

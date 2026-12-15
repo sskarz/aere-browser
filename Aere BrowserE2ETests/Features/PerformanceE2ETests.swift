@@ -175,7 +175,9 @@ final class PerformanceE2ETests: AereE2ETestCase {
         let app = AereAppController.shared
         let opened = try await openTabAndWait(fixtureURL("/page-a?title=OldSelection"))
         let old = try XCTUnwrap(opened as? WebKitTab)
-        XCTAssertEqual(browser.currentSpace.selectedItemID, old.id)
+        // The first window shows another tab (a window keeps the one it shows loaded); the Space still remembers the old one.
+        _ = try await openTabAndWait(fixtureURL("/page-a?title=Shown"))
+        browser.workspace.setSelectedItem(old.id, in: browser.currentSpace)
         old.hibernate()
         XCTAssertFalse(old.isLoaded)
 

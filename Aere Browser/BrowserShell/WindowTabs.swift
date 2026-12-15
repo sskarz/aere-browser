@@ -259,6 +259,7 @@ final class WindowTabs {
         guard let space = workspace.space(id) else { return }
         noteLeavingSelection()
         currentSpaceID = id
+        waitsToWake = false
         workspace.setLastSpace(id)
         if let saved = space.selectedItemID, canShow(saved) {
             selectedItemID = saved
@@ -282,7 +283,9 @@ final class WindowTabs {
             waitsToWake = false
         }
         if let id = selectedItemID, !canShow(id) {
-            moveSelection(to: firstSelection(in: currentSpace))
+            let next = firstSelection(in: currentSpace)
+            // Another window on this Space may have something else selected, which the Space remembers: that stays.
+            if currentSpace.selectedItemID.map(canShow) == true { selectedItemID = next } else { moveSelection(to: next) }
             waitsToWake = false
         }
         if !waitsToWake { selectedTab?.wake() }

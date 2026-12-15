@@ -99,6 +99,17 @@ final class WindowTabsUnitTests: AereUnitTestCase {
         XCTAssertEqual(workspace.items[tab]?.tab?.isLoaded, true, "the window shows an empty page")
     }
 
+    func testAWindowBehindDoesntChangeWhatTheSpaceRemembers() throws {
+        let kept = open(1), closed = open(2)
+        _ = open(3)
+        let behind = FakeWindow(workspace: workspace)
+        behind.select(closed)
+        window.select(kept)
+        window.close(closed)
+        XCTAssertNotEqual(behind.selectedItemID, closed)
+        XCTAssertEqual(home.selectedItemID, kept, "the Space remembers what the window behind fell back to")
+    }
+
     /// A tab shown on purpose without its page (Aere opens a link first) stays that way until it is told to load.
     func testARestoredSelectionThatWaitsIsNotLoadedByAChange() {
         let tab = open(1)
@@ -106,6 +117,8 @@ final class WindowTabsUnitTests: AereUnitTestCase {
         window.tabs.selectWithoutWaking(tab)
         _ = open(2)
         XCTAssertEqual(workspace.items[tab]?.tab?.isLoaded, false)
+        window.tabs.wakeSelection()
+        XCTAssertEqual(workspace.items[tab]?.tab?.isLoaded, true)
     }
 
     // MARK: What a close or a delete selects
