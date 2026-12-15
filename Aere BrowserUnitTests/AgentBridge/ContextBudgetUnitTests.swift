@@ -27,6 +27,8 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
     }
 
     private func tokens(_ object: Any) -> Int { AgentMCPTools.estimatedTokens(object).tokens }
+    /// Plain text (JSONSerialization refuses a top-level string): its UTF-8 bytes / 3.5.
+    private func tokens(_ text: String) -> Int { Int((Double(text.utf8.count) / 3.5).rounded(.up)) }
 
     private func projectTools(_ names: [String]) -> [[String: Any]] { names.map(ProjectMCPTools.definition) }
 
