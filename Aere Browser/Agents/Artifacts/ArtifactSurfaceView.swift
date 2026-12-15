@@ -312,7 +312,7 @@ final class ArtifactPageWatcher: NSObject, WKScriptMessageHandler {
       // chose: no link is reported then.
       let pressed = '';
       const linkOf = (e) => {
-        const el = (e.composedPath?.() ?? [e.target]).find(n => n instanceof Element && n.matches?.('a[href], area[href]'));
+        const el = (e.composedPath?.() ?? [e.target]).find(n => n instanceof Element && n.matches?.('a[*|href], area[href]'));  // *|: also a drawing's xlink:href
         if (!el) return '';
         const raw = typeof el.href === 'string' ? el.href : (el.href?.baseVal ?? el.getAttribute('href') ?? el.getAttribute('xlink:href'));
         try { return raw ? new URL(raw, document.baseURI).href : ''; } catch { return ''; }

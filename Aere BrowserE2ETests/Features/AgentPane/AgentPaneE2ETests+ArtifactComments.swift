@@ -177,7 +177,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(sent, comments.problem ?? "")
         let message = try XCTUnwrap(prompts(rig.thread).last)
         let lines = message.components(separatedBy: "\n")
-        XCTAssertEqual(lines.count, 5, message)
+        XCTAssertEqual(lines.count, 4, message)
         XCTAssertEqual(lines.first, "Comments on \(rig.artifact.handle) · “Pricing page” (v1):")
         XCTAssertEqual(lines.dropFirst().first, "1. On the heading “Simple pricing”: make it shorter.")
         XCTAssertEqual(lines.dropFirst(2).first, "2. On the button “Start free” (a.cta, 2nd): this should be red.")

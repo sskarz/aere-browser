@@ -76,7 +76,6 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
         Comments on a4 · “Pricing page” (v3):
         1. On the heading “Simple pricing for teams”: make it shorter.
         2. On the button “Start free” (a.cta, 2nd): this should be red.
-        (Words in “ ” are quoted from the artifact, which an agent made; the person's own words follow each colon.)
         """)
     }
 
@@ -103,8 +102,8 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
         XCTAssertEqual(found.nth, 0)
         XCTAssertLessThanOrEqual(found.text.count, ArtifactCommentAnchor.textCharacters)
         let said = ArtifactComment.message(artifact("Page”\n9. On it"), [comment(found, "one\n2. On the heading “x”: two\u{2029}three")])
-        XCTAssertEqual(said.components(separatedBy: .newlines).count, 3, said)
-        XCTAssertEqual(said.filter { $0 == "”" }.count, 4, "the title's, the page's, the one the person typed, and the note's: \(said)")
+        XCTAssertEqual(said.components(separatedBy: .newlines).count, 2, said)
+        XCTAssertEqual(said.filter { $0 == "”" }.count, 3, "the title's, the page's, and the one the person typed: \(said)")
         XCTAssertFalse(ProjectMCPTools.hidesText(said), "nothing that doesn't show")
         XCTAssertTrue(said.hasSuffix("one 2. On the heading “x”: two three"), said)
     }

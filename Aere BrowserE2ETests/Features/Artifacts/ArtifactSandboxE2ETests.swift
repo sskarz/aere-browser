@@ -174,18 +174,22 @@ final class ArtifactSandboxE2ETests: AereE2ETestCase {
         let artifact = try await AereArtifacts.create(title: "Links", kind: .page, summary: "", payload: ArtifactFiles.payload(content: """
             <!doctype html><p><a id="here" href="\(target.absoluteString)">here</a></p><p><a id="blank" target="_blank" href="\(target.absoluteString)">blank</a></p>
             <p><a id="own" href="aere://artifact/x/y">own</a></p>
+            <svg width="240" height="120"><a href="\(target.absoluteString)"><rect id="svg" width="100" height="40"/></a>
+            <a xlink:href="\(target.absoluteString)"><rect id="xlink" y="60" width="100" height="40"/></a></svg>
             """, kind: .page), by: maker)
         let view = try await show(artifact)
         var opened: [URL] = []
         view.onLink = { opened.append($0) }
         let web = try XCTUnwrap(view.webView)
-        for (index, name) in ["#here", "#blank"].enumerated() {
+        // (The last two: links in an inline drawing, with SVG 2's href and the older xlink:href.)
+        let links = ["#here", "#blank", "#svg", "#xlink"]
+        for (index, name) in links.enumerated() {
             let clicked = try await clickElement(name, in: web)
             XCTAssertTrue(clicked)
             let told = await waitUntil { opened.count == index + 1 }
             XCTAssertTrue(told, "\(name): \(opened)")
         }
-        XCTAssertEqual(opened, [target, target])
+        XCTAssertEqual(opened, links.map { _ in target })
         XCTAssertEqual(web.url?.scheme, ArtifactSchemeHandler.scheme)
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/hit/click"), 0)
     }
