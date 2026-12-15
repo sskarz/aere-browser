@@ -10,10 +10,11 @@ final class ArtifactRenderUnitTests: AereUnitTestCase {
 
     func testTheCSPComesBeforeAnythingThePageHolds() {
         let meta = "<meta http-equiv=\"Content-Security-Policy\""
-        for html in ["<header>a</header><script>x()</script>", "<!-- <head> --><script>x()</script><head></head>", "<script>x()</script><!doctype html>", "", "plain"] {
+        for html in ["<header>a</header><script>x()</script>", "<!-- <head> --><script>x()</script><head></head>", "<script>x()</script><!doctype html>", "", "plain",
+                     "<!--><script>x()</script>--><!doctype html>", "<!-- a --><script>x()</script><!-- b --><!doctype html>", "<!doctype html"] {
             XCTAssertTrue(withMeta(html).hasPrefix(meta), html)
         }
-        for doctype in ["<!DOCTYPE html>", "\n <!doctype html>", "<!-- note <head> -->\n<!doctype html>"] {
+        for doctype in ["<!DOCTYPE html>", "\n <!doctype html>", "<!-- note <head> -->\n<!doctype html>", "<!-- a --> <!----><!-- b --!><!doctype html>"] {
             XCTAssertTrue(withMeta(doctype + "<script>x()</script>").hasPrefix(doctype + meta), doctype)
         }
     }
@@ -65,6 +66,50 @@ final class ArtifactRenderUnitTests: AereUnitTestCase {
         XCTAssertEqual(ArtifactRender.inline("![a](https://x.test/p.png)"), "<a href=\"https://x.test/p.png\">a</a>", "a web picture isn't loaded")
         XCTAssertFalse(ArtifactRender.inline("[a](https://x.test/\"onmouseover=\"b)").contains("\"onmouseover"))
         XCTAssertEqual(ArtifactRender.inline("snake_case_name and 2 * 3 * 4"), "snake_case_name and 2 * 3 * 4")
+    }
+
+    func testLabelsAndTargetsMayNest() {
+        XCTAssertEqual(ArtifactRender.inline("[a [b] c](https://x.test/w_(y)) z"), "<a href=\"https://x.test/w_(y)\">a [b] c</a> z")
+        XCTAssertEqual(ArtifactRender.inline("[![p](a.png)](https://x.test)"), "<a href=\"https://x.test\"><img alt=\"p\" src=\"a.png\"></a>")
+        XCTAssertEqual(ArtifactRender.inline("[**b**](<https://x.test> \"t\")"), "<a href=\"https://x.test\"><strong>b</strong></a>")
+        XCTAssertEqual(ArtifactRender.inline("[a] (b) [c"), "[a] (b) [c")
+        XCTAssertEqual(ArtifactRender.inline("see https://x.test/a. <https://y.test>"),
+                       "see <a href=\"https://x.test/a\">https://x.test/a</a>. <a href=\"https://y.test\">https://y.test</a>")
+    }
+
+    func testADocKeepsItsWholeTables() {
+        let columns = (1...15).map { "c\($0)" }
+        let table = "|" + columns.joined(separator: "|") + "|\n|" + columns.map { _ in "-" }.joined(separator: "|") + "|\n"
+            + (1...300).map { "| r\($0) |" }.joined(separator: "\n")
+        let html = ArtifactRender.docHTML(table)
+        XCTAssertTrue(html.contains(">c15</th>"))
+        XCTAssertTrue(html.contains(">r300</td><td colspan=\"14\"></td>"), "a short row is filled up")
+        XCTAssertFalse(html.contains("<p>"), "no row falls out of the table")
+        guard case .table(let header, let rows, _) = AgentPaneMarkdownParser.parse(table)[0] else { return XCTFail("a table") }
+        XCTAssertEqual([header.count, rows.count, rows[0].count], [12, 200, 12], "a chat's answer keeps its limits")
+    }
+
+    /// What an agent hands over is drawn without anyone asking (the thumbnail), so nothing it writes may take long.
+    func testHostileTextIsQuick() {
+        func quick(_ name: String, _ body: () -> Void) {
+            let start = ContinuousClock.now
+            body()
+            let took = start.duration(to: .now)
+            XCTAssertLessThan(took, .seconds(5), "\(name) took \(took)")
+        }
+        let size = 300_000
+        func fill(_ text: String) -> String { String(repeating: text, count: size / text.utf8.count) }
+        for text in ["[" + fill("[a](b) "), fill("["), fill("[a]("), fill("![a](b \""), fill("*a "), fill("**a"), fill("_a*b~~c`"), fill("` `` ``` "),
+                     fill("[[a]"), fill("\\["), fill("http://"), fill("http://."), fill("<"), fill("a"), fill("|a|b|\n|-|-|\n"), "|" + fill("a|") + "\n|" ] {
+            quick("doc \(text.prefix(12))") { _ = ArtifactRender.docHTML(text) }
+        }
+        quick("a wide table") { _ = ArtifactRender.docHTML(String(repeating: "|a", count: 200_000) + "|\n" + String(repeating: "|-", count: 200_000) + "|\n" + String(repeating: "|\n", count: 400_000)) }
+        for html in [fill("<!-- a -->"), fill("<!--"), fill("<!-- "), fill(" "), fill("<!-->")] {
+            quick("page \(html.prefix(12))") { _ = ArtifactSchemeHandler.withCSPMeta(Data(html.utf8)) }
+        }
+        for svg in [fill("<script"), fill("<script>"), fill("<foreignObject>"), fill(" on"), fill(" onload=\""), fill(" onload  ")] {
+            quick("svg \(svg.prefix(12))") { _ = ArtifactSchemeHandler.strippedSVG(Data(svg.utf8)) }
+        }
     }
 
     func testListsNest() {

@@ -168,7 +168,7 @@ extension AgentPaneController {
         case .catchUp:
             break
         case .artifact(let artifact):
-            if action == "manage" { browser?.showLibrary(); return }
+            if action == "manage" { browser?.showLibrary(section: .artifacts); return }
             guard let id = artifact.artifact else { return }
             if action == "openTab" { browser?.openArtifactTab(id) } else { browser?.openArtifact(id) }
         case .question(let thread, _, let request, _, _):

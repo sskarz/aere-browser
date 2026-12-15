@@ -11,6 +11,7 @@
 //
 
 import CryptoKit
+import Darwin
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -136,7 +137,7 @@ nonisolated enum ArtifactFiles {
         if isDirectory.boolValue {
             return try folderPayload(resolved, kind: kind, roots: resolvedRoots)
         }
-        return try filePayload(resolved, kind: kind)
+        return try filePayload(resolved, kind: kind, roots: resolvedRoots)
     }
 
     static func isInside(_ url: URL, _ root: URL) -> Bool {
@@ -151,12 +152,44 @@ nonisolated enum ArtifactFiles {
         return values.fileSize ?? 0
     }
 
-    private static func filePayload(_ url: URL, kind: ArtifactKind) throws -> ArtifactPayload {
+    /// The bytes of the file at `url` (its links already followed). (Security) The agent's own programs may swap the
+    /// file or a folder above it at any moment, so the checks are made on the file that was opened, not on its name: a
+    /// regular file (opening never waits for a pipe), inside one of `roots` where it really is, and at most `limit` bytes.
+    static func read(_ url: URL, limit: Int, roots: [URL]) throws -> Data {
+        let name = url.lastPathComponent
+        let file = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard file >= 0 else {
+            throw ArtifactRefusal(errno == ELOOP ? "\(name) changed while Aere read it. Try again." : "Aere couldn't read \(name): \(String(cString: strerror(errno))).")
+        }
+        defer { close(file) }
+        var facts = stat()
+        guard fstat(file, &facts) == 0, facts.st_mode & S_IFMT == S_IFREG else { throw ArtifactRefusal("\(name) isn't a regular file.") }
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard fcntl(file, F_GETPATH, &buffer) != -1 else { throw ArtifactRefusal("Aere couldn't read \(name).") }
+        let place = URL(fileURLWithPath: String(cString: buffer))
+        guard roots.contains(where: { isInside(place, realPlace($0)) }) else { throw ArtifactRefusal("\(name) is outside your working folder.") }
+        let tooBig = ArtifactRefusal("\(name) is over the limit for one file (20 MB, SVG 2 MB).")
+        guard facts.st_size <= limit else { throw tooBig }
+        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: false)
+        var data = Data()
+        while data.count <= limit, let more = try handle.read(upToCount: min(1 << 20, limit + 1 - data.count)), !more.isEmpty { data.append(more) }
+        guard data.count <= limit else { throw tooBig }  // it grew meanwhile
+        return data
+    }
+
+    /// `folder` as the system names it ("/private/tmp", which `resolvingSymlinksInPath` calls "/tmp").
+    private static func realPlace(_ folder: URL) -> URL {
+        guard let real = realpath(folder.path, nil) else { return folder }
+        defer { free(real) }
+        return URL(fileURLWithPath: String(cString: real))
+    }
+
+    private static func filePayload(_ url: URL, kind: ArtifactKind, roots: [URL]) throws -> ArtifactPayload {
         let size = try regularFileSize(url)
         let ext = url.pathExtension.lowercased()
         let limit = ext == "svg" ? ArtifactLimits.svgBytes : ArtifactLimits.fileBytes
         guard size <= limit else { throw ArtifactRefusal("\(url.lastPathComponent) is over the \(ext == "svg" ? "2" : "20") MB limit for one file.") }
-        let data = try Data(contentsOf: url)
+        let data = try read(url, limit: limit, roots: roots)
         switch kind {
         case .page:
             guard ["html", "htm"].contains(ext) else { throw ArtifactRefusal("A page needs an .html file, or a folder with index.html.") }
@@ -230,7 +263,14 @@ nonisolated enum ArtifactFiles {
         }
         guard found.contains(where: { $0.relative == entry }) else { throw ArtifactRefusal("No \(entry) in that folder.") }
         var files: [String: Data] = [:]
-        for item in found { files[item.relative] = try Data(contentsOf: item.url) }
+        var left = ArtifactLimits.versionBytes
+        for item in found {
+            let limit = item.relative.lowercased().hasSuffix(".svg") ? ArtifactLimits.svgBytes : ArtifactLimits.fileBytes
+            let data = try read(item.url, limit: limit, roots: roots)
+            left -= data.count
+            guard left >= 0 else { throw ArtifactRefusal("That folder is over 25 MB, the limit for one version.") }
+            files[item.relative] = data
+        }
         return ArtifactPayload(files: files, entry: entry)
     }
 
@@ -241,15 +281,22 @@ nonisolated enum ArtifactFiles {
         }
         guard payload.bytes <= ArtifactLimits.versionBytes else { throw ArtifactRefusal("Over 25 MB, the limit for one version.") }
         for (path, data) in payload.files {
-            guard isSafeRelative(path) else { throw ArtifactRefusal("\(path) isn't a name Aere can store.") }
+            guard isSafeRelative(path) else {
+                throw ArtifactRefusal("\(String(path.unicodeScalars.map { isUnseen($0) ? "?" : Character($0) })) isn't a name Aere can store.")
+            }
             let limit = path.lowercased().hasSuffix(".svg") ? ArtifactLimits.svgBytes : ArtifactLimits.fileBytes
             guard data.count <= limit else { throw ArtifactRefusal("\(path) is over the limit for one file (20 MB, SVG 2 MB).") }
         }
     }
 
-    /// A relative path with no `..`, no leading `/`, no empty or dot-only parts.
+    /// Line breaks and other characters that don't show: in a file's name they could pass for Aere's own words.
+    private static func isUnseen(_ scalar: Unicode.Scalar) -> Bool {
+        CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar)
+    }
+
+    /// A relative path with no `..`, no leading `/`, no empty or dot-only parts, and no line breaks or the like.
     static func isSafeRelative(_ path: String) -> Bool {
-        guard !path.isEmpty, !path.hasPrefix("/"), !path.contains("\\"), !path.contains("\0") else { return false }
+        guard !path.isEmpty, !path.hasPrefix("/"), !path.contains("\\"), !path.unicodeScalars.contains(where: isUnseen) else { return false }
         return path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { part in
             !part.isEmpty && part != "." && part != ".."
         }
@@ -316,7 +363,9 @@ nonisolated enum ArtifactFiles {
     static func payload(of artifactID: UUID, version: Int, entry: String, storage: URL) throws -> ArtifactPayload {
         var files: [String: Data] = [:]
         for item in list(artifactID, version: version, storage: storage) {
-            guard let data = data(artifactID, version: version, file: item.path, storage: storage) else { continue }
+            guard let data = data(artifactID, version: version, file: item.path, storage: storage) else {
+                throw ArtifactRefusal("\(item.path) of that version couldn't be read.")  // never a copy with a file missing
+            }
             files[item.path] = data
         }
         guard files[entry] != nil else { throw ArtifactRefusal("That version's files are missing.") }

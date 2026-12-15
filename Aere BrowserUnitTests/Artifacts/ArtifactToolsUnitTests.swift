@@ -119,6 +119,11 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         let read = await run("read_artifact", chat, "chat", ["artifact": "a1", "version": 2])
         XCTAssertTrue(read.text.contains("<h1>Two</h1>"), read.text)
         XCTAssertTrue(read.text.contains("v2 of 3"), read.text)
+        XCTAssertFalse(read.text.components(separatedBy: "<untrusted")[0].contains("Prices"), "the title is an agent's: inside the fence")
+        ArtifactMCPTools.pageErrors[try XCTUnwrap(AereArtifacts.artifact(named: "a1", projectID: nil, profileID: profile)).id] = ["x is undefined"]
+        defer { ArtifactMCPTools.pageErrors = [:] }
+        let (old, new) = (await run("read_artifact", chat, "chat", ["artifact": "a1", "version": 2]), await run("read_artifact", chat, "chat", ["artifact": "a1"]))
+        XCTAssertEqual([old, new].map { $0.text.contains("x is undefined") }, [false, true], "the errors are the latest version's")
         let list = await run("list_artifacts", chat, "chat", ["query": "prices"])
         XCTAssertTrue(list.text.contains("a1 · Prices · page · v3"), list.text)
         XCTAssertEqual(cards(chat).map(\.state), [.saved, .updated, .updated], "a card per version, none for no change, a rename or a read")
@@ -242,6 +247,56 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         let read = await run("read_artifact", chat, "chat", ["artifact": "a2"])
         XCTAssertTrue(read.text.contains("2"), read.text)
         fresh.close()
+    }
+
+    /// A quit in the middle of a create or of a delete leaves files no artifact owns: the next launch finishes the job, and
+    /// touches nothing it wasn't told of.
+    func testTheNextLaunchRemovesWhatAQuitLeft() async throws {
+        let file = scratch.appendingPathComponent("b.sqlite")
+        let (store, snapshot) = try await AereStore.open(at: file)
+        profile = try XCTUnwrap(snapshot.profiles.first?.id)
+        AereArtifacts.load(from: store)
+        let chat = makeChat()
+        _ = await run("create_artifact", chat, "chat", ["title": "Kept", "kind": "doc", "content": "k"])
+        let kept = try XCTUnwrap(AereArtifacts.artifact(named: "a1", projectID: nil, profileID: profile)).id
+        let (left, unknown) = (UUID(), UUID())
+        for id in [left, unknown] { try ArtifactFiles.write(ArtifactPayload(files: ["doc.md": Data("x".utf8)], entry: "doc.md"), artifactID: id, version: 1, storage: scratch) }
+        store.close()
+        AereArtifacts.resetForTests()
+        AereSettings.shared.defaults.set([left.uuidString, kept.uuidString], forKey: "aere.artifacts.toRemove")
+        let fresh = try await AereStore.open(at: file).0
+        defer { fresh.close() }
+        AereArtifacts.load(from: fresh)
+        await AereArtifacts.waitUntilLoaded()
+        for _ in 0..<200 where AereSettings.shared.defaults.stringArray(forKey: "aere.artifacts.toRemove") != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual([kept, left, unknown].map { ArtifactFiles.text($0, version: 1, file: "doc.md", storage: scratch) }, ["k", nil, "x"])
+    }
+
+    func testADeletedProfilesArtifactsGoWithTheirFiles() async throws {
+        let chat = makeChat()
+        _ = await run("create_artifact", chat, "chat", ["title": "T", "kind": "doc", "content": "x"])
+        let id = try XCTUnwrap(AereArtifacts.artifact(named: "a1", projectID: nil, profileID: profile)).id
+        AereArtifacts.profileWasDeleted(UUID())
+        XCTAssertNotNil(AereArtifacts.artifact(id), "another profile's stay")
+        AereArtifacts.profileWasDeleted(profile)
+        XCTAssertNil(AereArtifacts.artifact(id))
+        for _ in 0..<200 where ArtifactFiles.text(id, version: 1, file: "doc.md", storage: scratch) != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNil(ArtifactFiles.text(id, version: 1, file: "doc.md", storage: scratch))
+        let late = await run("create_artifact", chat, "chat", ["title": "Late", "kind": "doc", "content": "x"])
+        XCTAssertTrue(late.isError, "nothing is saved for a profile that is gone")
+    }
+
+    func testALatestVersionWithoutItsRowFallsBack() async throws {
+        let chat = makeChat()
+        _ = await run("create_artifact", chat, "chat", ["title": "T", "kind": "doc", "content": "1"])
+        _ = await run("update_artifact", chat, "chat", ["artifact": "a1", "note": "n", "content": "2"])
+        let artifact = try XCTUnwrap(AereArtifacts.artifact(named: "a1", projectID: nil, profileID: profile))
+        let rows = AereArtifacts.versions(of: artifact.id).map(\.record)
+        let storage = AereArtifacts.storageOverride
+        AereArtifacts.resetForTests()
+        AereArtifacts.storageOverride = storage
+        AereArtifacts.merge([artifact.record], [rows[0]])
+        XCTAssertEqual(AereArtifacts.artifact(artifact.id)?.latestVersion, 1)
     }
 
     /// Rows read before a change of this moment never undo it.

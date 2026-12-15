@@ -113,7 +113,8 @@ struct AereArtifactVersion: Equatable, Sendable {
         createdAt = record.createdAt
     }
 
-    init(artifactID: UUID, version: Int, madeBy: String, madeByAgent: String, note: String, payload: ArtifactPayload, at now: Date) {
+    init(artifactID: UUID, version: Int, madeBy: String, madeByAgent: String, note: String, payload: ArtifactPayload,
+         sha256: String, at now: Date) {
         self.artifactID = artifactID
         self.version = version
         self.madeBy = madeBy
@@ -121,7 +122,7 @@ struct AereArtifactVersion: Equatable, Sendable {
         self.note = note
         entry = payload.entry
         bytes = payload.bytes
-        sha256 = payload.sha256
+        self.sha256 = sha256
         createdAt = now
     }
 }
@@ -157,6 +158,8 @@ enum AereArtifacts {
     private static var creatingBytes: [UUID: Int64] = [:]
     /// Projects deleted while Aere runs: a create still being written for one saves nothing.
     private static var deletedProjects = Set<UUID>()
+    /// Profiles deleted while Aere runs (the same).
+    private static var deletedProfiles = Set<UUID>()
     /// Artifacts deleted while Aere runs.
     private static var deleted = Set<UUID>()
     /// The store's rows are in `all` (until then an artifact that isn't there may only not be read yet).
@@ -260,20 +263,31 @@ enum AereArtifacts {
                                     number: number, title: cleanTitle(title), kind: kind,
                                     summary: clip(summary, ArtifactLimits.summaryCharacters), madeBy: maker.label,
                                     madeByAgent: maker.agent, at: now)
-        let version = AereArtifactVersion(artifactID: artifact.id, version: 1, madeBy: maker.label, madeByAgent: maker.agent,
-                                          note: "", payload: payload, at: now)
         let storage = storage
         let id = artifact.id
-        try await Task.detached(priority: .userInitiated) { try ArtifactFiles.write(payload, artifactID: id, version: 1, storage: storage) }.value
-        if let project = maker.projectID, deletedProjects.contains(project) {
-            Task.detached(priority: .utility) { ArtifactFiles.remove(id, storage: storage) }
-            throw ArtifactRefusal("The project was deleted.")
+        setToRemove(id, true)  // until it has its row: should Aere quit now, the files go at the next launch
+        let hash: String
+        do {
+            hash = try await Task.detached(priority: .userInitiated) {
+                try ArtifactFiles.write(payload, artifactID: id, version: 1, storage: storage)
+                return payload.sha256
+            }.value
+        } catch {
+            removeFiles(id)
+            throw error
         }
+        if maker.projectID.map(deletedProjects.contains) ?? false || deletedProfiles.contains(maker.profileID) {
+            removeFiles(id)
+            throw ArtifactRefusal("The \(deletedProfiles.contains(maker.profileID) ? "profile" : "project") was deleted.")
+        }
+        let version = AereArtifactVersion(artifactID: artifact.id, version: 1, madeBy: maker.label, madeByAgent: maker.agent,
+                                          note: "", payload: payload, sha256: hash, at: now)
         artifact.updatedAt = Date()
         all[artifact.id] = artifact
         versions[artifact.id] = [version]
         recent[artifact.id] = [now]
         save(artifact, version)
+        setToRemove(id, false)
         post(artifact.id)
         return artifact
     }
@@ -315,17 +329,18 @@ enum AereArtifacts {
         }
     }
 
-    /// A new version made by `change` from the latest one's files (and nothing lands in between).
+    /// A new version made by `change` (off the main thread: the files may be large) from the latest one's files, and
+    /// nothing lands in between.
     static func edit(_ id: UUID, note: String, by maker: ArtifactMaker,
-                     change: (ArtifactPayload, AereArtifactVersion) throws -> ArtifactPayload) async throws -> UpdateResult {
+                     change: @escaping @Sendable (ArtifactPayload, AereArtifactVersion) throws -> ArtifactPayload) async throws -> UpdateResult {
         try await serially(id) {
             guard let artifact = artifact(id) else { throw ArtifactRefusal(goneText(id)) }
             guard let latest = version(artifact.latestVersion, of: id) else { throw ArtifactRefusal("\(artifact.handle)'s files are missing.") }
             let storage = storage
             let payload = try await Task.detached(priority: .userInitiated) {
-                try ArtifactFiles.payload(of: id, version: latest.version, entry: latest.entry, storage: storage)
+                try change(ArtifactFiles.payload(of: id, version: latest.version, entry: latest.entry, storage: storage), latest)
             }.value
-            return try await updateNow(id, payload: try change(payload, latest), note: note, title: nil, summary: nil, by: maker)
+            return try await updateNow(id, payload: payload, note: note, title: nil, summary: nil, by: maker)
         }
     }
 
@@ -333,6 +348,7 @@ enum AereArtifacts {
 
     private static func updateNow(_ id: UUID, payload: ArtifactPayload?, note: String, title: String?, summary: String?,
                                   by maker: ArtifactMaker) async throws -> UpdateResult {
+        let hash = payload == nil ? nil : await Task.detached(priority: .userInitiated) { payload?.sha256 }.value
         guard let artifact = artifact(id) else { throw ArtifactRefusal(goneText(id)) }
         /// The new title and summary on the artifact as it is now (the person may rename it while a version is written).
         func named(_ artifact: AereArtifact) -> AereArtifact {
@@ -342,7 +358,7 @@ enum AereArtifacts {
             return artifact
         }
         if let payload { try ArtifactFiles.check(payload) }
-        guard let payload, version(artifact.latestVersion, of: id)?.sha256 != payload.sha256 else {
+        guard let payload, let hash, version(artifact.latestVersion, of: id)?.sha256 != hash else {
             var next = named(artifact)
             guard next != artifact else { return .unchanged(artifact) }
             next.updatedAt = Date()
@@ -373,7 +389,7 @@ enum AereArtifacts {
         // Counted only once it is saved: a write that failed doesn't use up the minute.
         recent[id] = lastMinute + [now]
         let version = AereArtifactVersion(artifactID: id, version: number, madeBy: maker.label, madeByAgent: maker.agent,
-                                          note: clip(note, ArtifactLimits.noteCharacters), payload: payload, at: now)
+                                          note: clip(note, ArtifactLimits.noteCharacters), payload: payload, sha256: hash, at: now)
         var current = named(found)
         current.latestVersion = number
         current.updatedAt = Date()
@@ -400,10 +416,12 @@ enum AereArtifacts {
 
     /// (The person) "Make this the latest": copies an old version forward as a new one.
     static func makeLatest(_ id: UUID, version: Int, by maker: ArtifactMaker) async throws -> UpdateResult {
-        guard let old = self.version(version, of: id) else { throw ArtifactRefusal("That version isn't kept any more.") }
-        let storage = storage
-        let payload = try await Task.detached { try ArtifactFiles.payload(of: id, version: version, entry: old.entry, storage: storage) }.value
-        return try await update(id, payload: payload, note: "Back to v\(version)", title: nil, summary: nil, by: maker)
+        try await serially(id) {  // an agent's update can't drop that version while it is read
+            guard let old = self.version(version, of: id) else { throw ArtifactRefusal("That version isn't kept any more.") }
+            let storage = storage
+            let payload = try await Task.detached { try ArtifactFiles.payload(of: id, version: version, entry: old.entry, storage: storage) }.value
+            return try await updateNow(id, payload: payload, note: "Back to v\(version)", title: nil, summary: nil, by: maker)
+        }
     }
 
     /// (The person) Renames it; no new version.
@@ -434,8 +452,7 @@ enum AereArtifacts {
         deleted.insert(id)
         hidden.remove(id)
         store?.deleteArtifact(id: id)
-        let storage = storage
-        Task.detached(priority: .utility) { ArtifactFiles.remove(id, storage: storage) }
+        removeFiles(id)
         post(id)
     }
 
@@ -444,6 +461,51 @@ enum AereArtifacts {
         deletedProjects.insert(projectID)
         for artifact in all.values where artifact.projectID == projectID { delete(artifact.id) }
         setLastNumber(nil, scope: projectID.uuidString)
+    }
+
+    /// Every artifact of a deleted profile (its projects' too), files included.
+    static func profileWasDeleted(_ profileID: UUID) {
+        deletedProfiles.insert(profileID)
+        for artifact in all.values where artifact.profileID == profileID {
+            delete(artifact.id)
+            setLastNumber(nil, scope: scopeKey(artifact.projectID, profileID))
+        }
+        setLastNumber(nil, scope: scopeKey(nil, profileID))
+    }
+
+    // MARK: Files to remove
+
+    /// Artifacts whose files must go: deleted ones until that is done, and new ones until their row is saved. Kept over a
+    /// quit or a crash and finished at the next launch (`finishRemovals`). Nothing else on disk is ever swept, so a lost
+    /// or restored database never costs the person a file.
+    private static let toRemoveKey = "aere.artifacts.toRemove"
+    /// The ones put there since Aere started: this run looks after them itself.
+    private static var markedThisRun = Set<UUID>()
+
+    private static func setToRemove(_ id: UUID, _ remove: Bool) {
+        var ids = AereSettings.shared.defaults.stringArray(forKey: toRemoveKey) ?? []
+        ids.removeAll { $0 == id.uuidString }
+        if remove {
+            ids.append(id.uuidString)
+            markedThisRun.insert(id)
+        }
+        AereSettings.shared.defaults.set(ids.isEmpty ? nil : ids, forKey: toRemoveKey)
+    }
+
+    private static func removeFiles(_ id: UUID) {
+        setToRemove(id, true)
+        let storage = storage
+        Task {
+            await Task.detached(priority: .utility) { ArtifactFiles.remove(id, storage: storage) }.value
+            setToRemove(id, false)
+        }
+    }
+
+    /// (Once the rows were read) What the last run didn't get to. One that did get its row stays.
+    private static func finishRemovals(_ ids: [UUID]) {
+        for id in ids {
+            if all[id] == nil { removeFiles(id) } else { setToRemove(id, false) }
+        }
     }
 
     // MARK: Loading
@@ -463,19 +525,20 @@ enum AereArtifacts {
         isLoaded = false
         self.store = store
         for (id, artifact) in all {
-            store.saveArtifact(artifact.record)
-            for version in versions(of: id) { store.saveArtifactVersion(version.record) }
+            store.saveArtifact(artifact.record, versions: versions(of: id).map(\.record))
         }
         unsaved = []
         ArtifactThumbnailer.start()
         ArtifactComments.start()
         let storage = storage
         Task.detached(priority: .utility) { ArtifactFiles.sweepIncoming(storage: storage) }
+        let left = (AereSettings.shared.defaults.stringArray(forKey: toRemoveKey) ?? []).compactMap(UUID.init(uuidString:)).filter { !markedThisRun.contains($0) }
         loading = Task { @MainActor in
             let records = await store.artifacts()
             let found = await store.artifactVersions()
             guard self.store === store else { return }  // another store was opened meanwhile
-            merge(records, found)
+            merge(records ?? [], found)
+            if records != nil { finishRemovals(left) }
             isLoaded = true
             loading = nil
             post(nil)
@@ -486,11 +549,10 @@ enum AereArtifacts {
     /// newer than its rows, so what is in memory stays and what was deleted stays gone.
     static func merge(_ records: [ArtifactRecord], _ found: [ArtifactVersionRecord]) {
         for record in records where all[record.id] == nil {
-            if deleted.contains(record.id) || record.projectID.map(deletedProjects.contains) ?? false {
+            if deleted.contains(record.id) || record.projectID.map(deletedProjects.contains) ?? false || deletedProfiles.contains(record.profileID) {
                 deleted.insert(record.id)
                 store?.deleteArtifact(id: record.id)
-                let (id, storage) = (record.id, storage)
-                Task.detached(priority: .utility) { ArtifactFiles.remove(id, storage: storage) }
+                removeFiles(record.id)
             } else {
                 all[record.id] = AereArtifact(record: record)
             }
@@ -499,6 +561,8 @@ enum AereArtifacts {
             let here = versions[id] ?? []
             let known = Set(here.map(\.version))
             versions[id] = (here + rows.filter { !known.contains($0.version) }.map(AereArtifactVersion.init(record:))).sorted { $0.version < $1.version }
+            // A latest version without its row can't be shown: the newest that has one is the latest.
+            if let newest = versions[id]?.last?.version, let latest = all[id]?.latestVersion, version(latest, of: id) == nil { all[id]?.latestVersion = newest }
         }
     }
 
@@ -513,8 +577,7 @@ enum AereArtifacts {
             unsaved.insert(artifact.id)
             return
         }
-        store.saveArtifact(artifact.record)
-        if let version { store.saveArtifactVersion(version.record) }
+        store.saveArtifact(artifact.record, versions: version.map { [$0.record] } ?? [])
     }
 
     static func resetForTests() {
@@ -524,6 +587,8 @@ enum AereArtifacts {
         creating = [:]
         creatingBytes = [:]
         deletedProjects = []
+        deletedProfiles = []
+        markedThisRun = []
         deleted = []
         unsaved = []
         isLoaded = false
@@ -531,6 +596,7 @@ enum AereArtifacts {
         loading = nil
         recent = [:]
         AereSettings.shared.defaults.removeObject(forKey: numbersKey)
+        AereSettings.shared.defaults.removeObject(forKey: toRemoveKey)
         hidden = []
         store = nil
         ArtifactComments.resetForTests()
@@ -543,12 +609,17 @@ enum AereArtifacts {
     }
 
     static func cleanTitle(_ title: String) -> String {
-        let line = title.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
+        let line = oneLine(title)
         return line.isEmpty ? "Untitled" : String(line.prefix(ArtifactLimits.titleCharacters))
     }
 
     static func clip(_ text: String, _ limit: Int) -> String {
-        String(text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ").prefix(limit))
+        String(oneLine(text).prefix(limit))
+    }
+
+    /// `text` with every kind of line break as a space.
+    private static func oneLine(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: .newlines).joined(separator: " ")
     }
 
     private static func post(_ id: UUID?) {

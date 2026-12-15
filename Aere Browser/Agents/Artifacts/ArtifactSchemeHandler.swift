@@ -156,22 +156,85 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     /// at the very start. Never looks for <head>: one in a comment or a <header> would fool it, and the parser opens the
     /// head for a leading <meta> by itself.
     nonisolated static func withCSPMeta(_ data: Data) -> Data {
-        guard var html = String(data: data, encoding: .utf8) else { return data }
-        if html.unicodeScalars.first == "\u{FEFF}" { html.unicodeScalars.removeFirst() }  // the charset is in the header
+        guard String(data: data, encoding: .utf8) != nil else { return data }
+        var html = [UInt8](data)
+        if html.starts(with: [0xEF, 0xBB, 0xBF]) { html.removeFirst(3) }  // a byte order mark: the charset is in the header
         let meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
-        let doctype = html.range(of: "^\\s*(<!--[\\s\\S]*?-->\\s*)*<!doctype[^>]*>", options: [.regularExpression, .caseInsensitive])
-        html.insert(contentsOf: meta, at: doctype?.upperBound ?? html.startIndex)
-        return Data(html.utf8)
+        html.insert(contentsOf: Array(meta.utf8), at: doctypeEnd(html))
+        return Data(html)
     }
 
-    /// An SVG shown as a diagram: scripts, event handlers and foreign objects removed.
-    nonisolated static func strippedSVG(_ data: Data) -> Data {
-        guard var text = String(data: data, encoding: .utf8) else { return Data() }
-        for pattern in ["<script[\\s\\S]*?</script\\s*>", "<script[^>]*/>", "<foreignObject[\\s\\S]*?</foreignObject\\s*>",
-                        "\\son[a-zA-Z]+\\s*=\\s*\"[^\"]*\"", "\\son[a-zA-Z]+\\s*=\\s*'[^']*'", "javascript:"] {
-            text = text.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
+    /// Where a leading doctype (after spaces and comments) ends; 0: there is none. Comments end where the HTML parser
+    /// ends them (`<!-->` is a whole one), so nothing the page holds is ever taken for part of a comment. One pass.
+    nonisolated private static func doctypeEnd(_ html: [UInt8]) -> Int {
+        var at = 0
+        while true {
+            while at < html.count, [0x20, 0x09, 0x0A, 0x0C, 0x0D].contains(html[at]) { at += 1 }
+            if html.matches("<!--", at: at) {
+                var end = at + 2
+                while end < html.count, !html.matches("-->", at: end), end < at + 4 || !html.matches("--!>", at: end) { end += 1 }
+                guard end < html.count else { return 0 }
+                at = end + (html.matches("-->", at: end) ? 3 : 4)
+            } else if html.matches("<!doctype", at: at) {
+                return html[at...].firstIndex(of: UInt8(ascii: ">")).map { $0 + 1 } ?? 0
+            } else {
+                return 0
+            }
         }
-        return Data(text.utf8)
+    }
+
+    /// An SVG shown as a diagram: scripts, event handlers and foreign objects removed (it is only ever an `<img>`, which
+    /// runs nothing; this is the second lock). One pass, so no file can make it slow.
+    nonisolated static func strippedSVG(_ data: Data) -> Data {
+        guard String(data: data, encoding: .utf8) != nil else { return Data() }
+        let svg = [UInt8](data)
+        var kept: [UInt8] = []
+        kept.reserveCapacity(svg.count)
+        var at = 0
+        var unclosed = Set<UInt8>()  // a quote that has no partner further on
+        while at < svg.count {
+            let byte = svg[at]
+            if byte == UInt8(ascii: "<"), let name = ["script", "foreignobject"].first(where: { svg.matches("<" + $0, at: at) }) {
+                guard let tagEnd = svg[at...].firstIndex(of: UInt8(ascii: ">")) else { break }
+                at = tagEnd + 1
+                if svg[tagEnd - 1] == UInt8(ascii: "/") { continue }
+                // Up to its closing tag; with none, the rest of the file goes.
+                while at < svg.count, !svg.matches("</" + name, at: at) { at += 1 }
+                at = svg[at...].firstIndex(of: UInt8(ascii: ">")).map { $0 + 1 } ?? svg.count
+                continue
+            }
+            if svg.isSpace(at), let end = handlerEnd(svg, at, &unclosed) {
+                at = end
+                continue
+            }
+            if svg.matches("javascript:", at: at) {
+                at += "javascript:".utf8.count
+                continue
+            }
+            kept.append(byte)
+            at += 1
+        }
+        return Data(kept)
+    }
+
+    /// Where the event handler (` onload="…"`) that starts with the space at `start` ends.
+    nonisolated private static func handlerEnd(_ svg: [UInt8], _ start: Int, _ unclosed: inout Set<UInt8>) -> Int? {
+        guard svg.matches("on", at: start + 1) else { return nil }
+        var at = start + 3
+        let name = at
+        while at < svg.count, (0x61...0x7A).contains(svg[at] | 0x20) { at += 1 }
+        guard at > name else { return nil }
+        while svg.isSpace(at) { at += 1 }
+        guard at < svg.count, svg[at] == UInt8(ascii: "=") else { return nil }
+        at += 1
+        while svg.isSpace(at) { at += 1 }
+        guard at < svg.count, svg[at] == UInt8(ascii: "\"") || svg[at] == UInt8(ascii: "'"), !unclosed.contains(svg[at]) else { return nil }
+        let quote = svg[at]
+        guard let end = svg[(at + 1)...].firstIndex(of: quote) else {
+            unclosed.insert(quote)
+            return nil
+        }
+        return end + 1
     }
 }
 
@@ -287,4 +350,20 @@ enum ArtifactKit {
         hr { border: 0; border-top: 1px solid var(--aere-ink-faint); }
         """
     }
+}
+
+private extension [UInt8] {
+    /// Whether `word` (ASCII, lowercase) stands at `index`, in any case.
+    nonisolated func matches(_ word: String, at index: Int) -> Bool {
+        guard index >= 0, index + word.utf8.count <= count else { return false }
+        var at = index
+        for byte in word.utf8 {
+            let here = self[at]
+            guard here == byte || ((0x41...0x5A).contains(here) && here | 0x20 == byte) else { return false }
+            at += 1
+        }
+        return true
+    }
+
+    nonisolated func isSpace(_ index: Int) -> Bool { index < count && [0x20, 0x09, 0x0A, 0x0B, 0x0C, 0x0D].contains(self[index]) }
 }

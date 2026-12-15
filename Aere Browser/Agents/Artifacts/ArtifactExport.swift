@@ -153,9 +153,8 @@ enum ArtifactExport {
                 throw ArtifactRefusal("That version’s file is missing.")
             }
             if format == .png, !entry.lowercased().hasSuffix(".png") {
-                guard let png = NSBitmapImageRep(data: file)?.representation(using: .png, properties: [:]) else {
-                    throw ArtifactRefusal("The image couldn’t be read.")
-                }
+                let png = await Task.detached(priority: .userInitiated) { NSBitmapImageRep(data: file)?.representation(using: .png, properties: [:]) }.value
+                guard let png else { throw ArtifactRefusal("The image couldn’t be read.") }
                 data = png
             } else {
                 data = file
