@@ -60,7 +60,9 @@ final class LinkCleaningE2ETests: AereE2ETestCase {
             XCTAssertTrue(clicked)
             let found = await waitUntil(timeout: 10) {
                 guard let opened = browser.selectedTab, opened.id != tab.id else { return false }
-                return opened.state.url?.path() == "/lc/article"
+                // Loaded, not just there: the new tab has the raw address for a moment, until Aere cancels it and loads the
+                // clean one (the server never gets the raw one: checked below).
+                return opened.state.url?.path() == "/lc/article" && !opened.state.isLoading && opened.state.title == "Article"
             }
             XCTAssertTrue(found, "New tab: \(String(describing: browser.selectedTab?.state.url)) popups=\((tab as? WebKitTab)?.popupRequestCount ?? -1)")
             XCTAssertEqual(browser.selectedTab?.state.url?.query(), "id=8")
