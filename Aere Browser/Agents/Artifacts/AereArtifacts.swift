@@ -144,6 +144,8 @@ enum AereArtifacts {
     private(set) static var all: [UUID: AereArtifact] = [:]
     private(set) static var versions: [UUID: [AereArtifactVersion]] = [:]
     private static weak var store: AereStore?
+    /// The store's artifacts have been read (an address opened before that waits; after it, a missing one was deleted).
+    private(set) static var isLoaded = false
     /// (Tests) Where the files go instead of the launch's storage folder.
     static var storageOverride: URL?
     /// Version numbers handed out to a write still running (so two updates at once get v4 and v5).
@@ -357,6 +359,7 @@ enum AereArtifacts {
         guard !workspace.isIncognito, let store = workspace.store, store !== self.store else { return }
         all = [:]
         versions = [:]
+        isLoaded = false
         self.store = store
         ArtifactThumbnailer.start()
         let storage = storage
@@ -364,8 +367,11 @@ enum AereArtifacts {
         Task { @MainActor in
             for record in await store.artifacts() where all[record.id] == nil { all[record.id] = AereArtifact(record: record) }
             for record in await store.artifactVersions() where all[record.artifactID] != nil {
+                // (Made while the store was being read: already here.)
+                guard versions[record.artifactID]?.contains(where: { $0.version == record.version }) != true else { continue }
                 versions[record.artifactID, default: []].append(AereArtifactVersion(record: record))
             }
+            isLoaded = true
             post(nil)
         }
     }
@@ -378,6 +384,7 @@ enum AereArtifacts {
         recent = [:]
         hidden = []
         store = nil
+        isLoaded = false
     }
 
     // MARK: Helpers

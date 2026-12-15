@@ -582,6 +582,11 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     func load(_ requested: URL, fromExtension: Bool, headers: [String: String]) {
         // (M7) Script URLs never come in through the address path (see AddressResolver).
         guard !isClosed, requested.scheme?.lowercased() != "javascript" else { return }
+        // (Agent experience PR C) Aere's own addresses never reach WebKit: the window opens them in their own tab.
+        guard !ArtifactAddress.isAere(requested) else {
+            blockedNavigationCount += 1
+            return
+        }
         // (Privacy) Typed text without a scheme whose host fell back to http earlier goes straight to http.
         let url = privacyNavigation.addressToLoad(requested, tab: self)
         if webView == nil {
@@ -1455,6 +1460,12 @@ extension WebKitTab: WKNavigationDelegate {
 
     private func decideNavigationActionPolicy(_ webView: WKWebView, _ navigationAction: WKNavigationAction,
                                               _ decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        // (Agent experience PR C) A page can't open Aere's own addresses (a link, a script, a redirect, a frame), nor
+        // offer them to another app.
+        if ArtifactAddress.isAere(navigationAction.request.url) {
+            blockedNavigationCount += 1
+            return decisionHandler(.cancel)
+        }
         // A link the user clicks after stopping is a new request, never the stopped one.
         if let requested = stopRequestedAt, navigationAction.targetFrame?.isMainFrame ?? true,
            navigationAction.navigationType != .linkActivated, navigationAction.navigationType != .formSubmitted {
@@ -2006,6 +2017,11 @@ extension WebKitTab: WKUIDelegate {
         popupRequestCount += 1
         lastPopupKeptOpener = Self.opensWithOpener(navigationAction)
         guard let engine, let host, !isClosed else { return nil }
+        // (Agent experience PR C) Nor open them in a new window.
+        if ArtifactAddress.isAere(navigationAction.request.url) {
+            blockedNavigationCount += 1
+            return nil
+        }
         // (M18) Pop-ups of an agent-controlled tab are gated (and answered at once: WebKit waits for no card here).
         guard agentAllowsPopup(navigationAction) else { return nil }
         if let url = navigationAction.request.url, Self.isPeekClick(navigationAction),
