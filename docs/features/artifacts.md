@@ -27,6 +27,10 @@ Aere adds tools, a skill file and UI. It changes nothing about how a harness run
 
 Metadata is in AereStore (schema v32). Files are in `<storage>/Artifacts/<artifact-id>/v<version>/` (folders 0700, files 0600), written to a temporary folder and renamed into place, so a version is whole or absent.
 
+Files that must go (a deleted artifact's, a deleted profile's, or those of a new one that has no row yet) are noted in the `aere.artifacts.toRemove` default until they are gone, and the next launch finishes what a quit cut off. Nothing else on disk is swept, so a lost or restored database never costs the person a file.
+
+A `path` is checked on the file Aere opened (a regular file, really inside an allowed folder, within the limit), not on its name, because the agent's own programs can swap a file between a check and a read. Agent text is drawn without anyone asking (thumbnails), so it is read in one pass: no backtracking patterns, and a budget for a doc's closing marks (`SearchBudget`).
+
 An id is `a1`, `a2`… per project, or per profile for chats outside projects. A number is never used again: `a4` stays the one the person deleted, and the tools say so.
 
 ## Shelf and grid (the threads panel)
