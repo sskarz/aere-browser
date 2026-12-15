@@ -299,6 +299,13 @@ enum AgentPanePermissionText {
     /// its kind is an MCP call's, and its arguments are only ones that tool takes. Anything else: nil (the card shows
     /// the title and input as they are).
     static func aereTool(_ call: AgentChatToolCall) -> String? {
+        // (Play-test) Antigravity marks its MCP calls "execute"; only its envelope naming Aere's server counts then.
+        if call.kind.lowercased() == "execute", let wrapped = mcpEnvelope(call) {
+            if let allowed = aereToolArguments[wrapped.tool] {
+                return Set(wrapped.arguments.keys).isSubset(of: allowed) ? wrapped.tool : nil
+            }
+            return AgentTool(rawValue: wrapped.tool).map { AgentMCPTools.all.contains($0) } == true ? wrapped.tool : nil
+        }
         guard aereKinds.contains(call.kind.lowercased()) else { return nil }
         if let wrapped = mcpEnvelope(call) {
             if let allowed = aereToolArguments[wrapped.tool] {

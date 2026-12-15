@@ -216,7 +216,13 @@ extension AgentPaneE2ETests {
                                            detail: #"{"Arguments":{"url":"https://example.com"},"ServerName":"aere_5bf1d3d7","ToolName":"navigate"}"#)
         XCTAssertEqual(AgentPanePermissionText.present(agNavigate, agentName: "Antigravity"),
                        .init(title: "Antigravity wants to open a page in Aere", detail: "https://example.com", isProse: true))
-        let agAsk = AgentChatToolCall(id: "12", title: "MCP Tool ask_person", kind: "other", status: .pending,
+        // Antigravity marks them "execute".
+        let agExecute = AgentChatToolCall(id: "11b", title: "MCP Tool navigate", kind: "execute", status: .pending,
+                                          detail: #"{"Arguments":{"url":"https://example.org"},"ServerName":"aere_8d3aa237","ToolName":"navigate"}"#)
+        XCTAssertEqual(AgentPanePermissionText.present(agExecute, agentName: "Antigravity").title, "Antigravity wants to open a page in Aere")
+        let shellExecute = AgentChatToolCall(id: "11c", title: "navigate", kind: "execute", status: .pending, detail: #"{"command":"open x"}"#)
+        XCTAssertNil(AgentPanePermissionText.aereTool(shellExecute), "a command is never an Aere tool")
+        let agAsk = AgentChatToolCall(id: "12", title: "MCP Tool ask_person", kind: "execute", status: .pending,
                                       detail: #"{"Arguments":"{\"question\":\"Start a thread?\",\"options\":[\"Yes\",\"No\"]}","ServerName":"aere","ToolName":"ask_person"}"#)
         XCTAssertEqual(AgentPanePermissionText.present(agAsk, agentName: "Antigravity").title, "Antigravity wants to ask you something")
         XCTAssertEqual(AgentPanePermissionText.present(agAsk, agentName: "Antigravity").detail, "“Start a thread?”\nChoices: Yes · No")

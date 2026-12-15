@@ -20,7 +20,7 @@ final class AgentPaneCardRow: AgentPaneRowView {
     var onAction: ((AgentPaneCard, String) -> Void)?
     /// (2026-12-14) A question answered in the person's own words (its field and Send).
     var onWords: ((AgentPaneCard, [String]) -> Void)?
-    /// (2026-12-14) A waiting question's field for the person's own answer (`aere.card.<entry id>.other`), when it takes one.
+    /// (2026-12-14) A waiting question's field for the person's own answer (`aere.card.<entry id>.otherField`; its Send is `.other`), when it takes one.
     private(set) var otherField: NSTextField?
     private let heading = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10.5, weight: .bold), swatch: .inkSecondary, selectable: false)
     private let body = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5), selectable: true)
@@ -139,7 +139,7 @@ final class AgentPaneCardRow: AgentPaneRowView {
                     let field = NSTextField(frame: .zero)
                     field.placeholderString = question.options.isEmpty ? "Your answer…" : "Or your own answer…"
                     field.font = AereTheme.nsBodyFont(size: 12.5)
-                    field.identifier = NSUserInterfaceItemIdentifier("aere.card.\(entry.id).other")
+                    field.identifier = NSUserInterfaceItemIdentifier("aere.card.\(entry.id).otherField")
                     field.setAccessibilityLabel(field.placeholderString)
                     field.target = self
                     field.action = #selector(otherSubmitted(_:))

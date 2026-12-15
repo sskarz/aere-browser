@@ -268,7 +268,7 @@ extension AgentPaneE2ETests {
         row.frame = NSRect(x: 0, y: 0, width: 420, height: row.height(forWidth: 420))
         row.layoutSubtreeIfNeeded()
         let field = try XCTUnwrap(row.otherField, "an own-answer field")
-        XCTAssertEqual(field.identifier?.rawValue, "aere.card.\(entry.id).other")
+        XCTAssertEqual(field.identifier?.rawValue, "aere.card.\(entry.id).otherField")
         XCTAssertEqual(field.placeholderString, "Or your own answer…")
         XCTAssertNotNil(row.button(for: "choice.0"))
         XCTAssertNotNil(row.button(for: "other"), "Send")
