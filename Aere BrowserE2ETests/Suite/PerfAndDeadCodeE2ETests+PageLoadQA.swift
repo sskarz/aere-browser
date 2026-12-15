@@ -24,7 +24,8 @@ extension PerfAndDeadCodeE2ETests {
         let controller = try XCTUnwrap(tab.webView).configuration.userContentController
         let url = try XCTUnwrap(tab.webView?.url)
         services.tab(tab, willNavigateTo: url)
-        let kept = controller.userScripts
+        // A real copy: `userScripts` hands back a live view of the controller's list (a saved one changes with it).
+        let kept = controller.userScripts.map { $0 }
         XCTAssertFalse(kept.isEmpty)
         let rebuilds = services.userScriptRebuilds
         let skipped = services.unchangedUserScriptRebuilds

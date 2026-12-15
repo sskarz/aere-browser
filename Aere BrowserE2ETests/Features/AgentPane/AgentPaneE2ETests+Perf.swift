@@ -17,6 +17,7 @@ extension AgentPaneE2ETests {
                 AgentPaneRecentChats.clear()
             }
         }
+        _ = paneRig()
         let (controller, window) = try paneWindow()
         let space = controller.currentSpace
         let folder = try makePlainFolder("perf-site")
