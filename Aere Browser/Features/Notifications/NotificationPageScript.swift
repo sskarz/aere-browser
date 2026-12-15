@@ -63,7 +63,8 @@ nonisolated enum NotificationPageScript {
     /// The shim with `bake` as its starting permission (a JSON literal; origins are ASCII).
     static func source(bake: NotificationBake?) -> String {
         var literal = "null"
-        if let bake, let data = try? JSONSerialization.data(withJSONObject: ["o": bake.origin, "p": bake.permission.rawValue]),
+        if let bake, let data = try? JSONSerialization.data(withJSONObject: ["o": bake.origin, "p": bake.permission.rawValue],
+                                                             options: .sortedKeys),
            let text = String(data: data, encoding: .utf8) {
             literal = text
         }

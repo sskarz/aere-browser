@@ -662,7 +662,8 @@ final class WebAppCenter: NSObject, AerePageFeature, WKScriptMessageHandler {
     static func scopeScript(scope: URL) -> String {
         let origin = WebAppManifestParser.origin(of: scope) ?? ""
         let path = URLComponents(url: scope, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? "/"
-        let payload = (try? JSONSerialization.data(withJSONObject: ["origin": origin, "path": path.isEmpty ? "/" : path]))
+        let payload = (try? JSONSerialization.data(withJSONObject: ["origin": origin, "path": path.isEmpty ? "/" : path],
+                                                       options: .sortedKeys))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         return """
             (() => {

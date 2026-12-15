@@ -338,7 +338,7 @@ nonisolated enum ExtendedCssEngine {
             return obj
         }
         guard !payload.isEmpty,
-              let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
+              let data = try? JSONSerialization.data(withJSONObject: payload, options: .sortedKeys),
               let json = String(data: data, encoding: .utf8) else {
             return nil
         }

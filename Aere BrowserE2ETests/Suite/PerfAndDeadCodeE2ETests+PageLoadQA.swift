@@ -71,6 +71,37 @@ extension PerfAndDeadCodeE2ETests {
         XCTAssertFalse(WebContentServices.sameUserScripts([a], [a, b]))
     }
 
+    /// A script with a JSON payload must come out the same every time for the same answer: a dictionary's own order
+    /// differs from one copy to the next, and any difference makes the tab's scripts be sent to the page again.
+    func testPageLoadQAScriptSourcesAreTheSameEveryTimeTheyAreBuilt() throws {
+        let rules = FilterListConverter.convert("site.example##.ad:has-text(Sponsored)").extendedCss
+        XCTAssertFalse(rules.isEmpty)
+        let scope = try XCTUnwrap(URL(string: "https://app.example/mail/"))
+        let bake = NotificationBake(origin: "https://site.example", permission: .granted)
+        let builders: [(String, () -> String?)] = [
+            ("extension store", { ExtensionStorePageScript.script(fixtureHosts: [:], installedIDs: ["a", "b", "c"]).source }),
+            ("notifications", { NotificationPageScript.source(bake: bake) }),
+            ("web app scope", { WebAppCenter.scopeScript(scope: scope) }),
+            ("extended CSS", { ExtendedCssEngine.userScript(for: rules)?.source }),
+        ]
+        for (name, build) in builders {
+            // Dictionaries of the same shapes, kept alive between builds: each takes the storage the last build freed, so the
+            // next build's dictionary gets other storage (its order depends on the address).
+            var kept: [Any] = []
+            var sources: Set<String> = []
+            for index in 0..<200 {
+                let text = String(index)
+                kept.append(["a": text, "b": text])
+                kept.append(["a": text, "b": text, "c": text])
+                kept.append(["a": text, "b": text, "c": text, "d": text] as [String: Any])
+                kept.append(["a": .cws, "b": .cws, "c": .amo] as [String: ExtensionStorePageScript.HostMode])
+                sources.insert(try XCTUnwrap(build(), name))
+            }
+            XCTAssertEqual(sources.count, 1, "\(name): one source for one answer")
+            XCTAssertEqual(kept.count, 800)
+        }
+    }
+
     func testPageLoadQAFilterRegexCacheAnswersLikeAFreshCompile() throws {
         FilterRegexCache.reset()
         let patterns: [(String, NSRegularExpression.Options)] = [
