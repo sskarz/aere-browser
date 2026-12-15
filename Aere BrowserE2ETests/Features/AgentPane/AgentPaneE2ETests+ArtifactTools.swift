@@ -13,7 +13,10 @@ extension AgentPaneE2ETests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         AereArtifacts.resetForTests()
         AereArtifacts.storageOverride = folder.appendingPathComponent("Artifacts", isDirectory: true)
-        ProjectSkill.homeOverride = folder.appendingPathComponent("home", isDirectory: true)
+        // (The installer never makes the home folder itself.)
+        let home = folder.appendingPathComponent("home", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        ProjectSkill.homeOverride = home
         addTeardownBlock {
             MainActor.assumeIsolated {
                 for id in Array(AereArtifacts.all.keys) { AereArtifacts.delete(id) }
