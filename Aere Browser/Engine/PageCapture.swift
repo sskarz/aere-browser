@@ -69,7 +69,8 @@ nonisolated struct RenderedCapture: Sendable {
     var png: Data
     var pixelWidth: Int
     var pixelHeight: Int
-    /// A PNG at most `CaptureImage.thumbnailWidth` px wide and `thumbnailMaxHeight` tall (the top of a tall page).
+    /// The whole picture, reduced to fit `CaptureImage.thumbnailMaxShortSide` / `thumbnailMaxPixels` (never cut: the
+    /// result card shows all of it, scrolling when its shape is extreme). The full PNG when it is small enough already.
     var thumbnail: Data
 }
 
@@ -109,8 +110,15 @@ nonisolated enum CaptureImage {
     static let pixelBudget: CGFloat = 40_000_000
     /// A region smaller than this (points, either side) is a click, not a capture.
     static let minimumRegion: CGFloat = 4
-    static let thumbnailWidth = 560
-    static let thumbnailMaxHeight = 420
+    /// (2026-12-14) The result card's picture keeps the whole capture, uniformly reduced: its shorter side at most this
+    /// (pixels)…
+    static let thumbnailMaxShortSide: CGFloat = 1_600
+    /// …and at most this many pixels, so a page capture 20 screens tall stays a light picture to draw.
+    static let thumbnailMaxPixels: CGFloat = 4_000_000
+    /// …except that the shorter side is kept at least this (or its own size): about 2x the card's width.
+    static let thumbnailMinShortSide: CGFloat = 900
+    /// Never more pixels than this, whatever the shape (about 48 MB decoded).
+    static let thumbnailHardMaxPixels: CGFloat = 12_000_000
 
     /// PNG bytes + thumbnail of `image` (nil if encoding failed).
     static func encode(_ image: CGImage) -> RenderedCapture? {
@@ -157,8 +165,30 @@ nonisolated enum CaptureImage {
         return context.makeImage()
     }
 
+    /// The thumbnail's pixel size for a picture of `width` × `height` px: the same shape, reduced (never enlarged) to
+    /// stay inside `thumbnailMaxShortSide` and `thumbnailMaxPixels`.
+    static func thumbnailSize(width: Int, height: Int) -> (width: Int, height: Int) {
+        let w = CGFloat(max(1, width)), h = CGFloat(max(1, height))
+        // The short side never drops under `thumbnailMinShortSide` for the pixel cap: a long page's scrolling preview is
+        // drawn at the card's width and must stay sharp there.
+        let budget = max((thumbnailMaxPixels / (w * h)).squareRoot(), thumbnailMinShortSide / min(w, h))
+        let scale = min(1, thumbnailMaxShortSide / min(w, h), budget, (thumbnailHardMaxPixels / (w * h)).squareRoot())
+        // The height follows the rounded width, so the shape is kept to the pixel.
+        let width = max(1, Int((w * scale).rounded()))
+        return (width, max(1, Int((h * CGFloat(width) / w).rounded())))
+    }
+
+    /// The whole picture reduced for the result card, or nil when it is small enough to be its own thumbnail (or
+    /// reducing failed): `encode` then uses the full PNG.
     static func thumbnailData(of image: CGImage) -> Data? {
-        reduced(image, maxWidth: thumbnailWidth, maxHeight: thumbnailMaxHeight).flatMap(pngData)
+        let size = thumbnailSize(width: image.width, height: image.height)
+        guard size.width < image.width || size.height < image.height else { return nil }
+        // Exactly `size` (the whole picture, never cut): deriving the height from the rounded width would drift a few
+        // pixels on a long page.
+        guard let context = bitmapContext(width: size.width, height: size.height) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: size.width, height: size.height))
+        return context.makeImage().flatMap(pngData)
     }
 
     /// (Add to Easel) The picture as a PNG a clip card can keep: at most `maxPixelWidth` wide and `maxBytes` of file.
