@@ -5524,5 +5524,5 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Symptom:** Open a mail or chat site, go to another view in it, and force quit Aere: the tab comes back on the address it first loaded, without the views visited since in its back list.
 - **Root Cause:** A tab's address and back/forward list were saved only when a load finished, or on a normal quit. A page that changes its own address (`history.pushState`, a #fragment) never finishes a load.
 - **Files / Symbols:** `Engine/WebKitTab.swift` (`syncState`), `TabHost.tabDidMoveWithinPage`, `Features/Workspace/Workspace.swift`.
-- **Fix / Mitigation:** Such a move saves the tab too, at most once every 2 seconds per tab. Every relaunch test missed this because ending a test session saves like a normal quit. Lesson: only killing the process tests what is saved without a quit.
-- **Verification:** `ForceQuitE2ETests.testTabsSurviveAForceQuit`.
+- **Fix / Mitigation:** Such a move saves the tab too, after 2 seconds, and up to 30 on a page that keeps moving. Back and Forward inside a page count as loading for a moment, so the move is reported when the loading ends. Every relaunch test missed this because ending a test session saves like a normal quit. Lesson: only killing the process tests what is saved without a quit.
+- **Verification:** `ForceQuitE2ETests`, `WorkspaceFoundBugsUnitTests.testAMoveWithinAPageIsSavedWithoutAQuit`.

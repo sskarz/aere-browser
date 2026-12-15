@@ -33,8 +33,9 @@ final class ForceQuitE2ETests: AereE2ETestCase {
         let copy = try await launchCopy(storageID: storageID, opening: [fixtureURL("/fq/first"), fixtureURL("/fq/app")])
         let expected: Set = [fixtureURL("/fq/second").absoluteString, fixtureURL("/fq/app/inbox").absoluteString]
         let saved = await waitUntil(timeout: 20) { self.savedTodayAddresses(root).isSuperset(of: expected) }
-        XCTAssertTrue(saved, "Saved without a quit: \(savedTodayAddresses(root)), expected \(expected)")
-        XCTAssertEqual(kill(copy, SIGKILL), 0)
+        let kept = savedTodayAddresses(root)
+        XCTAssertEqual(kill(copy, SIGKILL), 0)  // before the next check, which ends the test when it fails
+        XCTAssertTrue(saved, "Saved without a quit: \(kept), expected \(expected)")
         let gone = await waitUntil(timeout: 5) { kill(copy, 0) != 0 }
         XCTAssertTrue(gone, "The second copy is gone")
 
@@ -43,13 +44,41 @@ final class ForceQuitE2ETests: AereE2ETestCase {
         XCTAssertEqual(workspace.items[pinned]?.parentID, folder, "The pinned tab is in its folder")
         let today = workspace.items.values.filter { $0.section == .today && $0.kind == .tab }
         XCTAssertEqual(Set(today.compactMap { $0.url?.absoluteString }), expected, "Both tabs are back, where they were")
-        let second = try XCTUnwrap(today.first { $0.url?.path == "/fq/second" })
-        try browser.selectTab(id: second.id)
-        let tab = try XCTUnwrap(try browser.selectedTab)
-        let loaded = await waitForLoad(of: tab, title: "FQ Second")
-        XCTAssertTrue(loaded, "The page loads again")
-        XCTAssertTrue(tab.state.canGoBack, "With its back list")
+        for item in today {
+            try browser.selectTab(id: item.id)
+            let tab = try XCTUnwrap(try browser.selectedTab)
+            let loaded = await waitUntil(timeout: 10) { tab.isLoaded && !tab.state.isLoading && tab.state.url == item.url }
+            XCTAssertTrue(loaded, "\(item.url?.path ?? "?") loads again")
+            let canGoBack = await waitUntil(timeout: 5) { tab.state.canGoBack }
+            XCTAssertTrue(canGoBack, "\(item.url?.path ?? "?") has its back list")
+        }
         await assertTabsMatchWebKit()
+    }
+
+    /// Bug class: going back inside a web app isn't saved, so a crash brings back the view that was left. (Back marks the
+    /// tab as loading for a moment, which a script's own move does not.)
+    func testMovesWithinAPageAreSavedWithoutAQuit() async throws {
+        fixtureServer.registerRoute("/fq/mail") { _ in .html("<!doctype html><title>FQ Mail</title>") }
+        let storageID = UUID()
+        _ = relaunchSession(storageID: storageID)
+        let root = URL(fileURLWithPath: "/tmp/aere-uitest-\(storageID.uuidString)")
+        try browser.workspace.placeSaveDelay = 0.1  // it doubles with every move right after a save, as all of these are
+        let tab = try await openTabAndWait(fixtureURL("/fq/mail"))
+        func assertSaved(_ path: String, line: UInt = #line) async {
+            let address = fixtureURL(path).absoluteString
+            let saved = await waitUntil(timeout: 10) { self.savedTodayAddresses(root) == [address] }
+            XCTAssertTrue(saved, "Saved \(savedTodayAddresses(root)), expected \(address)", line: line)
+        }
+        _ = try await evaluateJavaScript("history.pushState({}, '', '/fq/mail/message'); 0", in: webView(of: tab))
+        await assertSaved("/fq/mail/message")
+        tab.goBack()
+        await assertSaved("/fq/mail")
+        tab.goForward()
+        await assertSaved("/fq/mail/message")
+        tab.load(fixtureURL("/fq/mail/message#reply"))
+        await assertSaved("/fq/mail/message#reply")
+        await assertTabsMatchWebKit()
+        await assertClosedTabsAreFreed()
     }
 
     /// Starts another copy of this app on `storageID`, behind everything, and returns its process id.
@@ -58,6 +87,8 @@ final class ForceQuitE2ETests: AereE2ETestCase {
     /// itself for a test host and opens no window.
     private func launchCopy(storageID: UUID, opening urls: [URL]) async throws -> pid_t {
         let storageFlag = "--ui-testing-storage-id=\(storageID.uuidString)"
+        // Not `defer`: a failed assertion ends the test without running it. Only this copy has this storage id.
+        addTeardownBlock { _ = try? await self.run("/usr/bin/pkill", ["-9", "-f", "--", storageFlag]) }
         _ = try run("/usr/bin/open", ["-n", "-g", "-a", Bundle.main.bundlePath] + urls.map(\.absoluteString)
             + ["--args", "--ui-testing", "--non-intrusive-testing", "--external-links-as-tabs", "--skip-onboarding", storageFlag])
         var found: pid_t?
@@ -67,9 +98,6 @@ final class ForceQuitE2ETests: AereE2ETestCase {
         }
         let pid = try XCTUnwrap(found, "The second copy started")
         guard pid > 1, pid != getpid() else { throw CocoaError(.executableNotLoadable) }
-        // Not `defer`: a failed assertion ends the test without running it.
-        let copy = NSRunningApplication(processIdentifier: pid)
-        addTeardownBlock { if let copy, !copy.isTerminated { copy.forceTerminate() } }
         return pid
     }
 

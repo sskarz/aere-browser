@@ -34,11 +34,13 @@ extension AereE2ETestCase {
     /// Bug class: the app's idea of a tab drifts from the page (a missed or late WebKit callback), so the sidebar, the
     /// Back button or the saved session is wrong.
     func assertTabsMatchWebKit(file: StaticString = #filePath, line: UInt = #line) async {
+        XCTAssertTrue(openWebKitTabs.contains { $0.webView != nil }, "No page was open", file: file, line: line)
         let agree = await waitUntil(timeout: 5) { self.differencesFromWebKit().isEmpty }
         XCTAssertTrue(agree, "The tabs differ from their pages: \(differencesFromWebKit().joined(separator: "; "))", file: file, line: line)
     }
 
-    /// Closes every tab and waits for its web view to go away. The test must not hold a web view itself.
+    /// Closes every tab as the sidebar's × does and waits for its web view to go away. The test must not hold a web view
+    /// itself. Only the web view is checked, not `WebKitTab`: most tests still hold the tab they opened.
     ///
     /// Bug class: a closed tab kept alive by a forgotten reference, which goes on using memory, the network or sound.
     func assertClosedTabsAreFreed(file: StaticString = #filePath, line: UInt = #line) async {
@@ -48,7 +50,10 @@ extension AereE2ETestCase {
         autoreleasepool {
             views = openWebKitTabs.compactMap { tab in tab.webView.map { Weak($0, tab.state.url?.path ?? "?") } }
             for controller in app.browserControllers {
-                for id in controller.workspace.items.values.filter({ $0.kind == .tab }).map(\.id) { controller.workspace.closeItem(id) }
+                for id in controller.workspace.items.values.filter({ $0.kind == .tab }).map(\.id) { 
+                    controller.closeTab(id: id)
+                    if controller.workspace.items[id] != nil { controller.workspace.closeItem(id) }  // pinned: × only puts it to sleep
+                }
             }
         }
         XCTAssertFalse(views.isEmpty, "No page was open", file: file, line: line)

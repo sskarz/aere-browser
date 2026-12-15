@@ -1276,6 +1276,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         return webView.fullscreenState != .notInFullscreen
     }
 
+    /// The address changed and the host hasn't heard of it.
+    private var hasUnreportedMove = false
+
     private func syncState() {
         guard !isClosed, let webView else { return }
         let oldTitle = state.title
@@ -1288,8 +1291,10 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         let newURL = webView.url ?? state.url
         // (M15b) What extensions hear through tabs.onUpdated.
         var changed: WKWebExtension.TabChangedProperties = []
-        let movedAddress = newURL != state.url
-        if movedAddress { changed.insert(.URL) }
+        if newURL != state.url {
+            changed.insert(.URL)
+            hasUnreportedMove = true
+        }
         if title != state.title { changed.insert(.title) }
         if webView.isLoading != state.isLoading { changed.insert(.loading) }
         if Workspace.origin(of: newURL) != Workspace.origin(of: state.url) {
@@ -1318,7 +1323,12 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         if state.title != oldTitle, !state.isLoading, !state.title.isEmpty {
             host?.tabDidChangeTitle(self)
         }
-        if movedAddress, !state.isLoading { host?.tabDidMoveWithinPage(self) }
+        // Back, Forward and a typed #fragment change the address while the tab counts as loading, so this waits for the end.
+        // After a real load it fires too; `tabDidFinishNavigation` follows at once and takes its place.
+        if hasUnreportedMove, !state.isLoading {
+            hasUnreportedMove = false
+            host?.tabDidMoveWithinPage(self)
+        }
         if !changed.isEmpty { Self.extensionEvents?.tab(self, didChange: changed) }
     }
 

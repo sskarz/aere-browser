@@ -562,8 +562,11 @@ nonisolated enum TestDataStoreLedger {
     /// Stores to sweep: listed, still on disk, not in `live` (this process's own), and whose test host is gone.
     static func staleIDs(excluding live: Set<UUID>) -> Set<UUID> {
         let me = getpid()
-        return Set(entries().filter { entry in
-            guard !live.contains(entry.id), isOnDisk(entry.id) else { return false }
+        let all = entries()
+        // A store can have several lines: one session opened by two processes (the force-quit test). One running is enough.
+        let inUse = Set(all.filter { entry in entry.pid.map { $0 != me && isRunning($0) } == true }.map(\.id))
+        return Set(all.filter { entry in
+            guard !live.contains(entry.id), !inUse.contains(entry.id), isOnDisk(entry.id) else { return false }
             guard let pid = entry.pid else { return true }
             return pid != me && !isRunning(pid)
         }.map(\.id))

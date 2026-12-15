@@ -101,6 +101,9 @@ final class SidebarItem {
     /// zoom it uses instead of `profileID`'s. Never saved: such a row isn't written to the store, so it doesn't come
     /// back after a relaunch with the person's cookies. Cleared when the person moves the tab to a profile.
     var dataProfileID: UUID?
+    /// (2026-12-15) A coming save of where the page moved within itself (`Workspace.tabDidMoveWithinPage`): the tab handle
+    /// it is for, when the last one ran and how long it had waited.
+    var placeSave: (pendingFor: ObjectIdentifier?, savedAt: Date, delay: TimeInterval) = (nil, .distantPast, 0)
     /// The profile whose website data the tab uses.
     var webDataProfileID: UUID { dataProfileID ?? profileID }
 
@@ -431,8 +434,10 @@ final class Workspace {
     private var observers: [WeakObserver] = []
     private var timers: [Timer] = []
     private var isShutDown = false
-    /// Tabs whose page moved within itself and whose place is about to be saved.
-    private var pendingPlaceSaves: Set<UUID> = []
+    /// How long a tab's place waits to be saved after its page moved within itself, and the longest that wait grows to on
+    /// a page that keeps moving (a map, an address that follows the scrolling).
+    var placeSaveDelay: TimeInterval = 2
+    static let placeSaveMaximumDelay: TimeInterval = 30
     private static let log = Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "workspace")
 
     private struct SiteKey: Hashable {
@@ -2632,6 +2637,10 @@ final class Workspace {
         tab.hibernate()
         BackgroundTabBudget.shared.tabSlept(item.id)
         if !isIncognito { store?.saveInteractionState(tab.captureInteractionState(), for: item.id) }
+        if item.placeSave.pendingFor != nil {
+            item.placeSave.pendingFor = nil
+            if item.section == .today { keepShownPage(item); save([item]) }
+        }
     }
 
     // MARK: Memory pressure (M17 pass 2)
@@ -3215,6 +3224,7 @@ extension Workspace: TabHost {
     func tabDidFinishNavigation(_ tab: BrowserTabHandle) {
         guard let item = items[tab.id], item.tab === tab else { return }
         BackgroundTabBudget.shared.tabFinishedLoading()
+        item.placeSave.pendingFor = nil  // saved here
         let state = tab.state
         let restoring = tab.consumeSessionRestoreFlag()
         if item.section == .today {
@@ -3241,23 +3251,30 @@ extension Workspace: TabHost {
     }
 
     /// Saves where a single-page app is, so a crash or a force quit brings that page back and not the one it first
-    /// loaded. At most once per tab every 2 seconds: some pages move on every scroll.
+    /// loaded. At most once per tab every 2 seconds, and less and less often while a page keeps moving.
     func tabDidMoveWithinPage(_ tab: BrowserTabHandle) {
         guard !isShutDown, !isIncognito, store != nil, let item = items[tab.id], item.tab === tab,
-              pendingPlaceSaves.insert(tab.id).inserted else { return }
-        Task { [weak self, weak tab] in
-            try? await Task.sleep(for: .seconds(2))
-            guard let self else { return }
-            let id = item.id
-            self.pendingPlaceSaves.remove(id)
+              item.placeSave.pendingFor != ObjectIdentifier(tab) else { return }
+        let delay = Self.nextPlaceSaveDelay(sinceLast: Date().timeIntervalSince(item.placeSave.savedAt),
+                                            lastDelay: item.placeSave.delay, first: placeSaveDelay)
+        item.placeSave.pendingFor = ObjectIdentifier(tab)
+        Task { [weak self, weak tab, weak item] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, let tab, let item, item.placeSave.pendingFor == ObjectIdentifier(tab) else { return }
+            item.placeSave = (nil, Date(), delay)
             // A load under way saves the tab itself when it finishes.
-            guard !self.isShutDown, let tab, self.items[id]?.tab === tab, tab.isLoaded, !tab.state.isLoading else { return }
+            guard !self.isShutDown, self.items[item.id]?.tab === tab, tab.isLoaded, !tab.state.isLoading else { return }
             if item.section == .today {
                 self.keepShownPage(item)
                 self.save([item])
             }
-            self.store?.saveInteractionState(tab.captureInteractionState(), for: id)
+            self.store?.saveInteractionState(tab.captureInteractionState(), for: item.id)
         }
+    }
+
+    /// Twice the last wait when the page moved again within that long of its last save; the first wait otherwise.
+    static func nextPlaceSaveDelay(sinceLast: TimeInterval, lastDelay: TimeInterval, first: TimeInterval) -> TimeInterval {
+        sinceLast < lastDelay ? min(lastDelay * 2, placeSaveMaximumDelay) : first
     }
 
     func tabDidChangeTitle(_ tab: BrowserTabHandle) {

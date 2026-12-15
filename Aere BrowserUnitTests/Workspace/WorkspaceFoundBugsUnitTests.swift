@@ -64,6 +64,48 @@ final class WorkspaceFoundBugsUnitTests: AereUnitTestCase {
         XCTAssertEqual(try JSONDecoder().decode(FakeTab.History.self, from: saved).current, page(2))
     }
 
+    // Found by the force-quit test, not the random one: docs/bugs-and-lessons.md 2215.
+
+    func testAMoveWithinAPageIsSavedWithoutAQuit() async throws {
+        try await launch()
+        workspace.placeSaveDelay = 0.01
+        let today = open(1, in: workspace.defaultSpace), pinned = open(2, in: workspace.defaultSpace)
+        workspace.pin(pinned.id)
+        for item in [today, pinned] { try XCTUnwrap(item.tab as? FakeTab).moveWithinPage(to: page(3)) }
+        let saved = await waitUntil { [today, pinned].allSatisfy { $0.placeSave.delay > 0 } }
+        XCTAssertTrue(saved)
+        try await launch()
+        XCTAssertEqual(workspace.items[today.id]?.url, page(3))
+        XCTAssertEqual(workspace.items[pinned.id]?.url, page(2), "a pinned tab keeps its address")
+        for id in [today.id, pinned.id] {
+            let list = try XCTUnwrap(workspace.items[id]?.interactionState)
+            XCTAssertEqual(try JSONDecoder().decode(FakeTab.History.self, from: list).current, page(3))
+        }
+    }
+
+    func testATabThatFallsAsleepRightAfterAMoveKeepsItsAddress() async throws {
+        try await launch()
+        workspace.placeSaveDelay = 600
+        let tab = open(1, in: workspace.defaultSpace)
+        try XCTUnwrap(tab.tab as? FakeTab).moveWithinPage(to: page(3))
+        XCTAssertNotNil(tab.placeSave.pendingFor)
+        workspace.hibernationSweep(now: Date().addingTimeInterval(3600))
+        XCTAssertNil(tab.placeSave.pendingFor)
+        try await launch()
+        XCTAssertEqual(workspace.items[tab.id]?.url, page(3))
+    }
+
+    func testAPageThatKeepsMovingIsSavedLessAndLessOften() {
+        func next(_ since: TimeInterval, _ last: TimeInterval) -> TimeInterval {
+            Workspace.nextPlaceSaveDelay(sinceLast: since, lastDelay: last, first: 2)
+        }
+        XCTAssertEqual(next(.infinity, 0), 2)
+        XCTAssertEqual(next(0.1, 2), 4)
+        XCTAssertEqual(next(0.1, 16), 30)
+        XCTAssertEqual(next(0.1, 30), 30)
+        XCTAssertEqual(next(31, 30), 2, "quiet for a while: quick again")
+    }
+
     func testUndoingATidyBringsBackARemovedFolderForGood() async throws {
         try await launch()
         let space = workspace.defaultSpace

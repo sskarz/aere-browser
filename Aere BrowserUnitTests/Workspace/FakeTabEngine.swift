@@ -80,6 +80,18 @@ final class FakeTab: BrowserTabHandle {
         host?.tabDidFinishNavigation(self)
     }
 
+    /// The page changes its own address (`history.pushState`): nothing loads.
+    func moveWithinPage(to url: URL) {
+        guard !isClosed, isLoaded else { return }
+        history.urls = Array(history.urls.prefix(history.index + 1)) + [url]
+        history.index = history.urls.count - 1
+        state.url = url
+        state.currentItemURL = url
+        state.canGoBack = history.index > 0
+        state.canGoForward = false
+        host?.tabDidMoveWithinPage(self)
+    }
+
     private func go(_ offset: Int) {
         guard isLoaded, history.urls.indices.contains(history.index + offset) else { return }
         history.index += offset

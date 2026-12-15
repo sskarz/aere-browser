@@ -80,8 +80,8 @@ protocol TabHost: AnyObject {
     func tabDidRequestClose(_ tab: BrowserTabHandle)
     /// A main-frame navigation finished (history, session saving).
     func tabDidFinishNavigation(_ tab: BrowserTabHandle)
-    /// The page changed its own address without loading anything (`history.pushState`, a #fragment): no
-    /// `tabDidFinishNavigation` follows. Some pages do this many times a second.
+    /// The tab's address changed and it isn't loading. When the page moved within itself (`history.pushState`, a
+    /// #fragment, Back between those) no `tabDidFinishNavigation` follows. Some pages do this many times a second.
     func tabDidMoveWithinPage(_ tab: BrowserTabHandle)
     /// The page title changed after the navigation finished.
     func tabDidChangeTitle(_ tab: BrowserTabHandle)
