@@ -4,104 +4,11 @@ import Foundation
 import WebKit
 import XCTest
 
-/// (Perf round 2026-12-15, page-load path) Behaviour guards for the round's changes: a navigation that would give the
-/// page the scripts it already has leaves them alone, and any change still rebuilds them; the filter lists' regex cache
-/// answers exactly as a fresh compile; the Ask step still reports the page's count whenever native code reads it.
-/// (Branch only: uses the round's new counters. The timings are in PerfAndDeadCodeE2ETests+PageLoad.swift.)
+/// (Perf round 2026-12-15, page-load path) Behaviour guards for the round's changes: the filter lists' regex cache answers
+/// exactly as a fresh compile; the Ask step still reports the page's count whenever native code reads it.
+/// (The timings are in PerfAndDeadCodeE2ETests+PageLoad.swift. Skipping identical user-script rebuilds was tried and
+/// taken out: comparing the scripts took 2.5 ms of the app's main thread per navigation, sending them again 0.5 ms.)
 extension PerfAndDeadCodeE2ETests {
-    private final class PageLoadProbeFeature: AerePageFeature {
-        var source: String?
-        func install(in controller: WKUserContentController, for tab: WebKitTab) {}
-        func userScripts(for tab: WebKitTab, url: URL?) -> [WKUserScript] {
-            source.map { [WKUserScript(source: $0, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: AerePageScript.world)] } ?? []
-        }
-    }
-
-    func testPageLoadQASameScriptsAreLeftAloneAndChangesStillRebuild() async throws {
-        let services = try XCTUnwrap(AereAppController.shared.contentServices)
-        let opened = try await openTabAndWait(fixtureURL("/page-a?title=SameScripts"))
-        let tab = try XCTUnwrap(opened as? WebKitTab)
-        let controller = try XCTUnwrap(tab.webView).configuration.userContentController
-        let url = try XCTUnwrap(tab.webView?.url)
-        services.tab(tab, willNavigateTo: url)
-        // A real copy: `userScripts` hands back a live view of the controller's list (a saved one changes with it).
-        let kept = controller.userScripts.map { $0 }
-        XCTAssertFalse(kept.isEmpty)
-        let rebuilds = services.userScriptRebuilds
-        let skipped = services.unchangedUserScriptRebuilds
-        services.tab(tab, willNavigateTo: url)
-        services.tab(tab, willNavigateTo: url)
-        XCTAssertEqual(services.userScriptRebuilds, rebuilds, "Nothing changed: nothing rebuilt")
-        XCTAssertEqual(services.unchangedUserScriptRebuilds, skipped + 2)
-        XCTAssertEqual(controller.userScripts.count, kept.count)
-        XCTAssertTrue(zip(controller.userScripts, kept).allSatisfy { $0 === $1 }, "The very same scripts stay in place")
-
-        // A feature's answer changes: rebuilt, with the new script; and again when it goes.
-        let feature = PageLoadProbeFeature()
-        AerePageFeatures.register(feature)
-        defer { AerePageFeatures.unregister(feature) }
-        feature.source = "window.__aerePageLoadProbe = 1;"
-        services.tab(tab, willNavigateTo: url)
-        XCTAssertEqual(services.userScriptRebuilds, rebuilds + 1)
-        XCTAssertEqual(controller.userScripts.filter { $0.source == feature.source }.count, 1)
-        XCTAssertEqual(controller.userScripts.count, kept.count + 1)
-        feature.source = "window.__aerePageLoadProbe = 2;"
-        services.tab(tab, willNavigateTo: url)
-        XCTAssertEqual(services.userScriptRebuilds, rebuilds + 2, "Same count, different source: rebuilt")
-        XCTAssertEqual(controller.userScripts.filter { $0.source == feature.source }.count, 1)
-        feature.source = nil
-        services.tab(tab, willNavigateTo: url)
-        XCTAssertEqual(services.userScriptRebuilds, rebuilds + 3)
-        XCTAssertEqual(controller.userScripts.map(\.source), kept.map(\.source))
-
-        // A script added some other way is cleared by the next navigation, as before.
-        controller.addUserScript(WKUserScript(source: "window.__aereStray = 1;", injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-        services.tab(tab, willNavigateTo: url)
-        XCTAssertEqual(services.userScriptRebuilds, rebuilds + 4)
-        XCTAssertFalse(controller.userScripts.contains { $0.source.contains("__aereStray") })
-
-        // The comparison itself: order, injection time and frames count.
-        let a = WKUserScript(source: "1", injectionTime: .atDocumentStart, forMainFrameOnly: true)
-        let b = WKUserScript(source: "2", injectionTime: .atDocumentStart, forMainFrameOnly: true)
-        XCTAssertTrue(WebContentServices.sameUserScripts([a, b], [a, b]))
-        XCTAssertTrue(WebContentServices.sameUserScripts([a], [WKUserScript(source: "1", injectionTime: .atDocumentStart, forMainFrameOnly: true)]))
-        XCTAssertFalse(WebContentServices.sameUserScripts([a, b], [b, a]))
-        XCTAssertFalse(WebContentServices.sameUserScripts([a], [WKUserScript(source: "1", injectionTime: .atDocumentEnd, forMainFrameOnly: true)]))
-        XCTAssertFalse(WebContentServices.sameUserScripts([a], [WKUserScript(source: "1", injectionTime: .atDocumentStart, forMainFrameOnly: false)]))
-        XCTAssertFalse(WebContentServices.sameUserScripts([a], [a, b]))
-    }
-
-    /// A script with a JSON payload must come out the same every time for the same answer: a dictionary's own order
-    /// differs from one copy to the next, and any difference makes the tab's scripts be sent to the page again.
-    func testPageLoadQAScriptSourcesAreTheSameEveryTimeTheyAreBuilt() throws {
-        let rules = FilterListConverter.convert("site.example##.ad:has-text(Sponsored)").extendedCss
-        XCTAssertFalse(rules.isEmpty)
-        let scope = try XCTUnwrap(URL(string: "https://app.example/mail/"))
-        let bake = NotificationBake(origin: "https://site.example", permission: .granted)
-        let builders: [(String, () -> String?)] = [
-            ("extension store", { ExtensionStorePageScript.script(fixtureHosts: [:], installedIDs: ["a", "b", "c"]).source }),
-            ("notifications", { NotificationPageScript.source(bake: bake) }),
-            ("web app scope", { WebAppCenter.scopeScript(scope: scope) }),
-            ("extended CSS", { ExtendedCssEngine.userScript(for: rules)?.source }),
-        ]
-        for (name, build) in builders {
-            // Dictionaries of the same shapes, kept alive between builds: each takes the storage the last build freed, so the
-            // next build's dictionary gets other storage (its order depends on the address).
-            var kept: [Any] = []
-            var sources: Set<String> = []
-            for index in 0..<200 {
-                let text = String(index)
-                kept.append(["a": text, "b": text])
-                kept.append(["a": text, "b": text, "c": text])
-                kept.append(["a": text, "b": text, "c": text, "d": text] as [String: Any])
-                kept.append(["a": .cws, "b": .cws, "c": .amo] as [String: ExtensionStorePageScript.HostMode])
-                sources.insert(try XCTUnwrap(build(), name))
-            }
-            XCTAssertEqual(sources.count, 1, "\(name): one source for one answer")
-            XCTAssertEqual(kept.count, 800)
-        }
-    }
-
     func testPageLoadQAFilterRegexCacheAnswersLikeAFreshCompile() throws {
         FilterRegexCache.reset()
         let patterns: [(String, NSRegularExpression.Options)] = [

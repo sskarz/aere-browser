@@ -568,10 +568,7 @@ enum ExtensionStorePageScript {
     }
 
     private static func encodeJSON<T: Encodable>(_ value: T) -> String? {
-        // Sorted keys: the same answer is the same script text, so an unchanged script isn't sent to the page again.
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        guard let data = try? encoder.encode(value) else { return nil }
+        guard let data = try? JSONEncoder().encode(value) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 }
