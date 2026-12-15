@@ -81,6 +81,10 @@ final class AgentPaneController {
     private var historyPage: AgentChatSessionPage?
     private var historyError: String?
     private var historyLoading = false
+    /// (History fix) The menu waits for the chat to wake or start: armed once, with its own time limit.
+    private var historyWaitArmed = false
+    /// "Show more" was pressed while the chat wasn't ready: the next page loads once it is.
+    private var historyMorePending = false
     /// Bumped by every load and every reset, so a late answer for an earlier chat is dropped.
     private var historyGeneration = 0
     private var externalRows: [AgentSessionID: AgentPaneExternalRow] = [:]
@@ -335,6 +339,8 @@ final class AgentPaneController {
         historyPage = nil
         historyError = nil
         historyLoading = false
+        historyWaitArmed = false
+        historyMorePending = false
         historyGeneration += 1
     }
 
@@ -2115,6 +2121,7 @@ final class AgentPaneController {
             }
             if item.id == "aere.agentPane.history.more" {
                 loadHistory(more: true)
+                reopenMenu("history")
                 return
             }
             if item.id == Self.historyRetryID {
@@ -2334,17 +2341,23 @@ final class AgentPaneController {
     private func historyWaitNote(agent: String) -> String {
         switch chat?.phase {
         case .resting?, .idle?, .starting?: return "Waking \(agent) to get its chats…"
-        case .waiting?: return "Waiting for \(agent) to be free…"
         default: return "Asking \(agent) for its chats…"
         }
     }
 
     /// The chat on screen became ready (or failed): a history menu waiting for it loads now (or says why it can't).
     private func historyChatPhaseChanged() {
-        guard openMenuName == "history", historyPage == nil, historyError == nil, !historyLoading, let chat else { return }
+        guard openMenuName == "history", historyPage == nil || historyMorePending, historyError == nil, !historyLoading,
+              let chat else { return }
         switch chat.phase {
-        case .ready, .running, .failed, .closed: reopenMenu("history")
-        case .idle, .starting, .waiting, .resting: break
+        case .ready, .running, .waiting, .failed, .closed:
+            historyWaitArmed = false
+            if historyMorePending {
+                historyMorePending = false
+                loadHistory(more: true)
+            }
+            reopenMenu("history")
+        case .idle, .starting, .resting: break
         }
     }
 
@@ -2368,16 +2381,14 @@ final class AgentPaneController {
         guard let chat, !historyLoading else { return }
         let agent = chat.choice.displayName
         switch chat.phase {
-        case .resting:
-            chat.wake()
-            if chat.phase == .resting { historyError = "Couldn't wake \(agent). Send it a message, then try again." }
-            return
-        case .idle, .starting, .waiting:
+        case .resting, .idle, .starting:
+            if more { historyMorePending = true }
+            armHistoryWait(for: chat, agent: agent)
             return
         case .failed, .closed:
             historyError = "\(agent) isn't running. Start a new chat to see its earlier chats."
             return
-        case .ready, .running:
+        case .ready, .running, .waiting:
             break
         }
         guard chat.canListSessions else {
@@ -2424,6 +2435,38 @@ final class AgentPaneController {
                 self.historyPage = AgentChatSessionPage(sessions: Self.newestFirst(sessions), nextCursor: page.nextCursor)
             } else if let failure {
                 self.historyError = "Couldn't get the chats: \(AgentPaneChat.describe(failure, agent: agent))"
+            }
+            if self.openMenuName == "history" { self.reopenMenu("history") }
+        }
+    }
+
+    /// The chat isn't up yet: a resting one is woken (after this turn, not while the menu is being built), and the menu
+    /// says so if it isn't back within twice the list's time limit.
+    private func armHistoryWait(for chat: AgentPaneChat, agent: String) {
+        guard !historyWaitArmed else { return }
+        historyWaitArmed = true
+        historyGeneration += 1
+        let generation = historyGeneration
+        if chat.phase == .resting {
+            Task { [weak self, weak chat] in
+                guard let self, let chat, chat === self.chat, generation == self.historyGeneration, chat.phase == .resting else { return }
+                chat.wake()
+                if chat.phase == .resting, self.historyPage == nil || self.historyMorePending {
+                    self.historyWaitArmed = false
+                    self.historyMorePending = false
+                    self.historyError = "Couldn't wake \(agent). Send it a message, then try again."
+                    if self.openMenuName == "history" { self.reopenMenu("history") }
+                }
+            }
+        }
+        let timeout = Self.historyTimeout * 2
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(timeout))
+            guard let self, generation == self.historyGeneration, self.historyWaitArmed, !self.historyLoading else { return }
+            self.historyWaitArmed = false
+            self.historyMorePending = false
+            if self.historyPage == nil {
+                self.historyError = "\(agent) didn't start in time. Try again, or check it's signed in."
             }
             if self.openMenuName == "history" { self.reopenMenu("history") }
         }

@@ -254,6 +254,7 @@ extension AgentPaneE2ETests {
         let rig = paneRig()
         rig.launcher.historyByKind[.claude] = sampleHistory()
         AgentPaneChat.restAfter = 0.3
+        addTeardownBlock { MainActor.assumeIsolated { AgentPaneChat.restAfter = 600 } }
         let (controller, window) = try paneWindow()
         _ = try await paneOpenChat(rig, in: controller, window: window)
         let chat = try XCTUnwrap(controller.agentPaneController.chat)
