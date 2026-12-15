@@ -10,7 +10,8 @@
 //    refused, and so is every other artifact. `aere-artifact://kit/notebook.css` is Aere's kit stylesheet.
 //  - a Content-Security-Policy on every response (header, and a <meta> in HTML so it holds even if a header is
 //    dropped): scripts, styles and fonts only from the page itself and a few CDNs; no fetch/XHR/WebSocket, frames,
-//    form posts or base changes. A page can load common libraries but can never send data anywhere.
+//    form posts or base changes. A page can load common libraries, and its only requests go to
+//    those CDNs (a page could still put text in the address of one; the approved CSP allows that).
 //  - the web view (`ArtifactWebView.configuration`) has a non-persistent data store and no bridge the page can reach,
 //    refuses navigation, popups and downloads, and gives no camera, microphone or location. A CSP doesn't cover WebRTC,
 //    preconnect or WebTransport (tried 2026-12-14: both of the first reached a local server), so those WebKit features
