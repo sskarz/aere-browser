@@ -466,6 +466,43 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
         XCTAssertNil(unread, "a failed read isn't \"no comments\"")
     }
 
+    func testCommentsHideAndGoWithTheirProject() async throws {
+        let (store, snapshot) = try await AereStore.open(at: scratch.appendingPathComponent("a.sqlite"))
+        profile = try XCTUnwrap(snapshot.profiles.first?.id)
+        AereArtifacts.load(from: store)
+        await AereArtifacts.waitUntilLoaded()
+        let project = UUID()
+        addTeardownBlock { MainActor.assumeIsolated { AereProjects.setHidden(project, false) } }
+        let artifact = try await make(project: project)
+        ArtifactComments.add(anchor("heading", "One"), body: "a", to: artifact.id, version: 1)
+        let comments = try XCTUnwrap(viewer(artifact).comments)
+        XCTAssertEqual(comments.tray.look.rows.count, 1)
+        comments.write(anchor("heading", "One"), at: .zero, version: 1)
+        comments.overlay.note?.field.stringValue = "half"
+        func tell() { NotificationCenter.default.post(name: AereArtifacts.changed, object: nil) }
+
+        AereProjects.setHidden(project, true)
+        tell()
+        XCTAssertEqual(comments.tray.look, .init())
+        XCTAssertTrue(comments.overlay.pins.isEmpty)
+        XCTAssertNil(comments.overlay.note)
+        // Read while it is hidden: still there after Undo.
+        ArtifactComments.resetForTests()
+        await ArtifactComments.load(artifact.id)?.value
+        AereProjects.setHidden(project, false)
+        tell()
+        XCTAssertEqual(comments.tray.look.rows.map(\.body), ["a", "half"])
+        XCTAssertEqual(comments.overlay.pins.count, 2)
+
+        ArtifactComments.observe()
+        AereArtifacts.deleteAll(inProject: project)
+        XCTAssertTrue(ArtifactComments.open(artifact.id).isEmpty)
+        XCTAssertEqual(comments.tray.look, .init())
+        let rows = await store.artifactComments(artifactID: artifact.id)
+        XCTAssertEqual(rows?.count, 0)
+        store.close()
+    }
+
     func testUndoBringsBackAnAnsweredCommentAsDone() async throws {
         let artifact = try await make(), chat = makeChat()
         ArtifactComments.observe()

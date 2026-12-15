@@ -456,7 +456,8 @@ enum ArtifactComments {
             reading[id] = nil
             guard let rows else { return }  // couldn't be read: the next look tries again
             loaded.insert(id)
-            guard !AereArtifacts.isGone(id) || AereArtifacts.hidden.contains(id) else { return }
+            // (Hidden, itself or with its project, is not gone: an Undo shows it again, comments and all.)
+            guard AereArtifacts.all[id] != nil || !AereArtifacts.isGone(id) else { return }
             let known = Set((all[id] ?? []).map(\.id))
             let updates = answered.removeValue(forKey: id) ?? []
             for row in rows where !known.contains(row.id) && removed[row.id] == nil {
