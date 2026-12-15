@@ -5,8 +5,8 @@
 //  (Reading round 2026-12-10) What a window does with highlights: the Edit Highlight card, this page's Highlights
 //  card, Send to Note (a new note: the quote in italics, its note, then "— " and the page title linked to the page),
 //  Add to Easel (a text card per highlight: the quote, then the page title and address; new, last used or a chosen
-//  Easel, like the page clip), and opening a highlight from the Library (its tab, or a new one, scrolled to it once
-//  the page has found it). Notes and Easels are refused in private windows.
+//  Easel, like the page clip). Notes and Easels are refused in private windows. (2026-12-14: the Library drawer no
+//  longer lists highlights, so its "open a highlight" entry point is gone.)
 //
 
 import AppKit

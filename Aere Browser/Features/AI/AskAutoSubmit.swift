@@ -11,7 +11,7 @@
 //    - Native code checks the tab is still on one of the provider's hosts (`AskSubmitPlan.hosts`). On a sign-in host
 //      (`AskSubmitPlan.isSignInPage`) it waits, showing the card ("Sign in…, Aere sends it after"), for up to
 //      `Timing.signInWait`; anywhere else the user went somewhere else and it stops (`cancelled`).
-//    - `AskAutoSubmit.stepScript` runs in Aere's isolated script world (the page can't see or change it; the question
+//    - `AskAutoSubmitter.stepScript` runs in Aere's isolated script world (the page can't see or change it; the question
 //      is passed as an argument, never spliced into source). It finds the message box (the provider's selectors, then
 //      a generic search: visible textarea / contenteditable / role=textbox, ProseMirror, Lexical, Quill), checks the
 //      page is still on an allowed host, and does ONE step: fill (execCommand insertText, which every editor framework

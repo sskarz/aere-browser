@@ -31,7 +31,7 @@ final class HighlightsController: AerePageFeature {
         var hasSelection = false
         /// The highlight under the last right-click (Edit / Remove Highlight).
         var contextID: UUID?
-        /// Scroll to this highlight once it is found (opened from the Library), for a short while only.
+        /// Scroll to this highlight once it is found (a jump from the Highlights card), for a short while only.
         var pendingScroll: UUID? { didSet { pendingScrollAt = pendingScroll == nil ? nil : Date() } }
         var pendingScrollAt: Date?
         /// Follows the tab's address between commits (a pushState changes it without a commit).
@@ -186,8 +186,6 @@ final class HighlightsController: AerePageFeature {
         pages[PageID(profileID: profileID, pageKey: pageKey)] ?? []
     }
 
-    private var recentlyDeleted: Set<UUID> = []
-
     func record(_ id: UUID) -> HighlightRecord? {
         for list in pages.values { if let found = list.first(where: { $0.id == id }) { return found } }
         return nil
@@ -229,7 +227,6 @@ final class HighlightsController: AerePageFeature {
     func remove(_ record: HighlightRecord) {
         let page = page(of: record)
         pages[page]?.removeAll { $0.id == record.id }
-        recentlyDeleted.insert(record.id)
         if !incognitoProfiles.contains(record.profileID) {
             (storeOverride ?? AereAppController.shared.workspace?.store)?.deleteHighlight(id: record.id)
         }
@@ -242,12 +239,11 @@ final class HighlightsController: AerePageFeature {
         notify()
     }
 
-    /// Removes a highlight known only from the store (the Library lists pages that aren't loaded).
+    /// Removes a highlight known only from the store (its page isn't loaded).
     func removeStored(_ record: HighlightRecord) {
         if pages[page(of: record)] != nil {
             remove(record)
         } else {
-            recentlyDeleted.insert(record.id)
             (storeOverride ?? AereAppController.shared.workspace?.store)?.deleteHighlight(id: record.id)
             notify()
         }
@@ -536,7 +532,6 @@ final class HighlightsController: AerePageFeature {
         tabStates = [:]
         pages = [:]
         loading = [:]
-        recentlyDeleted = []
         incognitoProfiles = []
         lastNotice = nil
         lastCreated = nil

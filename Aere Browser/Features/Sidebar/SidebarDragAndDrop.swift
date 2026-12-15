@@ -356,7 +356,7 @@ extension SidebarView: NSDraggingSource {
 
     // MARK: NSDraggingDestination
 
-    /// The sidebar item being dragged, nil unless the drag started in a sidebar (also read by `SplitDropZone`).
+    /// The sidebar item being dragged, nil unless the drag started in a sidebar (also read by `SplitDropZoneView`).
     static func draggedItemID(_ sender: NSDraggingInfo) -> UUID? {
         guard sender.draggingSource is SidebarView,
               let raw = sender.draggingPasteboard.string(forType: .aereSidebarItem) else { return nil }
