@@ -35,7 +35,6 @@ AgentPaneE2ETests/testQAHostileFloodsKeepTheTranscriptBoundedAndResponsive | 202
 BrowserShellE2ETests/testBackSwipeCoversTheSwapWithADraggedSidebarWidthAndInSplitPanes | 2026-12-13 | 2027-01-15 | back-swipe snapshot timing
 SpaceSwipeE2ETests/testGesturesThatMustNotStartASwipe | 2026-12-14 | 2027-01-15 | fails in long runs only
 MediaE2ETests/testMiniplayerQAGesturesAcrossPanelCloseMomentumAndWheel | 2026-12-14 | 2027-01-15 | Miniplayer wheel test, long runs only
-LinkCleaningE2ETests/testLinksRedirectsNewTabsAndTypedAddressesLoseTrackingParameters | 2026-12-14 | 2027-01-15 | kept gclid on a target=_blank tab once in a long run; passes alone and under --verify; also seen 12-14 in the Mac mini notes
 AgentPaneE2ETests/testChatKeyIsNotUsableForTheCommandLineAndABogusKeyAsksConsent | 2026-12-14 | 2027-01-15 | "no session was attached" in 3- and 2-worker full runs; passes alone
 AgentPaneE2ETests/testQAAgentsSwitchedOffMidChatRevokesKeysAndEndsTheProgram | 2026-12-14 | 2027-01-15 | failed in 3- and 2-worker full runs; passes alone
 AgentSettingsE2ETests/testConnectOnePressConnectsAndInstallsTheSkill | 2026-12-14 | 2027-01-15 | status line read mid-update ("· install it, then press Check again") in 3- and 2-worker full runs; passes alone
