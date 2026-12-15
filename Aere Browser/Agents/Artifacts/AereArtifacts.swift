@@ -144,6 +144,8 @@ enum AereArtifacts {
     private(set) static var all: [UUID: AereArtifact] = [:]
     private(set) static var versions: [UUID: [AereArtifactVersion]] = [:]
     private static weak var store: AereStore?
+    /// (PR D) The store the comments' rows go to too.
+    static var openStore: AereStore? { store }
     /// (Tests) Where the files go instead of the launch's storage folder.
     static var storageOverride: URL?
     /// The changes to one artifact run one after another, in call order (`serially`): each sees what the one before made,
@@ -466,6 +468,7 @@ enum AereArtifacts {
         }
         unsaved = []
         ArtifactThumbnailer.start()
+        ArtifactComments.start()
         let storage = storage
         Task.detached(priority: .utility) { ArtifactFiles.sweepIncoming(storage: storage) }
         loading = Task { @MainActor in
@@ -530,6 +533,7 @@ enum AereArtifacts {
         AereSettings.shared.defaults.removeObject(forKey: numbersKey)
         hidden = []
         store = nil
+        ArtifactComments.resetForTests()
     }
 
     // MARK: Helpers

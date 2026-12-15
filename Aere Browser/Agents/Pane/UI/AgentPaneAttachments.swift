@@ -210,6 +210,9 @@ final class AgentPaneAttachmentStore {
         return pending
     }
 
+    /// (Agent experience PR D) Files taken by `takePending` for a message they weren't meant for (comments on an artifact).
+    func putBack(_ files: [AgentPaneAttachment]) { pending = files + pending }
+
     /// (Nightly review) A new chat box starting again hands its files to the next box without reading them: each moves
     /// (a rename, no copy) into a holding folder, keeping its thumbnail. Nil when there is nothing to hand over.
     func handOverPending() -> AgentPaneCarriedFiles? {
