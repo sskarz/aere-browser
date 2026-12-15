@@ -140,6 +140,27 @@ nonisolated enum AgentConnectFiles {
         fchmod(descriptor, mode_t(mode))
     }
 
+    /// (Nightly 2026-12-15, SEC-B4) Replaces each of `secrets` (a key that was just replaced) with `placeholder` in the
+    /// `.aere-backup` copy `write(…, backup: true)` keeps next to `url`'s real file, if that copy is a plain file holding
+    /// one. Keeps its permissions; best effort (a backup that can't be rewritten is left as it is).
+    static func scrubBackup(of url: URL, removing secrets: [String], placeholder: String) {
+        let secrets = secrets.filter { !$0.isEmpty }
+        guard !secrets.isEmpty, let target = try? resolveStrict(url) else { return }
+        let backupURL = URL(fileURLWithPath: target.path + ".aere-backup")
+        var info = stat()
+        guard lstat(backupURL.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_size <= maxFileBytes,
+              let data = try? Data(contentsOf: backupURL), var text = String(data: data, encoding: .utf8),
+              secrets.contains(where: { text.contains($0) }) else { return }
+        for secret in secrets { text = text.replacingOccurrences(of: secret, with: placeholder) }
+        let temporary = backupURL.deletingLastPathComponent().appendingPathComponent(".aere-tmp-\(UUID().uuidString)")
+        do {
+            try create(Data(text.utf8), at: temporary, mode: Int(info.st_mode) & 0o7777)
+            if rename(temporary.path, backupURL.path) != 0 { try? FileManager.default.removeItem(at: temporary) }
+        } catch {
+            try? FileManager.default.removeItem(at: temporary)
+        }
+    }
+
     /// Writes `data` to `url` (through a symlink), atomically, keeping the file's permissions (new: 0600).
     /// With `insideHome` the real folder it lands in must be inside the real home.
     static func write(_ data: Data, to url: URL, home: URL, backup: Bool, insideHome: Bool = false) throws {
