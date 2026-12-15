@@ -427,6 +427,8 @@ enum ProjectDeletion {
         var worktrees: [Worktree]
         var listed: Set<String>
         var chats: [AgentPaneChat]
+        /// The agent's own ids of its chat (its row among the recent chats).
+        var sessions: Set<String>
         var timer: DispatchWorkItem?
         weak var window: NSWindow?
         var startedAt: Date
@@ -435,6 +437,11 @@ enum ProjectDeletion {
     private(set) static var pendingThreads: [UUID: PendingThread] = [:]
 
     static func isHidden(thread key: UUID) -> Bool { pendingThreads[key] != nil }
+
+    /// (Play-test) A row of the recent chats that belongs to a project or thread being deleted.
+    static func isHidden(_ saved: AgentPaneLastChat) -> Bool {
+        saved.spaceID.map { pending[$0] != nil } ?? false || pendingThreads.values.contains { $0.sessions.contains(saved.sessionID) }
+    }
 
     /// The project of a thread, open or saved.
     static func project(ofThread key: UUID) -> AereProject? {
@@ -460,10 +467,13 @@ enum ProjectDeletion {
     static func beginThread(_ key: UUID, copies: [Copy] = [], in window: NSWindow?) -> Bool {
         guard pendingThreads[key] == nil, let project = project(ofThread: key) else { return false }
         let worktrees = worktrees(of: project, threads: [key])
-        let chats = close(ProjectSpaces.allChats.filter { $0.projectKey == key })
+        let open = ProjectSpaces.allChats.filter { $0.projectKey == key }
+        let sessions = Set(open.compactMap(\.agentSessionID) + [ProjectChatStore.record(key)?.sessionID].compactMap { $0 })
+        let chats = close(open)
         let work = DispatchWorkItem { MainActor.assumeIsolated { finishThread(key) } }
         pendingThreads[key] = PendingThread(key: key, projectID: project.id, projectName: project.name, worktrees: worktrees,
-                                            listed: Set(copies.map(\.url.path)), chats: chats, timer: work, window: window, startedAt: Date())
+                                            listed: Set(copies.map(\.url.path)), chats: chats, sessions: sessions, timer: work, window: window,
+                                            startedAt: Date())
         DispatchQueue.main.asyncAfter(deadline: .now() + undoSeconds, execute: work)
         afterChange()
         return true
@@ -483,6 +493,8 @@ enum ProjectDeletion {
         ProjectChatStore.removeThread(key)
         // (Review M2) Nothing reopens a thread that is being deleted; if one is open all the same, it ends here.
         let late = close(ProjectSpaces.allChats.filter { $0.projectKey == key })
+        let sessions = entry.sessions.union(late.compactMap(\.agentSessionID))
+        AgentPaneRecentChats.forget { sessions.contains($0.sessionID) }
         settle(Settlement(worktrees: entry.worktrees, listed: entry.listed, keep: true, name: entry.projectName,
                           date: entry.startedAt, chats: entry.chats + late, window: entry.window))
         afterChange()

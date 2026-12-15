@@ -1945,7 +1945,7 @@ final class AgentPaneController {
         }
         let ready = Set(readyChoices.map(\.kind))
         for saved in AgentPaneRecentChats.load() where saved.spaceID == project && ready.contains(saved.kind) {
-            if chats.contains(where: { $0.agentSessionID == saved.sessionID }) { continue }
+            if chats.contains(where: { $0.agentSessionID == saved.sessionID }) || ProjectDeletion.isHidden(saved) { continue }
             let title = saved.title.map { AgentAttentionCaption.singleLine($0, limit: 80) }.flatMap { $0.isEmpty ? nil : $0 }
                 ?? AereAgent(kind: saved.kind).displayName
             items.append(AgentPaneRecentItem(kind: saved.kind, title: title, state: AgentPaneRecentItem.day(saved.savedAt),

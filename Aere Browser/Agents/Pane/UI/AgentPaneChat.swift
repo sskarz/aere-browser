@@ -178,6 +178,16 @@ enum AgentPaneRecentChats {
         if kept.count != list.count { save(kept) }
     }
 
+    /// (Agent experience PR B) Forgets every saved chat that `matches`, the last chat included (its project or thread was
+    /// deleted).
+    @MainActor
+    static func forget(where matches: (AgentPaneLastChat) -> Bool) {
+        let list = load()
+        let kept = list.filter { !matches($0) }
+        if kept.count != list.count { save(kept) }
+        if let last = AgentPaneLastChat.load(), matches(last) { AgentPaneLastChat.clear() }
+    }
+
     @MainActor
     static func clear() { AereSettings.shared.defaults.removeObject(forKey: defaultsKey) }
 

@@ -283,6 +283,54 @@ extension AgentPaneE2ETests {
         _ = rig
     }
 
+    /// (Play-test) The pane's recent chats forget a deleted thread and project too: their rows showed up under the
+    /// sidebar's "Chats", during the Undo and after it.
+    func testADeletedProjectsChatsDontComeBackAmongTheRecentOnes() async throws {
+        _ = paneRig()
+        let (controller, _, space) = try deleteProjectRig("Recent site")
+        let saved = AgentPaneRecentChats.load()
+        let last = AgentPaneLastChat.load()
+        addTeardownBlock { MainActor.assumeIsolated {
+            AgentPaneRecentChats.clear()
+            for chat in saved.reversed() { AgentPaneRecentChats.record(chat) }
+            if let last { AgentPaneLastChat.save(last) } else { AgentPaneLastChat.clear() }
+        } }
+        AgentPaneRecentChats.clear()
+        _ = try await paneCoordinator(controller, space.id, message: "Plan the site")
+        let thread = try await deleteTestThread(controller, space.id, task: "Fix the export")
+        let threadSession = try XCTUnwrap(thread.agentSessionID)
+        func save(_ session: String, project: UUID?) {
+            var row = AgentPaneLastChat(kind: .claude, sessionID: session, cwd: nil, title: session)
+            row.spaceID = project
+            row.profileID = space.profileID
+            AgentPaneLastChat.save(row)
+        }
+        save("outside", project: nil)
+        save("of-the-project", project: space.id)
+        save(threadSession, project: space.id)
+        func listed() -> Set<String> {
+            controller.refreshProjectDesk()
+            return Set((controller.rootView.sidebar.projectSection.model?.chats ?? []).compactMap {
+                if case .recent(let row) = $0.id { row.sessionID } else { nil }
+            })
+        }
+        ProjectDeletion.undoSeconds = 60
+        XCTAssertTrue(ProjectDeletion.beginThread(thread.projectKey, in: controller.window))
+        XCTAssertTrue(ProjectDeletion.isHidden(try XCTUnwrap(AgentPaneRecentChats.load().first { $0.sessionID == threadSession })))
+        ProjectDeletion.finishThread(thread.projectKey)
+        XCTAssertFalse(AgentPaneRecentChats.load().contains { $0.sessionID == threadSession })
+        XCTAssertNil(AgentPaneLastChat.load(), "it was the last chat")
+
+        BrowserWindowController.testDeleteAnswer = { _ in true }
+        controller.deleteProject(space.id)
+        await soon(4) { ProjectDeletion.pending[space.id] != nil }
+        XCTAssertEqual(listed(), ["outside"], "hidden during the Undo")
+        XCTAssertTrue(AgentPaneRecentChats.load().contains { $0.sessionID == "of-the-project" }, "but still saved")
+        ProjectDeletion.finish(space.id)
+        XCTAssertEqual(listed(), ["outside"])
+        XCTAssertFalse(AgentPaneRecentChats.load().contains { $0.spaceID == space.id })
+    }
+
     /// (Review M5, L1) Two deletes within the 8 s: each keeps its own toast and Undo.
     func testTwoDeletesEachKeepTheirUndo() async throws {
         let rig = paneRig()

@@ -1533,6 +1533,7 @@ final class CommandBarRowView: NSView {
         }
         if suggestion.kind == .project, let icon = suggestion.projectIcon {
             ProjectStampPainter.draw(icon, in: glyphRect.insetBy(dx: -2, dy: -2), ctx: ctx, dark: dark, seed: 5)
+            return
         } else if suggestion.kind == .space, let spaceIcon {
             SpaceIcon.draw(spaceIcon, in: glyphRect, dark: dark, look: spaceLook)
             return
