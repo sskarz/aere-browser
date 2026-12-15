@@ -1013,6 +1013,17 @@ final class AgentPaneChat {
         AgentRunSlots.shared.finish(ticket)
     }
 
+    /// (Agent experience PR A) The person renamed the chat (the page header, a thread row's Rename): one line, 80 at most.
+    func rename(_ newTitle: String) {
+        let line = AgentAttentionCaption.singleLine(newTitle, limit: 80)
+        guard !line.isEmpty, line != title else { return }
+        title = line
+        if projectSpaceID != nil {
+            ProjectCoordinator.persist(self)
+            ProjectSpaces.changed()
+        }
+    }
+
     /// (Session history) The last chat gets the first message as its title when it has none yet.
     private func rememberTitle(_ text: String) {
         guard let agentSessionID, var last = AgentPaneLastChat.load(), last.sessionID == agentSessionID,

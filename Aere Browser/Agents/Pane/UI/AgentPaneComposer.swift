@@ -379,6 +379,18 @@ final class AgentPaneComposerView: FlippedDrawnView {
     var isTurnRunning = false { didSet { if isTurnRunning != oldValue { needsLayout = true } } }
     /// A file is being dragged over the pane: the card shows "Drop to attach".
     var isDropTarget = false { didSet { if isDropTarget != oldValue { needsDisplay = true } } }
+    /// (Agent experience PR A) The project is archived: the composer is off (its chat stays readable).
+    var isArchivedOff = false {
+        didSet {
+            guard isArchivedOff != oldValue else { return }
+            textView.isEditable = !isArchivedOff
+            sendButton.isEnabled = !isArchivedOff
+            addButton.isEnabled = !isArchivedOff
+            alphaValue = isArchivedOff ? 0.55 : 1
+            if isArchivedOff, window?.firstResponder === textView { window?.makeFirstResponder(nil) }
+            needsDisplay = true
+        }
+    }
 
     private static let pad: CGFloat = 10
     private static let barHeight: CGFloat = 34
