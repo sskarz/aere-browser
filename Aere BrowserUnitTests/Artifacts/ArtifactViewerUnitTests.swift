@@ -223,6 +223,10 @@ final class ArtifactViewerUnitTests: AereUnitTestCase {
             XCTFail("a PDF needs the view")
         } catch {}
 
+        let copied = await ArtifactExport.copy(page, version: version)
+        XCTAssertTrue(copied)
+        XCTAssertEqual(URLCopier.pasteboard.string(forType: .string), "<h1>One</h1>")
+
         let folder = scratch.appendingPathComponent("Site", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let payload = ArtifactPayload(files: ["index.html": Data("a".utf8), "img/a.txt": Data("b".utf8)], entry: "index.html")
