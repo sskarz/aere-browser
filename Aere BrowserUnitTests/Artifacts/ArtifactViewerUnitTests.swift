@@ -228,10 +228,23 @@ final class ArtifactViewerUnitTests: AereUnitTestCase {
         XCTAssertEqual(URLCopier.pasteboard.string(forType: .string), "<h1>One</h1>")
 
         let folder = scratch.appendingPathComponent("Site", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let payload = ArtifactPayload(files: ["index.html": Data("a".utf8), "img/a.txt": Data("b".utf8)], entry: "index.html")
         try ArtifactExport.writeFolder(payload, to: folder)
         XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("img/a.txt"), encoding: .utf8), "b")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: scratch.path).filter { $0.hasPrefix(".") }, [], "no leftover")
+
+        // (SEC-R3) A folder already there (the name is the artifact's title, an agent's choice) is never replaced.
+        let mine = scratch.appendingPathComponent("Documents", isDirectory: true)
+        try FileManager.default.createDirectory(at: mine, withIntermediateDirectories: true)
+        try Data("keep".utf8).write(to: mine.appendingPathComponent("letter.txt"))
+        do {
+            try ArtifactExport.writeFolder(payload, to: mine)
+            XCTFail("an existing folder is refused")
+        } catch let refusal as ArtifactRefusal {
+            XCTAssertTrue(refusal.text.contains("“Documents”"), refusal.text)
+        }
+        XCTAssertEqual(try String(contentsOf: mine.appendingPathComponent("letter.txt"), encoding: .utf8), "keep", "what was there stays")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mine.appendingPathComponent("index.html").path))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: scratch.path).filter { $0.hasPrefix(".") }, [], "no leftover")
     }
 
