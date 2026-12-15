@@ -20,9 +20,9 @@ import WebKit
 
 @MainActor
 final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
-    static let scheme = "aere-artifact"
+    nonisolated static let scheme = "aere-artifact"
 
-    static let csp = "default-src 'none'; "
+    nonisolated static let csp = "default-src 'none'; "
         + "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com; "
         + "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net aere-artifact://kit; "
         + "font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; "
@@ -33,14 +33,14 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     let storage: URL
     private var stopped = Set<ObjectIdentifier>()
 
-    init(artifactID: UUID, version: Int, storage: URL = AereArtifacts.storage) {
+    init(artifactID: UUID, version: Int, storage: URL? = nil) {
         self.artifactID = artifactID
         self.version = version
-        self.storage = storage
+        self.storage = storage ?? AereArtifacts.storage
     }
 
     /// The host of this handler's version, e.g. `3f2c…-v4`.
-    static func host(_ artifactID: UUID, version: Int) -> String { "\(artifactID.uuidString.lowercased())-v\(version)" }
+    nonisolated static func host(_ artifactID: UUID, version: Int) -> String { "\(artifactID.uuidString.lowercased())-v\(version)" }
 
     /// The address of a version's entry file.
     static func url(_ artifactID: UUID, version: Int, entry: String) -> URL {
