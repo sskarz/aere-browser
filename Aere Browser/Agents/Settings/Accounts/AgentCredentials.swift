@@ -14,7 +14,6 @@
 import AereAgentKit
 import AppKit
 import Foundation
-import os
 
 @MainActor
 final class AgentCredentials {
@@ -32,18 +31,12 @@ final class AgentCredentials {
     /// The store, wrapped so a deleted profile's accounts can't come back from a sign-in that was still running.
     private(set) var store: any AgentCredentialStore
     private var guardedStore: TombstoningAgentCredentialStore
-    private let chatGPTBox = OSAllocatedUnfairLock<AgentChatGPTConfig>(initialState: .live)
-    private var refresher: AgentOAuthRefresher
     /// Tests: the profile to use instead of the front window's.
     var targetOverride: Target?
     /// Opens a sign-in address in the user's browser. Under tests this only records (the test follows the address itself).
     var openURL: @Sendable (URL) async -> Void = { url in
         guard AgentCredentials.isRealApp else { return }
         await MainActor.run { _ = NSWorkspace.shared.open(url) }
-    }
-    var chatGPTConfig: AgentChatGPTConfig {
-        get { chatGPTBox.withLock { $0 } }
-        set { chatGPTBox.withLock { $0 = newValue } }
     }
     var openRouterConfig: AgentOpenRouterConfig = .live
     /// (Agents redesign PR 1) Where "Your own keys" checks a key or an address. Under the XCTest host / `--ui-testing` the
@@ -63,8 +56,6 @@ final class AgentCredentials {
         let store = TombstoningAgentCredentialStore(Self.makeStore())
         self.store = store
         guardedStore = store
-        let box = chatGPTBox
-        refresher = AgentOAuthRefresher(store: store, config: { box.withLock { $0 } })
     }
 
     private static func makeStore() -> any AgentCredentialStore {
@@ -77,9 +68,6 @@ final class AgentCredentials {
         let store = TombstoningAgentCredentialStore(newStore ?? Self.makeStore())
         self.store = store
         guardedStore = store
-        let box = chatGPTBox
-        box.withLock { $0 = .live }
-        refresher = AgentOAuthRefresher(store: store, config: { box.withLock { $0 } })
         openRouterConfig = .live
         serviceCheckConfig = .live
         localServerAddresses = [:]

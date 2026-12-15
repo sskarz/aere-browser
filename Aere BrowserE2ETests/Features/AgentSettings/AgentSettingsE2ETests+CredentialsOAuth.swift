@@ -23,7 +23,6 @@ extension AgentSettingsE2ETests {
         fixture.install()
         CredentialsTestState.fixture = fixture
         AgentCredentials.shared.resetForTests()
-        AgentCredentials.shared.chatGPTConfig = fixture.chatGPTConfig
         AgentCredentials.shared.openRouterConfig = fixture.openRouterConfig
         // (Agents redesign PR 1) The minted key is checked before it is kept: against the local fixture.
         AgentServiceCheckFixture(server: fixtureServer).install()
