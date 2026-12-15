@@ -411,11 +411,8 @@ final class AgentPaneController {
         // (PR 4) The coordinator chat's header and cards.
         pane.transcript.onCardAction = { [weak self] card, action in self?.cardAction(card, action) }
         pane.transcript.onCardWords = { [weak self] card, words in self?.cardWords(card, words) }
-        pane.onCoordinatorMore = { [weak self] view in self?.coordinatorMorePressed(view) }
-        pane.onCoordinatorFolder = { url in
-            if AgentPaneController.testRevealsInFinder { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-        }
-        pane.onCoordinatorMode = { [weak self] view in self?.coordinatorModePressed(view) }
+        // (Agent experience PR A) "Change in Context" under a new project's composer.
+        pane.onChangeInContext = { [weak self] in self?.browser?.showProjectContext() }
         return pane
     }
 
@@ -644,10 +641,10 @@ final class AgentPaneController {
         } else if chat == nil || chat.map({ $0.isNewChat && ($0.phase == .idle || $0.phase == .starting || $0.phase == .ready) }) == true {
             pane.composer.placeholder = newChatPlaceholder
         }
-        refreshCoordinatorHeader()
+        refreshProjectPage()
         pane.statusLabel.setAccessibilityValue(statusValue)
         pane.offersHistory = chat?.canListSessions ?? false
-        pane.sendButton.isEnabled = chat?.phase == .ready || chat?.phase == .resting
+        pane.sendButton.isEnabled = (chat?.phase == .ready || chat?.phase == .resting) && !pane.composerCard.isArchivedOff
         refreshWorking()
         refreshEmpty()
         refreshStrip()
@@ -733,6 +730,12 @@ final class AgentPaneController {
            !ProjectChatStore.isLoaded || ProjectChatStore.coordinatorRecord(in: current.id) != nil {
             dropCarriedAttachments()  // (Nightly M1) a box's carried files never go to another chat
             showCoordinator(of: current)
+            return nil
+        }
+        // (Agent experience PR A, review L5) An archived project is read-only: no new coordinator or thread starts in it
+        // (its saved coordinator chat above still comes back, to read).
+        if project == nil, resume == nil, workplace == nil, browser?.openProject?.isArchived == true {
+            dropCarriedAttachments()
             return nil
         }
         if project == nil, resume == nil, workplace == nil, let current = browser?.openProject, !threadBoxRequested,
@@ -1236,9 +1239,10 @@ final class AgentPaneController {
     /// screen works; changing them starts the new chat again there.
     private func refreshWorkplaceChips() {
         guard let card = view?.composerCard else { return }
-        // (PR 3) A project without folders works in its scratch folder: nothing to show or change.
-        let scratch = chat?.projectSpaceID.flatMap { AereProjects.project($0) }?.folders.isEmpty ?? false
-        guard let chat, chat.isNewChat, chat.entries.isEmpty, !scratch,
+        // (Agent experience PR A) A project's chats show no folder or own-copy chips: its folders, and how threads work
+        // in them, are in the page's Context tab.
+        let inProject = chat?.projectSpaceID != nil
+        guard let chat, chat.isNewChat, chat.entries.isEmpty, !inProject,
               let folderName = chat.workplace.folderName ?? nextWorkplace.folderName,
               chat.workplace.mode != .none || workplacePickerIsChecking else {
             card.folderButton.isHidden = true
@@ -1505,6 +1509,8 @@ final class AgentPaneController {
 
     /// Return in the composer / Send.
     func sendFromComposer() {
+        // (Agent experience PR A) An archived project's composer is off.
+        guard view?.composerCard.isArchivedOff != true else { return }
         guard let pane = view, let chat, let browser, !isSending else { return }
         var text = pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasFiles = !chat.attachments.pending.isEmpty

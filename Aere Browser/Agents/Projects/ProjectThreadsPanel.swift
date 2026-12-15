@@ -2,124 +2,87 @@
 //  ProjectThreadsPanel.swift
 //  Aere Browser
 //
-//  (Agents redesign PR 4, 2026-12-14) The threads panel on the right of a project's coordinator chat: tabs "Threads"
-//  and a dimmed "Context · later", a search field, then the project's threads grouped Needs you · n, Working · n,
-//  Idle · n and Resolved · n (folded). A row: the agent's logo, its title, a one-line status, how long, and a "!" stamp
-//  while it needs the person. A click opens the thread; "Back to the coordinator" (top of the panel) comes back.
+//  (Agent experience PR A, 2026-12-15; was Agents redesign PR 4) The right panel of a project's page (design.md
+//  "Threads panel", "Context tab"). Its tab row shares the header's 52 pt band: "Threads" and "Context" (the selected
+//  one underlined in red) and + (`aere.threads.newThread`, "New thread"), which opens a small card under it: a task
+//  field, the agent chip and Start (the thread starts exactly as `start_thread` would, from the person).
 //
-//  When a row comes to need the person it slides into Needs you with a small overshoot, a red ink ring draws around
-//  its logo (~0.8 s) and the "!" stamp presses in: once per question, and then it stays. Under Reduce Motion the ring
-//  and stamp are simply there.
+//  The Threads tab: the search field (`aere.threads.search`, "Search threads and artifacts", 32 pt, ⌥⌘F), then one
+//  scrolling list (an `NSTableView` with row reuse): Needs you · n (red), Working · n, Idle · n, Resolved · n (folded
+//  by default; a heading's click folds or unfolds its group). An empty group isn't shown. With no threads: one line and
+//  a New thread button. While a query is in the field the groups give way to one list ordered by last change, Resolved
+//  included, with the matched words underlined in red; no match: "Nothing matches “foo”." and Clear. Esc in the field
+//  clears it, then hands the focus back to the composer.
 //
-//  Identifiers: the panel `aere.threads`, tabs `aere.threads.tab.threads` / `aere.threads.tab.context`, search
-//  `aere.threads.search`, back `aere.threads.back`, group headings `aere.threads.group.<needsYou|working|idle|resolved>`
-//  (value: the count; the Resolved one folds), rows `aere.threads.row.<n>` (value: the group, help: the line).
+//  A row (`aere.threads.row.N`): status glyph (the ink trail while working, the ink ring with its "!" stamp while it
+//  needs you — played once per question —, a dotted circle when idle, a filled dot when resolved), title, the agent's
+//  logo, the time since its last change; its status line (two lines at most); chips for PRs (opens the link) and its
+//  branch (copies it). Click opens the thread; right-click: Open, Open in a tab, Rename, Resolve or Reopen, Delete
+//  thread…; dragging a row onto the composer inserts its id ("t3").
+//
+//  The Context tab is `ProjectContextView` (ProjectContextView.swift). The panel's width (280–460 pt, default 340) is
+//  dragged at its left edge and kept per window by the window (`aere.projects.panelWidth`).
 //
 
 import AereAgentKit
 import AppKit
-import Foundation
 import SwiftUI
+import Foundation
 
-/// What the panel shows.
-struct ProjectThreadsModel: Equatable {
-    enum Group: Int, CaseIterable {
-        case needsYou, working, idle, resolved
-        var name: String {
-            switch self {
-            case .needsYou: "Needs you"
-            case .working: "Working"
-            case .idle: "Idle"
-            case .resolved: "Resolved"
-            }
-        }
-        var key: String {
-            switch self {
-            case .needsYou: "needsYou"
-            case .working: "working"
-            case .idle: "idle"
-            case .resolved: "resolved"
-            }
-        }
+final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
+    enum Tab: String { case threads, context }
+
+    /// One line of the list.
+    enum Item: Equatable {
+        case heading(ProjectThreadsModel.Group, count: Int, folded: Bool)
+        case matches(Int)
+        case row(ProjectThreadsModel.Row)
+        case empty
+        case noMatch(String)
     }
 
-    enum RowID: Hashable {
-        case live(UUID)
-        case saved(UUID)
-        var key: UUID { switch self { case .live(let key), .saved(let key): key } }
-    }
-
-    struct Row: Equatable {
-        var id: RowID
-        var kind: AgentPaneAgentKind
-        var title: String
-        var line: String
-        var since: Date?
-        var group: Group
-        /// The question it waits on (the ink ring plays once per question).
-        var question: String?
-        var isSelected: Bool
-    }
-
-    var rows: [Row] = []
-    /// A thread is on screen (Back to the coordinator shows).
-    var showsBack = false
-
-    func rows(in group: Group, matching query: String) -> [Row] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        return rows.filter { $0.group == group && (q.isEmpty || $0.title.lowercased().contains(q) || $0.line.lowercased().contains(q)) }
-    }
-
-    /// The panel's rows for project `projectID`: its live threads and the ones saved from before a quit.
-    @MainActor
-    static func build(for projectID: UUID, shown: AgentPaneChat?) -> ProjectThreadsModel {
-        var model = ProjectThreadsModel()
-        let live = ProjectSpaces.threads(in: projectID)
-        for chat in live {
-            let status = ProjectSpaces.status(of: chat)
-            let group: Group
-            var since: Date?
-            switch status.kind {
-            case .needsYou: group = .needsYou
-            case .working, .starting, .waiting: group = .working; since = chat.turnStartedAt
-            default: group = .idle; since = chat.lastTurnEndedAt
-            }
-            var line = status.line
-            if chat.startedByCoordinator, group != .needsYou { line = "from the coordinator · " + line }
-            model.rows.append(Row(id: .live(chat.projectKey), kind: chat.choice.kind, title: ProjectSpaces.threadID(of: chat).map { "\($0) · " }.map { $0 + ProjectSpaces.title(of: chat) } ?? ProjectSpaces.title(of: chat),
-                                  line: line, since: since, group: group,
-                                  question: chat.pendingPermission.map { "\(chat.projectKey.uuidString)|\($0.id)" },
-                                  isSelected: chat === shown))
-        }
-        let liveKeys = Set(live.map(\.projectKey))
-        for record in ProjectChatStore.records(in: projectID) where record.role == .thread && !liveKeys.contains(record.key) {
-            let title = (record.number.map { "t\($0) · " } ?? "") + (record.title ?? AereAgent(kind: record.kind).displayName)
-            model.rows.append(Row(id: .saved(record.key), kind: record.kind, title: title,
-                                  line: record.resolved ? "Resolved" : "Asleep · opens where it left off",
-                                  since: record.updatedAt, group: record.resolved ? .resolved : .idle, question: nil, isSelected: false))
-        }
-        model.showsBack = shown.map { !$0.isCoordinator && $0.projectSpaceID == projectID } ?? false
-        return model
-    }
-}
-
-final class ProjectThreadsPanel: FlippedDrawnView, NSSearchFieldDelegate {
     var onOpen: ((ProjectThreadsModel.RowID) -> Void)?
-    var onBack: (() -> Void)?
-    /// (PR 97 review) + by the search: a thread of the project's own (the sidebar no longer has one).
-    var onNewThread: (() -> Void)?
-    let newThreadButton = ScribbleIconButton(glyph: .plus, identifier: "aere.threads.newThread", label: "New Thread")
+    /// Start a thread from the + card: the agent and the task (the person's own words).
+    var onStartThread: ((AgentPaneAgentKind, String) -> Void)?
+    /// The agents the + card's chip offers (set up on this Mac), and the one it starts with.
+    var availableAgents: () -> [AgentPaneAgentKind] = { AgentThreadCommand.aliases.map(\.kind) }
+    var defaultAgent: () -> AgentPaneAgentKind? = { AgentPaneLastAgent.load() }
+    /// A row's right-click menu.
+    var rowMenu: ((ProjectThreadsModel.RowID) -> NSMenu?)?
+    /// A PR chip with a link.
+    var onOpenURL: ((URL) -> Void)?
+    /// Something to tell the person ("Copied aere/claude-3f2a").
+    var onNotice: ((String) -> Void)?
+    /// Esc in an empty search field: the focus goes back to the composer.
+    var onEscape: (() -> Void)?
+    /// The panel's width was dragged (the window keeps it).
+    var onWidthChanged: ((CGFloat) -> Void)?
+    /// The width while the edge is dragged (relayout only).
+    var onWidthDragging: ((CGFloat) -> Void)?
+    /// The width the person chose (where a drag starts).
+    var preferredWidth: () -> CGFloat = { ProjectThreadsPanel.defaultWidth }
+    private var dragRawWidth: CGFloat?
+    /// The tab changed.
+    var onTabChanged: ((Tab) -> Void)?
+
+    let newThreadButton = ScribbleIconButton(glyph: .plus, identifier: "aere.threads.newThread", label: "New thread")
     private(set) var model = ProjectThreadsModel()
-    let threadsTab = NSButton(title: "Threads", target: nil, action: nil)
-    let contextTab = NSButton(title: "Context · later", target: nil, action: nil)
-    let search = NSSearchField(frame: .zero)
-    let backButton = AgentPaneLinkButton(frame: .zero)
-    private(set) var headings: [ProjectThreadsModel.Group: NSButton] = [:]
-    private(set) var rows: [ProjectThreadsRowView] = []
-    private let empty = ScribbleLabels.body("No threads yet. Ask the coordinator to split the work, or start one with + above.", size: 11.5)
+    let threadsTab = ProjectPanelTabButton(title: "Threads", identifier: "aere.threads.tab.threads")
+    let contextTab = ProjectPanelTabButton(title: "Context", identifier: "aere.threads.tab.context")
+    let searchBox = ProjectSearchBox(frame: .zero)
+    var search: NSTextField { searchBox.field }
+    let table = ProjectThreadsTableView(frame: .zero)
     private let scroll = NSScrollView()
-    private let document = FlippedView()
-    var resolvedFolded = true
+    let context = ProjectContextView(frame: .zero)
+    let newThreadCard = ProjectNewThreadCard(frame: .zero)
+    private let resizeHandle = ProjectPanelResizeHandle(frame: .zero)
+    private(set) var tab: Tab = .threads
+    private(set) var items: [Item] = []
+    /// Groups the person folded (Resolved starts folded).
+    private(set) var folded: Set<ProjectThreadsModel.Group> = [.resolved]
+    /// The search's matches (nil: no query, or none run yet).
+    private(set) var matched: Set<ProjectThreadsModel.RowID>?
+    let searcher = ProjectThreadsSearch()
     /// Questions whose ink ring has played (it plays once per question, then stays).
     private(set) var ringsPlayed: Set<String> = []
     /// Rings that played animated / were shown still (tests).
@@ -127,128 +90,81 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSSearchFieldDelegate {
     private(set) var stillRings = 0
     /// (Tests) Reduce Motion as the panel sees it.
     var reduceMotion: () -> Bool = { AereTheme.reduceMotion }
+    /// It is the overlay of a narrow window (drawn with the checker shadow on its left).
+    var isOverlay = false { didSet { if isOverlay != oldValue { needsLayout = true; needsDisplay = true } } }
 
-    static let width: CGFloat = 270
+    static let defaultWidth: CGFloat = 340
+    static let minWidth: CGFloat = 280
+    static let maxWidth: CGFloat = 460
+    static let tabRowHeight: CGFloat = ProjectPageHeaderView.height
+    static let padding: CGFloat = 14
+    /// The overlay's checker shadow, on its left.
+    static var overlayShadow: CGFloat { AereTheme.shadowOffset + 2 }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         ScribbleLabels.identify(self, "aere.threads", label: "Threads")
-        for (button, id) in [(threadsTab, "aere.threads.tab.threads"), (contextTab, "aere.threads.tab.context")] {
-            button.isBordered = false
-            button.font = AereTheme.nsBodyFont(size: 12.5, weight: .bold)
-            ScribbleLabels.identify(button, id, label: button.title)
-            addSubview(button)
-        }
-        threadsTab.contentTintColor = AereTheme.Swatch.ink.nsColor
-        contextTab.contentTintColor = AereTheme.Swatch.inkFaint.nsColor
-        contextTab.isEnabled = false
-        contextTab.toolTip = "What the coordinator knows about the project. Coming later."
-        search.placeholderString = "Search threads"
-        search.sendsSearchStringImmediately = true
-        search.delegate = self
-        search.target = self
-        search.action = #selector(searchChanged)
-        search.font = AereTheme.nsBodyFont(size: 12)
-        ScribbleLabels.identify(search, "aere.threads.search", label: "Search threads")
-        backButton.title = "‹ Back to the coordinator"
-        backButton.target = self
-        backButton.action = #selector(backPressed)
-        ScribbleLabels.identify(backButton, "aere.threads.back", label: "Back to the coordinator")
-        empty.lineBreakMode = .byWordWrapping
-        empty.maximumNumberOfLines = 4
-        empty.cell?.wraps = true
-        ScribbleLabels.identify(empty, "aere.threads.empty", label: empty.stringValue)
+        setAccessibilityElement(false)
+        threadsTab.onPress = { [weak self] in self?.select(.threads) }
+        contextTab.onPress = { [weak self] in self?.select(.context) }
+        newThreadButton.target = self
+        newThreadButton.action = #selector(newThreadPressed)
+        newThreadButton.toolTip = "New thread"
+        searchBox.field.delegate = self
+        searchBox.onClear = { [weak self] in self?.clearSearch() }
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        scroll.documentView = document
-        newThreadButton.target = self
-        newThreadButton.action = #selector(newThreadPressed)
-        newThreadButton.toolTip = "New thread in this project"
-        [search, newThreadButton, backButton, scroll].forEach(addSubview)
-        document.addSubview(empty)
-        for group in ProjectThreadsModel.Group.allCases {
-            let heading = NSButton(title: "", target: self, action: #selector(headingPressed(_:)))
-            heading.isBordered = false
-            heading.alignment = .left
-            heading.tag = group.rawValue
-            ScribbleLabels.identify(heading, "aere.threads.group.\(group.key)", label: group.name)
-            document.addSubview(heading)
-            headings[group] = heading
+        scroll.borderType = .noBorder
+        scroll.scrollerStyle = .overlay
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("thread"))
+        column.resizingMask = .autoresizingMask
+        table.addTableColumn(column)
+        table.headerView = nil
+        table.backgroundColor = .clear
+        table.intercellSpacing = .zero
+        table.selectionHighlightStyle = .none
+        table.usesAutomaticRowHeights = false
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.focusRingType = .none
+        table.style = .plain
+        table.dataSource = self
+        table.delegate = self
+        table.setDraggingSourceOperationMask(.copy, forLocal: false)
+        ScribbleLabels.identify(table, "aere.threads.list", label: "Threads")
+        scroll.documentView = table
+        context.isHidden = true
+        newThreadCard.isHidden = true
+        newThreadCard.onStart = { [weak self] kind, task in
+            self?.closeNewThreadCard()
+            self?.onStartThread?(kind, task)
         }
+        newThreadCard.onCancel = { [weak self] in self?.closeNewThreadCard() }
+        resizeHandle.onDrag = { [weak self] dx in self?.dragWidth(by: dx) }
+        resizeHandle.onEnd = { [weak self] in self?.endWidthDrag() }
+        [threadsTab, contextTab, newThreadButton, searchBox, scroll, context, resizeHandle, newThreadCard].forEach(addSubview)
+        refreshTabs()
+        rebuild()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    var query: String { search.stringValue }
+    override var mouseDownCanMoveWindow: Bool { false }
 
-    @objc private func newThreadPressed() { onNewThread?() }
+    // MARK: Model
+
+    var query: String { searchBox.field.stringValue }
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     func apply(_ model: ProjectThreadsModel) {
         let old = self.model
         self.model = model
-        // (2026-12-14) Laid out again when it shows or hides: it kept a zero frame (cut off) when a thread opened.
-        if backButton.isHidden == model.showsBack {
-            backButton.isHidden = !model.showsBack
-            needsLayout = true
+        if old.rows != model.rows {
+            searcher.rebuild(model.rows)
+            // The rows changed under a query: match again at once (the agent changed them, not the person typing).
+            if !trimmedQuery.isEmpty { matched = ProjectThreadsSearch.match(searcher.index, query: trimmedQuery) }
         }
-        rebuild(previous: old)
-    }
-
-    @objc private func searchChanged() { rebuild(previous: model) }
-    func controlTextDidChange(_ obj: Notification) { rebuild(previous: model) }
-
-    /// Sets the search text (tests, and typing).
-    func setQuery(_ text: String) {
-        search.stringValue = text
-        rebuild(previous: model)
-    }
-
-    @objc private func backPressed() { onBack?() }
-
-    @objc private func headingPressed(_ sender: NSButton) {
-        guard sender.tag == ProjectThreadsModel.Group.resolved.rawValue else { return }
-        resolvedFolded.toggle()
-        rebuild(previous: model)
-    }
-
-    private func rebuild(previous: ProjectThreadsModel) {
-        let oldFrames = Dictionary(rows.map { ($0.row.id, $0.frame) }, uniquingKeysWith: { a, _ in a })
-        let oldGroups = Dictionary(previous.rows.map { ($0.id, $0.group) }, uniquingKeysWith: { a, _ in a })
-        rows.forEach { $0.removeFromSuperview() }
-        rows = []
-        var index = 0
-        var newlyNeeding: [ProjectThreadsRowView] = []
-        for group in ProjectThreadsModel.Group.allCases {
-            let list = model.rows(in: group, matching: query)
-            let heading = headings[group]
-            let all = model.rows.filter { $0.group == group }.count
-            let folded = group == .resolved && resolvedFolded
-            heading?.attributedTitle = NSAttributedString(string: "\(group == .resolved ? (folded ? "› " : "⌄ ") : "")\(group.name.uppercased()) · \(all)",
-                                                          attributes: [.font: AereTheme.nsBodyFont(size: 10.5, weight: .bold),
-                                                                       .foregroundColor: (group == .needsYou && all > 0 ? AereTheme.Swatch.accent : AereTheme.Swatch.inkSecondary).nsColor])
-            heading?.setAccessibilityValue(String(all))
-            heading?.isHidden = all == 0
-            guard !folded else { continue }
-            for row in list {
-                let view = ProjectThreadsRowView(row: row, identifier: "aere.threads.row.\(index)")
-                index += 1
-                let id = row.id
-                view.onOpen = { [weak self] in self?.onOpen?(id) }
-                document.addSubview(view)
-                rows.append(view)
-                if group == .needsYou, let question = row.question {
-                    if ringsPlayed.contains(question) {
-                        view.showRing(still: true)
-                    } else {
-                        ringsPlayed.insert(question)
-                        newlyNeeding.append(view)
-                        // It slides in from where it was (its old group), with a small overshoot.
-                        if oldGroups[id] != nil, oldGroups[id] != .needsYou, let from = oldFrames[id] { view.slideFrom = from }
-                    }
-                }
-            }
-        }
+        rebuild()
         // A question that was answered is forgotten, so a later one (an agent may reuse its request ids) rings again.
         // (PR 97 review) Only this project's threads are pruned: another project's rings don't replay on a switch back.
         let current = Set(model.rows.compactMap(\.question))
@@ -257,178 +173,938 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSSearchFieldDelegate {
             let thread = String(question.prefix { $0 != "|" })
             return !threadsHere.contains(thread) || current.contains(question)
         }
-        empty.isHidden = !model.rows.isEmpty
-        layoutRows()
-        for view in newlyNeeding {
-            if reduceMotion() {
-                stillRings += 1
-                view.showRing(still: true)
-            } else {
-                animatedRings += 1
-                view.playRing()
-            }
+    }
+
+    /// The thread rows the list shows, in order (search results, or the unfolded groups).
+    var shownRows: [ProjectThreadsModel.Row] { items.compactMap { if case .row(let row) = $0 { row } else { nil } } }
+
+    /// The row views for the shown rows, in order (made now if need be; tests and VoiceOver).
+    var rows: [ProjectThreadsRowView] {
+        layoutSubtreeIfNeeded()
+        return items.indices.compactMap { index in
+            guard case .row = items[index] else { return nil }
+            return table.view(atColumn: 0, row: index, makeIfNecessary: true) as? ProjectThreadsRowView
         }
     }
+
+    /// A group heading's view (made now if need be).
+    func heading(_ group: ProjectThreadsModel.Group) -> ProjectThreadsHeadingView? {
+        guard let index = items.firstIndex(where: { if case .heading(group, _, _) = $0 { true } else { false } }) else { return nil }
+        layoutSubtreeIfNeeded()
+        return table.view(atColumn: 0, row: index, makeIfNecessary: true) as? ProjectThreadsHeadingView
+    }
+
+    /// The shown headings by group.
+    var headings: [ProjectThreadsModel.Group: ProjectThreadsHeadingView] {
+        var all: [ProjectThreadsModel.Group: ProjectThreadsHeadingView] = [:]
+        for group in ProjectThreadsModel.Group.allCases { if let view = heading(group) { all[group] = view } }
+        return all
+    }
+
+    /// The empty state's view, when shown.
+    var emptyView: ProjectThreadsEmptyView? {
+        guard items == [.empty] else { return nil }
+        layoutSubtreeIfNeeded()
+        return table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? ProjectThreadsEmptyView
+    }
+
+    /// The no-match view, when shown.
+    var noMatchView: ProjectThreadsNoMatchView? {
+        guard items.count == 1, case .noMatch = items[0] else { return nil }
+        layoutSubtreeIfNeeded()
+        return table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? ProjectThreadsNoMatchView
+    }
+
+    private func rebuild() {
+        var next: [Item] = []
+        let text = trimmedQuery
+        if !text.isEmpty {
+            let ids = matched ?? ProjectThreadsSearch.match(searcher.index, query: text)
+            let list = model.rows.filter { ids.contains($0.id) }.sorted(by: ProjectThreadsModel.newestFirst)
+            if list.isEmpty {
+                next = [.noMatch(text)]
+            } else {
+                next.append(.matches(list.count))
+                next += list.map(Item.row)
+            }
+        } else if model.rows.isEmpty {
+            next = [.empty]
+        } else {
+            for group in ProjectThreadsModel.Group.allCases {
+                let list = model.rows(in: group)
+                guard !list.isEmpty else { continue }
+                let isFolded = folded.contains(group)
+                next.append(.heading(group, count: list.count, folded: isFolded))
+                if !isFolded { next += list.map(Item.row) }
+            }
+        }
+        guard next != items else { return }
+        items = next
+        table.reloadData()
+        setAccessibilityValue("\(shownRows.count) threads shown")
+    }
+
+    func toggle(_ group: ProjectThreadsModel.Group) {
+        if folded.contains(group) { folded.remove(group) } else { folded.insert(group) }
+        rebuild()
+    }
+
+    /// Unfolds `group` and scrolls to it (the Needs you pill).
+    func reveal(_ group: ProjectThreadsModel.Group) {
+        if tab != .threads { select(.threads) }
+        if !query.isEmpty { setQuery("") }
+        folded.remove(group)
+        rebuild()
+        if let index = items.firstIndex(where: { if case .heading(group, _, _) = $0 { true } else { false } }) {
+            table.scrollRowToVisible(min(items.count - 1, index + 1))
+            table.scrollRowToVisible(index)
+        }
+    }
+
+    // MARK: Search
+
+    /// Sets the search text and matches at once (tests, and programmatic searches).
+    func setQuery(_ text: String) {
+        searchBox.field.stringValue = text
+        searcher.cancel()
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        matched = trimmed.isEmpty ? nil : ProjectThreadsSearch.match(searcher.index, query: trimmed)
+        searchBox.refresh()
+        rebuild()
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        guard (obj.object as? NSTextField) === searchBox.field else { return }
+        searchBox.refresh()
+        let text = trimmedQuery
+        if text.isEmpty {
+            searcher.cancel()
+            matched = nil
+            rebuild()
+            return
+        }
+        searcher.search(text) { [weak self] ids in
+            guard let self, self.trimmedQuery == text else { return }
+            self.matched = ids
+            self.rebuild()
+        }
+    }
+
+    func controlTextDidBeginEditing(_ obj: Notification) { searchBox.needsDisplay = true }
+    func controlTextDidEndEditing(_ obj: Notification) { searchBox.needsDisplay = true }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard control === searchBox.field else { return false }
+        if selector == #selector(NSResponder.cancelOperation(_:)) {
+            escapeInSearch()
+            return true
+        }
+        // (Play-test) Return opens the first match, so a search needs no pointer.
+        if selector == #selector(NSResponder.insertNewline(_:)), !trimmedQuery.isEmpty {
+            return openFirstMatch()
+        }
+        return false
+    }
+
+    /// Opens the first thread listed (Return in the search field). False when none is.
+    @discardableResult
+    func openFirstMatch() -> Bool {
+        for item in items {
+            guard case .row(let row) = item else { continue }
+            onOpen?(row.id)
+            // The thread's composer takes the focus (Esc then goes back to the coordinator, not into the field).
+            onEscape?()
+            return true
+        }
+        return false
+    }
+
+    /// Esc in the field: clears it; when it is empty, the composer gets the focus back.
+    func escapeInSearch() {
+        if query.isEmpty { onEscape?() } else { clearSearch() }
+    }
+
+    func clearSearch() {
+        setQuery("")
+        window?.makeFirstResponder(searchBox.field)
+    }
+
+    /// ⌥⌘F: the Threads tab, the field focused (its text selected).
+    func focusSearch() {
+        if tab != .threads { select(.threads) }
+        window?.makeFirstResponder(searchBox.field)
+        searchBox.field.currentEditor()?.selectAll(nil)
+    }
+
+    // MARK: Tabs
+
+    func select(_ tab: Tab) {
+        guard tab != self.tab else { return }
+        self.tab = tab
+        refreshTabs()
+        onTabChanged?(tab)
+    }
+
+    private func refreshTabs() {
+        threadsTab.isSelected = tab == .threads
+        contextTab.isSelected = tab == .context
+        searchBox.isHidden = tab != .threads
+        scroll.isHidden = tab != .threads
+        context.isHidden = tab != .context
+        if tab == .context { closeNewThreadCard() }
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    // MARK: New thread
+
+    @objc private func newThreadPressed() {
+        if newThreadCard.isHidden { openNewThreadCard() } else { closeNewThreadCard() }
+    }
+
+    func openNewThreadCard() {
+        if tab != .threads { select(.threads) }
+        newThreadCard.prepare(agents: availableAgents(), chosen: defaultAgent())
+        newThreadCard.isHidden = false
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        window?.makeFirstResponder(newThreadCard.taskField)
+    }
+
+    func closeNewThreadCard() {
+        guard !newThreadCard.isHidden else { return }
+        if let editor = newThreadCard.taskField.currentEditor(), window?.firstResponder === editor { window?.makeFirstResponder(nil) }
+        newThreadCard.isHidden = true
+    }
+
+    // MARK: Width
+
+    /// (Review L1/L2) A drag starts from the width the person chose (not the frame, which a narrow window may have
+    /// shrunk), follows the pointer with only a relayout, and is kept once, when the drag ends.
+    private func dragWidth(by dx: CGFloat) {
+        let raw = (dragRawWidth ?? preferredWidth()) - dx
+        dragRawWidth = raw
+        onWidthDragging?(Self.clampWidth(raw))
+    }
+
+    private func endWidthDrag() {
+        guard let raw = dragRawWidth else { return }
+        dragRawWidth = nil
+        onWidthChanged?(Self.clampWidth(raw))
+    }
+
+    static func clampWidth(_ width: CGFloat) -> CGFloat { min(maxWidth, max(minWidth, width)) }
+
+    // MARK: Rows
+
+    /// The ink ring's state for `row`'s question: played already (still), or to play now.
+    fileprivate func ringState(for row: ProjectThreadsModel.Row) -> ProjectThreadsRowView.Ring {
+        guard row.group == .needsYou, let question = row.question else { return .none }
+        if ringsPlayed.contains(question) { return .still }
+        ringsPlayed.insert(question)
+        if reduceMotion() {
+            stillRings += 1
+            return .still
+        }
+        animatedRings += 1
+        return .play
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { items.count }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        guard items.indices.contains(row) else { return 1 }
+        let width = max(120, tableView.tableColumns.first?.width ?? Self.defaultWidth)
+        switch items[row] {
+        case .heading, .matches: return 32
+        case .row(let thread): return ProjectThreadsRowView.height(for: thread, width: width)
+        case .empty: return 150
+        case .noMatch: return 96
+        }
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard items.indices.contains(row) else { return nil }
+        switch items[row] {
+        case .heading(let group, let count, let isFolded):
+            let view = tableView.makeView(withIdentifier: ProjectThreadsHeadingView.reuse, owner: nil) as? ProjectThreadsHeadingView
+                ?? ProjectThreadsHeadingView()
+            view.configure(group: group, count: count, folded: isFolded)
+            view.onPress = { [weak self] in self?.toggle(group) }
+            return view
+        case .matches(let count):
+            let view = tableView.makeView(withIdentifier: ProjectThreadsHeadingView.reuse, owner: nil) as? ProjectThreadsHeadingView
+                ?? ProjectThreadsHeadingView()
+            view.configureMatches(count)
+            view.onPress = nil
+            return view
+        case .row(let thread):
+            let view = tableView.makeView(withIdentifier: ProjectThreadsRowView.reuse, owner: nil) as? ProjectThreadsRowView
+                ?? ProjectThreadsRowView()
+            let index = items[..<row].reduce(0) { count, item in if case .row = item { count + 1 } else { count } }
+            view.configure(thread, identifier: "aere.threads.row.\(index)", query: trimmedQuery, ring: ringState(for: thread))
+            let id = thread.id
+            view.onOpen = { [weak self] in self?.onOpen?(id) }
+            view.menuProvider = { [weak self] in self?.rowMenu?(id) }
+            view.onChip = { [weak self] chip in self?.chipPressed(chip) }
+            return view
+        case .empty:
+            let view = ProjectThreadsEmptyView()
+            view.onNewThread = { [weak self] in self?.openNewThreadCard() }
+            return view
+        case .noMatch(let text):
+            let view = ProjectThreadsNoMatchView()
+            view.show(text)
+            view.onClear = { [weak self] in self?.clearSearch() }
+            return view
+        }
+    }
+
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+
+    func tableViewColumnDidResize(_ notification: Notification) {
+        table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<items.count))
+    }
+
+    private func chipPressed(_ chip: ProjectThreadsRowView.Chip) {
+        switch chip {
+        case .pullRequest(let pr):
+            if let url = pr.url {
+                onOpenURL?(url)
+            } else {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(pr.label, forType: .string)
+                onNotice?("Copied \(pr.label)")
+            }
+        case .branch(let branch):
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(branch, forType: .string)
+            onNotice?("Copied \(branch)")
+        }
+    }
+
+    // MARK: Layout
 
     override func layout() {
         super.layout()
-        let pad: CGFloat = 14
-        let inner = bounds.width - 2 * pad
-        var y: CGFloat = 14
-        threadsTab.frame = NSRect(x: pad, y: y, width: 70, height: 22)
-        let contextWidth = ceil(contextTab.attributedTitle.size().width) + 10
-        contextTab.frame = NSRect(x: pad + 76, y: y, width: contextWidth, height: 22)
-        // (2026-12-14) In a narrow window the panel is narrower: the dimmed tab goes rather than show cut off.
-        contextTab.isHidden = contextTab.frame.maxX > bounds.width - 4
-        y += 30
-        search.frame = NSRect(x: pad, y: y, width: inner - 32, height: 24)
-        newThreadButton.frame = NSRect(x: pad + inner - 27, y: y - 1, width: 26, height: 26)
-        y += 32
-        if !backButton.isHidden {
-            backButton.frame = NSRect(x: pad, y: y, width: min(inner, backButton.textWidth + 4), height: 18)
-            y += 26
+        let pad = Self.padding
+        let left: CGFloat = isOverlay ? Self.overlayShadow : 0
+        let inner = bounds.width - left - 2 * pad
+        resizeHandle.frame = NSRect(x: left - 3, y: 0, width: 7, height: bounds.height)
+        resizeHandle.isHidden = isOverlay
+        let mid = Self.tabRowHeight / 2
+        threadsTab.frame = NSRect(x: left + pad + 4, y: mid - 15, width: threadsTab.preferredWidth, height: 30)
+        contextTab.frame = NSRect(x: threadsTab.frame.maxX + 14, y: mid - 15, width: contextTab.preferredWidth, height: 30)
+        newThreadButton.frame = NSRect(x: bounds.width - pad - 26, y: mid - 14, width: 28, height: 28)
+        var y = Self.tabRowHeight + 12
+        searchBox.frame = NSRect(x: left + pad, y: y, width: inner, height: 32)
+        y += 32 + 8
+        let oldWidth = scroll.frame.width
+        scroll.frame = NSRect(x: left, y: y, width: bounds.width - left, height: max(0, bounds.height - y))
+        if let column = table.tableColumns.first, column.width != scroll.contentSize.width { column.width = scroll.contentSize.width }
+        if oldWidth != scroll.frame.width { table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<items.count)) }
+        context.frame = NSRect(x: left, y: Self.tabRowHeight, width: bounds.width - left, height: max(0, bounds.height - Self.tabRowHeight))
+        if !newThreadCard.isHidden {
+            newThreadCard.frame = NSRect(x: left + pad - 4, y: Self.tabRowHeight + 4, width: inner + 8, height: newThreadCard.preferredHeight)
         }
-        scroll.frame = NSRect(x: 0, y: y, width: bounds.width, height: max(0, bounds.height - y))
-        layoutRows()
-    }
-
-    private func layoutRows() {
-        let pad: CGFloat = 10
-        let width = max(60, scroll.contentSize.width)
-        var y: CGFloat = 4
-        var cursor = 0
-        if !empty.isHidden {
-            empty.frame = NSRect(x: pad + 4, y: y, width: width - 2 * pad - 8, height: 60)
-            y += 64
-        }
-        for group in ProjectThreadsModel.Group.allCases {
-            guard let heading = headings[group], !heading.isHidden else { continue }
-            heading.frame = NSRect(x: pad + 4, y: y, width: width - 2 * pad, height: 18)
-            y += 22
-            let count = group == .resolved && resolvedFolded ? 0 : model.rows(in: group, matching: query).count
-            for _ in 0..<count where cursor < rows.count {
-                let view = rows[cursor]
-                cursor += 1
-                let frame = NSRect(x: pad, y: y, width: width - 2 * pad, height: ProjectThreadsRowView.height)
-                view.place(frame)
-                y += ProjectThreadsRowView.height + 4
-            }
-            y += 8
-        }
-        document.frame = NSRect(x: 0, y: 0, width: width, height: max(scroll.contentSize.height, y))
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let left: CGFloat = isOverlay ? Self.overlayShadow : 0
+        if isOverlay {
+            // The hard checker shadow on the overlay's left.
+            ScribbleTexture.fillChecker(ctx, area: CGPath(rect: CGRect(x: 0, y: 0, width: left, height: bounds.height), transform: nil),
+                                        color: AereTheme.Swatch.ink.cgColor(dark: dark), cell: AereTheme.checkerCell)
+        }
         ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
-        ctx.fill(bounds)
-        // A faint hand-drawn rule between the chat and the panel; the selected tab's red underline.
-        ctx.move(to: CGPoint(x: 0.5, y: 12))
-        ctx.addLine(to: CGPoint(x: 1.1, y: bounds.height - 12))
-        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
-        ctx.setLineWidth(1.2)
+        ctx.fill(CGRect(x: left, y: 0, width: bounds.width - left, height: bounds.height))
+        // The rule between the chat and the panel, and the band's hairline.
+        ctx.setStrokeColor((isOverlay ? AereTheme.Swatch.ink : AereTheme.Swatch.inkFaint).cgColor(dark: dark))
+        ctx.setLineWidth(isOverlay ? AereTheme.hairline : 1)
+        ctx.move(to: CGPoint(x: left + 0.5, y: 0))
+        ctx.addLine(to: CGPoint(x: left + 0.5, y: bounds.height))
         ctx.strokePath()
-        ScribbleCardPainter.drawUnderline(ctx, under: threadsTab.frame, textWidth: threadsTab.attributedTitle.size().width + 10,
-                                          seed: AereTheme.seed(for: "aere.threads.tab"), dark: dark)
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(1)
+        ctx.move(to: CGPoint(x: left, y: Self.tabRowHeight - 0.5))
+        ctx.addLine(to: CGPoint(x: bounds.width, y: Self.tabRowHeight - 0.5))
+        ctx.strokePath()
     }
 }
 
-/// One thread in the panel: logo, title, status line, how long, and the "!" stamp with its ink ring while it needs you.
-final class ProjectThreadsRowView: FlippedDrawnView {
-    let row: ProjectThreadsModel.Row
-    var onOpen: (() -> Void)?
-    private let logo: AgentBrandLogoView
-    private let title = ScribbleLabels.body("", size: 12.5, swatch: .ink)
-    private let line = ScribbleLabels.body("", size: 11)
-    private let time = ScribbleLabels.body("", size: 10.5)
-    private let ring = CAShapeLayer()
-    private let stamp = CATextLayer()
-    /// Where it was before it moved into Needs you (it slides from there).
-    var slideFrom: NSRect?
-    private(set) var ringShown = false
-    private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
-    static let height: CGFloat = 46
+/// The list: a plain `NSTableView` whose rows offer their own menus.
+final class ProjectThreadsTableView: NSTableView {
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let point = convert(event.locationInWindow, from: nil)
+        let index = row(at: point)
+        guard index >= 0, let view = self.view(atColumn: 0, row: index, makeIfNecessary: false) as? ProjectThreadsRowView else { return nil }
+        return view.menuProvider?()
+    }
 
-    init(row: ProjectThreadsModel.Row, identifier: String) {
-        self.row = row
-        logo = AgentBrandLogoView(logo: AgentBrandLogo.forAgent(row.kind.rawValue), size: 20)
-        super.init(frame: .zero)
-        wantsLayer = true
-        ScribbleLabels.identify(self, identifier, label: row.title)
-        setAccessibilityRole(.button)
-        setAccessibilityValue(row.group.key)
-        setAccessibilityHelp(row.line)
-        toolTip = row.line
-        title.stringValue = row.title
-        title.font = AereTheme.nsBodyFont(size: 12.5, weight: .semibold)
-        line.stringValue = row.line
-        time.stringValue = row.since.map { AgentsSideRowView.ago($0) } ?? ""
-        time.alignment = .right
-        for field in [title, line] {
-            field.lineBreakMode = .byTruncatingTail
-            field.maximumNumberOfLines = 1
+    override var acceptsFirstResponder: Bool { false }
+}
+
+// MARK: - Tabs, search
+
+/// "Threads" / "Context": the selected one in ink with the red underline.
+final class ProjectPanelTabButton: FlippedDrawnView {
+    private let label = NSTextField(labelWithString: "")
+    var onPress: (() -> Void)?
+    var isSelected = false {
+        didSet {
+            label.font = AereTheme.nsBodyFont(size: 14, weight: isSelected ? .semibold : .regular)
+            label.textColor = (isSelected ? AereTheme.Swatch.ink : AereTheme.Swatch.inkSecondary).nsColor
+            setAccessibilityValue(isSelected ? "selected" : "")
+            setAccessibilitySelected(isSelected)
+            needsDisplay = true
         }
-        if row.group == .needsYou { line.textColor = AereTheme.Swatch.accent.nsColor }
-        [logo, title, line, time].forEach(addSubview)
-        ring.fillColor = nil
-        ring.lineWidth = 2
-        ring.lineCap = .round
-        ring.strokeEnd = 0
-        stamp.string = "!"
-        stamp.alignmentMode = .center
-        stamp.fontSize = 13
-        stamp.font = AereTheme.nsTitleFont(size: 13, weight: .heavy)
-        stamp.contentsScale = 2
-        stamp.opacity = 0
-        layer?.addSublayer(ring)
-        layer?.addSublayer(stamp)
+    }
+
+    init(title: String, identifier: String) {
+        super.init(frame: .zero)
+        ScribbleLabels.identify(self, identifier, label: title)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.radioButton)
+        label.stringValue = title
+        label.font = AereTheme.nsBodyFont(size: 14)
+        label.textColor = AereTheme.Swatch.inkSecondary.nsColor
+        label.setAccessibilityElement(false)
+        addSubview(label)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    override func accessibilityPerformPress() -> Bool { onOpen?(); return true }
-    override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onOpen?() } }
+    var title: String { label.stringValue }
+
+    var preferredWidth: CGFloat {
+        ceil(NSAttributedString(string: label.stringValue, attributes: [.font: AereTheme.nsBodyFont(size: 14, weight: .semibold)]).size().width) + 4
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { !isHidden && frame.contains(point) ? self : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func accessibilityPerformPress() -> Bool { onPress?(); return true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onPress?() } }
+    /// (Tests) Presses it.
+    func performClick(_ sender: Any?) { onPress?() }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    override func layout() {
+        super.layout()
+        let h = ceil(label.fittingSize.height)
+        label.frame = NSRect(x: 0, y: (bounds.height - h) / 2 - 1, width: bounds.width + 4, height: h)
     }
 
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func draw(_ dirtyRect: NSRect) {
+        guard isSelected, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ScribbleCardPainter.drawUnderline(ctx, under: label.frame.offsetBy(dx: 0, dy: 2), textWidth: bounds.width - 8,
+                                          seed: AereTheme.seed(for: label.stringValue), dark: AereTheme.Swatch.isDark(effectiveAppearance))
+    }
+}
 
-    /// Puts the row at `frame`: slid there from `slideFrom` (a small overshoot) the first time it needs you.
-    func place(_ frame: NSRect) {
-        guard let from = slideFrom, !AereTheme.reduceMotion else {
-            self.frame = frame
-            return
+/// The search field: a magnifier, the text, then ⌥⌘F (empty) or a clear button.
+final class ProjectSearchBox: FlippedDrawnView {
+    let field = NSTextField(string: "")
+    let clearButton = ScribbleIconButton(glyph: .close, identifier: "aere.threads.search.clear", label: "Clear search")
+    private let hint = ScribbleLabels.body("⌥⌘F", size: 11.5, swatch: .inkFaint)
+    var onClear: (() -> Void)?
+    static let placeholder = "Search threads and artifacts"
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.makePlain(field, font: AereTheme.nsBodyFont(size: 13), multiline: false, placeholder: Self.placeholder)
+        ScribbleLabels.identify(field, "aere.threads.search", label: Self.placeholder)
+        clearButton.target = self
+        clearButton.action = #selector(clearPressed)
+        clearButton.lineWidth = 1.3
+        hint.alignment = .right
+        hint.setAccessibilityElement(false)
+        [field, clearButton, hint].forEach(addSubview)
+        refreshHint()
+        refresh()
+        // (Review L3) The hint shows the shortcut as it is bound now (people can rebind it).
+        NotificationCenter.default.addObserver(self, selector: #selector(bindingsChanged), name: ShortcutBindings.didChangeNotification,
+                                               object: nil)
+    }
+
+    @objc private func bindingsChanged() { refreshHint() }
+
+    /// "⌥⌘F" (the first key bound to Search Threads; nothing when it has none).
+    func refreshHint() {
+        let combo = AereSettings.shared.shortcuts.combos(for: .searchThreads).first
+        hint.stringValue = combo?.display ?? ""
+        needsLayout = true
+    }
+
+    var hintText: String { hint.stringValue }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func refresh() {
+        let empty = field.stringValue.isEmpty
+        clearButton.isHidden = empty
+        hint.isHidden = !empty || hint.stringValue.isEmpty
+    }
+
+    @objc private func clearPressed() { onClear?() }
+
+    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(field) }
+
+    override func layout() {
+        super.layout()
+        let h = ceil(field.fittingSize.height)
+        field.frame = NSRect(x: 32, y: (bounds.height - h) / 2, width: bounds.width - 32 - 46, height: h)
+        clearButton.frame = NSRect(x: bounds.width - 30, y: (bounds.height - 22) / 2, width: 22, height: 22)
+        let hintWidth = min(90, ceil(hint.attributedStringValue.size().width) + 4)
+        hint.frame = NSRect(x: bounds.width - 10 - hintWidth, y: (bounds.height - 15) / 2, width: hintWidth, height: 15)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let focused = field.currentEditor() != nil
+        ScribbleCardPainter.drawCard(ctx, rect: bounds.insetBy(dx: 1, dy: 1), seed: 41, dark: dark, radius: 8, offset: 0, face: .card,
+                                     lineWidth: focused ? AereTheme.line : AereTheme.hairline, wobble: 0.4)
+        ctx.addPath(ScribbleGlyph.magnifier.path(in: CGRect(x: 10, y: bounds.midY - 7, width: 14, height: 14), seed: 3))
+        ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
+        ctx.setLineWidth(1.4)
+        ctx.setLineCap(.round)
+        ctx.strokePath()
+    }
+}
+
+/// Drags the panel's left edge (280–460 pt).
+final class ProjectPanelResizeHandle: NSView {
+    var onDrag: ((CGFloat) -> Void)?
+    var onEnd: (() -> Void)?
+    private var last: CGFloat?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
+    override func mouseDown(with event: NSEvent) { last = event.locationInWindow.x }
+    override func mouseDragged(with event: NSEvent) {
+        guard let last else { return }
+        let x = event.locationInWindow.x
+        onDrag?(x - last)
+        self.last = x
+    }
+    override func mouseUp(with event: NSEvent) {
+        last = nil
+        onEnd?()
+    }
+}
+
+// MARK: - List rows
+
+/// A group's heading ("⌄ NEEDS YOU · 1", red for Needs you; a click folds it), or the search's "THREADS · 3 MATCHES".
+final class ProjectThreadsHeadingView: FlippedDrawnView {
+    static let reuse = NSUserInterfaceItemIdentifier("aere.threads.heading")
+    private let label = NSTextField(labelWithString: "")
+    var onPress: (() -> Void)?
+    private(set) var group: ProjectThreadsModel.Group?
+    private(set) var isFolded = false
+    private(set) var count = 0
+
+    init() {
+        super.init(frame: .zero)
+        identifier = Self.reuse
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        label.setAccessibilityElement(false)
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func configure(group: ProjectThreadsModel.Group, count: Int, folded: Bool) {
+        self.group = group
+        self.count = count
+        isFolded = folded
+        setAccessibilityIdentifier("aere.threads.group.\(group.key)")
+        setAccessibilityLabel(group.name)
+        setAccessibilityValue(String(count))
+        setAccessibilityExpanded(!folded)
+        setAccessibilityHelp(folded ? "Folded. Press to show." : "Press to fold.")
+        label.attributedStringValue = Self.smallCaps("\(group.name) · \(count)", red: group == .needsYou)
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    func configureMatches(_ count: Int) {
+        group = nil
+        self.count = count
+        isFolded = false
+        setAccessibilityIdentifier("aere.threads.matches")
+        setAccessibilityLabel("Threads")
+        setAccessibilityValue(String(count))
+        setAccessibilityHelp(nil)
+        label.attributedStringValue = Self.smallCaps("Threads · \(count) \(count == 1 ? "match" : "matches")", red: false)
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    static func smallCaps(_ text: String, red: Bool) -> NSAttributedString {
+        NSAttributedString(string: text.uppercased(), attributes: [
+            .font: AereTheme.nsBodyFont(size: 11, weight: .bold), .kern: 1.1,
+            .foregroundColor: (red ? AereTheme.Swatch.accent : AereTheme.Swatch.inkSecondary).nsColor,
+        ])
+    }
+
+    var text: String { label.stringValue }
+
+    /// (Tests) Presses it.
+    func performClick(_ sender: Any?) { onPress?() }
+
+    override func accessibilityPerformPress() -> Bool { onPress?(); return true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onPress?() } }
+
+    override func layout() {
+        super.layout()
+        label.frame = NSRect(x: group == nil ? 16 : 32, y: 11, width: bounds.width - 46, height: 16)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let group, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let cx: CGFloat = 21, cy: CGFloat = 19
+        if isFolded {
+            ctx.move(to: CGPoint(x: cx - 2, y: cy - 4)); ctx.addLine(to: CGPoint(x: cx + 2, y: cy)); ctx.addLine(to: CGPoint(x: cx - 2, y: cy + 4))
+        } else {
+            ctx.move(to: CGPoint(x: cx - 4, y: cy - 2)); ctx.addLine(to: CGPoint(x: cx, y: cy + 2)); ctx.addLine(to: CGPoint(x: cx + 4, y: cy - 2))
         }
-        slideFrom = nil
-        self.frame = from
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.42
-            // A cubic that runs past 1 and settles back: the small overshoot.
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.34, 1.45, 0.64, 1)
-            self.animator().frame = frame
+        ctx.setStrokeColor((group == .needsYou ? AereTheme.Swatch.accent : AereTheme.Swatch.inkSecondary).cgColor(dark: dark))
+        ctx.setLineWidth(1.4)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.strokePath()
+    }
+}
+
+/// No threads yet: a quiet line and New thread.
+final class ProjectThreadsEmptyView: FlippedDrawnView {
+    static let line = "Threads the coordinator starts show up here."
+    private let text = ScribbleLabels.body(line, size: 13)
+    let button = ScribbleNSButton.make("New thread", identifier: "aere.threads.empty.newThread", target: nil, action: nil)
+    var onNewThread: (() -> Void)?
+
+    init() {
+        super.init(frame: .zero)
+        ScribbleLabels.identify(self, "aere.threads.empty", label: Self.line)
+        setAccessibilityElement(false)
+        text.alignment = .center
+        text.lineBreakMode = .byWordWrapping
+        text.maximumNumberOfLines = 3
+        text.cell?.wraps = true
+        ScribbleLabels.identify(text, "aere.threads.empty.line", label: Self.line)
+        button.target = self
+        button.action = #selector(pressed)
+        [text, button].forEach(addSubview)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    var line: String { text.stringValue }
+
+    @objc private func pressed() { onNewThread?() }
+
+    override func layout() {
+        super.layout()
+        text.frame = NSRect(x: 24, y: 52, width: bounds.width - 48, height: 36)
+        let size = button.intrinsicContentSize
+        button.frame = NSRect(x: (bounds.width - size.width) / 2, y: 96, width: size.width, height: size.height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        // The ink trail, drawn big and still.
+        ctx.addPath(ProjectThreadsRowView.trailPath(in: CGRect(x: bounds.midX - 28, y: 20, width: 56, height: 24)))
+        ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
+        ctx.setLineWidth(1.8)
+        ctx.setLineCap(.round)
+        ctx.strokePath()
+    }
+}
+
+/// "Nothing matches “foo”." and Clear.
+final class ProjectThreadsNoMatchView: FlippedView {
+    private let text = ScribbleLabels.body("", size: 13)
+    let clear = ScribbleNSButton.make("Clear", identifier: "aere.threads.noMatch.clear", target: nil, action: nil)
+    var onClear: (() -> Void)?
+
+    init() {
+        super.init(frame: .zero)
+        text.alignment = .center
+        text.lineBreakMode = .byTruncatingMiddle
+        ScribbleLabels.identify(text, "aere.threads.noMatch", label: "No match")
+        clear.target = self
+        clear.action = #selector(pressed)
+        [text, clear].forEach(addSubview)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    var line: String { text.stringValue }
+
+    func show(_ query: String) {
+        text.stringValue = "Nothing matches “\(query)”."
+        text.setAccessibilityValue(text.stringValue)
+    }
+
+    @objc private func pressed() { onClear?() }
+
+    override func layout() {
+        super.layout()
+        text.frame = NSRect(x: 14, y: 20, width: bounds.width - 28, height: 18)
+        let size = clear.intrinsicContentSize
+        clear.frame = NSRect(x: (bounds.width - size.width) / 2, y: 48, width: size.width, height: size.height)
+    }
+}
+
+/// One thread of the list (reused as the list scrolls). See the file's header for what it shows.
+final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
+    static let reuse = NSUserInterfaceItemIdentifier("aere.threads.row")
+    enum Ring { case none, still, play }
+    enum Chip: Equatable {
+        case pullRequest(ProjectThreadsModel.PullRequest)
+        case branch(String)
+        var label: String {
+            switch self {
+            case .pullRequest(let pr): pr.label
+            case .branch(let branch): branch
+            }
         }
     }
 
-    private var ringPath: CGPath {
-        let box = logo.frame.insetBy(dx: -5, dy: -5)
-        return ScribblePen.roughRoundedRect(box, radius: box.width / 2, seed: AereTheme.seed(for: row.title), wobble: 0.7, outline: true).cgPath
+    private(set) var row = ProjectThreadsModel.Row(id: .live(UUID()), kind: .claude, threadID: nil, name: "", agentName: "", line: "",
+                                                  since: nil, group: .idle, question: nil, isSelected: false)
+    var onOpen: (() -> Void)?
+    var menuProvider: (() -> NSMenu?)?
+    var onChip: ((Chip) -> Void)?
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let logo = AgentBrandLogoView(logo: nil, size: 12)
+    private let lineLabel = NSTextField(wrappingLabelWithString: "")
+    private let timeLabel = ScribbleLabels.body("", size: 11)
+    private(set) var chipButtons: [ProjectThreadChipButton] = []
+    private let glyph = CAShapeLayer()
+    private let ring = CAShapeLayer()
+    private let stamp = CATextLayer()
+    private(set) var ringShown = false
+    private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
+    private(set) var query = ""
+    private var dragStart: NSPoint?
+
+    static let pad: CGFloat = 14
+    static let textX: CGFloat = 14 + 16 + 10
+    static let lineFont = AereTheme.nsBodyFont(size: 12)
+    static let titleFont = AereTheme.nsBodyFont(size: 13, weight: .medium)
+    static var lineHeight: CGFloat { ceil(lineFont.ascender - lineFont.descender + lineFont.leading) + 1 }
+
+    init() {
+        super.init(frame: .zero)
+        identifier = Self.reuse
+        wantsLayer = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.maximumNumberOfLines = 1
+        titleLabel.setAccessibilityElement(false)
+        lineLabel.font = Self.lineFont
+        lineLabel.maximumNumberOfLines = 2
+        lineLabel.lineBreakMode = .byTruncatingTail
+        lineLabel.cell?.truncatesLastVisibleLine = true
+        lineLabel.setAccessibilityElement(false)
+        timeLabel.alignment = .right
+        timeLabel.setAccessibilityElement(false)
+        logo.setAccessibilityElement(false)
+        [titleLabel, logo, lineLabel, timeLabel].forEach(addSubview)
+        for layer in [glyph, ring] {
+            layer.fillColor = nil
+            layer.lineCap = .round
+            layer.lineJoin = .round
+        }
+        ring.lineWidth = 2
+        ring.strokeEnd = 0
+        stamp.string = "!"
+        stamp.alignmentMode = .center
+        stamp.fontSize = 10
+        stamp.font = AereTheme.nsBodyFont(size: 10, weight: .heavy)
+        stamp.contentsScale = 2
+        stamp.opacity = 0
+        stamp.cornerRadius = 6
+        layer?.addSublayer(glyph)
+        layer?.addSublayer(ring)
+        layer?.addSublayer(stamp)
+    }
+
+    convenience init(row: ProjectThreadsModel.Row, identifier: String) {
+        self.init()
+        configure(row, identifier: identifier, query: "", ring: .none)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    // MARK: Content
+
+    func configure(_ row: ProjectThreadsModel.Row, identifier: String, query: String, ring ringState: Ring) {
+        self.row = row
+        self.query = query
+        setAccessibilityIdentifier(identifier)
+        setAccessibilityLabel(row.spoken)
+        setAccessibilityValue(row.group.key)
+        setAccessibilityHelp(row.line)
+        toolTip = row.line
+        let red = row.group == .needsYou
+        titleLabel.attributedStringValue = Self.highlighted(row.title, query: query, font: Self.titleFont,
+                                                            color: row.group == .resolved ? .inkSecondary : .ink)
+        lineLabel.attributedStringValue = Self.highlighted(row.line, query: query, font: Self.lineFont, color: red ? .accent : .inkSecondary)
+        logo.logo = AgentBrandLogo.forAgent(row.kind.rawValue)
+        timeLabel.stringValue = row.since.map { AgentsSideRowView.ago($0) } ?? ""
+        chipButtons.forEach { $0.removeFromSuperview() }
+        chipButtons = Self.chips(of: row).map { chip in
+            let button = ProjectThreadChipButton(chip: chip)
+            button.onPress = { [weak self] in self?.onChip?(chip) }
+            addSubview(button)
+            return button
+        }
+        ring.removeAllAnimations()
+        stamp.removeAllAnimations()
+        glyph.removeAllAnimations()
+        ringShown = false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ring.strokeEnd = 0
+        stamp.opacity = 0
+        CATransaction.commit()
+        needsLayout = true
+        needsDisplay = true
+        styleGlyph()
+        switch ringState {
+        case .none: break
+        case .still: showRing(still: true)
+        case .play: playRing()
+        }
+    }
+
+    /// The row's title (tests).
+    var titleText: String { titleLabel.stringValue }
+    /// The row's status line (tests).
+    var lineText: String { lineLabel.stringValue }
+    /// The ranges of the title underlined as matches (tests).
+    var highlightedTitleRanges: [NSRange] {
+        var found: [NSRange] = []
+        let text = titleLabel.attributedStringValue
+        text.enumerateAttribute(.underlineStyle, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            if value != nil { found.append(range) }
+        }
+        return found
+    }
+
+    static func chips(of row: ProjectThreadsModel.Row) -> [Chip] {
+        row.pullRequests.map(Chip.pullRequest) + (row.branch.map { [.branch($0)] } ?? [])
+    }
+
+    static func highlighted(_ text: String, query: String, font: NSFont, color: AereTheme.Swatch) -> NSAttributedString {
+        let out = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: color.nsColor])
+        guard !query.isEmpty else { return out }
+        for range in ProjectThreadsSearch.highlights(of: query, in: text) {
+            out.addAttributes([.underlineStyle: NSUnderlineStyle.thick.rawValue, .underlineColor: AereTheme.Swatch.accent.nsColor],
+                              range: NSRange(range, in: text))
+        }
+        return out
+    }
+
+    /// How many lines the status takes at `width` (0–2).
+    static func statusLines(_ line: String, width: CGFloat) -> Int {
+        guard !line.isEmpty else { return 0 }
+        let textWidth = max(60, width - textX - pad)
+        let measured = (line as NSString).boundingRect(with: NSSize(width: textWidth, height: 1000), options: [.usesLineFragmentOrigin],
+                                                       attributes: [.font: lineFont]).height
+        return measured > lineHeight * 1.5 ? 2 : 1
+    }
+
+    /// The row's height at `width`: title, one or two status lines, and the chips line when there are chips.
+    static func height(for row: ProjectThreadsModel.Row, width: CGFloat) -> CGFloat {
+        var h: CGFloat = 10 + 18 + 3 + CGFloat(statusLines(row.line, width: width)) * lineHeight
+        if !chips(of: row).isEmpty { h += 6 + 20 }
+        return ceil(h + 12)
+    }
+
+    // MARK: Glyphs
+
+    /// The ink trail: a small wavy line.
+    static func trailPath(in rect: CGRect) -> CGPath {
+        let path = CGMutablePath()
+        let steps = 24
+        for i in 0...steps {
+            let t = CGFloat(i) / CGFloat(steps)
+            let x = rect.minX + t * rect.width
+            let y = rect.midY + sin(t * .pi * 2.4 - 0.4) * rect.height * 0.38
+            if i == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
+        }
+        return path
+    }
+
+    private var glyphRect: CGRect { CGRect(x: Self.pad, y: 11, width: 16, height: 16) }
+
+    private func styleGlyph() {
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        glyph.lineDashPattern = nil
+        glyph.fillColor = nil
+        glyph.strokeEnd = 1
+        glyph.lineWidth = 1.6
+        glyph.strokeColor = AereTheme.Swatch.ink.cgColor(dark: dark)
+        let box = glyphRect
+        switch row.group {
+        case .working:
+            glyph.path = Self.trailPath(in: box.insetBy(dx: 0, dy: 3))
+            glyph.lineWidth = 1.8
+        case .needsYou:
+            glyph.path = nil
+        case .idle:
+            glyph.path = CGPath(ellipseIn: box.insetBy(dx: 2, dy: 2), transform: nil)
+            glyph.lineDashPattern = [1.5, 2.5]
+            glyph.strokeColor = AereTheme.Swatch.inkSecondary.cgColor(dark: dark)
+            glyph.lineWidth = 1.4
+        case .resolved:
+            glyph.path = CGPath(ellipseIn: box.insetBy(dx: 2.5, dy: 2.5), transform: nil)
+            glyph.fillColor = AereTheme.Swatch.inkSecondary.cgColor(dark: dark)
+            glyph.strokeColor = AereTheme.Swatch.inkSecondary.cgColor(dark: dark)
+        }
+        CATransaction.commit()
+        if row.group == .working, !AereTheme.reduceMotion {
+            // The trail draws itself along, over and over.
+            let draw = CABasicAnimation(keyPath: "strokeEnd")
+            draw.fromValue = 0.15
+            draw.toValue = 1
+            draw.duration = 1.1
+            draw.autoreverses = true
+            draw.repeatCount = .infinity
+            draw.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            glyph.add(draw, forKey: "trail")
+        }
     }
 
     private func styleRing() {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        ring.path = ringPath
+        let box = glyphRect.insetBy(dx: 0.5, dy: 0.5)
+        ring.path = ScribblePen.roughRoundedRect(box, radius: box.width / 2, seed: AereTheme.seed(for: row.title), wobble: 0.5, outline: true).cgPath
         ring.strokeColor = AereTheme.Swatch.accent.cgColor(dark: dark)
-        stamp.foregroundColor = AereTheme.Swatch.paper.cgColor(dark: dark)
+        stamp.foregroundColor = AereTheme.Swatch.onInk.cgColor(dark: dark)
         stamp.backgroundColor = AereTheme.Swatch.accent.cgColor(dark: dark)
-        stamp.cornerRadius = 8
-        stamp.frame = CGRect(x: logo.frame.maxX - 7, y: logo.frame.minY - 8, width: 16, height: 16)
+        stamp.frame = CGRect(x: box.maxX - 5, y: box.minY - 5, width: 12, height: 12)
     }
 
     /// The ring and stamp, with no motion (Reduce Motion, or a question whose ring already played).
@@ -442,18 +1118,15 @@ final class ProjectThreadsRowView: FlippedDrawnView {
         CATransaction.commit()
     }
 
-    /// The ring draws itself around the logo (~0.8 s), then the "!" stamp presses in. Once; it stays.
+    /// The ring draws itself (~0.8 s), then the "!" stamp presses in. Once per question; it stays.
     func playRing() {
-        ringShown = true
-        styleRing()
-        ring.strokeEnd = 1
+        showRing(still: false)
         let draw = CABasicAnimation(keyPath: "strokeEnd")
         draw.fromValue = 0
         draw.toValue = 1
         draw.duration = 0.8
         draw.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         ring.add(draw, forKey: "draw")
-        stamp.opacity = 1
         let press = CAKeyframeAnimation(keyPath: "transform.scale")
         press.values = [1.8, 0.85, 1.05, 1]
         press.keyTimes = [0, 0.55, 0.8, 1]
@@ -472,31 +1145,188 @@ final class ProjectThreadsRowView: FlippedDrawnView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        styleGlyph()
         if ringShown { showRing(still: true) }
     }
 
+    // MARK: Input
+
+    override func accessibilityPerformPress() -> Bool { onOpen?(); return true }
+    override func accessibilityPerformShowMenu() -> Bool {
+        guard let menu = menuProvider?() else { return false }
+        menu.popUp(positioning: nil, at: NSPoint(x: 20, y: 20), in: self)
+        return true
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func mouseDown(with event: NSEvent) { dragStart = convert(event.locationInWindow, from: nil) }
+    override func mouseUp(with event: NSEvent) {
+        defer { dragStart = nil }
+        guard dragStart != nil, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        onOpen?()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = dragStart, let id = row.threadID else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        guard hypot(point.x - start.x, point.y - start.y) > 4 else { return }
+        dragStart = nil
+        // Dropped on the composer, the row inserts its id ("t3").
+        let item = NSDraggingItem(pasteboardWriter: id as NSString)
+        let title = row.title
+        let size = NSSize(width: min(bounds.width, 220), height: 24)
+        let image = NSImage(size: size, flipped: false) { rect in
+            let face = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
+            AereTheme.Swatch.card.nsColor.setFill()
+            face.fill()
+            AereTheme.Swatch.ink.nsColor.setStroke()
+            face.stroke()
+            NSAttributedString(string: title, attributes: [.font: Self.titleFont, .foregroundColor: AereTheme.Swatch.ink.nsColor])
+                .draw(at: NSPoint(x: 8, y: 4))
+            return true
+        }
+        item.setDraggingFrame(NSRect(origin: NSPoint(x: point.x - 10, y: point.y - 12), size: size), contents: image)
+        beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+
+    override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        hovering = false
+        dragStart = nil
+    }
+
+    // MARK: Layout
+
     override func layout() {
         super.layout()
-        logo.frame = NSRect(x: 10, y: 12, width: 20, height: 20)
-        let tw: CGFloat = 40
-        title.frame = NSRect(x: 46, y: 6, width: bounds.width - 46 - tw - 8, height: 17)
-        line.frame = NSRect(x: 46, y: 24, width: bounds.width - 54, height: 15)
-        time.frame = NSRect(x: bounds.width - tw - 6, y: 7, width: tw, height: 14)
-        if ringShown {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            styleRing()
-            CATransaction.commit()
+        let pad = Self.pad
+        let x = Self.textX
+        let timeWidth: CGFloat = 44
+        timeLabel.frame = NSRect(x: bounds.width - pad - timeWidth, y: 11, width: timeWidth, height: 15)
+        let titleRoom = timeLabel.frame.minX - 8 - x - 18
+        let titleWidth = min(titleRoom, ceil(titleLabel.attributedStringValue.size().width) + 4)
+        titleLabel.frame = NSRect(x: x, y: 9, width: max(20, titleWidth), height: 18)
+        logo.frame = NSRect(x: titleLabel.frame.maxX + 4, y: 12, width: 12, height: 12)
+        let lines = CGFloat(Self.statusLines(row.line, width: bounds.width))
+        lineLabel.frame = NSRect(x: x, y: 30, width: bounds.width - x - pad, height: lines * Self.lineHeight + 1)
+        var cx = x
+        let cy = lineLabel.frame.maxY + 6
+        for button in chipButtons {
+            let w = min(button.preferredWidth, bounds.width - pad - cx)
+            button.isHidden = w < 30
+            button.frame = NSRect(x: cx, y: cy, width: max(0, w), height: 20)
+            cx += w + 6
         }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if ringShown { styleRing() }
+        CATransaction.commit()
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard row.isSelected || hovering, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let box = bounds.insetBy(dx: 1, dy: 1)
-        ctx.addPath(ScribblePen.roughRoundedRect(box, radius: 6, seed: AereTheme.seed(for: row.title), wobble: 0.4, outline: true).cgPath)
-        ctx.setStrokeColor((row.isSelected ? AereTheme.Swatch.ink : AereTheme.Swatch.inkFaint).cgColor(dark: dark))
-        ctx.setLineWidth(row.isSelected ? 1.6 : 1)
+        let box = bounds.insetBy(dx: 8, dy: 2)
+        let seed = AereTheme.seed(for: row.title)
+        if row.group == .needsYou {
+            ctx.addPath(ScribblePen.roughRoundedRect(box, radius: 8, seed: seed, wobble: 0.35, outline: false).cgPath)
+            ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark).copy(alpha: dark ? 0.16 : 0.08) ?? .clear)
+            ctx.fillPath()
+            ctx.addPath(ScribblePen.roughRoundedRect(box, radius: 8, seed: seed, wobble: 0.35, outline: true).cgPath)
+            ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+            ctx.setLineWidth(1.4)
+            ctx.strokePath()
+        } else if row.isSelected || hovering {
+            ctx.addPath(ScribblePen.roughRoundedRect(box, radius: 8, seed: seed, wobble: 0.35, outline: false).cgPath)
+            ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: row.isSelected ? 0.32 : 0.16) ?? .clear)
+            ctx.fillPath()
+        }
+    }
+}
+
+/// A chip under a row: a PR ("#110", opens it) or a branch (copies it).
+final class ProjectThreadChipButton: FlippedDrawnView {
+    let chip: ProjectThreadsRowView.Chip
+    var onPress: (() -> Void)?
+    private let label = NSTextField(labelWithString: "")
+
+    init(chip: ProjectThreadsRowView.Chip) {
+        self.chip = chip
+        super.init(frame: .zero)
+        let id: String = switch chip {
+        case .pullRequest(let pr): "aere.threads.chip.pr.\(pr.number)"
+        case .branch: "aere.threads.chip.branch"
+        }
+        ScribbleLabels.identify(self, id, label: chip.label)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityValue(chip.label)
+        switch chip {
+        case .pullRequest(let pr): toolTip = pr.url.map { "Open \($0.absoluteString)" } ?? "Copy \(pr.label)"
+        case .branch(let branch): toolTip = "Copy \(branch)"
+        }
+        label.stringValue = chip.label
+        label.font = AereTheme.nsBodyFont(size: 11, weight: .medium)
+        label.textColor = AereTheme.Swatch.ink.nsColor
+        label.lineBreakMode = .byTruncatingMiddle
+        label.setAccessibilityElement(false)
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    var preferredWidth: CGFloat { ceil(label.attributedStringValue.size().width) + 22 + 8 }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func accessibilityPerformPress() -> Bool { onPress?(); return true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onPress?() } }
+    /// (Tests) Presses it.
+    func performClick(_ sender: Any?) { onPress?() }
+
+    override func layout() {
+        super.layout()
+        let h = ceil(label.fittingSize.height)
+        label.frame = NSRect(x: 20, y: (bounds.height - h) / 2, width: max(0, bounds.width - 26), height: h)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let face = bounds.insetBy(dx: 0.5, dy: 0.5)
+        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 5, seed: AereTheme.seed(for: chip.label), wobble: 0.3, outline: true).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(1.1)
+        ctx.strokePath()
+        // A small branch / pull mark.
+        let m = CGRect(x: 6, y: bounds.midY - 5, width: 10, height: 10)
+        ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
+        ctx.setLineWidth(1.1)
+        ctx.strokeEllipse(in: CGRect(x: m.minX, y: m.minY, width: 3, height: 3))
+        ctx.strokeEllipse(in: CGRect(x: m.minX, y: m.maxY - 3, width: 3, height: 3))
+        ctx.strokeEllipse(in: CGRect(x: m.maxX - 3, y: m.maxY - 3, width: 3, height: 3))
+        ctx.move(to: CGPoint(x: m.minX + 1.5, y: m.minY + 3))
+        ctx.addLine(to: CGPoint(x: m.minX + 1.5, y: m.maxY - 3))
+        if case .pullRequest = chip {
+            ctx.move(to: CGPoint(x: m.maxX - 1.5, y: m.maxY - 3))
+            ctx.addLine(to: CGPoint(x: m.maxX - 1.5, y: m.minY + 2))
+            ctx.addLine(to: CGPoint(x: m.minX + 5, y: m.minY + 2))
+        } else {
+            ctx.move(to: CGPoint(x: m.maxX - 1.5, y: m.maxY - 3))
+            ctx.addQuadCurve(to: CGPoint(x: m.minX + 1.5, y: m.minY + 5), control: CGPoint(x: m.maxX - 1.5, y: m.minY + 4))
+        }
         ctx.strokePath()
     }
 }

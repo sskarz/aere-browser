@@ -1055,6 +1055,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             closeFind()
             return true
         }
+        // (Agent experience PR A) On a project's page: its rename, New thread card and search first, then a thread
+        // goes back to the coordinator.
+        if projectPageEscape() { return true }
         return false
     }
 
@@ -3300,6 +3303,10 @@ extension BrowserWindowController: BrowserShortcutHandling {
         }
         // (Review) ⌘J means something only in a project Space; elsewhere the key goes on to the page or the field.
         if case .flipProjectSide = shortcut, projectSide == nil { return false }
+        // (Agent experience PR A) ⌥⌘P and ⌥⌘F mean something only on a project's page.
+        if shortcut == .toggleProjectPanel || shortcut == .searchThreads, !showsProjectPage { return false }
+        // (Agent experience PR A) ⌘[ in a project's thread: back to its coordinator.
+        if case .back = shortcut, projectPageBack() { return true }
         if hasNoPageSelected, shortcut.actsOnSelectedPage {
             ignoredPageRequests += 1
             return true
@@ -3365,6 +3372,8 @@ extension BrowserWindowController: BrowserShortcutHandling {
         case .duplicateTab: duplicateSelectedTab()
         case .toggleAgentPane: _ = toggleAgentPane()
         case .flipProjectSide: flipProjectSide()
+        case .toggleProjectPanel: toggleProjectPanel()
+        case .searchThreads: focusThreadSearch()
         case .nextTab, .previousTab:
             let order = workspace.visibleTabItems(in: currentSpace)
             guard !order.isEmpty else { return true }

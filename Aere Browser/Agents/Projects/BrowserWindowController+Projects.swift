@@ -157,55 +157,55 @@ extension BrowserWindowController {
         if AgentPaneController.testRevealsInFinder, !isTesting { NSWorkspace.shared.activateFileViewerSelecting([folder.url]) }
     }
 
-    // MARK: The project's ··· menu (PR 3)
+    // MARK: The project menu (PR 3; Agent experience PR A)
 
+    /// The project menu (▾ in the page header, ··· on the sidebar row, a right-click on it): Rename…, Change icon…,
+    /// Folders…, Mute notifications, Archive. (PR A) Changing the coordinator's agent is its composer chip; what threads
+    /// may do without asking is in the Context tab.
     func projectMenu(_ id: UUID) -> NSMenu? {
         guard let project = AereProjects.project(id) else { return nil }
         let menu = NSMenu()
         menu.autoenablesItems = false
-        menu.addAction("Rename and change icon…", "aere.menu.project.rename") { [weak self] in self?.editProject(id, focus: .name) }
-        menu.addAction("Folders…", "aere.menu.project.folders") { [weak self] in self?.editProject(id, focus: .folders) }
-        let agents = NSMenu()
-        agents.autoenablesItems = false
-        let fill: (Set<AgentPaneAgentKind>?) -> Void = { [weak agents] kinds in
-            guard let agents else { return }
-            agents.removeAllItems()
-            for agent in AgentThreadCommand.aliases where kinds?.contains(agent.kind) ?? true {
-                let item = agents.addAction(agent.name, "aere.menu.project.coordinator.\(agent.kind.rawValue)") { [weak self] in
-                    self?.changeCoordinatorAgent(of: id, to: agent.kind)
-                }
-                item.state = AereProjects.project(id)?.coordinator == agent.kind ? .on : .off
-            }
-            if agents.items.isEmpty {
-                let none = NSMenuItem(title: "No agent is ready yet. Add one in Settings ▸ AI Agents.", action: nil, keyEquivalent: "")
-                none.isEnabled = false
-                agents.addItem(none)
-            }
-        }
-        fill(ProjectSpaces.availableKinds)
-        menu.addSubmenu("Change coordinator agent…", "aere.menu.project.coordinator", agents)
-        let seen = ProjectSpaces.availableKinds
-        Task { @MainActor in
-            _ = await ProjectSpaces.availableChoice(AgentThreadCommand.aliases.first?.kind ?? .claude)
-            if let now = ProjectSpaces.availableKinds, now != seen { fill(now) }
-        }
-        // (PR 4) What the person said threads may do without asking (listed, and taken back, here).
-        let allowed = ProjectCoordinator.allowedKinds(in: id)
-        let things = menu.addAction("Things threads may do without asking…", "aere.menu.project.allowed") { [weak self] in
-            self?.showThingsThreadsMayDo(id)
-        }
-        things.isEnabled = !allowed.isEmpty
-        things.toolTip = allowed.isEmpty ? "Nothing yet: pick \"Always allow in this project\" on a thread's question."
-            : allowed.map(ProjectCoordinator.kindName).joined(separator: ", ")
+        menu.addAction("Rename…", "aere.menu.project.rename") { [weak self] in self?.renameProjectInPlace(id) }
+        menu.addAction("Change Icon…", "aere.menu.project.icon") { [weak self] in self?.changeProjectIcon(id) }
+        menu.addAction("Folders…", "aere.menu.project.folders") { [weak self] in self?.showProjectFolders(id) }
         let muted = ProjectSpaces.isMuted(id)
-        menu.addAction(muted ? "Unmute this project" : "Mute this project (no notifications)", "aere.menu.muteProject") {
-            ProjectSpaces.setMuted(id, !muted)
-        }
+        let mute = menu.addAction("Mute Notifications", "aere.menu.muteProject") { ProjectSpaces.setMuted(id, !muted) }
+        mute.state = muted ? .on : .off
         menu.addItem(.separator())
-        menu.addAction("Archive project", "aere.menu.project.archive") { [weak self] in self?.archiveProject(id) }
+        if project.isArchived {
+            menu.addAction("Unarchive", "aere.menu.project.unarchive") { [weak self] in
+                AereProjects.edit(id) { $0.isArchived = false }
+                self?.refreshProjectDesk()
+            }
+        } else {
+            menu.addAction("Archive", "aere.menu.project.archive") { [weak self] in self?.archiveProject(id) }
+        }
+        // (PR B) "Delete Project…" (its sheet listing what goes, then an 8 s Undo) is added here.
         Self.lastProjectMenu = menu
         return menu
     }
+
+    /// "Folders…": the project's page with its Context tab.
+    func showProjectFolders(_ id: UUID) {
+        if openProjectID != id || !showsProjectPage { openProjectPage(id) }
+        showProjectContext()
+    }
+
+    /// "Change Icon…": the icon popover (as in New project), under the page header's stamp or the sidebar row.
+    func changeProjectIcon(_ id: UUID) {
+        guard let project = AereProjects.project(id) else { return }
+        if openProjectID != id || !showsProjectPage { openProjectPage(id) }
+        let picker = ProjectIconPicker(icon: project.icon)
+        picker.onChange = { icon in AereProjects.edit(id) { $0.icon = icon } }
+        Self.lastIconPicker = picker
+        guard !isTesting, let desk = projectDeskStorage, showsProjectPage else { return }
+        desk.layoutSubtreeIfNeeded()
+        picker.show(relativeTo: desk.header.stamp)
+    }
+
+    /// (Tests) The icon picker "Change Icon…" opened last (shown or not).
+    static var lastIconPicker: ProjectIconPicker?
 
     /// Edits a project in the project sheet ("Rename and change icon…", "Folders…").
     func editProject(_ id: UUID, focus: ProjectSheetController.Focus) {
@@ -214,11 +214,13 @@ extension BrowserWindowController {
         Self.lastProjectSheet = sheet
         let finish: (ProjectSheetResult?) -> Void = { result in
             guard let result else { return }
-            AereProjects.edit(id) { project in
-                project.name = result.name
-                project.icon = result.icon
-                project.folders = result.folders
-                project.coordinator = result.coordinator
+            // (Review L4) Only what was changed in the sheet is written: a change made elsewhere meanwhile (a folder
+            // added in Context, the coordinator's agent picked in the chat) isn't reverted. The sheet no longer
+            // edits the coordinator.
+            AereProjects.edit(id) { now in
+                if result.name != project.name { now.name = result.name }
+                if result.icon != project.icon { now.icon = result.icon }
+                if result.folders != project.folders { now.folders = result.folders }
             }
         }
         if let answer = Self.testNewProjectAnswer {
@@ -229,13 +231,19 @@ extension BrowserWindowController {
         sheet.begin(in: window, done: finish)
     }
 
-    /// Archives a project: it leaves the list (its threads keep working until they end); "Archived" brings it back.
+    /// Archives a project: it leaves the list (its threads keep working until they end); "Archived" or the page's
+    /// Unarchive brings it back.
     func archiveProject(_ id: UUID) {
         guard let project = AereProjects.project(id) else { return }
         AereProjects.edit(id) { $0.isArchived = true }
-        for space in workspace.spaces where AereProjects.openProject(in: space.id) == id {
+        // (Agent experience PR A) The page on screen here stays, readable, with "Archived · Unarchive"; other Spaces
+        // showing it go back to their plain chats.
+        let here = showsProjectPage && openProjectID == id
+        for space in workspace.spaces where AereProjects.openProject(in: space.id) == id && !(here && space.id == currentSpace.id) {
             AereProjects.setOpenProject(nil, in: space.id)
         }
+        if hasAgentPaneController { agentPaneController.projectContextChanged() }
+        refreshProjectDesk()
         rootView.pageNotice.show("\(project.name) is archived. Find it under Archived at the end of Projects.", kind: .saved)
     }
 

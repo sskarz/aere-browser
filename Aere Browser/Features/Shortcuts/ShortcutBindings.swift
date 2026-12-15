@@ -35,6 +35,7 @@ extension BrowserShortcut {
         .back, .forward, .reload, .stop, .copyURL, .captureRegion, .summarisePage, .showHistory, .print, .savePageAs, .reader, .toggleInspector,
         .find, .findNext, .findPrevious, .zoomIn, .zoomOut, .zoomReset,
         .toggleSidebar, .addSplitPane, .removeSplitPane, .toggleAgentPane, .flipProjectSide,
+        .toggleProjectPanel, .searchThreads,
     ]
 
     enum Section: String, CaseIterable {
@@ -54,7 +55,7 @@ extension BrowserShortcut {
         case .selectSpace: .selectSpace
         case .back, .forward, .reload, .stop, .copyURL, .captureRegion, .summarisePage, .showHistory, .print, .savePageAs, .reader, .toggleInspector: .page
         case .find, .findNext, .findPrevious, .zoomIn, .zoomOut, .zoomReset: .findAndZoom
-        case .toggleSidebar, .addSplitPane, .removeSplitPane, .toggleAgentPane, .flipProjectSide: .layout
+        case .toggleSidebar, .addSplitPane, .removeSplitPane, .toggleAgentPane, .flipProjectSide, .toggleProjectPanel, .searchThreads: .layout
         }
     }
 
@@ -102,6 +103,8 @@ extension BrowserShortcut {
         case .duplicateTab: "duplicateTab"
         case .toggleAgentPane: "toggleAgentPane"
         case .flipProjectSide: "flipProjectSide"
+        case .toggleProjectPanel: "toggleProjectPanel"
+        case .searchThreads: "searchThreads"
         }
     }
 
@@ -149,6 +152,8 @@ extension BrowserShortcut {
         case .duplicateTab: "Duplicate Tab"
         case .toggleAgentPane: "Agent Pane"
         case .flipProjectSide: "Show Tabs or Agents"
+        case .toggleProjectPanel: "Project Panel"
+        case .searchThreads: "Search Threads"
         }
     }
 
@@ -182,6 +187,8 @@ extension BrowserShortcut {
         case .duplicateTab: "Duplicate Tab"
         case .toggleAgentPane: "Agent Pane"
         case .flipProjectSide: "Show Tabs or Agents"
+        case .toggleProjectPanel: "Project Panel"
+        case .searchThreads: "Search Threads"
         // View ▸ Switch to Space ▸ Space 1 … Last Space.
         case .selectSpace(let n): n == 9 ? "Last Space" : "Space \(n)"
         default: nil
@@ -231,6 +238,8 @@ extension BrowserShortcut {
         case .duplicateTab: return []
         case .toggleAgentPane: return [KeyCombo("a", shiftCmd)]
         case .flipProjectSide: return [KeyCombo("j", cmd)]
+        case .toggleProjectPanel: return [KeyCombo("p", optCmd)]
+        case .searchThreads: return [KeyCombo("f", optCmd)]
         case .addSplitPane: return [KeyCombo("=", [.control, .shift])]
         case .removeSplitPane: return [KeyCombo("-", [.control, .shift])]
         case .selectTab(let n): return [KeyCombo("\(n)", cmd)]

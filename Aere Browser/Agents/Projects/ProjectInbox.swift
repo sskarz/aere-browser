@@ -32,7 +32,6 @@ import Foundation
 
 @MainActor
 enum ProjectInbox {
-    static let hearsKey = "aere.projects.coordinatorHears"
     /// Cards kept per project while there's no coordinator chat (the oldest go past this).
     static let maxKeptCards = 60
     /// Note lines waiting per project (the oldest go past this).
@@ -162,25 +161,9 @@ enum ProjectInbox {
 
     // MARK: Notes for the coordinator agent
 
-    /// Whether the project's coordinator agent is told when threads report or end (on unless the person said no).
-    static func coordinatorHears(_ project: UUID) -> Bool {
-        (AereSettings.shared.defaults.dictionary(forKey: hearsKey)?[project.uuidString] as? Bool) ?? true
-    }
-
-    static func setCoordinatorHears(_ project: UUID, _ on: Bool) {
-        var all = AereSettings.shared.defaults.dictionary(forKey: hearsKey) ?? [:]
-        all[project.uuidString] = on ? nil : false
-        AereSettings.shared.defaults.set(all, forKey: hearsKey)
-        if !on {
-            notes[project] = nil
-            saveSoon(project)
-        }
-        ProjectSpaces.changed()
-    }
-
     /// One short line about `thread` for the coordinator agent (sent with others that land close together).
     static func tellCoordinator(about thread: AgentPaneChat, what: String, text: String) {
-        guard let project = thread.projectSpaceID, !thread.isCoordinator, coordinatorHears(project) else { return }
+        guard let project = thread.projectSpaceID, !thread.isCoordinator else { return }
         let waits = thread.pendingPermission != nil ? " It is waiting for the person to answer a question." : ""
         let outcome = AgentAttentionCaption.singleLine(text, limit: noteCharacters)
         let line = "- \(ProjectCoordinator.threadLabel(thread)) (\(thread.choice.displayName)) \(what).\(waits) Outcome: \(outcome)"
@@ -234,7 +217,7 @@ enum ProjectInbox {
     /// Sends the waiting notes as one message when the coordinator is idle (else they wait for its turn to end).
     @discardableResult
     static func deliverNotes(_ project: UUID) -> Bool {
-        guard let lines = notes[project], !lines.isEmpty, coordinatorHears(project),
+        guard let lines = notes[project], !lines.isEmpty,
               let coordinator = liveCoordinator(in: project),
               coordinator.phase == .ready || coordinator.phase == .resting,
               coordinator.queuedMessages.isEmpty, coordinator.pendingPermission == nil,
@@ -418,8 +401,6 @@ enum ProjectInbox {
         deadlines[project] = nil
         let file = folder.appendingPathComponent("\(project.uuidString).json")
         queue.async { try? FileManager.default.removeItem(at: file) }
-        var all = AereSettings.shared.defaults.dictionary(forKey: hearsKey) ?? [:]
-        if all.removeValue(forKey: project.uuidString) != nil { AereSettings.shared.defaults.set(all, forKey: hearsKey) }
     }
 
     /// (Tests) Waits, blocking, for the writes queued so far.
@@ -442,6 +423,5 @@ enum ProjectInbox {
         minAway = 60
         isAppActive = testHost ? { true } : { NSApp.isActive }
         deadlines = [:]
-        AereSettings.shared.defaults.removeObject(forKey: hearsKey)
     }
 }

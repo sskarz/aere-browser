@@ -141,11 +141,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(coordinator.send("ok", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 10) { ProjectInbox.waitingNotes(in: space.id).isEmpty && coordinator.phase == .ready }
         XCTAssertTrue(ProjectInbox.waitingNotes(in: space.id).isEmpty, "the person wrote: it goes")
-
-        // Switched off for the project: nothing is collected.
-        ProjectInbox.setCoordinatorHears(space.id, false)
-        ProjectInbox.tellCoordinator(about: thread, what: "reported", text: "unheard")
-        XCTAssertTrue(ProjectInbox.waitingNotes(in: space.id).isEmpty)
+        // (Agent experience PR A) There is no switch to stop the coordinator hearing about its threads any more.
     }
 
     func testAwayModeCatchesUpOnceAndQuestionsStillNotify() async throws {
