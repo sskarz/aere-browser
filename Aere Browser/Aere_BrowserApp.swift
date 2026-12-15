@@ -1633,6 +1633,11 @@ struct BrowserCommands: Commands {
             // (Project Spaces "Flip side") ⌘J (rebindable): a project Space's sidebar flips between Tabs and Agents.
             Button("Show Tabs or Agents") { perform(.flipProjectSide) }
                 .keyboardShortcut(key(.flipProjectSide))
+            // (Agent experience PR A) ⌥⌘P / ⌥⌘F (rebindable): a project page's panel, and its thread search.
+            Button("Project Panel") { perform(.toggleProjectPanel) }
+                .keyboardShortcut(key(.toggleProjectPanel))
+            Button("Search Threads") { perform(.searchThreads) }
+                .keyboardShortcut(key(.searchThreads))
             // (Round 2 2026-12-10) Listen to Page (pauses / resumes the page being read) and Highlights.
             Button("Listen to Page") { AereAppController.shared.currentBrowser?.run(.listenToPage) }
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)

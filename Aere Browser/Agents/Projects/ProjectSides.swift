@@ -431,11 +431,30 @@ final class ProjectDeskView: FlippedDrawnView {
     private let heading = ProjectSectionView.smallCaps("PAGES IT OPENED")
     private let note = ScribbleLabels.body("Click one to see it. They also sit in Agent tabs on the Tabs side.", size: 11)
     private(set) var tabRows: [ProjectTabRowView] = []
-    /// (Agents redesign PR 4) The open project's threads, beside its coordinator chat (and its threads).
+    /// (Agent experience PR A) A project's page: the 52 pt header across the chat, and the right panel (Threads,
+    /// Context) whose tab row shares the header's band (design.md "The project page").
+    let header = ProjectPageHeaderView(frame: .zero)
     let threadsPanel = ProjectThreadsPanel(frame: .zero)
-    var showsThreads = false { didSet { if showsThreads != oldValue { threadsPanel.isHidden = !showsThreads; needsLayout = true } } }
+    /// "Archived · Unarchive" under the header of an archived project.
+    let archivedStrip = ProjectArchivedStrip(frame: .zero)
+    /// The page is a project's (header and panel); false: a plain chat filling the window.
+    var showsThreads = false { didSet { if showsThreads != oldValue { refreshVisibility() } } }
+    /// The panel shows (kept per window by the window; the panel button and ⌥⌘P toggle it).
+    var panelShown = true { didSet { if panelShown != oldValue { refreshVisibility() } } }
+    /// The panel's width, 280–460 pt (kept per window).
+    var panelWidth: CGFloat = ProjectThreadsPanel.defaultWidth {
+        didSet {
+            panelWidth = min(ProjectThreadsPanel.maxWidth, max(ProjectThreadsPanel.minWidth, panelWidth))
+            if panelWidth != oldValue { needsLayout = true }
+        }
+    }
+    var isArchived = false { didSet { if isArchived != oldValue { refreshVisibility() } } }
+    /// (Tests) The window's width as the desk sees it (nil: the real one).
+    var windowWidthOverride: CGFloat?
 
     static let columnWidth: CGFloat = 220
+    /// Under this window width the panel overlays the chat instead of sitting beside it.
+    static let narrowWindowWidth: CGFloat = 1_100
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -447,8 +466,8 @@ final class ProjectDeskView: FlippedDrawnView {
         ScribbleLabels.identify(column, "aere.project.deskTabs", label: "Pages it opened")
         [heading, note].forEach(column.addSubview)
         addSubview(column)
-        threadsPanel.isHidden = true
-        addSubview(threadsPanel)
+        [header, archivedStrip, threadsPanel].forEach(addSubview)
+        refreshVisibility()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -479,23 +498,59 @@ final class ProjectDeskView: FlippedDrawnView {
 
     var showsColumn: Bool { !tabs.isEmpty }
 
+    /// The window is narrow: the panel overlays the chat from the right.
+    var isNarrow: Bool { (windowWidthOverride ?? window?.frame.width ?? bounds.width) < Self.narrowWindowWidth }
+
+    /// The panel is on screen.
+    var panelVisible: Bool { showsThreads && panelShown }
+
+    private func refreshVisibility() {
+        header.isHidden = !showsThreads
+        threadsPanel.isHidden = !panelVisible
+        archivedStrip.isHidden = !(showsThreads && isArchived)
+        needsLayout = true
+        needsDisplay = true
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         needsLayout = true
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
-        let panelWidth = showsThreads ? min(ProjectThreadsPanel.width, bounds.width * 0.3) : 0
-        if showsThreads { threadsPanel.frame = NSRect(x: bounds.width - panelWidth, y: 0, width: panelWidth, height: bounds.height) }
-        let room = bounds.width - panelWidth
+        let narrow = isNarrow
+        let docked = panelVisible && !narrow
+        let panelRoom = docked ? min(panelWidth, max(0, bounds.width - 420)) : 0
+        threadsPanel.isOverlay = panelVisible && narrow
+        if panelVisible {
+            let shadow = narrow ? ProjectThreadsPanel.overlayShadow : 0
+            let width = min(panelWidth + shadow, bounds.width)
+            threadsPanel.frame = NSRect(x: bounds.width - (narrow ? width : panelRoom), y: 0, width: narrow ? width : panelRoom,
+                                        height: bounds.height)
+        }
+        let room = bounds.width - panelRoom
+        var top: CGFloat = 0
+        if showsThreads {
+            header.frame = NSRect(x: 0, y: 0, width: room, height: ProjectPageHeaderView.height)
+            top = ProjectPageHeaderView.height
+            if isArchived {
+                archivedStrip.frame = NSRect(x: 0, y: top, width: room, height: ProjectArchivedStrip.height)
+                top += ProjectArchivedStrip.height
+            }
+        }
         let columnWidth = showsColumn ? min(Self.columnWidth, room * 0.35) : 0
         column.isHidden = !showsColumn
         if let chatView, chatView.superview === self {
-            chatView.frame = NSRect(x: 0, y: 0, width: room - columnWidth, height: bounds.height)
+            chatView.frame = NSRect(x: 0, y: top, width: room - columnWidth, height: max(0, bounds.height - top))
         }
         guard showsColumn else { return }
-        column.frame = NSRect(x: room - columnWidth, y: 0, width: columnWidth, height: bounds.height)
+        column.frame = NSRect(x: room - columnWidth, y: top, width: columnWidth, height: max(0, bounds.height - top))
         var y: CGFloat = 16
         heading.frame = NSRect(x: 12, y: y, width: columnWidth - 24, height: 14)
         y += 20
@@ -507,16 +562,68 @@ final class ProjectDeskView: FlippedDrawnView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard showsColumn, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        if showsThreads {
+            // The header's band: paper, and a 1 pt hairline under it across the chat (the panel draws its own).
+            ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
+            ctx.fill(header.frame)
+            ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+            ctx.setLineWidth(1)
+            ctx.move(to: CGPoint(x: 0, y: header.frame.maxY - 0.5))
+            ctx.addLine(to: CGPoint(x: header.frame.maxX, y: header.frame.maxY - 0.5))
+            ctx.strokePath()
+        }
+        guard showsColumn else { return }
         // The column sits on paper, a faint hand-drawn rule between it and the chat.
         ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
         ctx.fill(column.frame)
         let x = column.frame.minX + 0.5
-        ctx.move(to: CGPoint(x: x, y: 12))
+        ctx.move(to: CGPoint(x: x, y: column.frame.minY + 12))
         ctx.addLine(to: CGPoint(x: x + 0.6, y: bounds.height - 12))
         ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
         ctx.setLineWidth(1.2)
+        ctx.strokePath()
+    }
+}
+
+/// (Agent experience PR A) "Archived · Unarchive" under an archived project's header; its composer is off meanwhile.
+final class ProjectArchivedStrip: FlippedDrawnView {
+    private let label = ScribbleLabels.body("Archived ·", size: 12.5, swatch: .inkSecondary, weight: .medium)
+    let unarchiveButton = ProjectTextLinkButton(title: "Unarchive", identifier: "aere.project.unarchive", size: 12.5)
+    var onUnarchive: (() -> Void)?
+    static let height: CGFloat = 34
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.project.archivedStrip", label: "Archived")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        label.setAccessibilityElement(false)
+        unarchiveButton.onPress = { [weak self] in self?.onUnarchive?() }
+        [label, unarchiveButton].forEach(addSubview)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func layout() {
+        super.layout()
+        let lw = ceil(label.attributedStringValue.size().width) + 4
+        let bw = unarchiveButton.preferredWidth
+        let x = (bounds.width - lw - bw) / 2
+        label.frame = NSRect(x: x, y: (bounds.height - 16) / 2, width: lw, height: 16)
+        unarchiveButton.frame = NSRect(x: x + lw, y: (bounds.height - 22) / 2, width: bw, height: 22)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        ScribbleTexture.fillChecker(ctx, area: CGPath(rect: bounds, transform: nil), color: AereTheme.Swatch.inkFaint.cgColor(dark: dark),
+                                    cell: AereTheme.checkerCell * 2)
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(1)
+        ctx.move(to: CGPoint(x: 0, y: bounds.maxY - 0.5))
+        ctx.addLine(to: CGPoint(x: bounds.maxX, y: bounds.maxY - 0.5))
         ctx.strokePath()
     }
 }
