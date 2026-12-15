@@ -16,6 +16,9 @@ class UndoToastView: NSView {
     private let seedName: String
     var onUndo: (() -> Void)?
     private(set) var message = ""
+    /// (Agent experience PR B) An optional second button before Undo ("Show in Finder" after Delete project).
+    private(set) var linkButton: ScribbleNSButton?
+    private var onLink: (() -> Void)?
 
     init(identifier: String, label accessibilityLabel: String, undoIdentifier: String, seedName: String) {
         self.seedName = seedName
@@ -36,12 +39,31 @@ class UndoToastView: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
     override func mouseDown(with event: NSEvent) {}
 
+    /// Adds "Show in Finder"-like button before Undo (before `present`).
+    func addLink(_ title: String, identifier: String, action: @escaping () -> Void) {
+        let link = ScribbleNSButton.make(title, identifier: identifier, style: .secondary, target: self, action: #selector(linkPressed))
+        addSubview(link)
+        linkButton = link
+        onLink = action
+    }
+
+    @objc private func linkPressed() { onLink?() }
+
+    /// The Undo button's title ("Undo · 8").
+    var undoTitle: String {
+        get { button.title }
+        set { if button.title != newValue { button.title = newValue; button.invalidateIntrinsicContentSize(); needsLayout = true } }
+    }
+
+    private var undoWidth: CGFloat { max(64, ceil(button.intrinsicContentSize.width)) }
+    private var linkWidth: CGFloat { linkButton.map { ceil($0.intrinsicContentSize.width) + 8 } ?? 0 }
+
     func present(_ message: String, seconds: TimeInterval, in host: NSView, anchor: NSRect) {
         self.message = message
         label.stringValue = message
         setAccessibilityValue(message)
         let off = AereTheme.compactShadowOffset
-        let buttonWidth: CGFloat = 64
+        let buttonWidth: CGFloat = undoWidth + 8 + linkWidth
         let width = min(max(260, anchor.width - 40), ceil(label.fittingSize.width) + buttonWidth + 56 + off)
         let height: CGFloat = 46 + off
         frame = NSRect(x: (anchor.midX - width / 2).rounded(), y: (anchor.maxY - height - 16).rounded(), width: width, height: height)
@@ -83,13 +105,19 @@ class UndoToastView: NSView {
     override func layout() {
         super.layout()
         let off = AereTheme.compactShadowOffset
-        let buttonWidth: CGFloat = 64
+        let buttonWidth: CGFloat = undoWidth
         let buttonHeight: CGFloat = 28
         button.frame = NSRect(x: bounds.width - off - buttonWidth - 12, y: (bounds.height - off - buttonHeight) / 2,
                               width: buttonWidth, height: buttonHeight)
+        var labelEnd = button.frame.minX
+        if let linkButton {
+            let w = linkWidth - 8
+            linkButton.frame = NSRect(x: button.frame.minX - 8 - w, y: button.frame.minY, width: w, height: buttonHeight)
+            labelEnd = linkButton.frame.minX
+        }
         let labelHeight = label.fittingSize.height
         label.frame = NSRect(x: 16, y: (bounds.height - off - labelHeight) / 2,
-                             width: max(0, button.frame.minX - 24), height: labelHeight)
+                             width: max(0, labelEnd - 24), height: labelHeight)
     }
 
     override func viewDidChangeEffectiveAppearance() {

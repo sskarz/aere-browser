@@ -218,7 +218,7 @@ struct ProjectThreadsModel: Equatable {
         var model = ProjectThreadsModel()
         let reports = ProjectSpaces.allReports(in: projectID)
         func reportsOf(_ key: UUID) -> [String] { reports.filter { $0.chatKey == key }.map(\.text) }
-        let live = ProjectSpaces.threads(in: projectID)
+        let live = ProjectSpaces.threads(in: projectID).filter { !ProjectDeletion.isHidden(thread: $0.projectKey) }
         for chat in live {
             let status = ProjectSpaces.status(of: chat)
             let group: Group
@@ -248,7 +248,8 @@ struct ProjectThreadsModel: Equatable {
                                   pullRequests: pullRequests(in: texts), branch: chat.workplace.branch))
         }
         let liveKeys = Set(live.map(\.projectKey))
-        for record in ProjectChatStore.records(in: projectID) where record.role == .thread && !liveKeys.contains(record.key) {
+        for record in ProjectChatStore.records(in: projectID)
+            where record.role == .thread && !liveKeys.contains(record.key) && !ProjectDeletion.isHidden(thread: record.key) {
             let own = reportsOf(record.key)
             let lastMessage = record.entries.last { $0.type == "agent" && !$0.text.isEmpty }?.text
             let line = statusLine(question: nil, status: statusText(record.key), report: own.last, activity: nil,

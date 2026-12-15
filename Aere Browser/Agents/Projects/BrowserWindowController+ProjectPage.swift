@@ -336,7 +336,11 @@ extension BrowserWindowController {
                 ProjectSpaces.changed()
             }
         }
-        // (PR B) "Delete thread…" comes with the delete sheet and its Undo.
+        // (Agent experience PR B) An in-place confirm, then 8 s to undo.
+        let key: UUID = switch id { case .live(let key), .saved(let key): key }
+        menu.addAction("Delete Thread…", "aere.menu.thread.delete") { [weak self] in
+            self?.deleteThread(key, anchor: self?.projectDeskStorage?.threadsPanel.rowView(for: id))
+        }
         Self.lastProjectMenu = menu
         return menu
     }

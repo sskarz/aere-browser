@@ -397,6 +397,34 @@ nonisolated enum AgentWorktrees {
         }
     }
 
+    // MARK: Deleting a project (Agent experience PR B)
+
+    /// How many files in `copy` have changes nobody committed (nil: git couldn't say).
+    static func uncommittedFileCount(in copy: URL) async -> Int? {
+        guard let status = try? await git(["status", "--porcelain", "--untracked-files=normal"], in: copy) else { return nil }
+        return status.split(whereSeparator: \.isNewline).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
+    }
+
+    /// git's record of the copy (`<project>/.git/worktrees/<id>`), from the copy's `.git` file; nil for anything else.
+    nonisolated static func entryFolder(of copy: URL) -> URL? {
+        guard let text = try? String(contentsOf: copy.appendingPathComponent(".git"), encoding: .utf8),
+              let line = text.split(whereSeparator: \.isNewline).first, line.hasPrefix("gitdir:") else { return nil }
+        let path = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
+        let entry = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+        // Only a worktree's own record, never a repository.
+        guard entry.deletingLastPathComponent().lastPathComponent == "worktrees" else { return nil }
+        return entry
+    }
+
+    /// A copy moved to `moved` (kept after its project was deleted): git's record points at it again, as
+    /// `git worktree repair` would (the record's `gitdir` file names the copy's `.git`).
+    nonisolated static func pointEntry(of moved: URL) {
+        guard let entry = entryFolder(of: moved) else { return }
+        let pointer = entry.appendingPathComponent("gitdir")
+        guard FileManager.default.fileExists(atPath: pointer.path) else { return }
+        try? (moved.appendingPathComponent(".git").path + "\n").write(to: pointer, atomically: true, encoding: .utf8)
+    }
+
     // MARK: Leftovers (Project Spaces, step 1 follow-up)
 
     /// What the launch sweep did.

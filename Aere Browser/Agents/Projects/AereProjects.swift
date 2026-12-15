@@ -210,11 +210,19 @@ enum AereProjects {
 
     // MARK: Reading
 
-    static func project(_ id: UUID?) -> AereProject? { id.flatMap { all[$0] } }
+    static func project(_ id: UUID?) -> AereProject? { id.flatMap { hidden.contains($0) ? nil : all[$0] } }
+
+    /// (Agent experience PR B) Projects deleted in the last 8 s (Undo): in memory only, out of every list and page.
+    private(set) static var hidden: Set<UUID> = []
+
+    static func setHidden(_ id: UUID, _ isHidden: Bool) {
+        if isHidden { hidden.insert(id) } else { hidden.remove(id) }
+        ProjectSpaces.changed()
+    }
 
     /// A profile's projects in their order (archived ones only with `archived`).
     static func list(profileID: UUID, archived: Bool = false) -> [AereProject] {
-        all.values.filter { $0.profileID == profileID && $0.isArchived == archived }
+        all.values.filter { $0.profileID == profileID && $0.isArchived == archived && !hidden.contains($0.id) }
             .sorted { ($0.sortOrder, $0.createdAt) < ($1.sortOrder, $1.createdAt) }
     }
 
@@ -259,10 +267,11 @@ enum AereProjects {
         update(project)
     }
 
-    /// Removes a project, its saved chats and its settings. (Agent experience PR A) People archive projects today;
-    /// "Delete project…" (with its sheet and Undo) comes in PR B and calls this.
+    /// Removes a project, its saved chats and its settings. (Agent experience PR B) "Delete Project…" calls this once
+    /// its 8 s Undo is over (`ProjectDeletion.finish`).
     static func delete(_ id: UUID) {
         all[id] = nil
+        hidden.remove(id)
         store?.deleteProject(id: id)
         // (PR 97 review) Its chats end; its saved chats, its "without asking" rules and its inbox go with it.
         ProjectChatStore.removeAll(in: id)
