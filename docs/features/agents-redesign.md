@@ -66,7 +66,7 @@ its note, then four blocks. Developer tools and Cursor are gone.
      metadata (`check`, `label`) is never read at launch.
    - **Logic:** the check code lives in `Aere AgentKit/AgentServiceCheck.swift` (`AgentKeyService`, `AgentLocalServer`,
      `AgentServiceCheck`, `AgentServiceCheckConfig`). The add / recheck logic is in `AgentCredentials` (`keyRows`,
-     `addKey`, `addAddress`, `recheck`).
+     `addKey`, `addAddressOutcome`, `recheck`).
    - **Tests:** tests point `serviceCheckConfig` and `localServerAddresses` at `AgentServiceCheckFixture`. With the live
      config, the test host never asks the real services.
    - The old "Other AI services" part of `AgentAccountsSectionView` (part `.keys`) is deleted. That view is now only the

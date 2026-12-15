@@ -325,10 +325,6 @@ final class AgentCredentials {
     /// Adds (or replaces) the local / OpenAI-style address: saved only when a server answers there with its models.
     /// `label`: ollama, lmstudio or other (shown as the row's name; OpenCode never reads it). `key`: optional, for a
     /// server that wants one (sent only over https or to this Mac; kept in the Keychain like any key).
-    func addAddress(_ raw: String, label: String, profileID: UUID, key rawKey: String? = nil, saveAnyway: Bool = false) async -> String? {
-        await addAddressOutcome(raw, label: label, profileID: profileID, key: rawKey, saveAnyway: saveAnyway).problem
-    }
-
     /// `keepsSavedKey`: (Nightly review) "Change address…" with the key left empty keeps the key saved with the old
     /// address (read from the Keychain, which may ask to confirm), instead of silently dropping it.
     func addAddressOutcome(_ raw: String, label: String, profileID: UUID, key rawKey: String? = nil,

@@ -213,22 +213,4 @@ extension BrowserWindowController {
         reloadSidebar()
         return easel.title
     }
-
-    // MARK: Opening one (the Library)
-
-    /// Its page's tab in this Space if one is open (selected), else a new tab; scrolled to it once found.
-    func openHighlight(_ record: HighlightRecord) {
-        guard let url = record.pageURL else { return AereSound.beep() }
-        let controller = HighlightsController.shared
-        let match = workspace.visibleTabItems(in: currentSpace).first { item in
-            item.kind == .tab && (item.tab?.state.url ?? item.url).flatMap(HighlightPageKey.key(for:)) == record.pageKey
-        }
-        dismissOverlay()
-        if let match {
-            selectTab(id: match.id)
-            if let tab = workspace.items[match.id]?.tab as? WebKitTab { controller.scroll(tab: tab, to: record.id) }
-        } else if let tab = openTab(url: url) as? WebKitTab {
-            controller.tabState(for: tab).pendingScroll = record.id
-        }
-    }
 }
