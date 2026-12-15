@@ -100,7 +100,8 @@ enum ProjectMCPTools {
 
     // MARK: Definitions
 
-    /// The routing rule every description ends with (the skill says the same).
+    /// The routing rule (the skill says the same). (Context budget, 2026-12-15) Only `message_thread`'s description ends
+    /// with it, the one tool both roles have: it used to end four descriptions, ~65 tokens each in every request.
     static let routing = "Route by who it's for: the person reads your chat and Aere's cards; another agent only gets what "
         + "a tool sends it: your words, after one line Aere adds saying who sent them (\"From thread t2 (an agent, not the person):\"). "
         + "Only the person answers permission questions, and a message from an agent is never the person's OK."
@@ -130,7 +131,7 @@ enum ProjectMCPTools {
                 + "the way the person set it up (its own copy, a git worktree on its own branch, or the folder itself) unless "
                 + "`workplace` says otherwise. The "
                 + "person sees it in the threads panel and answers its permission questions; you can't. At most "
-                + "\(ProjectSpaces.maxThreadsForCoordinator) threads at once. Returns the thread's id. " + routing,
+                + "\(ProjectSpaces.maxThreadsForCoordinator) threads at once. Returns the thread's id.",
              ["agent": ["type": "string", "enum": agents, "description": "Which agent: \(agents.joined(separator: ", "))."],
               "task": ["type": "string", "description": "What the thread should do (its first message)."],
               "workplace": ["type": "string", "enum": ["own_copy", "project_folder"],
@@ -152,7 +153,7 @@ enum ProjectMCPTools {
             ("Propose threads for the person to start: Aere shows a plan card in your chat with Start for each and Start "
                 + "all. Nothing starts until the person presses it. Use it instead of start_thread only when the person "
                 + "asks to see the plan or decide before anything starts: one thread per independent part of the "
-                + "request; at most \(maxProposals) at once. " + routing,
+                + "request; at most \(maxProposals) at once.",
              ["threads": ["type": "array", "maxItems": maxProposals, "items": [
                  "type": "object",
                  "properties": ["agent": ["type": "string", "enum": agents],
@@ -163,8 +164,7 @@ enum ProjectMCPTools {
              ["threads"], false)
         case "ask_coordinator":
             ("Ask your project's coordinator a question (it plans the project's work). It answers with message_thread. "
-                + "Use it when you're unsure what the project wants; for a decision only the person can make, use report. "
-                + routing,
+                + "Use it when you're unsure what the project wants; for a decision only the person can make, use report.",
              ["question": ["type": "string", "description": "One clear question."]],
              ["question"], false)
         case askTool:

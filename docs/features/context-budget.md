@@ -1,0 +1,55 @@
+# Context budget: Aere's project layer and the harness's prompt cache
+
+(2026-12-15) Aere's agent projects run real harnesses (Claude Code, Codex, Antigravity, OpenCode, Copilot) over ACP and
+give them only UI, a skill and MCP tools. The rule this page keeps: **a chat in Aere costs no more than the harness
+alone would, beyond Aere's tools themselves, and never breaks the harness's prompt caching.**
+
+## What Aere adds to a harness's context
+
+| What | When it is in the prompt | Size (estimated) | Cache-safe because |
+|---|---|---|---|
+| Browser tools (`AgentMCPTools`, 21) | every request of every Aere chat | ≈ 1,800 tokens | fixed text; sorted JSON keys; one list per connection |
+| Project tools (`ProjectMCPTools`) | every request of a project chat | coordinator ≤ 1,300, thread ≤ 800 (+ ask_person ≤ 260 for agents without their own question tool) | as above; the set depends only on the chat's role |
+| Server `instructions` (+ the role) | every request (harnesses put it in the system prompt) | base ≤ 250, role ≤ 200 | fixed per connection (sent once at `initialize`) |
+| `aere-projects` skill description | every session of that agent on the Mac, in Aere or not | ≤ 300 characters | changes only when Aere updates |
+| `aere-projects` skill body | only when the agent opens the skill | ≈ 1,500 tokens | the agent's own skill loading |
+| Thread notes to the coordinator | one appended user turn per batch | six notes ≤ 700 tokens | appended at the end, never edits earlier text |
+| Messages between agents | appended user turns ("From thread t2 (an agent, not the person):") | the sender's words | appended |
+| Tool results (list_threads, read_thread …) | after the call, in the conversation | read_thread ≤ 12,000 characters | appended |
+
+Nothing is injected per turn: what an agent gets for a message is exactly what its bubble shows (`AgentPaneChat.sentText`),
+and Aere never edits system prompts, settings or launch flags.
+
+## Rules for anything new
+
+1. **Byte-stable prefix.** Tool lists and instructions must be identical bytes across turns, reconnects and relaunches.
+   `AgentBridgeWire.line` writes sorted keys (a Swift dictionary's order is seeded per process, so before 2026-12-15
+   every relaunch sent the same tools in a different key order and the first turn of every reopened chat missed the
+   cache). No timestamps, counts, ids or settings in descriptions or instructions.
+2. **No tool-list churn.** The server says `listChanged: false`; a connection keeps the list it was offered first
+   (`AgentMCPServer.listedTools`). A tool a chat may no longer use is refused at call time, never removed from the list.
+3. **Say it once.** A rule goes in one place: the skill (loaded on demand), else one tool description. The routing rule
+   ("who is it for") is only in `message_thread`, the one tool both roles have.
+4. **Append, don't edit.** Updates reach an agent as new user turns, labelled as Aere's or another agent's.
+5. **Fewer extra turns.** Every note batch is a coordinator turn that re-reads its whole conversation from cache, so
+   notes are batched (20 s), wait for the coordinator to be idle, and wait while other threads still work (at most 2
+   min; not for a thread that needs the person or failed). See [coordinator-inbox.md](coordinator-inbox.md).
+6. **Small results.** Tool results are short text, with long content behind a read call (`read_thread`, resources).
+
+## How it is checked
+
+- **Unit tier** (`ContextBudgetUnitTests`, runs with `tools/unit.sh`): sorted, repeatable wire bytes; one tool list per
+  connection; the token budgets above; the routing rule once per list; the skill description's length; a six-note
+  batch; and the fixtures below match what the app sends (the test rewrites a stale fixture and fails once: review
+  the diff and commit it).
+- **Live harness** (`node tools/context-budget/measure.mjs`, on the Mac mini, by hand or before a release that changes
+  agent text): runs Claude Code headless for a scripted 4-turn chat alone, as a coordinator and as a thread. A recording
+  MCP server replays the fixture's exact `initialize` instructions and `tools/list` (tools/context-budget/fixtures/);
+  turn 3 is Aere's thread note. Claude Code reports each API call's `input`, `cache_creation_input_tokens` and
+  `cache_read_input_tokens`, and the script checks: tools/list asked once with the fixture's bytes; turns 2-4 read from
+  cache as well as the harness alone (within 3 points); no more uncached tokens per turn than alone (+200); the
+  first-request overhead under budget (coordinator 6,000, thread 5,000). It writes report.md / report.json (default
+  /tmp/aere-context-budget) and spends a little of the signed-in account's usage.
+- Other harnesses: Codex reports cached input tokens per turn (`thread/tokenUsage/updated`) and could get the same run
+  once it is installed on the Mac mini; Antigravity, OpenCode and Copilot report no cache usage over ACP, so they are
+  covered by the byte-level checks only.

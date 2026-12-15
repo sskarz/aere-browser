@@ -46,6 +46,13 @@ enum ProjectInbox {
     private static let testHost = AereBuildIdentity.isXCTestHostProcess
     /// Away this long or more: a catch-up card on return.
     static var minAway: TimeInterval = 60
+    /// (Context budget, 2026-12-15) Each delivered batch is one more coordinator turn, which re-reads its whole
+    /// conversation: while other threads of the project are still working, routine notes wait for them (at most this
+    /// long after the first one), so threads finishing a minute apart cost the coordinator one turn, not several.
+    /// A note that needs the person (a thread waiting on them, or failed) doesn't wait.
+    static var maxHold: TimeInterval = 120
+    /// How often a held batch looks again whether the other threads are done.
+    static var holdRecheck: Duration = .seconds(10)
     /// A note's outcome text is shortened to this.
     static let noteCharacters = 300
     /// An "ended" card's last words are shortened to this.
@@ -58,6 +65,10 @@ enum ProjectInbox {
     private static var notesSincePerson: [UUID: Int] = [:]
     private static var deliveries: [UUID: Task<Void, Never>] = [:]
     private static var deadlines: [UUID: ContinuousClock.Instant] = [:]
+    /// When the oldest waiting note came, and whether a waiting note needs the person (`maxHold`). Not saved: notes
+    /// read back at launch go without waiting.
+    private static var heldSince: [UUID: Date] = [:]
+    private static var urgent: Set<UUID> = []
     private static var installed = false
     private static var observers: [NSObjectProtocol] = []
 
@@ -173,6 +184,8 @@ enum ProjectInbox {
         AereSettings.shared.defaults.set(all, forKey: hearsKey)
         if !on {
             notes[project] = nil
+            heldSince[project] = nil
+            urgent.remove(project)
             saveSoon(project)
         }
         ProjectSpaces.changed()
@@ -181,15 +194,35 @@ enum ProjectInbox {
     /// One short line about `thread` for the coordinator agent (sent with others that land close together).
     static func tellCoordinator(about thread: AgentPaneChat, what: String, text: String) {
         guard let project = thread.projectSpaceID, !thread.isCoordinator, coordinatorHears(project) else { return }
-        let waits = thread.pendingPermission != nil ? " It is waiting for the person to answer a question." : ""
-        let outcome = AgentAttentionCaption.singleLine(text, limit: noteCharacters)
-        let line = "- \(ProjectCoordinator.threadLabel(thread)) (\(thread.choice.displayName)) \(what).\(waits) Outcome: \(outcome)"
+        let waits = thread.pendingPermission != nil
+        let line = noteLine(thread: ProjectCoordinator.threadLabel(thread), agent: thread.choice.displayName, what: what,
+                            waits: waits, outcome: text)
         var list = notes[project] ?? []
         list.append(line)
         if list.count > maxNotes { list = ["- (older updates left out: list_threads shows every thread)"] + list.suffix(maxNotes - 1) }
         notes[project] = list
+        if heldSince[project] == nil { heldSince[project] = Date() }
+        if waits || what == "failed" { urgent.insert(project) }
         saveSoon(project)
         scheduleDelivery(project, after: batchDelay)
+    }
+
+    /// One note line ("- t2 · Fix the CSS (Claude Code) reported. Outcome: …").
+    static func noteLine(thread label: String, agent: String, what: String, waits: Bool, outcome text: String) -> String {
+        let waits = waits ? " It is waiting for the person to answer a question." : ""
+        let outcome = AgentAttentionCaption.singleLine(text, limit: noteCharacters)
+        return "- \(label) (\(agent)) \(what).\(waits) Outcome: \(outcome)"
+    }
+
+    /// How much longer the project's waiting notes should wait for its other threads (nil: send now). (`maxHold`)
+    static func holdTime(_ project: UUID, now: Date = Date()) -> Duration? {
+        guard !urgent.contains(project), let since = heldSince[project] else { return nil }
+        let left = maxHold - now.timeIntervalSince(since)
+        guard left > 0 else { return nil }
+        // Working: a turn running or waiting for its slot, not stopped on the person's answer.
+        let working = ProjectSpaces.threads(in: project).contains { $0.isBusy && $0.pendingPermission == nil }
+        guard working else { return nil }
+        return min(.milliseconds(Int(left * 1000)), holdRecheck)
     }
 
     /// Notes waiting for the project's coordinator (tests).
@@ -227,6 +260,7 @@ enum ProjectInbox {
             guard !Task.isCancelled else { return }
             deliveries[project] = nil
             deadlines[project] = nil
+            if let hold = holdTime(project) { return scheduleDelivery(project, after: hold) }
             deliverNotes(project)
         }
     }
@@ -241,6 +275,8 @@ enum ProjectInbox {
               (notesSincePerson[project] ?? 0) < maxNotesWithoutPerson else { return false }
         guard coordinator.deliver(noteMessage(lines), from: AgentPaneChat.aereNoteSource) else { return false }
         notes[project] = nil
+        heldSince[project] = nil
+        urgent.remove(project)
         notesSincePerson[project, default: 0] += 1
         saveSoon(project)
         AgentPaneLog.notice("told the coordinator about \(lines.count) thread update(s)")
@@ -414,6 +450,8 @@ enum ProjectInbox {
         forgotten.insert(project)
         kept[project] = nil
         notes[project] = nil
+        heldSince[project] = nil
+        urgent.remove(project)
         deliveries.removeValue(forKey: project)?.cancel()
         deadlines[project] = nil
         let file = folder.appendingPathComponent("\(project.uuidString).json")
@@ -428,6 +466,10 @@ enum ProjectInbox {
     static func resetForTests() {
         kept = [:]
         notes = [:]
+        heldSince = [:]
+        urgent = []
+        maxHold = 120
+        holdRecheck = .seconds(10)
         notesSincePerson = [:]
         deliveries.values.forEach { $0.cancel() }
         deliveries = [:]
