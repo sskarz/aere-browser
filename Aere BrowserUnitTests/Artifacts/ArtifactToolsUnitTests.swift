@@ -272,6 +272,27 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         XCTAssertEqual([kept, left, unknown].map { ArtifactFiles.text($0, version: 1, file: "doc.md", storage: scratch) }, ["k", nil, "x"])
     }
 
+    /// (R1-4) A launch read that fails calls nothing deleted: the artifacts may only not be read yet.
+    func testAFailedReadCallsNothingDeleted() async throws {
+        let file = scratch.appendingPathComponent("c.sqlite")
+        let (store, snapshot) = try await AereStore.open(at: file)
+        profile = try XCTUnwrap(snapshot.profiles.first?.id)
+        AereArtifacts.load(from: store)
+        let chat = makeChat()
+        _ = await run("create_artifact", chat, "chat", ["title": "Kept", "kind": "doc", "content": "k"])
+        let kept = try XCTUnwrap(AereArtifacts.artifact(named: "a1", projectID: nil, profileID: profile)).id
+        store.close()
+        AereArtifacts.resetForTests()
+        let fresh = try await AereStore.open(at: file).0
+        defer { fresh.close() }
+        fresh.write("test") { db in try db.run("ALTER TABLE artifacts RENAME TO artifacts_away") }
+        AereArtifacts.load(from: fresh)
+        await AereArtifacts.waitUntilLoaded()
+        XCTAssertFalse(AereArtifacts.isLoaded, "nothing was read")
+        XCTAssertFalse(AereArtifacts.isGone(kept), "so nothing is called deleted")
+        XCTAssertEqual(ArtifactFiles.text(kept, version: 1, file: "doc.md", storage: scratch), "k", "and its files stay")
+    }
+
     func testADeletedProfilesArtifactsGoWithTheirFiles() async throws {
         let chat = makeChat()
         _ = await run("create_artifact", chat, "chat", ["title": "T", "kind": "doc", "content": "x"])

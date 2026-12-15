@@ -165,6 +165,8 @@ enum AereArtifacts {
     /// The store's rows are in `all` (until then an artifact that isn't there may only not be read yet).
     private(set) static var isLoaded = false
     private static var loading: Task<Void, Never>?
+    /// How many more times a launch read that failed is tried (a second apart).
+    private static let readRetries = 3
     /// Saved while no store was open: written to the one that opens next.
     private static var unsaved = Set<UUID>()
     /// When each artifact got its recent versions (10 a minute at most).
@@ -555,12 +557,19 @@ enum AereArtifacts {
         Task.detached(priority: .utility) { ArtifactFiles.sweepIncoming(storage: storage) }
         let left = (AereSettings.shared.defaults.stringArray(forKey: toRemoveKey) ?? []).compactMap(UUID.init(uuidString:)).filter { !markedThisRun.contains($0) }
         loading = Task { @MainActor in
-            let records = await store.artifacts()
+            var records = await store.artifacts()
+            // (R1-4) A read that failed says nothing about what is missing: it is tried again, and until one works
+            // nothing counts as read, so nothing is called deleted.
+            for _ in 0..<readRetries where records == nil {
+                try? await Task.sleep(for: .seconds(1))
+                guard self.store === store, !Task.isCancelled else { return }
+                records = await store.artifacts()
+            }
             let found = await store.artifactVersions()
             guard self.store === store else { return }  // another store was opened meanwhile
             merge(records ?? [], found)
             if records != nil { finishRemovals(left) }
-            isLoaded = true
+            isLoaded = records != nil
             loading = nil
             post(nil)
         }
