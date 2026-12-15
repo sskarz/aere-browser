@@ -22,9 +22,12 @@ import Foundation
 
 /// One other agent's session (MCP / command line): what it does now, Watch / Take over / Stop; a click on the line
 /// shows its last steps.
+/// (2026-12-14, chat UI while agents work) The line is a plain left-aligned link (it was a full-width pill with its
+/// text centred), and the buttons are laid out again whenever one shows or hides: a row first shown before its agent
+/// had a tab kept Watch / Take over at a zero frame, drawn on top of each other above the row.
 final class AgentPaneExternalRow: FlippedView {
     let sessionID: AgentSessionID
-    let line = ScribbleNSButton(frame: .zero)
+    let line = AgentPaneExternalLine(frame: .zero)
     let watchButton = ScribbleNSButton(frame: .zero)
     let takeOverButton = ScribbleNSButton(frame: .zero)
     let stopButton = ScribbleNSButton(frame: .zero)
@@ -32,36 +35,48 @@ final class AgentPaneExternalRow: FlippedView {
                                                swatch: .inkSecondary, selectable: false)
     private(set) var isExpanded = false
     var onToggle: (() -> Void)?
+    static let lineHeight: CGFloat = 20
+    static let buttonHeight: CGFloat = 26
 
     init(sessionID: AgentSessionID, index: Int) {
         self.sessionID = sessionID
         super.init(frame: .zero)
-        for (button, id, title) in [(line, "aere.agentPane.external.\(index)", ""),
-                                    (watchButton, "aere.agentPane.external.watch.\(index)", "Watch"),
+        line.target = self
+        line.action = #selector(toggled)
+        ScribbleLabels.identify(line, "aere.agentPane.external.\(index)", label: "Agent session")
+        addSubview(line)
+        for (button, id, title) in [(watchButton, "aere.agentPane.external.watch.\(index)", "Watch"),
                                     (takeOverButton, "aere.agentPane.external.takeOver.\(index)", "Take over"),
                                     (stopButton, "aere.agentPane.external.stop.\(index)", "Stop")] {
             button.title = title
             button.style = .secondary
+            button.titleSize = 12
             button.seed = AereTheme.seed(for: id)
             button.refusesFirstResponder = true
-            ScribbleLabels.identify(button, id, label: title.isEmpty ? "Agent session" : title)
+            ScribbleLabels.identify(button, id, label: title)
             addSubview(button)
         }
-        line.isBordered = false
-        line.target = self
-        line.action = #selector(toggled)
         steps.isHidden = true
         addSubview(steps)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func show(summary: String, history: [String]) {
+    /// `canWatch`: the session has a tab (Watch and Take over show).
+    func show(summary: String, history: [String], canWatch: Bool = true) {
         let title = (isExpanded ? "⌄ " : "› ") + summary
         if line.title != title { line.title = title }
+        line.toolTip = summary
         line.setAccessibilityValue(isExpanded ? "expanded" : "collapsed")
-        steps.stringValue = history.suffix(8).joined(separator: "\n")
-        steps.isHidden = !isExpanded || history.isEmpty
+        let text = history.suffix(8).joined(separator: "\n")
+        let stepsHidden = !isExpanded || history.isEmpty
+        let changed = steps.stringValue != text || steps.isHidden != stepsHidden
+            || watchButton.isHidden == canWatch || takeOverButton.isHidden == canWatch
+        steps.stringValue = text
+        steps.isHidden = stepsHidden
+        watchButton.isHidden = !canWatch
+        takeOverButton.isHidden = !canWatch
+        if changed { needsLayout = true }
     }
 
     @objc private func toggled() {
@@ -70,26 +85,81 @@ final class AgentPaneExternalRow: FlippedView {
     }
 
     func height(forWidth width: CGFloat) -> CGFloat {
-        var h: CGFloat = 26 + 28
+        var h: CGFloat = Self.lineHeight + 4 + Self.buttonHeight
         if !steps.isHidden { h += AgentPaneRowView.textHeight(steps, width: width - 16) + 4 }
         return h
     }
 
     override func layout() {
         super.layout()
-        line.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 24)
-        var y: CGFloat = 26
+        line.frame = NSRect(x: 0, y: 0, width: bounds.width, height: Self.lineHeight)
+        var y: CGFloat = Self.lineHeight + 4
         if !steps.isHidden {
             let h = AgentPaneRowView.textHeight(steps, width: bounds.width - 16)
             steps.frame = NSRect(x: 12, y: y, width: bounds.width - 16, height: h)
             y += h + 4
         }
         var x: CGFloat = 12
-        for button in [watchButton, takeOverButton, stopButton] where !button.isHidden {
+        for button in [watchButton, takeOverButton, stopButton] {
+            guard !button.isHidden else { button.frame = .zero; continue }
             let size = button.intrinsicContentSize
-            button.frame = NSRect(x: x, y: y, width: size.width, height: min(26, size.height))
-            x += size.width + 6
+            let width = min(size.width, max(0, bounds.width - x))
+            button.frame = NSRect(x: x, y: y, width: width, height: Self.buttonHeight)
+            x += width + 6
         }
+    }
+}
+
+/// The other agent's line: "› Claude Code · Reading the page", left-aligned on one line, the tail cut with "…"; the
+/// agent's name in ink, what it does in grey. Underlined under the pointer.
+final class AgentPaneExternalLine: ScribbleDrawnButton {
+    private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
+    private var trackingArea: NSTrackingArea?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        isBordered = false
+        title = ""
+        setButtonType(.momentaryChange)
+        focusRingType = .none
+        refusesFirstResponder = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+
+    override var title: String { didSet { if title != oldValue { needsDisplay = true } } }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        refreshHoverArea(&trackingArea, active: .activeInActiveApp)
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+
+    /// The line as drawn (the name up to the first " · " in ink, the rest grey).
+    func attributedLine(dark: Bool) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        let text = NSMutableAttributedString(string: title, attributes: [
+            .font: AereTheme.nsBodyFont(size: 12, weight: .medium),
+            .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
+            .paragraphStyle: paragraph,
+        ])
+        let name = (title as NSString).range(of: " · ")
+        let nameEnd = name.location == NSNotFound ? text.length : name.location
+        text.addAttributes([.font: AereTheme.nsBodyFont(size: 12, weight: .bold), .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark)],
+                           range: NSRange(location: 0, length: nameEnd))
+        if hovering { text.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: NSRange(location: 0, length: text.length)) }
+        return text
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let rect = NSRect(x: 0, y: (bounds.height - 16) / 2, width: bounds.width, height: 17)
+        attributedLine(dark: dark).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 }
 
@@ -160,6 +230,8 @@ final class AgentPaneCoordinatorLine: FlippedView {
     var onFolder: ((URL) -> Void)?
     var onMode: ((NSView) -> Void)?
     private var folders: [URL] = []
+    /// "Coordinator · Antigravity" (the label adds " ·" only when a folder chip follows).
+    private var baseText = ""
     static let height: CGFloat = 26
 
     override init(frame frameRect: NSRect) {
@@ -176,7 +248,9 @@ final class AgentPaneCoordinatorLine: FlippedView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func apply(agent: String, folders: [URL], plansFirst: Bool) {
-        label.stringValue = "Coordinator · \(agent) ·"
+        // The dot only leads into folder chips (layout drops it again when none fits).
+        baseText = "Coordinator · \(agent)"
+        label.stringValue = baseText + (folders.isEmpty ? "" : " ·")
         label.setAccessibilityValue("Coordinator · \(agent)")
         setAccessibilityValue("Coordinator · \(agent)")
         modeChip.title = ProjectCoordinator.modeName(plansFirst: plansFirst)
@@ -207,8 +281,10 @@ final class AgentPaneCoordinatorLine: FlippedView {
 
     override func layout() {
         super.layout()
-        let lw = min(bounds.width * 0.5, ceil(label.attributedStringValue.size().width) + 6)
-        label.frame = NSRect(x: 0, y: 5, width: lw, height: 16)
+        // (2026-12-14) "Coordinator · Antigravity ·" ends in a dot only when a folder chip follows it.
+        let full = baseText
+        let font = label.font ?? AereTheme.nsBodyFont(size: 11.5)
+        let lw = min(bounds.width * 0.5, ceil(NSAttributedString(string: full + " ·", attributes: [.font: font]).size().width) + 6)
         var x = lw + 4
         let modeWidth = modeChip.intrinsicContentSize.width
         let room = bounds.width - modeWidth - 8
@@ -218,6 +294,9 @@ final class AgentPaneCoordinatorLine: FlippedView {
             if !chip.isHidden { chip.frame = NSRect(x: x, y: 1, width: w, height: AgentPanePillButton.height) }
             x += w + 4
         }
+        let shown = folderChips.allSatisfy(\.isHidden) ? full : full + " ·"
+        if label.stringValue != shown { label.stringValue = shown }
+        label.frame = NSRect(x: 0, y: 5, width: lw, height: 16)
         modeChip.frame = NSRect(x: max(lw + 4, bounds.width - modeWidth), y: 1, width: modeWidth, height: AgentPanePillButton.height)
     }
 }
@@ -266,6 +345,15 @@ final class AgentPaneView: ScribbleDrawnView {
     let headerLogo = AgentBrandLogoView(logo: nil, size: 20)
     let titleLabel = AgentPaneRowView.label("Agent", font: AereTheme.nsTitleFont(size: 15, weight: .bold), selectable: false)
     let statusLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11), swatch: .inkSecondary, selectable: false)
+    /// (2026-12-14) The header's state ("working · 1:24"); a change lays the header out again (the title gives it room).
+    var status: String {
+        get { statusLabel.stringValue }
+        set {
+            guard newValue != statusLabel.stringValue else { return }
+            statusLabel.stringValue = newValue
+            needsLayout = true
+        }
+    }
     let newChatButton = ScribbleIconButton(glyph: .plus, identifier: "aere.agentPane.newChat", label: "New Chat")
     let closeButton = ScribbleIconButton(glyph: .close, identifier: "aere.agentPane.close", label: "Close Agent Pane")
     /// (2026-12-12) The agent's own earlier chats (listed by the agent, not by Aere).
@@ -356,6 +444,9 @@ final class AgentPaneView: ScribbleDrawnView {
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.maximumNumberOfLines = 1
         ScribbleLabels.identify(statusLabel, "aere.agentPane.status", label: "Agent state")
+        statusLabel.maximumNumberOfLines = 1
+        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.cell?.wraps = false
         placementButton.toolTip = "Open as a tab"
         placementButton.setAccessibilityValue("side")
         historyButton.toolTip = "Earlier chats"
@@ -539,7 +630,11 @@ final class AgentPaneView: ScribbleDrawnView {
         let moreWidth: CGFloat = isCoordinator ? 30 : 0
         let titleWidth = max(20, leftmostButton - 8 - titleX - moreWidth)
         // The status sits beside the title, clear of the title's underline.
-        let titleText = min(titleWidth * 0.7, ceil(titleLabel.attributedStringValue.size().width) + 6)
+        // (2026-12-14) The status keeps room for "working · 1:24" (in a narrow side pane it wrapped and showed only
+        // "working ·"); the title gives way first, down to a short stub.
+        let statusWanted = min(110, ceil(statusLabel.attributedStringValue.size().width) + 4)
+        let titleRoom = max(min(titleWidth * 0.7, 60), titleWidth - 6 - statusWanted)
+        let titleText = min(titleRoom, ceil(titleLabel.attributedStringValue.size().width) + 6)
         titleLabel.frame = NSRect(x: titleX, y: 12, width: titleText, height: 20)
         coordinatorMoreButton.frame = NSRect(x: titleX + titleText + 2, y: 10, width: 26, height: 22)
         statusLabel.frame = NSRect(x: titleX + titleText + 6 + moreWidth, y: 16, width: max(0, titleWidth - titleText - 6), height: 15)

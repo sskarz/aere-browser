@@ -187,7 +187,11 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSSearchFieldDelegate {
     func apply(_ model: ProjectThreadsModel) {
         let old = self.model
         self.model = model
-        backButton.isHidden = !model.showsBack
+        // (2026-12-14) Laid out again when it shows or hides: it kept a zero frame (cut off) when a thread opened.
+        if backButton.isHidden == model.showsBack {
+            backButton.isHidden = !model.showsBack
+            needsLayout = true
+        }
         rebuild(previous: old)
     }
 
@@ -272,7 +276,10 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSSearchFieldDelegate {
         let inner = bounds.width - 2 * pad
         var y: CGFloat = 14
         threadsTab.frame = NSRect(x: pad, y: y, width: 70, height: 22)
-        contextTab.frame = NSRect(x: pad + 76, y: y, width: 120, height: 22)
+        let contextWidth = ceil(contextTab.attributedTitle.size().width) + 10
+        contextTab.frame = NSRect(x: pad + 76, y: y, width: contextWidth, height: 22)
+        // (2026-12-14) In a narrow window the panel is narrower: the dimmed tab goes rather than show cut off.
+        contextTab.isHidden = contextTab.frame.maxX > bounds.width - 4
         y += 30
         search.frame = NSRect(x: pad, y: y, width: inner - 32, height: 24)
         newThreadButton.frame = NSRect(x: pad + inner - 27, y: y - 1, width: 26, height: 26)

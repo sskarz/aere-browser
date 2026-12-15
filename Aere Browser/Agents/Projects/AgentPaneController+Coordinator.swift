@@ -151,6 +151,19 @@ extension AgentPaneController {
 
     // MARK: Cards
 
+    /// (2026-12-14) A thread's question answered in the person's own words on its card.
+    func cardWords(_ card: AgentPaneCard, _ words: [String]) {
+        guard case .question(let thread, _, let request, _, nil) = card.kind else { return }
+        cardActions += 1
+        if !ProjectCoordinator.answerQuestion(thread: thread, requestID: request, words: words) {
+            browser?.rootView.pageNotice.show("That question can't be answered from here right now. Its thread is open: answer it there.",
+                                              kind: .info)
+            if let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == thread && $0.phase != .closed }) {
+                browser?.openProjectThread(ObjectIdentifier(chat))
+            }
+        }
+    }
+
     /// A button of one of Aere's cards in the coordinator chat.
     func cardAction(_ card: AgentPaneCard, _ action: String) {
         cardActions += 1
