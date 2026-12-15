@@ -1,0 +1,327 @@
+//
+//  ProjectThreadsModel.swift
+//  Aere Browser
+//
+//  (Agent experience PR A, 2026-12-15) What the threads panel shows, and how it is searched (design.md "Threads
+//  panel"). A row is one thread of the open project: its id ("t3"), title, agent, group (Needs you, Working, Idle,
+//  Resolved), the time of its last change, its status line, and the chips under it (PR numbers and the branch found in
+//  its reports and messages).
+//
+//  The status line is the first of these that exists: the thread's latest `update_status` text (PR C fills
+//  `ProjectThreadsModel.statusText`), its latest report, its current activity while working ("Running npm test"), the
+//  first line of its last message, "Starting…". A thread that needs the person shows the question instead
+//  ("Needs you · Run `ls` in the project").
+//
+//  Search: every word of the query must appear (case- and accent-insensitive) in the thread's title or id, its status
+//  line and latest report, its first task, its agent's name, or a PR number / branch in its reports. The index is one
+//  folded string per row, built when the rows change; matching runs off the main thread (`ProjectThreadsSearch`).
+//
+
+import AereAgentKit
+import AppKit
+import Foundation
+
+struct ProjectThreadsModel: Equatable {
+    enum Group: Int, CaseIterable, Sendable {
+        case needsYou, working, idle, resolved
+        var name: String {
+            switch self {
+            case .needsYou: "Needs you"
+            case .working: "Working"
+            case .idle: "Idle"
+            case .resolved: "Resolved"
+            }
+        }
+        var key: String {
+            switch self {
+            case .needsYou: "needsYou"
+            case .working: "working"
+            case .idle: "idle"
+            case .resolved: "resolved"
+            }
+        }
+    }
+
+    enum RowID: Hashable, Sendable {
+        case live(UUID)
+        case saved(UUID)
+        var key: UUID { switch self { case .live(let key), .saved(let key): key } }
+    }
+
+    struct Row: Equatable {
+        var id: RowID
+        var kind: AgentPaneAgentKind
+        /// "t3" (nil: not numbered yet).
+        var threadID: String?
+        /// The thread's own title ("Fix export").
+        var name: String
+        var agentName: String
+        /// The status line (see the file's header).
+        var line: String
+        /// When it last changed (its turn started or ended, its record was saved).
+        var since: Date?
+        var group: Group
+        /// The question it waits on (the ink ring plays once per question).
+        var question: String?
+        var isSelected: Bool
+        /// Its first task (what it was asked), for search.
+        var firstTask = ""
+        /// Its latest report, for search.
+        var latestReport = ""
+        /// PR numbers found in its reports and messages ("#110"), newest first, with their links when known.
+        var pullRequests: [PullRequest] = []
+        /// The branch it works on ("aere/claude-3f2a"), when it has its own copy.
+        var branch: String?
+
+        /// "t3 · Fix export".
+        var title: String { threadID.map { "\($0) · \(name)" } ?? name }
+
+        /// What search looks through, folded (lowercase, no accents).
+        var searchText: String {
+            ProjectThreadsSearch.fold([title, agentName, line, latestReport, firstTask, branch ?? "",
+                                       pullRequests.map(\.label).joined(separator: " ")].joined(separator: "\n"))
+        }
+
+        /// What VoiceOver reads: "t3, Fix export, Codex, working, Running npm test, 6 minutes ago".
+        var spoken: String {
+            var parts = [threadID, name, agentName, group.name.lowercased(), line].compactMap { $0 }.filter { !$0.isEmpty }
+            if let since { parts.append(ProjectThreadsModel.spokenAgo(since)) }
+            return parts.joined(separator: ", ")
+        }
+    }
+
+    struct PullRequest: Equatable, Hashable, Sendable {
+        var number: Int
+        var url: URL?
+        var label: String { "#\(number)" }
+    }
+
+    var rows: [Row] = []
+
+    /// The rows of `group`, the newest change first.
+    func rows(in group: Group) -> [Row] {
+        rows.filter { $0.group == group }.sorted(by: Self.newestFirst)
+    }
+
+    /// (Kept for older callers and tests) `group`'s rows that match `query` (all of them when it is empty).
+    func rows(in group: Group, matching query: String) -> [Row] {
+        let words = ProjectThreadsSearch.words(query)
+        return rows(in: group).filter { ProjectThreadsSearch.matches($0.searchText, words: words) }
+    }
+
+    /// Search results: every group's rows (Resolved too) in one list, the newest change first.
+    func matches(_ query: String) -> [Row] {
+        let words = ProjectThreadsSearch.words(query)
+        return rows.filter { ProjectThreadsSearch.matches($0.searchText, words: words) }.sorted(by: Self.newestFirst)
+    }
+
+    static func newestFirst(_ a: Row, _ b: Row) -> Bool {
+        let x = a.since ?? .distantPast, y = b.since ?? .distantPast
+        return x != y ? x > y : a.title < b.title
+    }
+
+    var needsYouCount: Int { rows.filter { $0.group == .needsYou }.count }
+
+    static func spokenAgo(_ date: Date, now: Date = Date()) -> String {
+        let seconds = max(0, now.timeIntervalSince(date))
+        if seconds < 60 { return "just now" }
+        if seconds < 3600 { let m = Int(seconds / 60); return m == 1 ? "1 minute ago" : "\(m) minutes ago" }
+        if seconds < 86_400 { let h = Int(seconds / 3600); return h == 1 ? "1 hour ago" : "\(h) hours ago" }
+        let d = Int(seconds / 86_400)
+        return d == 1 ? "1 day ago" : "\(d) days ago"
+    }
+
+    // MARK: Status lines
+
+    /// (PR C) The thread's latest `update_status` text, by its projectKey. Nil until that tool exists.
+    static var statusText: (UUID) -> String? = { _ in nil }
+
+    /// The status line of a thread from its parts (the first that exists; see the file's header).
+    nonisolated static func statusLine(question: String?, status: String?, report: String?, activity: String?,
+                                       lastMessage: String?, fallback: String?) -> String {
+        func clean(_ text: String?) -> String? {
+            guard let text else { return nil }
+            let line = text.split(whereSeparator: \.isNewline).first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? ""
+            return line.isEmpty ? nil : line
+        }
+        if let question = clean(question) { return question.hasPrefix("Needs you") ? question : "Needs you · " + question }
+        return clean(status) ?? clean(report) ?? clean(activity) ?? clean(lastMessage) ?? clean(fallback) ?? "Starting…"
+    }
+
+    /// What a working thread does now: its running tool ("Running npm test"), from the last activity of its chat.
+    @MainActor
+    static func currentActivity(of chat: AgentPaneChat) -> String? {
+        guard chat.phase == .running, let last = chat.entries.last, case .activity(let activity) = last.kind, activity.isRunning,
+              let tool = activity.tools.last(where: { $0.status != .completed && $0.status != .failed }) ?? activity.tools.last,
+              !tool.title.isEmpty else { return nil }
+        return AgentAttentionCaption.singleLine(tool.title, limit: 90)
+    }
+
+    @MainActor
+    static func lastAgentMessage(of chat: AgentPaneChat) -> String? {
+        for entry in chat.entries.reversed() {
+            if case .agent(let text) = entry.kind, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return text }
+        }
+        return nil
+    }
+
+    @MainActor
+    static func firstTask(of chat: AgentPaneChat) -> String {
+        for entry in chat.entries { if case .user(let text, _) = entry.kind { return text } }
+        return chat.title ?? ""
+    }
+
+    // MARK: PRs and branches
+
+    /// PR numbers in `texts` (newest text last): GitHub pull links first (with their URL), then "PR #110" / "#110".
+    nonisolated static func pullRequests(in texts: [String], limit: Int = 3) -> [PullRequest] {
+        var found: [PullRequest] = []
+        func add(_ pr: PullRequest) {
+            if let index = found.firstIndex(where: { $0.number == pr.number }) {
+                if found[index].url == nil, pr.url != nil { found[index].url = pr.url }
+            } else {
+                found.append(pr)
+            }
+        }
+        for text in texts.reversed() {
+            for match in text.matches(of: /https:\/\/github\.com\/[\w.\-]+\/[\w.\-]+\/pull\/(\d+)/) {
+                if let number = Int(match.1) { add(PullRequest(number: number, url: URL(string: String(match.0)))) }
+            }
+            for match in text.matches(of: /(?:^|[\s(\[])(?:PR\s*)?#(\d{1,6})\b/) {
+                if let number = Int(match.1) { add(PullRequest(number: number, url: nil)) }
+            }
+            if found.count >= limit { break }
+        }
+        return Array(found.prefix(limit))
+    }
+
+    // MARK: Building
+
+    /// The panel's rows for project `projectID`: its live threads and the ones saved from before a quit.
+    @MainActor
+    static func build(for projectID: UUID, shown: AgentPaneChat?) -> ProjectThreadsModel {
+        var model = ProjectThreadsModel()
+        let reports = ProjectSpaces.allReports(in: projectID)
+        func reportsOf(_ key: UUID) -> [String] { reports.filter { $0.chatKey == key }.map(\.text) }
+        let live = ProjectSpaces.threads(in: projectID)
+        for chat in live {
+            let status = ProjectSpaces.status(of: chat)
+            let group: Group
+            var since: Date?
+            switch status.kind {
+            case .needsYou: group = .needsYou; since = chat.turnStartedAt ?? chat.lastTurnEndedAt
+            case .working, .starting, .waiting: group = .working; since = chat.turnStartedAt
+            default: group = .idle; since = chat.lastTurnEndedAt
+            }
+            let own = reportsOf(chat.projectKey)
+            let last = lastAgentMessage(of: chat)
+            let fallback: String? = switch status.kind {
+            case .waiting, .failed, .resting: status.line
+            case .starting: chat.entries.isEmpty ? status.line : nil
+            default: nil
+            }
+            let line = statusLine(question: group == .needsYou ? status.line : nil, status: statusText(chat.projectKey),
+                                  report: own.last, activity: currentActivity(of: chat), lastMessage: last, fallback: fallback)
+            let texts = own + (last.map { [$0] } ?? [])
+            model.rows.append(Row(id: .live(chat.projectKey), kind: chat.choice.kind, threadID: ProjectSpaces.threadID(of: chat),
+                                  name: ProjectSpaces.title(of: chat), agentName: chat.choice.displayName, line: line,
+                                  since: since ?? chat.lastTurnEndedAt, group: group,
+                                  question: chat.pendingPermission.map { "\(chat.projectKey.uuidString)|\($0.id)" },
+                                  isSelected: chat === shown, firstTask: firstTask(of: chat), latestReport: own.last ?? "",
+                                  pullRequests: pullRequests(in: texts), branch: chat.workplace.branch))
+        }
+        let liveKeys = Set(live.map(\.projectKey))
+        for record in ProjectChatStore.records(in: projectID) where record.role == .thread && !liveKeys.contains(record.key) {
+            let own = reportsOf(record.key)
+            let lastMessage = record.entries.last { $0.type == "agent" && !$0.text.isEmpty }?.text
+            let line = statusLine(question: nil, status: statusText(record.key), report: own.last, activity: nil,
+                                  lastMessage: lastMessage, fallback: record.resolved ? "Resolved" : "Asleep · opens where it left off")
+            let texts = own + (lastMessage.map { [$0] } ?? [])
+            let first = record.entries.first { $0.type == "user" }?.text ?? record.title ?? ""
+            // A saved thread's branch isn't kept (its copy may be gone); its PRs are, in its reports.
+            let branch: String? = nil
+            model.rows.append(Row(id: .saved(record.key), kind: record.kind, threadID: record.number.map { "t\($0)" },
+                                  name: record.title ?? AereAgent(kind: record.kind).displayName,
+                                  agentName: AereAgent(kind: record.kind).displayName, line: line, since: record.updatedAt,
+                                  group: record.resolved ? .resolved : .idle, question: nil, isSelected: false,
+                                  firstTask: first, latestReport: own.last ?? "", pullRequests: pullRequests(in: texts), branch: branch))
+        }
+        return model
+    }
+}
+
+// MARK: - Search
+
+/// Matching the panel's search (pure, thread-safe), and running it off the main thread with a 120 ms debounce.
+@MainActor
+final class ProjectThreadsSearch {
+    /// How long typing settles before a search runs.
+    static var debounce: Duration = .milliseconds(120)
+
+    /// Lowercase, no accents ("Éxport" → "export").
+    nonisolated static func fold(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil).lowercased()
+    }
+
+    /// The query's words, folded.
+    nonisolated static func words(_ query: String) -> [String] {
+        fold(query).split(whereSeparator: { $0.isWhitespace }).map(String.init)
+    }
+
+    /// Every word appears somewhere in `text` (already folded). No words: everything matches.
+    nonisolated static func matches(_ text: String, words: [String]) -> Bool {
+        words.allSatisfy { text.contains($0) }
+    }
+
+    /// The ids of `index`'s rows that match `query`.
+    nonisolated static func match(_ index: [(ProjectThreadsModel.RowID, String)], query: String) -> Set<ProjectThreadsModel.RowID> {
+        let words = words(query)
+        return Set(index.lazy.filter { matches($0.1, words: words) }.map(\.0))
+    }
+
+    /// The ranges of `query`'s words in `text` (for the red underline), case- and accent-insensitive.
+    nonisolated static func highlights(of query: String, in text: String) -> [Range<String.Index>] {
+        var found: [Range<String.Index>] = []
+        for word in query.split(whereSeparator: { $0.isWhitespace }).map(String.init) where !word.isEmpty {
+            var start = text.startIndex
+            while start < text.endIndex,
+                  let range = text.range(of: word, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                                         range: start..<text.endIndex) {
+                found.append(range)
+                start = range.upperBound
+            }
+        }
+        return found
+    }
+
+    private(set) var index: [(ProjectThreadsModel.RowID, String)] = []
+    private var task: Task<Void, Never>?
+    /// Searches run (tests).
+    private(set) var runs = 0
+
+    /// The rows changed: the index is rebuilt from them.
+    func rebuild(_ rows: [ProjectThreadsModel.Row]) {
+        index = rows.map { ($0.id, $0.searchText) }
+    }
+
+    /// Runs `query` after the debounce, off the main thread; `done` gets the matching ids on the main actor. A newer
+    /// call cancels an older one that hasn't answered.
+    func search(_ query: String, done: @escaping @MainActor (Set<ProjectThreadsModel.RowID>) -> Void) {
+        task?.cancel()
+        let snapshot = index
+        let delay = Self.debounce
+        task = Task { @MainActor [weak self] in
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            guard !Task.isCancelled else { return }
+            let result = await Task.detached(priority: .userInitiated) { Self.match(snapshot, query: query) }.value
+            guard !Task.isCancelled else { return }
+            self?.runs += 1
+            done(result)
+        }
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+    }
+}
