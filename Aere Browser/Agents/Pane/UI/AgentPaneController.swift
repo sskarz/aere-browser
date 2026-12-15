@@ -560,6 +560,21 @@ final class AgentPaneController {
         }
     }
 
+    /// (Agent experience PR D) Finds the agents also where this window's pane was never opened (comments sent from an
+    /// artifact's tab reopen a sleeping chat). False: they aren't known within `seconds`.
+    func findAgents(within seconds: TimeInterval) async -> Bool {
+        guard knownChoices.isEmpty else { return true }
+        var isFound = false
+        Task { [weak self] in
+            let list = if let override = AgentPaneServices.testChoicesOverride { override } else { await AgentPaneServices.launcher?.choices() ?? [] }
+            if let self, self.knownChoices.isEmpty { self.knownChoices = list }
+            isFound = true
+        }
+        let end = Date().addingTimeInterval(seconds)
+        while !isFound, knownChoices.isEmpty, Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+        return isFound || !knownChoices.isEmpty
+    }
+
     /// (Agents redesign PR 2) What detection found: the agent chip's menu lists the ready agents; with no chat on screen,
     /// a new one starts with the default agent (or the box says no agent is ready).
     private func applyChoices(_ list: [AgentPaneAgentChoice]) {

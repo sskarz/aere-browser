@@ -7,7 +7,7 @@
 //  when an agent saves a new one, keeping where it was scrolled to, and says so with Undo (which shows the version before,
 //  in this view only). The menus are in ArtifactMenus.swift, saving in ArtifactExport.swift.
 //
-//  (PR D) `commentButton` and `bottomTray` are the places for the Comment button and the comments' tray; empty until then.
+//  (PR D) `commentButton` and `bottomTray` hold the Comment button and the comments' tray (`ArtifactCommentsController`).
 //
 
 import AppKit
@@ -73,6 +73,8 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     /// The address under the pointer.
     private let linkLabel = ScribbleLabels.body("", size: 11)
     private(set) weak var toast: ArtifactUpdatedToast?
+    /// (PR D) Comment mode, the pins over the artifact and their tray.
+    private(set) var comments: ArtifactCommentsController!
     private var iconRect = NSRect.zero
 
     init(place: Place) {
@@ -130,6 +132,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         surface.onErrors = { [weak self] list in self?.errors = list }
         [surface, titleLabel, renameField, versionButton, captionLabel, widthButton, backButton, openInTabButton, shareButton,
          moreButton, closeButton, messageLabel, messageCloseButton, linkLabel].forEach(addSubview)
+        comments = ArtifactCommentsController(viewer: self)
         refreshBar()
     }
 
@@ -194,6 +197,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     /// Lets go of the sandboxed view (the viewer closed, or its tab sleeps).
     func close() {
         NotificationCenter.default.removeObserver(self)
+        comments.close()
         surface.close()
         version = nil
     }
@@ -368,6 +372,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             setAccessibilityLabel(message ?? "Artifact")
         }
         messageLabel.stringValue = message ?? ""
+        comments?.refresh()
         relayout()
     }
 
@@ -429,6 +434,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         place(shareButton, shown: showsArtifact)
         place(openInTabButton, shown: showsArtifact && beside)
         if let commentButton {
+            comments.button.isCompact = !beside || bounds.width < 560
             let size = commentButton.intrinsicContentSize
             place(commentButton, shown: showsArtifact, width: max(28, size.width), height: max(28, size.height))
         }
@@ -464,6 +470,8 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         bottomTray?.isHidden = !showsArtifact
         surface.isHidden = !showsArtifact
         surface.frame = NSRect(x: beside ? 1 : 0, y: bar, width: max(0, bounds.width - (beside ? 1 : 0)), height: max(0, bounds.height - bar - tray))
+        comments.overlay.frame = surface.frame
+        comments.overlay.isHidden = !showsArtifact
         let hasMessage = message != nil
         messageLabel.isHidden = !hasMessage
         messageCloseButton.isHidden = !hasMessage

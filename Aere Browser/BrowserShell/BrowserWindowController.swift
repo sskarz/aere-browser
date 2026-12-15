@@ -1020,6 +1020,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
            (editor.delegate as? NSTextField)?.identifier?.rawValue == FolderRowView.renameFieldIdentifier {
             return false
         }
+        // (Agent experience PR D) Commenting on an artifact: Esc is the note's or comment mode's, never Stop for the chat beside it.
+        if ArtifactCommentsController.takesEscape(in: window) { return false }
         // (Ink Nudge) A back / forward swipe in progress ends without going anywhere.
         if historySwipe.abort() { return true }
         // (M18 Phase 5) A running Agent-pane turn stops when the pane has the focus or asks a permission question.
@@ -3228,6 +3230,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     func windowWillClose(_ notification: Notification) {
         isClosingWindow = true
+        ArtifactCommentsController.keepNotes(in: window)
         // (Agent experience PR C) An artifact deleted here less than 8 s ago goes for good with the window.
         if let window { ArtifactDeletion.finishAll(in: window) }
         // (Agent experience PR B) A project or thread deleted here is deleted for good when its window closes.
