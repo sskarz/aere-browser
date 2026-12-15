@@ -85,7 +85,7 @@ extension SettingsTabsE2ETests {
     func animatedSwitchOnTheRealWindowPassesThroughInBetweenSizesAndStaysPut() async throws {
         relaunchSession(storageID: nil, arguments: light)
         let (window, view) = try openRealSettings()
-        AereSettingsTabsView.transitionDuration = 0.6
+        AereSettingsTabsView.transitionDuration = Self.watchedTransition
         let top = window.frame.maxY
         let start = contentSize(window).height
         let target = view.fittedSize(for: "shortcuts").height

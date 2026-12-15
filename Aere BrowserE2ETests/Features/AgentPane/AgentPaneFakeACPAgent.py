@@ -88,6 +88,10 @@ ADDITIONAL_DIRS = "--additional-dirs" in args
 # (Playtest) --slow-exit-write NAME: like an agent finishing a tool as it closes, it ignores SIGTERM and, when its input
 # closes, waits 0.4 s, writes NAME into its session folder, then exits.
 SLOW_EXIT_WRITE = arg_value("--slow-exit-write")
+# (Background work) --claude-background: like Claude Code's adapter, it passes on the `_claude/sdkMessage`s that
+# `_meta.claudeCode.emitRawSDKMessages` asked for. The prompt "background" leaves a command running, ends its turn, and
+# 0.3 s later the command ends and the agent follows up in a turn of its own.
+CLAUDE_BACKGROUND = "--claude-background" in args
 ACCOUNT_FILE = arg_value("--account-file")
 LOGIN_MODE = arg_value("--login") or "browser"
 FAKE_AUTH_QUERY = ("response_type=code&client_id=app_fakeCodexClient&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"
@@ -356,6 +360,21 @@ def acp_message(text):
     acp_update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
 
 
+def claude_message(subtype, **fields):
+    wanted = ((state.get("meta") or {}).get("claudeCode") or {}).get("emitRawSDKMessages") or []
+    if any(f.get("type") == "system" and f.get("subtype") == subtype for f in wanted):
+        send({"method": "_claude/sdkMessage", "params": {"sessionId": state["session"],
+                                                         "message": dict(fields, type="system", subtype=subtype)}})
+
+
+def claude_follow_up():
+    time.sleep(0.3)
+    claude_message("background_tasks_changed", tasks=[{"task_id": "w", "task_type": "watcher", "ambient": True}])
+    claude_message("session_state_changed", state="running")
+    acp_message("The tests passed.")
+    claude_message("session_state_changed", state="idle")
+
+
 def acp_prompt(msg):
     blocks = msg["params"]["prompt"]
     text = " ".join(b.get("text", "") for b in blocks if b.get("type") == "text")
@@ -365,11 +384,20 @@ def acp_prompt(msg):
     acp_answer(msg, text, blocks)
     record_turn(state["session"], text, "".join(state["reply"]))
     send({"id": msg["id"], "result": {"stopReason": state.get("stop", "end_turn")}})
+    if CLAUDE_BACKGROUND and "background" in text:
+        claude_message("session_state_changed", state="idle")
+        threading.Thread(target=claude_follow_up, daemon=True).start()
 
 
 def acp_answer(msg, text, blocks):
     stop = "end_turn"
-    if "mcp:" in text:
+    if CLAUDE_BACKGROUND and "background" in text:
+        claude_message("session_state_changed", state="running")
+        claude_message("background_tasks_changed", tasks=[
+            {"task_id": "b1", "task_type": "local_bash", "description": "swift test"},
+            {"task_id": "w", "task_type": "watcher", "ambient": True}])
+        acp_message("The tests are running.")
+    elif "mcp:" in text:
         spec = state["mcp"]
         if not spec:
             acp_message("mcp: no server given")
@@ -586,7 +614,7 @@ def acp_main():
                 capabilities.setdefault("sessionCapabilities", {})["additionalDirectories"] = {}
             result = {"protocolVersion": 1,
                       "agentCapabilities": capabilities,
-                      "agentInfo": {"name": "fake-acp", "title": "Fake ACP Agent", "version": "0.1"},
+                      "agentInfo": {"name": "@agentclientprotocol/claude-agent-acp" if CLAUDE_BACKGROUND else "fake-acp", "title": "Fake ACP Agent", "version": "0.1"},
                       "authMethods": [{"id": "agent", "name": "Log in"}] if AUTH_REQUIRED else []}
             send({"id": msg["id"], "result": result})
         elif method == "session/new":
@@ -599,6 +627,7 @@ def acp_main():
                 state["mcp"] = {"command": s["command"], "args": s.get("args", []),
                                 "env": {e["name"]: e["value"] for e in s.get("env", [])}}
             state["cwd"] = msg["params"].get("cwd")
+            state["meta"] = msg["params"].get("_meta")
             state["roots"] = msg["params"].get("additionalDirectories")
             if SESSIONS_FILE:
                 state["session"] = new_session_id("sess")

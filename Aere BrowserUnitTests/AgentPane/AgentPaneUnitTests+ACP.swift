@@ -238,6 +238,40 @@ extension AgentPaneUnitTests {
         await client.close()  // closing a finished chat is harmless
     }
 
+    /// (Background work) ACP ends the prompt while a command runs on: Claude Code's adapter says what still runs and when
+    /// the agent follows up. Only that adapter is asked for it.
+    func testACPClaudeSaysWhatStillRunsInTheBackground() async throws {
+        func background(_ log: AgentChatLog) -> [AgentChatEvent] {
+            log.events.filter { if case .background = $0 { true } else { false } }
+        }
+        let server = AgentChatMCPServer(command: "/usr/bin/true", environment: [:])
+        let scratch = try makeScratch()
+        let client = ACPClient(launch: try fakeLaunch(["--claude-background"], scratch: scratch))
+        let log = AgentChatLog(client)
+        _ = try await client.start()
+        _ = try await client.newSession(AgentChatSessionOptions(mcpServer: server))
+        _ = try await client.prompt([.text("background tests")])
+        let idleAgain = AgentChatEvent.background(tasks: 0, inTurn: false)
+        let deadline = Date().addingTimeInterval(8)
+        while background(log).count < 6, Date() < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(background(log), [
+            .background(tasks: 0, inTurn: true), .background(tasks: 1, inTurn: true), .background(tasks: 1, inTurn: false),
+            .background(tasks: 0, inTurn: false), .background(tasks: 0, inTurn: true), idleAgain,
+        ], "the watcher isn't work; the follow-up turn shows")
+        let started = log.events.firstIndex(of: .background(tasks: 1, inTurn: true))
+        let ended = log.events.firstIndex { if case .turnEnded = $0 { true } else { false } }
+        XCTAssertLessThan(try XCTUnwrap(started), try XCTUnwrap(ended), "known before the turn ends")
+        await client.close()
+
+        let other = ACPClient(launch: try fakeLaunch([], scratch: scratch))
+        let otherLog = AgentChatLog(other)
+        _ = try await other.start()
+        _ = try await other.newSession(AgentChatSessionOptions(mcpServer: server))
+        _ = try await other.prompt([.text("background tests")])
+        XCTAssertEqual(background(otherLog), [])
+        await other.close()
+    }
+
     func testACPNotSignedInIsMapped() async throws {
         let scratch = try makeScratch()
         // The agent wants a sign-in method and there is no key: session/new says auth_required.

@@ -770,6 +770,10 @@ final class AgentPaneCodeBlockView: FlippedDrawnView {
 final class AgentPaneTableBlockView: FlippedDrawnView {
     private let scroll = NSScrollView()
     private let grid = FlippedView()
+    private let moreLeft = AgentPaneTableEdge(pointsRight: false)
+    private let moreRight = AgentPaneTableEdge(pointsRight: true)
+    /// Which sides have more columns to scroll to (tests).
+    var hiddenColumnsForTests: (left: Bool, right: Bool) { (!moreLeft.isHidden, !moreRight.isHidden) }
     private var cells: [[NSTextField]] = []
     private var header: [String] = []
     private var rows: [[String]] = []
@@ -788,6 +792,13 @@ final class AgentPaneTableBlockView: FlippedDrawnView {
         scroll.borderType = .noBorder
         scroll.verticalScrollElasticity = .none
         addSubview(scroll)
+        for edge in [moreLeft, moreRight] {
+            edge.isHidden = true
+            addSubview(edge)
+        }
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification,
+                                               object: scroll.contentView)
         setAccessibilityElement(true)
         setAccessibilityRole(.table)
     }
@@ -815,7 +826,71 @@ final class AgentPaneTableBlockView: FlippedDrawnView {
         }
         setAccessibilityValue(([header] + rows).map { $0.joined(separator: " | ") }.joined(separator: "\n"))
         measuredWidth = -1
+        columnNeeds = nil
         needsLayout = true
+    }
+
+    /// A label draws its text this much inside its frame, left and right together.
+    private static let labelInset: CGFloat = 4
+    /// A column asks for at most this much by itself (a longer word, such as a web address, may break).
+    private static let widestColumn: CGFloat = 260
+    /// What each column wants: all of its text on one line, and the least that keeps every word whole. Measured once
+    /// per content, not per width.
+    private var columnNeeds: [(natural: CGFloat, least: CGFloat)]?
+    private struct CellText: Hashable { var text: String; var isHeader: Bool }
+    /// What each cell of the last measured content asked for.
+    private var measuredCells: [CellText: (natural: CGFloat, least: CGFloat)] = [:]
+    /// Cells measured so far (tests: a streamed row doesn't measure the others again).
+    private(set) var cellsMeasuredForTests = 0
+    /// The columns as laid out (tests).
+    var columnWidthsForTests: [CGFloat] { columnWidths }
+
+    /// The widest piece of `text` that a line can't be broken inside (a word; one character in Chinese or Japanese).
+    static func longestWordWidth(_ text: NSAttributedString) -> CGFloat {
+        let string = text.string as NSString
+        guard string.length > 0, let pieces = CFStringTokenizerCreate(nil, string, CFRange(location: 0, length: string.length),
+                                                                      kCFStringTokenizerUnitLineBreak, nil) else { return 0 }
+        var widest: CGFloat = 0
+        while !CFStringTokenizerAdvanceToNextToken(pieces).isEmpty {
+            let piece = CFStringTokenizerGetCurrentTokenRange(pieces)
+            var range = NSRange(location: piece.location, length: piece.length)
+            // The space after a word hangs past the line's end.
+            while range.length > 0, let last = Unicode.Scalar(string.character(at: NSMaxRange(range) - 1)),
+                  CharacterSet.whitespacesAndNewlines.contains(last) { range.length -= 1 }
+            if range.length > 0 { widest = max(widest, text.attributedSubstring(from: range).size().width) }
+        }
+        return ceil(widest)
+    }
+
+    private func needs(columns: Int) -> [(natural: CGFloat, least: CGFloat)] {
+        if let columnNeeds { return columnNeeds }
+        let around = Self.cellPadding * 2 + Self.labelInset
+        var needs = Array(repeating: (natural: CGFloat(40), least: CGFloat(40)), count: columns)
+        // While an answer streams in, the table changes with every piece but nearly all its cells stay: only new text
+        // is measured.
+        var measured: [CellText: (natural: CGFloat, least: CGFloat)] = [:]
+        for (r, row) in ([header] + rows).enumerated() where r < cells.count {
+            for (c, source) in row.enumerated() where c < columns && c < cells[r].count {
+                let key = CellText(text: source, isHeader: r == 0)
+                let cell: (natural: CGFloat, least: CGFloat)
+                if let known = measured[key] ?? measuredCells[key] {
+                    cell = known
+                } else {
+                    let text = cells[r][c].attributedStringValue
+                    cell = (natural: min(Self.widestColumn, ceil(text.size().width) + around),
+                            least: min(Self.widestColumn, Self.longestWordWidth(text) + around))
+                    cellsMeasuredForTests += 1
+                }
+                measured[key] = cell
+                needs[c].natural = max(needs[c].natural, cell.natural)
+                needs[c].least = max(needs[c].least, cell.least)
+            }
+        }
+        measuredCells = measured
+        // Text that wraps isn't squeezed below 70 pt, even when its words are short.
+        needs = needs.map { (natural: max($0.natural, $0.least), least: max($0.least, min($0.natural, 70))) }
+        columnNeeds = needs
+        return needs
     }
 
     private func measure(_ width: CGFloat) {
@@ -824,21 +899,18 @@ final class AgentPaneTableBlockView: FlippedDrawnView {
         let columns = header.count
         guard columns > 0 else { columnWidths = []; rowHeights = []; return }
         let pad = Self.cellPadding * 2
-        var natural = Array(repeating: CGFloat(40), count: columns)
-        for row in cells {
-            for (c, field) in row.enumerated() where c < columns {
-                natural[c] = max(natural[c], min(260, ceil(field.attributedStringValue.size().width) + pad))
-            }
-        }
-        let total = natural.reduce(0, +)
+        let needs = needs(columns: columns)
+        let total = needs.reduce(0) { $0 + $1.natural }
+        let least = needs.reduce(0) { $0 + $1.least }
         if total < width {
             // Spread the spare room so the table fills the answer's width.
             let extra = (width - total) / CGFloat(columns)
-            columnWidths = natural.map { $0 + extra }
+            columnWidths = needs.map { $0.natural + extra }
         } else {
-            // Squeeze long columns down to a fair share, but never below 70 pt (then it scrolls).
-            let fair = max(70, width / CGFloat(columns))
-            columnWidths = natural.map { min($0, max(fair, 70)) }
+            // Every column keeps its longest word whole, and the room left goes to the columns with more text to show.
+            // When even that doesn't fit, the table scrolls sideways.
+            let share = total > least ? max(0, width - least) / (total - least) : 0
+            columnWidths = needs.map { $0.least + ($0.natural - $0.least) * share }
         }
         rowHeights = cells.map { row in
             row.enumerated().reduce(CGFloat(18)) { best, pair in
@@ -871,8 +943,22 @@ final class AgentPaneTableBlockView: FlippedDrawnView {
             y += h
         }
         grid.frame = NSRect(x: 0, y: 0, width: max(bounds.width, columnWidths.reduce(0, +)), height: y + 1)
+        let edge = AgentPaneTableEdge.width
+        for (hint, x) in [(moreLeft, 0), (moreRight, bounds.width - edge)] {
+            hint.headerHeight = rowHeights.first ?? 0
+            hint.frame = NSRect(x: x, y: 2, width: edge, height: max(0, y - 3))
+        }
+        scrolled()
         needsDisplay = true
         grid.needsDisplay = true
+    }
+
+    /// The scroll bar only shows while scrolling, so a table cut between two columns looked whole: its edge says there's more.
+    @objc private func scrolled() {
+        // The width is the table's own: the clip view still has its old one until the scroll view lays itself out.
+        let x = scroll.contentView.bounds.minX
+        moreLeft.isHidden = x <= 1
+        moreRight.isHidden = x + bounds.width >= grid.frame.width - 1
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -900,6 +986,43 @@ final class AgentPaneTableBlockView: FlippedDrawnView {
         ctx.addLine(to: CGPoint(x: width, y: 1))
         ctx.move(to: CGPoint(x: 0, y: y))
         ctx.addLine(to: CGPoint(x: width, y: y))
+        ctx.strokePath()
+    }
+}
+
+/// The edge of a table that has more columns that way: its cells fade into the paper under a small arrow. Never takes a click.
+final class AgentPaneTableEdge: FlippedDrawnView {
+    static let width: CGFloat = 26
+    private let pointsRight: Bool
+    var headerHeight: CGFloat = 0 { didSet { if headerHeight != oldValue { needsDisplay = true } } }
+
+    init(pointsRight: Bool) {
+        self.pointsRight = pointsRight
+        super.init(frame: .zero)
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let paper = AereTheme.Swatch.paper.cgColor(dark: dark)
+        if let clear = paper.copy(alpha: 0),
+           let fade = CGGradient(colorsSpace: nil, colors: (pointsRight ? [clear, paper] : [paper, clear]) as CFArray, locations: pointsRight ? [0, 0.7] : [0.3, 1]) {
+            ctx.drawLinearGradient(fade, start: .zero, end: CGPoint(x: bounds.width, y: 0), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        }
+        let tip = CGPoint(x: pointsRight ? bounds.width - 4 : 4, y: headerHeight / 2 - 1)
+        let back: CGFloat = pointsRight ? -5 : 5
+        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.setLineWidth(1.6)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.move(to: CGPoint(x: tip.x + back, y: tip.y - 5))
+        ctx.addLine(to: tip)
+        ctx.addLine(to: CGPoint(x: tip.x + back, y: tip.y + 5))
         ctx.strokePath()
     }
 }

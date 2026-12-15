@@ -29,6 +29,9 @@ final class FakePaneChatClient: AgentChatClient {
     private(set) var answers: [AgentChatPermissionAnswer] = []
     private(set) var cancels = 0
     private var cancelled = false
+    private var slowTurnEnds = false
+    /// Ends a `[slow]` turn by itself, as if the agent were done.
+    func endSlowTurn() { slowTurnEnds = true }
     private var permissionWaiter: CheckedContinuation<AgentChatPermissionAnswer, Never>?
     var chunkDelay: TimeInterval = 0.01
     /// (Smooth reveal) The pause after each `[lines]` chunk.
@@ -230,11 +233,12 @@ final class FakePaneChatClient: AgentChatClient {
             return .endTurn
         }
         if message.contains("[slow]") {
-            while !cancelled && !closed {
+            slowTurnEnds = false
+            while !cancelled && !closed && !slowTurnEnds {
                 emit(.messageChunk("tick "))
                 await pause()
             }
-            return .cancelled
+            return slowTurnEnds ? .endTurn : .cancelled
         }
         if message.contains("[agent-error]") {
             // Like codex: an error event, then the failed turn with the same words.

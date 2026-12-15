@@ -56,6 +56,10 @@ public actor ACPClient: AgentChatClient {
     private var exitedEmitted = false
     private var closed = false
     private var turnRunning = false
+    /// (2026-12-15) The agent can say what it left running in the background (`backgroundFeed`), and what it said last.
+    private var reportsBackgroundWork = false
+    private var backgroundTasks = 0
+    private var agentInTurn = false
     private var nextPermission = 1
     /// Permission requests waiting for the person: our id → (the agent's request id, valid option ids).
     private var permissions: [String: (id: AgentJSON, options: Set<String>)] = [:]
@@ -143,7 +147,38 @@ public actor ACPClient: AgentChatClient {
             canLoadSessions: (agentCapabilities?["loadSession"] as? Bool) ?? false)
         agentInfo.acceptsAdditionalDirectories = sessionCapabilities?["additionalDirectories"] is [String: Any]
         info = agentInfo
+        reportsBackgroundWork = (agent?["name"] as? String)?.hasSuffix("claude-agent-acp") == true
         return agentInfo
+    }
+
+    // MARK: Background work
+
+    /// ACP says nothing about a command the agent left running: its tool call is `completed` as soon as it detaches, and
+    /// the prompt ends. Claude Code's adapter passes on chosen messages of Claude Code itself, as `_claude/sdkMessage`
+    /// notifications; these two say what still runs and when Claude Code is in a turn. They go to Aere only: nothing is
+    /// added to what the agent reads.
+    private nonisolated static var backgroundFeed: [String: Any] {
+        ["claudeCode": ["emitRawSDKMessages": [
+            ["type": "system", "subtype": "background_tasks_changed"],
+            ["type": "system", "subtype": "session_state_changed"],
+        ]]]
+    }
+
+    private func claudeMessage(_ params: [String: Any]) {
+        guard let id = params["sessionId"] as? String, id == sessionID, let message = params["message"] as? [String: Any],
+              message["type"] as? String == "system" else { return }
+        let before = (backgroundTasks, agentInTurn)
+        switch message["subtype"] as? String {
+        case "background_tasks_changed":
+            // The whole list each time. `ambient` ones are housekeeping, not work.
+            guard let tasks = message["tasks"] as? [[String: Any]] else { return }
+            backgroundTasks = tasks.count { ($0["ambient"] as? Bool) != true }
+        case "session_state_changed":
+            guard let state = message["state"] as? String else { return }
+            agentInTurn = state != "idle"
+        default: return
+        }
+        if before != (backgroundTasks, agentInTurn) { continuation.yield(.background(tasks: backgroundTasks, inTurn: agentInTurn)) }
     }
 
     public func newSession(_ options: AgentChatSessionOptions) async throws -> String {
@@ -151,6 +186,7 @@ public actor ACPClient: AgentChatClient {
         let cwd = (options.projectFolder ?? launch.workingDirectory)?.path ?? FileManager.default.temporaryDirectory.path
         var params: [String: Any] = ["cwd": cwd, "mcpServers": [Self.mcpEntry(options.mcpServer)]]
         Self.addRoots(options, to: &params, info: info)
+        if reportsBackgroundWork { params["_meta"] = Self.backgroundFeed }
         let answer = try await sessionCall("session/new", params)
         guard let id = answer?.object?["sessionId"] as? String, !id.isEmpty else {
             throw AgentChatError.protocolError("The agent didn't return a session id.")
@@ -233,6 +269,7 @@ public actor ACPClient: AgentChatClient {
         let path = folder?.path ?? FileManager.default.temporaryDirectory.path
         var params: [String: Any] = ["sessionId": id, "cwd": path, "mcpServers": [Self.mcpEntry(options.mcpServer)]]
         Self.addRoots(options, to: &params, info: info)
+        if reportsBackgroundWork { params["_meta"] = Self.backgroundFeed }
         // The agent replays the history as `session/update`s for this id before it answers: take them.
         sessionID = id
         let answer: AgentJSON?
@@ -456,6 +493,7 @@ public actor ACPClient: AgentChatClient {
             channel.complete(id: id, result: result, error: error)
         case .notification(let method, let params):
             if method == "session/update" { sessionUpdate(params.object ?? [:]) }
+            if method == "_claude/sdkMessage" { claudeMessage(params.object ?? [:]) }
         case .request(let id, let method, let params):
             await serverRequest(id: id, method: method, params: params.object ?? [:])
         case .invalid(let reason):

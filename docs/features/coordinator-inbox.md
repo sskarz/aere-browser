@@ -27,6 +27,15 @@ The skill (`ProjectSkill.text`) tells the coordinator what these notes are and t
 
 `ProjectInbox.turnEnded`. A thread's turn that ends without a `report`, while the person wasn't watching it, puts an **ended** card (`AgentPaneCard.Kind.ended`) in the coordinator chat: "FINISHED WITHOUT A REPORT · t3 · …" or "FAILED WITHOUT A REPORT · …", with its last words (600 characters) and Open thread. There is no card when the person pressed Stop, or when the thread is on screen and the person's message started the turn. `AgentPaneChat.reportedThisTurn` is set by `ProjectSpaces.addReport` and cleared when a turn starts.
 
+**Work left in the background** (2026-12-15). When Claude Code leaves a command running (`run_in_background`), its turn ends at once, and it starts a turn of its own when the command ends. That thread isn't finished:
+
+- **What Aere is told.** ACP has no signal for this, so `ACPClient` asks Claude Code's adapter for two of Claude Code's own messages (`_meta.claudeCode.emitRawSDKMessages`: `background_tasks_changed`, `session_state_changed`) and turns them into `AgentChatEvent.background(tasks:inTurn:)`. They only go to Aere, so the agent's context stays the same. Housekeeping tasks (`ambient`) don't count.
+- **Until it ends.** The thread says "Working in the background" (its row, the panel, `list_threads`). Its ended card, its note and "Ready to review" wait, other threads' notes wait for it as for any working thread (`maxHold`), and its program isn't closed for being idle.
+- **The end.** The last command ended and the agent's follow-up is over (`backgroundSettle`, 8 s, with neither). Then the usual card and note go, with the follow-up's last words; after a turn that reported, only if the agent said something new since. If the agent's program ends first, the thread failed.
+- **A command that never ends** (a dev server): after `maxBackgroundWait` (15 min) the note goes and says that a command still runs. A second one goes if the command ends later. Its program may rest after 2 hours without news (`restWithBackgroundAfter`); that ends the command, and the note says so.
+- **If a signal gets lost.** The messages are Claude Code's own, not part of ACP (checked against the adapter Aere installs, 0.117.1). Without them a thread ends with its turn, as before. A turn of the agent's own whose end never comes counts as over after a minute of silence (`agentTurnStaleAfter`; 15 min while a step runs), so a chat can always finish and rest.
+- Other agents don't say what they leave running, and don't follow up on it by themselves: their thread ends with its turn, as before. Claude Code's background subagents need none of this: its adapter keeps the turn open for them.
+
 ## 3. Never drop a card
 
 `ProjectInbox.post`. Before this change, `ProjectCoordinator` skipped the "thread started", report and permission cards when the coordinator chat was still its empty box or wasn't running. Now each card goes to the first of these that exists:

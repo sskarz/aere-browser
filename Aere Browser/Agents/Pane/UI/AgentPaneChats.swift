@@ -56,6 +56,8 @@ struct AgentPaneChatStatus: Equatable {
             // (Decision cards) A question Aere asked for the agent (`ask_person`) waits between turns.
             let question = chat.pendingPermission!
             return AgentPaneChatStatus(kind: .needsYou, line: "Needs you · " + AgentAttentionCaption.singleLine(question.toolCall.title, limit: 50))
+        case .ready where chat.isWorkingInBackground:
+            return AgentPaneChatStatus(kind: .working, line: "Working in the background")
         case .ready:
             return AgentPaneChatStatus(kind: .ready, line: "Ready")
         case .waiting:
