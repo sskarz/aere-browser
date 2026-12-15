@@ -69,6 +69,26 @@ extension AgentPaneUnitTests {
         XCTAssertLessThanOrEqual(table.columnWidthsForTests[0], 260, "a web address doesn't make a huge column")
     }
 
+    func testAWideTableShowsThatItHasMoreColumns() {
+        let table = AgentPaneTableBlockView()
+        table.show(header: ["Temperature", "Precipitation", "Recommendation", "Accessibility"], rows: [["a", "b", "c", "d"]],
+                   alignments: [.left, .left, .left, .left])
+        func lay(_ width: CGFloat) {
+            table.frame = NSRect(x: 0, y: 0, width: width, height: table.height(forWidth: width))
+            table.needsLayout = true
+            table.layoutSubtreeIfNeeded()
+        }
+        lay(900)
+        XCTAssertTrue(table.hiddenColumnsForTests == (left: false, right: false), "it all fits")
+        lay(260)
+        XCTAssertTrue(table.hiddenColumnsForTests == (left: false, right: true))
+        let scroll = table.subviews.compactMap { $0 as? NSScrollView }.first
+        scroll?.contentView.scroll(to: NSPoint(x: 40, y: 0))
+        XCTAssertTrue(table.hiddenColumnsForTests == (left: true, right: true))
+        scroll?.contentView.scroll(to: NSPoint(x: table.columnWidthsForTests.reduce(0, +) - 260, y: 0))
+        XCTAssertTrue(table.hiddenColumnsForTests == (left: true, right: false), "scrolled to the last column")
+    }
+
     func testLongestWordKnowsWhereALineMayBreak() {
         func width(_ text: String) -> CGFloat {
             AgentPaneTableBlockView.longestWordWidth(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 13)]))
