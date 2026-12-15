@@ -337,6 +337,23 @@ extension BrowserWindowController {
             self.dismissOverlay()
             _ = self.openTab(url: entry.hit.url)
         }
+        // (2026-12-15) The create pill: like File ▸ New Note / New Sketchbook / Capture Region, from the drawer. The drawer
+        // closes with its exit motion first, so the new item is selected (and a note has the insertion point) after it.
+        actions.create = { [weak self] section in
+            guard let self, !self.isIncognito else { return }
+            switch section {
+            case .notes:
+                self.dismissOverlay()
+                self.newNote()
+            case .easels:
+                self.dismissOverlay()
+                self.newEasel()
+            case .captures:
+                self.captureRegion()  // closes the drawer itself before the picker comes up
+            case .downloads, .history:
+                break
+            }
+        }
         actions.openEasel = { [weak self, weak card] entry in self?.openFromLibrary(id: entry.id, card: card) }
         actions.openNote = { [weak self, weak card] entry in self?.openFromLibrary(id: entry.id, card: card) }
         // (QA, #597) Where the item is NOW decides how it is deleted, not where the row saw it when the card opened: an
