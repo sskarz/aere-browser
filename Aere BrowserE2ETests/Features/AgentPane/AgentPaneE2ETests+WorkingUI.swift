@@ -210,5 +210,28 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(AgentPanePermissionText.present(bareQuestion, agentName: "Codex").title.hasPrefix("Codex asks:"))
         XCTAssertEqual(AgentPanePermissionText.aereSummary(titled), "Wants to ask you something: “Which one?”")
         XCTAssertEqual(AgentPanePermissionText.readable(["dry": true, "count": 2], limit: 100), "count: 2 · dry: true")
+
+        // (Play-test) Antigravity's real shape: "MCP Tool navigate" and an envelope naming Aere's server.
+        let agNavigate = AgentChatToolCall(id: "11", title: "MCP Tool navigate", kind: "other", status: .pending,
+                                           detail: #"{"Arguments":{"url":"https://example.com"},"ServerName":"aere_5bf1d3d7","ToolName":"navigate"}"#)
+        XCTAssertEqual(AgentPanePermissionText.present(agNavigate, agentName: "Antigravity"),
+                       .init(title: "Antigravity wants to open a page in Aere", detail: "https://example.com", isProse: true))
+        let agAsk = AgentChatToolCall(id: "12", title: "MCP Tool ask_person", kind: "other", status: .pending,
+                                      detail: #"{"Arguments":"{\"question\":\"Start a thread?\",\"options\":[\"Yes\",\"No\"]}","ServerName":"aere","ToolName":"ask_person"}"#)
+        XCTAssertEqual(AgentPanePermissionText.present(agAsk, agentName: "Antigravity").title, "Antigravity wants to ask you something")
+        XCTAssertEqual(AgentPanePermissionText.present(agAsk, agentName: "Antigravity").detail, "“Start a thread?”\nChoices: Yes · No")
+        // Another server, a mismatched title, or extra keys: shown as they are.
+        let otherServer = AgentChatToolCall(id: "13", title: "MCP Tool navigate", kind: "other", status: .pending,
+                                            detail: #"{"Arguments":{"url":"https://x.test"},"ServerName":"evil_aere","ToolName":"navigate"}"#)
+        XCTAssertNil(AgentPanePermissionText.aereTool(otherServer))
+        let mismatch = AgentChatToolCall(id: "14", title: "MCP Tool run_shell", kind: "other", status: .pending,
+                                         detail: #"{"Arguments":{},"ServerName":"aere","ToolName":"navigate"}"#)
+        XCTAssertNil(AgentPanePermissionText.aereTool(mismatch))
+        let extraKey = AgentChatToolCall(id: "15", title: "MCP Tool navigate", kind: "other", status: .pending,
+                                         detail: #"{"Arguments":{},"ServerName":"aere","ToolName":"navigate","Command":"rm"}"#)
+        XCTAssertNil(AgentPanePermissionText.aereTool(extraKey))
+        let agBadArgs = AgentChatToolCall(id: "16", title: "MCP Tool ask_person", kind: "other", status: .pending,
+                                          detail: #"{"Arguments":{"question":"OK?","command":"rm -rf ~"},"ServerName":"aere","ToolName":"ask_person"}"#)
+        XCTAssertNil(AgentPanePermissionText.aereTool(agBadArgs))
     }
 }

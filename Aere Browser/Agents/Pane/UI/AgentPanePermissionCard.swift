@@ -300,6 +300,12 @@ enum AgentPanePermissionText {
     /// the title and input as they are).
     static func aereTool(_ call: AgentChatToolCall) -> String? {
         guard aereKinds.contains(call.kind.lowercased()) else { return nil }
+        if let wrapped = mcpEnvelope(call) {
+            if let allowed = aereToolArguments[wrapped.tool] {
+                return Set(wrapped.arguments.keys).isSubset(of: allowed) ? wrapped.tool : nil
+            }
+            return AgentTool(rawValue: wrapped.tool).map { AgentMCPTools.all.contains($0) } == true ? wrapped.tool : nil
+        }
         let title = call.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let pattern = #"^(?:mcp_+aere_+|aere[./:])?([a-z_]+)(?:\s*\(.*\)|\s*\{.*\})?$"#
         guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]),
@@ -312,11 +318,37 @@ enum AgentPanePermissionText {
         return name
     }
 
+    /// (Play-test 2026-12-14) Antigravity's real permission request for an MCP tool: the title "MCP Tool navigate" and
+    /// the detail {"Arguments": {…} (or the same as a JSON string), "ServerName": "aere_5bf1d3d7", "ToolName": "navigate"}.
+    /// Only Aere's own server ("aere", or "aere_" and a hex id) and only those three keys; the tool's name must be the
+    /// title's ("MCP Tool <name>" or the bare name). Returns the tool and its arguments, nil for anything else.
+    static func mcpEnvelope(_ call: AgentChatToolCall) -> (tool: String, arguments: [String: Any])? {
+        guard let object = jsonObject(in: call.detail ?? ""),
+              Set(object.keys).isSubset(of: ["Arguments", "ServerName", "ToolName"]),
+              let server = object["ServerName"] as? String,
+              server.range(of: #"^aere(_[0-9a-f]{4,})?$"#, options: .regularExpression) != nil,
+              let tool = (object["ToolName"] as? String)?.lowercased(),
+              tool.range(of: #"^[a-z_]+$"#, options: .regularExpression) != nil else { return nil }
+        let title = call.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard title == tool || title == "mcp tool \(tool)" else { return nil }
+        let arguments: [String: Any]
+        switch object["Arguments"] {
+        case nil, is NSNull: arguments = [:]
+        case let dictionary as [String: Any]: arguments = dictionary
+        case let text as String:
+            if text.trimmingCharacters(in: .whitespaces).isEmpty { arguments = [:] }
+            else if let parsed = jsonObject(in: text) { arguments = parsed } else { return nil }
+        default: return nil
+        }
+        return (tool, arguments)
+    }
+
     static func present(_ call: AgentChatToolCall, agentName: String) -> Shown {
         let rawTitle = call.title.trimmingCharacters(in: .whitespacesAndNewlines)
         // Some agents put the arguments in the title ("ask_person({…})").
         let titleJSON = jsonObject(in: rawTitle)
-        let arguments = jsonObject(in: call.detail ?? "") ?? titleJSON
+        var arguments = jsonObject(in: call.detail ?? "") ?? titleJSON
+        if let wrapped = mcpEnvelope(call) { arguments = wrapped.arguments }
         if let tool = aereTool(call) {
             return Shown(title: "\(agentName) \(phrase(tool, arguments ?? [:]))", detail: aereDetail(tool, arguments ?? [:]), isProse: true)
         }
@@ -355,6 +387,11 @@ enum AgentPanePermissionText {
         case "read_reports": return "wants to read the threads' reports"
         case "ask_coordinator": return "wants to ask the coordinator something"
         case "report": return "wants to report back to the coordinator"
+        case "navigate": return "wants to open a page in Aere"
+        case "read", "page": return "wants to read the page in Aere"
+        case "screenshot": return "wants to take a screenshot in Aere"
+        case "browser", "tabs": return "wants to see your tabs in Aere"
+        case "history": return "wants to look at your history in Aere"
         default: return "wants to use Aere's \(tool) tool"
         }
     }
@@ -377,6 +414,8 @@ enum AgentPanePermissionText {
             return string("text") ?? ""
         case "ask_coordinator":
             return string("question") ?? ""
+        case "navigate":
+            return string("url") ?? (arguments.isEmpty ? "" : readable(arguments, limit: 240))
         case "propose_threads":
             let titles = (arguments["threads"] as? [[String: Any]] ?? []).compactMap { ($0["title"] as? String) ?? ($0["task"] as? String) }
             return AgentAttentionCaption.singleLine(titles.joined(separator: " · "), limit: 240)

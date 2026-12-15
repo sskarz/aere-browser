@@ -475,6 +475,9 @@ final class ProjectDeskView: FlippedDrawnView {
             return row
         }
         needsLayout = true
+        // (Play-test 2026-12-14) The column's paper is drawn by the desk: without a redraw the page card under it showed
+        // through ("…the web." and the start page's New Tab button) when the first page arrived.
+        needsDisplay = true
     }
 
     var showsColumn: Bool { !tabs.isEmpty }
