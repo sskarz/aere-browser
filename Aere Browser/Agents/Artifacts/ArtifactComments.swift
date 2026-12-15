@@ -233,15 +233,25 @@ nonisolated struct ArtifactComment: Equatable, Sendable, Identifiable {
     /// Comments on a4 · “Pricing page” (v3):
     /// 1. On the heading “Simple pricing for teams”: make it shorter.
     /// ```
-    /// The header names the newest version commented on; a comment made on another says so on its line.
+    /// The header names the newest version commented on; a comment made on another says so on its line. (SEC-R2) The
+    /// last line says which words are the artifact's (its title and the page's words, quoted) and which the person's:
+    /// an agent made the artifact, and the message reaches other chats as the person's own.
     static func message(_ artifact: AereArtifact, _ comments: [ArtifactComment]) -> String {
         let newest = comments.map(\.version).max() ?? artifact.latestVersion
-        let title = ArtifactCommentAnchor.pageText(artifact.title, limit: ArtifactLimits.titleCharacters)
         let lines = comments.enumerated().map { index, comment in
             "\(index + 1). \(comment.anchor.place)\(comment.version == newest ? "" : " (v\(comment.version))"): \(cleanBody(comment.body))"
         }
-        return (["Comments on \(artifact.handle) · “\(title)” (v\(newest)):"] + lines).joined(separator: "\n")
+        return (["Comments on \(header(artifact, versions: "v\(newest)")):"] + lines + [quotedNote]).joined(separator: "\n")
     }
+
+    /// "a4 · “Pricing page” (v3)": the artifact as the message names it (the tray shows the same before Send).
+    static func header(_ artifact: AereArtifact, versions: String) -> String {
+        let title = ArtifactCommentAnchor.pageText(artifact.title, limit: ArtifactLimits.titleCharacters)
+        return "\(artifact.handle) · “\(title)” (\(versions))"
+    }
+
+    /// (SEC-R2) Which words are quoted from the artifact. A statement of where the words came from, not an instruction.
+    static let quotedNote = "(Words in “ ” are quoted from the artifact, which an agent made; the person's own words follow each colon.)"
 }
 
 @MainActor
