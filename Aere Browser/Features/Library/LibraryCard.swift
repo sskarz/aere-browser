@@ -302,11 +302,6 @@ final class LibraryCard: OverlayCardView {
         }
     }
 
-    /// Takes a page off History's visited list.
-    func removeVisit(_ url: URL) {
-        updateContent { $0.visits.removeAll { $0.hit.url == url } }
-    }
-
     @objc private func closePressed() { onCancel?() }
 
     // MARK: Content

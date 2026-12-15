@@ -186,20 +186,6 @@ final class HighlightsController: AerePageFeature {
         pages[PageID(profileID: profileID, pageKey: pageKey)] ?? []
     }
 
-    /// Every highlight of a persistent profile, newest first (the Library).
-    func allRecords(profileID: UUID) async -> [HighlightRecord] {
-        guard let store = storeOverride ?? AereAppController.shared.workspace?.store else { return [] }
-        var list = await store.allHighlights(profileID: profileID)
-        // Writes still queued behind the read are in memory: memory wins.
-        var byID = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        for (page, records) in pages where page.profileID == profileID {
-            for record in records { byID[record.id] = record }
-        }
-        let deleted = recentlyDeleted
-        list = byID.values.filter { !deleted.contains($0.id) }
-        return list.sorted { $0.createdAt != $1.createdAt ? $0.createdAt > $1.createdAt : $0.id.uuidString < $1.id.uuidString }
-    }
-
     private var recentlyDeleted: Set<UUID> = []
 
     func record(_ id: UUID) -> HighlightRecord? {
