@@ -5,6 +5,17 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.30)</title>
+            <pubDate>Tue, 15 Dec 2026 07:49:08 +0000</pubDate>
+            <sparkle:version>899</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.30</link>
+            <description sparkle:format="markdown"><![CDATA[Security and reliability fixes: no more crash when reopening a long chat with artifacts, permission cards no longer hide part of a command, safer sign-in windows, and "Clear put-away tabs" keeps your Notes and Sketchbooks.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.30/Aere-Browser-1.0.0-899.dmg" length="24784985" type="application/octet-stream" sparkle:edSignature="E/e6ZdU304iAyNc5M8Dy9VWaDKEPyZwxdQFXlLxZe+vqmKDOMHop0ZoCaBtX6Aov8MEU1ZW4/U1QRCa7DF7lBQ=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.29)</title>
             <pubDate>Tue, 15 Dec 2026 06:43:24 +0000</pubDate>
             <sparkle:version>897</sparkle:version>
@@ -209,18 +220,6 @@
 - Agent pane redesign: Markdown answers, tool trail, attachments, model and permission pickers.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.21/Aere-Browser-1.0.0-698.dmg" length="22207886" type="application/octet-stream" sparkle:edSignature="xu22pXxC7/0ZR7dJlYgXj8xsxPv36gz+w5/USPrN/1e6iN8iTEpJeDMywI+DnguNKTIpK9oPE/HyupZ9vLmNAw=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.20)</title>
-            <pubDate>Sat, 12 Dec 2026 01:54:50 +0000</pubDate>
-            <sparkle:version>663</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.20</link>
-            <description sparkle:format="markdown"><![CDATA[- Agents set themselves up (Node.js included).
-- Right-click Download Image / Linked File / Video work again.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.20/Aere-Browser-1.0.0-663.dmg" length="21490061" type="application/octet-stream" sparkle:edSignature="/lx6OyyL3y2RaqZdmvCfjunFB6o/sIwjGisAwWPY7az3+ay4Z9NJAs5UrEyQw/gSytEnZbZHwTZtfOfX5TNhDg=="/>
         </item>
     </channel>
 </rss>
