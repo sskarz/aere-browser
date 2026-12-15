@@ -268,7 +268,7 @@ extension ListenToPageE2ETests {
         let readable = await waitUntil { (tabB as? WebKitTab)?.state.isReaderAvailable == true }
         XCTAssertTrue(readable)
 
-        try click("aere.readerModeButton", in: window)
+        try await clickReader(in: window)
         let shown = await waitUntil { self.driver.findView(identifier: "aere.readerOverlay", in: window) != nil }
         XCTAssertTrue(shown)
         let card = try XCTUnwrap(driver.findView(identifier: "aere.readerOverlay", in: window) as? ReaderCard)
@@ -292,7 +292,7 @@ extension ListenToPageE2ETests {
         XCTAssertTrue(closed)
         XCTAssertEqual(listen.status, .playing, "Closing the card keeps the reading")
         XCTAssertNotNil(player(in: window))
-        try click("aere.readerModeButton", in: window)
+        try await clickReader(in: window)
         let again = await waitUntil { self.driver.findView(identifier: "aere.readerOverlay", in: window) != nil }
         XCTAssertTrue(again)
         let second = try XCTUnwrap(driver.findView(identifier: "aere.readerOverlay", in: window) as? ReaderCard)

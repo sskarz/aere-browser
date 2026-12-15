@@ -5510,3 +5510,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `Agents/Settings/AgentsConnectSection.swift` (`reload`, `readChatSetup(with:)`).
 - **Fix / Mitigation:** Both answers are kept together, and only by the newest load. Lesson: a test that flips between two states may be showing a real flicker; look before listing it as flaky.
 - **Verification:** `AgentSettingsE2ETests.testRowsWaitForBothDetections`.
+
+### 2214. Listen to Page tests clicked the Reader button before it was there (2026-12-15)
+- **Area:** E2E
+- **Symptom:** "The click lands on aere.readerModeButton (hit GlyphView)", six times in two days in parallel runs, in `testReaderCardListenButtonMarksTheSentenceBeingRead` and `testQAReaderCardOnAnotherTabReopenAndPlayerFollowsTheCard`.
+- **Root Cause:** The tests waited for `tab.state.isReaderAvailable`, then clicked. The sidebar shows the button a moment later, so the click met the "Not secure" glyph under it.
+- **Files / Symbols:** `ListenToPageE2ETests.clickReader(in:)`.
+- **Fix / Mitigation:** Wait for the button itself. Lesson: wait for what the next step uses, not for the state that will lead to it; the failure's saved view tree showed the button still hidden.
+- **Verification:** `tools/e2e.sh --verify` on the two tests.

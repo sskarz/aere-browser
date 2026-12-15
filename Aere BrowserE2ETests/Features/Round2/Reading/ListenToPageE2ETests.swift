@@ -72,6 +72,13 @@ final class ListenToPageE2ETests: AereE2ETestCase {
         driver.clickInWindow(at: point, in: window)
     }
 
+    /// Clicks the Reader button once the sidebar shows it: that happens a moment after the tab says Reader is available.
+    func clickReader(in window: NSWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let shown = await waitUntil { self.driver.findView(identifier: "aere.readerModeButton", in: window)?.isHidden == false }
+        XCTAssertTrue(shown, "The Reader button shows", file: file, line: line)
+        try click("aere.readerModeButton", in: window, file: file, line: line)
+    }
+
     func player(in window: NSWindow) -> ListenPlayerView? {
         driver.findView(identifier: ListenPlayerView.identifier, in: window) as? ListenPlayerView
     }
@@ -265,7 +272,7 @@ final class ListenToPageE2ETests: AereE2ETestCase {
         let tab = try await openTabAndWait(fixtureURL("/listen/article"))
         let readable = await waitUntil { tab.state.isReaderAvailable }
         XCTAssertTrue(readable)
-        try click("aere.readerModeButton", in: window)
+        try await clickReader(in: window)
         let shown = await waitUntil { self.driver.findView(identifier: "aere.readerOverlay", in: window) != nil }
         XCTAssertTrue(shown, "Reader opens")
         let card = try XCTUnwrap(driver.findView(identifier: "aere.readerOverlay", in: window) as? ReaderCard)
