@@ -65,10 +65,20 @@ nonisolated enum LibrarySection: String, CaseIterable, Sendable {
         switch self {
         case .downloads: "Nothing downloaded yet. Files you download show up here."
         case .history: "No history yet. Pages you visit and tabs you put away show up here."
-        case .easels: "No Sketchbooks yet. A new Sketchbook starts at the top of Today."
-        case .notes: "No Notes yet. ⌃⌘N starts one."
-        case .captures: "No captures yet. ⇧⌘2 captures part of a page."
+        case .easels: "No Sketchbooks yet."
+        case .notes: "No notes yet."
+        case .captures: "No captures yet. Capture part of any page."
         case .artifacts: "No artifacts yet. Pages, docs and pictures agents make for you show up here."
+        }
+    }
+
+    /// (2026-12-15) The create pill's words ("New Note"), for the sections that can make something; nil for the rest.
+    var createTitle: String? {
+        switch self {
+        case .notes: "New Note"
+        case .easels: "New Sketchbook"
+        case .captures: "New Capture"
+        case .downloads, .history, .artifacts: nil
         }
     }
 }
