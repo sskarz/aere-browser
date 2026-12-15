@@ -571,7 +571,7 @@
         "openWorldHint" : false,
         "readOnlyHint" : false
       },
-      "description" : "Start a thread: another agent that works on this project at the same time as you. Use it when a request has parts that can be done independently (several sites, stores, places, sources, files or questions): one thread per part, all started in the same turn, then combine their reports for the person. Do a single short step, or steps that depend on each other in order, yourself. `task` is its first message: write it so the thread needs nothing else (goal, where, how to check, call report when done). Each folder works the way the person set it up (its own copy, a git worktree on its own branch, or the folder itself) unless `workplace` says otherwise. The person sees it in the threads panel and answers its permission questions; you can't. At most 6 threads at once. Returns the thread's id.",
+      "description" : "Start a thread: another agent that works on this project at the same time as you. Use it when a request has parts that can be done independently (several sites, stores, places, sources, files or questions): one thread per part, all started in the same turn, then combine their reports for the person. Do a single short step, or steps that depend on each other in order, yourself. `task` is its first message: write it so the thread needs nothing else (goal, where, how to check, call report when done). Each folder works the way the person set it up unless `workplace` says otherwise. The person sees it in the threads panel and answers its permission questions; you can't. At most 6 threads at once. Returns the thread's id.",
       "inputSchema" : {
         "properties" : {
           "agent" : {
