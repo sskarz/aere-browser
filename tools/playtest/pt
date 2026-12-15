@@ -75,8 +75,16 @@ tool() {   # compiles ptool.swift once per source version, then runs it
 
 session_pid() { [[ -f "$SESSION/pid" ]] && cat "$SESSION/pid"; }
 
-alive() {   # alive <pid>
+alive() {   # alive <pid>: some process has that pid (the input lock's owner: a pt shell or the app)
   [[ -n "${1:-}" ]] && kill -0 "$1" 2>/dev/null
+}
+
+app_alive() {   # app_alive <pid>: running AND it is a play-test copy of the app. A pid left in $SESSION/pid after a
+  # crash or the app's own Quit can be given to another process (Xcode, Claude.app, the shipped Aere), so a bare
+  # `kill -0` would treat that process as ours.
+  alive "${1:-}" || return 1
+  local exe; exe="$(ps -p "$1" -o comm= 2>/dev/null)"
+  [[ "$exe" == *"/$APP_NAME.app/Contents/MacOS/$APP_NAME" ]]
 }
 
 lock_owner() { [[ -f "$LOCK/owner" ]] && cat "$LOCK/owner"; }
@@ -143,7 +151,12 @@ session_mode() { [[ -f "$SESSION/mode" ]] && cat "$SESSION/mode"; }
 built_app() { print -r -- "$DD/Build/Products/${1:-Debug}/$APP_NAME.app"; }
 
 check_dd() {   # the build folder must be ours, not a link, closed to others, under /tmp
-  [[ "$DD" == /tmp/* ]] || die "AERE_PLAYTEST_DD must be under /tmp (a copy elsewhere could connect agents to itself)"
+  # Resolved first (absolute, `..` and every symlinked parent followed): `pt clean --dd` deletes it with rm -rf, so
+  # /tmp/../Users/me/x or /tmp/link/dd (link → home) must not pass as "under /tmp".
+  local real="${DD:A}"
+  [[ "$real" == /private/tmp/?* || "$real" == /tmp/?* ]] \
+    || die "AERE_PLAYTEST_DD must resolve to a folder under /tmp (a copy elsewhere could connect agents to itself; got $real)"
+  DD="$real"
   [[ -e "$DD" ]] || return 0
   [[ ! -L "$DD" && -O "$DD" && -z "$(find "$DD" -maxdepth 0 \( -perm -g+w -o -perm -o+w \))" ]] \
     || die "$DD is not a folder owned by $(id -un) and closed to others; remove it or set AERE_PLAYTEST_DD"
@@ -203,7 +216,7 @@ cmd_start() {
   local app_id; app_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null)"
   [[ "$app_id" == "$BUNDLE_ID" ]] || die "$app is $app_id, not this checkout's play-test copy ($BUNDLE_ID); build it with: pt build"
   [[ "${app:A}" == /tmp/* || "${app:A}" == /private/tmp/* ]] || die "$app is not under /tmp (a copy elsewhere could connect agents to itself)"
-  if alive "$(session_pid)"; then die "already running (pid $(session_pid)); pt stop first, or pt restart"; fi
+  if app_alive "$(session_pid)"; then die "already running (pid $(session_pid)); pt stop first, or pt restart"; fi
 
   # Lock, then look again: tools/e2e.sh takes its slot lock and then looks for ours, so whichever of the two comes
   # second always sees the other (no overlap when both start in the same second).
@@ -242,7 +255,7 @@ cmd_start() {
   local i
   for i in {1..60}; do
     tool windows 2>/dev/null | grep -q '"id"' && break
-    alive "$pid" || { free_lock; die "the app quit during launch"; }
+    app_alive "$pid" || { free_lock; die "the app quit during launch"; }
     sleep 0.5
   done
   tool front >/dev/null
@@ -257,9 +270,13 @@ cmd_stop() {
   local keep=0 was_running=0
   [[ "${1:-}" == --keep ]] && keep=1
   local pid; pid="$(session_pid)"
-  if alive "$pid"; then
+  if app_alive "$pid"; then
     was_running=1
-    AERE_PLAYTEST_PID="$pid" AERE_PLAYTEST_BUNDLE="$BUNDLE_ID" tool quit >/dev/null || kill -9 "$pid" 2>/dev/null
+    # Never a bare kill: ptool checks the bundle id first and forces the quit itself after 15 s.
+    AERE_PLAYTEST_PID="$pid" AERE_PLAYTEST_BUNDLE="$BUNDLE_ID" tool quit >/dev/null \
+      || print -u2 "pt: could not quit pid $pid as this checkout's play-test app; not killing it"
+  elif alive "$pid"; then
+    print -u2 "pt: pid $pid is not the play-test app any more; not killing it"
   fi
   rm -f "$SESSION/pid"
   # The pointer goes back to the top-left corner (Miniplayer E2E tests fail with it parked bottom-right), but only
@@ -272,7 +289,7 @@ cmd_stop() {
 
 cmd_status() {
   local pid; pid="$(session_pid)"
-  if alive "$pid"; then print "running: pid $pid, $(session_mode) mode, app $(cat "$SESSION/app")"; else print "not running (this checkout)"; fi
+  if app_alive "$pid"; then print "running: pid $pid, $(session_mode) mode, app $(cat "$SESSION/app")"; else print "not running (this checkout)"; fi
   local owner; owner="$(lock_owner)"
   [[ -n "$owner" ]] && print "input lock: checkout $(cut -d' ' -f3- <<<"$owner") (pid $(cut -d' ' -f2 <<<"$owner"))"
   print "build: $(built_app "$(built_config)") ($BUNDLE_ID)"
@@ -306,7 +323,7 @@ cmd_clean() {
 
 require_running() {
   local pid; pid="$(session_pid)"
-  alive "$pid" || die "no play-test app running for this checkout; run: pt start"
+  app_alive "$pid" || die "no play-test app running for this checkout; run: pt start"
   export AERE_PLAYTEST_PID="$pid" AERE_PLAYTEST_BUNDLE="$BUNDLE_ID"
 }
 
@@ -320,7 +337,7 @@ case "$cmd" in
   restart)
     m="$(session_mode)"
     # The input lock stays held across the relaunch, so an E2E run can't start in between.
-    alive "$(session_pid)" || die "nothing to restart; run: pt start"
+    app_alive "$(session_pid)" || die "nothing to restart; run: pt start"
     export PT_KEEP_LOCK=1
     set_lock_pid $$   # alive while the app is down between quit and relaunch
     a="$(cat "$SESSION/app")"; o="$(cat "$SESSION/onboarding" 2>/dev/null)"; x=("${(@f)$(cat "$SESSION/extra" 2>/dev/null)}")
