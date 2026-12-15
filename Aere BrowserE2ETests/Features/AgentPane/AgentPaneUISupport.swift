@@ -48,6 +48,8 @@ final class FakePaneChatClient: AgentChatClient {
     var replay: [String: [(user: String, agent: String)]] = [:]
     private(set) var loaded: [String] = []
     private(set) var listCalls = 0
+    /// (History fix) `listSessions` gets no answer while this is set (until the client closes).
+    var listHangs = false
     private var sessionCounter = 0
 
     /// Whether it promises a `.turnEnded` marker (it never sends one; only the promise is read).
@@ -91,6 +93,8 @@ final class FakePaneChatClient: AgentChatClient {
     func listSessions(cursor: String?) async throws -> AgentChatSessionPage {
         guard let history else { throw AgentChatError.protocolError("no session/list") }
         listCalls += 1
+        while listHangs, !closed { try await Task.sleep(for: .milliseconds(50)) }
+        guard !closed else { throw AgentChatError.closed }
         // Two per page, so "Show more" has something to do.
         let start = Int(cursor ?? "0") ?? 0
         let slice = Array(history.dropFirst(start).prefix(2))
