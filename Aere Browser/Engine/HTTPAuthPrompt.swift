@@ -74,8 +74,6 @@ final class HTTPAuthPrompt: Identifiable {
         completions.append(completion)
     }
 
-    var isAnswered: Bool { completions.isEmpty }
-
     func resolve(_ answer: Answer) {
         let pending = completions
         completions.removeAll()

@@ -154,9 +154,6 @@ enum AereMotion {
             /// How far the tab page turns (degrees) and the perspective it turns in (points to the eye).
             static let pageAngle: CGFloat = -88
             static let perspective: CGFloat = 700
-
-            static var openTotal: TimeInterval { max(drawerInDelay + drawerIn, pageTurn, waveDelay + waveDraw) }
-            static var closeTotal: TimeInterval { max(drawerOutDelay + drawerOut, pageBackDelay + pageBack) }
         }
     }
 

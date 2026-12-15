@@ -147,26 +147,6 @@ final class AgentCredentials {
         return await store.remove(provider: option.provider, account: AgentAccountCatalog.account(for: option), profileID: profileID)
     }
 
-    /// Saves a pasted key after the light shape check; returns the problem text, or nil when saved.
-    func saveKey(_ raw: String, option: AgentAccountOption, profileID: UUID) async -> String? {
-        if let problem = AgentAccountCatalog.problem(withKey: raw, for: option.provider) { return problem }
-        let key = AgentAccountCatalog.cleanedKey(raw)
-        let credential = AgentCredential(secret: key, metadata: ["hint": AgentAccountCatalog.hint(forKey: key)])
-        let saved = await store.save(credential, provider: option.provider, account: AgentAccountCatalog.account(for: option),
-                                     profileID: profileID)
-        return saved ? nil : "The key could not be saved to your Keychain."
-    }
-
-    func saveLocalModel(_ raw: String, option: AgentAccountOption, profileID: UUID) async -> String? {
-        guard let url = AgentAccountCatalog.normalizedLocalURL(raw) else {
-            return "Use an address that starts with http:// or https://, like http://127.0.0.1:11434."
-        }
-        let credential = AgentCredential(secret: "", metadata: ["baseURL": url.absoluteString])
-        let saved = await store.save(credential, provider: option.provider, account: AgentAccountCatalog.account(for: option),
-                                     profileID: profileID)
-        return saved ? nil : "The address could not be saved."
-    }
-
     /// Runs the browser sign-in of `option` and stores the result. `.signInChatGPT` is Codex's own sign-in (Codex keeps
     /// the account); `.connectOpenRouter` stores its key here. Returns a message when it failed (never containing a
     /// token), nil when it worked.

@@ -857,8 +857,6 @@ final class ProjectSearchBox: FlippedDrawnView {
         needsLayout = true
     }
 
-    var hintText: String { hint.stringValue }
-
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func refresh() {
@@ -1244,8 +1242,6 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         guard text.length > 0 else { return nil }
         return (text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.lineBreakMode
     }
-    /// The row's status line (tests).
-    var lineText: String { lineLabel.stringValue }
     /// The ranges of the title underlined as matches (tests).
     var highlightedTitleRanges: [NSRange] {
         var found: [NSRange] = []
