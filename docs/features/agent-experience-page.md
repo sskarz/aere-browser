@@ -1,0 +1,153 @@
+# Agent experience PR A: the project page (2026-12-15)
+
+The first of four PRs that build `docs/design/agent-experience/design.md` (mockups 01–09 and 16 in
+`docs/design/agent-experience/mockups/`). This PR covers the page, the header, the right panel and what goes away. Delete
+(PR B), artifacts (PR C) and comments (PR D) come later; the seams for them are noted below.
+
+## The page
+
+On the Agents side, a project's page fills the window to the right of Aere's sidebar. It has one 52 pt header across the
+centre, the coordinator chat in a column of at most 720 pt, centred (the chat region never gets narrower than 420 pt), and
+the right panel.
+
+`ProjectDeskView` (`ProjectSides.swift`) lays it out:
+
+- **Header**: `ProjectPageHeaderView` (`ProjectPageHeader.swift`).
+- **Panel**: `ProjectThreadsPanel` (`ProjectThreadsPanel.swift`), docked at the right edge.
+- **Archived strip**: `ProjectArchivedStrip`, only while the project is archived.
+- **Chat**: the Agent pane, below the header.
+
+The window side lives in `BrowserWindowController+ProjectPage.swift`. It wires the header and panel, refreshes them from
+the open project, and handles ⌥⌘P / ⌥⌘F and Esc / ⌘[.
+
+### Header (`aere.project.header.*`)
+
+- **Left side**: the stamp, then name ⌄ (`.menu`, opens the project menu). Double-click the name to rename it in place
+  (`.rename`, Return keeps it, Esc cancels).
+- **Right side**: "! Needs you · n" (`.needsYou`, only while a thread waits), the panel button (`.panel`, ⌥⌘P) and ×
+  (`.close`).
+- **Inside a thread**: the same row becomes a path: project name (`.back`, back to the coordinator), ›, the agent's logo,
+  "t3 · Fix export" (`aere.thread.header.menu`, the thread's menu). Double-click renames the thread. Esc or ⌘[ goes back.
+- **What the row no longer has**: "Coordinator · <agent>", folder chips, the mode chip, the status word, history, expand
+  and +. When a project's page is on screen, the pane's own title row is hidden.
+
+### Project menu
+
+The menu has Rename… (`aere.menu.project.rename`, the name field in place), Change Icon… (`.icon`, the icon popover),
+Folders… (`.folders`, the panel's Context tab), Mute Notifications (`aere.menu.muteProject`) and Archive (`.archive`;
+Unarchive `.unarchive` when archived).
+
+These items are gone:
+
+- Change coordinator agent… (the composer's agent chip does it).
+- Show threads that finished (the panel's Resolved group).
+- Things threads may do without asking… (the Context tab).
+
+`BrowserWindowController+Projects.swift` marks where Delete project… goes (PR B).
+
+### The right panel
+
+- **Width**: 340 pt by default. Drag its left edge to resize it from 280 to 460 pt. Each window keeps its own width and
+  shown state. New windows start from `aere.projects.panelWidth` and `aere.projects.panelShown`.
+- **Tab row**: 52 pt, in the header band. "Threads" (`aere.threads.tab.threads`) and "Context"
+  (`aere.threads.tab.context`), with the selected one underlined in red. Then + (`aere.threads.newThread`).
+- **The New thread card** (`aere.threads.newThread.card`) opens from +. It has a task field (`.task`, "What should this
+  thread do?"), the agent chip (`.agent`, last used) and Start (`.start`). Return starts, Shift-Return adds a line, and
+  Esc closes the card.
+  - Start calls `ProjectMCPTools.startThread(…, byCoordinator: nil)`, the same path `start_thread` takes, from the
+    person.
+- **Search** (`aere.threads.search`, "Search threads and artifacts", ⌥⌘F).
+  - **Matching**: case- and accent-insensitive, and every word must match. The fields searched are the title and id,
+    the status line, the latest report, the first task, the agent name, PR numbers and the branch.
+  - **Results**: one list ordered by last change, Resolved threads included. Matched words get a red underline.
+  - **No match**: "Nothing matches “foo”." (`aere.threads.noMatch`) and Clear (`.noMatch.clear`).
+  - **Esc**: the first Esc clears the field, the next returns focus to the composer.
+  - **Index**: the search index is rebuilt when the rows change. Typing is debounced 120 ms and the match runs off the
+    main thread (`ProjectThreadsSearch`).
+- **Groups**: Needs you, Working, Idle and Resolved (`aere.threads.group.<key>`). Resolved is folded by default and empty
+  groups are hidden. With no threads at all, the panel shows "Threads the coordinator starts show up here." and a New
+  thread button (`aere.threads.empty`).
+- **Rows** (`aere.threads.row.N`): an `NSTableView` with row reuse (`ProjectThreadsRowView`).
+  - **Line 1**: the status glyph, "t3 · title", the agent's logo and the time.
+  - **Line 2**: the status line, up to two lines.
+  - **Line 3**: chips for PR "#110" (opens the link, or copies the number if there is none) and the branch (copies it).
+  - **Right-click**: Open, Open in a Tab, Rename…, Resolve or Reopen. Delete thread… is PR B.
+  - **Drag**: dragging a row carries its "t3".
+- **Glyphs**: Working is the ink trail (still under Reduce Motion), Needs you is the red ring (played once per question),
+  Idle is a dotted circle and Resolved is a filled dot.
+- **Status line**: the first of these that exists:
+  1. The question ("Needs you · …").
+  2. `update_status` text (`ProjectThreadsModel.statusText`, a slot for PR C).
+  3. The latest report.
+  4. The running tool.
+  5. The last message's first line.
+  6. "Starting…".
+
+### Context tab (`ProjectContextView.swift`)
+
+- **Folders** (`aere.context.folders`, "+ Add" `aere.context.addFolder`): one row per folder (`aere.context.folder.N`)
+  with its glyph, name, parent path and, for git folders, "Own copy per thread" or "Works in the folder".
+  - **The row's ··· menu**: Show in Finder, Own copy per thread, Work right in it, and Remove from project.
+  - **A missing folder** says "Can't find this folder" and offers Locate….
+  - **No folders**: "No folders. Threads work in a scratch folder of their own." and "+ Add a folder".
+  - **Dropping a folder** on the tab adds it.
+- **Allowed without asking** (`aere.context.allowed`): PR 97's rules, one row each (`aere.context.allowed.<rule>`), with
+  × to take a rule back. Empty: "Nothing yet. Threads ask before they act."
+- **About** (`aere.context.about`): "Made Dec 13 · N threads", and "Coordinator: X · change it from the chat's agent
+  chip". Artifact counts and sizes come with PR C.
+
+There is no instructions field: Aere doesn't add prompts.
+
+### Empty project, narrow window, archived project
+
+- **Never talked to**: the chat shows a 56 pt stamp, the name at 28 pt and "Coordinator · <agent>"
+  (`aere.project.empty*`). Below them sits a 640 pt composer with the placeholder "What should we work on in <name>?",
+  and under it the folder line and "Change in Context".
+- **Project composers**: a project's composer has no folder or own-copy chips.
+- **Under 1,100 pt wide**: the panel lies over the chat from the right, with the hard checker shadow.
+- **Archived**: the page on screen stays. "Archived · Unarchive" (`aere.project.archivedStrip`, `aere.project.unarchive`)
+  sits under the header, and the composer is off.
+
+### New project (`ProjectSheet.swift`, mockup 07)
+
+- **Title**: "New project".
+- **Icon and name**: the 44 pt icon button (`aere.projectSheet.icon`) and the name field (`aere.projectSheet.name`,
+  focused).
+  - The icon popover (`ProjectIconPicker`) is also used by Change Icon…. It holds the 12 stamps in a 6 × 2 grid
+    (`aere.projectSheet.stamp.*`), 6 inks (`.color.*`) and "Use a picture…" (`.usePicture`).
+  - A new project starts as a star in a random ink.
+- **Folders (optional)**: a drop zone, "Drop folders here or Add folder…" (`.dropZone`, `.addFolder`). Folder rows are the
+  Context tab's rows, with the own-copy choice in their ···.
+- **Buttons**: Cancel, and Create, which stays off until the name has a letter.
+- **No coordinator menu**: the first message's agent chip picks the coordinator.
+
+## Removed
+
+- **Coordinator modes**: "Starts threads / Plans first" (`coordinatorModePressed`, `setCoordinatorMode`,
+  `aere.coordinator.mode*`, `ProjectCoordinator.modeKey/plansFirst/setPlansFirst/modeName`).
+- **Hearing about threads**: "Tell it when threads finish" (`ProjectInbox.hearsKey/coordinatorHears`). The coordinator
+  always hears about its threads.
+- **The `start_thread` filter in `ProjectMCPTools.names(for:)`**: the coordinator always has `start_thread` and
+  `propose_threads`.
+- **"Show threads that finished"**: the `projects.shows_finished` column stays but isn't read or written.
+- **`changeCoordinatorAgent`**, `showThingsThreadsMayDo`, the coordinator header line and the sheet's subtitle, stamp
+  grid and coordinator menu.
+
+**One-time clean-up** (`AereProjects.migrateRemovedModes`, guarded by `aere.projects.migratedV32`): it removes
+`aere.projects.coordinatorMode` and `aere.projects.coordinatorHears`. `ProjectSkill.migrateInstalled` rewrites installed
+`aere-projects/SKILL.md` files to the new text.
+
+## Shortcuts
+
+`BrowserShortcut.toggleProjectPanel` (⌥⌘P, "Project Panel") and `.searchThreads` (⌥⌘F, "Search Threads") can be
+rebound in Settings ▸ Shortcuts. Both do nothing (and let the key through) when no project page is on screen.
+
+## Tests
+
+- **Unit tests** (`AgentPaneUnitTests+ProjectPage.swift`): search over every field, word and accent rules, ordering,
+  highlight ranges, a 500-thread search under 30 ms, the status line fallbacks, PR numbers, the migration, the name rule
+  and the skill text.
+- **E2E tests** (`AgentPaneE2ETests+ProjectPage.swift`): the empty page and header, the menu, + to Start then search,
+  ⌥⌘P / ⌥⌘F / Esc, width clamping, 500 rows with reuse, Context, the narrow overlay, archived and the New project sheet.
+- **Rewritten tests**: `+ProjectCoordinator` (the header path and Esc back, Allowed in Context, no Plans first),
+  `+Projects` (the menu) and `+CoordinatorInbox`.

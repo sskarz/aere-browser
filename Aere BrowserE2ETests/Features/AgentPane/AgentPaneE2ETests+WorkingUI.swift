@@ -289,16 +289,8 @@ extension AgentPaneE2ETests {
         XCTAssertGreaterThanOrEqual(pane.statusLabel.frame.width + 2, needed, "status \(pane.statusLabel.frame) needs \(needed)")
         XCTAssertEqual(pane.statusLabel.maximumNumberOfLines, 1)
 
-        // No dangling "·" after the agent's name when no folder chip follows it.
-        let line = AgentPaneCoordinatorLine(frame: NSRect(x: 0, y: 0, width: 300, height: AgentPaneCoordinatorLine.height))
-        line.apply(agent: "Antigravity", folders: [], plansFirst: false)
-        line.layoutSubtreeIfNeeded()
-        let label = try XCTUnwrap(line.subviews.compactMap { $0 as? NSTextField }.first)
-        XCTAssertEqual(label.stringValue, "Coordinator · Antigravity")
-        line.apply(agent: "Antigravity", folders: [URL(fileURLWithPath: "/tmp/site")], plansFirst: false)
-        line.frame.size.width = 600
-        line.layoutSubtreeIfNeeded()
-        XCTAssertEqual(label.stringValue, "Coordinator · Antigravity ·")
+        // (Agent experience PR A) The coordinator line with its folder chips is gone: the page header and the empty
+        // project's "Coordinator · <agent>" replace it.
 
         // Antigravity's step for Aere's navigate reads as what it does.
         let step = AgentChatToolCall(id: "s", title: "MCP Tool navigate", kind: "execute", status: .completed,

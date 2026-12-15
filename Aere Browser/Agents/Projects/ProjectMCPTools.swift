@@ -7,8 +7,8 @@
 //  belong to a project:
 //
 //  - the project's **coordinator** gets `list_threads`, `read_thread`, `start_thread`, `message_thread`,
-//    `read_reports` and `propose_threads` (a plan card the person starts). "Plans first" (the coordinator chip) leaves
-//    `start_thread` out;
+//    `read_reports` and `propose_threads` (a plan card the person starts). (Agent experience PR A, 2026-12-15) There is
+//    no coordinator mode any more: `start_thread` is always offered;
 //  - every **thread** gets `list_threads`, `read_thread`, `message_thread` (only when its work depends on that
 //    thread), `ask_coordinator` and `report`.
 //
@@ -45,15 +45,10 @@ enum ProjectMCPTools {
         }
     }
 
-    /// The coordinator's tools for `projectID` ("Plans first": no start_thread).
-    static func coordinatorTools(for projectID: UUID) -> [String] {
-        ProjectCoordinator.plansFirst(projectID) ? coordinatorTools.filter { $0 != "start_thread" } : coordinatorTools
-    }
-
     /// The project tools the chat with session `id` may use (none outside a project).
     static func names(for id: AgentSessionID?) -> [String] {
-        guard let id, let chat = ProjectSpaces.chat(withSession: id), let project = chat.projectSpaceID else { return [] }
-        let base = chat.isCoordinator ? coordinatorTools(for: project) : threadTools
+        guard let id, let chat = ProjectSpaces.chat(withSession: id), chat.projectSpaceID != nil else { return [] }
+        let base = chat.isCoordinator ? coordinatorTools : threadTools
         return hasOwnQuestionTool(chat.choice.kind) ? base : base + [askTool]
     }
 
@@ -198,9 +193,6 @@ enum ProjectMCPTools {
             return error("This chat isn't part of an Aere project, so it has no project tools.")
         }
         guard names(for: id).contains(name) else {
-            if name == "start_thread", chat.isCoordinator {
-                return error("This project's coordinator plans first: propose threads with propose_threads and the person starts them.")
-            }
             return error(chat.isCoordinator ? "The coordinator can't use \(name)."
                          : "Only the project's coordinator can use \(name). A thread can list, read and message threads, ask the coordinator and report.")
         }

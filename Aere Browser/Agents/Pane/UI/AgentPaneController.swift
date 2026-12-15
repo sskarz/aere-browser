@@ -81,6 +81,10 @@ final class AgentPaneController {
     private var historyPage: AgentChatSessionPage?
     private var historyError: String?
     private var historyLoading = false
+    /// (History fix) The menu waits for the chat to wake or start: armed once, with its own time limit.
+    private var historyWaitArmed = false
+    /// "Show more" was pressed while the chat wasn't ready: the next page loads once it is.
+    private var historyMorePending = false
     /// Bumped by every load and every reset, so a late answer for an earlier chat is dropped.
     private var historyGeneration = 0
     private var externalRows: [AgentSessionID: AgentPaneExternalRow] = [:]
@@ -335,6 +339,8 @@ final class AgentPaneController {
         historyPage = nil
         historyError = nil
         historyLoading = false
+        historyWaitArmed = false
+        historyMorePending = false
         historyGeneration += 1
     }
 
@@ -405,11 +411,8 @@ final class AgentPaneController {
         // (PR 4) The coordinator chat's header and cards.
         pane.transcript.onCardAction = { [weak self] card, action in self?.cardAction(card, action) }
         pane.transcript.onCardWords = { [weak self] card, words in self?.cardWords(card, words) }
-        pane.onCoordinatorMore = { [weak self] view in self?.coordinatorMorePressed(view) }
-        pane.onCoordinatorFolder = { url in
-            if AgentPaneController.testRevealsInFinder { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-        }
-        pane.onCoordinatorMode = { [weak self] view in self?.coordinatorModePressed(view) }
+        // (Agent experience PR A) "Change in Context" under a new project's composer.
+        pane.onChangeInContext = { [weak self] in self?.browser?.showProjectContext() }
         return pane
     }
 
@@ -638,10 +641,10 @@ final class AgentPaneController {
         } else if chat == nil || chat.map({ $0.isNewChat && ($0.phase == .idle || $0.phase == .starting || $0.phase == .ready) }) == true {
             pane.composer.placeholder = newChatPlaceholder
         }
-        refreshCoordinatorHeader()
+        refreshProjectPage()
         pane.statusLabel.setAccessibilityValue(statusValue)
         pane.offersHistory = chat?.canListSessions ?? false
-        pane.sendButton.isEnabled = chat?.phase == .ready || chat?.phase == .resting
+        pane.sendButton.isEnabled = (chat?.phase == .ready || chat?.phase == .resting) && !pane.composerCard.isArchivedOff
         refreshWorking()
         refreshEmpty()
         refreshStrip()
@@ -727,6 +730,12 @@ final class AgentPaneController {
            !ProjectChatStore.isLoaded || ProjectChatStore.coordinatorRecord(in: current.id) != nil {
             dropCarriedAttachments()  // (Nightly M1) a box's carried files never go to another chat
             showCoordinator(of: current)
+            return nil
+        }
+        // (Agent experience PR A, review L5) An archived project is read-only: no new coordinator or thread starts in it
+        // (its saved coordinator chat above still comes back, to read).
+        if project == nil, resume == nil, workplace == nil, browser?.openProject?.isArchived == true {
+            dropCarriedAttachments()
             return nil
         }
         if project == nil, resume == nil, workplace == nil, let current = browser?.openProject, !threadBoxRequested,
@@ -926,6 +935,7 @@ final class AgentPaneController {
         finishWorkplace(of: chat, ask: ask)
         if chat === self.chat {
             self.chat = nil
+            resetHistory()
             // (#1748) The header's clock stops with the chat: with Agents switched off mid-turn `refreshAll` returns
             // before `refreshPhase`, and the 1 s timer used to tick on in an idle pane.
             statusTimer?.invalidate()
@@ -1229,9 +1239,10 @@ final class AgentPaneController {
     /// screen works; changing them starts the new chat again there.
     private func refreshWorkplaceChips() {
         guard let card = view?.composerCard else { return }
-        // (PR 3) A project without folders works in its scratch folder: nothing to show or change.
-        let scratch = chat?.projectSpaceID.flatMap { AereProjects.project($0) }?.folders.isEmpty ?? false
-        guard let chat, chat.isNewChat, chat.entries.isEmpty, !scratch,
+        // (Agent experience PR A) A project's chats show no folder or own-copy chips: its folders, and how threads work
+        // in them, are in the page's Context tab.
+        let inProject = chat?.projectSpaceID != nil
+        guard let chat, chat.isNewChat, chat.entries.isEmpty, !inProject,
               let folderName = chat.workplace.folderName ?? nextWorkplace.folderName,
               chat.workplace.mode != .none || workplacePickerIsChecking else {
             card.folderButton.isHidden = true
@@ -1414,6 +1425,7 @@ final class AgentPaneController {
             refreshPhase()
             refreshSessions()
             refreshChips()
+            historyChatPhaseChanged()
         case .plan:
             pane.plan.show(chat.plan)
             pane.needsLayout = true
@@ -1497,6 +1509,8 @@ final class AgentPaneController {
 
     /// Return in the composer / Send.
     func sendFromComposer() {
+        // (Agent experience PR A) An archived project's composer is off.
+        guard view?.composerCard.isArchivedOff != true else { return }
         guard let pane = view, let chat, let browser, !isSending else { return }
         var text = pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasFiles = !chat.attachments.pending.isEmpty
@@ -2114,6 +2128,11 @@ final class AgentPaneController {
             }
             if item.id == "aere.agentPane.history.more" {
                 loadHistory(more: true)
+                reopenMenu("history")
+                return
+            }
+            if item.id == Self.historyRetryID {
+                retryHistory()
                 return
             }
             if item.id.hasPrefix("aere.agentPane.command.") {
@@ -2301,17 +2320,21 @@ final class AgentPaneController {
     // MARK: History (the agent's own earlier chats)
 
     /// The history menu: the agent's chats, newest first, as the agent lists them (loaded when the menu opens).
+    /// (Fix: endless "Asking…") Never a spinner with nothing behind it: a chat that is resting wakes first, one that is
+    /// still starting is waited for, a load that gets no answer in `historyTimeout` says so, and every failure offers
+    /// Try again.
     private func historyMenuItems() -> [AgentPaneMenuItem] {
         historyRows = [:]
         let agent = chat?.choice.displayName ?? "The agent"
         var items: [AgentPaneMenuItem] = [.heading("\(agent) chats")]
-        if historyPage == nil, !historyLoading { loadHistory(more: false) }
+        if historyPage == nil, historyError == nil, !historyLoading { loadHistory(more: false) }
         if let historyError {
             items.append(.note(historyError))
+            items.append(AgentPaneMenuItem(kind: .action, id: Self.historyRetryID, title: "Try again", detail: nil))
             return items
         }
         guard let page = historyPage else {
-            items.append(.note("Asking \(agent) for its chats…"))
+            items.append(.note(historyWaitNote(agent: agent)))
             return items
         }
         if page.sessions.isEmpty { items.append(.note("No earlier chats yet.")) }
@@ -2330,6 +2353,34 @@ final class AgentPaneController {
         return items
     }
 
+    static let historyRetryID = "aere.agentPane.history.retry"
+    /// How long the history menu waits for the agent's list before it says the agent didn't answer.
+    static var historyTimeout: TimeInterval = 15
+
+    /// What the menu says while there is no list yet (the chat waking or starting, or the agent asked).
+    private func historyWaitNote(agent: String) -> String {
+        switch chat?.phase {
+        case .resting?, .idle?, .starting?: return "Waking \(agent) to get its chats…"
+        default: return "Asking \(agent) for its chats…"
+        }
+    }
+
+    /// The chat on screen became ready (or failed): a history menu waiting for it loads now (or says why it can't).
+    private func historyChatPhaseChanged() {
+        guard openMenuName == "history", historyPage == nil || historyMorePending, historyError == nil, !historyLoading,
+              let chat else { return }
+        switch chat.phase {
+        case .ready, .running, .waiting, .failed, .closed:
+            historyWaitArmed = false
+            if historyMorePending {
+                historyMorePending = false
+                loadHistory(more: true)
+            }
+            reopenMenu("history")
+        case .idle, .starting, .resting: break
+        }
+    }
+
     /// "2 h ago · ~/code/site" (the folder only when it isn't one of Aere's own temporary chat folders).
     static func historyDetail(_ session: AgentChatSessionSummary) -> String? {
         var parts: [String] = []
@@ -2344,36 +2395,119 @@ final class AgentPaneController {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// Asks the agent for (more of) its chats; the open menu follows.
+    /// Asks the agent for (more of) its chats; the open menu follows. A resting chat is woken first and a starting one
+    /// waited for (`historyChatPhaseChanged` loads once it's ready); an agent that can't list says so.
     private func loadHistory(more: Bool) {
-        guard let chat, chat.canListSessions, !historyLoading else { return }
+        guard let chat, !historyLoading else { return }
+        let agent = chat.choice.displayName
+        switch chat.phase {
+        case .resting, .idle, .starting:
+            if more { historyMorePending = true }
+            armHistoryWait(for: chat, agent: agent)
+            return
+        case .failed, .closed:
+            historyError = "\(agent) isn't running. Start a new chat to see its earlier chats."
+            return
+        case .ready, .running, .waiting:
+            break
+        }
+        guard chat.canListSessions else {
+            historyError = "\(agent) doesn't list its earlier chats."
+            return
+        }
         let cursor = more ? historyPage?.nextCursor : nil
         if more, cursor == nil { return }
         historyLoading = true
         historyError = nil
         historyGeneration += 1
         let generation = historyGeneration
-        Task { [weak self, weak chat] in
-            guard let chat else { return }
-            var page: AgentChatSessionPage?
-            var failure: Error?
-            do { page = try await chat.listSessions(cursor: cursor) } catch { failure = error }
-            // A New Chat, a reopen or a close in the meantime started over (and reset `historyLoading`): drop this.
-            guard let self, chat === self.chat, generation == self.historyGeneration else { return }
+        // The agent's own request has a limit too, but the menu never waits on it alone.
+        let timeout = Self.historyTimeout
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(timeout))
+            guard let self, generation == self.historyGeneration, self.historyLoading else { return }
             self.historyLoading = false
-            if let page {
-                if more, let old = self.historyPage {
-                    let known = Set(old.sessions.map(\.id))
-                    self.historyPage = AgentChatSessionPage(sessions: old.sessions + page.sessions.filter { !known.contains($0.id) },
-                                                            nextCursor: page.nextCursor)
-                } else {
-                    self.historyPage = page
-                }
-            } else if let failure {
-                self.historyError = "Couldn't get the chats: \(AgentPaneChat.describe(failure, agent: chat.choice.displayName))"
+            self.historyGeneration += 1
+            if !more || self.historyPage == nil {
+                self.historyError = "\(agent) didn't answer in time. Try again, or check it's signed in."
             }
             if self.openMenuName == "history" { self.reopenMenu("history") }
         }
+        Task { [weak self, weak chat] in
+            var page: AgentChatSessionPage?
+            var failure: Error?
+            if let chat {
+                do { page = try await chat.listSessions(cursor: cursor) } catch { failure = error }
+            } else {
+                failure = AgentChatError.closed
+            }
+            // A New Chat, a reopen, a close or the time limit in the meantime started over: drop this.
+            guard let self, generation == self.historyGeneration else { return }
+            self.historyLoading = false
+            if let page {
+                let sessions: [AgentChatSessionSummary]
+                if more, let old = self.historyPage {
+                    let known = Set(old.sessions.map(\.id))
+                    sessions = old.sessions + page.sessions.filter { !known.contains($0.id) }
+                } else {
+                    sessions = page.sessions
+                }
+                self.historyPage = AgentChatSessionPage(sessions: Self.newestFirst(sessions), nextCursor: page.nextCursor)
+            } else if let failure {
+                self.historyError = "Couldn't get the chats: \(AgentPaneChat.describe(failure, agent: agent))"
+            }
+            if self.openMenuName == "history" { self.reopenMenu("history") }
+        }
+    }
+
+    /// The chat isn't up yet: a resting one is woken (after this turn, not while the menu is being built), and the menu
+    /// says so if it isn't back within twice the list's time limit.
+    private func armHistoryWait(for chat: AgentPaneChat, agent: String) {
+        guard !historyWaitArmed else { return }
+        historyWaitArmed = true
+        historyGeneration += 1
+        let generation = historyGeneration
+        if chat.phase == .resting {
+            Task { [weak self, weak chat] in
+                guard let self, let chat, chat === self.chat, generation == self.historyGeneration, chat.phase == .resting else { return }
+                chat.wake()
+                if chat.phase == .resting, self.historyPage == nil || self.historyMorePending {
+                    self.historyWaitArmed = false
+                    self.historyMorePending = false
+                    self.historyError = "Couldn't wake \(agent). Send it a message, then try again."
+                    if self.openMenuName == "history" { self.reopenMenu("history") }
+                }
+            }
+        }
+        let timeout = Self.historyTimeout * 2
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(timeout))
+            guard let self, generation == self.historyGeneration, self.historyWaitArmed, !self.historyLoading else { return }
+            self.historyWaitArmed = false
+            self.historyMorePending = false
+            if self.historyPage == nil {
+                self.historyError = "\(agent) didn't start in time. Try again, or check it's signed in."
+            }
+            if self.openMenuName == "history" { self.reopenMenu("history") }
+        }
+    }
+
+    /// The agent's list, newest first (agents don't all sort it: Antigravity doesn't); undated ones last, in the agent's order.
+    static func newestFirst(_ sessions: [AgentChatSessionSummary]) -> [AgentChatSessionSummary] {
+        sessions.enumerated().sorted { a, b in
+            switch (a.element.updatedAt, b.element.updatedAt) {
+            case let (x?, y?) where x != y: return x > y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return a.offset < b.offset
+            }
+        }.map(\.element)
+    }
+
+    /// Try again: the error goes and the list is asked for again.
+    private func retryHistory() {
+        resetHistory()
+        reopenMenu("history")
     }
 
     /// Picks an earlier chat: the agent starts again on it, its messages shown as they were.

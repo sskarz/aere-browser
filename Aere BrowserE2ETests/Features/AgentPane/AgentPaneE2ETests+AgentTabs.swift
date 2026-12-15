@@ -223,6 +223,66 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, "s-2")
     }
 
+    /// (Fix: endless "Asking Antigravity for its chats…") An agent that never answers the list: the menu says so after
+    /// the time limit and offers Try again, which lists the chats once the agent answers.
+    func testHistoryMenuThatGetsNoAnswerSaysSoAndTriesAgain() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = sampleHistory()
+        let oldTimeout = AgentPaneController.historyTimeout
+        AgentPaneController.historyTimeout = 0.5
+        addTeardownBlock { MainActor.assumeIsolated { AgentPaneController.historyTimeout = oldTimeout } }
+        let (controller, window) = try paneWindow()
+        let client = try await paneOpenChat(rig, in: controller, window: window)
+        client.listHangs = true
+
+        try paneOpenMenu("history", in: window)
+        let retry = try await waitForView(AgentPaneController.historyRetryID, in: window)
+        let menuText = (try paneView(controller).popUpMenu?.rows.map(\.item.title) ?? []).joined(separator: " | ")
+        XCTAssertTrue(menuText.contains("didn't answer in time"), menuText)
+        XCTAssertNil(driver.findView(identifier: "aere.agentPane.history.0", in: window))
+
+        client.listHangs = false
+        paneClick(retry, in: window)
+        _ = try await waitForView("aere.agentPane.history.0", in: window)
+        XCTAssertNil(driver.findView(identifier: AgentPaneController.historyRetryID, in: window), "the error went")
+        XCTAssertEqual(client.listCalls, 2, "asked again")
+    }
+
+    /// (Fix: endless "Asking…") A resting chat (its agent's program closed) wakes when the history menu opens, and the
+    /// menu lists the chats once it's back; it never sits on "Asking…".
+    func testHistoryMenuOnARestingChatWakesItAndListsTheChats() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = sampleHistory()
+        AgentPaneChat.restAfter = 0.3
+        addTeardownBlock { MainActor.assumeIsolated { AgentPaneChat.restAfter = 600 } }
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let chat = try XCTUnwrap(controller.agentPaneController.chat)
+        try await paneSend("remember me", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let rested = await waitUntil(timeout: 3) { chat.phase == .resting }
+        XCTAssertTrue(rested, "idle past restAfter, it rests")
+        AgentPaneChat.restAfter = 600  // stays awake once woken
+
+        try paneOpenMenu("history", in: window)
+        _ = try await waitForView("aere.agentPane.history.0", in: window, timeout: 5)
+        XCTAssertEqual(chat.wakeCount, 1, "opening the menu woke it")
+        XCTAssertEqual(chat.phase, .ready)
+        let lister = try XCTUnwrap(rig.launcher.clients.last)
+        XCTAssertEqual(lister.listCalls, 1, "the woken agent was asked")
+    }
+
+    func testHistoryNewestFirstSortsUndatedLast() {
+        let now = Date()
+        let list = [
+            AgentChatSessionSummary(id: "old", title: "a", cwd: nil, updatedAt: now.addingTimeInterval(-500)),
+            AgentChatSessionSummary(id: "none1", title: "b", cwd: nil, updatedAt: nil),
+            AgentChatSessionSummary(id: "new", title: "c", cwd: nil, updatedAt: now),
+            AgentChatSessionSummary(id: "none2", title: "d", cwd: nil, updatedAt: nil),
+        ]
+        XCTAssertEqual(AgentPaneController.newestFirst(list).map(\.id), ["new", "old", "none1", "none2"])
+    }
+
     func testAnAgentWithoutHistoryHasNoHistoryButtonAndIsNotReopened() async throws {
         let rig = paneRig()
         let (controller, window) = try paneWindow()

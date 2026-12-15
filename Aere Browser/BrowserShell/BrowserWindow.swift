@@ -49,6 +49,8 @@ enum BrowserShortcut: Hashable {
     case toggleAgentPane
     /// (Project Spaces "Flip side", 2026-12-13) ⌘J: a project Space's sidebar flips between Tabs and Agents.
     case flipProjectSide
+    /// (Agent experience PR A) ⌥⌘P: show / hide a project page's right panel; ⌥⌘F: search its threads.
+    case toggleProjectPanel, searchThreads
     /// (2026-12-13) ⌃1–⌃8 switch this window to Space N, ⌃9 to the last Space (like ⌘1–⌘9 for tabs).
     case selectSpace(Int)
 

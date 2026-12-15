@@ -18,11 +18,12 @@ extension BrowserWindowController {
         return ProjectSides.side(of: currentSpace.id)
     }
 
-    /// (PR 3) The project the current Space's Agents side has open (nil: none, or it was archived or removed).
+    /// (PR 3) The project the current Space's Agents side has open (nil: none, or it was removed). (Agent experience PR A)
+    /// An archived one stays open, readable, with "Archived · Unarchive" and its composer off.
     var openProject: AereProject? {
         guard !isIncognito, AereSettings.shared.agentsEnabled,
               let project = AereProjects.project(AereProjects.openProject(in: currentSpace.id)),
-              !project.isArchived, project.profileID == currentSpace.profileID else { return nil }
+              project.profileID == currentSpace.profileID else { return nil }
         return project
     }
 
@@ -114,9 +115,7 @@ extension BrowserWindowController {
         if let projectDeskStorage { return projectDeskStorage }
         let desk = ProjectDeskView()
         desk.onSelectTab = { [weak self] id in self?.selectTab(id: id) }
-        desk.threadsPanel.onOpen = { [weak self] id in self?.openThreadsPanelRow(id) }
-        desk.threadsPanel.onBack = { [weak self] in self?.openProjectPage(self?.openProjectID) }
-        desk.threadsPanel.onNewThread = { [weak self] in self?.newProjectThread() }
+        wireProjectPage(desk)
         projectDeskStorage = desk
         return desk
     }
@@ -137,14 +136,9 @@ extension BrowserWindowController {
     func refreshProjectDesk() {
         guard let desk = projectDeskStorage, desk.superview != nil else { return }
         desk.apply(tabs: projectDeskTabs())
-        // (PR 4) The threads panel: beside the open project's coordinator chat and its threads.
-        let shown = hasAgentPaneController ? agentPaneController.chat : nil
-        if let project = openProject, shown.map({ $0.projectSpaceID == project.id }) ?? true {
-            desk.threadsPanel.apply(ProjectThreadsModel.build(for: project.id, shown: shown))
-            desk.showsThreads = true
-        } else {
-            desk.showsThreads = false
-        }
+        // (PR A) The page's header and panel: beside the open project's coordinator chat and its threads.
+        refreshProjectPage(desk)
+        if hasAgentPaneController { agentPaneController.refreshProjectPage() }
     }
 
     /// Opens the pane where a project wants it: on the Agents side the chat fills the window (the desk); elsewhere the

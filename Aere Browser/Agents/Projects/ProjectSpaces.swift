@@ -419,11 +419,6 @@ enum ProjectSpaces {
         if let open {
             model.threads = threads(in: open.id).map(row)
             model.workingCount = model.threads.filter { $0.status == .working }.count
-            if open.showsFinished {
-                let live = Set(allChats.compactMap(\.agentSessionID))
-                model.finished = AgentPaneRecentChats.load().filter { $0.spaceID == open.id && !live.contains($0.sessionID) }
-                    .prefix(8).map { ProjectSectionModel.Finished(saved: $0, title: recentTitle($0)) }
-            }
         }
         // The profile's chats that belong to no project: open ones first, then recent ones.
         var chats: [ProjectSectionModel.ChatRow] = []

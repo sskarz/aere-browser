@@ -153,8 +153,6 @@ struct AereProject: Equatable, Identifiable, Sendable {
     /// The agent that coordinates (today: the coordinator's agent). Threads can use any agent.
     var coordinator: AgentPaneAgentKind?
     var isArchived = false
-    /// The sidebar lists threads that finished (ended) too.
-    var showsFinished = false
     var sortOrder = 0
     var createdAt = Date()
 
@@ -163,7 +161,7 @@ struct AereProject: Equatable, Identifiable, Sendable {
         let folders = (try? JSONEncoder().encode(self.folders)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         return ProjectRecord(id: id, profileID: profileID, name: name, icon: stored.icon, picture: stored.picture,
                              folders: folders, coordinator: coordinator?.rawValue, isArchived: isArchived,
-                             showsFinished: showsFinished, sortOrder: sortOrder, createdAt: createdAt)
+                             showsFinished: false, sortOrder: sortOrder, createdAt: createdAt)
     }
 
     init(id: UUID = UUID(), profileID: UUID, name: String, icon: ProjectIcon, folders: [Folder],
@@ -185,7 +183,6 @@ struct AereProject: Equatable, Identifiable, Sendable {
             .filter { $0.path.hasPrefix("/") }
         coordinator = record.coordinator.flatMap(AgentPaneAgentKind.init(rawValue:))
         isArchived = record.isArchived
-        showsFinished = record.showsFinished
         sortOrder = record.sortOrder
         createdAt = record.createdAt
     }
@@ -262,11 +259,12 @@ enum AereProjects {
         update(project)
     }
 
-    /// Only tests remove projects (people archive them).
+    /// Removes a project, its saved chats and its settings. (Agent experience PR A) People archive projects today;
+    /// "Delete project…" (with its sheet and Undo) comes in PR B and calls this.
     static func delete(_ id: UUID) {
         all[id] = nil
         store?.deleteProject(id: id)
-        // (PR 97 review) Its chats end; its saved chats, its "without asking" rules and its coordinator mode go with it.
+        // (PR 97 review) Its chats end; its saved chats, its "without asking" rules and its inbox go with it.
         ProjectChatStore.removeAll(in: id)
         for chat in ProjectSpaces.allChats where chat.projectSpaceID == id && chat.phase != .closed {
             ProjectSpaces.controller(of: chat)?.closeChat(chat, ask: false, reselect: false)
@@ -324,6 +322,7 @@ enum AereProjects {
         guard store !== self.store else { return }
         all = [:]
         self.store = store
+        migrateRemovedModes()
         Task { @MainActor in
             for record in await store.projects() where all[record.id] == nil {
                 all[record.id] = AereProject(record: record)
@@ -373,6 +372,25 @@ enum AereProjects {
             }
             store.setSpaceProjectFolder(spaceID: spaceID, path: nil)
         }
+    }
+
+    // MARK: One-time clean-up (Agent experience PR A, 2026-12-15)
+
+    /// Guards the clean-up below (one run per Mac; the keys are app-wide defaults, not per profile).
+    static let migratedV32Key = "aere.projects.migratedV32"
+    /// Keys of the coordinator modes removed in PR A ("Starts threads" / "Plans first", "Tell it when threads finish").
+    static let removedModeKeys = ["aere.projects.coordinatorMode", "aere.projects.coordinatorHears"]
+
+    /// The coordinator always has `start_thread` and always hears about its threads now: the per-project switches go.
+    /// A project that was "Plans first" gets `start_thread` back; nothing else about it changes.
+    @discardableResult
+    @MainActor static func migrateRemovedModes(_ given: UserDefaults? = nil) -> Bool {
+        let defaults = given ?? AereSettings.shared.defaults
+        guard !defaults.bool(forKey: migratedV32Key) else { return false }
+        for key in removedModeKeys { defaults.removeObject(forKey: key) }
+        defaults.set(true, forKey: migratedV32Key)
+        AgentPaneLog.notice("Removed the old coordinator mode settings")
+        return true
     }
 
     static func resetForTests() {

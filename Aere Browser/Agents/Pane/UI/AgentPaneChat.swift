@@ -570,7 +570,8 @@ final class AgentPaneChat {
     /// (Session history) One page of the agent's own sessions (all of them, wherever they ran). Throws when the chat
     /// isn't ready or the agent can't list them.
     func listSessions(cursor: String?) async throws -> AgentChatSessionPage {
-        guard let client, phase == .ready || phase == .running else {
+        // (History fix) A chat waiting for a run slot has its agent running too.
+        guard let client, phase == .ready || phase == .running || phase == .waiting else {
             throw AgentChatError.notReady("The chat isn't ready yet.")
         }
         guard canListSessions else { throw AgentChatError.notReady("\(choice.displayName) can't list its chats.") }
@@ -1017,6 +1018,17 @@ final class AgentPaneChat {
         guard let ticket else { return }
         self.ticket = nil
         AgentRunSlots.shared.finish(ticket)
+    }
+
+    /// (Agent experience PR A) The person renamed the chat (the page header, a thread row's Rename): one line, 80 at most.
+    func rename(_ newTitle: String) {
+        let line = AgentAttentionCaption.singleLine(newTitle, limit: 80)
+        guard !line.isEmpty, line != title else { return }
+        title = line
+        if projectSpaceID != nil {
+            ProjectCoordinator.persist(self)
+            ProjectSpaces.changed()
+        }
     }
 
     /// (Session history) The last chat gets the first message as its title when it has none yet.
