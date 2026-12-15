@@ -37,7 +37,7 @@ Audit (Easel selected): Back ⌘[, Forward ⌘], Reload ⌘R, Stop ⌘., Copy UR
 
 ## ClosedItemsStack API (for Notes)
 
-`ClosedItem`: `.tab(url:)`, `.archivedEasel(id:)`, `.pinnedEasel(id:)`. `ClosedItemsStack` (per window, memory only, limit 50): `push`, `pop`, `removeAll(where:)`, `tabURLs`, `isEmpty`, `count`, `items`, `limit`. `BrowserWindowController`: `closedItems`, `reopenClosedTab()` (pops synchronously, chains async work so quick repeats keep order, a stale entry is skipped and the next tried), `waitForReopens()` (test hook), `recentlyClosedURLs` (computed, tabs only). To add Notes: add a `case note(id: UUID)` to `ClosedItem`, push it where a note is closed, handle it in `BrowserWindowController.reopen(_:)`. Incognito pushes nothing for Easels.
+`ClosedItem`: `.tab(url:)`, `.archivedEasel(id:)`, `.pinnedEasel(id:)`. `ClosedItemsStack` (per window, memory only, limit 50): `push`, `pop`, `removeAll(where:)`, `tabURLs`, `isEmpty`, `count`, `items`, `limit`. `BrowserWindowController`: `closedItems`, `reopenClosedTab()` (pops synchronously, chains async work so quick repeats keep order, a stale entry is skipped and the next tried), `waitForReopens()` (test hook), `recentlyClosedURLs` (computed, tabs only). To add Notes: add a `case note(id: UUID)` to `ClosedItem`, push it where a note is closed, handle it in `WindowTabs.reopen(_:)`. Incognito pushes nothing for Easels.
 
 ## Performance (`EaselCanvasPerformanceE2ETests`)
 
