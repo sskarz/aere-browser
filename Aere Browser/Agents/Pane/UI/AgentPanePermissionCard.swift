@@ -148,12 +148,6 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
         }
     }
 
-    /// (Tests) Presses choice `index` as the person would.
-    func pressChoice(_ index: Int) {
-        guard let match = buttons.first(where: { $0.option.id == "choice.\(index)" }) else { return }
-        pressed(match.button)
-    }
-
     /// (Tests) Presses Send.
     func pressSend() { if let sendButton { sendPressed(sendButton) } }
 
@@ -321,8 +315,7 @@ enum AgentPanePermissionText {
         guard aereKinds.contains(kind) else { return nil }
         if let wrapped = mcpEnvelope(call) { return checked(wrapped.tool, wrapped.arguments) }
         let title = call.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pattern = #"^(?:mcp_+aere_+|aere[./:])?([a-z_]+)(?:\s*\((.*)\)|\s*(\{.*\}))?$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]),
+        guard let regex = aereTitlePattern,
               let match = regex.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
               let nameRange = Range(match.range(at: 1), in: title) else { return nil }
         let name = title[nameRange].lowercased()
@@ -343,6 +336,11 @@ enum AgentPanePermissionText {
         }
         return checked(name, arguments)
     }
+
+    /// (Perf) Compiled once: `aereTool` runs on every redraw of the working line and for every tool step shown.
+    private nonisolated static let aereTitlePattern = try? NSRegularExpression(
+        pattern: #"^(?:mcp_+aere_+|aere[./:])?([a-z_]+)(?:\s*\((.*)\)|\s*(\{.*\}))?$"#,
+        options: [.caseInsensitive, .dotMatchesLineSeparators])
 
     /// `tool` when it is one of Aere's (project or browser tools) and `arguments` are only ones it takes.
     private static func checked(_ tool: String, _ arguments: [String: Any]) -> String? {

@@ -11,7 +11,7 @@
 //  over ACP (its `configOptions`), and Aere never edits OpenCode's settings files (it only adds its skill to OpenCode's
 //  skills folder, as for every agent: `ProjectSkill`). OpenCode finds Ollama and LM Studio on
 //  their usual ports by itself, and reads the API keys from the variables it documents (ANTHROPIC_API_KEY, …): see
-//  `AgentPaneLauncher.openCodeEnvironment`.
+//  `AgentOpenCodeEnvironment` (AereAgentKit).
 //
 //  Finding it. OpenCode's installer (opencode.ai/install) puts the program at `~/.opencode/bin/opencode` and adds that
 //  folder to PATH in the shell's rc file; Homebrew links it into Homebrew's bin; `npm i -g opencode-ai` into npm's.

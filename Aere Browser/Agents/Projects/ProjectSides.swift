@@ -14,7 +14,7 @@
 //
 //  Identifiers (tests): the switch `aere.project.side` (value = "tabs" / "agents"), its halves `aere.project.side.tabs`
 //  and `aere.project.side.agents` (value "selected" or ""; the Agents half's help is the count waiting on the person),
-//  the first-run card `aere.project.empty` with `aere.project.start.<agent>` / `aere.project.setUpAgent`, the answer card
+//  the first-run card `aere.project.empty` with `aere.project.start.<agent>` / `aere.project.noAgent`, the answer card
 //  `aere.project.answerCard` with `aere.project.answer`, the desk `aere.project.desk` and its tabs `aere.project.deskTab.<uuid>`.
 //
 

@@ -59,8 +59,7 @@ final class FocusFilterController {
     private var remembered: [(window: WeakWindow, spaceID: UUID)] = []
     /// Tabs this filter muted (it unmutes only those, and only if they are still muted).
     private var mutedItems: Set<UUID> = []
-    /// How many times a filter was applied / cleared (tests read them).
-    private(set) var appliedCount = 0
+    /// How many times a filter was cleared (tests read it).
     private(set) var endedCount = 0
     private var muteWatcher: MuteWatcher?
     private var windowObserver: NSObjectProtocol?
@@ -89,7 +88,6 @@ final class FocusFilterController {
             end()
             return
         }
-        appliedCount += 1
         active = Applied(spaceID: spaceID, muteOthers: muteOthers)
         adoptNewWindows()
         // Windows the filter already moved follow a new filter, whatever profile it names.
@@ -139,7 +137,6 @@ final class FocusFilterController {
         mutedItems.removeAll()
         active = nil
         pending = nil
-        appliedCount = 0
         endedCount = 0
     }
 

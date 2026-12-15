@@ -38,7 +38,7 @@ nonisolated enum LinkCleaner {
 
     /// A rule that applies only on some sites (the host or a subdomain of it) and, optionally, some paths.
     struct SiteRule: Sendable {
-        /// Registrable names this rule covers, e.g. "youtube.com". `amazonStores` matches any `amazon.<tld>` store.
+        /// Registrable names this rule covers, e.g. "youtube.com". `matchesAnyAmazonStore` matches any `amazon.<tld>` store.
         var hosts: [String]
         var matchesAnyAmazonStore = false
         /// Only on paths containing one of these (empty = every path).

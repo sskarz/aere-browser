@@ -647,35 +647,6 @@ final class LibraryListView: NSScrollView {
 
 // MARK: - Small pictures
 
-/// A hand-drawn glyph at a fixed size (a row's leading picture).
-final class LibraryGlyphView: ScribbleDrawnView {
-    let glyph: ScribbleGlyph
-    private let seed: Int
-
-    init(glyph: ScribbleGlyph, seed: Int) {
-        self.glyph = glyph
-        self.seed = seed
-        super.init(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
-        setAccessibilityElement(false)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        ctx.addPath(glyph.path(in: bounds.insetBy(dx: 3, dy: 3), seed: seed))
-        ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
-        ctx.setLineWidth(1.6)
-        ctx.setLineCap(.round)
-        ctx.setLineJoin(.round)
-        ctx.strokePath()
-    }
-}
-
 /// An Easel drawn small: its strokes and cards from an `EaselPreview`, inside a hand-drawn paper box. Draws only the
 /// preview's few shapes; an empty Easel shows the Easel glyph.
 final class EaselThumbView: ScribbleDrawnView {
@@ -810,8 +781,6 @@ class LibraryRowView: PressableRowView, NSDraggingSource {
     var contextMenu: (() -> NSMenu?)?
     /// A file a drag carries out of the row (to Finder, the Desktop, another app).
     var dragFileURL: URL?
-    /// Drags started from the row (tests).
-    private(set) var dragsStarted = 0
     /// A pill shown only while the row is pointed at (and always to VoiceOver).
     private(set) var pill: ScribbleNSButton?
     private var mouseDownPoint: NSPoint?
@@ -895,7 +864,6 @@ class LibraryRowView: PressableRowView, NSDraggingSource {
     /// Starts dragging `file` out of the row (a real drag from `mouseDragged`, or a test's event).
     @discardableResult
     func beginFileDrag(_ file: URL, event: NSEvent) -> NSDraggingSession? {
-        dragsStarted += 1
         return beginDraggingSession(with: [fileDraggingItem(file)], event: event, source: self)
     }
 
@@ -1299,11 +1267,6 @@ final class LibraryThumbnails {
     private let pictures = NSCache<NSString, NSImage>()
     private var waiting: [String: [(NSImage?) -> Void]] = [:]
     private var previews: [String: EaselPreview] = [:]
-    /// Pictures decoded and previews built (tests).
-    private(set) var decodedPictures = 0
-    private(set) var builtPreviews = 0
-    private(set) var previewCacheHits = 0
-
     static let previewLimit = 400
     static let thumbnailPixels = 220
     static let detailPixels = 440
@@ -1327,7 +1290,6 @@ final class LibraryThumbnails {
             guard let self else { return }
             let image = decoded.map { NSImage(cgImage: $0.image, size: NSSize(width: $0.image.width, height: $0.image.height)) }
             if let image { self.pictures.setObject(image, forKey: key as NSString) }
-            self.decodedPictures += image == nil ? 0 : 1
             let callbacks = self.waiting.removeValue(forKey: key) ?? []
             callbacks.forEach { $0(image) }
         }
@@ -1349,14 +1311,10 @@ final class LibraryThumbnails {
     /// draws without reading the document again.
     func preview(id: UUID, revision: Date, document: @autoclosure () -> EaselDocument) -> EaselPreview {
         let key = "\(id.uuidString)@\(revision.timeIntervalSince1970)"
-        if let cached = previews[key] {
-            previewCacheHits += 1
-            return cached
-        }
+        if let cached = previews[key] { return cached }
         if previews.count >= Self.previewLimit { previews.removeAll(keepingCapacity: true) }
         let built = EaselPreview(document())
         previews[key] = built
-        builtPreviews += 1
         return built
     }
 

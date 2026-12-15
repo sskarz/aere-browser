@@ -47,16 +47,8 @@ final class RecordingExtensionNotificationSink: ExtensionNotificationSink {
         deliveries.append(notification)
     }
 
-    func update(_ notification: ExtensionNotificationRecord) {
-        if let idx = current.firstIndex(where: {
-            $0.extensionID == notification.extensionID && $0.notificationID == notification.notificationID
-        }) {
-            current[idx] = notification
-        } else {
-            current.append(notification)
-        }
-        deliveries.append(notification)
-    }
+    /// Same bookkeeping as a first delivery: replace in place (or add) and record it.
+    func update(_ notification: ExtensionNotificationRecord) { deliver(notification) }
 
     func clear(extensionID: UUID, notificationID: String) {
         let matched = current.filter { $0.extensionID == extensionID && $0.notificationID == notificationID }

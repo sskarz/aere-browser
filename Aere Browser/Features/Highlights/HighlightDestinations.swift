@@ -5,8 +5,8 @@
 //  (Reading round 2026-12-10) What a window does with highlights: the Edit Highlight card, this page's Highlights
 //  card, Send to Note (a new note: the quote in italics, its note, then "— " and the page title linked to the page),
 //  Add to Easel (a text card per highlight: the quote, then the page title and address; new, last used or a chosen
-//  Easel, like the page clip), and opening a highlight from the Library (its tab, or a new one, scrolled to it once
-//  the page has found it). Notes and Easels are refused in private windows.
+//  Easel, like the page clip). Notes and Easels are refused in private windows. (2026-12-14: the Library drawer no
+//  longer lists highlights, so its "open a highlight" entry point is gone.)
 //
 
 import AppKit
@@ -212,23 +212,5 @@ extension BrowserWindowController {
         workspace.noteActivity(easel.id)
         reloadSidebar()
         return easel.title
-    }
-
-    // MARK: Opening one (the Library)
-
-    /// Its page's tab in this Space if one is open (selected), else a new tab; scrolled to it once found.
-    func openHighlight(_ record: HighlightRecord) {
-        guard let url = record.pageURL else { return AereSound.beep() }
-        let controller = HighlightsController.shared
-        let match = workspace.visibleTabItems(in: currentSpace).first { item in
-            item.kind == .tab && (item.tab?.state.url ?? item.url).flatMap(HighlightPageKey.key(for:)) == record.pageKey
-        }
-        dismissOverlay()
-        if let match {
-            selectTab(id: match.id)
-            if let tab = workspace.items[match.id]?.tab as? WebKitTab { controller.scroll(tab: tab, to: record.id) }
-        } else if let tab = openTab(url: url) as? WebKitTab {
-            controller.tabState(for: tab).pendingScroll = record.id
-        }
     }
 }

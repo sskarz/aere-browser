@@ -145,7 +145,8 @@ struct ProjectThreadsModel: Equatable {
                                        lastMessage: String?, fallback: String?) -> String {
         func clean(_ text: String?, plain: Bool = true) -> String? {
             guard let text else { return nil }
-            let first = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+            // (Perf) The first non-empty line, without cutting the rest of a long message into lines.
+            let first = text.split(maxSplits: 1, whereSeparator: \.isNewline).first.map(String.init) ?? ""
             let line = (plain ? plainText(first) : first).trimmingCharacters(in: .whitespaces)
             return line.isEmpty ? nil : line
         }
@@ -157,15 +158,19 @@ struct ProjectThreadsModel: Equatable {
     /// README.md"; a heading's "#", list marks, `code` ticks and **bold** stars go.
     nonisolated static func plainText(_ line: String) -> String {
         var text = line
-        if let links = try? NSRegularExpression(pattern: #"!?\[([^\]]*)\]\([^)]*\)"#) {
+        if let links = linkPattern {
             text = links.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$1")
         }
-        if let marks = try? NSRegularExpression(pattern: #"^\s*(#{1,6}\s+|[-*+]\s+|>\s*)"#) {
+        if let marks = markPattern {
             text = marks.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
         }
         text = text.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "__", with: "").replacingOccurrences(of: "`", with: "")
         return text
     }
+
+    /// (Perf) Compiled once: `plainText` runs for every thread row on every refresh of the threads panel.
+    private nonisolated static let linkPattern = try? NSRegularExpression(pattern: #"!?\[([^\]]*)\]\([^)]*\)"#)
+    private nonisolated static let markPattern = try? NSRegularExpression(pattern: #"^\s*(#{1,6}\s+|[-*+]\s+|>\s*)"#)
 
     /// What a working thread does now: its running tool ("Running npm test"), from the last activity of its chat.
     @MainActor
@@ -192,6 +197,10 @@ struct ProjectThreadsModel: Equatable {
 
     // MARK: PRs and branches
 
+    /// (Perf) Built once, not on every call (a regex literal is compiled again for each new instance).
+    private nonisolated static let pullLinkPattern = #/https:\/\/github\.com\/[\w.\-]+\/[\w.\-]+\/pull\/(\d+)/#
+    private nonisolated static let pullNumberPattern = #/(?:^|[\s(\[])(?:PR\s*)?#(\d{1,6})\b/#
+
     /// PR numbers in `texts` (newest text last): GitHub pull links first (with their URL), then "PR #110" / "#110".
     nonisolated static func pullRequests(in texts: [String], limit: Int = 3) -> [PullRequest] {
         var found: [PullRequest] = []
@@ -203,11 +212,16 @@ struct ProjectThreadsModel: Equatable {
             }
         }
         for text in texts.reversed() {
-            for match in text.matches(of: /https:\/\/github\.com\/[\w.\-]+\/[\w.\-]+\/pull\/(\d+)/) {
-                if let number = Int(match.1) { add(PullRequest(number: number, url: URL(string: String(match.0)))) }
+            // (Perf) A text with no link / no "#" can't match: most last messages skip the (slow) regex scans.
+            if text.contains("github.com/") {
+                for match in text.matches(of: pullLinkPattern) {
+                    if let number = Int(match.1) { add(PullRequest(number: number, url: URL(string: String(match.0)))) }
+                }
             }
-            for match in text.matches(of: /(?:^|[\s(\[])(?:PR\s*)?#(\d{1,6})\b/) {
-                if let number = Int(match.1) { add(PullRequest(number: number, url: nil)) }
+            if text.contains("#") {
+                for match in text.matches(of: pullNumberPattern) {
+                    if let number = Int(match.1) { add(PullRequest(number: number, url: nil)) }
+                }
             }
             if found.count >= limit { break }
         }

@@ -146,9 +146,8 @@ final class HandoffController {
     private var work: DispatchWorkItem?
     private var binding: ObservationLoop?
     private var lastPublished: (url: URL, title: String)?
-    /// Publishes and clears sent to the sink since launch (tests).
+    /// Publishes sent to the sink since launch (tests).
     private(set) var publishCount = 0
-    private(set) var clearCount = 0
 
     private init() {
         let options = AereLaunchOptions.current
@@ -222,7 +221,6 @@ final class HandoffController {
         guard let page = currentPage() else {
             guard lastPublished != nil else { return }
             lastPublished = nil
-            clearCount += 1
             sink.clear()
             return
         }
@@ -241,7 +239,6 @@ final class HandoffController {
         keyController = nil
         lastPublished = nil
         publishCount = 0
-        clearCount = 0
         recorder?.reset()
         HandoffPolicy.allowsLoopbackForTests = false
         Self.debounce = 0.15

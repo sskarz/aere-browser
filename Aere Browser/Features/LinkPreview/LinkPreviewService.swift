@@ -99,7 +99,6 @@ final class LinkPreviewService {
     private(set) var fetchCount = 0
     private(set) var cacheHitCount = 0
     private(set) var openTabUseCount = 0
-    private(set) var modelRequestCount = 0
 
     private let ai: @MainActor () -> AIService
 
@@ -180,7 +179,6 @@ final class LinkPreviewService {
                                          AIUntrustedBlock(label: "page text", text: text)]),
             priority: .hoverPreview, isIncognito: false, language: page.language,
             deadline: Date().addingTimeInterval(20))
-        modelRequestCount += 1
         do {
             let answer = try await service.generate(request, as: LinkPreviewAnswer.self)
             guard let content = LinkPreviewContent.make(from: answer, title: title.isEmpty ? (url.host(percentEncoded: false) ?? "") : title,

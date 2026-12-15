@@ -31,7 +31,7 @@ final class HighlightsController: AerePageFeature {
         var hasSelection = false
         /// The highlight under the last right-click (Edit / Remove Highlight).
         var contextID: UUID?
-        /// Scroll to this highlight once it is found (opened from the Library), for a short while only.
+        /// Scroll to this highlight once it is found (a jump from the Highlights card), for a short while only.
         var pendingScroll: UUID? { didSet { pendingScrollAt = pendingScroll == nil ? nil : Date() } }
         var pendingScrollAt: Date?
         /// Follows the tab's address between commits (a pushState changes it without a commit).
@@ -186,22 +186,6 @@ final class HighlightsController: AerePageFeature {
         pages[PageID(profileID: profileID, pageKey: pageKey)] ?? []
     }
 
-    /// Every highlight of a persistent profile, newest first (the Library).
-    func allRecords(profileID: UUID) async -> [HighlightRecord] {
-        guard let store = storeOverride ?? AereAppController.shared.workspace?.store else { return [] }
-        var list = await store.allHighlights(profileID: profileID)
-        // Writes still queued behind the read are in memory: memory wins.
-        var byID = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        for (page, records) in pages where page.profileID == profileID {
-            for record in records { byID[record.id] = record }
-        }
-        let deleted = recentlyDeleted
-        list = byID.values.filter { !deleted.contains($0.id) }
-        return list.sorted { $0.createdAt != $1.createdAt ? $0.createdAt > $1.createdAt : $0.id.uuidString < $1.id.uuidString }
-    }
-
-    private var recentlyDeleted: Set<UUID> = []
-
     func record(_ id: UUID) -> HighlightRecord? {
         for list in pages.values { if let found = list.first(where: { $0.id == id }) { return found } }
         return nil
@@ -243,7 +227,6 @@ final class HighlightsController: AerePageFeature {
     func remove(_ record: HighlightRecord) {
         let page = page(of: record)
         pages[page]?.removeAll { $0.id == record.id }
-        recentlyDeleted.insert(record.id)
         if !incognitoProfiles.contains(record.profileID) {
             (storeOverride ?? AereAppController.shared.workspace?.store)?.deleteHighlight(id: record.id)
         }
@@ -256,12 +239,11 @@ final class HighlightsController: AerePageFeature {
         notify()
     }
 
-    /// Removes a highlight known only from the store (the Library lists pages that aren't loaded).
+    /// Removes a highlight that may be known only from the store (its page isn't loaded).
     func removeStored(_ record: HighlightRecord) {
         if pages[page(of: record)] != nil {
             remove(record)
         } else {
-            recentlyDeleted.insert(record.id)
             (storeOverride ?? AereAppController.shared.workspace?.store)?.deleteHighlight(id: record.id)
             notify()
         }
@@ -294,9 +276,6 @@ final class HighlightsController: AerePageFeature {
     static func offersAgent(_ tab: WebKitTab) -> Bool {
         AereSettings.shared.agentsEnabled && !(window(for: tab)?.isIncognito ?? true)
     }
-
-    /// Selections sent to the Agent pane from the popup (tests).
-    private(set) var sentToAgent = 0
 
     /// Answers one message of the page script. `nil` replies are fine for every kind.
     func handle(_ body: [String: Any], webView: AereWebView, frame: WKFrameInfo) async -> Any? {
@@ -356,7 +335,6 @@ final class HighlightsController: AerePageFeature {
                   let window = Self.window(for: tab) else { return nil }
             let title = (body["title"] as? String).map { AgentPaneContext.line($0) } ?? ""
             window.agentPaneController.attachSelection(text, url: address, title: title)
-            sentToAgent += 1
             return nil
         case "context":
             guard let has = body["has"] as? Bool else { return reject() }
@@ -550,7 +528,6 @@ final class HighlightsController: AerePageFeature {
         tabStates = [:]
         pages = [:]
         loading = [:]
-        recentlyDeleted = []
         incognitoProfiles = []
         lastNotice = nil
         lastCreated = nil

@@ -157,10 +157,17 @@ enum AgentPaneRecentChats {
 
     @MainActor
     static func load() -> [AgentPaneLastChat] {
-        guard let data = AereSettings.shared.defaults.data(forKey: defaultsKey), data.count <= 64 * 1024,
-              let list = try? JSONDecoder().decode([AgentPaneLastChat].self, from: data) else { return [] }
-        return Array(list.filter { !$0.sessionID.isEmpty }.prefix(maxKept))
+        guard let data = AereSettings.shared.defaults.data(forKey: defaultsKey), data.count <= 64 * 1024 else { return [] }
+        // (Perf) Every sidebar refresh of every window reads the list: the same bytes aren't decoded again.
+        if let cached = decoded, cached.data == data { return cached.list }
+        guard let list = try? JSONDecoder().decode([AgentPaneLastChat].self, from: data) else { return [] }
+        let kept = Array(list.filter { !$0.sessionID.isEmpty }.prefix(maxKept))
+        decoded = (data, kept)
+        return kept
     }
+
+    /// The last bytes read and what they decoded to.
+    @MainActor private static var decoded: (data: Data, list: [AgentPaneLastChat])?
 
     /// Puts `chat` first (an older record of the same session goes).
     @MainActor

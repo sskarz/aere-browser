@@ -351,8 +351,6 @@ final class ProjectFolderRowView: FlippedDrawnView {
         needsDisplay = true
     }
 
-    var modeLine: String { modeLabel.stringValue }
-
     var preferredHeight: CGFloat { modeLabel.stringValue.isEmpty ? 44 : 58 }
 
     /// The `···` menu.

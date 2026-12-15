@@ -64,12 +64,6 @@ nonisolated public struct AgentAccountOption: Sendable, Identifiable, Hashable {
     public let actionTitle: String
 }
 
-nonisolated public struct AgentLocalModelPreset: Sendable, Hashable {
-    public let id: String
-    public let title: String
-    public let url: String
-}
-
 nonisolated public enum AgentAccountCatalog {
     /// The account name used for every provider (one account per provider per profile).
     public static let defaultAccount = "default"
@@ -115,11 +109,6 @@ nonisolated public enum AgentAccountCatalog {
     public static let claudeNote = "Claude: uses your installed Claude Code. There is no sign-in button, because Claude Code signs itself in."
     public static let copilotNote = "Copilot: uses the sign-in of its own command line tool (run its login once in Terminal)."
     public static let openCodeNote = "OpenCode: uses the keys and the local model saved here (it and the commands it runs can read those keys), and finds Ollama or LM Studio on this Mac by itself."
-
-    public static let localPresets: [AgentLocalModelPreset] = [
-        AgentLocalModelPreset(id: "ollama", title: "Ollama", url: "http://127.0.0.1:11434"),
-        AgentLocalModelPreset(id: "lmstudio", title: "LM Studio", url: "http://127.0.0.1:1234"),
-    ]
 
     // MARK: - Keys
 

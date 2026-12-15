@@ -123,14 +123,6 @@ extension AereStore {
         }
     }
 
-    /// Every highlight of a profile, newest first, at most `limit` (the Library).
-    func allHighlights(profileID: UUID, limit: Int = 20_000) async -> [HighlightRecord] {
-        await read([]) { db in
-            try db.rows("SELECT \(Self.highlightColumns) FROM highlights WHERE profile_id = ? ORDER BY created_at DESC, id LIMIT ?",
-                        [.uuid(profileID), .int(limit)], Self.highlightRecord)
-        }
-    }
-
     /// Inserts or replaces one highlight (a new one, a colour or a note change).
     func saveHighlight(_ record: HighlightRecord) {
         write("saveHighlight") { db in
