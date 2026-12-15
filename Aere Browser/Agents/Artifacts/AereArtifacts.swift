@@ -358,6 +358,7 @@ enum AereArtifacts {
         all = [:]
         versions = [:]
         self.store = store
+        ArtifactThumbnailer.start()
         let storage = storage
         Task.detached(priority: .utility) { ArtifactFiles.sweepIncoming(storage: storage) }
         Task { @MainActor in
