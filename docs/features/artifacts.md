@@ -70,6 +70,38 @@ Offered to every Agent pane chat: `create_artifact`, `update_artifact`, `edit_ar
 - Aere's script (page errors, the link under the pointer) runs in a content world of its own. The page can't see it or its message handler.
 - **What is left:** a page can put text in the address of a request to one of the allowed CDNs.
 
+## Comments
+
+The person presses **Comment** in the viewer (beside the chat or in the tab), clicks something or selects words, and writes a note. Unsent comments sit in the tray under the artifact until they are sent or removed.
+
+| File | What |
+|---|---|
+| `ArtifactComments.swift` | `ArtifactCommentAnchor` (what a pin is on), `ArtifactComment` (and its message), and the main-actor store |
+| `ArtifactCommentScript.swift` | Aere's script: what is under a point, the words between two points, where the pins are now |
+| `ArtifactCommentOverlay.swift`, `ArtifactCommentTray.swift` | The native outline, pins, note and button; the tray |
+| `ArtifactCommentsController.swift` | One viewer's comment mode |
+| `ArtifactCommentSending.swift` | Who comments can go to, and sending them |
+
+- **The page can't see it.** The outline, pins and note are native views over the web view, and they take every click in comment mode. WebKit is told to send the page only scrolling (`_setIgnoresNonWheelEvents:`); without that switch a page would still notice the pointer moving. The script runs in its own content world and only reads.
+- **The page isn't trusted.** The script takes DOM getters from the prototypes, so a field named `parentElement` can't answer for the page. `ArtifactCommentAnchor(page:)` checks every answer: known words for the kind, a plain selector, finite numbers, and text on one line of at most 80 characters (200 for a selection) with its quotation marks made single.
+- **Pins** follow scrolling, resizing and the width menu. A picture, a drawing without words or an empty part of the page gets a position ("At 40% across, 25% down the picture"). After an update a pin finds its element again by selector and words. If it can't, the comment stays in the tray as "not on this version".
+- **Send** posts one message through the chat's own `send`, as if the person had typed it:
+
+  ```
+  Comments on a4 · Pricing page (v3):
+  1. On the heading “Simple pricing for teams”: make it shorter.
+  2. On the button “Start free” (a.cta, 2nd): this should be red.
+  ```
+
+  The selector shows when the words alone don't tell which element. A comment made on an older version than the header's says so: `(v2)`.
+- **Who gets it:** the maker, else the coordinator. ▾ also offers every running thread. Outside projects, only the chat that made the artifact. A chat that is asleep is started again first. One that is working, waiting for an answer or stopped gets nothing: the comments stay and the tray says why.
+- **Done:** when an agent saves a new version, everything sent before is done and leaves the tray. The person's own "Make v2 the Latest" doesn't count.
+- Rows are in `artifact_comments` (draft, sent or done), at most 50 unsent per artifact and 2,000 characters each. They go with their artifact, and stay when its delete is undone. Clear and × have an 8 s Undo.
+
+Ids: `aere.artifact.comment` (the button); `aere.artifact.comments.overlay`, `.pin.<n>`, `.note`, `.note.field`, `.note.save`, `.note.cancel`, `.note.remove`; `.tray`, `.row.<n>`, `.sent.<n>` (each with `.remove`), `.caption`, `.clear`, `.send`, `.pick`; `aere.menu.artifact.comments.to.<t3|coordinator|chat>`; `aere.artifactCommentsClearedToast`, `.undo`.
+
+Tests: `ArtifactCommentsUnitTests`, `AgentPaneE2ETests+ArtifactComments.swift`.
+
 ## Limits (`ArtifactLimits`)
 
 | Limit | Value |
