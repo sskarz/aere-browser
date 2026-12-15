@@ -1,0 +1,219 @@
+@testable import Aere_Browser
+import AppKit
+import Foundation
+
+/// A tab with no web view: it keeps a back/forward list and does what `BrowserTabHandle` promises, so a `Workspace` can
+/// be driven without WebKit. Loads finish when the test says so (`FakeTabEngine.finishLoads`), never on a timer.
+final class FakeTab: BrowserTabHandle {
+    /// The back/forward list, as `captureInteractionState` stores it.
+    struct History: Codable, Equatable {
+        var urls: [URL]
+        var index: Int
+        var current: URL? { urls.indices.contains(index) ? urls[index] : nil }
+    }
+
+    let id: UUID
+    let profile: TabProfile
+    let state = TabWebState()
+    let contentView: NSView? = nil
+    let openerID: UUID?
+    weak var host: TabHost?
+    private(set) var isLoaded = false
+    private(set) var isClosed = false
+    var pageZoom = 1.0
+    var spaceID: UUID?
+    /// The page plays sound or holds typed text: it must not be put to sleep.
+    var isBusy = false
+    private var history: History
+    private var pendingURL: URL?
+    private var isRestoring = false
+
+    init(id: UUID, profile: TabProfile, spaceID: UUID?, url: URL?, title: String, interactionState: Data?, openerID: UUID?) {
+        self.id = id
+        self.profile = profile
+        self.spaceID = spaceID
+        self.openerID = openerID
+        let saved = interactionState.flatMap { try? JSONDecoder().decode(History.self, from: $0) }
+        history = saved ?? History(urls: [], index: -1)
+        isRestoring = saved?.current != nil
+        state.url = saved?.current ?? url
+        state.title = title
+    }
+
+    /// What the page at `url` is called.
+    static func title(of url: URL) -> String { "Page \(url.host() ?? "")\(url.path())" }
+
+    func wake() {
+        guard !isLoaded, !isClosed else { return }
+        isLoaded = true
+        state.isHibernated = false
+        if let url = history.current ?? state.url { begin(url) }
+    }
+
+    func load(_ url: URL) {
+        guard !isClosed else { return }
+        isLoaded = true
+        isRestoring = false
+        begin(url)
+    }
+
+    private func begin(_ url: URL) {
+        pendingURL = url
+        state.url = url
+        state.isLoading = true
+    }
+
+    /// Commits and finishes the load that is under way, telling the host as WebKit does.
+    func finishLoad() {
+        guard !isClosed, isLoaded, let url = pendingURL else { return }
+        pendingURL = nil
+        if history.current != url {
+            history.urls = Array(history.urls.prefix(history.index + 1)) + [url]
+            history.index = history.urls.count - 1
+        }
+        state.currentItemURL = url
+        state.canGoBack = history.index > 0
+        state.canGoForward = history.index + 1 < history.urls.count
+        host?.tabDidCommitNavigation(self)
+        state.title = Self.title(of: url)
+        state.isLoading = false
+        host?.tabDidFinishNavigation(self)
+    }
+
+    private func go(_ offset: Int) {
+        guard isLoaded, history.urls.indices.contains(history.index + offset) else { return }
+        history.index += offset
+        begin(history.urls[history.index])
+    }
+
+    func goBack() { go(-1) }
+    func goForward() { go(1) }
+    func reload() { if isLoaded, let url = history.current { begin(url) } }
+    func stopLoading() { pendingURL = nil; state.isLoading = false }
+    func recoverFromCrash() { reload() }
+    func setAudioMuted(_ muted: Bool) { state.isAudioMuted = muted }
+
+    func captureInteractionState() -> Data? {
+        guard history.current != nil else { return nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return try? encoder.encode(history)
+    }
+
+    func checkCanHibernate(_ completion: @escaping @MainActor (Bool) -> Void) { completion(!isBusy) }
+    func checkCanSleep(_ completion: @escaping @MainActor (Bool) -> Void) { completion(!isBusy) }
+
+    func hibernate() {
+        guard isLoaded else { return }
+        stopLoading()
+        isLoaded = false
+        isRestoring = history.current != nil
+        state.isHibernated = true
+        state.currentItemURL = nil
+    }
+
+    func consumeSessionRestoreFlag() -> Bool {
+        defer { isRestoring = false }
+        return isRestoring
+    }
+
+    func close() {
+        stopLoading()
+        isLoaded = false
+        isClosed = true
+    }
+}
+
+/// Makes `FakeTab`s and remembers every one it made, so a test can tell a closed tab from one that was lost open.
+final class FakeTabEngine: TabEngine {
+    private(set) var tabs: [FakeTab] = []
+    var openTabs: [FakeTab] { tabs.filter { !$0.isClosed } }
+    let downloads = DownloadCenter(directory: FileManager.default.temporaryDirectory)
+    /// Profiles whose website data was removed while a tab still used it (WebKit refuses to delete such a store).
+    private(set) var dataRemovedUnderOpenTabs: [UUID] = []
+
+    func makeTab(id: UUID, profile: TabProfile, spaceID: UUID?, url: URL?, title: String, interactionState: Data?,
+                 load: Bool) -> BrowserTabHandle {
+        add(FakeTab(id: id, profile: profile, spaceID: spaceID, url: url, title: title,
+                    interactionState: interactionState, openerID: nil), load: load)
+    }
+
+    /// A tab a page opened (`window.open`, a ⌘-click): it is already loading when the host hears of it.
+    func makePopup(of opener: FakeTab, url: URL) -> FakeTab {
+        add(FakeTab(id: UUID(), profile: opener.profile, spaceID: opener.spaceID, url: url, title: "",
+                    interactionState: nil, openerID: opener.id), load: true)
+    }
+
+    private func add(_ tab: FakeTab, load: Bool) -> FakeTab {
+        tabs.removeAll(where: \.isClosed)
+        tabs.append(tab)
+        if load { tab.wake() }
+        return tab
+    }
+
+    func finishLoads() {
+        for tab in openTabs { tab.finishLoad() }
+    }
+
+    func releaseProfile(_ profileID: UUID) {}
+
+    func removeWebsiteData(for profile: TabProfile, completion: @escaping @MainActor (Error?) -> Void) {
+        if openTabs.contains(where: { $0.profile.id == profile.id }) { dataRemovedUnderOpenTabs.append(profile.id) }
+        completion(nil)
+    }
+
+    func favicon(for url: URL?, profile: TabProfile) -> NSImage? { nil }
+    func clearWebsiteData(for profile: TabProfile, siteData: Bool, cache: Bool, since: Date?) async {}
+    func forgetWebsiteData(for profile: TabProfile, site: String) async -> [String] { [] }
+}
+
+/// The part of a browser window a `Workspace` asks about: which Space is in front, what is selected and shown.
+/// What to select after a close is `BrowserWindowController`'s own rule, so it isn't copied here: the selection is
+/// cleared instead.
+final class FakeWindow: WorkspaceObserver {
+    var currentSpaceID: UUID
+    var selectedItemID: UUID?
+    private unowned let workspace: Workspace
+    /// A page asked to close, and what does the closing (the runner, which knows what a close should change).
+    var onCloseRequest: ((UUID) -> Void)?
+
+    init(workspace: Workspace) {
+        self.workspace = workspace
+        currentSpaceID = workspace.defaultSpace.id
+        selectedItemID = nil
+    }
+
+    var displayedItemIDs: [UUID] {
+        guard let selectedItemID else { return [] }
+        guard let group = workspace.splitGroup(containing: selectedItemID), group.spaceID == currentSpaceID else {
+            return [selectedItemID]
+        }
+        return group.itemIDs
+    }
+
+    let neighbourWarmIDs: Set<UUID> = []
+    let previewedItemIDs: Set<UUID> = []
+
+    func select(_ id: UUID) {
+        guard let item = workspace.items[id], item.kind != .folder, let space = workspace.space(currentSpaceID),
+              workspace.isItem(item, visibleIn: space) else { return }
+        selectedItemID = id
+        workspace.noteActivity(id)
+        workspace.setSelectedItem(id, in: space)
+        for shown in displayedItemIDs { workspace.items[shown].flatMap { workspace.tab(for: $0) }?.wake() }
+    }
+
+    func workspaceDidChange(_ workspace: Workspace) {
+        if workspace.space(currentSpaceID) == nil {
+            currentSpaceID = workspace.defaultSpace.id
+            selectedItemID = nil
+        }
+        guard let id = selectedItemID, let space = workspace.space(currentSpaceID) else { return }
+        if !(workspace.items[id].map { workspace.isItem($0, visibleIn: space) } ?? false) { selectedItemID = nil }
+    }
+
+    func workspace(_ workspace: Workspace, shouldSelect itemID: UUID) { select(itemID) }
+    func workspace(_ workspace: Workspace, closeRequestedFor itemID: UUID) { onCloseRequest?(itemID) }
+    func workspace(_ workspace: Workspace, peek url: URL, from itemID: UUID) {}
+    func workspace(_ workspace: Workspace, mediaDidChangeFor itemID: UUID) {}
+}

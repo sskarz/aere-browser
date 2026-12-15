@@ -36,6 +36,8 @@ enum BrowserShortcut: Hashable {
     case recentTabs, recentTabsBackward
     case duplicateTab
     case toggleAgentPane
+    case flipProjectSide
+    case toggleProjectPanel, searchThreads
     case selectSpace(Int)
 }
 

@@ -5446,3 +5446,51 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `Aere_BrowserApp.swift` (`launch()`), `Features/AppSignIn/AppSignInCenter.swift` (`workspaceDidOpen`).
 - **Fix / Mitigation:** Waiting slips open in a `defer` at the end of the launch, on top of whatever it opened. Lesson: check new windows in the play-test with screenshots, not only through the DOM.
 - **Verification:** play-test with `--app-sign-in-with-windows` (slip opens over the restored window).
+
+### 2206. Removing a folder lost its tabs' back/forward lists (2026-12-15, random test)
+- **Area:** Persistence
+- **Symptom:** Remove Folder (keep what is in it), then a force quit: sleeping tabs that were inside came back without their back/forward list, on their pinned address.
+- **Root Cause:** `ungroupFolder` deleted the folder's row before saving its contents in their new place. `sidebar_items.parent_id` cascades, so the rows inside went too, and the save that followed wrote them again without `interaction_state`.
+- **Files / Symbols:** `Features/Workspace/Workspace.swift` (`ungroupFolder`).
+- **Fix / Mitigation:** The contents are saved first, then the folder's row is deleted. Lesson: with `ON DELETE CASCADE`, move the children out before deleting the parent.
+- **Verification:** `WorkspaceFoundBugsUnitTests.testRemovingAFolderKeepsItsTabsBackForwardList`.
+
+### 2207. Undoing a Tidy could be lost at the next launch (2026-12-15, random test)
+- **Area:** Persistence
+- **Symptom:** Tidy Tabs removed a folder it emptied; Undo put it back on screen, but after a relaunch the folder and its tabs were wrong or missing.
+- **Root Cause:** `undoTidy` saved rows in no particular order. A tab saved before its folder's row breaks the foreign key and the whole save is rolled back. The order came from a Dictionary, so it only happened sometimes.
+- **Files / Symbols:** `Features/TidyTabs/WorkspaceTidy.swift` (`undoTidy`).
+- **Fix / Mitigation:** Folders are saved first. Lesson: save parents before children whenever rows are made again.
+- **Verification:** `WorkspaceFoundBugsUnitTests.testUndoingATidyBringsBackARemovedFolderForGood`.
+
+### 2208. An archived Easel's drawing was deleted with its Space (2026-12-15, random test)
+- **Area:** Persistence
+- **Symptom:** Archive an Easel, delete the Space it came from: it stayed listed in the archive, but Restore did nothing. The same happened when its Space had moved to another profile and that profile was deleted.
+- **Root Cause:** `easels.space_id` cascades from `spaces`, while the archive row belongs to the profile and stays.
+- **Files / Symbols:** `Persistence/AereStore.swift` (`deleteSpace`, `deleteProfile`, `readEasels`), `EaselRecord.spaceID` (now optional).
+- **Fix / Mitigation:** An archived Easel's `space_id` is set to NULL before its Space goes. Deleting its own profile deletes the drawing. Drawings already lost this way can't be brought back.
+- **Verification:** `WorkspaceFoundBugsUnitTests.testAnArchivedSketchbookOutlivesItsSpace`, `testAnArchivedSketchbookOutlivesTheProfileItsSpaceMovedTo`, `testDeletingAProfileDeletesTheDrawingsThatOutlivedTheirSpace`.
+
+### 2209. Undoing Delete Folder brought it back in the wrong profile (2026-12-15, random test)
+- **Area:** Workspace model
+- **Symptom:** Delete a folder, change its Space's profile, undo: the folder's tabs opened with the old profile's website data inside a Space of the new one.
+- **Root Cause:** `restoreFolder` made the rows again with the profile they were deleted with.
+- **Files / Symbols:** `Features/Workspace/Workspace.swift` (`restoreFolder`).
+- **Fix / Mitigation:** Restored rows follow their Space's profile (`rebind`), and the old profile no longer has to exist.
+- **Verification:** `WorkspaceFoundBugsUnitTests.testAFolderBroughtBackJoinsItsSpacesNewProfile`, `testAFolderComesBackAfterItsOldProfileIsDeleted`.
+
+### 2210. A favorite split in one Space couldn't be split in another (2026-12-15, random test)
+- **Area:** Split View
+- **Symptom:** Splitting a tab with a favorite that was already in a Split View of another Space: the drop was accepted and nothing appeared, because the tab joined the other Space's split.
+- **Root Cause:** `addToSplit` used the favorite's group whatever Space it was in.
+- **Files / Symbols:** `Features/Workspace/Workspace.swift` (`addToSplit`).
+- **Fix / Mitigation:** Only a group of this Space is joined; otherwise the favorite leaves the other one, as a tab that joins a split does.
+- **Verification:** `WorkspaceFoundBugsUnitTests.testAFavoriteSplitInOneSpaceCanBeSplitInAnother`.
+
+### 2211. A pinned tab lost its pinned address when its profile changed (2026-12-15, random test)
+- **Area:** Workspace model
+- **Symptom:** Follow a link in a pinned tab, then move it to a Space of another profile (or change its Space's profile): the page it was on became its pinned address.
+- **Root Cause:** `rebind` wrote the page on screen over `item.url`, which is right for a Today tab but is the pinned address of a pinned one.
+- **Files / Symbols:** `Features/Workspace/Workspace.swift` (`rebind`).
+- **Fix / Mitigation:** A tab that stays in Pinned or Favorites keeps its address; the page is in its back/forward list. The random test missed this until it had a rule for it: it only finds what its checks name.
+- **Verification:** `WorkspaceFoundBugsUnitTests.testAPinnedTabKeepsItsAddressInAnotherProfile`.

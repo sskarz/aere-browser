@@ -298,7 +298,8 @@ nonisolated struct EaselDocument: Codable, Sendable, Equatable {
 
 nonisolated struct EaselRecord: Sendable, Equatable {
     var id: UUID
-    var spaceID: UUID
+    /// Nil for an archived Easel whose Space was deleted.
+    var spaceID: UUID?
     var title: String
     var document: EaselDocument
     var createdAt: Date

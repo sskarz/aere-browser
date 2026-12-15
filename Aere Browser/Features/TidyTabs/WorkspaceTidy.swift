@@ -218,7 +218,9 @@ extension Workspace {
             changed.append(row)
         }
         for id in record.createdFolderIDs { tidySetItem(id, nil) }
-        save(changed)
+        // Folders first: one the tidy removed has no row any more, and a tab saved before the folder it goes back into is
+        // refused by the database (its parent must exist), and the whole save with it.
+        save(changed.filter { $0.kind == .folder } + changed.filter { $0.kind != .folder })
         if !record.createdFolderIDs.isEmpty { store?.deleteItems(record.createdFolderIDs) }
         _ = space
         notify()

@@ -1004,7 +1004,18 @@ nonisolated final class AereStore: @unchecked Sendable {
 
     /// Deletes the profile and (by cascade) its Spaces, sidebar items, history and archive.
     func deleteProfile(_ id: UUID) {
-        write("deleteProfile") { db in try db.run("DELETE FROM profiles WHERE id = ?", [.uuid(id)]) }
+        write("deleteProfile") { db in
+            try db.transaction {
+                // An archived Easel may have outlived its Space (`deleteSpace`): no cascade reaches its drawing then.
+                try db.run("DELETE FROM easels WHERE id IN (SELECT id FROM archived_tabs WHERE profile_id = ? AND kind = 'easel')", [.uuid(id)])
+                // Another profile's archived Easel whose Space had moved to this one keeps its drawing, as in `deleteSpace`.
+                try db.run("""
+                    UPDATE easels SET space_id = NULL WHERE space_id IN (SELECT id FROM spaces WHERE profile_id = ?)
+                        AND id IN (SELECT id FROM archived_tabs WHERE kind = 'easel')
+                    """, [.uuid(id)])
+                try db.run("DELETE FROM profiles WHERE id = ?", [.uuid(id)])
+            }
+        }
     }
 
     func saveSpace(_ space: SpaceRecord) {
@@ -1016,6 +1027,9 @@ nonisolated final class AereStore: @unchecked Sendable {
             try db.transaction {
                 // (M14) The space's notes (their sidebar rows go with it by cascade; the text is deleted here).
                 try db.run("DELETE FROM notes WHERE id IN (SELECT id FROM sidebar_items WHERE space_id = ?)", [.uuid(id)])
+                // An archived Easel stays in the archive, so its drawing does too: without this the cascade takes it and
+                // Restore has nothing to bring back.
+                try db.run("UPDATE easels SET space_id = NULL WHERE space_id = ? AND id IN (SELECT id FROM archived_tabs WHERE kind = 'easel')", [.uuid(id)])
                 try db.run("DELETE FROM spaces WHERE id = ?", [.uuid(id)])
             }
         }
@@ -1499,13 +1513,13 @@ nonisolated final class AereStore: @unchecked Sendable {
         let filter = only != nil ? " WHERE id = ?" : ""
         let args: [SQLiteValue] = only.map { [.uuid($0)] } ?? []
         return try db.rows("SELECT id, space_id, title, document, created_at, updated_at, undo FROM easels" + filter, args) { row in
-            guard let id = row.uuid(0), let spaceID = row.uuid(1) else { return nil }
+            guard let id = row.uuid(0) else { return nil }
             let raw = row.data(3)
             let decoded = raw.flatMap { try? JSONDecoder().decode(EaselDocument.self, from: $0) }
             let undo = row.data(6).flatMap { try? JSONDecoder().decode([EaselDocument].self, from: $0) } ?? []
             // (#362) Bytes that don't decode are kept as they are (an empty document is shown), never dropped.
             let damaged = decoded == nil && raw.map { !$0.isEmpty } == true ? raw : nil
-            return EaselRecord(id: id, spaceID: spaceID, title: row.string(2) ?? "", document: decoded ?? EaselDocument(),
+            return EaselRecord(id: id, spaceID: row.uuid(1), title: row.string(2) ?? "", document: decoded ?? EaselDocument(),
                                createdAt: row.date(4), updatedAt: row.date(5), undo: undo, damagedDocument: damaged)
         }
     }
@@ -1519,7 +1533,7 @@ nonisolated final class AereStore: @unchecked Sendable {
                 INSERT INTO easels(id, space_id, title, document, created_at, updated_at, undo) VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET space_id = excluded.space_id, title = excluded.title,
                     document = excluded.document, updated_at = excluded.updated_at, undo = excluded.undo
-                """, [.uuid(easel.id), .uuid(easel.spaceID), .text(easel.title), .blob(data), .date(easel.createdAt),
+                """, [.uuid(easel.id), .optionalUUID(easel.spaceID), .text(easel.title), .blob(data), .date(easel.createdAt),
                       .date(easel.updatedAt), undo])
         }
     }

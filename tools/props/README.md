@@ -16,6 +16,8 @@ mode, default MainActor isolation, approachable concurrency.
 cd tools/props && swift test -j 2
 ```
 
+`tools/unit.sh` and `tools/unit.sh --quick` run these too, so a change to the app that breaks their build shows up.
+
 The first build fetches tear and takes about a minute. After that a run takes seconds.
 
 ## What is covered
