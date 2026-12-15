@@ -411,6 +411,12 @@ final class WebKitTabEngine: TabEngine {
 
     func makeTab(id: UUID, profile: TabProfile, spaceID: UUID?, url: URL?, title: String, interactionState: Data?,
                  load: Bool) -> BrowserTabHandle {
+        // (Agent experience PR C) An `aere://` address is Aere's own: an artifact's tab, with no WebKit page behind it.
+        if let url, ArtifactAddress.isAere(url) {
+            let tab = ArtifactTab(id: id, engine: self, profile: profile, spaceID: spaceID, url: url, title: title)
+            if load { tab.wake() }
+            return tab
+        }
         let tab = WebKitTab(id: id, engine: self, profile: profile, url: url, title: title,
                             interactionState: interactionState)
         tab.spaceID = spaceID

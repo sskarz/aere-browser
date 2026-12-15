@@ -117,31 +117,81 @@ extension ImportersE2ETests {
     }
 
     func partEveryBrowserTileHasAnIconInLightAndDark() async throws {
-        // Installed (simulated) under channel ids only: Chrome Beta, Firefox Developer Edition, Zen.
+        // Every browser has data in this home, but only three are installed (simulated, under channel ids only:
+        // Chrome Beta, Firefox Developer Edition, Zen). Like a real Mac with leftover data folders (Sanskar's
+        // 2026-12-14 report), only the installed ones are offered, each with its app's icon.
         let installed = ["com.google.Chrome.beta", "org.mozilla.firefoxdeveloperedition", "app.zen-browser.zen"]
         let home = try everyBrowserHome(installed: installed)
         let controller = try launchOnboarding(scene: "import", extraArguments: [
             home.launchArgument, "--import-installed-apps=\(installed.joined(separator: ","))"])
         let window = try onboardingWindow(controller)
         let found = await waitForDetection(controller)
-        XCTAssertEqual(found.map(\.kind), BrowserKind.allCases, "Every browser has data in this home")
+        XCTAssertEqual(found.map(\.kind), [.chrome, .firefox, .zen], "Only installed browsers are offered")
         settle(controller)
 
-        for browser in found {
-            let expectsApp = [BrowserKind.chrome, .firefox, .zen].contains(browser.kind)
-            XCTAssertEqual(browser.appURL != nil, expectsApp, "\(browser.kind.rawValue) app lookup (all bundle ids tried)")
-        }
+        XCTAssertTrue(found.allSatisfy { $0.appURL != nil }, "app lookup tries every bundle id")
+        XCTAssertEqual(controller.importPanel.tiles.map(\.browser.kind), [.chrome, .firefox, .zen])
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             window.appearance = NSAppearance(named: appearance)
             window.layoutIfNeeded()
             for tile in controller.importPanel.tiles {
                 let kind = tile.browser.kind
-                XCTAssertEqual(tile.iconSource, [BrowserKind.chrome, .firefox, .zen].contains(kind) ? .app : .fallback,
-                               kind.rawValue)
+                XCTAssertEqual(tile.iconSource, .app, kind.rawValue)
                 XCTAssertGreaterThan(try iconPixels(of: tile), 60, "\(kind.rawValue) tile icon is empty (\(appearance.rawValue))")
             }
             saveSnapshot(window: window, "importers-tiles-\(appearance == .aqua ? "light" : "dark")")
         }
+        XCTAssertEqual(controller.artState.importSubtitle, "Bookmarks and history from the browsers on this Mac, plus Spaces and open tabs from Zen.",
+                       "The subtitle only names Space browsers that are installed")
+    }
+
+    /// The rule itself, without the UI: data folders alone don't count once installed apps are required, and a
+    /// browser installed but never used (no data) isn't offered either.
+    func partOnlyInstalledBrowsersWithDataAreDetected() async throws {
+        let home = try everyBrowserHome(installed: [])
+        let appsRoot = home.root.appendingPathComponent("Applications", isDirectory: true)
+        let sources = ImportSources(home: home.root, appLocator: { id in
+            ["com.apple.Safari", "company.thebrowser.dia", "com.example.NotABrowser"].contains(id)
+                ? appsRoot.appendingPathComponent("\(id).app") : nil
+        }, requiresInstalledApp: true)
+        XCTAssertEqual(BrowserImporter.detect(sources).map(\.kind), [.safari, .dia])
+        var nothingInstalled = sources
+        nothingInstalled.appLocator = { _ in nil }
+        XCTAssertTrue(BrowserImporter.detect(nothingInstalled).isEmpty, "Leftover data folders alone are not offered")
+        var noRequirement = nothingInstalled
+        noRequirement.requiresInstalledApp = false
+        XCTAssertEqual(BrowserImporter.detect(noRequirement).count, BrowserKind.allCases.count)
+        let empty = FileManager.default.temporaryDirectory.appendingPathComponent("aere-empty-home-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: empty) }
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        let installedNoData = ImportSources(home: empty, appLocator: { _ in URL(fileURLWithPath: "/Applications/X.app") },
+                                            requiresInstalledApp: true)
+        XCTAssertTrue(BrowserImporter.detect(installedNoData).isEmpty, "Installed but never used: nothing to import")
+    }
+
+    func partInstalledAppsScanFindsAppsByBundleIdentifier() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("aere-apps-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func makeApp(_ path: String, id: String) throws {
+            let contents = root.appendingPathComponent(path).appendingPathComponent("Contents", isDirectory: true)
+            try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+            try (["CFBundleIdentifier": id] as NSDictionary).write(to: contents.appendingPathComponent("Info.plist"))
+        }
+        try makeApp("Arc.app", id: "company.thebrowser.Browser")
+        try makeApp("Vendor/Brave Browser.app", id: "com.brave.Browser")
+        try makeApp("A/B/Too Deep.app", id: "com.example.deep")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("Broken.app"), withIntermediateDirectories: true)
+        let found = InstalledApps.scan([root, root.appendingPathComponent("missing")])
+        XCTAssertEqual(found["company.thebrowser.Browser"]?.lastPathComponent, "Arc.app")
+        XCTAssertEqual(found["com.brave.Browser"]?.lastPathComponent, "Brave Browser.app")
+        XCTAssertNil(found["com.example.deep"], "Only one folder level below Applications")
+        XCTAssertEqual(found.count, 2)
+        XCTAssertNil(InstalledApps.usable(nil))
+        XCTAssertNil(InstalledApps.usable(root.appendingPathComponent("Gone.app")), "a stale Launch Services entry")
+        XCTAssertNotNil(InstalledApps.usable(root.appendingPathComponent("Arc.app")))
+        let trash = root.appendingPathComponent(".Trash/Old.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        XCTAssertNil(InstalledApps.usable(trash), "an app in the Trash is not installed")
     }
 
     func partNoAppInstalledEveryTileUsesTheDrawnFallback() async throws {

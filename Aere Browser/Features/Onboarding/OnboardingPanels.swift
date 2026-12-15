@@ -103,7 +103,7 @@ final class OnboardingImportPanel: NSView {
             return tile
         }
         emptyNote.isHidden = !browsers.isEmpty
-        emptyNote.stringValue = "Aere didn't find another browser's data on this Mac. If you exported your bookmarks to a file, import that instead."
+        emptyNote.stringValue = "Aere didn't find another browser to import from on this Mac. If you exported your bookmarks to a file, import that instead."
         importButton.isHidden = browsers.isEmpty
         choose(browsers.first?.kind)
         needsLayout = true

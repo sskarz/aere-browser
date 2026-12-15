@@ -8,6 +8,7 @@ Aere Browser is licensed under the GNU General Public License, version 3 ([`LICE
 | [Sparkle](https://github.com/sparkle-project/Sparkle) | 2.10.1 | Software updates (Release builds only) | MIT, plus the licences of the files it includes (below) |
 | [PunycodeSwift](https://github.com/gumob/PunycodeSwift) | 3.0.0 | Internationalised domain names (through SafariConverterLib) | MIT |
 | [swift-psl](https://github.com/ameshkov/swift-psl) | 1.1.216 | Public Suffix List lookups (through SafariConverterLib) | MIT; the bundled list data is from the [Public Suffix List](https://publicsuffix.org/), Mozilla Public License 2.0 |
+| [Mermaid](https://github.com/mermaid-js/mermaid) | 11.17.2 | Drawing diagrams in artifacts (`mermaid.min.js`, unchanged, from the npm package) | MIT; the licences of the libraries it includes are at the end of the file itself |
 
 **Ported source code.** The agent driver's page snapshots (`Aere Browser/Agents/Driver/AgentRoleUtilsScript.swift` and the `core` part of `AgentSnapshotScript.swift`) contain JavaScript ported from [Playwright](https://github.com/microsoft/playwright) (Apache 2.0, Copyright (c) Microsoft Corporation): `packages/injected/src/roleUtils.ts` and `domUtils.ts` (ARIA roles, accessible names, hidden checks), `packages/injected/src/ariaSnapshot.ts` (the aria tree builder, its `ai` mode) and `ariaSnapshotDistiller.ts` (the `ai` plugin chain), and `normalizeWhiteSpace` from `packages/isomorphic/stringUtils.ts`. Changes: transpiled from TypeScript to plain JavaScript in one closure for an isolated WebKit content world; module imports and exports removed; Playwright's CSS tokenizer replaced by a minimal one for the `content` property; refs inside the tree are internal keys (Aere gives out its own role-coded refs); contenteditable roots are textboxes; password values are never read; YAML/JSON rendering and template matching left out. The files keep Playwright's copyright headers. The notice and licence follow below.
 
@@ -202,6 +203,34 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 ## Public Suffix List data
 
 The Public Suffix List is published by Mozilla at https://publicsuffix.org/ under the Mozilla Public License, version 2.0 (https://mozilla.org/MPL/2.0/). swift-psl ships it in a compiled form (`common.bin`, `negated.bin`, `asterisk.bin`); the source list is available at https://publicsuffix.org/list/public_suffix_list.dat.
+
+## Mermaid
+
+npm `mermaid@11.17.2`, `dist/mermaid.min.js`, SHA-256 `581ed7d74bd9048d0e3a91363927d72ef22942d7722546b27f7cc29e35390eb8`. It includes, among others, DOMPurify 3.4.12 (Apache 2.0 or MPL 2.0), Lodash (MIT) and Cytoscape.js (MIT); their notices stay in the file.
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2014 - 2022 Knut Sveidqvist
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Playwright
 

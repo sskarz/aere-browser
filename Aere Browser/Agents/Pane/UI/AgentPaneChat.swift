@@ -696,7 +696,8 @@ final class AgentPaneChat {
     /// (Session history) One page of the agent's own sessions (all of them, wherever they ran). Throws when the chat
     /// isn't ready or the agent can't list them.
     func listSessions(cursor: String?) async throws -> AgentChatSessionPage {
-        guard let client, phase == .ready || phase == .running else {
+        // (History fix) A chat waiting for a run slot has its agent running too.
+        guard let client, phase == .ready || phase == .running || phase == .waiting else {
             throw AgentChatError.notReady("The chat isn't ready yet.")
         }
         guard canListSessions else { throw AgentChatError.notReady("\(choice.displayName) can't list its chats.") }

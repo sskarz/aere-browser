@@ -25,6 +25,8 @@ struct SavePanelRequest: Equatable {
         case download
         /// (M14 Capture) A capture saved as a PNG.
         case capture
+        /// (Agent experience PR C) An artifact's Share ▾ Save as….
+        case artifact
     }
 
     var purpose: Purpose
