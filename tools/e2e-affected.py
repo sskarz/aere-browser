@@ -93,6 +93,14 @@ def rank(files, base, tests, file_classes, all_classes):
         if f.startswith(TEST_DIR):
             if f in tests:
                 add(f, 1000)
+                # Its tests may live elsewhere: many files hold only a class's helpers, set-up or test bodies.
+                classes = set(file_classes[f])
+                m = re.match(r"([A-Za-z0-9_]+E2ETests)\+", os.path.basename(f))
+                if m and m.group(1) in all_classes:
+                    classes.add(m.group(1))
+                for p, own in file_classes.items():
+                    if p != f and own & classes:
+                        add(p, 100)
             else:
                 folder = os.path.dirname(f) + "/"
                 for p in tests:

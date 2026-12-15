@@ -223,6 +223,10 @@ def check_expectations(today=None):
                 errors.append("line {}: the quarantine of {} expired on {}: fix the test or renew it with a reason".format(n, test_id, expires))
             else:
                 warnings.append("line {}: [{}] {} expired on {}: is it still true?".format(n, section, test_id, expires))
+    special = {i for section, i, *_ in entries if section in ("solo", "quarantined", "nightly")}
+    for section, test_id, _, _, _, n in entries:
+        if section == "premerge" and (test_id in special or test_id.split("/")[0] in special):
+            errors.append("line {}: {} can't be in [premerge] and in [solo], [quarantined] or [nightly]".format(n, test_id))
     return entries, errors, warnings
 
 
@@ -547,6 +551,7 @@ def cmd_times(args):
         return 1
     passed = {i: s for i, (result, s, _) in cases.items() if result in ("Passed", "Expected Failure")}
     _, known = all_tests()
+    passed = {**read_times(), **passed}      # a partial run updates its own tests and leaves the rest
     with open(TIMES, "w", encoding="utf-8") as f:
         f.write("# Seconds each E2E test took in the last recorded full run (tools/e2e-support.py times <xcresult>...).\n"
                 "# tools/e2e.sh --premerge uses them to stay under its time limit; a test not listed was skipped or is new.\n")
@@ -607,22 +612,29 @@ def cmd_premerge(args):
     if longest_worker(class_seconds, args.workers) > args.seconds:
         print("error: the [premerge] list alone needs more than {:.0f} s; shorten it".format(args.seconds), file=sys.stderr)
         return 65
-    changed, _ = changed_tests(args.base)
+    changed, helpers = changed_tests(args.base)
     changed = [i for i in changed if i not in picked]
     left_changed = [i for i in changed if held(i) or not add(i)]
-    ranked = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "e2e-affected.py"), "--rank", "--base", args.base],
-                            capture_output=True, text=True, check=False)
-    if ranked.returncode != 0:
-        print("error: tools/e2e-affected.py --rank failed: {}".format(ranked.stderr.strip()), file=sys.stderr)
-        return 65
+
+    def affected(*options):
+        run = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "e2e-affected.py"), *options, "--base", args.base],
+                             capture_output=True, text=True, check=False)
+        if run.returncode != 0:
+            raise SystemExit("error: tools/e2e-affected.py failed: {}".format(run.stderr.strip()))
+        return run.stdout
+
+    ranked = affected("--rank")
     classes = test_classes(list(swift_files()))
-    near = left_near = 0
-    for line in ranked.stdout.splitlines():
+    near = left_near = untimed = 0
+    for line in ranked.splitlines():
         path = os.path.join(ROOT, line.split("\t", 1)[1])
         tests = ["{}/{}".format(cls, method) for cls, method, _, _ in test_methods(path, classes)]
         # The quick ones first: more of the change is touched before the time is used up.
         for ident in sorted(tests, key=lambda i: times.get(i, 0)):
-            if ident in picked or ident in changed or held(ident) or ident not in times:
+            if ident in picked or ident in changed or held(ident):
+                continue
+            if ident not in times:       # skipped in the recorded run (opt-in), or newer than it
+                untimed += 1
                 continue
             if add(ident):
                 near += 1
@@ -637,6 +649,18 @@ def cmd_premerge(args):
             ", ".join(left_changed)), file=sys.stderr)
     if left_near:
         print("    left for the nightly run: {} more tests near the change".format(left_near), file=sys.stderr)
+    if untimed:
+        print("    not run: {} near the change with no time in tools/e2e-times.tsv (opt-in, or new since)".format(untimed), file=sys.stderr)
+    # Lines starting with "!" are for tools/e2e.sh to say again at the end.
+    if affected().strip() == "ALL":
+        print("!This change reaches the whole app or its test harness: run the full suite before merging it.")
+        return 0
+    picked_classes = {i.split("/")[0] for i in picked}
+    for path in helpers:
+        with open(os.path.join(ROOT, path), encoding="utf-8", errors="replace") as f:
+            own = set(re.findall(r"\b(?:class|extension)\s+(\w+)", f.read())) & set(classes)
+        if not own & picked_classes:
+            print("!NOT covered: {} changed, and no test that uses it was picked.".format(path))
     return 0
 
 

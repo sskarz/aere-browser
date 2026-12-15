@@ -232,15 +232,24 @@ if (( verify )) && (( ! has_only )); then
   echo "==> --verify: ${#picked_tests} changed test methods against origin/main"
   (( ${#picked_tests} > 30 )) && echo "    note: that many tests may not finish $verify runs inside the 20-minute cap; name fewer with -only-testing" >&2
 fi
+swap_used_mb() { sysctl -n vm.swapusage 2>/dev/null | sed -n 's/.*used = \([0-9.]*\)M.*/\1/p' | cut -d. -f1; }
+
 # --premerge: the cheap checks first, then the tests that fit (picked by tools/e2e-support.py premerge).
 premerge_cap=180
+premerge_notes=()
 if (( premerge )); then
+  # As for every run below, but before the tests are picked: how many fit depends on the workers.
+  swap_now="$(swap_used_mb)"
+  [[ -n "$swap_now" ]] && (( swap_now > 6144 )) && workers=1
   echo "==> --premerge"
   sleeps="$("$ROOT/tools/check-test-sleeps.sh" --against=origin/main 2>&1)" || { print -r -- "$sleeps" | grep -v '^    ' >&2; exit 65; }
   print -r -- "$sleeps" | tail -1 | sed 's/^==> /    sleep check: /'
   picked="$("${support[@]}" premerge --workers "$workers" --base origin/main)" || exit 65
   picked_tests=(${(f)picked})
-  for t in "${picked_tests[@]}"; do args+=("-only-testing:Aere BrowserE2ETests/$t"); done
+  for t in "${picked_tests[@]}"; do
+    if [[ "$t" == "!"* ]]; then premerge_notes+=("${t#!}"); echo "    ${t#!}"; continue; fi
+    args+=("-only-testing:Aere BrowserE2ETests/$t")
+  done
   has_only=1
 fi
 (( has_only )) || args+=("-only-testing:Aere BrowserE2ETests")
@@ -353,7 +362,6 @@ if (( no_build )); then
   fi
 fi
 
-swap_used_mb() { sysctl -n vm.swapusage 2>/dev/null | sed -n 's/.*used = \([0-9.]*\)M.*/\1/p' | cut -d. -f1; }
 swap_before="$(swap_used_mb)"
 if (( workers > 1 )); then
   # Each worker is a whole browser (WebKit processes included). Past ~6 GB of swap a 16 GB Mac is already
@@ -511,9 +519,24 @@ fi
 
 # --premerge: the 3 minutes start here, with everything built. A failing unit test stops it before any window opens.
 if (( premerge )); then
-  (( no_build )) || "$ROOT/tools/unit.sh" --build-only || exit 65
+  # Its own derived data per slot, so two worktrees can do this at once.
+  export AERE_UNIT_DD="${AERE_UNIT_DD:-/tmp/aere-dd-unit${slot:+-slot$slot}}"
+  "$ROOT/tools/unit.sh" --build-only || exit 65
   premerge_start=$SECONDS
-  "$ROOT/tools/unit.sh" || { echo "==> --premerge FAILED: unit tests"; exit 1; }
+  unit_capped="$dd/Logs/e2e/e2e-$stamp.unit-capped"
+  "$ROOT/tools/unit.sh" &
+  unit_pid=$!
+  ( sleep $(( premerge_cap - 60 )); : > "$unit_capped"
+    pkill -INT -P "$unit_pid"; sleep 5; pkill -KILL -P "$unit_pid"; kill "$unit_pid" ) </dev/null >/dev/null 2>&1 &
+  unit_cap_pid=$!
+  trap 'pkill -INT -P "$unit_pid"; kill "$unit_pid"; pkill -P "$unit_cap_pid"; kill "$unit_cap_pid"; rm -rf "$lock"' EXIT
+  wait $unit_pid; unit_rc=$?
+  pkill -P "$unit_cap_pid" 2>/dev/null; kill "$unit_cap_pid" 2>/dev/null
+  trap 'rm -rf "$lock"' EXIT
+  if [[ -e "$unit_capped" ]]; then
+    echo "==> --premerge FAILED: the unit tests were stopped after $(( premerge_cap - 60 )) s (one hangs, or the Mac is busy)"; exit 124
+  fi
+  (( unit_rc == 0 )) || { echo "==> --premerge FAILED: unit tests"; exit 1; }
 fi
 
 # Preflight: what a failure needs to be read later, and what would make tests fail for reasons of their own.
@@ -804,6 +827,7 @@ if (( ${#retry_results} )) && [[ -d "${retry_results[1]}" ]]; then
   echo "    retry pass: ${retry_results[1]}"
 fi
 [[ -n "${verdict_out:-}" ]] && echo "$verdict_out"
+for note in "${premerge_notes[@]}"; do echo "==> $note"; done
 
 # Failure evidence: each failing test attaches a screenshot of the app's windows and their view tree (the
 # record(_:) override in AereE2ETestCase). Export them next to the result so they open without Xcode.

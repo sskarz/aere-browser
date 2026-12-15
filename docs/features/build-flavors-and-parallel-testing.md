@@ -245,7 +245,9 @@ Use `--workers 2` (or 1) when another slot or a release build is running at the 
 3. **The `[premerge]` list** in `tools/e2e-expectations.txt`: 15 WebKit tests and 8 critical flows, about 33 s of test time. Each names its bug class.
 4. **The E2E tests this branch changes**, then **those nearest the change** (`tools/e2e-affected.py --rank`: changed test files, then tests of the changed feature folder, then tests naming a changed type, rarer names first), while they fit 85 s on each of 3 workers by the times in `tools/e2e-times.tsv`.
 
-What it leaves out it says: changed tests that need a run of their own (`[solo]`, `[nightly]`, no room), and how many tests near the change wait for the nightly run. After a change that moves many times, refresh the file from a full run: `tools/e2e-support.py times <result bundle>...`.
+The unit tier gets at most 2 of the 3 minutes. Its derived data is per slot (`/tmp/aere-dd-unit-slotN`, or `AERE_UNIT_DD`), so two worktrees can run this at once; remove it with the slot's own.
+
+When the change reaches the whole app or the test harness (`tools/e2e-affected.py` says ALL), it says so at the start and at the end: run the full suite before that merge. What else it leaves out it says: changed tests that need a run of their own (`[solo]`, `[nightly]`, no room), and how many tests near the change wait for the nightly run. After a change that moves many times, refresh the file from a full run: `tools/e2e-support.py times <result bundle>...`.
 
 Failures are retried alone as in any run; that retry comes on top of the 3 minutes.
 

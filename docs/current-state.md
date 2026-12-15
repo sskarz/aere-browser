@@ -35,7 +35,7 @@ is open, and where the details live. It does not repeat the details: follow the 
   - Run E2E only through `tools/e2e.sh [--slot N] [-only-testing:"Aere BrowserE2ETests/<Class>"]`.
   - Never run `Aere BrowserUITests` (XCUITest takes over the mouse and keyboard).
   - Never launch an app on the owner's screen "to look at it". Tests write snapshots to `/tmp/aere-e2e-snapshots/`.
-- **Rounds:** each request from the owner is a round. Big rounds are split into areas with written file ownership, each built in its own worktree and slot, reviewed, then attacked by adversarial E2E tests; areas are merged one at a time with the full suite run after each. Small changes are done directly.
+- **Rounds:** each request from the owner is a round. Big rounds are split into areas with written file ownership, each built in its own worktree and slot, reviewed, then attacked by adversarial E2E tests; areas are merged one at a time, each after `tools/e2e.sh --premerge`; the full suite runs at night and before every release. Small changes are done directly.
 - **Every round ends with:**
   - the full suite green;
   - docs current: the feature doc, the `docs/development.md` architecture item and status row, `docs/architecture.md`, `docs/roadmap.md`, lessons in `docs/bugs-and-lessons.md`;
