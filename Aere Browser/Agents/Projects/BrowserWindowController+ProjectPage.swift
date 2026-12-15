@@ -66,6 +66,10 @@ extension BrowserWindowController {
             self?.refreshProjectDesk()
         }
         panel.onTabChanged = { [weak self] _ in self?.refreshProjectDesk() }
+        // (PR C) The Artifacts shelf and grid.
+        panel.onOpenArtifact = { [weak self] id in self?.openArtifact(id) }
+        panel.artifactMenu = { [weak self] id in self?.artifactCardMenu(id) }
+        panel.popUpMenu = { [weak self] menu, view in self?.popUpProjectMenu(menu, from: view) }
         let context = panel.context
         context.onAddFolder = { [weak self] in self?.pickProjectFolders { urls in self?.addProjectFolders(urls) } }
         context.onAddFolders = { [weak self] urls in self?.addProjectFolders(urls) }
@@ -169,7 +173,10 @@ extension BrowserWindowController {
                 record.role == .thread && !ProjectSpaces.allChats.contains { $0.projectKey == record.key && $0.phase != .closed }
             }.count
         let made = project.createdAt.formatted(.dateTime.month(.abbreviated).day())
+        // (PR C) "Made Dec 13 · 4 threads · 6 artifacts · 12 MB" (no artifacts: nothing about them).
+        let artifacts = AereArtifacts.list(projectID: project.id, profileID: project.profileID).map(\.id)
         let about = "Made \(made) · \(threads) \(threads == 1 ? "thread" : "threads")"
+            + (artifacts.isEmpty ? "" : " · " + ArtifactLook.summary(count: artifacts.count, bytes: ArtifactLook.bytes(of: artifacts)))
         let agent = ProjectSpaces.coordinator(in: project.id)?.choice.displayName
             ?? project.coordinator.map { AereAgent(kind: $0).displayName }
         let coordinator = agent.map { "Coordinator: \($0) · change it from the chat's agent chip" }

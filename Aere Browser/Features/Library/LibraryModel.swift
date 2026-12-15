@@ -9,7 +9,7 @@
 //  `LibraryCard.swift` shows them.
 //
 //  Search: the text is split into words; an entry matches when every word is found in its search key (title, detail,
-//  host, Space name; case and diacritics ignored). The same text filters all five sections, and each rail item
+//  host, Space name; case and diacritics ignored). The same text filters all six sections, and each rail item
 //  carries its own number of matches, so typing "invoice" tells you which sections have one.
 //
 
@@ -22,6 +22,8 @@ import Foundation
 /// stores are untouched: Highlights have their own card, Spaces the footer); archived tabs moved into History.
 nonisolated enum LibrarySection: String, CaseIterable, Sendable {
     case downloads, history, notes, easels, captures
+    /// (Agent experience PR C) What agents made, by project.
+    case artifacts
 
     var title: String {
         switch self {
@@ -30,6 +32,7 @@ nonisolated enum LibrarySection: String, CaseIterable, Sendable {
         case .notes: "Notes"
         case .easels: "Sketchbooks"
         case .captures: "Captures"
+        case .artifacts: "Artifacts"
         }
     }
 
@@ -41,6 +44,7 @@ nonisolated enum LibrarySection: String, CaseIterable, Sendable {
         case .notes: "Everything you jotted down"
         case .easels: "Your boards of ink, clips and notes"
         case .captures: "Parts of pages you kept as pictures"
+        case .artifacts: "Pages, docs and pictures agents made"
         }
     }
 
@@ -52,6 +56,7 @@ nonisolated enum LibrarySection: String, CaseIterable, Sendable {
         case .notes: .note
         case .easels: .sketchbook
         case .captures: .captures
+        case .artifacts: .agent
         }
     }
 
@@ -63,6 +68,7 @@ nonisolated enum LibrarySection: String, CaseIterable, Sendable {
         case .easels: "No Sketchbooks yet. A new Sketchbook starts at the top of Today."
         case .notes: "No Notes yet. ⌃⌘N starts one."
         case .captures: "No captures yet. ⇧⌘2 captures part of a page."
+        case .artifacts: "No artifacts yet. Pages, docs and pictures agents make for you show up here."
         }
     }
 }
@@ -212,6 +218,56 @@ struct LibraryArchivedEntry: Identifiable {
     }
 }
 
+/// (Agent experience PR C) An artifact an agent made, in its project (or in a chat outside projects).
+struct LibraryArtifactEntry: Identifiable, Equatable {
+    let id: UUID
+    var number: Int
+    var title: String
+    var kind: ArtifactKind
+    var version: Int
+    var maker: String
+    /// nil: made in a chat outside projects.
+    var projectID: UUID?
+    var projectName: String
+    var updatedAt: Date
+    /// Changes with its thumbnail, so the row is drawn again.
+    var thumbnail: Int
+    let key: String
+
+    /// The group of the artifacts made in chats outside projects.
+    static let chats = "Chats"
+
+    init(id: UUID, number: Int, title: String, kind: ArtifactKind, version: Int = 1, maker: String = "", projectID: UUID?,
+         projectName: String, updatedAt: Date, thumbnail: Int = 0) {
+        self.id = id
+        self.number = number
+        self.title = title
+        self.kind = kind
+        self.version = version
+        self.maker = maker
+        self.projectID = projectID
+        self.projectName = projectID == nil ? Self.chats : projectName
+        self.updatedAt = updatedAt
+        self.thumbnail = thumbnail
+        key = LibrarySearch.fold("a\(number) \(title) \(kind.label) \(self.projectName)")
+    }
+
+    /// Projects first, the one whose artifact changed last on top; the chats outside projects last. Each group's own
+    /// entries newest first.
+    static func grouped(_ entries: [LibraryArtifactEntry]) -> [(projectID: UUID?, name: String, entries: [LibraryArtifactEntry])] {
+        let sorted = entries.sorted { $0.updatedAt != $1.updatedAt ? $0.updatedAt > $1.updatedAt : $0.number > $1.number }
+        var order: [UUID?] = []
+        var groups: [UUID?: [LibraryArtifactEntry]] = [:]
+        for entry in sorted {
+            if groups[entry.projectID] == nil { order.append(entry.projectID) }
+            groups[entry.projectID, default: []].append(entry)
+        }
+        return (order.filter { $0 != nil } + order.filter { $0 == nil }).map { id in
+            (id, groups[id]?.first?.projectName ?? "", groups[id] ?? [])
+        }
+    }
+}
+
 /// (2026-12-14) A page from the profile's history.
 struct LibraryVisitEntry: Identifiable {
     let hit: HistoryHit
@@ -233,6 +289,7 @@ struct LibraryContent {
     var easels: [LibraryEaselEntry] = []
     var notes: [LibraryNoteEntry] = []
     var captures: [LibraryCaptureEntry] = []
+    var artifacts: [LibraryArtifactEntry] = []
 
     func total(_ section: LibrarySection) -> Int {
         switch section {
@@ -241,6 +298,7 @@ struct LibraryContent {
         case .easels: easels.count
         case .notes: notes.count
         case .captures: captures.count
+        case .artifacts: artifacts.count
         }
     }
 
@@ -254,6 +312,7 @@ struct LibraryContent {
         result.easels = easels.filter { LibrarySearch.matches(key: $0.key, words: words) }
         result.notes = notes.filter { LibrarySearch.matches(key: $0.key, words: words) }
         result.captures = captures.filter { LibrarySearch.matches(key: $0.key, words: words) }
+        result.artifacts = artifacts.filter { LibrarySearch.matches(key: $0.key, words: words) }
         return result
     }
 }

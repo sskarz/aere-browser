@@ -44,6 +44,7 @@ The + card's **Archived Tabs** and **Downloads**, and the Command Bar's Download
 | Notes | Cards: bold title, first line, "Space · date" | Open (a live Note is selected; an archived one is restored) | Two-press delete (`aere.libraryDeleteButton.notes.<id>`) |
 | Sketchbooks | Two columns of tiles: the drawing (vector `EaselPreview`), name, "Space · date" | Open / restore | Two-press delete |
 | Captures | Three columns of thumbnails | Select: the detail pane | Copy, Add to Sketchbook, Show in Finder, Open Page, Delete (two presses) |
+| Artifacts (agent experience PR C) | What agents made, grouped by project with Chats last | Opens the artifact's tab | See `artifacts.md` |
 
 A private window lists Downloads only (its own): the rail has one item and the archive routes stay on Downloads.
 
