@@ -1917,6 +1917,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             switchToSpace(id, animated: true)
         case .openProject(let id):
             openProjectPage(id)
+        case .deleteProject(let id):
+            deleteProject(id)
         case .command(let command):
             run(command)
         case .siteSearch:
@@ -3215,6 +3217,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     func windowWillClose(_ notification: Notification) {
         isClosingWindow = true
+        // (Agent experience PR B) A project or thread deleted here is deleted for good when its window closes.
+        if let window { ProjectDeletion.finishAll(in: window) }
         // (M18 Phase 5) The Agent pane's chat ends with its window (process, key, session; a watched page goes back).
         if hasAgentPaneController { agentPaneController.windowWillClose() }
         let submitter = askSubmitter

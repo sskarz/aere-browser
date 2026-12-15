@@ -230,7 +230,7 @@ enum ProjectMCPTools {
     static func listThreads(in space: UUID) -> String {
         let threads = ProjectSpaces.threads(in: space)
         let live = Set(threads.map(\.projectKey))
-        let asleep = ProjectChatStore.records(in: space).filter { $0.role == .thread && !$0.resolved && !live.contains($0.key) }
+        let asleep = ProjectDeletion.shownRecords(in: space).filter { $0.role == .thread && !$0.resolved && !live.contains($0.key) }
         guard !threads.isEmpty || !asleep.isEmpty else {
             return "No threads yet. Start one with start_thread, or propose some with propose_threads."
         }
@@ -356,7 +356,7 @@ enum ProjectMCPTools {
         if let live = ProjectSpaces.thread(id, in: space) { return .live(live) }
         let digits = id.trimmingCharacters(in: .whitespaces).lowercased().drop { $0 == "t" }
         guard let number = Int(digits),
-              let record = ProjectChatStore.records(in: space).first(where: { $0.role == .thread && $0.number == number && !$0.resolved }),
+              let record = ProjectDeletion.shownRecords(in: space).first(where: { $0.role == .thread && $0.number == number && !$0.resolved }),
               !ProjectSpaces.allChats.contains(where: { $0.projectKey == record.key }) else { return nil }
         return .asleep(record)
     }
@@ -509,7 +509,7 @@ enum ProjectMCPTools {
         guard let thread = ProjectSpaces.thread(id, in: space) else {
             // (PR 4) Asleep since Aere restarted: its saved transcript.
             let number = Int(id.trimmingCharacters(in: .whitespaces).lowercased().drop { $0 == "t" })
-            guard let number, let record = ProjectChatStore.records(in: space).first(where: { $0.role == .thread && $0.number == number }) else {
+            guard let number, let record = ProjectDeletion.shownRecords(in: space).first(where: { $0.role == .thread && $0.number == number }) else {
                 return error("No such thread. list_threads shows their ids (t1, t2…).")
             }
             let count = min(maxReadEntries, max(1, (arguments["last"] as? NSNumber)?.intValue ?? 10))
