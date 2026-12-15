@@ -100,7 +100,7 @@ extension BrowserWindowController {
     // MARK: Deleting
 
     /// Asks in place ("Delete a4 and its 3 versions?"), hides it, and deletes it after the 8 s Undo.
-    func deleteArtifactAsking(_ id: UUID) {
+    func deleteArtifactAsking(_ id: UUID, at place: NSRect? = nil) {
         guard let artifact = artifactForWindow(id) else { return }
         let confirm = ArtifactDeleteConfirm(question: ArtifactDeleteConfirm.question(artifact))
         confirm.onDelete = { [weak self] in self?.deleteArtifact(artifact) }
@@ -110,9 +110,12 @@ extension BrowserWindowController {
             return
         }
         guard !isTesting else { return }
-        // Under the ··· of the viewer showing it, else over the page card (asked from a list or a card's menu).
+        // At the card whose menu it was (`place`, in the window), under the ··· of the viewer showing it, or over the page card.
         let viewer = [artifactViewer, (selectedTab as? ArtifactTab)?.viewer].compactMap { $0 }.first { $0.artifactID == id && $0.window != nil }
-        if let viewer {
+        let asked = place.map { rootView.container.convert($0, from: nil) }
+        if let asked, rootView.container.bounds.contains(asked) {
+            confirm.show(relativeTo: asked, of: rootView.container)
+        } else if let viewer {
             confirm.show(relativeTo: viewer.moreButton.bounds, of: viewer.moreButton)
         } else {
             let card = rootView.container.cardRect

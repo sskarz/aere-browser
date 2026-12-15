@@ -194,7 +194,7 @@ extension AgentPaneE2ETests {
         // (Agent experience PR A) Rename…, Change Icon…, Folders…, Mute Notifications, Archive.
         let menu = try XCTUnwrap(controller.projectMenu(project.id))
         XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
-                       ["Rename…", "Change Icon…", "Folders…", "Mute Notifications", "Archive"])
+                       ["Rename…", "Change Icon…", "Folders…", "Mute Notifications", "Archive", "Delete Project…"])
         await paneSnapshot(window, "agents-redesign-pr3-project-page-light")
         await paneSnapshot(window, "agents-redesign-pr3-project-page-dark")
 

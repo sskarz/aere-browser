@@ -126,7 +126,8 @@ enum ProjectChatStore {
             let found = await Task.detached(priority: .userInitiated) { readAll(in: folder) }.value
             loading = nil
             guard !isLoaded else { return }
-            for record in found where records[record.key] == nil && !removedProjects.contains(record.projectID) {
+            for record in found where records[record.key] == nil && !removedProjects.contains(record.projectID)
+                && !removedThreads.contains(record.key) {
                 records[record.key] = record
             }
             isLoaded = true
@@ -178,7 +179,8 @@ enum ProjectChatStore {
     }
 
     static func save(_ record: ProjectChatRecord) {
-        guard !removedProjects.contains(record.projectID) else { return }  // (a deleted project's chat closing)
+        // (a deleted project's chat, or a deleted thread, closing)
+        guard !removedProjects.contains(record.projectID), !removedThreads.contains(record.key) else { return }
         records[record.key] = record
         let file = folder.appendingPathComponent("\(record.key.uuidString).json")
         let folder = folder
@@ -201,6 +203,15 @@ enum ProjectChatStore {
         queue.async { try? FileManager.default.removeItem(at: file) }
     }
 
+    /// (Agent experience PR B) A thread the person deleted: its saved chat goes, and nothing saves it again.
+    static func removeThread(_ key: UUID) {
+        removedThreads.insert(key)
+        remove(key)
+    }
+
+    /// Threads deleted while Aere runs.
+    private static var removedThreads: Set<UUID> = []
+
     /// Every saved chat of a project (the project was deleted).
     /// (PR 97 review) Also the files not read yet (a delete during the launch read), and nothing of it is saved again.
     static func removeAll(in projectID: UUID) {
@@ -222,7 +233,7 @@ enum ProjectChatStore {
         await withCheckedContinuation { continuation in queue.async { continuation.resume() } }
     }
 
-    /// (Tests) Waits, blocking, for the writes queued so far (for synchronous teardown).
+    /// Waits, blocking, for the writes queued so far (at quit, so a delete is really done; and for tests' teardown).
     nonisolated static func flushNow() {
         queue.sync {}
     }

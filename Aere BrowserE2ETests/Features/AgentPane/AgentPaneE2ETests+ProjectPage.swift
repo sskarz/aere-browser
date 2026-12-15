@@ -107,9 +107,9 @@ extension AgentPaneE2ETests {
         let menu = try XCTUnwrap(controller.projectMenu(space.id))
         let ids = menu.items.compactMap { $0.identifier?.rawValue }
         XCTAssertEqual(ids, ["aere.menu.project.rename", "aere.menu.project.icon", "aere.menu.project.folders", "aere.menu.muteProject",
-                             "aere.menu.project.archive"])
+                             "aere.menu.project.archive", "aere.menu.project.delete"])
         XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
-                       ["Rename…", "Change Icon…", "Folders…", "Mute Notifications", "Archive"])
+                       ["Rename…", "Change Icon…", "Folders…", "Mute Notifications", "Archive", "Delete Project…"])
         for gone in ["aere.menu.project.coordinator", "aere.menu.project.showsFinished", "aere.menu.project.allowed"] {
             XCTAssertNil(menu.item(withIdentifier: gone), gone)
         }

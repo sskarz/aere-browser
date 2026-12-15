@@ -66,6 +66,11 @@ final class ArtifactFilesUnitTests: AereUnitTestCase {
         let pipe = work.appendingPathComponent("pipe.html")
         XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
         XCTAssertThrowsError(try ArtifactFiles.read(pipe, limit: 100, roots: [work]), "a pipe")
+        let second = work.appendingPathComponent("second.html")
+        try FileManager.default.linkItem(at: secret, to: second)
+        XCTAssertThrowsError(try ArtifactFiles.read(second, limit: 100, roots: [work]), "a hard link to a file elsewhere") { error in
+            XCTAssertTrue((error as? ArtifactRefusal)?.text.contains("isn't a plain file") == true, "\(error)")
+        }
     }
 
     func testAFolderWithANameOfSeveralLinesIsRefused() throws {
@@ -159,6 +164,30 @@ final class ArtifactFilesUnitTests: AereUnitTestCase {
         XCTAssertFalse(svg.contains("script"))
         XCTAssertFalse(svg.contains("onload"))
         XCTAssertFalse(svg.contains("javascript:"))
+    }
+
+    func testEveryPageGetsTheCSPWhateverItsEncoding() {
+        let latin = Data("<!doctype html><p>caf".utf8) + [0xE9] + Data("</p>".utf8)
+        let served = String(decoding: ArtifactSchemeHandler.withCSPMeta(latin), as: UTF8.self)
+        XCTAssertTrue(served.hasPrefix("<!doctype html><meta http-equiv=\"Content-Security-Policy\""), served)
+        for mark: [UInt8] in [[0xFF, 0xFE], [0xFE, 0xFF], [0x00, 0x00, 0xFE, 0xFF], [0xFF, 0xFE, 0x00, 0x00]] {
+            XCTAssertTrue(ArtifactSchemeHandler.isWideText(Data(mark) + Data("x".utf8)), "\(mark): shown as plain text")
+        }
+        XCTAssertFalse(ArtifactSchemeHandler.isWideText(Data([0xEF, 0xBB, 0xBF, 0x3C])), "UTF-8's own mark")
+    }
+
+    func testSVGScriptsGoHoweverTheyAreWritten() {
+        func stripped(_ svg: String) -> String { String(decoding: ArtifactSchemeHandler.strippedSVG(Data(svg.utf8)), as: UTF8.self) }
+        XCTAssertEqual(stripped("<svg><svg:script>evil()</svg:script><rect/></svg>"), "<svg> <rect/></svg>")
+        XCTAssertEqual(stripped("<svg><X:SCRIPT href=\"a.js\"/><rect/></svg>"), "<svg> <rect/></svg>")
+        XCTAssertEqual(stripped("<svg><s:foreignObject><p/></s:foreignObject></svg>"), "<svg> </svg>")
+        for address in ["javascript:x()", "JavaScript:x()", "&#106;avascript:x()", "&#x6A;avascript&colon;x()", "java&#10;script&#58;x()", "&#0000106;ava\tscript:x()"] {
+            XCTAssertEqual(stripped("<a href=\"\(address)\"/>"), "<a href=\"removed:x()\"/>", address)
+        }
+        XCTAssertFalse(stripped("<scr<script></script>ipt>evil()").contains("<script"), "what is left never makes a new one")
+        XCTAssertFalse(stripped("javajavascript:script:x").contains("javascript:"))
+        let plain = "<svg xmlns:xlink=\"http://www.w3.org/1999/xlink\"><text>a &amp; b &#106; java</text><use xlink:href=\"#a\"/></svg>"
+        XCTAssertEqual(stripped(plain), plain, "an ordinary drawing is left alone")
     }
 
     func testStatusLinesAreRateLimited() {

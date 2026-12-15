@@ -1090,6 +1090,7 @@ final class AgentPaneController {
     /// After a chat with its own copy ends: a copy with nothing in it goes (its branch too unless it has commits); one
     /// with uncommitted changes is kept, unless the person (asked, when `ask`) deletes it.
     private func finishWorkplace(of chat: AgentPaneChat, ask: Bool) {
+        if chat.isBeingDeleted { return }  // (Agent experience PR B)
         let workplace = chat.workplace
         if workplace.mode == .workbench, workplace.workbench != nil { return finishWorkbench(of: chat, ask: ask) }
         guard workplace.mode == .ownCopy, let copy = workplace.copy else { return }
@@ -1961,7 +1962,7 @@ final class AgentPaneController {
         }
         let ready = Set(readyChoices.map(\.kind))
         for saved in AgentPaneRecentChats.load() where saved.spaceID == project && ready.contains(saved.kind) {
-            if chats.contains(where: { $0.agentSessionID == saved.sessionID }) { continue }
+            if chats.contains(where: { $0.agentSessionID == saved.sessionID }) || ProjectDeletion.isHidden(saved) { continue }
             let title = saved.title.map { AgentAttentionCaption.singleLine($0, limit: 80) }.flatMap { $0.isEmpty ? nil : $0 }
                 ?? AereAgent(kind: saved.kind).displayName
             items.append(AgentPaneRecentItem(kind: saved.kind, title: title, state: AgentPaneRecentItem.day(saved.savedAt),

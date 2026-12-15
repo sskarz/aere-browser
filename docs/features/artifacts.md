@@ -112,7 +112,8 @@ Tests: `ArtifactCommentsUnitTests`, `AgentPaneE2ETests+ArtifactComments.swift`.
 | One file | 20 MB (SVG 2 MB) |
 | Versions kept | 50 (v1 always stays) |
 | Versions a minute, per artifact | 10 |
-| Artifacts per project | 500 |
+| Artifacts per project, or in a profile's chats outside projects | 500 |
+| New artifacts a minute, per chat | 20 (not the person's Duplicate) |
 | All of a profile's artifacts | 2 GB |
 | Title, summary, note | 80, 200, 140 characters |
 

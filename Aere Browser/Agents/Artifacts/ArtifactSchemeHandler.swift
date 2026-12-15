@@ -79,7 +79,7 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
         let (artifactID, version, storage, kind, entry) = (artifactID, version, storage, kind, entry)
         let mime = Self.mime(for: file)
         Task { @MainActor in
-            let data = await Task.detached(priority: .userInitiated) { () -> Data? in
+            var data = await Task.detached(priority: .userInitiated) { () -> Data? in
                 switch file {
                 case ArtifactRender.scriptFile: return Data(ArtifactRender.script.utf8)
                 case ArtifactRender.mermaidFile: return ArtifactRender.mermaidSource
@@ -91,9 +91,11 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
                     return mime == "text/html" ? Self.withCSPMeta(data) : mime == "image/svg+xml" ? Self.strippedSVG(data) : data
                 }
             }.value
-            guard !self.stopped.contains(key) else { return }
-            guard let data else { return self.fail(task, url) }
-            self.respond(task, url: url, data: data, mime: mime)
+            // (The task is kept until here, so no other one can have its key.)
+            guard self.stopped.remove(key) == nil else { return }
+            guard let found = data else { return self.fail(task, url) }
+            data = nil
+            self.respond(task, url: url, data: found, mime: mime == "text/html" && Self.isWideText(found) ? "text/plain" : mime)
         }
     }
 
@@ -118,7 +120,6 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     private func fail(_ task: any WKURLSchemeTask, _ url: URL) {
-        guard !stopped.contains(ObjectIdentifier(task)) else { return }
         if let response = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1",
                                           headerFields: ["Content-Type": "text/plain", "Content-Security-Policy": Self.csp]) {
             task.didReceive(response)
@@ -155,13 +156,21 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     /// The page with Aere's CSP as its first element: right after a leading doctype (so it keeps standards mode), else
     /// at the very start. Never looks for <head>: one in a comment or a <header> would fool it, and the parser opens the
     /// head for a leading <meta> by itself.
+    /// Whatever the encoding: the bytes of the <meta> read the same in all that a page can be shown in (the header says
+    /// UTF-8, which only a UTF-16 or UTF-32 mark overrules: such a file is served as plain text).
     nonisolated static func withCSPMeta(_ data: Data) -> Data {
-        guard String(data: data, encoding: .utf8) != nil else { return data }
+        guard !isWideText(data) else { return data }
         var html = [UInt8](data)
         if html.starts(with: [0xEF, 0xBB, 0xBF]) { html.removeFirst(3) }  // a byte order mark: the charset is in the header
         let meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
         html.insert(contentsOf: Array(meta.utf8), at: doctypeEnd(html))
         return Data(html)
+    }
+
+    /// Starts with the byte order mark of UTF-16 or UTF-32.
+    nonisolated static func isWideText(_ data: Data) -> Bool {
+        let start = [UInt8](data.prefix(4))
+        return start.starts(with: [0xFF, 0xFE]) || start.starts(with: [0xFE, 0xFF]) || start == [0x00, 0x00, 0xFE, 0xFF]
     }
 
     /// Where a leading doctype (after spaces and comments) ends; 0: there is none. Comments end where the HTML parser
@@ -184,7 +193,8 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     /// An SVG shown as a diagram: scripts, event handlers and foreign objects removed (it is only ever an `<img>`, which
-    /// runs nothing; this is the second lock). One pass, so no file can make it slow.
+    /// runs nothing; this is the second lock), whatever their namespace prefix, and `javascript:` addresses, also written
+    /// with character entities. One pass, so no file can make it slow.
     nonisolated static func strippedSVG(_ data: Data) -> Data {
         guard String(data: data, encoding: .utf8) != nil else { return Data() }
         let svg = [UInt8](data)
@@ -194,12 +204,13 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
         var unclosed = Set<UInt8>()  // a quote that has no partner further on
         while at < svg.count {
             let byte = svg[at]
-            if byte == UInt8(ascii: "<"), let name = ["script", "foreignobject"].first(where: { svg.matches("<" + $0, at: at) }) {
+            if byte == UInt8(ascii: "<"), let name = ["script", "foreignobject"].first(where: { svg.matches($0, at: svg.localName(at + 1)) }) {
                 guard let tagEnd = svg[at...].firstIndex(of: UInt8(ascii: ">")) else { break }
                 at = tagEnd + 1
+                kept.append(0x20)  // so what stood around it doesn't become a tag of its own
                 if svg[tagEnd - 1] == UInt8(ascii: "/") { continue }
                 // Up to its closing tag; with none, the rest of the file goes.
-                while at < svg.count, !svg.matches("</" + name, at: at) { at += 1 }
+                while at < svg.count, !(svg.matches("</", at: at) && svg.matches(name, at: svg.localName(at + 2))) { at += 1 }
                 at = svg[at...].firstIndex(of: UInt8(ascii: ">")).map { $0 + 1 } ?? svg.count
                 continue
             }
@@ -207,8 +218,9 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
                 at = end
                 continue
             }
-            if svg.matches("javascript:", at: at) {
-                at += "javascript:".utf8.count
+            if let end = svg.scriptAddressEnd(at) {
+                kept += Array("removed:".utf8)
+                at = end
                 continue
             }
             kept.append(byte)
@@ -363,6 +375,53 @@ private extension [UInt8] {
             at += 1
         }
         return true
+    }
+
+    /// Where the name of a tag that starts at `index` goes on after its namespace prefix ("svg:script").
+    nonisolated func localName(_ index: Int) -> Int {
+        var at = index, name = index
+        while at < count, !isSpace(at), ![UInt8(ascii: "<"), UInt8(ascii: ">"), UInt8(ascii: "/"), UInt8(ascii: "="), UInt8(ascii: "&")].contains(self[at]) {
+            if self[at] == UInt8(ascii: ":") { name = at + 1 }
+            at += 1
+        }
+        return name
+    }
+
+    /// Where "javascript:" that starts at `index` ends: in any case, with letters written as character entities, and with
+    /// the tabs and line breaks an address may hold. Nil: something else stands there.
+    nonisolated func scriptAddressEnd(_ index: Int) -> Int? {
+        var at = index, isFirst = true
+        for letter in "javascript:".utf8 {
+            while true {
+                guard at < count else { return nil }
+                let (value, next) = self[at] == UInt8(ascii: "&") ? entity(at) : (UInt32(self[at]), at + 1)
+                at = next
+                if [0x09, 0x0A, 0x0D].contains(value), !isFirst { continue }
+                guard value == UInt32(letter) || ((0x41...0x5A).contains(value) && value | 0x20 == UInt32(letter)) else { return nil }
+                break
+            }
+            isFirst = false
+        }
+        return at
+    }
+
+    /// The character the entity at `index` (an "&") stands for and where it ends; the "&" itself when it is none.
+    nonisolated private func entity(_ index: Int) -> (value: UInt32, end: Int) {
+        for (name, value) in [("&colon;", UInt32(0x3A)), ("&tab;", 0x09), ("&newline;", 0x0A)] where matches(name, at: index) {
+            return (value, index + name.utf8.count)
+        }
+        guard index + 1 < count, self[index + 1] == UInt8(ascii: "#") else { return (0x26, index + 1) }
+        var at = index + 2
+        let isHex = at < count && self[at] | 0x20 == UInt8(ascii: "x")
+        if isHex { at += 1 }
+        var value: UInt32 = 0
+        let digits = at
+        while at < count, let digit = Character(UnicodeScalar(self[at])).hexDigitValue, isHex || digit < 10 {
+            value = Swift.min(value * (isHex ? 16 : 10) + UInt32(digit), 0x11_0000)
+            at += 1
+        }
+        guard at > digits else { return (0x26, index + 1) }
+        return (value, at < count && self[at] == UInt8(ascii: ";") ? at + 1 : at)
     }
 
     nonisolated func isSpace(_ index: Int) -> Bool { index < count && [0x20, 0x09, 0x0A, 0x0B, 0x0C, 0x0D].contains(self[index]) }

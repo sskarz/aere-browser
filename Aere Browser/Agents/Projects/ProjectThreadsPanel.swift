@@ -212,6 +212,13 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         }
     }
 
+    /// (Agent experience PR B) The row view of thread `id` when it is listed (made now if need be).
+    func rowView(for id: ProjectThreadsModel.RowID) -> NSView? {
+        guard let index = items.firstIndex(where: { if case .row(let row) = $0 { row.id == id } else { false } }) else { return nil }
+        layoutSubtreeIfNeeded()
+        return table.view(atColumn: 0, row: index, makeIfNecessary: true)
+    }
+
     /// A group heading's view (made now if need be).
     func heading(_ group: ProjectThreadsModel.Group) -> ProjectThreadsHeadingView? {
         guard let index = items.firstIndex(where: { if case .heading(group, _, _) = $0 { true } else { false } }) else { return nil }

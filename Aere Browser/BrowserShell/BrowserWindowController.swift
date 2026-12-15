@@ -1928,6 +1928,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             switchToSpace(id, animated: true)
         case .openProject(let id):
             openProjectPage(id)
+        case .deleteProject(let id):
+            deleteProject(id)
         case .command(let command):
             run(command)
         case .siteSearch:
@@ -3231,6 +3233,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         ArtifactCommentsController.keepNotes(in: window)
         // (Agent experience PR C) An artifact deleted here less than 8 s ago goes for good with the window.
         if let window { ArtifactDeletion.finishAll(in: window) }
+        // (Agent experience PR B) A project or thread deleted here is deleted for good when its window closes.
+        if let window { ProjectDeletion.finishAll(in: window) }
         // (M18 Phase 5) The Agent pane's chat ends with its window (process, key, session; a watched page goes back).
         if hasAgentPaneController { agentPaneController.windowWillClose() }
         let submitter = askSubmitter

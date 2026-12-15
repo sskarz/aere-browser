@@ -34,6 +34,8 @@ nonisolated enum ArtifactLimits {
     static let svgBytes = 2 * 1_024 * 1_024
     static let versionsKept = 50
     static let perProject = 500
+    /// Artifacts one chat may make in a minute (a runaway agent; the person's own copies don't count).
+    static let createsPerMinute = 20
     static let versionsPerMinute = 10
     static let profileBytes: Int64 = 2 * 1_024 * 1_024 * 1_024
     static let titleCharacters = 80
@@ -164,6 +166,10 @@ nonisolated enum ArtifactFiles {
         defer { close(file) }
         var facts = stat()
         guard fstat(file, &facts) == 0, facts.st_mode & S_IFMT == S_IFREG else { throw ArtifactRefusal("\(name) isn't a regular file.") }
+        // A second name for a file from elsewhere (a hard link) is a regular file inside the folder too.
+        guard facts.st_nlink <= 1 else {
+            throw ArtifactRefusal("\(name) isn't a plain file: it is a hard link, so it may belong to another folder. Make a copy of it and use that.")
+        }
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         guard fcntl(file, F_GETPATH, &buffer) != -1 else { throw ArtifactRefusal("Aere couldn't read \(name).") }
         let place = URL(fileURLWithPath: String(cString: buffer))

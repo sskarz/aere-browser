@@ -107,7 +107,7 @@ final class ArtifactRenderUnitTests: AereUnitTestCase {
         for html in [fill("<!-- a -->"), fill("<!--"), fill("<!-- "), fill(" "), fill("<!-->")] {
             quick("page \(html.prefix(12))") { _ = ArtifactSchemeHandler.withCSPMeta(Data(html.utf8)) }
         }
-        for svg in [fill("<script"), fill("<script>"), fill("<foreignObject>"), fill(" on"), fill(" onload=\""), fill(" onload  ")] {
+        for svg in [fill("<script"), fill("<script>"), fill("<foreignObject>"), fill(" on"), fill(" onload=\""), fill(" onload  "), fill("<a:"), fill("<script>") + fill("</a:"), fill("&#"), fill("j&#10;"), "j" + fill("&#10;")] {
             quick("svg \(svg.prefix(12))") { _ = ArtifactSchemeHandler.strippedSVG(Data(svg.utf8)) }
         }
     }

@@ -181,7 +181,8 @@ extension BrowserWindowController {
         } else {
             menu.addAction("Archive", "aere.menu.project.archive") { [weak self] in self?.archiveProject(id) }
         }
-        // (PR B) "Delete Project…" (its sheet listing what goes, then an 8 s Undo) is added here.
+        // (Agent experience PR B) Its sheet lists what goes; then 8 s to undo.
+        menu.addAction("Delete Project…", "aere.menu.project.delete") { [weak self] in self?.deleteProject(id) }
         Self.lastProjectMenu = menu
         return menu
     }
@@ -254,6 +255,10 @@ extension BrowserWindowController {
             menu.addAction("Bring back \(project.name)", "aere.menu.project.unarchive.\(project.id.uuidString)") { [weak self] in
                 AereProjects.edit(project.id) { $0.isArchived = false }
                 self?.openProjectPage(project.id)
+            }
+            // (Agent experience PR B) The same sheet, from the archived list.
+            menu.addAction("Delete \(project.name)…", "aere.menu.project.delete.\(project.id.uuidString)") { [weak self] in
+                self?.deleteProject(project.id)
             }
         }
         Self.lastProjectMenu = menu

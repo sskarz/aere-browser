@@ -78,7 +78,8 @@ extension ArtifactViewerView {
 
     // MARK: Share ▾
 
-    func shareMenu() -> NSMenu? {
+    /// `fileCount`: the files of the version on screen (looked up off the main thread, `sharePressed`).
+    func shareMenu(fileCount: Int) -> NSMenu? {
         guard let artifact, let shown = shownVersion else { return nil }
         let menu = newMenu()
         menu.addAction(ArtifactExport.copyTitle(artifact, entry: shown.entry), "aere.menu.artifact.copy") { [weak self] in
@@ -88,8 +89,7 @@ extension ArtifactViewerView {
             }
         }
         menu.addItem(.separator())
-        let files = ArtifactFiles.list(artifact.id, version: shown.version, storage: AereArtifacts.storage).count
-        for format in ArtifactExport.formats(artifact, version: shown, fileCount: files) {
+        for format in ArtifactExport.formats(artifact, version: shown, fileCount: fileCount) {
             let item = menu.addAction("Save as \(format.title)…", "aere.menu.artifact.save.\(format.rawValue)") { [weak self] in
                 self?.save(artifact, shown, as: format)
             }

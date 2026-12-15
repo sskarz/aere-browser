@@ -286,6 +286,52 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         XCTAssertTrue(late.isError, "nothing is saved for a profile that is gone")
     }
 
+    func testAProjectsArtifactsHideWithItAndGoWithIt() async throws {
+        let project = AereProjects.create(name: "Site", icon: .stamp(ProjectStamp.allCases[0], ProjectStampColor.allCases[0]), folders: [], coordinator: nil, profileID: profile)
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectDeletion.resetForTests()
+                if AereProjects.project(project.id) != nil { AereProjects.delete(project.id) }
+            }
+        }
+        let chat = makeChat(project: project.id)
+        _ = await run("create_artifact", chat, "t1", ["title": "T", "kind": "doc", "content": "12345"])
+        let id = try XCTUnwrap(AereArtifacts.artifact(named: "a1", projectID: project.id, profileID: profile)).id
+        let found = await ProjectDeletion.summary(of: project.id)
+        let summary = try XCTUnwrap(found)
+        XCTAssertEqual(summary.artifacts?.count, 1)
+        XCTAssertEqual(summary.artifacts?.bytes, 5)
+        XCTAssertTrue(ProjectDeletion.begin(summary, keepCopies: true, in: nil))
+        XCTAssertNil(AereArtifacts.artifact(id), "hidden with its project")
+        XCTAssertTrue(AereArtifacts.isGone(id))
+        XCTAssertEqual(AereArtifacts.list(profileID: profile), [])
+        XCTAssertNotNil(ArtifactFiles.text(id, version: 1, file: "doc.md", storage: scratch), "its files wait for the Undo to end")
+        XCTAssertTrue(ProjectDeletion.undo(project.id))
+        XCTAssertEqual(AereArtifacts.artifact(id)?.handle, "a1")
+        ArtifactMCPTools.pageErrors[id] = ["x"]
+        XCTAssertTrue(ProjectDeletion.begin(summary, keepCopies: true, in: nil))
+        ProjectDeletion.finish(project.id)
+        XCTAssertNil(AereArtifacts.all[id])
+        XCTAssertNil(ArtifactMCPTools.pageErrors[id], "what its page logged goes too")
+        for _ in 0..<200 where ArtifactFiles.text(id, version: 1, file: "doc.md", storage: scratch) != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNil(ArtifactFiles.text(id, version: 1, file: "doc.md", storage: scratch))
+    }
+
+    func testAChatMakesOnlySoManyArtifactsAMinute() async throws {
+        let chat = makeChat(), other = makeChat()
+        for n in 0..<ArtifactLimits.createsPerMinute {
+            let ok = await run("create_artifact", chat, "chat", ["title": "\(n)", "kind": "doc", "content": "x"])
+            XCTAssertFalse(ok.isError, ok.text)
+        }
+        let flood = await run("create_artifact", chat, "chat", ["title": "more", "kind": "doc", "content": "x"])
+        XCTAssertTrue(flood.isError)
+        XCTAssertTrue(flood.text.hasPrefix("This chat already made 20 artifacts this minute."), flood.text)
+        let first = try XCTUnwrap(AereArtifacts.list(profileID: profile).first)
+        _ = try await AereArtifacts.create(title: "copy", kind: .doc, summary: "", payload: ArtifactPayload(files: ["doc.md": Data("x".utf8)], entry: "doc.md"), by: .person(for: first))
+        let fine = await run("create_artifact", other, "chat", ["title": "other", "kind": "doc", "content": "x"])
+        XCTAssertFalse(fine.isError, "each chat has its own count")
+    }
+
     func testALatestVersionWithoutItsRowFallsBack() async throws {
         let chat = makeChat()
         _ = await run("create_artifact", chat, "chat", ["title": "T", "kind": "doc", "content": "1"])

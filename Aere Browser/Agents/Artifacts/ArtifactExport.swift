@@ -149,7 +149,7 @@ enum ArtifactExport {
         let data: Data
         if format == .pdf || (format == .png && artifact.kind != .image) {
             guard let webView else { throw ArtifactRefusal("Wait until the artifact shows, then try again.") }
-            let pdf = try await WebKitTab.createPDF(webView, rect: nil)
+            let pdf = try await inLight(webView, artifact.kind) { try await WebKitTab.createPDF(webView, rect: nil) }
             data = format == .pdf ? pdf : try await Task.detached(priority: .userInitiated) { try picture(ofPDF: pdf) }.value
         } else {
             guard let file = ArtifactFiles.data(id, version: number, file: entry, storage: storage) else {
@@ -164,6 +164,24 @@ enum ArtifactExport {
             }
         }
         try await Task.detached(priority: .userInitiated) { try data.write(to: url, options: .atomic) }.value
+    }
+
+    /// (Play-test) A doc or diagram goes on paper in ink on white: the view is light while `body` runs. A page stays as
+    /// the person sees it.
+    private static func inLight<T>(_ webView: WKWebView, _ kind: ArtifactKind, _ body: () async throws -> T) async throws -> T {
+        let isDark = webView.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        guard isDark, kind == .doc || kind == .diagram else { return try await body() }
+        let before = webView.appearance
+        _ = try? await webView.evaluateJavaScript("delete document.documentElement.dataset.aereReady", in: nil, contentWorld: ArtifactPageWatcher.world)
+        webView.appearance = NSAppearance(named: .aqua)
+        defer { webView.appearance = before }
+        // Its Mermaid drawings are made again for the new colors; 3 s at most.
+        for _ in 0..<60 {
+            try await Task.sleep(for: .milliseconds(50))
+            let ready = try? await webView.evaluateJavaScript("document.documentElement.dataset.aereReady ?? ''", in: nil, contentWorld: ArtifactPageWatcher.world)
+            if ready as? String == "1" { break }
+        }
+        return try await body()
     }
 
     /// Writes the files beside `url` first, then moves them into place (the panel already asked about replacing).
