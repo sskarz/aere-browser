@@ -720,7 +720,8 @@ def main():
     t.add_argument("bundles", nargs="+")
     m = sub.add_parser("premerge")
     m.add_argument("--workers", type=int, default=3)
-    m.add_argument("--seconds", type=float, default=110)
+    # 180 s less the unit tier (41 s), starting and collecting (about 27 s), and a margin for a busy Mac.
+    m.add_argument("--seconds", type=float, default=85)
     m.add_argument("--base", default="origin/main")
     args = p.parse_args()
 
