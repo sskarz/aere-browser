@@ -52,10 +52,12 @@ class UndoToastView: NSView {
     /// The Undo button's title ("Undo · 8").
     var undoTitle: String {
         get { button.title }
-        set { if button.title != newValue { button.title = newValue; button.invalidateIntrinsicContentSize(); needsLayout = true } }
+        set { hasOwnUndoTitle = true; if button.title != newValue { button.title = newValue; button.invalidateIntrinsicContentSize(); needsLayout = true } }
     }
 
-    private var undoWidth: CGFloat { max(64, ceil(button.intrinsicContentSize.width)) }
+    /// Toasts that never set `undoTitle` keep the fixed size they always had (PerfAndDeadCodeE2ETests+Features).
+    private var hasOwnUndoTitle = false
+    private var undoWidth: CGFloat { hasOwnUndoTitle ? max(64, ceil(button.intrinsicContentSize.width)) + 8 : 64 }
     private var linkWidth: CGFloat { linkButton.map { ceil($0.intrinsicContentSize.width) + 8 } ?? 0 }
 
     func present(_ message: String, seconds: TimeInterval, in host: NSView, anchor: NSRect) {
@@ -63,7 +65,7 @@ class UndoToastView: NSView {
         label.stringValue = message
         setAccessibilityValue(message)
         let off = AereTheme.compactShadowOffset
-        let buttonWidth: CGFloat = undoWidth + 8 + linkWidth
+        let buttonWidth: CGFloat = undoWidth + linkWidth
         let width = min(max(260, anchor.width - 40), ceil(label.fittingSize.width) + buttonWidth + 56 + off)
         let height: CGFloat = 46 + off
         frame = NSRect(x: (anchor.midX - width / 2).rounded(), y: (anchor.maxY - height - 16).rounded(), width: width, height: height)
@@ -105,7 +107,7 @@ class UndoToastView: NSView {
     override func layout() {
         super.layout()
         let off = AereTheme.compactShadowOffset
-        let buttonWidth: CGFloat = undoWidth
+        let buttonWidth: CGFloat = undoWidth - (hasOwnUndoTitle ? 8 : 0)
         let buttonHeight: CGFloat = 28
         button.frame = NSRect(x: bounds.width - off - buttonWidth - 12, y: (bounds.height - off - buttonHeight) / 2,
                               width: buttonWidth, height: buttonHeight)
