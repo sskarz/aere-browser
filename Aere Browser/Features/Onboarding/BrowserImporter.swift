@@ -23,13 +23,18 @@ import Foundation
 // MARK: - Sources
 
 /// Where the importer looks. Tests point `home` at a temporary folder of generated browser profiles; the app
-/// uses the real home folder. `appLocator` finds an installed app for its icon (NSWorkspace in the app).
+/// uses the real home folder. `appLocator` finds an installed app (NSWorkspace in the app).
+/// `requiresInstalledApp`: only offer a browser whose app is on this Mac. On in the app, so a data folder left
+/// behind by an uninstalled browser (or written by some other app) never shows a browser the user doesn't have.
+/// Off by default so fixture homes in tests can list every browser without simulating installs.
 nonisolated struct ImportSources: Sendable {
     var home: URL
     var appLocator: @Sendable (String) -> URL?
+    var requiresInstalledApp = false
 
     static func live(home: URL? = nil, appLocator: @escaping @Sendable (String) -> URL?) -> ImportSources {
-        ImportSources(home: home ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true), appLocator: appLocator)
+        ImportSources(home: home ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true), appLocator: appLocator,
+                      requiresInstalledApp: true)
     }
 }
 
@@ -209,13 +214,17 @@ nonisolated enum BrowserImporter {
     // MARK: Detection
 
     /// Browsers with data under `sources.home`, in `BrowserKind` order. A browser counts as found when its data
-    /// folder exists (an installed browser that was never used has nothing to import).
+    /// folder exists (an installed browser that was never used has nothing to import) and, when
+    /// `sources.requiresInstalledApp`, its app is installed under any of its bundle identifiers (a data folder alone
+    /// is often a leftover from an uninstalled browser, and showing it offers a browser the user doesn't have).
     static func detect(_ sources: ImportSources) -> [DetectedBrowser] {
         let fm = FileManager.default
         return BrowserKind.allCases.compactMap { kind in
             let data = sources.home.appendingPathComponent(kind.dataPath, isDirectory: true)
             var isDirectory: ObjCBool = false
             guard fm.fileExists(atPath: data.path, isDirectory: &isDirectory), isDirectory.boolValue else { return nil }
+            let app = locateApp(kind, sources.appLocator)
+            if sources.requiresInstalledApp, app == nil { return nil }
             let profiles: [BrowserProfile]
             switch kind.family {
             case .chromium: profiles = chromiumProfiles(at: data, flat: kind == .opera)
@@ -223,8 +232,7 @@ nonisolated enum BrowserImporter {
             case .firefox, .zen: profiles = firefoxProfiles(at: data)
             case .safari: profiles = []
             }
-            return DetectedBrowser(kind: kind, dataURL: data, appURL: locateApp(kind, sources.appLocator),
-                                   profiles: profiles)
+            return DetectedBrowser(kind: kind, dataURL: data, appURL: app, profiles: profiles)
         }
     }
 
