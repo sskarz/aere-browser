@@ -195,7 +195,8 @@ final class ArtifactCommentRowView: FlippedDrawnView {
         func add(_ part: String, _ swatch: AereTheme.Swatch) {
             text.append(NSAttributedString(string: part, attributes: [.font: AereTheme.nsBodyFont(size: 13), .foregroundColor: swatch.nsColor]))
         }
-        add(row.place + ": ", .inkSecondary)
+        // (A long place would push the person's own words out of the line.)
+        add(Self.short(row.place) + ": ", .inkSecondary)
         add(row.body, row.sentTo == nil ? .ink : .inkSecondary)
         if row.isMissing { add(" · not on this version", .inkSecondary) }
         if let sentTo = row.sentTo { add(" · sent to \(sentTo)", .inkSecondary) }
@@ -205,10 +206,18 @@ final class ArtifactCommentRowView: FlippedDrawnView {
         label.attributedStringValue = text
         label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = 1
-        toolTip = text.string
-        ScribbleLabels.identify(self, "aere.artifact.comments.\(name)", label: "Comment \(row.number). \(text.string)")
+        let whole = "\(row.place): " + text.string.dropFirst(Self.short(row.place).count + 2)
+        toolTip = whole
+        ScribbleLabels.identify(self, "aere.artifact.comments.\(name)", label: "Comment \(row.number). \(whole)")
         needsLayout = true
         needsDisplay = true
+    }
+
+    /// "On “Starter $0/mo 1 project Comm…”"
+    static func short(_ place: String) -> String {
+        guard place.count > 36 else { return place }
+        let cut = place.prefix(32).trimmingCharacters(in: .whitespaces) + "…"
+        return place.hasSuffix("”") && cut.contains("“") ? cut + "”" : cut
     }
 
     @objc private func removePressed() { onRemove?() }

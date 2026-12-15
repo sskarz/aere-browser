@@ -170,6 +170,10 @@ final class ArtifactCommentScript: NSObject, WKScriptMessageHandler {
         const svg = closest(el, 'svg');
         if (svg) {
           const whole = box(svg);
+          // (Mermaid's shape with its words, not only the words.)
+          const shape = closest(el, 'g.node');
+          const named = shape && holds(svg, shape) ? line(textOf(shape)) : '';
+          if (named && named.length <= 160) return shape;
           for (let at = el; at && at !== svg; at = parentOf(at)) {
             if (tagOf(at) !== 'g') continue;
             const r = box(at), said = line(textOf(at));
