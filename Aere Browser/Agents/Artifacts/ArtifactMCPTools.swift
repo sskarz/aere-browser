@@ -394,11 +394,20 @@ enum ArtifactMCPTools {
         }
         let file = (arguments["file"] as? String) ?? version.entry
         let storage = AereArtifacts.storage
-        let id = artifact.id
-        let (files, data) = await Task.detached {
-            (ArtifactFiles.list(id, version: number, storage: storage), ArtifactFiles.data(id, version: number, file: file, storage: storage))
+        let id = artifact.id, isImage = artifact.kind == .image
+        // (R1-5) The read, and the decode, count or picture of a file of up to 20 MB, all off the main thread.
+        let (files, found) = await Task.detached { () -> ([(path: String, bytes: Int)], ReadBody?) in
+            let files = ArtifactFiles.list(id, version: number, storage: storage)
+            guard let data = ArtifactFiles.data(id, version: number, file: file, storage: storage) else { return (files, nil) }
+            if isImage, let png = ArtifactFiles.scaledPNG(data) { return (files, .picture(png.base64EncodedString())) }
+            guard var body = String(data: data, encoding: .utf8) else { return (files, .notText) }
+            let total = body.count
+            if total > ArtifactLimits.readCharacters {
+                body = String(body.prefix(ArtifactLimits.readCharacters)) + "\n… cut at 60,000 of \(total) characters"
+            }
+            return (files, .text(body))
         }.value
-        guard let data else { return error("\(artifact.handle) v\(number) has no file \(file).") }
+        guard let found else { return error("\(artifact.handle) v\(number) has no file \(file).") }
         let history = AereArtifacts.versions(of: artifact.id).map { item in
             "v\(item.version) · by \(item.madeBy) · \(AgentsSideRowView.ago(item.createdAt)) ago" + (item.note.isEmpty ? "" : " · \(item.note)")
         }.joined(separator: "\n")
@@ -410,16 +419,21 @@ enum ArtifactMCPTools {
         }
         let footer = "\n\nTitle, files and versions:\n"
             + AgentBridgeFormat.untrusted("\(artifact.title)\n\nFiles:\n\(fileLines)\n\nVersions:\n\(history)")
-        if artifact.kind == .image, let png = await Task.detached(operation: { ArtifactFiles.scaledPNG(data) }).value {
-            return ["content": [["type": "text", "text": head + footer],
-                                ["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"]]]
+        switch found {
+        case .picture(let png):
+            return ["content": [["type": "text", "text": head + footer], ["type": "image", "data": png, "mimeType": "image/png"]]]
+        case .notText:
+            return error("\(file) isn't text.")
+        case .text(let body):
+            return text(head + "\n\n" + AgentBridgeFormat.untrusted(body) + footer)
         }
-        guard var body = String(data: data, encoding: .utf8) else { return error("\(file) isn't text.") }
-        let total = body.count
-        if total > ArtifactLimits.readCharacters {
-            body = String(body.prefix(ArtifactLimits.readCharacters)) + "\n… cut at 60,000 of \(total) characters"
-        }
-        return text(head + "\n\n" + AgentBridgeFormat.untrusted(body) + footer)
+    }
+
+    /// What `read_artifact` found in the file, made ready off the main thread.
+    private nonisolated enum ReadBody: Sendable {
+        case picture(String)
+        case text(String)
+        case notText
     }
 
     /// Console errors the person's viewer saw, per artifact (filled by the viewer; read_artifact passes them on).

@@ -272,6 +272,16 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         XCTAssertEqual([kept, left, unknown].map { ArtifactFiles.text($0, version: 1, file: "doc.md", storage: scratch) }, ["k", nil, "x"])
     }
 
+    /// (R1-5) A long file is decoded and cut off the main thread, and still says how long it was.
+    func testReadingALongFileCutsIt() async throws {
+        let chat = makeChat()
+        let made = await run("create_artifact", chat, "chat", ["title": "Long", "kind": "doc", "content": String(repeating: "é", count: 70_000)])
+        XCTAssertFalse(made.isError, made.text)
+        let read = await run("read_artifact", chat, "chat", ["artifact": "a1"])
+        XCTAssertFalse(read.isError, read.text)
+        XCTAssertTrue(read.text.contains("… cut at 60,000 of 70000 characters"), String(read.text.suffix(400)))
+    }
+
     /// (R1-4) A launch read that fails calls nothing deleted: the artifacts may only not be read yet.
     func testAFailedReadCallsNothingDeleted() async throws {
         let file = scratch.appendingPathComponent("c.sqlite")
