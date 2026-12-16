@@ -509,8 +509,8 @@ public actor ACPClient: AgentChatClient {
         case .notification(let method, let params):
             if method == "session/update" { sessionUpdate(params.object ?? [:]) }
             if method == "_claude/sdkMessage" { claudeMessage(params.object ?? [:]) }
-            if method == "quota/status_update" { adoptQuota(params) }
-            if method == "auth/status_update" { adoptAccount(params) }
+            if method == "quota/status_update" { quotaPushes += 1; adoptQuota(params) }
+            if method == "auth/status_update" { accountPushes += 1; adoptAccount(params) }
         case .request(let id, let method, let params):
             await serverRequest(id: id, method: method, params: params.object ?? [:])
         case .invalid(let reason):
@@ -625,27 +625,35 @@ public actor ACPClient: AgentChatClient {
     }
 
     /// The account's limits and name, asked once per session in the background (a slow answer holds nothing up).
+    /// A slow answer never replaces an update the agent pushed while it was on its way.
     private func askForAccountUsage() {
         if offersQuota {
+            let pushes = quotaPushes
             Task { [weak self] in
                 guard let self, let answer = try? await self.call("quota/status", [:], timeout: Self.requestTimeout) else { return }
-                await self.adoptQuota(answer)
+                await self.adoptQuota(answer, ifNoPushSince: pushes)
             }
         }
         if offersAuthStatus {
+            let pushes = accountPushes
             Task { [weak self] in
                 guard let self, let answer = try? await self.call("auth/status", [:], timeout: Self.requestTimeout) else { return }
-                await self.adoptAccount(answer)
+                await self.adoptAccount(answer, ifNoPushSince: pushes)
             }
         }
     }
 
-    private func adoptQuota(_ json: AgentJSON) {
+    private var quotaPushes = 0
+    private var accountPushes = 0
+
+    private func adoptQuota(_ json: AgentJSON, ifNoPushSince pushes: Int? = nil) {
+        if let pushes, pushes != quotaPushes { return }
         guard let pools = AgentChatUsageParsing.quotaPools(json.object) else { return }
         changeUsage { $0.pools = pools }
     }
 
-    private func adoptAccount(_ json: AgentJSON) {
+    private func adoptAccount(_ json: AgentJSON, ifNoPushSince pushes: Int? = nil) {
+        if let pushes, pushes != accountPushes { return }
         let account = AgentChatUsageParsing.account(json.object)
         changeUsage {
             $0.accountLabel = account.label

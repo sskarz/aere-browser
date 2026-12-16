@@ -25,10 +25,10 @@ final class AgentInkwellButton: FlippedDrawnView {
 
     init(identifier: String) {
         super.init(frame: .zero)
-        ScribbleLabels.identify(self, identifier, label: "Inkwell")
+        ScribbleLabels.identify(self, identifier, label: "Usage")
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        toolTip = "Inkwell: how full this chat is, and your limits"
+        toolTip = "How full this chat is, and your limits"
         isHidden = true
     }
 
@@ -119,6 +119,8 @@ enum AgentInkwell {
     static func percent(_ fraction: Double) -> String {
         let value = fraction * 100
         if value > 0 && value < 1 { return "<1%" }
+        // Never "100%" before it is.
+        if value < 100 && value >= 99 { return "99%" }
         return "\(Int(value.rounded()))%"
     }
 
@@ -140,9 +142,11 @@ enum AgentInkwell {
         return text
     }
 
-    /// $3.12 (an ISO currency), else "12.5 credits".
+    /// $3.12 (an ISO currency), "12.5 credits" (another unit), or the bare number when the agent named no unit (never a
+    /// guessed currency).
     static func money(_ amount: Double, currency: String?) -> String {
-        let code = (currency ?? "USD").uppercased()
+        guard let currency, !currency.isEmpty else { return trimmed(amount, digits: 2) }
+        let code = currency.uppercased()
         if code.count == 3, code.allSatisfy(\.isLetter) {
             let formatter = NumberFormatter()
             formatter.numberStyle = .currency
@@ -151,7 +155,7 @@ enum AgentInkwell {
             formatter.maximumFractionDigits = amount > 0 && amount < 0.01 ? 4 : 2
             if let text = formatter.string(from: NSNumber(value: amount)) { return text }
         }
-        return "\(trimmed(amount, digits: 2)) \(currency ?? "")".trimmingCharacters(in: .whitespaces)
+        return "\(trimmed(amount, digits: 2)) \(currency)"
     }
 
     /// "resets 4:10 PM" today or tomorrow before this hour, else "resets Mon 9 AM"; nil when past or unknown.
@@ -170,15 +174,16 @@ enum AgentInkwell {
         return "resets " + formatter.string(from: date)
     }
 
-    /// One plan meter's row: "31% used · resets 4:10 PM", "$12.40 of $50", or its text.
+    /// One plan meter's row: "31% used · resets 4:10 PM", "$12.40 of $50.00", "$37.60 left", or its text.
     static func meterItem(_ meter: AgentChatUsage.Meter, poolID: String, now: Date) -> AgentPaneMenuItem {
         var parts: [String] = []
         if let text = meter.text { parts.append(text) }
-        if let percent = meter.usedPercent { parts.append("\(Int(percent.rounded()))% used") }
+        if let percent = meter.usedPercent { parts.append("\(AgentInkwell.percent(percent / 100)) used") }
         if let used = meter.used {
             let unit = meter.unit
             parts.append(meter.limit.map { "\(money(used, currency: unit)) of \(money($0, currency: unit))" } ?? money(used, currency: unit))
         }
+        if let remaining = meter.remaining { parts.append("\(money(remaining, currency: meter.unit)) left") }
         if meter.status == "exceeded", meter.usedPercent == nil { parts.append("limit reached") }
         if let resets = resets(meter.resetsAt, now: now) { parts.append(resets) }
         let fraction = meter.usedPercent.map { $0 / 100 }
@@ -197,10 +202,15 @@ enum AgentInkwell {
         }
         row("cacheRead", "Read from cache", tokens.cacheRead)
         row("cacheWrite", "Written to cache", tokens.cacheWrite)
-        row("newInput", "New input", tokens.newInput ?? tokens.input)
+        // New input only when the counts add up in a known way; otherwise the agent's own input count, named as such.
+        if let fresh = tokens.newInput { row("newInput", "New input", fresh) } else { row("input", "Input", tokens.input) }
         row("output", "Written by \(agent)", tokens.output)
         if let thought = tokens.thought, thought > 0 {
-            items.append(.meter("\(prefix).thought", "of which thinking", value: count(thought), fraction: nil, tone: .inkSecondary))
+            switch tokens.thoughtInsideOutput {
+            case true?: items.append(.meter("\(prefix).thought", "of which thinking", value: count(thought), fraction: nil, tone: .inkSecondary))
+            case false?: row("thought", "Thinking", thought)
+            case nil: items.append(.meter("\(prefix).thought", "Thinking", value: count(thought), fraction: nil, tone: .inkSecondary))
+            }
         }
         if items.isEmpty { items.append(.meter("\(prefix).total", "Tokens", value: count(tokens.total), fraction: nil, tone: .inkSecondary)) }
         return items
@@ -234,8 +244,11 @@ enum AgentInkwell {
         let hasDetails = usage.lastTurn != nil || usage.chatTotal != nil || (usage.cost != nil && usage.isSubscription == true)
             || offersContextCommand
         guard hasDetails else { return items }
+        let hasTokens = usage.lastTurn != nil || usage.chatTotal != nil
+        let summary = hasTokens ? (usage.lastTurn?.cacheRead != nil || usage.chatTotal?.cacheRead != nil ? "Tokens and cache reads" : "Tokens")
+            : (usage.cost != nil && usage.isSubscription == true ? "Price at API rates" : "What fills the context")
         items.append(AgentPaneMenuItem(kind: .action, id: detailsID, title: details ? "Hide details" : "Details",
-                                       detail: details ? nil : "Cache reads, tokens by model, what filled it"))
+                                       detail: details ? nil : summary))
         guard details else { return items }
         if let turn = usage.lastTurn {
             items.append(.heading("Last reply"))

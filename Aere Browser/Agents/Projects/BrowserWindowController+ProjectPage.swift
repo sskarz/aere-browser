@@ -173,6 +173,8 @@ extension BrowserWindowController {
         }
         desk.header.apply(.init(projectName: project.name, icon: project.icon, thread: thread, needsYou: model.needsYouCount,
                                 panelShown: desk.panelWanted))
+        // (Inkwell review) A chat that already reported its usage shows its ring as soon as the page shows it.
+        desk.header.usageButton.show(shown?.usage)
         if desk.threadsPanel.tab == .context { desk.threadsPanel.context.apply(contextModel(for: project)) }
     }
 

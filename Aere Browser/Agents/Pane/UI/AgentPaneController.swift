@@ -1826,7 +1826,7 @@ final class AgentPaneController {
     private func usageMenuItems() -> [AgentPaneMenuItem] {
         guard let chat else { return [] }
         return AgentInkwell.items(chat.usage, agent: chat.choice.displayName, details: usageDetails,
-                                  offersContextCommand: chat.commands.contains { $0.name == "context" })
+                                  offersContextCommand: Self.canRunContextCommand(chat))
     }
 
     /// The rings (the pane's and, on a project's page, its header's) and an open Inkwell menu show the chat's usage now.
@@ -1840,14 +1840,15 @@ final class AgentPaneController {
     }
 
     /// "See what fills the context": the agent's own `/context`, sent as a message (it shows in the chat as its answer).
+    /// Offered only while the chat can take a message, so it never waits in (or replaces) the person's draft, and it
+    /// never becomes the chat's title.
     private func runContextCommand() {
-        guard let pane = view, let chat else { return }
-        if chat.send("/context", context: [], contextNames: nil, takesFiles: false) { return }
-        // Busy: it waits in the box for the person to send.
-        pane.composer.string = "/context"
-        pane.composer.needsDisplay = true
-        pane.composerDidChange()
-        browserWindowFocus(pane.composer)
+        guard let chat, Self.canRunContextCommand(chat) else { return }
+        _ = chat.send("/context", context: [], contextNames: nil, takesFiles: false, setsTitle: false)
+    }
+
+    private static func canRunContextCommand(_ chat: AgentPaneChat) -> Bool {
+        (chat.phase == .ready || chat.phase == .resting) && chat.commands.contains { $0.name == "context" }
     }
 
     // MARK: Menus (add, model, options)

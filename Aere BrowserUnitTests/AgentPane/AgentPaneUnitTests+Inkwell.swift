@@ -48,6 +48,82 @@ extension AgentPaneUnitTests {
         XCTAssertNil(AgentChatUsage.Tokens(total: 10).newInput, "no output count: no guess")
     }
 
+    func testInkwellZeroAndOneFromRealJSONAreCountsNotBooleans() throws {
+        // JSONSerialization's 0 and 1 also pass `is Bool`; they must still count (a fresh window at 0 %, a context of 0).
+        let json = #"{"used": 0, "size": 1, "cost": {"amount": 0, "currency": "USD"}, "flag": true}"#
+        let update = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        var usage = AgentChatUsage()
+        usage.contextUsed = 5
+        AgentChatUsageParsing.applyUsageUpdate(update, to: &usage)
+        XCTAssertEqual(usage.contextUsed, 0)
+        XCTAssertEqual(usage.contextSize, 1)
+        XCTAssertEqual(usage.cost, 0)
+        let codex = #"{"rateLimits": {"limitId": "codex", "primary": {"usedPercent": 0, "windowDurationMins": 300}, "secondary": {"usedPercent": 1, "windowDurationMins": 10080}}}"#
+        let answer = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(codex.utf8)) as? [String: Any])
+        XCTAssertEqual(AgentChatUsageParsing.codexRateLimits(answer).first?.meters.map(\.usedPercent), [0, 1])
+        XCTAssertNil(AgentChatUsageParsing.codexRateLimits(answer).first?.state, "Codex didn't say: no state is made up")
+        let quota = #"{"pools": [{"poolId": "p", "meters": [{"meterId": "m", "usedPercent": 0, "remaining": 37.6, "unit": "USD"}]}]}"#
+        let pools = try XCTUnwrap(AgentChatUsageParsing.quotaPools(try JSONSerialization.jsonObject(with: Data(quota.utf8))))
+        XCTAssertEqual(pools.first?.meters.first?.usedPercent, 0)
+        XCTAssertEqual(pools.first?.meters.first?.remaining, 37.6)
+    }
+
+    func testInkwellNoCurrencyIsNeverDollars() {
+        var usage = AgentChatUsage()
+        AgentChatUsageParsing.applyUsageUpdate(["cost": ["amount": 2.5]], to: &usage)
+        XCTAssertEqual(usage.cost, 2.5)
+        XCTAssertNil(usage.costCurrency, "no currency reported: none guessed")
+        XCTAssertEqual(AgentInkwell.money(2.5, currency: nil), "2.5")
+        let meter = AgentInkwell.meterItem(AgentChatUsage.Meter(id: "m", label: "Spend", used: 12.4, limit: 50), poolID: "p", now: Date())
+        XCTAssertEqual(meter.value, "12.4 of 50")
+        let left = AgentInkwell.meterItem(AgentChatUsage.Meter(id: "b", label: "Balance", remaining: 37.6, unit: "USD"), poolID: "p", now: Date())
+        XCTAssertEqual(left.value, "$37.60 left")
+        XCTAssertEqual(AgentInkwell.percent(0.996), "99%", "never 100 % before it is")
+    }
+
+    func testInkwellOpenCodeThinkingSitsBesideTheAnswer() {
+        // OpenCode: total = input + output + thinking + both cache counts.
+        let open = AgentChatUsage.Tokens(total: 10_000, input: 1_000, output: 2_000, thought: 3_000, cacheRead: 3_500, cacheWrite: 500)
+        XCTAssertEqual(open.shape, .thoughtBesideOutput)
+        XCTAssertEqual(open.newInput, 1_000)
+        XCTAssertEqual(open.thoughtInsideOutput, false)
+        let items = AgentInkwell.tokenItems(open, prefix: "t", agent: "OpenCode")
+        XCTAssertEqual(items.map(\.title), ["Read from cache", "Written to cache", "New input", "Written by OpenCode", "Thinking"])
+        // Counts that add up in no known way: nothing derived, the agent's own input count under its own name.
+        let odd = AgentChatUsage.Tokens(total: 999, input: 100, output: 50, cacheRead: 10)
+        XCTAssertNil(odd.shape)
+        XCTAssertNil(odd.newInput)
+        XCTAssertNil(odd.cacheShare)
+        XCTAssertEqual(AgentInkwell.tokenItems(odd, prefix: "t", agent: "X").map(\.title), ["Read from cache", "Input", "Written by X"])
+    }
+
+    func testInkwellAWokenChatKeepsWhatItKnewUntilTheAgentReportsItAfresh() {
+        var before = AgentChatUsage()
+        before.contextUsed = 84_000
+        before.contextSize = 200_000
+        before.cost = 3.12
+        before.costCurrency = "USD"
+        before.lastTurn = AgentChatUsage.Tokens(total: 900)
+        // The new process's first report is only the plan.
+        var first = AgentChatUsage()
+        first.isSubscription = true
+        let shown = first.filled(from: before)
+        XCTAssertEqual(shown.contextUsed, 84_000)
+        XCTAssertEqual(shown.cost, 3.12)
+        XCTAssertEqual(shown.isSubscription, true)
+        // Once it reports the context (and later clears the cost), its own values stand.
+        var later = first
+        later.contextUsed = 90_000
+        later.contextSize = 200_000
+        later.cost = 0.5
+        var carry = before.dropping(whatIsIn: first).dropping(whatIsIn: later)
+        XCTAssertEqual(later.filled(from: carry).contextUsed, 90_000)
+        later.cost = nil
+        carry = carry.dropping(whatIsIn: later)
+        XCTAssertNil(later.filled(from: carry).cost, "a part the new agent reported isn't brought back")
+        XCTAssertEqual(later.filled(from: carry).lastTurn?.total, 900, "a part it hasn't reported yet still shows")
+    }
+
     func testInkwellQuotaAccountAndPromptAnswer() throws {
         let pools = try XCTUnwrap(AgentChatUsageParsing.quotaPools(["pools": [
             ["poolId": "plan", "label": "Plan usage", "meters": [
@@ -68,6 +144,7 @@ extension AgentPaneUnitTests {
         let key = AgentChatUsageParsing.account(["accounts": [["label": "Anthropic API key", "_meta": ["claudeCode": ["kind": "api_key"]]]]])
         XCTAssertEqual(key.isSubscription, false)
         XCTAssertNil(AgentChatUsageParsing.account(["accounts": [["label": "Someone"]]]).isSubscription, "not said: unknown")
+        XCTAssertNil(AgentChatUsageParsing.account(["accounts": [["label": "Gone", "active": false]]]).label, "never an inactive account")
 
         var usage = AgentChatUsage()
         AgentChatUsageParsing.applyPromptAnswer(["stopReason": "end_turn"], to: &usage)
