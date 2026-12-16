@@ -21,8 +21,13 @@ plan limits). The ring hides until the agent reports something.
 | Antigravity (`agy acp`) | `usage_update` | not reported over ACP | not reported | whatever it sends |
 | Any other ACP agent | `usage_update` if sent | `quota/status` if advertised | `usage_update.cost` if sent | prompt answer `usage`, `cumulativeUsage` |
 
-Token fields differ between agents (Anthropic counts cached input beside `inputTokens`, ACP and OpenAI inside it), so
-"New input" is worked out from the total: `total - output - cacheRead - cacheWrite`.
+Token fields differ between agents (Anthropic counts cached input beside `inputTokens`, ACP and OpenAI inside it, and
+OpenCode also counts thinking beside the answer). `Tokens.shape` checks which way the counts add up to the total; "New
+input" and the cache share are only worked out when they add up in one of those ways, otherwise the agent's own input
+count shows as "Input". A cost or meter with no currency or unit shows as a bare number, never as dollars.
+
+A chat that wakes from rest starts a new agent process whose first reports are partial (an account, a plan), so the
+chat keeps showing what it knew (`AgentChatUsage.filled(from:)`) until the new process reports each part again.
 
 ## Code
 

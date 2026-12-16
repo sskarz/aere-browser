@@ -19,7 +19,8 @@
 //    {usedPercent, windowDurationMins, resetsAt}, credits, planType}}.
 //
 //  Token fields differ between agents: some count cached input inside `inputTokens` (ACP, OpenAI), others beside it
-//  (Anthropic). `Tokens.newInput` is worked out from the total so both read the same.
+//  (Anthropic), and OpenCode counts thinking beside the output. `Tokens.shape` works out which from the total, and
+//  nothing is derived when the counts don't add up in a known way.
 //
 
 import Foundation
@@ -44,18 +45,47 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
             self.cacheWrite = cacheWrite
         }
 
-        /// Input that came neither from nor into the cache: the total less the output and both cache counts (the same
-        /// whether the agent counts cached input inside `input` or beside it). Nil without an output count.
-        public var newInput: Int? {
-            guard let output else { return nil }
-            return max(0, total - output - (cacheRead ?? 0) - (cacheWrite ?? 0))
+        /// How the agent's counts add up (agents differ), worked out from the total. Nil: they don't add up in a known
+        /// way, so nothing is derived from them.
+        public enum Shape: Sendable, Equatable {
+            /// ACP / OpenAI: `input` holds the cache counts, `output` holds the thinking; total = input + output.
+            case cacheInsideInput
+            /// Anthropic: `input` is only the new input, the cache counts sit beside it; total = all four.
+            case cacheBesideInput
+            /// OpenCode: thinking sits beside `output` too; total = input + output + thought + both cache counts.
+            case thoughtBesideOutput
         }
 
-        /// The share of the input that was read from the cache (0…1), when both are known.
+        public var shape: Shape? {
+            guard let input, let output else { return nil }
+            let cache = (cacheRead ?? 0) + (cacheWrite ?? 0)
+            if total == input + output { return .cacheInsideInput }
+            if total == input + output + cache { return .cacheBesideInput }
+            if let thought, thought > 0, total == input + output + thought + cache { return .thoughtBesideOutput }
+            return nil
+        }
+
+        /// Input that came neither from nor into the cache (the same whether the agent counts cached input inside
+        /// `input` or beside it). Nil when the counts don't add up in a known way.
+        public var newInput: Int? {
+            guard let input, let shape else { return nil }
+            switch shape {
+            case .cacheInsideInput: return max(0, input - (cacheRead ?? 0) - (cacheWrite ?? 0))
+            case .cacheBesideInput, .thoughtBesideOutput: return input
+            }
+        }
+
+        /// The thinking is counted inside `output` (true), beside it (false), or it's not known (nil).
+        public var thoughtInsideOutput: Bool? {
+            guard let shape else { return nil }
+            return shape != .thoughtBesideOutput
+        }
+
+        /// The share of the input that was read from the cache (0…1), when the counts add up in a known way.
         public var cacheShare: Double? {
-            guard let read = cacheRead, let output else { return nil }
-            let input = total - output
-            return input > 0 ? min(1, Double(read) / Double(input)) : nil
+            guard let read = cacheRead, let input, let shape else { return nil }
+            let allInput = shape == .cacheInsideInput ? input : input + read + (cacheWrite ?? 0)
+            return allInput > 0 ? min(1, Double(read) / Double(allInput)) : nil
         }
     }
 
@@ -73,6 +103,8 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
         public var usedPercent: Double?
         public var used: Double?
         public var limit: Double?
+        /// What's left (a balance), when the agent reports that instead of (or beside) `used`.
+        public var remaining: Double?
         public var unit: String?
         public var resetsAt: Date?
         /// `ok`, `warning`, `exceeded` (or nil).
@@ -80,13 +112,14 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
         /// A value with no bar (Codex's credit balance).
         public var text: String?
 
-        public init(id: String, label: String, usedPercent: Double? = nil, used: Double? = nil, limit: Double? = nil, unit: String? = nil,
-                    resetsAt: Date? = nil, status: String? = nil, text: String? = nil) {
+        public init(id: String, label: String, usedPercent: Double? = nil, used: Double? = nil, limit: Double? = nil, remaining: Double? = nil,
+                    unit: String? = nil, resetsAt: Date? = nil, status: String? = nil, text: String? = nil) {
             self.id = id
             self.label = label
             self.usedPercent = usedPercent
             self.used = used
             self.limit = limit
+            self.remaining = remaining
             self.unit = unit
             self.resetsAt = resetsAt
             self.status = status
@@ -143,6 +176,37 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
 
     /// The agent reported limits to show.
     public var hasLimits: Bool { pools.contains { !$0.meters.isEmpty || $0.description != nil } }
+
+    /// This report with the parts it hasn't reported yet taken from `earlier`: a woken chat's new agent process starts
+    /// with nothing, and its first reports are partial (an account, a plan), so the chat keeps what it knew until the
+    /// agent reports it afresh.
+    public func filled(from earlier: AgentChatUsage) -> AgentChatUsage {
+        var merged = self
+        if merged.contextUsed == nil { merged.contextUsed = earlier.contextUsed }
+        if merged.contextSize == nil { merged.contextSize = earlier.contextSize }
+        if merged.cost == nil { merged.cost = earlier.cost; merged.costCurrency = earlier.costCurrency }
+        if merged.lastTurn == nil { merged.lastTurn = earlier.lastTurn; merged.lastTurnModels = earlier.lastTurnModels }
+        if merged.chatTotal == nil { merged.chatTotal = earlier.chatTotal }
+        if merged.pools.isEmpty { merged.pools = earlier.pools }
+        if merged.accountLabel == nil { merged.accountLabel = earlier.accountLabel }
+        if merged.isSubscription == nil { merged.isSubscription = earlier.isSubscription }
+        return merged
+    }
+
+    /// `self` (what a chat knew before its agent restarted) less every part `reported` covers: once the new agent has
+    /// reported a part, its own value (even a later nil) stands.
+    public func dropping(whatIsIn reported: AgentChatUsage) -> AgentChatUsage {
+        var left = self
+        if reported.contextUsed != nil { left.contextUsed = nil }
+        if reported.contextSize != nil { left.contextSize = nil }
+        if reported.cost != nil { left.cost = nil; left.costCurrency = nil }
+        if reported.lastTurn != nil { left.lastTurn = nil; left.lastTurnModels = [] }
+        if reported.chatTotal != nil { left.chatTotal = nil }
+        if !reported.pools.isEmpty { left.pools = [] }
+        if reported.accountLabel != nil { left.accountLabel = nil }
+        if reported.isSubscription != nil { left.isSubscription = nil }
+        return left
+    }
 }
 
 // MARK: - Reading ACP
@@ -152,8 +216,13 @@ nonisolated public enum AgentChatUsageParsing {
     static let maxMeters = 12
     static let maxModels = 8
 
+    /// A JSON true/false (`value is Bool` also matches a decoded 0 or 1, which would drop real counts).
+    private static func isBool(_ number: NSNumber) -> Bool {
+        CFGetTypeID(number as CFTypeRef) == CFBooleanGetTypeID()
+    }
+
     private static func int(_ value: Any?) -> Int? {
-        if let number = value as? NSNumber, !(value is Bool) {
+        if let number = value as? NSNumber, !isBool(number) {
             let double = number.doubleValue
             guard double.isFinite, double >= 0, double < 1e15 else { return nil }
             return Int(double)
@@ -163,7 +232,7 @@ nonisolated public enum AgentChatUsageParsing {
     }
 
     private static func double(_ value: Any?) -> Double? {
-        if let number = value as? NSNumber, !(value is Bool) {
+        if let number = value as? NSNumber, !isBool(number) {
             let double = number.doubleValue
             return double.isFinite ? double : nil
         }
@@ -209,7 +278,7 @@ nonisolated public enum AgentChatUsageParsing {
         if update.keys.contains("cost") {
             if let cost = update["cost"] as? [String: Any], let amount = double(cost["amount"]), amount >= 0 {
                 usage.cost = amount
-                usage.costCurrency = line(cost["currency"], limit: 12) ?? "USD"
+                usage.costCurrency = line(cost["currency"], limit: 12)
             } else if update["cost"] is NSNull {
                 usage.cost = nil
                 usage.costCurrency = nil
@@ -240,7 +309,7 @@ nonisolated public enum AgentChatUsageParsing {
                 guard let id = line(meter["meterId"]) else { return nil }
                 let percent = double(meter["usedPercent"]).map { min(100, max(0, $0)) }
                 return AgentChatUsage.Meter(id: id, label: line(meter["label"]) ?? id, usedPercent: percent,
-                                            used: double(meter["used"]), limit: double(meter["limit"]),
+                                            used: double(meter["used"]), limit: double(meter["limit"]), remaining: double(meter["remaining"]),
                                             unit: line(meter["unit"], limit: 12), resetsAt: isoDate(meter["resetsAt"]),
                                             status: line(meter["status"], limit: 20))
             }
@@ -253,7 +322,9 @@ nonisolated public enum AgentChatUsageParsing {
     /// whether it's a subscription (Claude Code says `kind` "account" for a plan, "api_key" for a key).
     public static func account(_ value: Any?) -> (label: String?, isSubscription: Bool?) {
         guard let object = value as? [String: Any], let accounts = object["accounts"] as? [[String: Any]] else { return (nil, nil) }
-        guard let account = accounts.first(where: { ($0["active"] as? Bool) == true }) ?? accounts.first else { return (nil, nil) }
+        // The active account; a lone account that doesn't say either way counts as active. Never an inactive one.
+        let lone = accounts.count == 1 && accounts[0]["active"] == nil ? accounts.first : nil
+        guard let account = accounts.first(where: { ($0["active"] as? Bool) == true }) ?? lone else { return (nil, nil) }
         let kind = ((account["_meta"] as? [String: Any])?["claudeCode"] as? [String: Any])?["kind"] as? String
         let subscription: Bool? = switch kind { case "account": true; case "api_key": false; default: nil }
         return (line(account["label"], limit: 40), subscription)
@@ -287,7 +358,7 @@ nonisolated public enum AgentChatUsageParsing {
     }
 
     /// "5-hour limit", "Weekly limit" from a window's length in minutes.
-    static func windowName(_ minutes: Int?) -> String {
+    public static func windowName(_ minutes: Int?) -> String {
         guard let minutes, minutes > 0 else { return "Limit" }
         switch minutes {
         case 10_080: return "Weekly limit"
@@ -318,7 +389,7 @@ nonisolated public enum AgentChatUsageParsing {
         guard !meters.isEmpty else { return nil }
         let name = line(snapshot["limitName"]) ?? codexPlanName(snapshot["planType"] as? String)
         let reached = snapshot["rateLimitReachedType"] is String
-        return AgentChatUsage.Pool(id: id, label: name, state: reached ? "exhausted" : "available", meters: meters)
+        return AgentChatUsage.Pool(id: id, label: name, state: reached ? "exhausted" : nil, meters: meters)
     }
 
     /// `account/rateLimits/read`'s answer: every bucket (`rateLimitsByLimitId`), else the single `rateLimits`.
@@ -351,7 +422,7 @@ nonisolated public enum AgentChatUsageParsing {
             if let at = pool.meters.firstIndex(where: { $0.id == meter.id }) { pool.meters[at] = meter } else { pool.meters.append(meter) }
         }
         if fresh.label != nil { pool.label = fresh.label }
-        pool.state = fresh.state
+        if update.keys.contains("rateLimitReachedType") { pool.state = fresh.state }
         pools[index] = pool
     }
 }

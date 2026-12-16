@@ -693,9 +693,16 @@ public actor CodexAppServerClient: AgentChatClient {
         continuation.yield(.usage(next))
     }
 
+    /// The first read's buckets; a window Codex pushed while the read was on its way is newer and stays.
     private func adoptRateLimits(_ json: AgentJSON) {
         guard let object = json.object else { return }
-        let pools = AgentChatUsageParsing.codexRateLimits(object)
+        var pools = AgentChatUsageParsing.codexRateLimits(object)
+        for pushed in usage.pools {
+            guard let index = pools.firstIndex(where: { $0.id == pushed.id }) else { pools.append(pushed); continue }
+            for meter in pushed.meters {
+                if let at = pools[index].meters.firstIndex(where: { $0.id == meter.id }) { pools[index].meters[at] = meter } else { pools[index].meters.append(meter) }
+            }
+        }
         changeUsage { $0.pools = pools }
     }
 
