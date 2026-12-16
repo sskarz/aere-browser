@@ -114,6 +114,22 @@ private final class ItemDeleteConfirmView: FlippedView {
         if event.keyCode == 53 { onEscape?() } else { super.keyDown(with: event) }
     }
     override func cancelOperation(_ sender: Any?) { onEscape?() }
+
+    /// An ink outline inside the popover's round corners, or a paper question on a paper card has no edge.
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        AereTheme.Swatch.ink.nsColor.setStroke()
+        let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), xRadius: 14.5, yRadius: 14.5)
+        outline.lineWidth = 1.5
+        outline.stroke()
+    }
+}
+
+private final class ItemDeleteConfirmPaper: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        AereTheme.Swatch.card.nsColor.setFill()
+        bounds.fill()
+    }
 }
 
 /// "Delete t3? Its chat goes; its artifacts stay.  [Cancel] [Delete]" in a small popover at the item. The question says
@@ -212,6 +228,12 @@ final class ItemDeleteConfirm: NSObject {
         popover.contentSize = view.frame.size
         self.popover = popover
         popover.show(relativeTo: host.convert(rect, from: anchor), of: host, preferredEdge: host.isFlipped ? .maxY : .minY)
+        // Paper, arrow and all, not see-through: on a light page its edge was lost.
+        if let content = view.window?.contentView, let frame = content.superview {
+            let paper = ItemDeleteConfirmPaper(frame: frame.bounds)
+            paper.autoresizingMask = [.width, .height]
+            frame.addSubview(paper, positioned: .below, relativeTo: content)
+        }
         // Esc is the question's while it is up, not the card's under it.
         view.window?.makeKey()
         view.window?.makeFirstResponder(view)
