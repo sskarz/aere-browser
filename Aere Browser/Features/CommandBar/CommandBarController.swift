@@ -466,6 +466,10 @@ enum AppCommand: String, CaseIterable, Equatable {
     case showLibrary
     /// (Separate profiles) A new profile with its own first Space (not offered in incognito windows).
     case newProfile
+    /// (Managing things) The Space in front, as on its dot's right-click menu.
+    case newSpace
+    case editSpace
+    case deleteSpace
     /// (2026-12-13 footer redesign) The footer lost its Archived Tabs button and profile pill, and Downloads shows only
     /// while something downloads: each is a command too (and in the + menu).
     case showDownloads
@@ -619,6 +623,9 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .markLiveFoldersRead: "Mark All Feed Folder Items Read"
         case .showLibrary: "Library"
         case .newProfile: "New Profile"
+        case .newSpace: "New Space"
+        case .editSpace: "Edit Space"
+        case .deleteSpace: "Delete Space"
         case .showDownloads: "Downloads"
         case .showArchivedTabs: "Archived Tabs"
         case .switchProfile: "Switch Profile"
@@ -709,6 +716,9 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .markLiveFoldersRead: ["mark all feed folder items read", "mark all live folder items read", "mark feeds read", "mark all read", "read all feeds"]
         case .showLibrary: ["library", "show library", "open library", "downloads", "captures", "screenshots", "my sketchbooks", "my easels", "my notes"]
         // (2026-12-13) A bare "profile" now switches (the footer's pill is gone); making one says "new".
+        case .newSpace: ["new space", "add space", "create space", "make a space"]
+        case .editSpace: ["edit space", "rename space", "space name", "space icon", "change space"]
+        case .deleteSpace: ["delete space", "remove space"]
         case .newProfile: ["new profile", "add profile", "create profile", "separate profile"]
         case .showDownloads: ["downloads", "show downloads", "downloaded files", "download list", "my downloads"]
         case .showArchivedTabs: ["archived tabs", "archive", "show archive", "closed tabs", "old tabs", "tab archive"]

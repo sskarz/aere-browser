@@ -195,7 +195,8 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
 
     /// The items with a right-click menu on every row that shows them.
     private let rowsWithMenu: Set<String> = [
-        "Today tab", "Pinned tab", "Favorite", "Folder", "Feed Folder", "Address", "Project", "Folder of a project",
+        "Today tab", "Pinned tab", "Favorite", "Folder", "Feed Folder", "Address", "Project", "Folder of a project", "Space",
+        "Profile", "Dock web app", "Agent chat shown as a tab",
     ]
 
     /// Each item has the menu and the keys, has a gap that says they are missing, or says why they make no sense for it
@@ -255,9 +256,7 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
     2 Folder: rename, keys
     2 Note: keys
     2 Sketchbook: keys
-    2 Space: menu, keys
-    2 Profile: menu
-    2 Dock web app: menu
+    2 Space: keys
     2 Touch-up: find, undo, menu, keys
     2 Feed Folder: keys
     2 Agent chat shown as a tab: keys
@@ -289,7 +288,6 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
     5 Thread: close, menu, rename, remove, keys
     5 Coordinator chat: remove
     5 Agent chat: rename, menu, open, keys
-    5 Agent chat shown as a tab: menu
     5 Report of a thread: find, remove
     5 Artifact: rename, menu, keys
     5 Version of an artifact: remove

@@ -122,15 +122,14 @@ nonisolated extension ManagedItems {
         .init(
             name: "Space",
             found: "The dots at the foot of the sidebar.",
-            made: "New Space in the + menu.",
+            made: "New Space in the + menu or the Command Bar.",
             opened: "Click its dot, or swipe the sidebar.",
-            renamed: "Edit Space… on right-click.",
+            renamed: "Rename Space… on right-click; Edit Space in the Command Bar.",
             closed: nil,
-            removed: "Delete Space on right-click; the last Space stays.",
+            removed: "Delete Space… on right-click or in the Command Bar; the last Space stays.",
             removal: .confirm(because: "Its tabs, pinned tabs, folders, notes and Sketchbooks go for good."),
             sources: [.table("spaces")],
             gaps: [
-                .init(need: .menu, part: 2, auditRow: "Spaces"),
                 .init(need: .keys, part: 2, auditRow: "Spaces")
             ]
         ),
@@ -139,15 +138,14 @@ nonisolated extension ManagedItems {
             found: "Manage Profiles…, on the Profiles card.",
             made: "Add Profile on the card.",
             opened: "Click one of its Spaces.",
-            renamed: "Rename on the card.",
+            renamed: "Rename on the card or on right-click.",
             closed: nil,
-            removed: "Delete… on the card, which asks first; the last profile stays.",
+            removed: "Delete… on the card or on right-click, which asks first; the last profile stays.",
             removal: .confirm(because: "Everything kept in it goes for good: its Spaces with their tabs, notes and Sketchbooks, history, "
                 + "passwords, addresses, website data, Reading List, highlights, Touch-ups, captures, Dock web apps, "
                 + "extensions with their data, and agent projects and artifacts."),
             sources: [.table("profiles"), .row("WorkspaceCards.Row")],
             gaps: [
-                .init(need: .menu, part: 2, auditRow: "Profiles, Dock web apps"),
                 .init(need: .keys, part: 4, auditRow: "Lists in Settings and its cards")
             ]
         ),
@@ -156,13 +154,12 @@ nonisolated extension ManagedItems {
             found: "The Web Apps card (Settings ▸ Browsing ▸ Manage Web Apps…), and the Dock.",
             made: "Add to Dock.",
             opened: "Open on its card, or its Dock icon.",
-            renamed: "Type in its name on the card.",
+            renamed: "Type in its name on the card, or Rename… on right-click.",
             closed: "⌘W in its window.",
-            removed: "Remove… on its card, which asks first.",
+            removed: "Remove… on its card or on right-click, which asks first.",
             removal: .confirm(because: "Its launcher app is taken off the Mac."),
             sources: [.table("web_apps"), .row("WebAppCards.Row")],
             gaps: [
-                .init(need: .menu, part: 2, auditRow: "Profiles, Dock web apps"),
                 .init(need: .keys, part: 4, auditRow: "Lists in Settings and its cards")
             ]
         ),

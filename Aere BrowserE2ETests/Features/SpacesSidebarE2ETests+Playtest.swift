@@ -124,6 +124,42 @@ extension SpacesSidebarE2ETests {
         XCTAssertEqual(kept, Array(repeating: false, count: 3) + Array(repeating: true, count: ClosedItemsStack.historyLimit))
     }
 
+    /// (Managing things) New, edit and delete a Space without its dot, and rename it from the dot.
+    func testSpacesFromTheCommandBarAndRenameOnTheDot() async throws {
+        let browser = try browser, window = try XCTUnwrap(browser.window)
+        let workspace = browser.workspace
+        let only = browser.currentSpace
+        try runCommand("delete space", in: browser)
+        XCTAssertEqual(browser.rootView.pageNotice.message, "“\(only.name)” is the only Space, so it stays.")
+        XCTAssertEqual(workspace.visibleSpaces.count, 1)
+
+        try runCommand("new space", in: browser)
+        let name = try textField("aere.spaceNameInput", in: window)
+        driver.typeText("Trips", into: name)
+        XCTAssertTrue(driver.performTextCommand(#selector(NSResponder.insertNewline(_:)), in: name))
+        let trips = try XCTUnwrap(workspace.visibleSpaces.first { $0.name == "Trips" })
+        XCTAssertEqual(browser.currentSpaceID, trips.id)
+
+        try runCommand("edit space", in: browser)
+        XCTAssertEqual(try textField("aere.spaceNameInput", in: window).stringValue, "Trips")
+        browser.dismissOverlay()
+
+        try chooseMenuItem("aere.menu.renameSpace", for: .space(trips.id), in: browser)
+        let rename = try textField("aere.renameInput", in: window)
+        XCTAssertEqual(rename.stringValue, "Trips")
+        driver.typeText(only.name, into: rename)
+        XCTAssertTrue(driver.pressElement(identifier: "aere.renameSaveButton", in: window))
+        XCTAssertEqual(workspace.space(trips.id)?.name, "Trips", "Names are unique: the card says so and stays")
+        driver.typeText("Journeys", into: rename)
+        XCTAssertTrue(driver.pressElement(identifier: "aere.renameSaveButton", in: window))
+        XCTAssertEqual(workspace.space(trips.id)?.name, "Journeys")
+        XCTAssertEqual(workspace.space(trips.id)?.theme, trips.theme, "Only the name changed")
+
+        try runCommand("delete space", in: browser)
+        XCTAssertNil(workspace.space(trips.id), "An empty Space goes without a question")
+        XCTAssertEqual(browser.currentSpaceID, only.id)
+    }
+
     /// Delete Space asks first when the Space holds anything (its pinned tabs, notes and Sketchbooks go with it);
     /// Cancel keeps it, Delete removes it. An empty Space goes at once. The Space editor's Delete asks the same way.
     func testDeleteSpaceAsksFirstWhenItHoldsItems() async throws {

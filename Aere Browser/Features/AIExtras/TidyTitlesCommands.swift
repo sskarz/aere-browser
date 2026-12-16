@@ -88,13 +88,13 @@ extension BrowserWindowController {
     // MARK: Menu items
 
     /// "Tidy Title" / "Restore Original Title" for a tab row.
-    func addTidyTitleMenuItems(to menu: NSMenu, for item: SidebarItem) {
-        guard item.kind == .tab else { return }
+    func tidyTitleEntries(for item: SidebarItem) -> [ItemMenu.Entry] {
+        let id = item.id
         if let tab = item.tab, titleCenter.isShowingOverride(tab) {
-            menu.addAction("Restore Original Title", "aere.menu.restoreTitle") { [weak self] in self?.restoreTitle(of: item.id) }
-        } else if !isIncognito, AereSettings.shared.aiFeatureEnabled(.tidyTitles) {
-            menu.addAction("Shorten Title", "aere.menu.tidyTitle") { [weak self] in self?.tidyTitle(of: item.id) }
+            return [.action(.init("Restore Original Title", "aere.menu.restoreTitle") { [weak self] in self?.restoreTitle(of: id) })]
         }
+        guard !isIncognito, AereSettings.shared.aiFeatureEnabled(.tidyTitles) else { return [] }
+        return [.action(.init("Shorten Title", "aere.menu.tidyTitle") { [weak self] in self?.tidyTitle(of: id) })]
     }
 
     // MARK: Commands

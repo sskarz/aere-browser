@@ -37,8 +37,7 @@ final class ManagedItemsE2ETests: AereE2ETestCase {
             ("Folder", .item(folder.id), [.rename, .delete], []),
             ("Note", .item(note.id), [.close, .delete], []),
             ("Sketchbook", .item(easel.id), [.rename, .close, .delete], []),
-            ("Space", .space(space.id), [.rename, .delete],
-             ["has no rename", "no separator before “Delete Space”"]),  // PR 2: Spaces
+            ("Space", .space(space.id), [.rename, .delete], []),
         ]
         for entry in menus {
             let menu = try XCTUnwrap(browser.menu(for: entry.target), "\(entry.name) has no right-click menu")

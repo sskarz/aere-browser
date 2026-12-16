@@ -366,22 +366,22 @@ extension BrowserWindowController {
 
     /// Context-menu items for a tab row: Back to Pinned URL and Set Pinned URL to This Page (pinned tabs and
     /// favorites; enabled once the tab has left its pinned URL), and Mute / Unmute Tab.
-    func addTabSoundAndHomeItems(to menu: NSMenu, for item: SidebarItem) {
-        guard item.kind == .tab else { return }
+    func tabSoundAndHomeEntries(for item: SidebarItem) -> [ItemMenu.Entry] {
         let id = item.id
+        var entries: [ItemMenu.Entry] = []
         if item.section != .today, item.url != nil {
             let away = isAwayFromPinnedURL(item)
-            menu.addAction("Back to Pinned URL", "aere.menu.backToPinnedURL") { [weak self] in self?.backToPinnedURL(id) }
-            menu.item(withIdentifier: "aere.menu.backToPinnedURL")?.isEnabled = away
-            menu.addAction("Set Pinned URL to This Page", "aere.menu.setPinnedURL") { [weak self] in
-                self?.workspace.setPinnedURLToCurrent(id)
-            }
             // (M13a QA, #198) Only a web page can be the new home (a data: page is away but can't be home).
             let onWebPage = item.tab.flatMap(Workspace.pageOnScreenURL(of:)).flatMap(PinnedHome.normalized) != nil
-            menu.item(withIdentifier: "aere.menu.setPinnedURL")?.isEnabled = away && onWebPage
+            entries = [
+                .action(.init("Back to Pinned URL", "aere.menu.backToPinnedURL", isEnabled: away) { [weak self] in self?.backToPinnedURL(id) }),
+                .action(.init("Set Pinned URL to This Page", "aere.menu.setPinnedURL", isEnabled: away && onWebPage) { [weak self] in
+                    self?.workspace.setPinnedURLToCurrent(id)
+                }),
+            ]
         }
         let muted = item.tab?.state.isAudioMuted ?? false
-        menu.addAction(muted ? "Unmute Tab" : "Mute Tab", "aere.menu.muteTab") { [weak self] in self?.toggleMute(id) }
-        menu.addItem(.separator())
+        return entries + [.action(.init(muted ? "Unmute Tab" : "Mute Tab", "aere.menu.muteTab") { [weak self] in self?.toggleMute(id) }),
+                          .separator]
     }
 }

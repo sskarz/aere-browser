@@ -210,12 +210,13 @@ final class WebAppsCard: OverlayCardView {
         let iconView: WebAppIconView
         let nameBox: ScribbleFieldBox
         let buttons: [ScribbleNSButton]
+        let reveal: ScribbleNSButton
     }
 
     private let emptyLabel = ScribbleLabels.body("No web apps yet. Open a site and choose Add to Dock… from the Command Bar or the tab's menu.",
                                                  size: 12)
     private let scrollView = NSScrollView()
-    private let listView = FlippedDrawnView()
+    private let listView = ItemListView()
     private(set) var rows: [Row] = []
     private var actions: [String: () -> Void] = [:]
     private(set) var closeButton: ScribbleNSButton!
@@ -238,6 +239,21 @@ final class WebAppsCard: OverlayCardView {
         scrollView.documentView = listView
         closeButton = .make("Done", identifier: "aere.webApps.done", style: .primary, target: self, action: #selector(doneClicked))
         [emptyLabel, scrollView, closeButton].forEach(addSubview)
+        listView.menuForRow = { [weak self] point in self?.menu(forRow: Int(point.y / Self.rowHeight)) }
+    }
+
+    private func menu(forRow index: Int) -> NSMenu? {
+        guard rows.indices.contains(index) else { return nil }
+        let row = rows[index], id = row.id
+        return ItemMenu(
+            open: [.init("Open", "aere.menu.openWebApp") { [weak self] in self?.onOpen?(id) }],
+            own: [.action(.init("Change Icon…", "aere.menu.webAppIcon") { [weak self] in self?.onChangeIcon?(id) }),
+                  .action(.init("Show in Finder", "aere.menu.revealWebApp", isEnabled: WebAppCenter.shared.app(id)?.launcherPath != nil) { [weak self] in
+                      self?.onReveal?(id)
+                  })],
+            rename: .init("Rename…", "aere.menu.renameWebApp") { [weak self] in self?.focus(row.nameBox.field) },
+            delete: [.init("Remove…", "aere.menu.removeWebApp") { [weak self] in self?.removeClicked(id) }]
+        ).build()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -266,7 +282,7 @@ final class WebAppsCard: OverlayCardView {
             let reveal = button("Show in Finder", "aere.webApps.reveal.\(id.uuidString)") { [weak self] in self?.onReveal?(id) }
             reveal.isEnabled = app.launcherPath != nil
             let remove = button("Remove…", "aere.webApps.remove.\(id.uuidString)") { [weak self] in self?.removeClicked(id) }
-            let row = Row(id: id, iconView: iconView, nameBox: nameBox, buttons: [open, iconButton, reveal, remove])
+            let row = Row(id: id, iconView: iconView, nameBox: nameBox, buttons: [open, iconButton, reveal, remove], reveal: reveal)
             [iconView, nameBox].forEach(listView.addSubview)
             row.buttons.forEach(listView.addSubview)
             rows.append(row)
@@ -275,6 +291,10 @@ final class WebAppsCard: OverlayCardView {
         scrollView.isHidden = apps.isEmpty
         needsLayout = true
         superview?.needsLayout = true
+    }
+
+    func refreshRevealButtons() {
+        for row in rows { row.reveal.isEnabled = WebAppCenter.shared.app(row.id)?.launcherPath != nil }
     }
 
     private func button(_ title: String, _ identifier: String, _ action: @escaping () -> Void) -> ScribbleNSButton {

@@ -386,7 +386,7 @@ final class ProfilesManagerCard: OverlayCardView {
 
     let nameBox = ScribbleFieldBox(identifier: "aere.profileNameInput", placeholder: "New profile name")
     let errorLabel = ScribbleLabels.body("", size: 11.5, swatch: .warningText)
-    private let list = FlippedView()
+    private let list = ItemListView()
     private(set) var addButton: ScribbleNSButton!
     private(set) var saveButton: ScribbleNSButton!
     private(set) var incognitoButton: ScribbleNSButton!
@@ -419,7 +419,16 @@ final class ProfilesManagerCard: OverlayCardView {
         }
         [list, nameBox, errorLabel, addButton, saveButton, incognitoButton, doneButton].forEach(addSubview)
         setRows(rows)
+        list.menuForRow = { [weak self] point in self?.menu(forRow: Int(point.y / (self?.rowHeight ?? 1))) }
         focus(nameBox.field)
+    }
+
+    private func menu(forRow index: Int) -> NSMenu? {
+        guard rows.indices.contains(index) else { return nil }
+        return ItemMenu(
+            rename: .init("Rename…", "aere.menu.renameProfile") { [weak self] in self?.beginRename(index) },
+            delete: rows[index].canDelete ? [.init("Delete…", "aere.menu.deleteProfile") { [weak self] in self?.askDelete(index) }] : []
+        ).build()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -465,9 +474,11 @@ final class ProfilesManagerCard: OverlayCardView {
         onRename?(renamingID, nameBox.field.stringValue)
     }
 
-    @objc private func renameClicked(_ sender: NSButton) {
-        guard rows.indices.contains(sender.tag) else { return }
-        let row = rows[sender.tag]
+    @objc private func renameClicked(_ sender: NSButton) { beginRename(sender.tag) }
+
+    private func beginRename(_ index: Int) {
+        guard rows.indices.contains(index) else { return }
+        let row = rows[index]
         renamingID = row.id
         nameBox.field.stringValue = row.name
         saveButton.isHidden = false
@@ -476,10 +487,12 @@ final class ProfilesManagerCard: OverlayCardView {
         focus(nameBox.field)
     }
 
-    @objc private func deleteClicked(_ sender: NSButton) {
-        guard rows.indices.contains(sender.tag) else { return }
-        let row = rows[sender.tag]
-        ItemDeleteConfirm.ask(row.deleteQuestion, identifier: "aere.profileDeleteAsk", at: sender) { [weak self] in
+    @objc private func deleteClicked(_ sender: NSButton) { askDelete(sender.tag) }
+
+    private func askDelete(_ index: Int) {
+        guard rows.indices.contains(index), let button = rowViews[index].delete else { return }
+        let row = rows[index]
+        ItemDeleteConfirm.ask(row.deleteQuestion, identifier: "aere.profileDeleteAsk", at: button) { [weak self] in
             guard let self, self.rows.contains(where: { $0.id == row.id }) else { return }
             self.onDelete?(row.id)
         }

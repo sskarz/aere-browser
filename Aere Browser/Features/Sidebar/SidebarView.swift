@@ -692,9 +692,15 @@ final class SidebarView: FlippedDrawnView {
     /// (2026-12-12) The agent chat's row (the chat opened as a tab): a click shows it, × closes the chat (opening the pane again goes back to it).
     private func makeAgentChatRow(_ id: UUID) -> AgentChatRowView {
         let row = AgentChatRowView(itemID: id)
+        row.menuProvider = { [weak self] in self?.menuProvider?(.item(id)) }
         row.onSelect = { [weak self] in self?.onSelectTab?(id) }
         row.onClose = { [weak self] in self?.onCloseTab?(id) }
         return row
+    }
+
+    /// The row of an item in the lists (nil: in a closed folder, or a favorite, which is a tile).
+    func row(for id: UUID) -> SidebarDraggable? {
+        (pinnedRows + todayRows).lazy.compactMap { $0 as? SidebarDraggable }.first { $0.dragItemID == id }
     }
 
     /// (M14) A note's row follows its first line while it is typed (no rebuild of the list).

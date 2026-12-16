@@ -119,7 +119,8 @@ tab hibernation, auto-archive and a Command Bar that searches history.
 - **Footer.**
   - `aere.spaceButton.<name>` dots: the theme is in `accessibilityHelp`, and the value is "selected".
   - `aere.newSpaceButton` opens the Space editor.
-  - Right-click on a dot gives Edit Space… and Delete Space.
+  - Right-click on a dot gives Edit Space…, Change Icon…, Edit Theme Colour…, Share Space…, Rename Space… and Delete Space….
+  - New Space, Edit Space and Delete Space are in the Command Bar and the Tools menu too; they act on the Space in front. The last Space stays, and a line says so.
 - **Space editor** (`aere.spaceEditorPopover`) is an in-window `OverlayCardView`, not an NSPopover, so the test driver can find it.
   - Name field: `aere.spaceNameInput`.
   - Theme chips: `aere.spaceThemeOption.<raw>`.
@@ -127,7 +128,7 @@ tab hibernation, auto-archive and a Command Bar that searches history.
   - Buttons: Save, Cancel and (when editing) Delete.
   - A duplicate name is shown in `aere.spaceEditorError`.
   - Switching Space swaps the sidebar contents and retints the window bezel with the Space theme.
-- **Context menus** are built by `BrowserWindowController.menu(for:)`. Every `NSMenuItem` carries an `aere.menu.*` identifier, which lets tests run them (`chooseMenuItem`). By target:
+- **Context menus** are built by `BrowserWindowController.menu(for:)` from `itemMenu(for:)` (`BrowserWindowController+SidebarMenus.swift`), so every one is an `ItemMenu` in the standard order. Every `NSMenuItem` carries an `aere.menu.*` identifier, which lets tests run them (`chooseMenuItem`). By target:
   - **Today tab:** pin, addToFavorites, newFolder (puts the tab in a new pinned folder), copyURL, moveToSpace.<name>, archive, close.
   - **Pinned tab:** unpin, addToFavorites, copyURL, moveToFolder.<title> or moveToFolder.top, moveToSpace.<name> (stays pinned), close.
   - **Favorite:** removeFromFavorites, close.

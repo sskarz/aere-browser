@@ -90,28 +90,6 @@ extension BrowserWindowController {
         if model.isIncognito != isIncognito { model.isIncognito = isIncognito }
     }
 
-    /// The row's context menu (the same ids as an Easel's where the action is the same).
-    func noteMenu(for item: SidebarItem, menu: NSMenu) -> NSMenu {
-        let id = item.id
-        if item.section == .today {
-            menu.addAction("Pin Note", "aere.menu.pin") { [weak self] in self?.workspace.pin(id) }
-            if workspace.store != nil, !isIncognito {
-                menu.addAction("Archive Note", "aere.menu.archive") { [weak self] in self?.closeTab(id: id) }
-            }
-        } else {
-            menu.addAction("Unpin Note", "aere.menu.unpin") { [weak self] in
-                guard let self else { return }
-                self.workspace.unpin(id, to: self.currentSpace)
-            }
-        }
-        menu.addItem(.separator())
-        menu.addAction(item.section == .today ? "Close Note" : "Unload Note", "aere.menu.close") { [weak self] in
-            self?.closeTab(id: id)
-        }
-        menu.addAction("Delete Note", "aere.menu.deleteNote") { [weak self] in self?.deleteItem(id) }
-        return menu
-    }
-
     /// Notes matching what the Command Bar has typed (title or text), for this window's profile.
     func searchNotes(_ text: String) async -> [NoteHit] {
         guard let store = workspace.store, !isIncognito else { return [] }

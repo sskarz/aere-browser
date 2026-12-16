@@ -41,7 +41,7 @@ Status: H = can't be done at all, M = possible but inconsistent, L = polish. Eac
 | Own copies / kept copies (`~/.aere/copies`, `~/.aere/kept`) | Listed nowhere after the toast (`ProjectDeletion.swift:339`) | M | "Saved copies" in Settings ▸ AI Agents: Show in Finder, Remove… (confirm) |
 | Site grants, API keys, allowed clients | Three confirm styles (`S/AgentsSitesSection.swift:221`, `S/Accounts/AgentKeysSection.swift:353`, `AgentsAllowedClientsSection.swift:65`) | L | Shared confirm, right-click |
 | "New chat ⌘N" label | ⌘N opens a window (`ProjectSectionView.swift:64,114`, `ShortcutBindings.swift:207`) | M | Show the real shortcut |
-| Chat as a tab row | No right-click (`Features/Sidebar/SidebarView.swift:713-718`, `BWC:2338`) | M | Close Chat / Delete… menu (PR 2, reusing PR 155's actions) |
+| Chat as a tab row | No right-click (`Features/Sidebar/SidebarView.swift:713-718`, `BWC:2338`) | Done | Open Chat, Close Chat, Delete Chat… (`agentChatTabItemMenu`), with PR 155's question and Undo |
 | Agents side rows | No ⌫ / Return on projects, threads, chats, artifacts, comments, project folders, rules, keys, sites, allowed agents, connected agents, agents at work; no right-click on comments, rules, connected agents, agents at work | M | `ItemRowKeys` + `ItemMenu` |
 | Activity log, ChatGPT sign-out | Their own "press twice" (`S/AgentsAuditSection.swift:76`, `S/Accounts/AgentAccountsSectionView.swift:267`) | L | Shared confirm |
 
@@ -54,9 +54,9 @@ Status: H = can't be done at all, M = possible but inconsistent, L = polish. Eac
 | Notes, Sketchbooks | Deleted at once, no confirm, no Undo (`NoteCommands.swift:111`, `BWC:2359`, :1931) | Done | Deleted at once with Undo and ⇧⌘T, from the sidebar and the Library; final after 8 s, at window close and at quit (`ItemDeletions`) |
 | Today / pinned tabs | No rename (only AI "Shorten Title", `TidyTitlesCommands.swift:91`); pinned delete = Unpin then Close | M | Rename Tab… (title override); pinned "Delete" archives to Tabs put away (`Workspace.swift:1620` path) |
 | Folders | Two rename UIs; rename card anchors only in `pinnedRows` (`BWC:2992`) | L | Inline rename for both |
-| Spaces | No AppCommands for new/edit/delete; the dot's menu has no Rename… and no separator before Delete Space (`BWC:2326`); no Undo (`SpaceDeleteCard` `WorkspaceCards.swift:744`, `BWC:2566`) | M | Commands in `CommandBarController.swift:402`; keep confirm |
+| Spaces | No AppCommands for new/edit/delete; the dot's menu has no Rename… and no separator before Delete Space (`BWC:2326`); no Undo (`SpaceDeleteCard` `WorkspaceCards.swift:744`, `BWC:2566`) | Done | New Space, Edit Space and Delete Space in the Command Bar and the Tools menu; Rename Space… on right-click, in the standard order. Deleting still asks (`SpaceDeleteCard`) |
 | Boosts | No list of all Boosts (`boosts(for:)` only used by `WebContentServices.swift:191`); delete no Undo (`BWC:2281`); no row, so no right-click and no ⌫ / Return | M | Boosts card listing all, edit/toggle/delete with Undo |
-| Profiles, Dock web apps | Remove only inside their manager, press twice (`WorkspaceCards.swift:470`, `WebAppCards.swift:297`) | L | Shared confirm, right-click |
+| Profiles, Dock web apps | Remove only inside their manager, press twice (`WorkspaceCards.swift:470`, `WebAppCards.swift:297`) | Done | Right-click on a row: Rename…, Delete… / Open, Change Icon…, Show in Finder, Rename…, Remove…; both ask first. ⌫ and Return come with part 4 |
 | Archive Tab | Not on the ⇧⌘T stack (`WindowTabs.swift:180`) | Done | On the stack; it comes back selected, in its Today folder (`ClosedItem.archivedTab`) |
 | Highlights in a Paper Plane | Edit Highlight… and Show Highlights… are on the right-click menu and do nothing (`HighlightsController.decoratePageMenu`); a Dock web app's window too | Done | Left out of that menu: the card and the list open in a browser window. Remove Highlight… stays, and asks first |
 
