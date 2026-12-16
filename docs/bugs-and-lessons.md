@@ -5550,3 +5550,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `WindowTabs.workspaceDidChange`, `waitsToWake`.
 - **Fix / Mitigation:** After any change, a window loads its selected tab if it isn't loaded, except while a launch opens links first. The random test's window first loaded every tab on screen itself, which hid this; a reviewer noticed. Lesson: a stand-in must not do more than the thing it stands in for.
 - **Verification:** `WindowTabsUnitTests.testAPinnedTabClosedInOneWindowLoadsAgainInTheOther`, `testTheTabOnScreenLoadsAgainWhenItsSpaceChangesProfile`, `WorkspaceRandomUnitTests`.
+
+### 2219. Undo after deleting a folder could bring back a tab that was archived since (2026-12-15)
+- **Area:** Workspace
+- **Symptom:** Delete a Today folder, bring it back with ⇧⌘T, archive its tabs, then press Undo in the notice: the tabs are in the sidebar and in the archive at once.
+- **Root Cause:** Bringing a folder back looked in the archive only for what was archived with it, and Today tabs aren't.
+- **Files / Symbols:** `Workspace.restoreFolder`.
+- **Fix / Mitigation:** It looks for every tab; one that was archived since stays there. Found by the first trial of the nightly run (seed 20803001682).
+- **Verification:** `WorkspaceFoundBugsUnitTests.testATabArchivedSinceStaysInTheArchiveWhenItsDeletedFolderComesBack`.

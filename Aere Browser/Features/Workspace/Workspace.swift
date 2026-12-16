@@ -1627,9 +1627,10 @@ final class Workspace {
         // (Review) Archived again since (restored from the archive, then archived anew): that row stays in the archive.
         var archivedSince: Set<UUID> = []
         if let store {
-            for row in deleted.rows where row.archived && items[row.record.id] == nil {
+            for row in deleted.rows where row.record.kind != .folder && items[row.record.id] == nil {
                 guard let archived = await store.takeArchivedTab(row.record.id) else { continue }
-                if archived.archivedAt > deleted.deletedAt.addingTimeInterval(1) {
+                // A Today tab isn't archived with its folder, so one that is in the archive went there since.
+                if !row.archived || archived.archivedAt > deleted.deletedAt.addingTimeInterval(1) {
                     store.archive(archived)
                     archivedSince.insert(row.record.id)
                 } else if row.record.kind == .tab {
@@ -1685,6 +1686,8 @@ final class Workspace {
                     // snapshot, so it still comes back, unless it was archived again since.
                     guard record.kind == .tab, !archivedSince.contains(record.id) else { continue }
                 }
+            } else if archivedSince.contains(record.id) {
+                continue
             } else if let easel = row.easel {
                 easels[record.id] = easel
             } else if let note = row.note {
