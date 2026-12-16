@@ -490,12 +490,6 @@ enum ProjectSpaces {
             if chats.count >= 12 { break }
         }
         model.chats = chats
-        let agentTabs = threadTabIDs(for: space, in: browser)
-        let own = browser.workspace.pinnedTree(in: space, visibleOnly: false).map(\.item) + browser.workspace.todayItems(in: space)
-        model.tabsCount = own.filter { $0.kind == .tab && !agentTabs.contains($0.id) }.count
-        model.agentsCount = allChats.filter { chat in
-            chat.phase != .closed && !chat.isNewChat && (chat.projectSpaceID.map { AereProjects.project($0)?.profileID == space.profileID } ?? false)
-        }.count
         return model
     }
 
@@ -661,9 +655,8 @@ struct ProjectSectionModel: Equatable {
     var isMuted = false
     var threads: [Thread] = []
     var workingCount = 0
-    /// (Flip side) Which face shows, how many of the person's own tabs the Tabs side holds, and what waits on them.
+    /// (Flip side) Which face shows, and what waits on the person.
     var side: ProjectSide = .agents
-    var tabsCount = 0
     var attention: Attention?
     /// (Front door) The agents set up on this Mac, for the first-run card (nil: not known yet).
     var agentKinds: [AgentPaneAgentKind]?
@@ -672,8 +665,6 @@ struct ProjectSectionModel: Equatable {
     var archivedCount = 0
     var chats: [ChatRow] = []
     var finished: [Finished] = []
-    /// Waiting on the person across the profile's projects (the switch's red count on the Tabs side).
+    /// Waiting on the person across the profile's projects (the switch's red count on the Tabs side; its only number).
     var waitingCount = 0
-    /// Coordinators and threads of the profile's projects (the switch's Agents count).
-    var agentsCount = 0
 }

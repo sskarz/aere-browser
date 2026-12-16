@@ -165,7 +165,7 @@ final class ProjectSectionView: FlippedView {
             inboxButton.layer?.opacity = 1
             return
         }
-        sideSwitch.apply(side: model.side, tabs: model.tabsCount, agents: model.agentsCount, attention: model.waitingCount)
+        sideSwitch.apply(side: model.side, attention: model.waitingCount)
         folderButton.title = model.folderMissing ? "A folder isn't there any more. Change it in Folders…." : model.folderLine
         folderButton.toolTip = model.folderLine.contains(" folders") || model.folderLine.hasPrefix("No folder")
             ? "The project's folders" : "Show the project's folder in Finder"
