@@ -1,5 +1,6 @@
 @testable import Aere_Browser
 import AereAgentKit
+import AppKit
 import Foundation
 import XCTest
 
@@ -22,6 +23,11 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
                        "Showing working tree status")
         XCTAssertEqual(line(call("npm test", "execute", .failed, summary: "Run the tests")), "Couldn't run the tests")
         XCTAssertEqual(line(call("ls", "execute", .completed, summary: "Find all Swift files")), "Found all Swift files")
+        XCTAssertEqual(line(call("ls", "execute", .inProgress, summary: "Lists files in current directory")),
+                       "Listing files in current directory", "OpenCode's third-person descriptions")
+        XCTAssertEqual(line(call("x", "execute", .completed, summary: "Fetches the latest tags")), "Fetched the latest tags")
+        XCTAssertEqual(line(call("mcp__linear__create_issue", "other", summary: "Users can't log in")), "Used create issue",
+                       "another tool's description is its content, not what the step is for")
         XCTAssertEqual(line(call("x", "execute", .completed, summary: "Quietly tidy the cache")), "Quietly tidy the cache",
                        "a sentence that doesn't start with a known verb stays as the agent wrote it")
         // The command is still there, in the details.
@@ -39,8 +45,16 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
         XCTAssertEqual(line(call("curl -s https://example.com/a", "execute")), "Downloaded from example.com")
         XCTAssertEqual(line(call("frobnicate --all", "execute")), "Ran a command")
         XCTAssertEqual(line(call("aere read --mode text", "execute")), "Used the browser")
-        XCTAssertEqual(AgentPaneToolText.faintCommand(for: call("ls -la ~/Desktop", "execute")), "ls -la ~/Desktop",
+        XCTAssertEqual(AgentPaneToolText.literal(for: call("ls -la ~/Desktop", "execute")), "ls -la ~/Desktop",
                        "the command follows its sentence, faint")
+        XCTAssertEqual(AgentPaneToolText.literal(for: call("`git status`", "execute", summary: "Show status")), "git status",
+                       "the command without its backticks")
+        XCTAssertEqual(line(call("cat > /tmp/notes.md << 'EOF' hello EOF", "execute")), "Wrote notes.md", "a heredoc writes a file")
+        XCTAssertEqual(line(call("git -C /tmp/app log --oneline", "execute")), "Read the history")
+        XCTAssertEqual(line(call("rg -t swift Widget", "execute")), "Searched for “Widget”")
+        XCTAssertEqual(line(call("head -n 20 /a/Notes.md", "execute")), "Read Notes.md")
+        XCTAssertEqual(line(call("npm run test:unit", "execute")), "Ran the tests")
+        XCTAssertEqual(line(call("unzip pack.zip", "execute")), "Unpacked files")
         XCTAssertEqual(line(call("", "execute")), "Ran a command")
     }
 
@@ -71,6 +85,11 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
         XCTAssertEqual(AgentPaneToolText.summary(of: five, dropped: 0), "Ran 2 commands, read a file, changed a file and 2 more steps")
         XCTAssertEqual(AgentPaneToolText.summary(of: many, dropped: 900), "Used 904 tools", "dropped steps can't be told apart")
         XCTAssertNil(AgentPaneToolText.summary(of: [], dropped: 0))
+        XCTAssertEqual(AgentPaneToolText.summary(of: [call("/bin/zsh -lc 'aere read'", "execute"), call("ls", "execute")], dropped: 0),
+                       "Used the browser, ran a command", "codex's wrapped aere command is the browser")
+        var failed = AgentPaneActivity(tools: [call("npm test", "execute", .failed, summary: "Run the tests")])
+        failed.isRunning = false
+        XCTAssertEqual(failed.summary, "Couldn't run the tests", "one failed step isn't counted twice")
         var activity = AgentPaneActivity(tools: many)
         activity.isRunning = false
         XCTAssertEqual(activity.summary, "Ran 2 commands, read a file, changed a file")

@@ -483,19 +483,16 @@ final class AgentPaneToolStepView: FlippedDrawnView {
         !(call.detail ?? "").isEmpty || !(call.output ?? "").isEmpty || !call.diffs.isEmpty || literal != nil
     }
 
-    /// The call as the agent sent it, when the sentence doesn't already say it (shown first in the details).
-    private var literal: String? {
-        AgentPanePermissionText.stepLine(call) == nil ? AgentPaneToolText.literal(for: call) : nil
-    }
-
-    /// The sentence the step shows ("Ran a command", "Read Package.swift"; tests).
-    var shownLine: String { header.attributedTitle.string }
+    /// The call as the agent sent it, when the sentence doesn't already say it (shown first in the details; worked
+    /// out once per change of the call).
+    private var literal: String?
 
     private func apply() {
         // (2026-12-14) A call of Aere's own tools reads as what it does ("Aere  open a page · https://…").
         // (Friendly steps, 2026-12-16) Any other call reads as a sentence ("Showed free disk space"); a command's own
         // text follows faint, and the call as sent is in the details.
         let aereLine = AgentPanePermissionText.stepLine(call)
+        literal = aereLine == nil ? AgentPaneToolText.literal(for: call) : nil
         let title = NSMutableAttributedString()
         let failedColor = AereTheme.Swatch.accent.nsColor
         if let aereLine {
@@ -511,7 +508,8 @@ final class AgentPaneToolStepView: FlippedDrawnView {
                 .font: AereTheme.nsBodyFont(size: 12.5, weight: .medium),
                 .foregroundColor: call.status == .failed ? failedColor : AereTheme.Swatch.ink.nsColor,
             ]))
-            if call.summary == nil, let command = AgentPaneToolText.faintCommand(for: call) {
+            // A command Aere read itself follows its sentence, faint (the agent's own words need no subtitle).
+            if call.kind == "execute", call.summary == nil, let command = literal {
                 title.append(NSAttributedString(string: "   " + AgentAttentionCaption.singleLine(command, limit: 160), attributes: [
                     .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular), .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
                 ]))
@@ -521,6 +519,7 @@ final class AgentPaneToolStepView: FlippedDrawnView {
         paragraph.lineBreakMode = .byTruncatingTail
         title.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: title.length))
         header.attributedTitle = title
+        header.setAccessibilityLabel(title.string.trimmingCharacters(in: .whitespaces))
         header.setAccessibilityValue(call.status.rawValue)
         spinner.isHidden = !(call.status == .inProgress || call.status == .pending)
         if isExpanded { body.show(details()) }
@@ -958,8 +957,8 @@ final class AgentPaneWorkingView: FlippedView {
             label.stringValue = hand
             needsLayout = true
         }
-        let spoken = detail.isEmpty ? hand : "\(hand) \(detail)"
-        if (accessibilityValue() as? String) != spoken { setAccessibilityValue(spoken) }
+        // VoiceOver hears what the agent does, not the playful phrase nor the ticking seconds.
+        if (accessibilityValue() as? String) != phrase { setAccessibilityValue(phrase) }
         if elapsed.stringValue != detail { elapsed.stringValue = detail; needsLayout = true }
     }
 

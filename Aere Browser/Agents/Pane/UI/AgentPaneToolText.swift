@@ -59,7 +59,7 @@ enum AgentPaneToolText {
             ("kill", "killing", "killed"), ("launch", "launching", "launched"), ("lint", "linting", "linted"),
             ("list", "listing", "listed"), ("load", "loading", "loaded"), ("locate", "locating", "located"),
             ("look", "looking", "looked"), ("make", "making", "made"), ("move", "moving", "moved"),
-            ("open", "opening", "opened"), ("pack", "packing", "packed"), ("print", "printing", "printed"), ("pull", "pulling", "pulled"),
+            ("open", "opening", "opened"), ("pack", "packing", "packed"), ("unpack", "unpacking", "unpacked"), ("print", "printing", "printed"), ("pull", "pulling", "pulled"),
             ("push", "pushing", "pushed"), ("read", "reading", "read"), ("remove", "removing", "removed"),
             ("rename", "renaming", "renamed"), ("restart", "restarting", "restarted"), ("review", "reviewing", "reviewed"),
             ("run", "running", "ran"), ("save", "saving", "saved"), ("search", "searching", "searched"),
@@ -85,24 +85,23 @@ enum AgentPaneToolText {
     /// The call as the agent sent it, when the sentence hides it (a command, an unusual title); nil when the sentence
     /// already says it.
     static func literal(for call: AgentChatToolCall) -> String? {
-        let title = AgentAttentionCaption.singleLine(call.title, limit: 300)
+        let raw = AgentAttentionCaption.singleLine(call.title, limit: 300)
+        let title = call.kind == "execute" ? shellCommand(raw) : raw
         guard !title.isEmpty else { return nil }
         let shown = line(for: call)
         return shown.caseInsensitiveCompare(title) == .orderedSame || shown.hasSuffix(title) ? nil : title
     }
 
-    /// A command's text shown faint after its sentence (only shell steps: the rest name their file, site or search).
-    static func faintCommand(for call: AgentChatToolCall) -> String? {
-        guard call.kind == "execute", let literal = literal(for: call) else { return nil }
-        return shellCommand(literal)
-    }
-
     static func phrase(for call: AgentChatToolCall) -> Phrase {
-        if let summary = call.summary.map({ AgentAttentionCaption.singleLine($0, limit: 160) }), !summary.isEmpty {
+        // (Review) Only a shell or task step's `description` says what the step is for; another tool's (an issue's
+        // body for a tracker's "create issue") is its content.
+        if call.kind == "execute" || call.kind == "think",
+           let summary = call.summary.map({ AgentAttentionCaption.singleLine($0, limit: 160) }), !summary.isEmpty {
             return described(summary)
         }
         let title = AgentAttentionCaption.singleLine(call.title, limit: 300)
-        let input = call.detail.flatMap { AgentPanePermissionText.jsonObject(in: $0) } ?? [:]
+        // The input is parsed only for the kinds that read it (it can be 4 KB of JSON).
+        func input() -> [String: Any] { call.detail.flatMap { AgentPanePermissionText.jsonObject(in: $0) } ?? [:] }
         switch call.kind {
         case "read":
             return file(call, title: title, verb: "read", dropping: ["read "], fallback: "a file")
@@ -115,12 +114,12 @@ enum AgentPaneToolText {
         case "move":
             return file(call, title: title, verb: "move", dropping: ["move "], fallback: "files")
         case "search":
-            if let query = string(input, ["pattern", "query", "glob", "regex"]) ?? quoted(title) {
+            if let query = string(input(), ["pattern", "query", "glob", "regex"]) ?? quoted(title) {
                 return Phrase(verb: verb("search"), rest: "for “\(AgentAttentionCaption.singleLine(query, limit: 60))”")
             }
             return Phrase(verb: verb("search"), rest: "files")
         case "fetch":
-            return web(title, input: input)
+            return web(title, input: input())
         case "execute":
             // (Antigravity) Its MCP calls come as "execute" titled "MCP Tool <name>".
             if title.lowercased().hasPrefix("mcp tool ") { return mcp(title) }
@@ -140,8 +139,18 @@ enum AgentPaneToolText {
     /// The agent's own sentence: its first word put in tense when it's a verb Aere knows.
     static func described(_ summary: String) -> Phrase {
         let words = summary.split(separator: " ", maxSplits: 1).map(String.init)
-        guard let first = words.first, let verb = verbs[first.lowercased()] else { return Phrase(verb: nil, rest: summary) }
+        guard let first = words.first, let verb = knownVerb(first) else { return Phrase(verb: nil, rest: summary) }
         return Phrase(verb: verb, rest: words.count > 1 ? words[1] : "")
+    }
+
+    /// A verb Aere knows, from its base form or its "-s" form ("Lists", "Fetches", "Copies": OpenCode's style).
+    static func knownVerb(_ word: String) -> Verb? {
+        let lower = word.lowercased()
+        if let verb = verbs[lower] { return verb }
+        if lower.hasSuffix("ies"), let verb = verbs[String(lower.dropLast(3)) + "y"] { return verb }
+        if lower.hasSuffix("es"), let verb = verbs[String(lower.dropLast(2))] { return verb }
+        if lower.hasSuffix("s"), let verb = verbs[String(lower.dropLast())] { return verb }
+        return nil
     }
 
     /// The file a step touches (its paths, or its title without the verb, cut to the last part of the path: "Read
@@ -215,6 +224,7 @@ enum AgentPaneToolText {
         var name = title
         if name.lowercased().hasPrefix("mcp tool ") { name.removeFirst("mcp tool ".count) }
         if name.hasPrefix("mcp__") { name = name.components(separatedBy: "__").dropFirst(2).joined(separator: " ") }
+        else if name.hasPrefix("mcp_") { name = name.components(separatedBy: "_").dropFirst(2).joined(separator: " ") }
         else if let dot = name.lastIndex(of: "."), !name.contains(" ") { name = String(name[name.index(after: dot)...]) }
         name = name.replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespaces)
         return name.isEmpty ? Phrase(verb: verb("use"), rest: "a tool") : Phrase(verb: verb("use"), rest: name)
@@ -257,8 +267,28 @@ enum AgentPaneToolText {
     }
 
     private static func commandPhrase(_ program: String, _ args: [String]) -> Phrase {
-        let plain = args.filter { !$0.hasPrefix("-") }
+        // Plain words (no flags, nor the value of a flag that takes one: `git -C dir`, `rg -t swift`, `head -n 20`).
+        let valued: Set<String>
+        switch program {
+        case "git": valued = ["-C", "-c"]
+        case "rg", "grep", "egrep", "fgrep", "ag", "ack": valued = ["-t", "-T", "-g", "--type", "--glob", "-m", "-A", "-B", "-C"]
+        case "head", "tail": valued = ["-n", "-c"]
+        default: valued = []
+        }
+        var plain: [String] = []
+        var skipNext = false
+        for arg in args {
+            if skipNext { skipNext = false; continue }
+            if arg.hasPrefix("-") { skipNext = valued.contains(arg); continue }
+            plain.append(arg)
+        }
         let sub = plain.first ?? ""
+        // A redirect writes a file (`cat > notes.md << 'EOF'`, `echo hi >> log.txt`).
+        if let arrow = args.firstIndex(where: { $0 == ">" || $0 == ">>" }), arrow + 1 < args.count,
+           ["cat", "echo", "printf", "tee"].contains(program) {
+            return Phrase(verb: verb("write"), rest: lastPart(args[arrow + 1]))
+        }
+        if program == "tee", let path = plain.first { return Phrase(verb: verb("write"), rest: lastPart(path)) }
         func target(_ fallback: String) -> String { plain.last.map(lastPart) ?? fallback }
         switch program {
         case "ls", "tree", "eza", "exa": return Phrase(verb: verb("list"), rest: "files")
@@ -291,7 +321,7 @@ enum AgentPaneToolText {
         case "gh": return Phrase(verb: verb("use"), rest: "GitHub")
         case "npm", "pnpm", "yarn", "bun", "pip", "pip3", "brew", "cargo", "swift", "go", "gem", "uv", "poetry":
             if ["install", "i", "add", "ci", "sync"].contains(sub) { return Phrase(verb: verb("install"), rest: "packages") }
-            if sub == "test" || args.contains("test") { return Phrase(verb: verb("run"), rest: "the tests") }
+            if sub == "test" || args.contains(where: { $0 == "test" || $0.hasPrefix("test:") }) { return Phrase(verb: verb("run"), rest: "the tests") }
             if sub == "build" || args.contains("build") { return Phrase(verb: verb("build"), rest: "the project") }
             if sub == "run" || sub == "start" || sub == "dev" { return Phrase(verb: verb("run"), rest: "the project") }
             return Phrase(verb: verb("run"), rest: program)
@@ -316,7 +346,9 @@ enum AgentPaneToolText {
         case "diff", "cmp": return Phrase(verb: verb("compare"), rest: "files")
         case "wc": return Phrase(verb: verb("count"), rest: "lines")
         case "chmod", "chown": return Phrase(verb: verb("change"), rest: "file permissions")
-        case "tar", "zip", "unzip", "gzip", "gunzip": return Phrase(verb: verb("pack"), rest: "files")
+        case "zip", "gzip": return Phrase(verb: verb("pack"), rest: "files")
+        case "unzip", "gunzip": return Phrase(verb: verb("unpack"), rest: "files")
+        case "tar": return Phrase(verb: verb(args.contains { ($0.hasPrefix("-") && $0.contains("x")) || $0.hasPrefix("x") } ? "unpack" : "pack"), rest: "files")
         case "jq": return Phrase(verb: verb("read"), rest: "JSON")
         case "sed", "awk":
             return args.contains("-i") ? Phrase(verb: verb("edit"), rest: target("a file")) : Phrase(verb: verb("read"), rest: target("a file"))
@@ -331,7 +363,9 @@ enum AgentPaneToolText {
         let count = tools.count + dropped
         guard count > 0 else { return nil }
         if dropped > 0 { return "Used \(count) tools" }
-        if tools.count == 1, let only = tools.first { return line(for: only) }
+        if tools.count == 1, let only = tools.first {
+            return AgentPanePermissionText.stepLine(only).map { "Aere: " + AgentAttentionCaption.singleLine($0, limit: 150) } ?? line(for: only)
+        }
         var groups: [(key: String, count: Int)] = []
         for call in tools {
             let key = group(call)
@@ -346,7 +380,7 @@ enum AgentPaneToolText {
     private static func group(_ call: AgentChatToolCall) -> String {
         if AgentPanePermissionText.aereTool(call) != nil || call.title.lowercased().hasPrefix("aere.") { return "aere" }
         switch call.kind {
-        case "execute": return AgentPaneChat.isAereCommand(call.title.lowercased()) ? "aere" : "command"
+        case "execute": return AgentPaneChat.isAereCommand(shellCommand(call.title).lowercased()) ? "aere" : "command"
         case "read": return "read"
         case "edit", "delete", "move": return "change"
         case "search": return "search"

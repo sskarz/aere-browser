@@ -33,7 +33,7 @@ extension AgentPaneE2ETests {
         XCTAssertGreaterThan(chat.revealStepCount, FakePaneChatClient.sampleLines.count, "several steps per line")
         let lines = FakePaneChatClient.sampleLines
         let text = paneTranscriptText(controller)
-        let expected = "A: " + lines[0..<3].joined() + "\nT: Used 1 tool\nA: " + lines[3...].joined()
+        let expected = "A: " + lines[0..<3].joined() + "\nT: Read the page\nA: " + lines[3...].joined()
         XCTAssertTrue(text.contains(expected), "every character, with the tool call between the lines it came between:\n\(text)")
     }
 

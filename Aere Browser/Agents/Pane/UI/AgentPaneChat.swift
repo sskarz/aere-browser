@@ -75,10 +75,12 @@ struct AgentPaneActivity: Equatable {
     var summary: String {
         var parts: [String] = []
         if let done = AgentPaneToolText.summary(of: tools, dropped: droppedTools) { parts.append(done) }
+        let count = tools.count + droppedTools
         if let seconds = thoughtSeconds { parts.append("thought \(seconds) s") }
         if parts.isEmpty { return isRunning ? "Working…" : "Worked" }
         let failed = tools.filter { $0.status == .failed }.count
-        if failed > 0 { parts.append("\(failed) failed") }
+        // One step that failed already says so ("Couldn't run the tests").
+        if failed > 0, count > 1 { parts.append("\(failed) failed") }
         return parts.joined(separator: " · ")
     }
 }
@@ -1888,6 +1890,7 @@ final class AgentPaneChat {
         if call.output != nil { merged.output = call.output }
         if !call.diffs.isEmpty { merged.diffs = call.diffs }
         if !call.paths.isEmpty { merged.paths = call.paths }
+        if call.summary != nil { merged.summary = call.summary }
         if merged.kind.isEmpty || merged.kind == "other", !call.kind.isEmpty { merged.kind = call.kind }
     }
 
