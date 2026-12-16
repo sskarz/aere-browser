@@ -536,17 +536,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             easelCanvases[id] = nil
         }
         if item.kind == .note { releaseNoteEditor(id) }  // (M14) pending edits are saved before the note is archived
-        closeOrArchive { windowTabs.close(id) }
-    }
-
-    /// (Perf 2026-12-16) Runs a close or an archive as one workspace change: the windows are told once, at its end, when
-    /// the selection has moved and woken. Each notification rebuilt every window's sidebar and page card, and a close
-    /// made one or two (the row going, an emptied Today folder going) before this window rebuilt both again.
-    private func closeOrArchive(_ change: () -> Void) {
-        let told = workspace.windowNotifyCount
-        workspace.performBatch(change)
-        // `workspaceDidChange` already reloaded the sidebar and the selection; a change that told nobody still shows here.
-        guard workspace.windowNotifyCount == told else { return }
+        windowTabs.close(id)
         reloadSidebar()
         refreshSelection()
     }
@@ -596,7 +586,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// moves as Close Tab's does (its opener, else its Today neighbour) and is saved.
     func archiveTab(id: UUID) {
         guard let item = workspace.items[id], item.section == .today, item.kind == .tab else { return }
-        closeOrArchive { windowTabs.archive(id) }
+        windowTabs.archive(id)
+        reloadSidebar()
+        refreshSelection()
     }
 
     /// Delete Folder: the folder goes with everything in it (Today tabs close; pinned tabs, Easels and notes go to the

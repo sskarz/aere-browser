@@ -600,7 +600,6 @@ final class Workspace {
             batchDirty = true
             return
         }
-        windowNotifyCount &+= 1
         liveFolders?.pruneStale()
         pruneSplitGroups()
         // Tabs follow their item's Space (content blocking is per Space).
@@ -613,9 +612,6 @@ final class Workspace {
 
     private var batchDepth = 0
     private var batchDirty = false
-    /// Times the windows were told of a change (`notify` outside a batch). (Perf 2026-12-16) A window that batched its
-    /// own change compares it before and after to know whether its `workspaceDidChange` already redrew everything.
-    private(set) var windowNotifyCount = 0
 
     /// (#802) Runs `body` and tells the windows once at the end, however many changes it made. Every window rebuilds its
     /// sidebar on a notification (a row view per item, ~10 µs per row in Debug), so N inserts cost N rebuilds; a batch
