@@ -550,7 +550,8 @@ extension AgentPaneE2ETests {
             let client = try await paneStart(kind, rig: rig, controller: controller, window: window)
             let card = try paneView(controller).composerCard
             // The sample agent lists Ask first / Plan / Auto edit and no "auto": Auto falls to the closest, Auto edit.
-            _ = await waitUntil(timeout: 3) { card.permissionButton.title == "Auto edit" }
+            // The chip shows it at once; the agent takes it a moment later.
+            _ = await waitUntil(timeout: 3) { card.permissionButton.title == "Auto edit" && !client.optionChanges.isEmpty }
             XCTAssertEqual(card.permissionButton.title, "Auto edit", "\(kind.rawValue): new chats start in Settings' default")
             XCTAssertEqual(client.optionChanges.map { "\($0.id)=\($0.value)" }, ["mode=acceptEdits"])
             let menu = try paneOpenMenu("permissions", in: window)
