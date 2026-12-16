@@ -338,6 +338,9 @@ final class AgentPaneChat {
     /// A setting change in flight (its menu row shows it; a second change waits for the answer).
     private(set) var changingOption: String?
     private var appliedRememberedOptions = false
+    /// (Instant agent switch) Picks not applied by the agent yet: made in the box before the agent listed its settings,
+    /// or remembered picks on their way to it. The chips show them meanwhile, so nothing flips back and forth.
+    private var pendingPicks: [String: String] = [:]
     private(set) var plan: [AgentChatPlanEntry] = []
     /// The permission question on screen (the first one waiting).
     var pendingPermission: AgentChatPermissionRequest? { permissionQueue.first }
@@ -1540,18 +1543,42 @@ final class AgentPaneChat {
         "aere.agentPane.option.\(kind.rawValue).\(optionID)"
     }
 
+    /// (Instant agent switch) The settings the chips show: the agent's own list with picks on their way applied; while it
+    /// starts and hasn't listed them yet, the list it sent last time as this chat will have it (`AgentPaneOptionsMemory`).
+    var shownOptions: [AgentChatConfigOption] {
+        if configOptions.isEmpty {
+            guard phase == .idle || phase == .starting else { return [] }
+            return AgentPaneOptionsMemory.predicted(for: choice.kind, picks: pendingPicks)
+        }
+        return AgentPaneOptionsMemory.applying(pendingPicks, to: configOptions)
+    }
+
+    /// The settings shown are last time's, until the agent lists its own (tests).
+    var showsRememberedOptions: Bool { configOptions.isEmpty && !shownOptions.isEmpty }
+
     /// The option the composer's model pill shows (category `model`).
-    var modelOption: AgentChatConfigOption? { configOptions.first(where: \.isModel) }
+    var modelOption: AgentChatConfigOption? { shownOptions.first(where: \.isModel) }
     /// The permission mode (the agent's `mode` setting), for the permission pill.
-    var permissionOption: AgentChatConfigOption? { AgentPanePermissionDefault.option(in: configOptions) }
+    var permissionOption: AgentChatConfigOption? { AgentPanePermissionDefault.option(in: shownOptions) }
     /// Every other option (thinking, …), for the options menu.
     var otherOptions: [AgentChatConfigOption] {
-        let permission = permissionOption?.id
-        return configOptions.filter { !$0.isModel && $0.id != permission }
+        let shown = shownOptions
+        let permission = AgentPanePermissionDefault.option(in: shown)?.id
+        return shown.filter { !$0.isModel && $0.id != permission }
     }
 
     /// Changes one of the agent's settings; the pick is remembered for this agent's next chats.
     func setOption(_ id: String, value: String) {
+        // (Instant agent switch) Picked from last time's list while the agent starts: kept, shown, and applied with the
+        // remembered picks once the agent lists its settings.
+        if configOptions.isEmpty, phase == .idle || phase == .starting, changingOption == nil,
+           let option = shownOptions.first(where: { $0.id == id }), option.currentValue != value,
+           AgentPaneOptionsMemory.isValid(value, for: option) {
+            pendingPicks[id] = value
+            if option.category != "mode" { AereSettings.shared.defaults.set(value, forKey: Self.rememberedKey(choice.kind, id)) }
+            onChange?(.options)
+            return
+        }
         guard let client, phase == .ready || phase == .running, changingOption == nil,
               let option = configOptions.first(where: { $0.id == id }), option.currentValue != value else { return }
         changingOption = id
@@ -1561,7 +1588,10 @@ final class AgentPaneChat {
         Task { [weak self] in
             do {
                 let updated = try await client.setConfigOption(id, value: value)
-                if !updated.isEmpty { self?.configOptions = updated }
+                if !updated.isEmpty {
+                    self?.configOptions = updated
+                    AgentPaneOptionsMemory.remember(updated, for: kind)
+                }
                 // Model and thinking picks are kept per agent; the permission mode is per chat (new chats start in
                 // Settings' default).
                 if option.category != "mode" { AereSettings.shared.defaults.set(value, forKey: Self.rememberedKey(kind, id)) }
@@ -1578,26 +1608,27 @@ final class AgentPaneChat {
     private func applyRememberedOptions() {
         guard !appliedRememberedOptions, let client else { return }
         appliedRememberedOptions = true
-        let kind = choice.kind
-        let permission = AgentPanePermissionDefault.option(in: configOptions)
-        var wanted: [(String, String)] = configOptions.compactMap { option in
-            guard option.id != permission?.id, let value = AereSettings.shared.defaults.string(forKey: Self.rememberedKey(kind, option.id)),
-                  value != option.currentValue,
-                  option.isBoolean ? (value == "true" || value == "false") : option.choices.contains(where: { $0.value == value })
+        // Remembered model/thinking picks and Settings' permission mode (`AgentPaneOptionsMemory.startingPicks`), then
+        // (Instant agent switch) whatever was picked in the box before the agent answered.
+        var picks = AgentPaneOptionsMemory.startingPicks(for: choice.kind, in: configOptions)
+        for (id, value) in pendingPicks { picks[id] = value }
+        let wanted = configOptions.compactMap { option -> (String, String)? in
+            guard let value = picks[option.id], value != option.currentValue, AgentPaneOptionsMemory.isValid(value, for: option)
             else { return nil }
             return (option.id, value)
         }
-        // New chats start in the permission mode from Settings, matched against the modes this agent lists.
-        if let permission, let value = AgentPanePermissionDefault.current.match(permission), value != permission.currentValue {
-            wanted.append((permission.id, value))
-        }
+        // The chips show the picks while they go (no flip to the agent's defaults and back).
+        pendingPicks = Dictionary(wanted, uniquingKeysWith: { _, last in last })
         guard !wanted.isEmpty else { return }
+        let kind = choice.kind
         Task {
             for (id, value) in wanted {
                 if let updated = try? await client.setConfigOption(id, value: value), !updated.isEmpty {
                     self.configOptions = updated
-                    self.onChange?(.options)
+                    AgentPaneOptionsMemory.remember(updated, for: kind)
                 }
+                if self.pendingPicks[id] == value { self.pendingPicks[id] = nil }
+                self.onChange?(.options)
             }
         }
     }
@@ -1808,8 +1839,9 @@ final class AgentPaneChat {
             ProjectCoordinator.permissionsChanged(self)
         case .configOptions(let list):
             configOptions = list
-            onChange?(.options)
+            AgentPaneOptionsMemory.remember(list, for: choice.kind)
             applyRememberedOptions()
+            onChange?(.options)
         case .commands(let list):
             commands = list
             onChange?(.options)

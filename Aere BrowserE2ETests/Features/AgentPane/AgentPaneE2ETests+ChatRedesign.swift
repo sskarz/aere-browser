@@ -608,3 +608,80 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(sent, "/review x", "sent as typed, like in the terminal")
     }
 }
+
+// MARK: Instant agent switch (2026-12-16)
+
+extension AgentPaneE2ETests {
+    /// Switching agents in the chat box shows the agent's model, permission and thinking at once (its list from last
+    /// time, with the person's picks), never "Default model" while it starts; the live list takes over without a flip,
+    /// and a pick made while it starts goes to the agent once it is ready.
+    func testPaneSwitchingAgentsShowsTheirSettingsAtOnce() async throws {
+        let rig = paneRig()
+        rig.launcher.choiceList = [AgentPaneAgentKind.claude, .codex].map { kind in
+            AgentPaneAgentChoice(kind: kind, displayName: "Agent \(kind.rawValue)", isAvailable: true, unavailableReason: nil, models: [])
+        }
+        for kind in [AgentPaneAgentKind.claude, .codex] {
+            rig.launcher.optionsByKind[kind] = FakePaneChatClient.sampleOptions
+            for option in FakePaneChatClient.sampleOptions {
+                AereSettings.shared.defaults.removeObject(forKey: AgentPaneChat.rememberedKey(kind, option.id))
+            }
+        }
+        AgentPanePermissionDefault.current = .agentDefault
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                for kind in [AgentPaneAgentKind.claude, .codex] {
+                    for option in FakePaneChatClient.sampleOptions {
+                        AereSettings.shared.defaults.removeObject(forKey: AgentPaneChat.rememberedKey(kind, option.id))
+                    }
+                }
+                AereSettings.shared.defaults.removeObject(forKey: AgentPanePermissionDefault.key)
+            }
+        }
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let card = try paneView(controller).composerCard
+        _ = await waitUntil(timeout: 2) { card.modelButton.title == "Sonnet 4.5" }
+        try paneOpenMenu("model", in: window)
+        paneClick(try paneFind("aere.agentPane.option.model.0", in: window), in: window)
+        _ = await waitUntil(timeout: 2) { card.modelButton.title == "Opus 4.5" }
+        try paneOpenMenu("options", in: window)
+        paneClick(try paneFind("aere.agentPane.option.thought.2", in: window), in: window)
+        _ = await waitUntil(timeout: 2) { card.optionsButton.title == "Think: high" }
+
+        // Codex once, so both agents have listed their settings.
+        try await panePickAgent(.codex, window: window)
+        _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready && card.modelButton.title == "Sonnet 4.5" }
+        XCTAssertEqual(card.modelButton.title, "Sonnet 4.5", "Codex has its own picks")
+
+        // From now on agents take a while to start, as real ones do.
+        rig.launcher.startDelay = 1.0
+        try paneOpenMenu("agent", in: window)
+        paneClick(try paneFind("aere.agentPane.agent.claude", in: window), in: window)
+        let chat = try XCTUnwrap(panes.chat)
+        XCTAssertEqual(chat.choice.kind, .claude)
+        XCTAssertTrue(chat.phase == .idle || chat.phase == .starting, "still starting: \(chat.phase)")
+        XCTAssertTrue(chat.showsRememberedOptions)
+        XCTAssertFalse(card.modelButton.isHidden)
+        XCTAssertEqual(card.modelButton.title, "Opus 4.5", "the model shows at once, not \"Default model\"")
+        XCTAssertEqual(card.permissionButton.title, "Ask first", "the permission chip shows at once")
+        XCTAssertEqual(card.optionsButton.title, "Think: high", "thinking shows at once")
+
+        // A pick while it starts shows at once and goes to the agent when it is ready.
+        let models = try paneOpenMenu("model", in: window)
+        XCTAssertEqual(models.rows.filter { $0.item.kind == .choice }.map(\.item.title),
+                       ["Opus 4.5", "Sonnet 4.5 (recommended)", "Haiku 4.5"], "last time's list")
+        paneClick(try paneFind("aere.agentPane.option.model.2", in: window), in: window)
+        XCTAssertEqual(card.modelButton.title, "Haiku 4.5")
+        let client = try XCTUnwrap(rig.launcher.clients.last)
+        var titles = Set<String>()
+        let settled = await waitUntil(timeout: 5, pollIntervalMilliseconds: 1) {
+            titles.insert("\(card.modelButton.title)|\(card.optionsButton.title)|\(card.permissionButton.title)")
+            return chat.phase == .ready && client.optionChanges.count == 2 && !chat.showsRememberedOptions
+        }
+        XCTAssertTrue(settled, "ready: \(chat.phase), changes \(client.optionChanges)")
+        XCTAssertEqual(Set(client.optionChanges.map { "\($0.id)=\($0.value)" }), ["model=haiku", "thought=high"])
+        XCTAssertEqual(titles, ["Haiku 4.5|Think: high|Ask first"], "the chips never flipped while the agent started")
+        XCTAssertEqual(AereSettings.shared.defaults.string(forKey: AgentPaneChat.rememberedKey(.claude, "model")), "haiku")
+    }
+}

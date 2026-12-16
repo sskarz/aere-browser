@@ -74,8 +74,12 @@ final class FakePaneChatClient: AgentChatClient {
 
     /// Thrown by `start()` (a signed-out agent: `.notSignedIn`).
     var startError: AgentChatError?
+    /// How long `start()` takes (a real agent's program takes a second or two to come up).
+    var startDelay: TimeInterval = 0
 
     func start() async throws -> AgentChatAgentInfo {
+        guard !closed else { throw AgentChatError.closed }
+        if startDelay > 0 { try? await Task.sleep(nanoseconds: UInt64(startDelay * 1_000_000_000)) }
         guard !closed else { throw AgentChatError.closed }
         if let startError { throw startError }
         started = true
@@ -399,6 +403,8 @@ final class FakePaneLauncher: AgentPaneLaunching {
                              unavailableReason: "Codex isn't installed (no `codex` on your PATH).", models: []),
     ]
     var chunkDelay: TimeInterval = 0.01
+    /// Each new client's `start()` delay.
+    var startDelay: TimeInterval = 0
     /// (Session history) The earlier chats each kind's clients list (none: the agent can't list or reopen).
     var historyByKind: [AgentPaneAgentKind: [AgentChatSessionSummary]] = [:]
     var replay: [String: [(user: String, agent: String)]] = [:]
@@ -474,6 +480,7 @@ final class FakePaneLauncher: AgentPaneLaunching {
         profiles.append(profileID)
         let client = FakePaneChatClient(kind: kind)
         client.chunkDelay = chunkDelay
+        client.startDelay = startDelay
         if signedOut.contains(kind) { client.startError = .notSignedIn("Not logged in. Run /login.") }
         client.offeredOptions = optionsByKind[kind] ?? []
         client.acceptsImages = imagesByKind.contains(kind)
@@ -573,12 +580,14 @@ extension AgentPaneE2ETests {
                 AereSettings.shared.defaults.removeObject(forKey: AgentPaneLastAgent.defaultsKey)
                 AgentPaneSignInMemory.clear()
                 AgentPaneRecentChats.clear()
+                AgentPaneOptionsMemory.clear()
             }
         }
         // (2026-12-13) The agent used last, "Signed out" and (PR 2) Recent start from nothing in every test.
         AereSettings.shared.defaults.removeObject(forKey: AgentPaneLastAgent.defaultsKey)
         AgentPaneSignInMemory.clear()
         AgentPaneRecentChats.clear()
+        AgentPaneOptionsMemory.clear()
         AereSettings.shared.setAgentsEnabled(agentsOn)
         return PaneRig(launcher: launcher, keys: keys, agentRig: agentRig)
     }
