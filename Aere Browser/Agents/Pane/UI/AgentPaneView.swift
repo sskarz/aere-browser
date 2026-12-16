@@ -442,7 +442,7 @@ final class AgentPaneView: ScribbleDrawnView {
     static let headerHeight: CGFloat = 46
     /// (2026-12-16) The line under the name (folder and state): its top, and where the body starts under it.
     static let headerLineY: CGFloat = 40
-    static let headerBottom: CGFloat = 62
+    static let headerBottom: CGFloat = 68
     /// Where the body starts (under the header; near the top on a project's page, which has its own header).
     private var bodyTop: CGFloat = headerBottom
 
@@ -636,6 +636,7 @@ final class AgentPaneView: ScribbleDrawnView {
         // Header (right to left: close, new chat, placement, history). On a project's page the page's header replaces it.
         let buttonSize: CGFloat = 28
         for view in [closeButton, newChatButton, placementButton, headerLogo, titleLabel, statusLabel] as [NSView] { view.isHidden = onPage }
+        if headerLogo.logo == nil { headerLogo.isHidden = true }  // no chat: "Agent" starts at the edge, over its state
         closeButton.frame = NSRect(x: cardRect.maxX - 10 - buttonSize, y: 10, width: buttonSize, height: buttonSize)
         newChatButton.frame = NSRect(x: closeButton.frame.minX - 4 - buttonSize, y: 10, width: buttonSize, height: buttonSize)
         placementButton.frame = NSRect(x: newChatButton.frame.minX - 4 - buttonSize, y: 10, width: buttonSize, height: buttonSize)
