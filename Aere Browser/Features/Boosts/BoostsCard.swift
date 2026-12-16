@@ -21,13 +21,16 @@ final class BoostsCard: OverlayCardView {
     private(set) var saveButton: ScribbleNSButton!
     private(set) var zapButton: ScribbleNSButton!
     private(set) var deleteButton: ScribbleNSButton!
+    private(set) var allButton: ScribbleNSButton!
 
     var onSave: ((_ css: String, _ js: String, _ enabled: Bool) -> Void)?
     var onToggle: ((Bool) -> Void)?
     var onZap: (() -> Void)?
     var onDelete: (() -> Void)?
+    var onShowAll: (() -> Void)?
 
-    init(origin: String, boost: BoostRecord?) {
+    /// `canZap`: the site is in front, so an element can be picked on it.
+    init(origin: String, boost: BoostRecord?, canZap: Bool) {
         originLabel = ScribbleLabels.body(origin, size: 12)
         enabledToggle = ScribbleToggle(identifier: "aere.boostsToggle", label: "Touch-up on", isOn: boost?.isEnabled ?? true)
         super.init(identifier: "aere.boostsEditor", title: "Touch-up")
@@ -40,7 +43,10 @@ final class BoostsCard: OverlayCardView {
         zapButton = .make("Zap an Element", identifier: "aere.boostsZapButton", target: self, action: #selector(zapClicked))
         deleteButton = .make("Delete", identifier: "aere.boostsDeleteButton", target: self, action: #selector(deleteClicked))
         deleteButton.isHidden = boost == nil
-        [originLabel, enabledToggle, enabledLabel, cssCaption, cssBox, jsCaption, jsBox, saveButton, zapButton, deleteButton]
+        deleteButton.removesAtOnce = true
+        zapButton.isHidden = !canZap
+        allButton = .make("All Touch-ups…", identifier: "aere.boostsAllButton", target: self, action: #selector(allClicked))
+        [originLabel, enabledToggle, enabledLabel, cssCaption, cssBox, jsCaption, jsBox, saveButton, zapButton, deleteButton, allButton]
             .forEach(addSubview)
         focus(cssBox.field)
     }
@@ -51,6 +57,7 @@ final class BoostsCard: OverlayCardView {
     @objc private func saveClicked() { onSave?(cssBox.text, jsBox.text, enabledToggle.isOn) }
     @objc private func zapClicked() { onZap?() }
     @objc private func deleteClicked() { onDelete?() }
+    @objc private func allClicked() { onShowAll?() }
 
     // MARK: Layout
 
@@ -74,6 +81,8 @@ final class BoostsCard: OverlayCardView {
         enabledToggle.frame = NSRect(x: rect.minX - 3, y: rect.minY, width: 24, height: 24)
         let labelHeight = enabledLabel.fittingSize.height
         enabledLabel.frame = NSRect(x: rect.minX + 28, y: rect.minY + (24 - labelHeight) / 2, width: 200, height: labelHeight)
+        let all = allButton.intrinsicContentSize
+        allButton.frame = NSRect(x: rect.maxX - all.width, y: rect.minY - 6, width: all.width, height: all.height)
         var y = rect.minY + 30
         for (caption, box) in [(cssCaption, cssBox), (jsCaption, jsBox)] {
             caption.frame = NSRect(x: rect.minX, y: y, width: rect.width, height: caption.fittingSize.height)

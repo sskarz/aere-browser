@@ -12,13 +12,12 @@
 //
 
 import AppKit
-import SwiftUI
 
 /// Holds the keyboard for the whole sidebar (the rows themselves never do). It has no look and takes no clicks; its mark sits on
 /// the row the keys act on.
 final class SidebarKeyboard: NSView {
     private unowned let sidebar: SidebarView
-    private let mark = SidebarFocusMark()
+    private let mark = ItemFocusMark(identifier: "aere.sidebarFocusMark")
     /// The row, tile or dot the keys act on, and its place among the others (for when it goes).
     private(set) var target: SidebarMenuTarget?
     private var index = 0
@@ -39,8 +38,16 @@ final class SidebarKeyboard: NSView {
 
     /// Takes the keyboard, with the mark on `target`, or where it was last, or on what is selected.
     func focus(on target: SidebarMenuTarget? = nil) {
-        if let target { self.target = target }
-        window?.makeFirstResponder(self)
+        if isFocused { if let target { show(target) } } else {
+            if let target { self.target = target }
+            window?.makeFirstResponder(self)
+        }
+    }
+
+    /// A row was pressed: with the keyboard in the sidebar the mark goes along, so ⌫ is never about another row than the one
+    /// just clicked. (A tab's page takes the keyboard as the press ends.)
+    func rowWasPressed(_ id: UUID) {
+        if isFocused { show(.item(id)) }
     }
 
     override var acceptsFirstResponder: Bool { !isHiddenOrHasHiddenAncestor }
@@ -89,12 +96,7 @@ final class SidebarKeyboard: NSView {
         guard let view = sidebar.view(for: target) else { return }
         self.target = target
         index = stops.firstIndex(of: target) ?? 0
-        if mark.superview !== view {
-            mark.removeFromSuperview()
-            view.addSubview(mark)
-        }
-        mark.frame = view.bounds
-        mark.autoresizingMask = [.width, .height]
+        mark.mark(view)
         if scrolls {
             view.scrollToVisible(view.bounds)
             NSAccessibility.post(element: view, notification: .focusedUIElementChanged)
@@ -163,30 +165,5 @@ final class SidebarKeyboard: NSView {
     private func fold(_ keyCode: UInt16) {
         guard let target, let folder = sidebar.view(for: target) as? FolderRowView, folder.isExpanded == (keyCode == 123) else { return }
         sidebar.press(target)
-    }
-}
-
-/// The line round what the keys act on.
-private final class SidebarFocusMark: ScribbleDrawnView {
-    init() {
-        super.init(frame: .zero)
-        ScribbleLabels.identify(self, "aere.sidebarFocusMark")
-        setAccessibilityElement(false)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        ctx.addPath(ScribblePen.roughRoundedRect(bounds.insetBy(dx: 1.5, dy: 1.5), radius: 9, seed: AereTheme.seed(for: "sidebarFocus"),
-                                                 wobble: 0.5, outline: true).cgPath)
-        ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
-        ctx.setLineWidth(AereTheme.marker * 0.8)
-        ctx.setLineCap(.round)
-        ctx.strokePath()
     }
 }

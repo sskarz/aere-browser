@@ -1188,7 +1188,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         rootView.sidebar.layoutSubtreeIfNeeded()
         guard let row = rootView.sidebar.row(for: id) as? SidebarRenamableRow, !row.isHiddenOrHasHiddenAncestor else {
             if floats { rootView.floating.overlayDidDismiss() }
-            showRename(item.kind == .tab ? "Rename Tab" : item.kind == .folder ? "Rename Folder" : "Rename Sketchbook", name: item.displayTitle, besides: rootView.sidebar.view(for: .item(id)) ?? rootView.sidebar) { [weak self] in
+            let title = item.kind == .tab ? "Rename Tab" : item.kind == .folder ? "Rename Folder" : "Rename Sketchbook"
+            let place = rootView.sidebar.view(for: .item(id)) ?? rootView.sidebar
+            showRename(title, name: item.displayTitle, besides: place) { [weak self] in
                 try self?.renameItem(id, to: $0)
             }
             return
@@ -1868,6 +1870,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .airTraffic: showAirTrafficControl()
         case .contentBlocking: showContentBlocking()
         case .boosts: showBoosts()
+        case .touchUps: showTouchUps()
         case .extensions: showExtensions()
         case .newEasel: newEasel()
         case .newNote: newNote()
@@ -2321,25 +2324,38 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         presentCard(card, placement)
     }
 
-    /// The Boost editor for the selected page's origin.
+    /// The Touch-up editor for the selected page's site.
     func showBoosts() {
         guard !isIncognito, let tab = selectedTab as? WebKitTab, let origin = Workspace.origin(of: tab.state.url),
-              let profileID = workspace.items[tab.id]?.profileID,
-              let services = AereAppController.shared.contentServices else { return AereSound.beep() }
+              let profileID = workspace.items[tab.id]?.profileID else { return AereSound.beep() }
         commandBar.dismiss()
+        showTouchUp(origin: origin, profileID: profileID, zapIn: tab, fromList: false)
+    }
+
+    /// The editor for any site's Touch-up; from the list of all of them, Save and Delete go back to it.
+    private func showTouchUp(origin: String, profileID: UUID, zapIn tab: WebKitTab?, fromList: Bool) {
+        guard let services = AereAppController.shared.contentServices else { return AereSound.beep() }
         let library: BoostLibrary = workspace.boosts
-        let card = BoostsCard(origin: origin, boost: library.boost(origin: origin, profileID: profileID))
-        card.onSave = { [weak self] css, js, enabled in
+        let card = BoostsCard(origin: origin, boost: library.boost(origin: origin, profileID: profileID), canZap: tab != nil)
+        let finish = { [weak self] in
+            if fromList {
+                self?.showTouchUps(focusing: library.boost(origin: origin, profileID: profileID)?.id)
+            } else {
+                self?.dismissOverlay()
+            }
+        }
+        card.onSave = { css, js, enabled in
             library.save(origin: origin, profileID: profileID, css: css, js: js, isEnabled: enabled)
-            self?.dismissOverlay()
+            finish()
         }
         card.onToggle = { enabled in
             if let boost = library.boost(origin: origin, profileID: profileID) { library.setEnabled(boost.id, enabled) }
         }
         card.onDelete = { [weak self] in
-            if let boost = library.boost(origin: origin, profileID: profileID) { library.delete(boost.id) }
-            self?.dismissOverlay()
+            finish()
+            if let boost = library.boost(origin: origin, profileID: profileID) { self?.deleteTouchUp(boost) }
         }
+        card.onShowAll = { [weak self] in self?.showTouchUps() }
         card.onZap = { [weak self, weak tab] in
             self?.dismissOverlay()
             guard let tab else { return }
@@ -2348,7 +2364,48 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 library.addZapRule(selector, origin: origin, profileID: profileID)
             }
         }
-        presentCard(card, besides: rootView.sidebar.sitePermissionsButton)
+        if fromList { presentCard(card, .centered) } else { presentCard(card, besides: rootView.sidebar.sitePermissionsButton) }
+    }
+
+    /// (Managing things) Every Touch-up of the Space's profile, by site.
+    func showTouchUps(focusing id: UUID? = nil) {
+        guard !isIncognito else { return AereSound.beep() }
+        commandBar.dismiss()
+        let library: BoostLibrary = workspace.boosts
+        let profileID = currentSpace.profileID
+        let card = TouchUpsCard()
+        card.onOpenSite = { [weak self] record in
+            guard let self, let url = URL(string: record.origin) else { return }
+            self.dismissOverlay()
+            self.openTab(url: url)
+        }
+        card.onEdit = { [weak self] record in
+            let tab = (self?.selectedTab as? WebKitTab).flatMap { Workspace.origin(of: $0.state.url) == record.origin ? $0 : nil }
+            self?.showTouchUp(origin: record.origin, profileID: profileID, zapIn: tab, fromList: true)
+        }
+        card.onToggle = { [weak card] record, on in
+            library.setEnabled(record.id, on)
+            card?.reload(library.boosts(for: profileID))
+        }
+        card.onDelete = { [weak self] record in self?.deleteTouchUp(record) }
+        card.onCancel = { [weak self] in self?.dismissOverlay() }
+        presentCard(card, .centered)
+        card.reload(library.boosts(for: profileID), focusing: id)
+    }
+
+    /// Deletes it at once, with Undo.
+    private func deleteTouchUp(_ record: BoostRecord) {
+        let library: BoostLibrary = workspace.boosts
+        func reloadList(focusing id: UUID? = nil) {
+            (rootView.overlay?.card as? TouchUpsCard)?.reload(library.boosts(for: currentSpace.profileID), focusing: id)
+        }
+        guard let deleted = library.delete(record.id) else { return }
+        reloadList()
+        showUndoToast("Deleted the Touch-up for \(TouchUpRowView.name(of: deleted.origin))") { [weak self] in
+            guard let self, self.workspace.profiles.contains(where: { $0.id == deleted.profileID }), library.restore(deleted) else { return false }
+            reloadList(focusing: deleted.id)
+            return true
+        }
     }
 
     /// Content blocking for the current Space, and the custom rules.

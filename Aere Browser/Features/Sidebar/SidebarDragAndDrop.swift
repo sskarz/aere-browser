@@ -182,6 +182,7 @@ extension SidebarView: NSDraggingSource {
 
     func beginPress(_ view: SidebarDraggable, event: NSEvent) {
         press = SidebarPress(view: view, itemID: view.dragItemID, start: event.locationInWindow)
+        keyboard.rowWasPressed(view.dragItemID)
     }
 
     func continuePress(_ event: NSEvent) {

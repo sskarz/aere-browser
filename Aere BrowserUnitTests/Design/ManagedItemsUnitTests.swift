@@ -192,13 +192,14 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
     private let rowsWithKeys: Set<String> = [
         // In the sidebar they act on the row with the mark (`SidebarKeyboard`).
         "Today tab", "Pinned tab", "Favorite", "Folder", "Feed Folder", "Space", "Agent chat shown as a tab",
+        "Touch-up",
         "Keyboard shortcut",  // its recorder: Return records, ⌫ takes the keys away
     ]
 
     /// The items with a right-click menu on every row that shows them.
     private let rowsWithMenu: Set<String> = [
         "Today tab", "Pinned tab", "Favorite", "Folder", "Feed Folder", "Address", "Project", "Folder of a project", "Space",
-        "Profile", "Dock web app", "Agent chat shown as a tab",
+        "Profile", "Dock web app", "Agent chat shown as a tab", "Touch-up",
     ]
 
     /// Each item has the menu and the keys, has a gap that says they are missing, or says why they make no sense for it
@@ -252,7 +253,6 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
     /// Every gap that is still open. Fixed one: take it out here and in ManagedItems. A new thing with a gap doesn't go in
     /// here: it is made whole first (docs/design/managing-things.md).
     private let openGaps = """
-    2 Touch-up: find, undo, menu, keys
     3 Note: menu, keys
     3 Sketchbook: rename, menu, keys
     3 Download: find, remove, undo, menu, keys

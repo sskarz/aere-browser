@@ -403,6 +403,7 @@ enum AppCommand: String, CaseIterable, Equatable {
     case airTraffic
     case contentBlocking
     case boosts
+    case touchUps
     case extensions
     case newEasel
     /// (M14) A new Note in this Space (not offered in incognito windows).
@@ -585,6 +586,7 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .airTraffic: "Flight Paths"
         case .contentBlocking: "Content Blocking"
         case .boosts: "Touch Up This Site"
+        case .touchUps: "Manage Touch-ups"
         case .extensions: "Extensions"
         case .newEasel: "New Sketchbook"
         case .newNote: "New Note"
@@ -665,7 +667,8 @@ enum AppCommand: String, CaseIterable, Equatable {
         switch self {
         case .airTraffic: ["flight paths", "flight path", "air traffic control", "atc", "traffic", "routing rules", "links from other apps"]
         case .contentBlocking: ["content blocking", "blocker", "block ads", "ad blocker", "trackers"]
-        case .boosts: ["touch up this site", "touch up", "touch-up", "touch-ups", "touchups", "boost", "boost this site", "zap", "custom css"]
+        case .boosts: ["touch up this site", "touch up", "touch-up", "boost", "boost this site", "zap", "custom css"]
+        case .touchUps: ["manage touch-ups", "manage touch ups", "touch-ups", "touch ups", "touchups", "all touch-ups"]
         case .extensions: ["extensions", "add-ons", "addons", "plugins", "load extension"]
         case .newEasel: ["new sketchbook", "sketchbook", "new easel", "easel", "canvas", "whiteboard"]
         case .newNote: ["new note", "note", "notes", "write", "notepad", "jot"]

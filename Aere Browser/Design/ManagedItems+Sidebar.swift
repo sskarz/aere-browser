@@ -140,20 +140,14 @@ nonisolated extension ManagedItems {
         ),
         .init(
             name: "Touch-up",
-            found: "The Touch Up card, while its site is in front.",
+            found: "Manage Touch-ups in the Command Bar and the Tools menu, or All Touch-ups… on a site's own card.",
             made: "Touch Up This Site in the Command Bar, or Zap an Element.",
-            opened: "Open the card on its site.",
+            opened: "Edit… on its row, or Touch Up This Site while its site is in front.",
             renamed: nil,
             closed: nil,
-            removed: "Delete on the card.",
+            removed: "Delete on its row, on its card or on right-click.",
             removal: .undo,
-            sources: [.table("boosts")],
-            gaps: [
-                .init(need: .find, part: 2, auditRow: "Boosts"),
-                .init(need: .undo, part: 2, auditRow: "Boosts"),
-                .init(need: .menu, part: 2, auditRow: "Boosts"),
-                .init(need: .keys, part: 2, auditRow: "Boosts")
-            ]
+            sources: [.table("boosts"), .row("TouchUpRowView")]
         ),
         .init(
             name: "Paper Plane",

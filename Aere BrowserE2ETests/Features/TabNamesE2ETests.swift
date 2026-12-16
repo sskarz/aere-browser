@@ -40,13 +40,14 @@ final class TabNamesE2ETests: AereE2ETestCase {
         XCTAssertEqual(browser.selectedItemID, other.id)
         driver.clickInWindow(at: point, in: window, clickCount: 1)
         XCTAssertEqual(browser.selectedItemID, tab.id, "One click selects, without waiting for a second")
-        XCTAssertThrowsError(try field(in: window))
+        XCTAssertNil(driver.findView(identifier: SidebarRowRename.fieldIdentifier, in: window))
         driver.clickInWindow(at: point, in: window, clickCount: 2)
         XCTAssertEqual(try field(in: window).stringValue, pageTitle)
         saveSnapshot(window: window, "rename-tab")
         try type("Recipes", in: window)
         XCTAssertEqual(label(tab.id, in: browser), "Recipes")
-        let pageHasKeys = await waitUntil { (window.firstResponder as? NSView)?.isDescendant(of: tab.contentView) == true }
+        let page = try XCTUnwrap(tab.contentView)
+        let pageHasKeys = await waitUntil { (window.firstResponder as? NSView)?.isDescendant(of: page) == true }
         XCTAssertTrue(pageHasKeys, "The keyboard is back in the page")
 
         // Another page, another title: the name stays. The Command Bar finds it.
@@ -90,7 +91,8 @@ final class TabNamesE2ETests: AereE2ETestCase {
         try chooseMenuItem("aere.menu.renameTab", for: .item(favorite.id), in: browser)
         driver.typeText("Mail", into: try textField("aere.renameInput", in: window))
         XCTAssertTrue(driver.pressElement(identifier: "aere.renameSaveButton", in: window))
-        XCTAssertEqual(label(favorite.id, in: browser), "Mail")
+        let renamed = await waitUntil { self.label(favorite.id, in: browser) == "Mail" }
+        XCTAssertTrue(renamed)
 
         for (id, section, name) in [(favorite.id, SidebarSection.favorite, "Mail"), (pinned.id, .pinned, pinned.state.title)] {
             try chooseMenuItem("aere.menu.deleteTab", for: .item(id), in: browser)

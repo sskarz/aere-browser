@@ -47,7 +47,7 @@ final class ManagedItemsE2ETests: AereE2ETestCase {
     /// ⌫ on each item's row, Undo, ⌫ again and the 8 s over: it comes back whole, then it is really gone, from the list and
     /// from the store.
     func testBackspaceUndoAndGoneForEverySidebarItem() async throws {
-        let storageID = UUID().uuidString
+        let storageID = UUID()
         var window = relaunchSession(storageID: storageID, arguments: ["-AppleInterfaceStyle", "Light"])
         var browser = try self.browser
         let workspace = browser.workspace, space = browser.currentSpace

@@ -165,7 +165,9 @@ A Boost is per-origin CSS and JS for one profile. It is edited in `BoostsCard` (
 - CSS and JS fields: `aere.boostsCSSInput`, `aere.boostsJSInput`;
 - `aere.boostsToggle`, `aere.boostsSaveButton`, `aere.boostsDeleteButton`, `aere.boostsZapButton`.
 
-To open it, use the sidebar's lightning button `aere.boostsButton` or the command "Boost This Site". The button is disabled in incognito and on pages without a web origin.
+To open it, use the command "Touch Up This Site" or the same entry in the page's right-click menu (people read "Touch-up", the code says Boost). Not in private windows or on pages without a web origin.
+
+**All of them** (2026-12-16): `TouchUpsCard` (`aere.touchUps`) lists the profile's Touch-ups by site, with on/off, Edit…, Delete, the same on right-click, and keys on the marked row (arrows, Return edits, Space on/off, ⌫ deletes). Open it with "Manage Touch-ups" (Command Bar, Tools menu) or "All Touch-ups…" on a site's card. Delete removes the row from `boosts` and the style from open pages at once; Undo (8 s) writes the same record back, unless the site has a new one by then.
 
 ### Content worlds
 
@@ -306,7 +308,8 @@ M6 adds **no new keyboard shortcuts**, so none can collide with page shortcuts. 
 |---|---|---|
 | Air Traffic Control | air traffic control, atc, traffic, routing rules, links from other apps | `aere.atcRulesCard` |
 | Content Blocking | content blocking, blocker, block ads, ad blocker, trackers | `aere.contentBlockingCard` |
-| Boost This Site | boost, boost this site, zap, custom css | `aere.boostsEditor` |
+| Touch Up This Site | touch up, boost, boost this site, zap, custom css | `aere.boostsEditor` |
+| Manage Touch-ups | touch-ups, all touch-ups | `aere.touchUps` |
 | Extensions | extensions, add-ons, addons, plugins, load extension | `aere.extensionsManager` |
 | New Easel | new easel, easel, notes, canvas, whiteboard | a new Easel, selected |
 | Clip to Easel | clip to easel, clip, easel clip | adds a clip of the current page |

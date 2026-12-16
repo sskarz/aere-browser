@@ -120,7 +120,7 @@ extension SpacesSidebarE2ETests {
         for index in 0..<(ClosedItemsStack.historyLimit + 3) {
             stack.push(.tab(url: URL(string: "https://example.com/\(index)")!, history: Data([UInt8(index)])))
         }
-        let kept = stack.items.map { item -> Bool in if case .tab(_, _, let history) = item { history != nil } else { false } }
+        let kept = stack.items.map { item -> Bool in if case .tab(_, _, let history, _) = item { history != nil } else { false } }
         XCTAssertEqual(kept, Array(repeating: false, count: 3) + Array(repeating: true, count: ClosedItemsStack.historyLimit))
     }
 

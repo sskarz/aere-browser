@@ -101,7 +101,7 @@ final class SidebarKeyboardE2ETests: AereE2ETestCase {
         try press(escape, in: window)
         XCTAssertFalse(keyboard.isFocused)
         XCTAssertNil(driver.findView(identifier: "aere.sidebarFocusMark", in: window))
-        XCTAssertTrue((window.firstResponder as? NSView)?.isDescendant(of: first.contentView) == true)
+        XCTAssertTrue((window.firstResponder as? NSView)?.isDescendant(of: try XCTUnwrap(first.contentView)) == true)
 
         // ⌘↓ opens what is marked, and its page has the keyboard.
         goToSidebar(window)
@@ -112,8 +112,14 @@ final class SidebarKeyboardE2ETests: AereE2ETestCase {
         XCTAssertEqual(browser.selectedItemID, favorite.id)
         XCTAssertFalse(keyboard.isFocused)
 
-        // The dots: ⌫ on the only Space does nothing.
+        // A click on a folder with the keyboard here: the mark goes to it.
         goToSidebar(window)
+        let row = try XCTUnwrap(sidebar.row(for: folder.id))
+        driver.clickInWindow(at: row.convert(NSPoint(x: 70, y: row.bounds.midY), to: nil), in: window, clickCount: 1)
+        XCTAssertEqual(keyboard.target, .item(folder.id))
+        XCTAssertTrue(mark.superview === row)
+
+        // The dots: ⌫ on the only Space does nothing.
         for _ in 0..<4 { try press(down, in: window) }
         XCTAssertEqual(keyboard.target, .space(browser.currentSpaceID))
         try press(backspace, in: window)
