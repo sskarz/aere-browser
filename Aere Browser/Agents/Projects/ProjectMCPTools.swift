@@ -419,6 +419,11 @@ enum ProjectMCPTools {
             if thread.phase == .closed { return error("Thread \(label) has stopped; it can't take messages.") }
             return error("Thread \(label) already has \(AgentPaneChat.maxQueuedMessages) messages waiting. Try again when it's done.")
         }
+        // (2026-12-16) The person sees it in the coordinator's chat too ("Asked t3: …").
+        if sender.isCoordinator {
+            sender.appendCard(AgentPaneCard(kind: .asked(thread: thread.projectKey, name: ProjectCoordinator.threadLabel(thread),
+                                                         text: AgentAttentionCaption.singleLine(message, limit: 300))))
+        }
         ProjectSpaces.changed()
         return text(busy ? "Thread \(label) is busy; your message waits and goes when its turn ends." : "Sent to thread \(label).")
     }

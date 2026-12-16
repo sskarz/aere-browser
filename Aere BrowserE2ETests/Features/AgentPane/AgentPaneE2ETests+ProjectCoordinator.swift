@@ -776,7 +776,7 @@ extension AgentPaneE2ETests {
         let first = try XCTUnwrap(next.entries.first)
         XCTAssertEqual(first.from, "Fix the export button (hand-off)")
         if case .user(let text, _) = first.kind { XCTAssertTrue(text.hasSuffix("Also check Safari."), text) } else { XCTFail() }
-        XCTAssertTrue(panes.chat === next, "the hand-off is on screen")
+        XCTAssertTrue(panes.panelThread === next, "the hand-off is on screen, in the panel")
         XCTAssertFalse(source.phase == .closed, "the first thread goes on until the person ends it")
 
         // The second hand-off in the project doesn't repeat the line; Cancel starts nothing.

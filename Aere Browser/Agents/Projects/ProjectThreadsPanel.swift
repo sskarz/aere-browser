@@ -254,6 +254,16 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         }
     }
 
+    /// (2026-12-16) The middle of a thread's mark in the list, in `view`, when it can be seen.
+    func glyphCenter(of thread: UUID, in view: NSView) -> CGPoint? {
+        guard !isHidden, !searchBox.isHiddenOrHasHiddenAncestor else { return nil }
+        layoutSubtreeIfNeeded()
+        guard let index = items.firstIndex(where: { if case .row(let row) = $0 { row.id.key == thread } else { false } }),
+              let row = table.view(atColumn: 0, row: index, makeIfNecessary: false) as? ProjectThreadsRowView,
+              scroll.documentVisibleRect.contains(table.convert(row.glyphRect, from: row)) else { return nil }
+        return view.convert(CGPoint(x: row.glyphRect.midX, y: row.glyphRect.midY), from: row)
+    }
+
     /// (Agent experience PR B) The row view of thread `id` when it is listed (made now if need be).
     func rowView(for id: ProjectThreadsModel.RowID) -> NSView? {
         guard let index = items.firstIndex(where: { if case .row(let row) = $0 { row.id == id } else { false } }) else { return nil }
@@ -1245,8 +1255,8 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
 
     static let pad: CGFloat = 14
     static let textX: CGFloat = 14 + 16 + 10
-    static let lineFont = AereTheme.nsBodyFont(size: 12)
-    static let titleFont = AereTheme.nsBodyFont(size: 13, weight: .medium)
+    static let lineFont = AereTheme.nsBodyFont(size: 12.5)
+    static let titleFont = AereTheme.nsBodyFont(size: 13.5, weight: .semibold)
     private static let titleParagraph: NSParagraphStyle = {
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
@@ -1415,7 +1425,7 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         return path
     }
 
-    private var glyphRect: CGRect { CGRect(x: Self.pad, y: 11, width: 16, height: 16) }
+    var glyphRect: CGRect { CGRect(x: Self.pad, y: 11, width: 16, height: 16) }
 
     private func styleGlyph() {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)

@@ -323,6 +323,42 @@ extension BrowserWindowController {
         }
     }
 
+    // MARK: Passing notes
+
+    /// (2026-12-16) Notes between the coordinator and its threads just came into the chat on screen: the line writes
+    /// itself, and a paper note flies between it and each thread's row when both can be seen.
+    func showNotes(_ threads: [ProjectNoteLine.Thread], on row: ProjectNoteLineRow) {
+        guard let line = row.line, window?.occlusionState.contains(.visible) ?? false else { return }
+        let outgoing = line.isOutgoing
+        guard !AereTheme.reduceMotion, showsProjectPage, let desk = projectDeskStorage, !desk.threadsPanel.isHidden else { return row.reveal() }
+        if outgoing {
+            row.reveal()
+            // A thread that started just now gets its row with the panel's next refresh.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self, weak row] in
+                guard let self, let row else { return }
+                self.flyNotes(threads, on: row, outgoing: true)
+            }
+        } else {
+            row.reveal(after: flyNotes(threads, on: row, outgoing: false) ? ProjectNoteFlightView.duration - 0.1 : 0)
+        }
+    }
+
+    /// Whether any note took off.
+    @discardableResult
+    private func flyNotes(_ threads: [ProjectNoteLine.Thread], on row: ProjectNoteLineRow, outgoing: Bool) -> Bool {
+        guard let desk = projectDeskStorage, row.window === desk.window, !row.isHiddenOrHasHiddenAncestor else { return false }
+        desk.layoutSubtreeIfNeeded()
+        let spot = CGPoint(x: ProjectNoteLineRow.landing, y: row.bounds.midY)
+        guard row.visibleRect.contains(spot) else { return false }
+        let here = desk.convert(spot, from: row)
+        let there = threads.compactMap { $0.card?.noteThread }.compactMap { desk.threadsPanel.glyphCenter(of: $0, in: desk) }
+        for (index, place) in there.prefix(6).enumerated() {
+            ProjectNoteFlightView.fly(in: desk, from: outgoing ? here : place, to: outgoing ? place : here,
+                                      lift: outgoing ? 60 : 70, after: Double(index) * 0.15)
+        }
+        return !there.isEmpty
+    }
+
     // MARK: Back
 
     /// Esc on a project's page: a rename, the New thread card or the search field first; then (PR C) an artifact open

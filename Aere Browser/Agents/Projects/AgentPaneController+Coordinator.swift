@@ -289,13 +289,18 @@ extension AgentPaneController {
         cardActions += 1
         func openThread(_ key: UUID?) {
             guard let key, let thread = ProjectSpaces.allChats.first(where: { $0.projectKey == key && $0.phase != .closed }) else {
+                // (2026-12-16) Asleep since a restart, or resolved: its row in the panel opens it, so does its name here.
+                if let key, let project = chat?.projectSpaceID, ProjectDeletion.shownRecords(in: project).contains(where: { $0.key == key }) {
+                    browser?.openThreadsPanelRow(.saved(key))
+                    return
+                }
                 browser?.rootView.pageNotice.show("That thread has ended.", kind: .info)
                 return
             }
             browser?.openProjectThread(ObjectIdentifier(thread))
         }
         switch card.kind {
-        case .threadStarted(let thread, _, _, _):
+        case .threadStarted(let thread, _, _, _), .asked(let thread, _, _):
             openThread(thread)
         case .report(let thread, _, _), .ended(let thread, _, _, _):
             openThread(thread)

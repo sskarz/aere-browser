@@ -582,6 +582,7 @@ final class AgentPaneController {
         // (PR 4) The coordinator chat's header and cards.
         pane.transcript.onCardAction = { [weak self] card, action in self?.cardAction(card, action) }
         pane.transcript.onCardWords = { [weak self] card, words in self?.cardWords(card, words) }
+        pane.transcript.onNotes = { [weak self] threads, row in self?.browser?.showNotes(threads, on: row) }
         // (Agent experience PR A) "Change in Context" under a new project's composer.
         pane.onChangeInContext = { [weak self] in self?.browser?.showProjectContext() }
         return pane
@@ -1766,6 +1767,7 @@ final class AgentPaneController {
             return
         }
         let seconds = chat.turnStartedAt.map { max(0, Int(Date().timeIntervalSince($0))) }
+        pane.transcript.working.reading = chat.isCoordinator ? ProjectNoteLine.reading(chat.entries) : nil
         pane.transcript.setWorking(phrase: chat.workingLabel, seconds: seconds)
     }
 

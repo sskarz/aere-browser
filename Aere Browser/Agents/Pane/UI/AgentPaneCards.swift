@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (Agents redesign PR 4, 2026-12-14) Aere's cards in a coordinator chat (`AgentPaneCard`), drawn in Scribble: a
-//  thread started (a chip that opens it), a report, a thread's permission question ("Needs you · <thread>": Allow once
+//  thread's permission question ("Needs you · <thread>": Allow once
 //  / Always allow in this project / Deny / View thread) and a plan of threads (Start per thread, Start all). They are
 //  rows of the transcript, never sent to the agent.
 //
@@ -24,19 +24,17 @@ final class AgentPaneCardRow: AgentPaneRowView {
     private(set) var otherField: NSTextField?
     private let heading = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10.5, weight: .bold), swatch: .inkSecondary, selectable: false)
     private let body = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5), selectable: true)
-    private let logo = AgentBrandLogoView(logo: nil, size: 16)
     private(set) var buttons: [ScribbleNSButton] = []
     /// A plan's rows: logo, title, task, and its Start button (or "Started t3").
     private var planRows: [(logo: AgentBrandLogoView, title: NSTextField, task: NSTextField)] = []
     private var card: AgentPaneCard? { if case .card(let card) = entry.kind { card } else { nil } }
-    private var isChip = false
     private var isNeedsYou = false
 
     override init(entry: AgentPaneEntry) {
         super.init(entry: entry)
         heading.maximumNumberOfLines = 1
         heading.lineBreakMode = .byTruncatingTail
-        [heading, body, logo].forEach(addSubview)
+        [heading, body].forEach(addSubview)
         apply()
     }
 
@@ -69,9 +67,7 @@ final class AgentPaneCardRow: AgentPaneRowView {
         planRows = []
         otherField?.removeFromSuperview()
         otherField = nil
-        isChip = false
         isNeedsYou = false
-        logo.isHidden = true
         var value = ""
         func add(_ title: String, _ action: String, primary: Bool = false) {
             let made = button(title, action, primary: primary)
@@ -80,26 +76,6 @@ final class AgentPaneCardRow: AgentPaneRowView {
             actions.append(action)
         }
         switch card.kind {
-        case .threadStarted(_, let label, let agent, let title):
-            isChip = true
-            logo.logo = AgentBrandLogo.forAgent(agent.rawValue)
-            logo.isHidden = false
-            heading.stringValue = ""
-            body.stringValue = "Started \(label.isEmpty ? "a thread" : label) · \(title)"
-            body.isSelectable = false
-            add("Open", "open")
-            value = "thread"
-        case .report(_, let from, let text):
-            heading.stringValue = "REPORT · \(from)".uppercased()
-            body.stringValue = text
-            add("Open thread", "open")
-            value = "report"
-        case .ended(_, let from, let text, let how):
-            // (Coordinator inbox) A thread that ended without a report: its last words, so nothing goes unseen.
-            heading.stringValue = "\(how) without a report · \(from)".uppercased()
-            body.stringValue = text
-            add("Open thread", "open")
-            value = "ended"
         case .catchUp(let lines, let away):
             // (Away mode) One card for everything routine that happened while Aere was in the background.
             heading.stringValue = "WHILE YOU WERE AWAY · \(away)".uppercased()
@@ -181,8 +157,8 @@ final class AgentPaneCardRow: AgentPaneRowView {
             }
             if items.contains(where: { $0.started == nil }), items.count > 1 { add("Start all", "startAll", primary: true) }
             value = "plan"
-        case .artifact:
-            break  // ArtifactCardRow draws these
+        case .artifact, .threadStarted, .asked, .report, .ended:
+            break  // ArtifactCardRow draws the first, ProjectNoteLineRow the rest
         }
         ScribbleLabels.identify(self, "aere.card.\(entry.id)", label: heading.stringValue.isEmpty ? body.stringValue : heading.stringValue)
         setAccessibilityValue(value)
@@ -293,19 +269,6 @@ final class AgentPaneCardRow: AgentPaneRowView {
 
     @discardableResult
     private func measure(width: CGFloat, place: Bool) -> CGFloat {
-        if isChip {
-            let open = buttons.first
-            let ow = open?.intrinsicContentSize.width ?? 0
-            let tw = max(40, width - 2 * Self.pad - 24 - ow - 8)
-            if place {
-                logo.frame = NSRect(x: Self.pad, y: 7, width: 16, height: 16)
-                body.frame = NSRect(x: Self.pad + 22, y: 6, width: tw, height: 18)
-                open?.frame = NSRect(x: width - Self.pad - ow, y: 2, width: ow, height: Self.buttonHeight)
-            }
-            body.maximumNumberOfLines = 1
-            body.lineBreakMode = .byTruncatingTail
-            return 30
-        }
         let inner = max(60, width - 2 * Self.pad - 4)
         var y: CGFloat = 10
         if place { heading.frame = NSRect(x: Self.pad, y: y, width: inner, height: 14) }
@@ -352,14 +315,6 @@ final class AgentPaneCardRow: AgentPaneRowView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let seed = AereTheme.seed(for: "aere.card.\(entry.id)")
-        if isChip {
-            let rect = bounds.insetBy(dx: 2, dy: 1)
-            ctx.addPath(ScribblePen.roughRoundedRect(rect, radius: rect.height / 2, seed: seed, wobble: 0.4, outline: true).cgPath)
-            ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
-            ctx.setLineWidth(1.2)
-            ctx.strokePath()
-            return
-        }
         let rect = NSRect(x: 2, y: 2, width: bounds.width - 4 - AereTheme.shadowOffset, height: bounds.height - 4 - AereTheme.shadowOffset)
         ScribbleCardPainter.drawCard(ctx, rect: rect, seed: seed, dark: dark, anchored: true)
         if isNeedsYou {

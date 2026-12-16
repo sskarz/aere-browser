@@ -39,6 +39,8 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
     enum Kind: Equatable, Codable, Sendable {
         /// A thread started (by the coordinator, the person or a plan): a chip that opens it.
         case threadStarted(thread: UUID, label: String, agent: AgentPaneAgentKind, title: String)
+        /// (2026-12-16) The coordinator wrote to a thread (message_thread): a quiet line in its own chat, never sent on.
+        case asked(thread: UUID, name: String, text: String)
         /// A thread's report.
         case report(thread: UUID?, from: String, text: String)
         /// A thread waits for the person: Allow once / Always allow in this project / Deny / View thread. `answer`

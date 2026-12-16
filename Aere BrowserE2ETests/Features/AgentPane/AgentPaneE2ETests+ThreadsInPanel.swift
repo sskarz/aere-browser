@@ -188,4 +188,66 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(thread.isBusy)
         XCTAssertTrue(coordinator.isRunning)
     }
+
+    // MARK: Passing notes
+
+    /// Reports and "ended" cards are one line each, with the agent's text untouched; the name opens the thread in the
+    /// panel; a note flies between the line and the thread's row.
+    func testReportsAreOneQuietLineAndTheAgentStillGetsThem() async throws {
+        let rig = paneRig()
+        let (controller, window, space, coordinator, thread) = try await pageWithThread("notes-line")
+        let panes = controller.agentPaneController
+        let pane = try XCTUnwrap(panes.view)
+        func said() -> [String] { pane.transcript.noteRows.compactMap { $0.line?.text } }
+        coordinator.flush()
+        XCTAssertEqual(said(), ["Started t1 · Fix the footer", "t1 · Fix the footer finished without a report"])
+        XCTAssertTrue(pane.transcript.cardRows.isEmpty, "no boxes")
+
+        // The coordinator writes to it: a line of its own, and the thread gets the words as before.
+        let sent = await projectCall(try projectMCP(coordinator), "message_thread", ["thread": "t1", "text": "Make it blue"])
+        XCTAssertFalse(sent.isError, sent.text)
+        _ = await waitUntil(timeout: 5) { thread.phase == .ready && thread.entries.filter { $0.from == "the coordinator" }.count == 2 }
+        coordinator.flush()
+        XCTAssertTrue(said().contains("Asked t1: Make it blue"), "\(said())")
+        XCTAssertTrue(rig.launcher.clients.flatMap(\.prompts).contains { if case .text("From the coordinator (an agent, not the person):\nMake it blue")? = $0.first { true } else { false } })
+
+        // It reports: one line for the report and for Aere's message about it, which the agent gets whole.
+        let reported = await projectCall(try projectMCP(thread), "report", ["text": "The footer is blue on every page."])
+        XCTAssertFalse(reported.isError, reported.text)
+        coordinator.flush()
+        XCTAssertEqual(said().last, "t1 · Fix the footer reported back")
+        let before = said()
+        XCTAssertTrue(ProjectInbox.deliverNotes(space.id))
+        _ = await waitUntil(timeout: 5) { coordinator.phase == .ready && coordinator.entries.contains { $0.from == AgentPaneChat.aereNoteSource } }
+        coordinator.flush()
+        window.layoutIfNeeded()
+        XCTAssertEqual(said(), before, "Aere's message adds nothing to look at")
+        let prompt = rig.launcher.clients.flatMap(\.prompts).compactMap { if case .text(let text)? = $0.first { text } else { nil } }
+            .last { $0.contains("thread update") } ?? ""
+        XCTAssertTrue(prompt.hasPrefix("From Aere (an update about this project's threads, not the person):\n"), prompt)
+        XCTAssertTrue(prompt.contains("t1 · Fix the footer (Claude Code) reported. Outcome: The footer is blue on every page."), prompt)
+        XCTAssertTrue(coordinator.entries.contains { if case .card(let card) = $0.kind, case .report(_, _, let text) = card.kind { text == "The footer is blue on every page." } else { false } })
+        await paneSnapshot(window, "passing-notes-light")
+        await paneSnapshot(window, "passing-notes-dark")
+
+        // Its name opens the thread in the panel.
+        let link = try XCTUnwrap(pane.transcript.noteRows.last?.links.first)
+        XCTAssertTrue(link.accessibilityPerformPress())
+        XCTAssertTrue(panes.panelThread === thread)
+        XCTAssertTrue(panes.chat === coordinator)
+        XCTAssertTrue(controller.projectPageEscape())
+
+        // The flight: from the row to the line, over the page, gone by itself. None while the list is away.
+        window.layoutIfNeeded()
+        let desk = controller.projectDesk
+        XCTAssertNotNil(desk.threadsPanel.glyphCenter(of: thread.projectKey, in: desk))
+        XCTAssertNil(desk.threadsPanel.glyphCenter(of: UUID(), in: desk))
+        controller.openProjectThread(ObjectIdentifier(thread))
+        XCTAssertNil(desk.threadsPanel.glyphCenter(of: thread.projectKey, in: desk), "the thread is in the list's place")
+        ProjectNoteFlightView.fly(in: desk, from: CGPoint(x: 900, y: 200), to: CGPoint(x: 200, y: 300))
+        let flying = try XCTUnwrap(desk.subviews.last as? ProjectNoteFlightView)
+        XCTAssertNil(flying.hitTest(NSPoint(x: 500, y: 300)), "it takes no clicks")
+        _ = await waitUntil(timeout: 4) { flying.superview == nil }
+        XCTAssertNil(flying.superview)
+    }
 }
