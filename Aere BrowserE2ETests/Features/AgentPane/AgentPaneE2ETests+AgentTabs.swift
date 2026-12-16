@@ -477,6 +477,7 @@ extension AgentPaneE2ETests {
         controller.reopenClosedTab()
         await controller.waitForReopens()
         XCTAssertNil(controller.workspace.items[first.id], "not brought back as the person's tab")
+        XCTAssertNil(controller.workspace.items[folder.id], "nor its folder, with nothing in it")
         XCTAssertFalse(controller.workspace.items.values.contains { $0.url?.path == "/pane/agent" }, "nor its page")
 
         let second = try await agentTab(session)

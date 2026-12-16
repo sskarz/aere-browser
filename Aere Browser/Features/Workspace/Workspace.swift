@@ -1604,6 +1604,7 @@ final class Workspace {
         tree.removeAll { items[$0.id] == nil }  // a live folder's feed rows are gone already
         var rows: [DeletedFolder.Row] = []
         var deleted: [UUID] = []
+        var leftOutAgentTabs = false
         for item in tree {
             var record = item.record
             var archived = false
@@ -1648,7 +1649,9 @@ final class Workspace {
             // (2026-12-12) An agent's tab using another profile's data (`dataProfileID`) isn't kept for Undo / ⇧⌘T: its
             // record has no `dataProfileID`, so it would come back as the person's tab, loading the agent's page and
             // back/forward list with the person's cookies, and be saved. It closes, as ⌘W closes it.
-            if !(item.kind == .tab && item.dataProfileID != nil) {
+            if item.kind == .tab, item.dataProfileID != nil {
+                leftOutAgentTabs = true
+            } else {
                 rows.append(DeletedFolder.Row(record: record, archived: archived, easel: keptEasel, note: keptNote))
             }
             items[item.id] = nil
@@ -1656,7 +1659,7 @@ final class Workspace {
         store?.deleteItems(deleted)
         // (#803) The gap it leaves in its container stays.
         notify()
-        return rows.isEmpty ? nil : DeletedFolder(rows: rows)
+        return rows.isEmpty ? nil : DeletedFolder(rows: rows, leftOutAgentTabs: leftOutAgentTabs)
     }
 
     /// Puts a deleted folder back where it was with everything that was in it (Undo, ⇧⌘T): tabs reopen unloaded with
@@ -1712,7 +1715,7 @@ final class Workspace {
         }
         // A Today folder goes when its last tab does, so it doesn't come back when nothing that was in it would.
         let contents = deleted.rows.filter { $0.record.kind != .folder }
-        if first.record.section == .today, !contents.isEmpty, !contents.contains(where: { row in
+        if first.record.section == .today, !contents.isEmpty || deleted.leftOutAgentTabs, !contents.contains(where: { row in
             items[row.record.id] == nil && !archivedSince.contains(row.record.id)
                 && (!row.archived || row.record.kind == .tab || taken[row.record.id] != nil)
         }) { return nil }
