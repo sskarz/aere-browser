@@ -469,8 +469,9 @@ extension BrowserWindowController {
                 pane.leaveProjectFolderOutsideProjects()
                 for _ in 0..<100 where pane.workplacePickerIsChecking { try? await Task.sleep(for: .milliseconds(100)) }
                 pane.replaceEmptyNewChat()
-                let chat = pane.startChat(choice, workplace: pane.workplacePickerIsChecking ? .none : pane.nextWorkplace)
-                if let first { chat?.deliver(first.text, from: nil) }
+                // (2026-12-16) The message goes in with the start (before the chat shows), so it never shows as an empty box.
+                pane.startChat(choice, workplace: pane.workplacePickerIsChecking ? .none : pane.nextWorkplace,
+                               firstMessage: first)
             }
         }
     }
