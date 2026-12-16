@@ -14,8 +14,8 @@ import XCTest
 /// per process kind too. The numbers are for comparing builds on a quiet machine (a Debug host is far slower than the
 /// shipped Release build, and the test host's windows are ordered back), the assertions are only generous sanity budgets.
 ///
-/// Env (xcodebuild passes `TEST_RUNNER_<name>` as `<name>`): `AERE_PERF_LONG=1` runs the idle probes and the hidden-timer
-/// measurement (about 7 min; skipped in the default suite, where only the short guards of the changes run);
+/// Env (xcodebuild passes `TEST_RUNNER_<name>` as `<name>`): `AERE_PERF_LONG=1` runs the two 10-tab idle
+/// probes (skipped in the default suite, where only the short guards of the changes run);
 /// `AERE_PERF_WINDOW=<seconds>` sets the measuring window (default 15).
 @MainActor
 final class PerfAndDeadCodeE2ETests: AereE2ETestCase {
@@ -142,14 +142,10 @@ final class PerfAndDeadCodeE2ETests: AereE2ETestCase {
     /// Opens `count` tabs in the bench's 2:1 article / dashboard mix (the last one `frontIsDashboard` or not, selected),
     /// settles, measures `windowSeconds`, prints the line and returns the window.
     @discardableResult
-    private func idleProbe(tabs count: Int, frontIsDashboard: Bool, settle: TimeInterval = 20,
-                           matchRefreshRate: Bool = true, visitEach: Bool = true,
-                           laterWindows: [TimeInterval] = [], line label: String) async throws -> Window {
+    private func idleProbe(tabs count: Int, frontIsDashboard: Bool, line label: String) async throws -> Window {
         // (Test speed) The sleeps in the probes are kept: opening pace, settle time and the measuring windows are the
         // measurement itself (opt-in, AERE_PERF_LONG).
         registerPerfRoutes()
-        AereSettings.shared.setMatchDisplayRefreshRate(matchRefreshRate)
-        defer { AereSettings.shared.setMatchDisplayRefreshRate(true) }
         let browser = try browser
         var paths: [String] = []
         for k in 0..<(count - 1) { paths.append(k % 3 == 2 ? "/perf/app" : "/perf/article") }
@@ -157,40 +153,33 @@ final class PerfAndDeadCodeE2ETests: AereE2ETestCase {
         var opened: [WebKitTab] = []
         for (k, path) in paths.enumerated() {
             // The bench's way (`open -a <app> <url> --args --external-links-as-tabs`, one URL at a time): every new tab is
-            // selected, so each page is shown for a moment and then hidden by the next one. `visitEach: false` keeps the
-            // earlier probe's behaviour (background tabs that never entered the window).
-            let tab = browser.openTab(url: fixtureURL("\(path)?i=\(k)"), inBackground: !visitEach && k < count - 1)
+            // selected, so each page is shown for a moment and then hidden by the next one.
+            let tab = browser.openTab(url: fixtureURL("\(path)?i=\(k)"))
             opened.append(try XCTUnwrap(tab as? WebKitTab))
-            try await Task.sleep(for: .milliseconds(visitEach ? 600 : (k % 10 == 9 ? 300 : 0)))
+            try await Task.sleep(for: .milliseconds(600))
         }
         let loaded = await waitUntil(timeout: 20 + Double(count) / 2) { opened.allSatisfy { !$0.state.isLoading } }
         XCTAssertTrue(loaded, "\(count) tabs loaded")
         browser.selectTab(id: try XCTUnwrap(opened.last).id)
-        try await Task.sleep(for: .seconds(settle))
+        try await Task.sleep(for: .seconds(20))
 
         let frontPID = pid_t((try? XCTUnwrap(opened.last?.webView?.value(forKey: "_webProcessIdentifier") as? Int32)) ?? 0)
         print("PERF-METRIC display: maxFramesPerSecond=\(NSScreen.main?.maximumFramesPerSecond ?? 0)")
-        var first: Window?
-        for (index, wait) in ([0] + laterWindows).enumerated() {
-            if wait > 0 { try await Task.sleep(for: .seconds(wait)) }
-            let seconds = windowSeconds
-            let before = Self.sampleTotals(frontWebContent: frontPID)
-            let start = DispatchTime.now().uptimeNanoseconds
-            try await Task.sleep(for: .seconds(seconds))
-            let after = Self.sampleTotals(frontWebContent: frontPID)
-            let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
-            let result = Self.window(from: before, to: after, seconds: elapsed)
-            let kinds = result.byKind.keys.sorted().map { name -> String in
-                let value = result.byKind[name]!
-                return String(format: "%@[%d]=%.2f%%/%.0fw/%.1fmW", name, value.processes, value.cpuPercent, value.wakeups, value.energyMw)
-            }.joined(separator: " ")
-            print(String(format: "PERF-METRIC %@: tabs=%d front=%@ visitEach=%@ window=%d matchRefresh=%@ seconds=%.1f cpuPercent=%.2f idleWakeupsPerSec=%.0f interruptWakeupsPerSec=%.0f energyMw=%.1f processes=%d | %@",
-                         label, count, frontIsDashboard ? "dashboard" : "article", visitEach ? "yes" : "no", index,
-                         matchRefreshRate ? "on" : "off", elapsed, result.cpuPercent,
-                         result.idleWakeupsPerSecond, result.interruptWakeupsPerSecond, result.energyMilliwatts, result.processes, kinds))
-            if first == nil { first = result }
-        }
-        return first!
+        let seconds = windowSeconds
+        let before = Self.sampleTotals(frontWebContent: frontPID)
+        let start = DispatchTime.now().uptimeNanoseconds
+        try await Task.sleep(for: .seconds(seconds))
+        let after = Self.sampleTotals(frontWebContent: frontPID)
+        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
+        let result = Self.window(from: before, to: after, seconds: elapsed)
+        let kinds = result.byKind.keys.sorted().map { name -> String in
+            let value = result.byKind[name]!
+            return String(format: "%@[%d]=%.2f%%/%.0fw/%.1fmW", name, value.processes, value.cpuPercent, value.wakeups, value.energyMw)
+        }.joined(separator: " ")
+        print(String(format: "PERF-METRIC %@: tabs=%d front=%@ seconds=%.1f cpuPercent=%.2f idleWakeupsPerSec=%.0f interruptWakeupsPerSec=%.0f energyMw=%.1f processes=%d | %@",
+                     label, count, frontIsDashboard ? "dashboard" : "article", elapsed, result.cpuPercent,
+                     result.idleWakeupsPerSecond, result.interruptWakeupsPerSecond, result.energyMilliwatts, result.processes, kinds))
+        return result
     }
 
     private var isLong: Bool { ProcessInfo.processInfo.environment["AERE_PERF_LONG"] == "1" }

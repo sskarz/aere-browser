@@ -22,7 +22,7 @@ base commit (`ae7795c`) and after each change; three changes shipped (#1020, #10
   - `testShellCommandBarKeystrokeCost`: 300 tabs, 9 keystrokes × 5 rounds through the field's real delegate.
   - `testShellSidebarCollapseFrameCost`: 3 × (collapse + expand), 20 held-clock frames each (`advanceTransition`).
   - `testShellStripPicturesMatchTheOldConversion`: pixel comparison for #1020 (below).
-  - `testShellSampleHotPaths` (opt-in, `TEST_RUNNER_AERE_SHELL_SAMPLE=<folder>`): runs tab switches, Space switches and
+  - `testShellSampleHotPaths` (removed 2026-12-15; opt-in, `TEST_RUNNER_AERE_SHELL_SAMPLE=<folder>`): runs tab switches, Space switches and
     tab inserts in a loop while `/usr/bin/sample` records the test host; that is how the hot spots were found.
 - **Repeats.** Timings are the median of each test's repeats; base and after were each run 3 times
   (`-test-iterations 3`) and the table shows the median of the three medians. The machine was shared with other
@@ -160,7 +160,7 @@ round.
 
 ## Tests
 
-- New: `PerfAndDeadCodeE2ETests+Shell.swift` (8 tests in the default suite + 1 opt-in sampler that skips without `TEST_RUNNER_AERE_SHELL_SAMPLE`).
+- New: `PerfAndDeadCodeE2ETests+Shell.swift` (8 tests in the default suite then; the sampler and several measurements were removed on 2026-12-15).
 - Area run: see the report (PerfAndDeadCode, BrowserShell, SidebarCollapse, SpaceSwipe, Motion, OutlineCorners,
   DesignSystem, SpaceColor, SpaceSwitch, SpacesSidebar, SidebarLayout).
 
@@ -206,7 +206,7 @@ back and one that can't redraws Back every time, and Back shows the selected tab
 ~2 ms (the keystroke probe), so most of it is ordering and keying the panel and the first layout; not changed in this
 round (the Command Bar's files belong to another stream); worth a `sample` next time.
 
-**Where a switch's time goes** (`testShellSampleHotPaths` with `TEST_RUNNER_AERE_SHELL_SAMPLE=<folder>`, `sample` for
+**Where a switch's time goes** (`testShellSampleHotPaths`, removed 2026-12-15, with `TEST_RUNNER_AERE_SHELL_SAMPLE=<folder>`, `sample` for
 4 s of back-to-back tab switches, after the guards): of the main thread's 2,110 samples, 569 (27 %) are the Core
 Animation commit's `display_if_needed` (recording and rasterizing what was marked: the rows' rough boxes — `TabRowView.draw`
 alone is 96 — the title field; Core Graphics anti-aliasing and stroking), 268 (13 %) `selectTab` → `refreshSelection`
@@ -214,7 +214,7 @@ alone is 96 — the title field; Core Graphics anti-aliasing and stroking), 268 
 run-loop waits. Nothing left stands out as
 avoidable work; a further cut would be caching the row's drawn box per size and state (proposal, not done).
 
-**Layer formats** (`testShellWindowBackingFormats`, opt in with `TEST_RUNNER_AERE_SHELL_INVESTIGATE=1`): the window
+**Layer formats** (`testShellWindowBackingFormats`, removed 2026-12-15): the window
 has 119 layers with contents, 84 RGBA8 and 35 in AppKit's own "automatic" format (6.25 megapixels, the large
 backgrounds). Forcing those 35 to RGBA8 raised the process footprint 103 → 229 MB with identical pixels and no faster
 switch (10.05 → 11.06 ms), so AppKit's choice is already the cheap one; nothing changed.

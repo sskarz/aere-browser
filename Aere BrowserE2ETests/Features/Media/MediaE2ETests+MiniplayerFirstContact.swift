@@ -166,11 +166,30 @@ extension MediaE2ETests {
         XCTAssertTrue(names.contains("WebVideoViewContainer"), "WebKit's video container is in the panel: \(Set(names).sorted())")
         XCTAssertFalse(wv.window === panel, "The page's web view is not in the panel")
 
+        // The container shows something (WebKit's remote video layer) and fills the panel, also after a resize.
+        let container = try XCTUnwrap(views.first { NSStringFromClass(type(of: $0)) == "WebVideoViewContainer" })
+        let hasVideoLayer = await waitUntil(timeout: 3) {
+            Self.allLayers(container.layer).contains { layer in
+                NSStringFromClass(type(of: layer)).contains("LayerHost")
+                    && layer.responds(to: NSSelectorFromString("contextId"))
+                    && (layer.value(forKey: "contextId") as? NSNumber)?.uint32Value ?? 0 != 0
+            }
+        }
+        XCTAssertTrue(hasVideoLayer, "WebKit's video layer is in the panel: \(Self.layerNames(container.layer))")
+        XCTAssertEqual(container.frame.size, panel.viewportContainer.bounds.size, "The video fills the panel")
+        let widthBefore = panel.viewportContainer.bounds.width
+        let otherWidth: CGFloat = abs(widthBefore - 480) > 20 ? 480 : 400
+        panel.resizeViewport(width: otherWidth)
+        let resized = await waitUntil(timeout: 3) { abs(panel.viewportContainer.bounds.width - otherWidth) < 1 }
+        XCTAssertTrue(resized, "The panel took its new size: \(widthBefore) → \(panel.viewportContainer.bounds.width)")
+        XCTAssertEqual(container.frame.size, panel.viewportContainer.bounds.size, "The video follows a panel resize")
+
         let p1 = try await spikePlayback(wv)
         try await Task.sleep(for: .milliseconds(1500))
         let p2 = try await spikePlayback(wv)
         XCTAssertGreaterThan(p2.time, p1.time + 0.8, "Plays while shown in the panel (\(p1) → \(p2))")
         XCTAssertFalse(p2.paused)
+        XCTAssertGreaterThan(p2.decoded, p1.decoded + 15, "Frames keep being decoded in the panel (\(p1) → \(p2))")
         let during = try await spikeJSON("JSON.stringify(__sp.report())", in: wv)
         print("MINIPLAYER-VIDEO-ONLY during: \(during) playback \(p1) → \(p2)")
         XCTAssertEqual(during["mutations"] as? [String] ?? ["unreadable"], [], "Nothing written into the page")

@@ -6,70 +6,12 @@ import WebKit
 import XCTest
 
 // (Overnight perf round 2026-12-08, area "core") Probes and guards for the core paths: launch, tab lifecycle,
-// idle wakeups, store, content blocking. Long probes run only with TEST_RUNNER_AERE_PERF_LONG=1.
+// idle wakeups, store, content blocking.
 // See docs/features/overnight-perf-core.md for the before / after numbers.
 
 // MARK: - Runtime stream (launch, tab lifecycle, idle, memory, favicons, downloads)
 
-/// Counts main run loop wakeups (`afterWaiting`) and timer passes (`beforeTimers`) while installed.
-@MainActor
-final class CoreRuntimeRunLoopCounter {
-    private(set) var wakeups = 0
-    private(set) var timerPasses = 0
-    /// Main-thread time between waking and going back to sleep (ms).
-    private(set) var busyMs = 0.0
-    private var awakeSince: UInt64?
-    private var observer: CFRunLoopObserver?
-
-    func start() {
-        awakeSince = DispatchTime.now().uptimeNanoseconds
-        let activities = CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeTimers.rawValue
-            | CFRunLoopActivity.beforeWaiting.rawValue
-        observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 0) { [weak self] _, activity in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                let now = DispatchTime.now().uptimeNanoseconds
-                switch activity {
-                case .afterWaiting:
-                    self.wakeups += 1
-                    self.awakeSince = now
-                case .beforeWaiting:
-                    if let since = self.awakeSince { self.busyMs += Double(now - since) / 1e6 }
-                    self.awakeSince = nil
-                default:
-                    self.timerPasses += 1
-                }
-            }
-        }
-        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-    }
-
-    func stop() {
-        if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
-        observer = nil
-    }
-}
-
-/// Counts `workspaceDidChange` (and how long the fan-out took) without being a window.
-@MainActor
-final class CoreRuntimeCountingObserver: WorkspaceObserver {
-    var changes = 0
-    var currentSpaceID: UUID
-    var selectedItemID: UUID? { nil }
-    var displayedItemIDs: [UUID] { [] }
-    var neighbourWarmIDs: Set<UUID> { [] }
-    var previewedItemIDs: Set<UUID> { [] }
-    init(spaceID: UUID) { currentSpaceID = spaceID }
-    func workspaceDidChange(_ workspace: Workspace) { changes += 1 }
-    func workspace(_ workspace: Workspace, shouldSelect itemID: UUID) {}
-    func workspace(_ workspace: Workspace, closeRequestedFor itemID: UUID) {}
-    func workspace(_ workspace: Workspace, peek url: URL, from itemID: UUID) {}
-    func workspace(_ workspace: Workspace, mediaDidChangeFor itemID: UUID) {}
-}
-
 extension PerfAndDeadCodeE2ETests {
-    private var coreRuntimeIsLong: Bool { ProcessInfo.processInfo.environment["AERE_PERF_LONG"] == "1" }
-
     /// phys_footprint of the test host in MB.
     private func coreRuntimeFootprintMB() -> Double {
         var info = rusage_info_v6()

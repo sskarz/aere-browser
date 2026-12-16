@@ -306,8 +306,6 @@ extension PerfAndDeadCodeE2ETests {
         shellFlush(window)
     }
 
-    // MARK: Sidebar collapse frames
-
     // MARK: Strip pictures (#1020)
 
     /// What a strip's picture puts on screen made the new way (drawn in the window's colour space, BGRA) against the
@@ -1094,8 +1092,6 @@ extension PerfAndDeadCodeE2ETests {
               + "max \(String(format: "%.2f", openMs.max() ?? 0)) ms, draws median \(shellMedian(draws))")
         XCTAssertLessThan(shellMedian(openMs), 250)
     }
-
-    // MARK: Window backing formats (round 3 investigation)
 
     // MARK: QA round 3
 

@@ -25,7 +25,7 @@ the bench's 2:1 article / dashboard mix (the dashboard has the bench's 250 ms + 
 then 15 s of `proc_pid_rusage` deltas over the test host AND every process responsible to it
 (`responsibility_get_pid_responsible_for_pid`, as `tools/bench/procstat.c`), printed as `PERF-METRIC` lines with a per
 process-kind split. Run: `tools/e2e.sh --slot 1 -only-testing:"Aere BrowserE2ETests/PerfAndDeadCodeE2ETests"`
-(`TEST_RUNNER_AERE_PERF_LONG=1` adds the 60 / 100 tab probes, `TEST_RUNNER_AERE_PERF_WINDOW=<s>` the window). Caveats: a
+(`TEST_RUNNER_AERE_PERF_LONG=1` added the 60 / 100 tab probes; since 2026-12-15 it runs the two 10-tab ones, `TEST_RUNNER_AERE_PERF_WINDOW=<s>` the window). Caveats: a
 Debug host (not the stripped Release app), windows ordered back, the machine not quiet, so compare lines of one session
 only. The wakeup column that matches Activity Monitor is `ri_interrupt_wkups` (`ri_pkg_idle_wkups` read ~0 here).
 

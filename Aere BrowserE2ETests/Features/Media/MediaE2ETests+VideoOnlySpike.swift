@@ -77,8 +77,6 @@ extension MediaE2ETests {
     // removed; its replacements are `testMiniplayerShowsOnlyTheVideoOverOverlaysAndAnOpenDropdown` (A) and
     // `testMiniplayerFallbackShowsOnlyTheVideoThroughTheStyleSheet` (B, now applied by the controller itself).
 
-    // MARK: - A: WebKit's video-only container in our panel
-
     // MARK: - Helpers
 
     func enterVideoOnly(_ wv: WKWebView, host: VideoOnlyHostView) async -> Result<VideoOnlyPresentation.Session, VideoOnlyPresentation.Failure> {

@@ -406,7 +406,7 @@ python3 -I tools/bench/browserbench.py --self-test         # harness self-check 
 - `--real-sites`: public websites, read-only.
 - `--real-ai`: Apple's on-device model, with invented text only.
 - `--real-import`: the owner's real browser data, read-only copies, Dev build only.
-- `TEST_RUNNER_AERE_PERF_LONG=1`: the 60 / 100-tab probes.
+- `TEST_RUNNER_AERE_PERF_LONG=1`: the two 10-tab idle probes.
 
 ## 9. Where things live
 

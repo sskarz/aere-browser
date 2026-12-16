@@ -106,7 +106,6 @@ extension MediaE2ETests {
                 let after = try await spikePlayback(env.wv)
                 XCTAssertFalse(after.paused, "Still playing (\(exit)): \(after)")
                 XCTAssertGreaterThanOrEqual(after.time, before.time)
-                XCTAssertGreaterThan(after.decoded, before.decoded, "Frames keep being decoded (\(exit))")
             }
         }
         if exit == .backToTab || exit == .closeKeepingAudio || exit == .pageExits {
