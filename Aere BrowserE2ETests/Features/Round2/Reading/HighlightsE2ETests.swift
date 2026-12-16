@@ -699,6 +699,53 @@ final class HighlightsE2ETests: AereE2ETestCase {
             browser.dismissOverlay()
             AereMotion.finishAll()
         }
+
+        try await scenario("A double-click on Remove takes one highlight: the next one slid under the pointer") {
+            browser.showHighlights(for: page)
+            let card = try XCTUnwrap(browser.highlightsCard)
+            window.layoutIfNeeded()
+            let first = try XCTUnwrap(driver.findView(identifier: "aere.highlightRemove.\(a.uuidString)", in: window))
+            let point = first.convert(NSPoint(x: first.bounds.midX, y: first.bounds.midY), to: nil)
+            driver.clickInWindow(at: point, in: window)
+            XCTAssertEqual(card.records.map(\.id), [b])
+            window.layoutIfNeeded()
+            let root = try XCTUnwrap(window.contentView)
+            let under = root.hitTest(root.superview?.convert(point, from: nil) ?? point)
+            XCTAssertEqual(under?.identifier?.rawValue, "aere.highlightRemove.\(b.uuidString)", "The next × is under the pointer now")
+            driver.clickInWindow(at: point, in: window, clickCount: 2)
+            XCTAssertEqual(card.records.map(\.id), [b], "The second click removes nothing")
+            XCTAssertEqual(browser.undoToasts.count, 1)
+            (under as? NSButton)?.performClick(nil)
+            XCTAssertEqual(card.records.map(\.id), [], "A press from the keyboard or VoiceOver still works")
+            browser.undoToasts.forEach { $0.onUndo?() }
+            XCTAssertEqual(card.records.map(\.id), [a, b])
+            browser.dismissOverlay()
+            AereMotion.finishAll()
+        }
+
+        try await scenario("In a Paper Plane, which has no Undo, Remove Highlight… asks first") {
+            let plane = try XCTUnwrap(AereAppController.shared.openLittleArc(url: fixtureURL("/hl/article")))
+            defer { plane.window?.close() }
+            let planePage = try aereTab(plane.tab)
+            expect(await waitForLoad(of: planePage))
+            expect(await waitUntilAsync { Set(await self.found(planePage)) == [a.uuidString, b.uuidString] })
+            let box = try unwrap(await highlightRect(a, tab: planePage))
+            await contextClick(at: CGPoint(x: box.midX, y: box.midY), tab: planePage)
+            @MainActor func choose() throws -> ItemDeleteConfirm {
+                let item = try XCTUnwrap(try pageMenu(for: planePage, in: browser).item(withIdentifier: "aere.menu.removeHighlight"))
+                XCTAssertEqual(item.title, "Remove Highlight…")
+                try choosePageMenuItem("aere.menu.removeHighlight", for: planePage, in: browser)
+                return try XCTUnwrap(ItemDeleteConfirm.last)
+            }
+            let ask = try choose()
+            XCTAssertEqual(ask.questionLabel.stringValue, "Remove the highlight “every sandbar of the estuary”? It can't be brought back.")
+            ask.cancel()
+            ask.confirm()
+            expectEqual(try await stored(tab).map(\.id), [a, b], "Cancel removes nothing")
+            try choose().confirm()
+            expect(await waitUntilAsync { await self.found(planePage) == [b.uuidString] })
+            expectEqual(try await stored(tab).map(\.id), [b])
+        }
     }
 
     // MARK: 7. Private windows, profiles, Easel selected

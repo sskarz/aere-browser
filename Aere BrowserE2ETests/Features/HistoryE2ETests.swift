@@ -1169,6 +1169,7 @@ final class HistoryE2ETests: AereE2ETestCase {
         forget.performClick(nil)
         let ask = try XCTUnwrap(ItemDeleteConfirm.last)
         XCTAssertTrue(ask.questionLabel.stringValue.hasPrefix("Forget 127.0.0.1? Its history, cookies"), ask.questionLabel.stringValue)
+        XCTAssertTrue(ask.questionLabel.stringValue.contains("notifications, pop-ups"), ask.questionLabel.stringValue)
         XCTAssertNotNil(driver.findView(identifier: "aere.sitePermissionsCard", in: window))
         let unchanged = await store.historyCount(profileID: profileID)
         XCTAssertEqual(unchanged, 4, "Nothing is forgotten before Forget is pressed")

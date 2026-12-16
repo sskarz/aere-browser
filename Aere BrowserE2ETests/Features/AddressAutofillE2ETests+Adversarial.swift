@@ -740,11 +740,28 @@ extension AddressAutofillE2ETests {
         let back = await waitUntilAsync { await store.storedAddresses() == before }
         XCTAssertTrue(back, "The same records are in the store")
 
+        // Never more than three toasts: the oldest makes room. A card opened over them leaves them pressable.
+        var undone: [String] = []
+        for name in ["one", "two", "three", "four"] { browser.showUndoToast(name) { undone.append(name); return true } }
+        XCTAssertEqual(browser.undoToasts.map(\.message), ["two", "three", "four"])
+        browser.showAddresses()
+        let overCard = try XCTUnwrap(browser.rootView.overlay)
+        let last = try XCTUnwrap(browser.undoToasts.last)
+        XCTAssertEqual(browser.undoToasts.map(\.message), ["two", "three", "four"])
+        XCTAssertTrue(browser.undoToasts.allSatisfy(\.isFadeScheduled), "They still go when their time is up")
+        window.layoutIfNeeded()
+        let spot = last.convert(NSPoint(x: last.bounds.maxX - 50, y: last.bounds.midY), to: nil)
+        driver.clickInWindow(at: spot, in: window)
+        XCTAssertEqual(undone, ["four"], "Its Undo is above the card")
+        XCTAssertTrue(browser.rootView.overlay === overCard, "Undo leaves the card open")
+        browser.undoToasts.forEach { $0.removeFromSuperview() }
+
         // The same from the row's right-click menu; nothing is undone, so both stay gone.
-        let menu = try XCTUnwrap(listed.rows[0].itemMenu())
+        let shown = try XCTUnwrap(overCard.card as? AddressesCard)
+        let menu = try XCTUnwrap(shown.rows[0].itemMenu())
         XCTAssertEqual(ItemMenuRule.problems(in: menu, needs: [.own, .delete]), [])
         for _ in 0..<2 {
-            let item = try XCTUnwrap(listed.rows[0].itemMenu()?.item(withIdentifier: "aere.menu.address.delete"))
+            let item = try XCTUnwrap(shown.rows[0].itemMenu()?.item(withIdentifier: "aere.menu.address.delete"))
             _ = NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item)
         }
         let deleted = await waitUntilAsync { await store.storedAddresses().isEmpty }

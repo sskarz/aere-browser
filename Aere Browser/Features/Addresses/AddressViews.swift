@@ -401,6 +401,7 @@ final class AddressRowView: NSView {
         editButton.action = #selector(editClicked)
         deleteButton.target = self
         deleteButton.action = #selector(deleteClicked)
+        deleteButton.removesAtOnce = true
         [titleLabel, detailLabel, editButton, deleteButton].forEach(addSubview)
     }
 

@@ -218,7 +218,7 @@ final class ProfilesE2ETests: AereE2ETestCase {
         XCTAssertTrue(driver.pressElement(identifier: "aere.manageProfilesButton", in: window))
         XCTAssertTrue(driver.pressElement(identifier: "aere.deleteProfileButton.Studio", in: window))
         let ask = try XCTUnwrap(ItemDeleteConfirm.last)
-        XCTAssertTrue(ask.questionLabel.stringValue.hasPrefix("Delete the profile “Studio”? Its Space, tabs, "), ask.questionLabel.stringValue)
+        XCTAssertTrue(ask.questionLabel.stringValue.hasPrefix("Delete the profile “Studio”? Everything in it goes for good, including its Space with its tabs, "), ask.questionLabel.stringValue)
         let needed = ask.questionLabel.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: ask.questionLabel.frame.width, height: 1000)).height ?? 0
         XCTAssertGreaterThanOrEqual(ask.questionLabel.frame.height, needed, "The whole question is shown")
         XCTAssertLessThan(ask.questionLabel.frame.maxY, ask.deleteButton.frame.minY)
