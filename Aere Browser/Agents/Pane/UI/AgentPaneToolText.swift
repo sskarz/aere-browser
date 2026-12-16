@@ -37,10 +37,30 @@ enum AgentPaneToolText {
             case .completed: word = verb.past
             case .failed: word = "Couldn't " + verb.base.lowercased()
             }
-            let line = rest.isEmpty ? word : word + " " + rest
+            // (Play-test) "List files, show the name and check disk space": every verb of the list in the tense.
+            let tail = status == .failed ? rest : AgentPaneToolText.laterVerbs(in: rest, status: status)
+            let line = tail.isEmpty ? word : word + " " + tail
             return AgentPaneToolText.capitalized(line)
         }
     }
+
+    /// `rest` with each known verb that starts a later part of a list (after ", ", "and ", "then ") put in the tense.
+    static func laterVerbs(in rest: String, status: AgentChatToolStatus) -> String {
+        guard rest.contains(",") || rest.contains(" and ") || rest.contains(" then ") else { return rest }
+        var words = rest.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        for i in words.indices where i > 0 {
+            let before = words[i - 1].lowercased()
+            guard words[i - 1].hasSuffix(",") || before == "and" || before == "then" || before == "&" else { continue }
+            guard let verb = verbs[words[i].lowercased()] else { continue }
+            let form = status == .completed ? verb.past : verb.ing
+            words[i] = words[i].first?.isUppercase == true ? capitalized(form) : form
+        }
+        return words.joined(separator: " ")
+    }
+
+    /// Titles some harnesses give a step before they know what it is (Claude Code's first report of a shell call or a
+    /// new file); they read as the kind's own sentence until the real title comes.
+    static let placeholderTitles: Set<String> = ["terminal", "preparing file…", "preparing file...", "tool", "edit", "fetch"]
 
     // MARK: Verbs
 
@@ -87,6 +107,7 @@ enum AgentPaneToolText {
     /// already says it.
     static func literal(for call: AgentChatToolCall) -> String? {
         let raw = AgentAttentionCaption.singleLine(call.title, limit: 300)
+        guard !placeholderTitles.contains(raw.lowercased()) else { return nil }
         let title = call.kind == "execute" ? shellCommand(raw) : raw
         guard !title.isEmpty else { return nil }
         let shown = line(for: call)
@@ -100,7 +121,8 @@ enum AgentPaneToolText {
            let summary = call.summary.map({ AgentAttentionCaption.singleLine($0, limit: 160) }), !summary.isEmpty {
             return described(summary)
         }
-        let title = AgentAttentionCaption.singleLine(call.title, limit: 300)
+        let fullTitle = AgentAttentionCaption.singleLine(call.title, limit: 300)
+        let title = placeholderTitles.contains(fullTitle.lowercased()) ? "" : fullTitle
         // The input is parsed only for the kinds that read it (it can be 4 KB of JSON).
         func input() -> [String: Any] { call.detail.flatMap { AgentPanePermissionText.jsonObject(in: $0) } ?? [:] }
         switch call.kind {
@@ -403,6 +425,16 @@ enum AgentPaneToolText {
         case "think": return "planned " + (n == 1 ? "once" : "\(n) times")
         default: return "used " + many("a tool", "tools")
         }
+    }
+
+    /// Output without the Markdown fence some harnesses wrap it in ("```console … ```").
+    static func withoutFences(_ output: String) -> String {
+        var lines = output.split(separator: "\n", omittingEmptySubsequences: false)
+        guard let first = lines.first, first.trimmingCharacters(in: .whitespaces).hasPrefix("```") else { return output }
+        lines.removeFirst()
+        while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeLast() }
+        if let last = lines.last, last.trimmingCharacters(in: .whitespaces) == "```" { lines.removeLast() }
+        return lines.joined(separator: "\n")
     }
 
     static func capitalized(_ text: String) -> String {

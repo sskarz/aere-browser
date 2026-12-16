@@ -539,8 +539,12 @@ final class AgentPaneToolStepView: FlippedDrawnView {
             out.append(NSAttributedString(string: text, attributes: [.font: mono, .foregroundColor: color.nsColor]))
         }
         if let literal { add(call.kind == "execute" ? "Command" : "Step", literal) }
-        if let detail = call.detail, !detail.isEmpty { add("Input", String(detail.prefix(AgentPaneActivityRow.maxPartLength * 2))) }
-        if let output = call.output, !output.isEmpty {
+        // (Play-test) A shell step's input is its command again (shown above): left out.
+        let inputRepeatsCommand = call.kind == "execute" && literal != nil && (call.detail ?? "").contains("\"command\"")
+        if let detail = call.detail, !detail.isEmpty, !inputRepeatsCommand {
+            add("Input", String(detail.prefix(AgentPaneActivityRow.maxPartLength * 2)))
+        }
+        if let output = call.output.map(AgentPaneToolText.withoutFences), !output.isEmpty {
             let lines = output.split(separator: "\n", omittingEmptySubsequences: false)
             let shown = lines.prefix(24).joined(separator: "\n") + (lines.count > 24 ? "\n… \(lines.count - 24) more lines" : "")
             add("Output", String(shown.prefix(4000)))
@@ -782,7 +786,9 @@ final class AgentPaneActivityRow: AgentPaneRowView {
             case .failed: mark = "✗"
             }
             let kind = call.kind.isEmpty ? "tool" : call.kind
-            lines.append("\(mark) \(kind)  \(AgentAttentionCaption.singleLine(call.title, limit: 160))")
+            // (Friendly steps) VoiceOver reads the step's sentence, then the call as sent.
+            let literal = AgentPaneToolText.literal(for: call).map { "  (\($0))" } ?? ""
+            lines.append("\(mark) \(AgentPaneToolText.line(for: call))\(literal)")
             if let detail = call.detail, !detail.isEmpty {
                 lines.append("    in:  " + AgentAttentionCaption.singleLine(detail, limit: maxPartLength))
             }
@@ -924,6 +930,9 @@ final class AgentPaneWorkingView: FlippedView {
     private(set) var playfulPhrase: String?
     private var playfulSince = Date.distantPast
     private var recentPhrases: [String] = []
+    /// The detail line in full ("running a command · 12 s") and the seconds alone, shown when the pane is too narrow.
+    private var fullDetail = ""
+    private var timeOnly = ""
 
     func show(phrase: String, seconds: Int?) {
         self.phrase = phrase
@@ -944,7 +953,11 @@ final class AgentPaneWorkingView: FlippedView {
             hand = playfulPhrase ?? phrase
             let time = seconds.map { $0 < 60 ? "\($0) s" : String(format: "%d:%02d", $0 / 60, $0 % 60) }
             detail = [phrase, time].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            timeOnly = time ?? ""
         }
+        if isWaiting { timeOnly = "" }
+        let detailChanged = fullDetail != detail
+        fullDetail = detail
         if label.stringValue != hand {
             if !label.stringValue.isEmpty, !AereTheme.reduceMotion, window != nil {
                 // A soft fade between phrases (none under Reduce Motion).
@@ -959,7 +972,7 @@ final class AgentPaneWorkingView: FlippedView {
         }
         // VoiceOver hears what the agent does, not the playful phrase nor the ticking seconds.
         if (accessibilityValue() as? String) != phrase { setAccessibilityValue(phrase) }
-        if elapsed.stringValue != detail { elapsed.stringValue = detail; needsLayout = true }
+        if detailChanged { elapsed.stringValue = detail; needsLayout = true }
     }
 
     override var isHidden: Bool {
@@ -1006,9 +1019,14 @@ final class AgentPaneWorkingView: FlippedView {
         pen.bounds = CGRect(x: 0, y: 0, width: 5, height: 5)
         pen.position = points.last ?? .zero
         let labelWidth = ceil(label.attributedStringValue.size().width) + 6
-        label.frame = NSRect(x: Self.markWidth + 8, y: 3, width: labelWidth, height: 22)
+        // (Play-test) Tall enough for the hand font's g, y and p tails.
+        label.frame = NSRect(x: Self.markWidth + 8, y: 2, width: labelWidth, height: Self.height - 2)
+        // In a narrow pane the seconds stay and "what it does" goes (it is still the accessibility value).
+        let room = bounds.width - label.frame.maxX - 4
+        elapsed.stringValue = fullDetail
+        if ceil(elapsed.attributedStringValue.size().width) + 6 > room { elapsed.stringValue = timeOnly }
         let detailWidth = ceil(elapsed.attributedStringValue.size().width) + 6
-        elapsed.frame = NSRect(x: label.frame.maxX + 4, y: 8, width: max(0, min(detailWidth, bounds.width - label.frame.maxX - 4)), height: 14)
+        elapsed.frame = NSRect(x: label.frame.maxX + 4, y: 8, width: max(0, min(detailWidth, room)), height: 14)
         updateAnimations()
     }
 

@@ -63,7 +63,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(row.toggle.accessibilityValue() as? String, "expanded")
         let details = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.activityDetails.\(activityEntry.id)", in: window))
         let detailsText = (details.accessibilityValue() as? String) ?? ""
-        XCTAssertTrue(detailsText.contains("read the page"))
+        XCTAssertTrue(detailsText.contains("Read the page"), detailsText)
         XCTAssertTrue(detailsText.contains("heading “Fixture”"), "a tool's output shows when expanded")
         XCTAssertTrue(detailsText.contains("Looking at the page."))
         XCTAssertTrue(paneTranscriptText(controller).contains("A: Done with tools."))

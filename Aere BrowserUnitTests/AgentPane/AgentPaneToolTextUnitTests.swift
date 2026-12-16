@@ -95,6 +95,29 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
         XCTAssertEqual(activity.summary, "Ran 2 commands, read a file, changed a file")
     }
 
+    func testPlayTestFindings() {
+        // Every verb of a list is put in the tense.
+        XCTAssertEqual(line(call("x", "execute", .completed, summary: "List files, show computer name, disk space, and README")),
+                       "Listed files, showed computer name, disk space, and README")
+        XCTAssertEqual(line(call("x", "execute", .inProgress, summary: "Fetch example.com and extract its page title")),
+                       "Fetching example.com and extracting its page title")
+        XCTAssertEqual(line(call("x", "execute", .failed, summary: "Fetch example.com and extract its title")),
+                       "Couldn't fetch example.com and extract its title")
+        // Claude Code's placeholder titles before the real one comes.
+        XCTAssertEqual(line(call("Terminal", "execute", .inProgress)), "Running a command")
+        XCTAssertNil(AgentPaneToolText.literal(for: call("Terminal", "execute", .inProgress)))
+        XCTAssertEqual(line(call("Preparing file…", "edit", .inProgress)), "Editing files")
+        // Output fences.
+        XCTAssertEqual(AgentPaneToolText.withoutFences("```console\nfile.txt\n```\n"), "file.txt")
+        XCTAssertEqual(AgentPaneToolText.withoutFences("plain\n```"), "plain\n```")
+        // A turn that only thought.
+        var thought = AgentPaneActivity()
+        thought.thoughtStarted = Date(timeIntervalSinceNow: -1)
+        thought.thoughtEnded = Date()
+        thought.isRunning = false
+        XCTAssertEqual(thought.summary, "Thought 1 s")
+    }
+
     func testHostileTitlesStayOneShortLine() {
         let long = String(repeating: "a", count: 5000) + "\n\u{202E}evil"
         let shown = line(call(long, "execute", summary: long))

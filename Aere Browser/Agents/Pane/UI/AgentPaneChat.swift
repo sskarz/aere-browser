@@ -81,7 +81,7 @@ struct AgentPaneActivity: Equatable {
         let failed = tools.filter { $0.status == .failed }.count
         // One step that failed already says so ("Couldn't run the tests").
         if failed > 0, count > 1 { parts.append("\(failed) failed") }
-        return parts.joined(separator: " · ")
+        return AgentPaneToolText.capitalized(parts.joined(separator: " · "))
     }
 }
 

@@ -669,8 +669,9 @@ public actor ACPClient: AgentChatClient {
         }
         if let input = update["rawInput"], let text = AgentChatText.compactJSON(input, limit: 4096) { call.detail = text }
         // (Friendly steps) The agent's own words for the step, when its input has them (Claude Code, OpenCode and Copilot
-        // shell calls carry a `description`); nothing is asked of the agent for it.
-        if let input = update["rawInput"] as? [String: Any], let words = input["description"] as? String {
+        // shell calls carry a `description`, Antigravity's a `toolSummary`); nothing is asked of the agent for it.
+        if let input = update["rawInput"] as? [String: Any],
+           let words = (input["description"] as? String) ?? (input["toolSummary"] as? String) {
             let line = AgentChatText.line(words)
             call.summary = line.isEmpty ? nil : String(line.prefix(AgentChatToolCall.maxSummaryCharacters))
         }
