@@ -37,6 +37,7 @@ extension BrowserWindowController {
         if projectSide == .tabs { ProjectSides.set(.agents, for: currentSpace.id) }
         let pane = agentPaneController
         pane.openAsDesk()
+        setProjectPanelExpanded(false)  // its page is the coordinator's chat, with the panel beside it
         pane.projectContextChanged()
         // (Agents redesign PR 4) A project's page is its coordinator chat.
         if let project = openProject { pane.showCoordinator(of: project) } else { pane.openForNewChat(animated: false) }
@@ -65,14 +66,16 @@ extension BrowserWindowController {
     }
 
     /// (2026-12-16, "coordinator like Claude Projects") The Agents side shows what its sidebar has selected: with a project
-    /// open, that project's page (its coordinator chat, or one of its own threads already on screen), never the last plain
+    /// open, that project's page (its coordinator chat; a thread that was on screen goes to the panel), never the last plain
     /// chat with the project's row lit; with none, the plain chats (the chat on screen, or a new chat box).
     func showOpenProjectOnAgentsSide() {
         guard projectSide == .agents, hasAgentPaneController else { return }
         let pane = agentPaneController
         if let project = openProject {
             // "@agent" is starting a thread here, or + asked for one: that one shows, not the coordinator first.
-            if pane.chat?.projectSpaceID != project.id {
+            if let chat = pane.chat, pane.belongsInPanel(chat), !chat.isNewChat {
+                pane.showInPanel(chat)
+            } else if pane.chat?.projectSpaceID != project.id {
                 if pane.isStartPending || pane.threadBoxRequested { pane.select(nil) } else { pane.returnToCoordinator(of: project) }
             }
         } else if pane.chat == nil {
@@ -175,19 +178,24 @@ extension BrowserWindowController {
         return agentPaneController.isDesk
     }
 
-    /// The pages the shown chat's agent opened ("Pages it opened").
+    /// The pages the shown chat's agent opened ("Pages it opened"): the thread open in the panel's ("Pages t2 opened"), else
+    /// the chat side's.
     func projectDeskTabs() -> [ProjectSectionModel.Tab] {
-        guard hasAgentPaneController, let chat = agentPaneController.chat else { return [] }
+        guard hasAgentPaneController, let chat = projectPageThread ?? agentPaneController.chat else { return [] }
         return ProjectSpaces.tabsOf(chat, space: currentSpace, in: self)
     }
 
     /// The project changed (a thread opened a tab, a title changed): the desk's column follows.
     func refreshProjectDesk() {
         guard let desk = projectDeskStorage, desk.superview != nil else { return }
+        desk.columnOwner = projectPageThread.flatMap { ProjectSpaces.threadID(of: $0) }
         desk.apply(tabs: projectDeskTabs())
         // (PR A) The page's header and panel: beside the open project's coordinator chat and its threads.
         refreshProjectPage(desk)
-        if hasAgentPaneController { agentPaneController.refreshProjectPage() }
+        if hasAgentPaneController {
+            agentPaneController.refreshProjectPage()
+            agentPaneController.threadPane?.refreshProjectPage()
+        }
     }
 
     /// Opens the pane where a project wants it: on the Agents side the chat fills the window (the desk); elsewhere the

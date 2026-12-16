@@ -39,6 +39,10 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
     enum Kind: Equatable, Codable, Sendable {
         /// A thread started (by the coordinator, the person or a plan): a chip that opens it.
         case threadStarted(thread: UUID, label: String, agent: AgentPaneAgentKind, title: String)
+        /// (2026-12-16) The coordinator wrote to a thread (message_thread): a quiet line in its own chat, never sent on.
+        case asked(thread: UUID, name: String, text: String)
+        /// (2026-12-16) In a thread's own chat: it reported, at this time. A quiet line, never sent on.
+        case reportedBack(at: Date)
         /// A thread's report.
         case report(thread: UUID?, from: String, text: String)
         /// A thread waits for the person: Allow once / Always allow in this project / Deny / View thread. `answer`
@@ -675,6 +679,7 @@ enum ProjectCoordinator {
         guard let project = thread.projectSpaceID, !thread.isCoordinator else { return }
         ProjectInbox.post(AgentPaneCard(kind: .report(thread: thread.projectKey, from: threadLabel(thread), text: text)), in: project)
         ProjectInbox.tellCoordinator(about: thread, what: "reported", text: text)
+        thread.appendCard(AgentPaneCard(kind: .reportedBack(at: Date())))
         ProjectInbox.noteAway(project, "\(threadLabel(thread)) reported: \(AgentAttentionCaption.singleLine(text, limit: 140))")
     }
 

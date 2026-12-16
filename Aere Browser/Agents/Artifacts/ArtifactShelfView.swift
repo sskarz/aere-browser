@@ -420,7 +420,7 @@ final class ArtifactShelfHostView: FlippedView {
     }
 }
 
-/// "⌄ ARTIFACTS · 6", like the groups' headings; a click folds the shelf.
+/// "Artifacts · 6 ⌄", like the groups' headings; a click folds the shelf.
 final class ArtifactShelfHeadingView: FlippedDrawnView {
     private let label = NSTextField(labelWithString: "")
     private(set) var isFolded = false
@@ -442,11 +442,12 @@ final class ArtifactShelfHeadingView: FlippedDrawnView {
 
     func show(_ text: String, count: Int, folded: Bool) {
         isFolded = folded
-        label.attributedStringValue = ProjectThreadsHeadingView.smallCaps(text, red: false)
+        label.attributedStringValue = ProjectThreadsHeadingView.styled(text, red: false)
         setAccessibilityLabel(text)
         setAccessibilityValue(String(count))
         setAccessibilityExpanded(!folded)
         setAccessibilityHelp(folded ? "Folded. Press to show." : "Press to fold.")
+        needsLayout = true
         needsDisplay = true
     }
 
@@ -460,22 +461,15 @@ final class ArtifactShelfHeadingView: FlippedDrawnView {
 
     override func layout() {
         super.layout()
-        label.frame = NSRect(x: 32, y: 11, width: max(0, bounds.width - 36), height: 16)
+        let width = min(ceil(label.attributedStringValue.size().width) + 6, max(0, bounds.width - ProjectThreadsHeadingView.textX - 18))
+        label.frame = NSRect(x: ProjectThreadsHeadingView.textX, y: 8, width: width, height: 18)
+        needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let cx: CGFloat = 21, cy: CGFloat = 19
-        if isFolded {
-            ctx.move(to: CGPoint(x: cx - 2, y: cy - 4)); ctx.addLine(to: CGPoint(x: cx + 2, y: cy)); ctx.addLine(to: CGPoint(x: cx - 2, y: cy + 4))
-        } else {
-            ctx.move(to: CGPoint(x: cx - 4, y: cy - 2)); ctx.addLine(to: CGPoint(x: cx, y: cy + 2)); ctx.addLine(to: CGPoint(x: cx + 4, y: cy - 2))
-        }
-        ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
-        ctx.setLineWidth(1.4)
-        ctx.setLineCap(.round)
-        ctx.setLineJoin(.round)
-        ctx.strokePath()
+        ProjectThreadsHeadingView.drawChevron(ctx, after: label.frame, folded: isFolded, swatch: .inkSecondary,
+                                              dark: AereTheme.Swatch.isDark(effectiveAppearance))
     }
 }
 

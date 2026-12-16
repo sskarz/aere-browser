@@ -514,6 +514,8 @@ Supersedes `project-lead.md`.
 
 Cards are entries that the person sees; none of them is sent to the agent.
 
+- (2026-12-16) A started thread, a report and an ended thread are drawn as one quiet line, not a chip or card: see
+  "Passing notes" in `agent-experience-page.md`.
 - **A thread started**: a chip with the thread's label and title. Clicking it opens the thread.
 - **Report**: what a thread reported with `report`.
 - **Needs you · <thread>**: a thread's permission question. Its buttons are Allow once, Always allow in this project,

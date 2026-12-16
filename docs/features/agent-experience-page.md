@@ -7,8 +7,12 @@ The first of four PRs that build `docs/design/agent-experience/design.md` (mocku
 ## The page
 
 On the Agents side, a project's page fills the window to the right of Aere's sidebar. It has one 52 pt header across the
-centre, the coordinator chat in a column of at most 720 pt, centred (the chat region never gets narrower than 420 pt), and
-the right panel.
+centre, the coordinator chat (the chat region never gets narrower than 420 pt), and the right panel.
+
+(2026-12-16, `docs/design/project-page-claude/`) The chat and the panel are one connected page: the transcript's scroll
+view is the whole chat side, so the wheel works in the margins and the scroller sits at the panel's edge, while the text
+and the composer keep one centred column of at most 880 pt with 48 pt margins (`AgentPaneView.PageColumn`). The panel is
+a sheet of card paper, and one rule runs under both headers.
 
 `ProjectDeskView` (`ProjectSides.swift`) lays it out:
 
@@ -35,16 +39,16 @@ A lit project row means this page is on screen:
   another window" and starts no agent by itself (+ still starts a thread there).
 - The sidebar follows the chat on screen (`agentsSideFollows`): a plain chat closes the project. The strip of chats over a plain
   chat never lists a project's chats.
-- A thread that ends, or is deleted, on the page gives way to the coordinator. ⌘W closes the project, as × does; ⇧⌘A goes to the Tabs side.
+- A thread that ends, or is deleted, on the page gives way to the coordinator. ⌘W closes the project; ⇧⌘A goes to the Tabs side.
 
 ### Header (`aere.project.header.*`)
 
 - **Left side**: the stamp, then name ⌄ (`.menu`, opens the project menu). Double-click the name to rename it in place
   (`.rename`, Return keeps it, Esc cancels).
-- **Right side**: "! Needs you · n" (`.needsYou`, only while a thread waits), the panel button (`.panel`, ⌥⌘P) and ×
-  (`.close`).
-- **Inside a thread**: the same row becomes a path: project name (`.back`, back to the coordinator), ›, the agent's logo,
-  "t3 · Fix export" (`aere.thread.header.menu`, the thread's menu). Double-click renames the thread. Esc or ⌘[ goes back.
+- **Right side**: "! Needs you · n" (`.needsYou`, only while a thread waits) and, only while the panel is hidden, the
+  panel button (`.panel`, ⌥⌘P). While the panel shows, the button is in the panel's own band.
+- **No ×** (2026-12-16): the sidebar and ⌘W leave the project.
+- A thread never changes this row: it opens in the panel ("Threads open in the panel").
 - **What the row no longer has**: "Coordinator · <agent>", folder chips, the mode chip, the status word, history, expand
   and +. When a project's page is on screen, the pane's own title row is hidden.
 
@@ -64,10 +68,12 @@ These items are gone:
 
 ### The right panel
 
-- **Width**: 340 pt by default. Drag its left edge to resize it from 280 to 460 pt. Each window keeps its own width and
+- **Width**: 440 pt by default. Drag its left edge to resize it from 320 to 600 pt. Each window keeps its own width and
   shown state. New windows start from `aere.projects.panelWidth` and `aere.projects.panelShown`.
 - **Tab row**: 52 pt, in the header band. "Threads" (`aere.threads.tab.threads`) and "Context"
-  (`aere.threads.tab.context`), with the selected one underlined in red. Then + (`aere.threads.newThread`).
+  (`aere.threads.tab.context`), with the selected one underlined in red. Then + (`aere.threads.newThread`),
+  ⤢ (`aere.threads.expand`: the panel fills the page; ⤡ puts it back beside the chat) and the panel button
+  (`aere.threads.panel`, hides it).
 - **The New thread card** (`aere.threads.newThread.card`) opens from +. It has a task field (`.task`, "What should this
   thread do?"), the agent chip (`.agent`, last used) and Start (`.start`). Return starts, Shift-Return adds a line, and
   Esc closes the card.
@@ -91,7 +97,7 @@ These items are gone:
   - **Right-click**: Open, Open in a Tab, Rename…, Resolve or Reopen. Delete thread… is PR B.
   - **Drag**: dragging a row carries its "t3".
 - **Glyphs**: Working is the ink trail (still under Reduce Motion), Needs you is the red ring (played once per question),
-  Idle is a dotted circle and Resolved is a filled dot.
+  Idle is a dotted circle and Resolved is a filled circle with a check.
 - **Status line**: the first of these that exists:
   1. The question ("Needs you · …").
   2. `update_status` text (`ProjectThreadsModel.statusText`, a slot for PR C).
@@ -99,6 +105,51 @@ These items are gone:
   4. The running tool.
   5. The last message's first line.
   6. "Starting…".
+
+### Threads open in the panel (2026-12-16)
+
+The chat side is strictly the coordinator's. A thread opened from anywhere on the page (its row, its name in the
+coordinator's chat, the Command Bar, the sidebar, a notification) takes the list's place in the panel:
+
+- **Bar** (`ProjectThreadBar`, `aere.thread.header`): ‹ (`.back`), the agent's logo, "t3 · Fix export" (double-click
+  renames it, `.rename`), its usage meter (`.usage`) and ⋯ (`.menu`, the row's menu).
+- **Its chat**: the thread's own transcript, cards, questions and a "Reply in thread…" composer. The coordinator's chat,
+  its draft and its scroll position stay as they are. Opening a thread never wakes its agent; the next message does.
+- **⤢** makes the thread fill the page (column of at most 760 pt), ⤡ puts it back.
+- **‹, Esc and ⌘[** go back to the list. Esc in a thread that works stops that thread first, never the coordinator.
+- A thread that ends gives way to the list. Drafts are kept per thread while the window is open.
+
+How it works: the window's `AgentPaneController` has a second one, `threadPane`, bound to the thread's
+`AgentPaneChat` (`setPanelThread`, `panelThread`). It is a guest: it owns no chats, starts none, and isn't in
+`AgentPaneController.all`. `belongsInPanel` says which chats go there. Its views' identifiers start with
+`aere.threadPane` instead of `aere.agentPane`.
+
+### Passing notes (2026-12-16)
+
+In the coordinator's chat, what goes between it and its threads is one quiet line each (`ProjectNoteLine`,
+`ProjectNoteLineRow`, `aere.note.<entry>`), not a card of text:
+
+| Entry | Line |
+| --- | --- |
+| A thread started | "Started t1 · Title", "Started 4 threads t1 t2 t3 t4" |
+| `message_thread` from the coordinator | "Asked t3: Check the footer", "Asked t3 and t1" |
+| A report | "t3 · Title reported back", "t3 and t4 reported back" |
+| A turn that ended without one | "t2 · Title finished without a report", "t2 · Title failed: why" |
+| Aere's message with the updates | Nothing when the lines above already name its threads, else "Caught up on t2 and t3" |
+
+A thread's own chat says "Reported back to the coordinator · 2:31 PM" where it reported.
+
+- **Only the drawing.** The chat's entries, the saved chat and everything the agent gets are as before
+  (`coordinator-inbox.md`). The two new entries, `.asked` and `.reportedBack`, are only drawn.
+- **Merging**: notes of the same kind that follow each other share a line; an answer, a message or another card starts a
+  new one (`ProjectNoteLine.lines`).
+- **A thread's name** opens it in the panel (`aere.card.<entry>.open`). Its tooltip has what it said.
+- **Motion**: a new line writes itself from left to right, and a paper note flies between it and the thread's row
+  (`ProjectNoteFlightView`). No flight when the panel is hidden, shows a thread or the row is scrolled away. Reduce
+  Motion: the line fades in.
+- **Reading**: while the coordinator reads the updates and hasn't written yet, the working mark says "Reading what t2
+  found".
+- Needs-you questions, plans and artifacts stay cards.
 
 ### Context tab (`ProjectContextView.swift`)
 
@@ -166,5 +217,8 @@ rebound in Settings ▸ Shortcuts. Both do nothing (and let the key through) whe
   and the skill text.
 - **E2E tests** (`AgentPaneE2ETests+ProjectPage.swift`): the empty page and header, the menu, + to Start then search,
   ⌥⌘P / ⌥⌘F / Esc, width clamping, 500 rows with reuse, Context, the narrow overlay, archived and the New project sheet.
-- **Rewritten tests**: `+ProjectCoordinator` (the header path and Esc back, Allowed in Context, no Plans first),
+- **2026-12-16**: `AgentPaneE2ETests+ThreadsInPanel.swift` (scrolling in the margins, a thread in the panel with the
+  coordinator untouched, replies, ⤢, Esc, one line per report with the agent's text unchanged) and
+  `ProjectNoteLineUnitTests`.
+- **Rewritten tests**: `+ProjectCoordinator` (Esc back to the list, Allowed in Context, no Plans first),
   `+Projects` (the menu) and `+CoordinatorInbox`.

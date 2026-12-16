@@ -59,7 +59,7 @@ extension AgentPaneE2ETests {
         return (text, result["isError"] as? Bool ?? false)
     }
 
-    private func coordinatorProject(_ name: String) throws -> (BrowserWindowController, NSWindow, Space, URL) {
+    func coordinatorProject(_ name: String) throws -> (BrowserWindowController, NSWindow, Space, URL) {
         addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-skill-home-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -117,7 +117,6 @@ extension AgentPaneE2ETests {
         let header = controller.projectDesk.header
         XCTAssertEqual(header.nameButton.title, "coord-site")
         XCTAssertEqual(header.frame.height, ProjectPageHeaderView.height)
-        XCTAssertTrue(header.backButton.isHidden, "no path on the coordinator")
         XCTAssertNil(driver.findView(identifier: "aere.coordinator.mode", in: window), "no Starts threads / Plans first")
         XCTAssertFalse(pane.projectHero.isHidden)
         XCTAssertEqual(pane.projectHero.nameLabel.stringValue, "coord-site")
@@ -249,39 +248,38 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(AgentPaneUserRow(entry: question).accessibilityValue() as? String, askedPrompt)
         _ = await waitUntil(timeout: 5) { coordinator.phase == .ready }
 
-        // The threads panel beside the coordinator; the thread's row opens it (the header becomes a path), the path's
-        // back link and Esc come back.
+        // The threads panel beside the coordinator; the thread's row opens it in the panel, under its own bar (‹, its name,
+        // ⋯), and the coordinator stays where it is; ‹ and Esc bring the list back.
         window.layoutIfNeeded()
         let desk = controller.projectDesk
         XCTAssertTrue(desk.showsThreads)
         controller.refreshProjectDesk()
         XCTAssertEqual(desk.threadsPanel.model.rows.count, 1)
-        XCTAssertTrue(desk.header.backButton.isHidden)
+        XCTAssertFalse(desk.threadsPanel.showsThread)
         let row = try XCTUnwrap(desk.threadsPanel.rows.first)
         XCTAssertTrue(row.accessibilityPerformPress())
-        _ = await waitUntil(timeout: 3) { panes.chat === thread }
-        controller.refreshProjectDesk()
+        _ = await waitUntil(timeout: 3) { panes.panelThread === thread }
         window.layoutIfNeeded()
-        XCTAssertFalse(desk.header.backButton.isHidden)
-        XCTAssertTrue(desk.header.threadButton.title.hasPrefix("t1 · "), desk.header.threadButton.title)
-        // The path's back link is laid out whole (not a zero frame).
-        let back = desk.header.backButton
-        XCTAssertGreaterThan(back.frame.width, 20, "the whole link shows: \(back.frame)")
-        XCTAssertTrue(desk.header.bounds.contains(back.frame))
+        XCTAssertTrue(panes.chat === coordinator, "a thread never takes the coordinator's place")
+        let bar = desk.threadsPanel.threadBar
+        XCTAssertTrue(desk.threadsPanel.showsThread)
+        XCTAssertTrue(bar.titleLabel.stringValue.hasPrefix("t1 · "), bar.titleLabel.stringValue)
+        XCTAssertTrue(bar.bounds.contains(bar.backButton.frame))
+        XCTAssertTrue(desk.threadsPanel.searchBox.isHidden, "the thread is in the list's place")
         // (PR 97 review) The bubble itself starts with Aere's "From …" line (no second one under it).
-        let shownRow = driver.findView(identifier: "aere.agentPane.message.\(first.id)", in: window)
+        let threadView = try XCTUnwrap(panes.threadPane?.view)
+        let shownRow = threadView.transcript.rows.first { $0.accessibilityIdentifier() == "aere.agentPane.message.\(first.id)" }
         XCTAssertEqual(shownRow?.accessibilityLabel(), "From the coordinator")
         XCTAssertEqual(shownRow?.accessibilityValue() as? String, "From the coordinator (an agent, not the person):\nWrite the README")
-        XCTAssertTrue(controller.projectPageEscape(), "Esc in a thread goes back to the coordinator")
-        _ = await waitUntil(timeout: 3) { panes.chat === coordinator }
+        XCTAssertTrue(controller.projectPageEscape(), "Esc in a thread goes back to the list")
+        XCTAssertNil(panes.panelThread)
+        XCTAssertFalse(desk.threadsPanel.showsThread)
         XCTAssertTrue(panes.chat === coordinator)
         XCTAssertFalse(controller.projectPageEscape(), "Esc on the coordinator does nothing more")
         _ = row.accessibilityPerformPress()
-        _ = await waitUntil(timeout: 3) { panes.chat === thread }
-        controller.refreshProjectDesk()
-        _ = desk.header.backButton.accessibilityPerformPress()
-        _ = await waitUntil(timeout: 3) { panes.chat === coordinator }
-        XCTAssertTrue(panes.chat === coordinator, "the path's back link")
+        _ = await waitUntil(timeout: 3) { panes.panelThread === thread }
+        bar.backButton.performClick(nil)
+        XCTAssertNil(panes.panelThread, "‹ goes back to the list")
         controller.refreshProjectDesk()
         window.layoutIfNeeded()
         await paneSnapshot(window, "coordinator-light")
@@ -814,7 +812,7 @@ extension AgentPaneE2ETests {
         let first = try XCTUnwrap(next.entries.first)
         XCTAssertEqual(first.from, "Fix the export button (hand-off)")
         if case .user(let text, _) = first.kind { XCTAssertTrue(text.hasSuffix("Also check Safari."), text) } else { XCTFail() }
-        XCTAssertTrue(panes.chat === next, "the hand-off is on screen")
+        XCTAssertTrue(panes.panelThread === next, "the hand-off is on screen, in the panel")
         XCTAssertFalse(source.phase == .closed, "the first thread goes on until the person ends it")
 
         // The second hand-off in the project doesn't repeat the line; Cancel starts nothing.
