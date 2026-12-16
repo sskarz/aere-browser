@@ -281,6 +281,15 @@ enum AgentPaneToolText {
         return text
     }
 
+    /// (Security review N5, SEC-E3) Whether a shell step's input says nothing the shown command (`literal`) doesn't: its
+    /// `command` (`CommandLine`) as one line is the command shown. A cut title ("…"), a cut or unparsable input, or a
+    /// command that isn't one string (an argv array) all say no, so the input stays on show.
+    static func inputRepeats(_ literal: String, detail: String?) -> Bool {
+        guard let detail, let input = AgentPanePermissionText.jsonObject(in: detail),
+              let command = (input["command"] as? String) ?? (input["CommandLine"] as? String) else { return false }
+        return shellCommand(AgentAttentionCaption.singleLine(command)) == literal
+    }
+
     /// Aere's reading of a shell line: its main command (after `cd …`, `env`, assignments) in plain words.
     static func command(_ title: String) -> Phrase {
         let line = shellCommand(title)
