@@ -339,6 +339,11 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(moved, "\(String(describing: panes.chat?.workplace))")
         XCTAssertEqual(panes.nextWorkplace, .sameFolder(folder))
         window.layoutIfNeeded()
+        // The header line is where a chat outside a project shows its folder now.
+        XCTAssertEqual(pane.workplaceLine, "Notes Folder · in this folder")
+        XCTAssertFalse(try paneFind("aere.agentPane.workplace", in: window).isHiddenOrHasHiddenAncestor)
+        XCTAssertFalse(pane.composerCard.agentButton.isHidden)
+        XCTAssertFalse(pane.composerCard.modelButton.isHidden)
         await paneSnapshot(window, "agent-pane-work-in-folder-light")
 
         XCTAssertEqual(rig.launcher.folders.last, .some(folder.standardizedFileURL), "the agent works in the folder")

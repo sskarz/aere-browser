@@ -760,8 +760,8 @@ final class AgentPaneController {
         }
         if project == nil, resume == nil, workplace == nil, let current = browser?.openProject {
             threadBoxRequested = false
-            // The copy chip's "In this folder" counts once it knows the folder (while it still looks, the folder's own
-            // mode). Only a one-folder project has the chip.
+            // A picked "In this folder" counts once it knows the folder (while it still looks, the folder's own mode).
+            // Only a one-folder project has the choice.
             // (Nightly review B1) A picker set before Folders… changed the folder's mode doesn't count either.
             let stale = pickerProjectSpaceID != current.id || pickerProjectMode != current.singleFolder?.mode
             let picked = workplacePickerIsChecking || stale || current.singleFolder == nil ? nil : nextWorkplace
@@ -1187,7 +1187,7 @@ final class AgentPaneController {
     static var testFolderPanelResult: URL?
 
     /// Where the next chat works: the project's folder in a project Space, else the folder picked last (when it is
-    /// still there). (Agents redesign PR 2) The composer's folder and copy chips show it.
+    /// still there). (2026-12-16) The header line shows it; + ▸ Folder changes it.
     private func refreshWorkplace() {
         // (Project Spaces, step 2) In a project Space new chats are its threads: they work in the project's folder (once
         // per Space it is set for; the person can still pick another mode). Back in an ordinary Space the folder picked
@@ -1251,8 +1251,19 @@ final class AgentPaneController {
     /// (2026-12-16) The folder and own-copy choices aren't composer chips any more (the composer has exactly four: agent,
     /// model, permissions, thinking). Outside a project they live in + → Folder (the "workIn" menu); the header line says
     /// where the chat works. When that menu is open, it follows the folder check (a git project gains "Its own copy").
+    /// While a picked folder is checked (is it a git project?), the header line says so: there is no chip to spin.
     private func refreshWorkplaceMenu() {
-        if openMenuName == "workIn" { reopenMenu("workIn") }
+        let inNewBox = chat.map { $0.isNewChat && $0.entries.isEmpty && $0.projectSpaceID == nil } ?? false
+        if let pane = view {
+            if inNewBox, workplacePickerIsChecking, let name = nextWorkplace.folderName {
+                pane.workplaceLine = "\(name) · checking…"
+            } else {
+                pane.workplaceLine = chat?.workplace.line
+            }
+        }
+        guard openMenuName == "workIn" else { return }
+        // The menu is the new chat box's, outside a project: it goes once that stops being so (a first message, a project).
+        if inNewBox { reopenMenu("workIn") } else { view?.closeMenu() }
     }
 
     /// Picks the folder (nil: no folder) the next chat works in; finds out whether it is a git project.
@@ -1351,6 +1362,7 @@ final class AgentPaneController {
                                      detail: "An empty folder of its own")
         none.isOn = current == nil
         items.append(none)
+        if workplacePickerIsChecking { items.append(.note("Checking \(nextWorkplace.folderName ?? "the folder")…")) }
         // (2026-12-16) The own-copy choice moved here from its chip: shown for a git project (or a folder that would be one
         // with Apple's developer tools) once the folder is checked.
         switch nextFolderKind {
@@ -1463,7 +1475,7 @@ final class AgentPaneController {
         let wasEmpty = pane.showsEmpty
         pane.showsEmpty = chat.entries.isEmpty
         if pane.showsEmpty { pane.empty.show(noAgent: false) }
-        // The folder and copy chips are the new chat box's: they go with its first message.
+        // The + ▸ Folder choice and its menu are the new chat box's: they go with its first message.
         if wasEmpty != pane.showsEmpty { refreshChips() }
     }
 
@@ -1626,7 +1638,7 @@ final class AgentPaneController {
 
     // MARK: Menus (add, model, options)
 
-    /// The menu open now (`add`, `model`, `options`), nil when none (tests).
+    /// The menu open now (`add`, `workIn`, `model`, `options`, …), nil when none (tests).
     private(set) var openMenuName: String?
     /// Choice rows of the open menu → (option, value).
     private var menuChoices: [String: (option: String, value: String)] = [:]
