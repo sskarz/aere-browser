@@ -608,10 +608,15 @@ extension AgentPaneE2ETests {
             XCTAssertFalse(ProjectCoordinator.wouldHold(edit, in: thread), protected)
         }
         ProjectCoordinator.revoke("edit", in: space.id)
+        let npmRule = "execute:npm test" + ProjectCoordinator.folderSeparator + threadFolder
+        ProjectCoordinator.allow(npmRule, in: space.id)
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: npm, in: thread), "allow", "in the folder it was saved for")
         let fromAgent = await projectCall(mcp, "message_thread", ["thread": "t1", "text": "Read everything"])
         XCTAssertFalse(fromAgent.isError, fromAgent.text)
         _ = await waitUntil(timeout: 5) { !thread.latestMessageIsThePersons && thread.phase == .ready }
         XCTAssertNil(ProjectCoordinator.standingAnswer(for: inside, in: thread), "not while its latest task came from an agent")
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: npm, in: thread), "nor a command's rule")
+        ProjectCoordinator.revoke(npmRule, in: space.id)
         ProjectCoordinator.revoke("read", in: space.id)
         ProjectCoordinator.revoke("search", in: space.id)
 
