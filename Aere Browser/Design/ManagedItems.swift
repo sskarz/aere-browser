@@ -24,7 +24,8 @@ nonisolated enum ManagedSource: Hashable, Sendable {
     case row(String)
 }
 
-/// What a person needs to be able to do with an item.
+/// What a person needs to be able to do with an item. `rename` is also changing what it says (a password, a rule).
+/// `undo` is the shared Undo toast or, where nothing can bring the item back, the shared confirm.
 nonisolated enum ManagedNeed: String, CaseIterable, Sendable {
     case find, open, rename, close, remove, undo, menu, keys
 }
@@ -37,6 +38,8 @@ nonisolated enum ManagedRemoval: Equatable, Sendable {
     case confirm(because: String)
     /// After Touch ID (passwords).
     case touchID
+    /// At once and with no toast, because nothing is lost: why. The unit test lists every item that may say this.
+    case nothingLost(because: String)
 }
 
 /// Something the rule asks for that isn't there yet.
@@ -53,7 +56,7 @@ nonisolated struct ManagedItem: Sendable {
     var name: String
     var found: String
     var made: String
-    /// nil: it has nothing to open.
+    /// nil: it has nothing to open (or, with a gap, it can't be opened yet). The same for the next two.
     var opened: String?
     /// nil: it has no name of its own.
     var renamed: String?
@@ -61,7 +64,10 @@ nonisolated struct ManagedItem: Sendable {
     var closed: String?
     var removed: String
     var removal: ManagedRemoval
+    /// Where the app's source has it. Each table and row type belongs to exactly one entry.
     var sources: [ManagedSource]
+    /// Why `sources` is empty: kept in a file or the Keychain, or drawn with another item's row.
+    var noSource: String? = nil
     var gaps: [ManagedGap] = []
 
     func hasGap(_ need: ManagedNeed) -> Bool { gaps.contains { $0.need == need } }
@@ -73,7 +79,8 @@ nonisolated struct NotManaged: Sendable {
     var reason: String
 }
 
+/// The entries are in ManagedItems+Sidebar, +Library, +Settings, +Agents and +NotManaged.swift.
 nonisolated enum ManagedItems {
-    static let all: [ManagedItem] = []
-    static let notManaged: [NotManaged] = []
+    static let all: [ManagedItem] = sidebar + library + settings + agents
+    static let notManaged: [NotManaged] = notManagedTables + notManagedRows
 }
