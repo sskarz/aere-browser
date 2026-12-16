@@ -330,8 +330,10 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 8) { thread.phase == .running }
         _ = await projectCall(try projectMCP(thread), "report", ["text": "Done, I think.", "done": true])
         thread.cancel()
-        _ = await waitUntil(timeout: 5) { thread.phase == .ready }
-        try? await Task.sleep(for: .milliseconds(300))
+        let settled = await waitUntil(timeout: 5) { thread.phase == .ready && !thread.resolvesWhenTurnEnds }
+        XCTAssertTrue(settled, "the turn's end dropped its done")
+        // Resolving would run as the next task of the main actor after the turn's end: let it go first.
+        for _ in 0..<3 { await Task { @MainActor in }.value }
         XCTAssertNotEqual(ProjectChatStore.record(thread.projectKey)?.resolved, true)
         XCTAssertFalse(thread.resolvesWhenTurnEnds)
         XCTAssertTrue(rig.launcher.clients.last?.isAlive ?? false)
