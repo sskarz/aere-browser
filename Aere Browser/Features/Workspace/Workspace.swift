@@ -674,16 +674,52 @@ final class Workspace {
     /// The Today rows depth-first: top-level items, and (Tidy Tabs) a folder's children right after it, one level deep.
     /// With `visibleOnly`, children of collapsed folders are skipped.
     func todayTree(in space: Space, visibleOnly: Bool = true) -> [(item: SidebarItem, depth: Int)] {
+        var rows = sectionRows(.today, in: space)
         var result: [(SidebarItem, Int)] = []
-        for item in children(section: .today, parentID: nil, spaceID: space.id, profileID: space.profileID) {
+        result.reserveCapacity(rows.count)
+        for item in rows.top {
             result.append((item, 0))
             if item.kind == .folder, item.isExpanded || !visibleOnly {
-                for child in children(section: .today, parentID: item.id, spaceID: space.id, profileID: space.profileID) {
-                    result.append((child, 1))
-                }
+                for child in rows.inside(item.id, ordered: ordered) { result.append((child, 1)) }
             }
         }
         return result
+    }
+
+    /// (Perf 2026-12-16) A Space's rows of one section (not favorites), from one pass over `items`. The trees used to
+    /// filter all of `items` again for every folder they opened, so the sidebar and every Command Bar keystroke (which
+    /// opens every pinned folder of every Space) cost (folders + 1) passes. The rows inside folders are only grouped by
+    /// folder when a folder is opened, so a tree with every folder closed costs what it did: one pass and one sort.
+    /// Each list holds what `children(section:parentID:spaceID:profileID:)` returns, in the same order.
+    private struct SectionRows {
+        let top: [SidebarItem]
+        private let nested: [SidebarItem]
+        private var byFolder: [UUID: [SidebarItem]]?
+        var count: Int { top.count + nested.count }
+
+        init(top: [SidebarItem], nested: [SidebarItem]) {
+            self.top = top
+            self.nested = nested
+        }
+
+        /// The rows directly inside `folderID`, in order.
+        mutating func inside(_ folderID: UUID, ordered: ([SidebarItem]) -> [SidebarItem]) -> [SidebarItem] {
+            if byFolder == nil {
+                var grouped: [UUID: [SidebarItem]] = [:]
+                for item in nested { if let parentID = item.parentID { grouped[parentID, default: []].append(item) } }
+                byFolder = grouped
+            }
+            return byFolder?[folderID].map(ordered) ?? []
+        }
+    }
+
+    private func sectionRows(_ section: SidebarSection, in space: Space) -> SectionRows {
+        var top: [SidebarItem] = []
+        var nested: [SidebarItem] = []
+        for item in items.values where item.section == section && item.spaceID == space.id {
+            if item.parentID == nil { top.append(item) } else { nested.append(item) }
+        }
+        return SectionRows(top: ordered(top), nested: nested)
     }
 
     /// (Tidy Tabs) The Today folders of `space`, in order.
@@ -693,14 +729,18 @@ final class Workspace {
 
     /// The pinned tree, depth-first. With `visibleOnly`, children of collapsed folders are skipped.
     func pinnedTree(in space: Space, visibleOnly: Bool = true) -> [(item: SidebarItem, depth: Int)] {
+        var rows = sectionRows(.pinned, in: space)
         var result: [(SidebarItem, Int)] = []
-        func walk(_ parent: UUID?, _ depth: Int) {
-            for item in children(section: .pinned, parentID: parent, spaceID: space.id, profileID: space.profileID) {
+        result.reserveCapacity(rows.count)
+        func walk(_ list: [SidebarItem], _ depth: Int) {
+            for item in list {
                 result.append((item, depth))
-                if item.kind == .folder, item.isExpanded || !visibleOnly { walk(item.id, depth + 1) }
+                if item.kind == .folder, item.isExpanded || !visibleOnly {
+                    walk(rows.inside(item.id, ordered: ordered), depth + 1)
+                }
             }
         }
-        walk(nil, 0)
+        walk(rows.top, 0)
         return result
     }
 
