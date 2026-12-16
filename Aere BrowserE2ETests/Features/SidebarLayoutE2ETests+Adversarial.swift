@@ -584,7 +584,7 @@ extension SidebarLayoutE2ETests {
             ("boosts", sidebar.sitePermissionsButton, { browser.showBoosts() }),
             ("space editor", nil, { browser.showSpaceEditor(editing: browser.currentSpaceID) }),
             ("colour", nil, { browser.showSpaceColorPicker(for: browser.currentSpaceID) }),
-            ("rename folder", nil, { browser.showRenameFolder(folder.id) }),
+            ("rename space", nil, { browser.showRenameSpace(browser.currentSpaceID) }),
             ("history", nil, { browser.showHistory() }),
             ("passwords", nil, { browser.showPasswords() }),
             ("addresses", nil, { browser.showAddresses() }),

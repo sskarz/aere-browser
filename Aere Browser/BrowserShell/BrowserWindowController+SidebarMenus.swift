@@ -32,6 +32,14 @@ extension BrowserWindowController {
         }
     }
 
+    /// What the keys and a double-click do on it: the same as its menu. Delete is the menu's last entry (for a folder, with
+    /// the tabs in it; for what only closes, Close).
+    func rowKeys(for target: SidebarMenuTarget) -> ItemRowKeys {
+        let menu = itemMenu(for: target)
+        return ItemRowKeys(open: { [weak self] in self?.rootView.sidebar.press(target) }, rename: menu?.rename?.handler,
+                           delete: (menu?.delete.last ?? menu?.close)?.handler)
+    }
+
     // MARK: Spaces
 
     private func spaceItemMenu(_ space: Space) -> ItemMenu? {
@@ -80,7 +88,7 @@ extension BrowserWindowController {
     private func easelItemMenu(_ item: SidebarItem) -> ItemMenu {
         let id = item.id
         return ItemMenu(own: placeEntries(for: item, called: "Sketchbook"),
-                        rename: .init("Rename Sketchbook…", "aere.menu.renameEasel") { [weak self] in self?.showRenameEasel(id) },
+                        rename: .init("Rename Sketchbook…", "aere.menu.renameEasel") { [weak self] in self?.beginRenaming(id) },
                         close: closeAction(for: item, called: "Sketchbook"),
                         delete: [.init("Delete Sketchbook", "aere.menu.deleteEasel") { [weak self] in self?.deleteItem(id) }])
     }
@@ -109,7 +117,7 @@ extension BrowserWindowController {
                 self?.newFolderNamingIt(parentID: id)
             }))
         }
-        menu.rename = .init("Rename Folder…", "aere.menu.renameFolder") { [weak self] in self?.showRenameFolder(id) }
+        menu.rename = .init("Rename Folder…", "aere.menu.renameFolder") { [weak self] in self?.beginRenaming(id) }
         if !isLive {
             menu.delete.append(.init("Remove Folder, Keep Tabs", "aere.menu.ungroupFolder") { [weak self] in
                 self?.workspace.ungroupFolder(id)
@@ -185,7 +193,7 @@ extension BrowserWindowController {
             entries.append(.action(.init("New Folder in Today with Tab", "aere.menu.newTodayFolder") { [weak self] in
                 guard let self else { return }
                 let folder = self.workspace.newTodayFolder(in: self.currentSpace, containing: id)
-                self.beginRenamingFolder(folder.id)
+                self.beginRenaming(folder.id)
             }))
         }
         let folders = isToday ? workspace.todayFolders(in: currentSpace).filter { $0.id != item.parentID }

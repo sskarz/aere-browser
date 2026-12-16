@@ -493,7 +493,7 @@ final class AuditsE2ETests: AereE2ETestCase {
                 ("profile-switcher", "aere.profileSwitcher", { browser.showProfileSwitcher() }),
                 ("profiles-manager", "aere.profilesManagerSheet", { browser.showProfilesManager() }),
                 ("archive", "aere.libraryCard", { browser.showArchiveDrawer() }),
-                ("rename-folder", "aere.renameCard", { browser.showRenameFolder(folder.id) }),
+                ("rename-space", "aere.renameCard", { browser.showRenameSpace(browser.currentSpaceID) }),
                 ("air-traffic", "aere.atcRulesCard", { browser.showAirTrafficControl() }),
                 ("content-blocking", "aere.contentBlockingCard", { browser.showContentBlocking() }),
                 ("boosts", "aere.boostsEditor", { browser.showBoosts() }),

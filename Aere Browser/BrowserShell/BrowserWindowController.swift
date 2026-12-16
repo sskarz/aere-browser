@@ -378,6 +378,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         observeTidySettings()
         beginTidyTitles()
         sidebar.menuProvider = { [weak self] target in self?.menu(for: target) }
+        sidebar.keysProvider = { [weak self] target in self?.rowKeys(for: target) ?? ItemRowKeys() }
         sidebar.onShowLibrary = { [weak self] in self?.showLibraryFromFooter() }
         sidebar.onToggleAgentPane = { [weak self] in _ = self?.toggleAgentPane() }
         installProjectSection()  // (Project Spaces, step 2) BrowserWindowController+Projects.swift
@@ -848,12 +849,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     /// Esc closes the topmost transient surface (Peek or another overlay card, then the find bar).
     private func handleEscape() -> Bool {
-        // (2026-12-14) Naming a folder in its row: Esc belongs to the name box (it keeps the old name), not to the find
+        // (2026-12-14) Typing a name in a sidebar row: Esc belongs to the name box (it keeps the old name), not to the find
         // bar or a card that happens to be open.
-        if let editor = window?.firstResponder as? NSTextView,
-           (editor.delegate as? NSTextField)?.identifier?.rawValue == FolderRowView.renameFieldIdentifier {
-            return false
-        }
+        if SidebarRowRename.isTyping(in: window) { return false }
         // (2026-12-16) "Delete …?" at an item: Esc is its Cancel, whatever is open under it.
         if ItemDeleteConfirm.escape(in: window) { return true }
         // (Agent experience PR D) Commenting on an artifact: Esc is the note's or comment mode's, never Stop for the chat beside it.
@@ -1166,15 +1164,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     @discardableResult
     func newFolderNamingIt(containing itemID: UUID? = nil, parentID: UUID? = nil) -> SidebarItem {
         let folder = newFolder(containing: itemID, parentID: parentID)
-        beginRenamingFolder(folder.id)
+        beginRenaming(folder.id)
         return folder
     }
 
-    /// Names a folder in place in its sidebar row. Its parents open so the row is shown, the sidebar comes out if it
-    /// was hidden, and the row scrolls into view. A name that can't be used (too long) leaves the folder as it was.
-    func beginRenamingFolder(_ id: UUID) {
-        guard let folder = workspace.items[id], folder.kind == .folder else { return }
-        var parentID = folder.parentID
+    /// Rename… of anything in the sidebar: its name is typed over in its row. The folders it sits in open so the row is
+    /// shown, the sidebar comes out if it was hidden, and the row scrolls into view. Without a row to type in (a favorite
+    /// is a tile; the sidebar shows a project's agents) a card asks for the name.
+    func beginRenaming(_ id: UUID) {
+        guard let item = workspace.items[id], item.kind != .note else { return }
+        commandBar.dismiss()
+        var parentID = item.parentID
         while let pid = parentID, let parent = workspace.items[pid] {
             if !parent.isExpanded { workspace.setFolderExpanded(pid, true) }
             parentID = parent.parentID
@@ -1184,23 +1184,45 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if floats { rootView.floating.holdForOverlay() }
         reloadSidebar()
         rootView.sidebar.layoutSubtreeIfNeeded()
-        let sidebar = rootView.sidebar
-        guard let row = (sidebar.pinnedRows + sidebar.todayRows).lazy.compactMap({ $0 as? FolderRowView })
-            .first(where: { $0.itemID == id }) else {
+        guard let row = rootView.sidebar.row(for: id) as? SidebarRenamableRow, !row.isHiddenOrHasHiddenAncestor else {
             if floats { rootView.floating.overlayDidDismiss() }
+            showRename("Rename", name: item.displayTitle, besides: rootView.sidebar.view(for: .item(id)) ?? rootView.sidebar) { [weak self] in
+                try self?.renameItem(id, to: $0)
+            }
             return
         }
         row.scrollToVisible(row.bounds)
-        let original = folder.title
+        let original = item.displayTitle
         row.beginInlineRename { [weak self] typed in
             guard let self else { return }
             if floats { self.rootView.floating.overlayDidDismiss() }
+            self.giveKeyboardBackAfterRename()
             // Untouched (or Esc): nothing to do, and a rename made meanwhile some other way is kept.
-            guard let typed, self.workspace.items[id] != nil else { return }
-            let cleaned = Workspace.cleanedName(typed)
-            guard !cleaned.isEmpty, cleaned != Workspace.cleanedName(original),
-                  cleaned != self.workspace.items[id]?.title else { return }
-            do { try self.workspace.renameFolder(id, to: cleaned) } catch { NSSound.beep() }
+            guard let typed, let item = self.workspace.items[id], Workspace.cleanedName(typed) != Workspace.cleanedName(original)
+            else { return }
+            do {
+                try self.renameItem(id, to: typed)
+            } catch WorkspaceError.emptyName {
+                // Nothing typed keeps the name.
+            } catch {
+                self.rootView.pageNotice.show("“\(item.displayTitle)” kept its name. \(error.localizedDescription)", kind: .problem)
+            }
+        }
+    }
+
+    /// Return and Esc leave the keyboard nowhere: it goes back to the page. (A click somewhere else took it there.)
+    private func giveKeyboardBackAfterRename() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window, window.firstResponder === window, self.rootView.overlay == nil else { return }
+            self.focusSelectedContent()
+        }
+    }
+
+    private func renameItem(_ id: UUID, to name: String) throws {
+        switch workspace.items[id]?.kind {
+        case .folder: try workspace.renameFolder(id, to: name)
+        case .easel: try workspace.renameEasel(id, to: name)
+        case .tab, .note, nil: break
         }
     }
 
@@ -2831,16 +2853,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
     }
 
-    /// (M15b) Renames an Easel: its row, its canvas title (in every window) and the stored record.
-    func showRenameEasel(_ id: UUID) {
-        guard let easel = workspace.items[id], easel.kind == .easel else { return }
-        commandBar.dismiss()
-        let anchorView = (rootView.sidebar.pinnedRows + rootView.sidebar.todayRows).first { ($0 as? EaselRowView)?.itemID == id } ?? rootView.sidebar
-        showRename("Rename Sketchbook", name: easel.title, besides: anchorView) { [weak self] in
-            try self?.workspace.renameEasel(id, to: $0)
-        }
-    }
-
     func showRenameSpace(_ id: UUID) {
         guard !isIncognito, let space = workspace.space(id) else { return }
         commandBar.dismiss()
@@ -2848,14 +2860,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             // As it is now: its look and profile may have changed while the card was up.
             guard let space = self?.workspace.space(id) else { return }
             try self?.workspace.updateSpace(id, name: name, theme: space.theme, profileID: space.profileID)
-        }
-    }
-
-    func showRenameFolder(_ id: UUID) {
-        guard let folder = workspace.items[id], folder.kind == .folder else { return }
-        let anchorView = rootView.sidebar.pinnedRows.first { ($0 as? FolderRowView)?.itemID == id } ?? rootView.sidebar
-        showRename("Rename Folder", name: folder.title, besides: anchorView) { [weak self] in
-            try self?.workspace.renameFolder(id, to: $0)
         }
     }
 

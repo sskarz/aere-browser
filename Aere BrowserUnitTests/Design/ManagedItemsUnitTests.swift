@@ -253,7 +253,7 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
     2 Today tab: rename, keys
     2 Pinned tab: rename, remove, undo, keys
     2 Favorite: rename, remove, undo, keys
-    2 Folder: rename, keys
+    2 Folder: keys
     2 Note: keys
     2 Sketchbook: keys
     2 Space: keys

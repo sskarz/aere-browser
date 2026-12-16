@@ -64,13 +64,12 @@ nonisolated extension ManagedItems {
             found: "The sidebar, pinned or in Today.",
             made: "The New Folder button, New Folder with Tab on right-click, or Tidy Tabs.",
             opened: "Click its row to unfold it.",
-            renamed: "Rename Folder… on right-click.",
+            renamed: "Double-click its name, or Rename Folder… on right-click.",
             closed: nil,
             removed: "Delete Folder on right-click takes everything inside too; Remove Folder, Keep Tabs takes only the folder.",
             removal: .undo,
             sources: [.sidebarRow("folder"), .row("FolderRowView")],
             gaps: [
-                .init(need: .rename, part: 2, auditRow: "Folders"),
                 .init(need: .keys, part: 2, auditRow: "Sidebar rows")
             ]
         ),
@@ -95,7 +94,7 @@ nonisolated extension ManagedItems {
             found: "The sidebar; the Library under Sketchbooks.",
             made: "New Sketchbook in the + menu, the Command Bar or the Library; Add to Sketchbook on a page.",
             opened: "Click its row or its tile.",
-            renamed: "Rename Sketchbook… on right-click in the sidebar.",
+            renamed: "Double-click its name in the sidebar, or Rename Sketchbook… on right-click there.",
             closed: "⌘W or the × on its row. Closing one in Today archives it.",
             removed: "Delete Sketchbook on right-click in the sidebar; × on its Library tile, pressed twice.",
             removal: .undo,
