@@ -593,6 +593,17 @@ final class AgentPaneView: ScribbleDrawnView {
 
     // MARK: Layout
 
+    /// (Inkwell) What gives way when the header can't hold the title, the status and the ring with its words: first a
+    /// status that says nothing is going on ("ready"), then the ring's words. A status that matters ("working · 1:24",
+    /// "waiting for you") always stays, and the title is only cut short when that isn't enough.
+    static func usageFit(room: CGFloat, title: CGFloat, status: CGFloat, statusIsQuiet: Bool, ring: CGFloat) -> (compact: Bool, showsStatus: Bool) {
+        let gap: CGFloat = 6
+        let withRing = room - gap - ring
+        if title + gap + status <= withRing { return (false, true) }
+        if statusIsQuiet { return (title > withRing, false) }
+        return (true, true)
+    }
+
     override func layout() {
         super.layout()
         let off = AereTheme.shadowOffset
@@ -624,19 +635,24 @@ final class AgentPaneView: ScribbleDrawnView {
         var leftmostButton = historyButton.isHidden ? placementButton.frame.minX : historyButton.frame.minX
         // (Inkwell) The ring sits left of the buttons, only in a chat (and not on a project's page: its header has one).
         usageButton.isHidden = !usageButton.hasUsage || onPage || mode != .chat
-        if !usageButton.isHidden {
-            let width = usageButton.preferredWidth
-            usageButton.frame = NSRect(x: leftmostButton - 6 - width, y: 12, width: width, height: 24)
-            leftmostButton = usageButton.frame.minX
-        }
         let logoWidth: CGFloat = headerLogo.isHidden ? 0 : 26
         headerLogo.frame = NSRect(x: left + pad, y: 12, width: 20, height: 20)
         let titleX = left + pad + logoWidth
+        if !usageButton.isHidden {
+            let fit = Self.usageFit(room: leftmostButton - 8 - titleX, title: ceil(titleLabel.attributedStringValue.size().width) + 6,
+                                    status: ceil(statusLabel.attributedStringValue.size().width) + 4,
+                                    statusIsQuiet: status == "ready" || status == "resting", ring: usageButton.preferredWidth)
+            usageButton.isCompact = fit.compact
+            statusLabel.isHidden = onPage || !fit.showsStatus
+            let width = fit.compact ? AgentInkwellButton.compactWidth : usageButton.preferredWidth
+            usageButton.frame = NSRect(x: leftmostButton - 6 - width, y: 12, width: width, height: 24)
+            leftmostButton = usageButton.frame.minX
+        }
         let titleWidth = max(20, leftmostButton - 8 - titleX)
         // The status sits beside the title, clear of the title's underline.
         // (2026-12-14) The status keeps room for "working · 1:24" (in a narrow side pane it wrapped and showed only
         // "working ·"); the title gives way first, down to a short stub.
-        let statusWanted = min(110, ceil(statusLabel.attributedStringValue.size().width) + 4)
+        let statusWanted = statusLabel.isHidden ? 0 : min(110, ceil(statusLabel.attributedStringValue.size().width) + 4)
         let titleRoom = max(min(titleWidth * 0.7, 60), titleWidth - 6 - statusWanted)
         let titleText = min(titleRoom, ceil(titleLabel.attributedStringValue.size().width) + 6)
         titleLabel.frame = NSRect(x: titleX, y: 12, width: titleText, height: 20)

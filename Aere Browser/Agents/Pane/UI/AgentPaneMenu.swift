@@ -336,7 +336,13 @@ final class AgentPaneMenuView: FlippedDrawnView {
 
     private var contentHeight: CGFloat { placed(width: 200, apply: false) + 5 }
 
-    func height(forWidth width: CGFloat) -> CGFloat { min(Self.maxHeight, contentHeight) + AereTheme.compactShadowOffset }
+    /// (Inkwell) The usage menu is read, not picked from: it takes the height its rows need at the width they get (the
+    /// pane still bounds it), so Details doesn't end in the middle with nothing to say there's more.
+    func height(forWidth width: CGFloat) -> CGFloat {
+        guard name == "usage" else { return min(Self.maxHeight, contentHeight) + AereTheme.compactShadowOffset }
+        let inset: CGFloat = 6  // the scroll view sits 3 pt inside the card
+        return placed(width: width - AereTheme.compactShadowOffset - inset, apply: false) + 5 + inset + AereTheme.compactShadowOffset
+    }
 
     override func layout() {
         super.layout()
@@ -346,7 +352,14 @@ final class AgentPaneMenuView: FlippedDrawnView {
         let width = scroll.contentSize.width
         let y = placed(width: width, apply: true)
         content.frame = NSRect(x: 0, y: 0, width: width, height: y + 5)
+        // (Inkwell) In a pane too short for all of it, the scroller shows for a moment: there's more below.
+        if name == "usage", content.frame.height > scroll.contentSize.height + 1, flashedHeight != content.frame.height {
+            flashedHeight = content.frame.height
+            scroll.flashScrollers()
+        }
     }
+
+    private var flashedHeight: CGFloat = 0
 
     /// Lays the rows out top to bottom (tiles next to each other in one row); returns the bottom.
     @discardableResult

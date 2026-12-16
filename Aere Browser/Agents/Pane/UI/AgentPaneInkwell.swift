@@ -15,6 +15,7 @@
 import AereAgentKit
 import AppKit
 import Foundation
+import SwiftUI
 
 /// The ring in the header.
 final class AgentInkwellButton: FlippedDrawnView {
@@ -38,7 +39,7 @@ final class AgentInkwellButton: FlippedDrawnView {
 
     /// Shows `usage` (nil or nothing worth showing: the ring hides).
     func show(_ usage: AgentChatUsage?) {
-        let shows = usage.map(AgentInkwell.hasSomethingToShow) ?? false
+        let shows = usage.map { AgentInkwell.hasSomethingToShow($0) } ?? false
         let next = shows ? usage?.contextFraction : nil
         guard shows != hasUsage || next != fraction else { return }
         hasUsage = shows
@@ -51,7 +52,11 @@ final class AgentInkwellButton: FlippedDrawnView {
 
     var text: String { fraction.map { AgentInkwell.percent($0) } ?? "Usage" }
     private var font: NSFont { AereTheme.nsBodyFont(size: 11.5, weight: .semibold) }
+    /// The whole pill: the ring and its words.
     var preferredWidth: CGFloat { ceil((text as NSString).size(withAttributes: [.font: font]).width) + 6 + 15 + 5 + 9 }
+    /// Just the ring, for a header with no room for the words (they stay the accessibility value).
+    static let compactWidth: CGFloat = 24
+    var isCompact = false { didSet { if isCompact != oldValue { needsDisplay = true } } }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -74,7 +79,7 @@ final class AgentInkwellButton: FlippedDrawnView {
         ctx.setLineWidth(1.2)
         ctx.strokePath()
         // The ring: faint all round, inked as far as the context is full (clockwise from the top).
-        let ring = CGRect(x: 6, y: bounds.midY - 7.5, width: 15, height: 15).insetBy(dx: 1.3, dy: 1.3)
+        let ring = CGRect(x: isCompact ? bounds.midX - 7.5 : 6, y: bounds.midY - 7.5, width: 15, height: 15).insetBy(dx: 1.3, dy: 1.3)
         ctx.setLineWidth(2.4)
         ctx.addEllipse(in: ring)
         ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
@@ -88,6 +93,7 @@ final class AgentInkwellButton: FlippedDrawnView {
             ctx.setLineCap(.round)
             ctx.strokePath()
         }
+        guard !isCompact else { return }
         let label = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: fraction == nil ? AereTheme.Swatch.ink.resolved(dark: dark) : ink])
         let size = label.size()
         label.draw(at: NSPoint(x: ring.maxX + 6, y: bounds.midY - size.height / 2))
@@ -150,7 +156,8 @@ enum AgentInkwell {
 
     /// "resets 4:10 PM" today or tomorrow before this hour, else "resets Mon 9 AM"; nil when past or unknown.
     static func resets(_ date: Date?, now: Date = Date(), calendar: Calendar = .current) -> String? {
-        guard let date, date > now else { return nil }
+        // To the minute: agents send a window's end a second or so either side of it.
+        guard let date = date.map({ Date(timeIntervalSince1970: ($0.timeIntervalSince1970 / 60).rounded() * 60) }), date > now else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US")
         formatter.timeZone = calendar.timeZone

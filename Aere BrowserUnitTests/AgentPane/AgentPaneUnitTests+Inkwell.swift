@@ -78,6 +78,13 @@ extension AgentPaneUnitTests {
         ], to: &usage)
         XCTAssertEqual(usage.lastTurn?.total, 900)
         XCTAssertEqual(usage.lastTurnModels.map(\.model), ["m1"], "a model with nothing to report is left out")
+        // Claude Code's own `/context` (no model call) answers with zeros: the last real reply stays.
+        AgentChatUsageParsing.applyPromptAnswer([
+            "usage": ["totalTokens": 0, "inputTokens": 0, "outputTokens": 0, "cachedReadTokens": 0, "cachedWriteTokens": 0],
+            "_meta": ["quota": ["model_usage": [[String: Any]]()]],
+        ], to: &usage)
+        XCTAssertEqual(usage.lastTurn?.total, 900)
+        XCTAssertEqual(usage.lastTurnModels.map(\.model), ["m1"])
     }
 
     func testInkwellCodexRateLimitsAndTokenUsage() {
@@ -230,6 +237,30 @@ extension AgentPaneUnitTests {
             .contains { $0.id == AgentInkwell.contextCommandID })
     }
 
+    func testInkwellHeaderKeepsTheTitleAndAStatusThatMatters() {
+        func fit(_ room: CGFloat, status: CGFloat, quiet: Bool) -> [Bool] {
+            let fit = AgentPaneView.usageFit(room: room, title: 95, status: status, statusIsQuiet: quiet, ring: 54)
+            return [fit.compact, fit.showsStatus]
+        }
+        XCTAssertEqual(fit(400, status: 35, quiet: true), [false, true], "room for everything")
+        XCTAssertEqual(fit(178, status: 35, quiet: true), [false, false], "a side pane: 'ready' gives way, not the title")
+        XCTAssertEqual(fit(140, status: 35, quiet: true), [true, false], "narrower: the ring's words go too")
+        XCTAssertEqual(fit(178, status: 84, quiet: false), [true, true], "working: the time stays, the ring is just a ring")
+    }
+
+    func testInkwellUsageMenuIsAsTallAsItsRows() {
+        var usage = AgentChatUsage()
+        usage.contextUsed = 84_000
+        usage.contextSize = 200_000
+        usage.isSubscription = true
+        usage.cost = 3
+        usage.pools = [AgentChatUsage.Pool(id: "plan", label: "Plan usage", meters: [AgentChatUsage.Meter(id: "a", label: "Weekly limit", usedPercent: 3)])]
+        usage.lastTurn = AgentChatUsage.Tokens(total: 90_000, input: 2_000, output: 6_000, thought: 1_500, cacheRead: 80_000, cacheWrite: 2_000)
+        let items = AgentInkwell.items(usage, agent: "Claude Code", details: true, offersContextCommand: true)
+        XCTAssertGreaterThan(AgentPaneMenuView(name: "usage", items: items).height(forWidth: 340), AgentPaneMenuView.maxHeight)
+        XCTAssertLessThanOrEqual(AgentPaneMenuView(name: "options", items: items).height(forWidth: 340), AgentPaneMenuView.maxHeight + 10)
+    }
+
     func testInkwellFormatting() {
         XCTAssertEqual(AgentInkwell.count(950), "950")
         XCTAssertEqual(AgentInkwell.count(1_500), "1.5k")
@@ -247,6 +278,7 @@ extension AgentPaneUnitTests {
         XCTAssertNil(AgentInkwell.resets(now.addingTimeInterval(-1), now: now, calendar: calendar), "a past reset says nothing")
         XCTAssertEqual(AgentInkwell.resets(now.addingTimeInterval(4 * 3600 + 600), now: now, calendar: calendar), "resets 4:10 AM")
         XCTAssertEqual(AgentInkwell.resets(now.addingTimeInterval(3 * 86400 + 9 * 3600), now: now, calendar: calendar), "resets Mon 9 AM")
+        XCTAssertEqual(AgentInkwell.resets(now.addingTimeInterval(4 * 3600 - 1), now: now, calendar: calendar), "resets 4 AM", "a second early is the hour")
         XCTAssertEqual(AgentInkwell.tone(0.5), .ink)
         XCTAssertEqual(AgentInkwell.tone(0.85), .warningText)
         XCTAssertEqual(AgentInkwell.tone(0.96), .accent)

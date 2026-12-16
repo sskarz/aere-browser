@@ -220,9 +220,11 @@ nonisolated public enum AgentChatUsageParsing {
         }
     }
 
-    /// Applies `session/prompt`'s answer: its `usage` (the turn) and the by-model rows of `_meta.quota`.
+    /// Applies `session/prompt`'s answer: its `usage` (the turn) and the by-model rows of `_meta.quota`. A turn that used
+    /// no tokens (Claude Code answers its own `/context` without the model, and reports zeros) isn't a reply: the last
+    /// real one stays.
     public static func applyPromptAnswer(_ answer: [String: Any], to usage: inout AgentChatUsage) {
-        guard let turn = acpTokens(answer["usage"]) else { return }
+        guard let turn = acpTokens(answer["usage"]), turn.total > 0 else { return }
         usage.lastTurn = turn
         let rows = ((answer["_meta"] as? [String: Any])?["quota"] as? [String: Any])?["model_usage"] as? [[String: Any]] ?? []
         usage.lastTurnModels = rows.prefix(maxModels).compactMap { row in
@@ -287,7 +289,7 @@ nonisolated public enum AgentChatUsageParsing {
     }
 
     /// "5-hour limit", "Weekly limit" from a window's length in minutes.
-    static func windowName(_ minutes: Int?) -> String {
+    public static func windowName(_ minutes: Int?) -> String {
         guard let minutes, minutes > 0 else { return "Limit" }
         switch minutes {
         case 10_080: return "Weekly limit"
