@@ -543,10 +543,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// the selection has moved and woken. Each notification rebuilt every window's sidebar and page card, and a close
     /// made one or two (the row going, an emptied Today folder going) before this window rebuilt both again.
     private func closeOrArchive(_ change: () -> Void) {
-        let told = workspace.notifications
+        let told = workspace.windowNotifyCount
         workspace.performBatch(change)
         // `workspaceDidChange` already reloaded the sidebar and the selection; a change that told nobody still shows here.
-        guard workspace.notifications == told else { return }
+        guard workspace.windowNotifyCount == told else { return }
         reloadSidebar()
         refreshSelection()
     }

@@ -77,7 +77,7 @@ extension PerfAndDeadCodeE2ETests {
                 browser.closeTab(id: id)
                 closeFlush(window)
             })
-            XCTAssertNil(workspace.items[parent], "the emptied folder stays")
+            XCTAssertNil(workspace.items[parent], "the emptied folder goes")
             closeSpin(0.03)
         }
         XCTAssertEqual(browser.selectedItemID, shown.id)
