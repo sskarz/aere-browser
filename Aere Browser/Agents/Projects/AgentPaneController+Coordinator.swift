@@ -137,8 +137,11 @@ extension AgentPaneController {
     /// (2026-12-16) A reopened chat's saved rows, drawn with it (never an empty box, or the agent's own replay, first).
     private func showSaved(_ entries: [ProjectChatRecord.Entry], in chat: AgentPaneChat) {
         chat.restoredEntries = ProjectChatStore.kinds(entries)
-        chat.showSavedEntries(drawn: chat === self.chat)
-        if chat === self.chat { refreshAll() }
+        chat.showSavedEntries(drawn: chat === self.chat || chat === panelThread)
+        if chat === self.chat { refreshAll() } else if chat === panelThread {
+            threadPane?.refreshAll()
+            threadPane?.restoreDraft()
+        }
     }
 
     // MARK: The project's page
@@ -175,6 +178,7 @@ extension AgentPaneController {
     /// and the coordinator's first box is the project's empty state ("What should we work on in Aere Docs?").
     func refreshProjectPage() {
         guard let pane = view else { return }
+        if isThreadPane { return refreshThreadPage(pane) }
         // (2026-12-16) With no chat yet (it is starting, or in another window) the page has its one header all the same.
         guard isDesk, let browser, let space = browser.openProjectID, chat.map({ $0.projectSpaceID == space }) ?? true,
               let project = AereProjects.project(space) else {
@@ -231,6 +235,49 @@ extension AgentPaneController {
         }
     }
 
+    // MARK: Threads in the panel (2026-12-16)
+
+    /// `chat` is a thread of the project whose page is on screen: it opens in the page's panel, never in the chat side
+    /// (that is strictly the coordinator's).
+    func belongsInPanel(_ chat: AgentPaneChat) -> Bool {
+        guard !isThreadPane, isDesk, let project = browser?.openProjectID else { return false }
+        return chat.projectSpaceID == project && !chat.isCoordinator
+    }
+
+    /// Opens `chat` in the panel (shown first if hidden). The coordinator's chat stays on the chat side, or comes back to
+    /// it. Nothing wakes: a resting thread starts again with the person's next message.
+    func showInPanel(_ chat: AgentPaneChat, focuses: Bool = true) {
+        guard belongsInPanel(chat), let browser, let project = browser.openProject else { return }
+        setPanelThread(chat)
+        // The chat side showed this thread (or another project's chat, or nothing yet): the coordinator's.
+        if self.chat.map({ $0 === chat || $0.projectSpaceID != project.id }) ?? !coordinatorIsElsewhere {
+            returnToCoordinator(of: project)
+        }
+        browser.threadOpenedInPanel()
+        if focuses { threadPane?.focusComposer() }
+        ProjectSpaces.changed()
+    }
+
+    /// Back to the panel's list.
+    func closePanelThread() {
+        guard panelThread != nil else { return }
+        setPanelThread(nil)
+        browser?.refreshProjectDesk()
+        ProjectSpaces.changed()
+    }
+
+    private func refreshThreadPage(_ pane: AgentPaneView) {
+        guard let chat, let project = AereProjects.project(chat.projectSpaceID) else { return }
+        pane.projectPage = .init(name: project.name, icon: project.icon, agent: "", isCoordinator: false, folderLine: "",
+                                 isArchived: project.isArchived)
+        pane.composer.setAccessibilityLabel("Reply in \(BrowserWindowController.threadTitle(chat))")
+        if project.isArchived {
+            pane.composer.placeholder = "This project is archived. Unarchive it to carry on."
+        } else if chat.phase == .ready || chat.phase == .resting {
+            pane.composer.placeholder = "Reply in thread…"
+        }
+    }
+
     // MARK: Cards
 
     /// (2026-12-14) A thread's question answered in the person's own words on its card.
@@ -251,17 +298,22 @@ extension AgentPaneController {
         cardActions += 1
         func openThread(_ key: UUID?) {
             guard let key, let thread = ProjectSpaces.allChats.first(where: { $0.projectKey == key && $0.phase != .closed }) else {
+                // (2026-12-16) Asleep since a restart, or resolved: its row in the panel opens it, so does its name here.
+                if let key, let project = chat?.projectSpaceID, ProjectDeletion.shownRecords(in: project).contains(where: { $0.key == key }) {
+                    browser?.openThreadsPanelRow(.saved(key))
+                    return
+                }
                 browser?.rootView.pageNotice.show("That thread has ended.", kind: .info)
                 return
             }
             browser?.openProjectThread(ObjectIdentifier(thread))
         }
         switch card.kind {
-        case .threadStarted(let thread, _, _, _):
+        case .threadStarted(let thread, _, _, _), .asked(let thread, _, _):
             openThread(thread)
         case .report(let thread, _, _), .ended(let thread, _, _, _):
             openThread(thread)
-        case .catchUp:
+        case .catchUp, .reportedBack:
             break
         case .artifact(let artifact):
             if action == "manage" { browser?.showLibrary(section: .artifacts); return }

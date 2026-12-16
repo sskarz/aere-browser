@@ -73,10 +73,8 @@ final class AgentPaneUserRow: AgentPaneRowView {
     private func apply() {
         guard case .user(let message, let names) = entry.kind else { return }
         // (PR 97 review) Exactly the text the agent got (an agent's message starts with Aere's "From …" line).
-        // (Play-test) Aere's thread updates show short: which threads, how they ended (the coordinator got the
-        // outcomes, fenced; the person has the ended cards for those).
-        text.stringValue = entry.from == AgentPaneChat.aereNoteSource ? ProjectInbox.shownNote(message)
-            : AgentPaneChat.sentText(message, from: entry.from)
+        // (Aere's thread updates are a quiet line: `ProjectNoteLineRow`.)
+        text.stringValue = AgentPaneChat.sentText(message, from: entry.from)
         // (Project Spaces, step 3) Who sent it, under the bubble, when the bubble doesn't already start with it.
         let fromLine = AgentPaneChat.isAgentSource(entry.from) ? nil : entry.from.map { "From \($0)" }
         context.stringValue = [fromLine, names.map { "with \($0)" }].compactMap { $0 }.joined(separator: " · ")
@@ -935,6 +933,9 @@ final class AgentPaneWorkingView: FlippedView {
         didSet { if isWaiting != oldValue { updateAnimations() } }
     }
 
+    /// (2026-12-16) Said instead of a playful phrase ("Reading what t2 found").
+    var reading: String?
+
     /// What the agent does, in plain words ("reading files", "waiting for you"; tests read this).
     private(set) var phrase = ""
     /// (Progress phrases) The playful phrase written while the agent works ("Doodling…"), a new random one every
@@ -962,7 +963,7 @@ final class AgentPaneWorkingView: FlippedView {
                 playfulPhrase = next
                 playfulSince = Date()
             }
-            hand = playfulPhrase ?? phrase
+            hand = reading ?? playfulPhrase ?? phrase
             let time = seconds.map { $0 < 60 ? "\($0) s" : String(format: "%d:%02d", $0 / 60, $0 % 60) }
             detail = [phrase, time].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             timeOnly = time ?? ""
@@ -1056,8 +1057,14 @@ final class AgentPaneTranscriptView: NSScrollView {
     var onCardAction: ((AgentPaneCard, String) -> Void)?
     /// (2026-12-14) A question card answered in the person's own words.
     var onCardWords: ((AgentPaneCard, [String]) -> Void)?
+    /// (2026-12-16) Notes between the coordinator and its threads that came just now, with the row whose line has them.
+    var onNotes: (([ProjectNoteLine.Thread], ProjectNoteLineRow) -> Void)?
     static let rowGap: CGFloat = 10
     static let inset: CGFloat = 14
+    /// (2026-12-16, project page like Claude Projects) Where the rows go across a scroll view wider than them: the
+    /// wheel works, and the scroller sits, in the margins too. Nil: the whole width, inset.
+    var column: Column? { didSet { if column != oldValue { needsLayout = true } } }
+    struct Column: Equatable { var x: CGFloat; var width: CGFloat }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1086,8 +1093,11 @@ final class AgentPaneTranscriptView: NSScrollView {
         rows.forEach { $0.removeFromSuperview() }
         rows = []
         heights = []
+        isReloading = true
         apply(entries, changed: IndexSet(integersIn: 0..<entries.count))
+        isReloading = false
     }
+    private var isReloading = false
 
     /// Updates the rows at `changed` (appending new ones) and moves the rest.
     func apply(_ entries: [AgentPaneEntry], changed: IndexSet) {
@@ -1095,13 +1105,16 @@ final class AgentPaneTranscriptView: NSScrollView {
         // opened tool step above had scrolled the bottom out of view.
         let sentNow = changed.contains { index in
             guard index >= rows.count, index < entries.count, case .user = entries[index].kind else { return false }
-            return true
+            return entries[index].from != AgentPaneChat.aereNoteSource  // (nobody sent that one: it doesn't move the view)
         }
+        let known = rows.count
+        var notesChanged = false
         let follow = isAtBottom || rows.isEmpty || sentNow
         let width = rowWidth
         for index in changed.sorted() where index < entries.count {
             let entry = entries[index]
-            if index < rows.count, Self.sameKind(rows[index].entry.kind, entry.kind) {
+            if index >= rows.count || ProjectNoteLine.isNote(entry) { notesChanged = true }
+            if index < rows.count, Self.sameRow(rows[index].entry, entry) {
                 rows[index].update(entry)
             } else if index < rows.count {
                 rows[index].removeFromSuperview()
@@ -1114,8 +1127,34 @@ final class AgentPaneTranscriptView: NSScrollView {
             heights[index] = rows[index].height(forWidth: width)
             measuredRows += 1
         }
+        let arrived = notesChanged ? layOutNotes(entries, width: width, from: known) : []
         place()
         if follow { scrollToBottom() }
+        if !isReloading { for (threads, row) in arrived { onNotes?(threads, row) } }
+    }
+
+    /// Gives each note row its line (or none, when a line above has it), and the threads of the entries from `known` on.
+    private func layOutNotes(_ entries: [AgentPaneEntry], width: CGFloat, from known: Int) -> [([ProjectNoteLine.Thread], ProjectNoteLineRow)] {
+        guard rows.contains(where: { $0 is ProjectNoteLineRow }) else { return [] }
+        let lines = ProjectNoteLine.lines(entries)
+        var arrived: [([ProjectNoteLine.Thread], ProjectNoteLineRow)] = []
+        for (index, row) in rows.enumerated() {
+            guard let row = row as? ProjectNoteLineRow else { continue }
+            let line = lines[index]
+            if row.line != line {
+                row.line = line
+                heights[index] = row.height(forWidth: width)
+            }
+            let new = (line?.threads ?? []).filter { thread in
+                line?.kind != .caughtUp && entries[min(known, entries.count)...].contains { $0.id == thread.entry }
+            }
+            if !new.isEmpty { arrived.append((new, row)) }
+        }
+        return arrived
+    }
+
+    private static func sameRow(_ a: AgentPaneEntry, _ b: AgentPaneEntry) -> Bool {
+        sameKind(a.kind, b.kind) && ProjectNoteLine.isNote(a) == ProjectNoteLine.isNote(b)
     }
 
     private static func sameKind(_ a: AgentPaneEntry.Kind, _ b: AgentPaneEntry.Kind) -> Bool {
@@ -1131,6 +1170,10 @@ final class AgentPaneTranscriptView: NSScrollView {
     private func makeRow(_ entry: AgentPaneEntry) -> AgentPaneRowView {
         let row: AgentPaneRowView
         switch entry.kind {
+        case _ where ProjectNoteLine.isNote(entry):
+            let note = ProjectNoteLineRow(entry: entry)
+            note.onOpen = { [weak self] card in self?.onCardAction?(card, "open") }
+            row = note
         case .user: row = AgentPaneUserRow(entry: entry)
         case .agent: row = AgentPaneAgentRow(entry: entry)
         case .activity: row = AgentPaneActivityRow(entry: entry)
@@ -1161,18 +1204,24 @@ final class AgentPaneTranscriptView: NSScrollView {
         return row
     }
 
-    private var rowWidth: CGFloat { max(60, contentSize.width - 2 * Self.inset) }
+    private var rowX: CGFloat { column.map { max(0, $0.x) } ?? Self.inset }
+    private var rowWidth: CGFloat {
+        guard let column else { return max(60, contentSize.width - 2 * Self.inset) }
+        return max(60, min(column.width, contentSize.width - rowX))
+    }
 
     private func place() {
-        let width = rowWidth
+        let width = rowWidth, x = rowX
         var y: CGFloat = Self.inset
         for (index, row) in rows.enumerated() {
-            let frame = NSRect(x: Self.inset, y: y, width: width, height: heights[index])
+            let frame = NSRect(x: x, y: y, width: width, height: heights[index])
             if row.frame != frame { row.frame = frame }
+            // A note that is part of a line above takes no room.
+            if heights[index] == 0, row is ProjectNoteLineRow { continue }
             y += heights[index] + Self.rowGap
         }
         if !working.isHidden {
-            let frame = NSRect(x: Self.inset, y: y, width: width, height: AgentPaneWorkingView.height)
+            let frame = NSRect(x: x, y: y, width: width, height: AgentPaneWorkingView.height)
             if working.frame != frame { working.frame = frame }
             y += AgentPaneWorkingView.height + Self.rowGap
         }
@@ -1190,7 +1239,8 @@ final class AgentPaneTranscriptView: NSScrollView {
     /// (2026-12-14) Whether the end was in view before the last change of size (a permission card or the plan coming
     /// up shrinks the transcript from below: the end stays in view, not under the card).
     private var followAfterResize: Bool?
-    private var laidOutHeight: CGFloat = 0
+    private var laidOutSize: NSSize = .zero
+    private var laidOutX: CGFloat = 0
 
     override func setFrameSize(_ newSize: NSSize) {
         let heightChanges = newSize.height != frame.height
@@ -1204,15 +1254,18 @@ final class AgentPaneTranscriptView: NSScrollView {
         let width = rowWidth
         let pending = followAfterResize
         followAfterResize = nil
-        let heightChanged = abs(contentSize.height - laidOutHeight) > 0.5
-        laidOutHeight = contentSize.height
+        let size = contentSize
+        // The same column somewhere else (the panel was dragged): the rows only move.
+        let moved = abs(size.height - laidOutSize.height) > 0.5 || abs(size.width - laidOutSize.width) > 0.5 || rowX != laidOutX
+        laidOutSize = size
+        laidOutX = rowX
         if abs(width - laidOutWidth) > 0.5 {
             laidOutWidth = width
             let follow = pending ?? isAtBottom
             heights = rows.map { $0.height(forWidth: width) }
             place()
             if follow { scrollToBottom() }
-        } else if heightChanged {
+        } else if moved {
             place()
             if pending ?? false { scrollToBottom() }
         }
@@ -1229,6 +1282,9 @@ final class AgentPaneTranscriptView: NSScrollView {
         place()
         if follow { scrollToBottom() }
     }
+
+    /// (2026-12-16) The note lines on show (tests).
+    var noteRows: [ProjectNoteLineRow] { rows.compactMap { $0 as? ProjectNoteLineRow }.filter { $0.line != nil } }
 
     /// (PR 4) The card rows (tests).
     var cardRows: [AgentPaneCardRow] { rows.compactMap { $0 as? AgentPaneCardRow } }

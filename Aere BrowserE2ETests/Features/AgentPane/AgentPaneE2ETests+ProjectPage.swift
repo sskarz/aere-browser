@@ -59,13 +59,15 @@ extension AgentPaneE2ETests {
         let desk = controller.projectDesk
         let header = desk.header
 
-        // One 52 pt header: stamp, name ⌄ (the project menu), the panel button and ×. No second title row.
+        // One 52 pt header: stamp, name ⌄ (the project menu). No second title row, and no ×: the sidebar and ⌘W leave. The
+        // panel button is in the panel's own band while it shows.
         XCTAssertEqual(header.frame.height, 52)
         XCTAssertEqual(header.nameButton.title, "Aere Docs")
-        for id in ["aere.project.header.menu", "aere.project.header.panel", "aere.project.header.close"] {
+        for id in ["aere.project.header.menu", "aere.threads.panel", "aere.threads.expand", "aere.threads.newThread"] {
             XCTAssertNotNil(driver.findView(identifier: id, in: window), id)
         }
-        XCTAssertTrue(header.backButton.isHidden)
+        XCTAssertNil(driver.findView(identifier: "aere.project.header.close", in: window))
+        XCTAssertTrue(header.panelButton.isHidden, "the panel has it")
         XCTAssertTrue(header.needsYouPill.isHidden, "nothing needs the person")
         let pane = try XCTUnwrap(controller.agentPaneController.view)
         XCTAssertTrue(pane.titleLabel.isHidden || pane.titleLabel.stringValue.isEmpty, "the pane's own title row is gone")
@@ -84,9 +86,9 @@ extension AgentPaneE2ETests {
         XCTAssertNil(add.row("aere.agentPane.add.folder"))
         pane.closeMenu()
 
-        // The panel: 340 pt, Threads | Context, +, search, and the empty line.
+        // The panel: 440 pt, Threads | Context, +, search, and the empty line.
         let panel = desk.threadsPanel
-        XCTAssertEqual(panel.frame.width, 340, accuracy: 1)
+        XCTAssertEqual(panel.frame.width, 440, accuracy: 1)
         XCTAssertTrue(panel.threadsTab.isSelected)
         XCTAssertEqual(panel.search.placeholderAttributedString?.string ?? panel.search.placeholderString, "Search threads and artifacts")
         XCTAssertEqual(panel.search.identifier?.rawValue, "aere.threads.search")
@@ -96,9 +98,6 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(panel.newThreadCard.isHidden, "New thread opens the card")
         panel.closeNewThreadCard()
 
-        // The chat column: at most 720 pt, centred.
-        let column = pane.transcript.convert(pane.transcript.bounds, to: nil)
-        XCTAssertLessThanOrEqual(column.width, 720 + 1)
         await paneSnapshot(window, "agent-experience-a-empty-light")
         await paneSnapshot(window, "agent-experience-a-empty-dark")
     }
@@ -168,14 +167,14 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panel.query, "")
         XCTAssertEqual(panel.shownRows.count, 1)
 
-        // (Play-test) Return in the field opens the first match; Esc goes back to the coordinator.
+        // (Play-test) Return in the field opens the first match; Esc goes back to the list.
         panel.setQuery("faq")
         XCTAssertTrue(panel.control(panel.search, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
-        _ = await waitUntil(timeout: 2) { controller.projectDesk.header.model.thread != nil }
-        XCTAssertTrue(controller.projectDesk.header.threadButton.title.hasPrefix("t1 · "), controller.projectDesk.header.threadButton.title)
+        _ = await waitUntil(timeout: 2) { panel.showsThread }
+        XCTAssertTrue(panel.threadBar.titleLabel.stringValue.hasPrefix("t1 · "), panel.threadBar.titleLabel.stringValue)
         XCTAssertTrue(controller.projectPageEscape())
-        _ = await waitUntil(timeout: 2) { controller.projectDesk.header.model.thread == nil }
-        XCTAssertNil(controller.projectDesk.header.model.thread)
+        _ = await waitUntil(timeout: 2) { !panel.showsThread }
+        XCTAssertFalse(panel.showsThread)
         panel.setQuery("")
 
         // ⌥⌘F focuses search; Esc clears it, then goes back to the composer. ⌥⌘P hides and shows the panel.
@@ -200,7 +199,7 @@ extension AgentPaneE2ETests {
         _ = try await paneCoordinator(controller, space.id)
         controller.refreshProjectDesk()
         let desk = controller.projectDesk
-        desk.threadsPanel.onWidthChanged?(600)
+        desk.threadsPanel.onWidthChanged?(900)
         XCTAssertEqual(desk.panelWidth, ProjectThreadsPanel.maxWidth)
         desk.threadsPanel.onWidthChanged?(100)
         XCTAssertEqual(desk.panelWidth, ProjectThreadsPanel.minWidth)
