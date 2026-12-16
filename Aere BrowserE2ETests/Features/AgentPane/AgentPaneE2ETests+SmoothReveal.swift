@@ -4,7 +4,8 @@ import AppKit
 import XCTest
 
 /// (2026-12-14, smooth reveal) Line-sized chunks (Antigravity sends ~70 characters every ~150 ms) are typed out word
-/// by word over the time until the next chunk; token-sized chunks (Claude Code) show at once as before. Only text that
+/// by word over the time until the next chunk; (2026-12-16) token-sized chunks (Claude Code) are paced too, so text flows
+/// a few characters a frame instead of in bursts. Only text that
 /// arrived is shown, every character of it, in the agent's order (a tool call between two lines stays between them),
 /// and all of it is on screen when the turn ends.
 extension AgentPaneE2ETests {
@@ -37,7 +38,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(text.contains(expected), "every character, with the tool call between the lines it came between:\n\(text)")
     }
 
-    func testSmoothRevealLeavesTokenSizedChunksAlone() async throws {
+    func testSmoothRevealPacesTokenSizedChunksToo() async throws {
         AgentPaneChat.smoothReveal = true
         defer { AgentPaneChat.smoothReveal = false }
         let rig = paneRig()
@@ -50,7 +51,8 @@ extension AgentPaneE2ETests {
         try await paneSend("hello reveal", controller: controller, window: window)
         let finished = await paneWaitTurn(controller)
         XCTAssertTrue(finished)
-        XCTAssertEqual(chat.revealStepCount, 0, "chunks of 24 characters or fewer show as they arrive")
+        XCTAssertGreaterThan(chat.revealStepCount, 0, "small chunks flow out too")
+        XCTAssertEqual(chat.pendingRevealCharacters, 0, "everything is on screen when the turn ends")
         XCTAssertTrue(paneTranscriptText(controller).contains("A: You said: hello reveal."))
     }
 
@@ -73,6 +75,53 @@ extension AgentPaneE2ETests {
         chat.close()
         XCTAssertEqual(chat.pendingRevealCharacters, 0)
         XCTAssertEqual(shownAnswer(chat), FakePaneChatClient.sampleLines[0])
+    }
+
+    /// (2026-12-16, smooth streaming) While an answer streams, no Markdown syntax is ever drawn (no `**` before the
+    /// bold appears, no `#`, no table row as a paragraph of pipes); once it ends, the row keeps the answer as sent.
+    func testStreamingAnswerNeverDrawsRawMarkdown() async throws {
+        AgentPaneChat.smoothReveal = true
+        AgentPaneChat.settlesStreamingText = true
+        defer {
+            AgentPaneChat.smoothReveal = false
+            AgentPaneChat.settlesStreamingText = false
+        }
+        let rig = paneRig()
+        rig.launcher.chunkDelay = 0.03
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller)
+        let chat = try XCTUnwrap(controller.agentPaneController.chat)
+
+        try await paneSend("[markdown]", controller: controller, window: window)
+        _ = await waitUntil(timeout: 5, pollIntervalMilliseconds: 5) { chat.chunkCount > 0 }
+        var frames = 0
+        var streamingFrames = 0
+        while chat.phase == .running, frames < 1_000 {
+            frames += 1
+            window.layoutIfNeeded()
+            if let row = lastAnswerRow(pane) {
+                if chat.entries.last?.isStreaming == true { streamingFrames += 1 }
+                for view in row.markdown.blockViews {
+                    guard let text = view as? AgentPaneTextBlockView else { continue }
+                    for raw in ["**", "](", "# ", "| ", "``"] {
+                        XCTAssertFalse(text.string.contains(raw), "\(raw) drawn while streaming: \(text.string)")
+                    }
+                }
+            }
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        XCTAssertGreaterThan(streamingFrames, 5, "the answer was seen while it streamed")
+        _ = await paneWaitTurn(controller)
+        _ = await waitUntil(timeout: 3) { self.lastAnswerRow(pane)?.text == FakePaneChatClient.sampleMarkdown }
+        let row = try XCTUnwrap(lastAnswerRow(pane))
+        XCTAssertEqual(row.text, FakePaneChatClient.sampleMarkdown, "the finished row is the answer as sent")
+        XCTAssertFalse(chat.entries.contains { $0.isStreaming }, "nothing is left streaming")
+        XCTAssertTrue(row.markdown.blockViews.contains { $0 is AgentPaneTableBlockView })
+    }
+
+    private func lastAnswerRow(_ pane: AgentPaneView) -> AgentPaneAgentRow? {
+        pane.transcript.rows.last { $0 is AgentPaneAgentRow } as? AgentPaneAgentRow
     }
 
     /// The answer text on screen so far (every answer row, joined).

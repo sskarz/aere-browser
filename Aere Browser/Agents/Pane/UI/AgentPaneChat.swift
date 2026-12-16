@@ -51,6 +51,9 @@ struct AgentPaneEntry: Equatable {
     var attachments: [AgentPaneAttachment] = []
     /// (Project Spaces, step 3) Who sent a `.user` message when it wasn't the person ("From the coordinator").
     var from: String? = nil
+    /// (2026-12-16, smooth streaming) An `.agent` answer that is still coming: drawn through
+    /// `AgentPaneStreamingMarkdown.settled` (no half-parsed Markdown) with new words fading in.
+    var isStreaming = false
 }
 
 /// A run of thoughts and tool calls ("Used 4 tools · thought 6 s"), expandable to every tool's title, input and output.
@@ -247,6 +250,11 @@ final class AgentPaneChat {
     static var smoothReveal = !AereBuildIdentity.isXCTestHostProcess
     /// A chunk up to this many characters shows at once when nothing waits (Claude Code's token-sized chunks).
     static let revealBurstCharacters = 24
+    /// (2026-12-16) Every chunk is paced, also token-sized ones (Claude Code's ~15 characters every ~50 ms), so text
+    /// flows a few characters each frame instead of in bursts. Off: chunks up to `revealBurstCharacters` show at once.
+    static var paceEveryChunk = true
+    /// (2026-12-16) The answer still streaming is drawn without half-parsed Markdown (`AgentPaneStreamingMarkdown`).
+    static var settlesStreamingText = !AereBuildIdentity.isXCTestHostProcess
     /// Text that arrived is shown within about this long (the reveal speeds up to keep to it).
     static let revealMaxDelay: TimeInterval = 0.25
     /// How often waiting text is revealed (one 60 Hz frame).
@@ -348,6 +356,8 @@ final class AgentPaneChat {
     private var dirty = IndexSet()
     private var needsReload = false
     private var flushScheduled = false
+    /// (2026-12-16) An entry is `isStreaming` (cheap check for `endStreamingReply`).
+    private var hasStreamingReply = false
     /// Entries dropped from the front so far (#1738).
     private(set) var droppedEntries = 0
     /// Agent entries that reached `maxReplyCharacters` (their later chunks are dropped).
@@ -1409,6 +1419,7 @@ final class AgentPaneChat {
 
     private func endTurn(outcome: TurnOutcome) {
         revealAll()
+        endStreamingReply()
         // (2026-12-14) The monitor stops saying what the agent was doing (its session, and the command line its agent used).
         if let id = openSessionID { AgentAttentionModel.shared.turnEnded(id) }
         if let pid = agentProcessIdentifier {
@@ -1949,8 +1960,16 @@ final class AgentPaneChat {
 
     private func appendEntry(_ kind: AgentPaneEntry.Kind) {
         // (Smooth reveal) A new row of another kind comes after the answer text that arrived before it.
-        if case .agent = kind {} else { revealAll() }
-        entries.append(AgentPaneEntry(id: nextEntryID, kind: kind))
+        if case .agent = kind {} else {
+            revealAll()
+            endStreamingReply()
+        }
+        var entry = AgentPaneEntry(id: nextEntryID, kind: kind)
+        if case .agent = kind, Self.settlesStreamingText, phase == .running, !isReplayingHistory {
+            entry.isStreaming = true
+            hasStreamingReply = true
+        }
+        entries.append(entry)
         nextEntryID += 1
         if case .agent(let text) = kind { lastReplyLength = text.utf16.count }
         markDirty(entries.count - 1)
@@ -2104,7 +2123,7 @@ final class AgentPaneChat {
             appendReply(text)
             return
         }
-        if revealBacklog.isEmpty, text.utf16.count <= Self.revealBurstCharacters {
+        if !Self.paceEveryChunk, revealBacklog.isEmpty, text.utf16.count <= Self.revealBurstCharacters {
             appendReply(text)
             return
         }
@@ -2149,6 +2168,8 @@ final class AgentPaneChat {
         revealBacklogCount = revealBacklog.isEmpty ? 0 : max(0, revealBacklogCount - take - extra)
         revealStepCount += 1
         appendReply(piece)
+        // (2026-12-16) Drawn in this frame, not up to a frame later (two unsynced 60 Hz timers made uneven steps).
+        if flushScheduled { flush() }
         if revealBacklog.isEmpty {
             lastRevealAt = nil
         } else {
@@ -2162,6 +2183,16 @@ final class AgentPaneChat {
         let rest = revealBacklog
         clearReveal()
         appendReply(rest)
+    }
+
+    /// (2026-12-16) The answer that was streaming is finished: it is drawn from the agent's text as it is.
+    private func endStreamingReply() {
+        guard hasStreamingReply else { return }
+        hasStreamingReply = false
+        for index in entries.indices.reversed() where entries[index].isStreaming {
+            entries[index].isStreaming = false
+            markDirty(index)
+        }
     }
 
     private func clearReveal() {
@@ -2434,6 +2465,8 @@ final class AgentPaneChat {
         contentAfterWake = nil
         queuedMessages = []
         releaseSlot()
+        revealAll()
+        endStreamingReply()
         setPhase(.closed)
         settleMessage(arrived: false)
         shutDownAgent()
