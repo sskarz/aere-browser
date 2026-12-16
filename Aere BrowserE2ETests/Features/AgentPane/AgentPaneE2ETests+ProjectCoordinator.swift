@@ -507,7 +507,10 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { thread.phase == .ready && thread.pendingPermission == nil }
         let client = try XCTUnwrap(rig.launcher.clients.first { $0.prompts.contains { $0.first.map { if case .text(let t) = $0 { t == "[ask] third" } else { false } } ?? false } })
         XCTAssertEqual(client.answers.last, .selected(optionID: "allow"), "allow once, never the agent's allow-always")
-        XCTAssertEqual(ProjectCoordinator.allowedKinds(in: space.id), ["execute:ls -la"])
+        // (SEC-C6) The command is tied to the folder the thread works in (the fake agent's input names none).
+        let threadFolder = try XCTUnwrap(thread.sessionWorkingFolder ?? thread.workplace.workingFolder?.path)
+        let savedRule = "execute:ls -la" + ProjectCoordinator.folderSeparator + threadFolder
+        XCTAssertEqual(ProjectCoordinator.allowedKinds(in: space.id), [savedRule])
         guard case .permission(_, _, _, _, _, _, let always)? = coordinator.card(third.id)?.kind else { return XCTFail() }
         XCTAssertEqual(always, "Always allowed in this project")
         XCTAssertTrue(thread.send("[ask] fourth", context: [], contextNames: nil))
@@ -521,8 +524,8 @@ extension AgentPaneE2ETests {
         controller.refreshProjectDesk()
         let context = controller.projectDesk.threadsPanel.context
         let allowedRow = try XCTUnwrap(context.allowedRows.first)
-        XCTAssertEqual(allowedRow.rule.name, "Run `ls -la`")
-        XCTAssertEqual(allowedRow.revokeButton.identifier?.rawValue, "aere.context.allowed.execute:ls -la.revoke")
+        XCTAssertTrue(allowedRow.rule.name.hasPrefix("Run `ls -la` in "), allowedRow.rule.name)
+        XCTAssertEqual(allowedRow.revokeButton.identifier?.rawValue, "aere.context.allowed.\(savedRule).revoke")
         allowedRow.revokeButton.performClick(nil)
         controller.projectDesk.threadsPanel.select(.threads)
         XCTAssertTrue(ProjectCoordinator.allowedKinds(in: space.id).isEmpty, "taken back")
@@ -554,6 +557,16 @@ extension AgentPaneE2ETests {
                           ProjectCoordinator.rule(for: asking("execute", detail: #"{"command":["ls","a","b"]}"#)))
         XCTAssertEqual(ProjectCoordinator.kindName("execute:npm test\u{1F}/a"), "Run `npm test` in /a")
         XCTAssertEqual(ProjectCoordinator.rule(for: asking("read")), "read")
+
+        // (SEC-C6) A command rule saved for another folder, or one saved with no folder (before 2026-12-16), doesn't
+        // hold in this thread's folder: the command is asked again.
+        let npm = asking("execute", detail: #"{"command":"npm test"}"#)
+        XCTAssertEqual(ProjectCoordinator.rule(for: npm, in: thread), "execute:npm test" + ProjectCoordinator.folderSeparator + threadFolder)
+        ProjectCoordinator.allow("execute:npm test", in: space.id)
+        ProjectCoordinator.allow("execute:npm test" + ProjectCoordinator.folderSeparator + "/elsewhere", in: space.id)
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: npm, in: thread), "not from a rule for another folder or none")
+        ProjectCoordinator.revoke("execute:npm test", in: space.id)
+        ProjectCoordinator.revoke("execute:npm test" + ProjectCoordinator.folderSeparator + "/elsewhere", in: space.id)
 
         // A kind rule holds only for the project's own files, and only while the thread works on the person's words.
         ProjectCoordinator.allow("read", in: space.id)
