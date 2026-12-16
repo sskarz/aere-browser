@@ -25,7 +25,7 @@ The skill (`ProjectSkill.text`) tells the coordinator what these notes are and t
 
 ## 2. Safety net: a thread that ends without reporting
 
-`ProjectInbox.turnEnded`. A thread's turn that ends without a `report`, while the person wasn't watching it, puts an **ended** card (`AgentPaneCard.Kind.ended`) in the coordinator chat: "FINISHED WITHOUT A REPORT · t3 · …" or "FAILED WITHOUT A REPORT · …", with its last words (600 characters) and Open thread. There is no card when the person pressed Stop, or when the thread is on screen and the person's message started the turn. `AgentPaneChat.reportedThisTurn` is set by `ProjectSpaces.addReport` and cleared when a turn starts.
+`ProjectInbox.turnEnded`. A thread's turn that ends without a `report`, while the person wasn't watching it, puts an **ended** card (`AgentPaneCard.Kind.ended`) in the coordinator chat, with its last words (600 characters). (2026-12-16) It is drawn as one quiet line, "t3 · … finished without a report" (Passing notes, `agent-experience-page.md`); the coordinator's agent still gets the whole text. There is no card when the person pressed Stop, or when the thread is on screen and the person's message started the turn. `AgentPaneChat.reportedThisTurn` is set by `ProjectSpaces.addReport` and cleared when a turn starts.
 
 **Work left in the background** (2026-12-15). When Claude Code leaves a command running (`run_in_background`), its turn ends at once, and it starts a turn of its own when the command ends. That thread isn't finished:
 

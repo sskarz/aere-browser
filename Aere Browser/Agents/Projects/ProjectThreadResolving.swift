@@ -268,7 +268,8 @@ extension AgentPaneController {
         }
         // (Review) One the person is reading stays on screen as it is: its program closes (it rests, its folder and its
         // own copy kept), and a message wakes it in the same place. Out of sight it ends, as the person's Resolve does.
-        if chat === self.chat, isOpen, chat.rest() {
+        // On a project's page it is read in the panel, beside the coordinator.
+        if chat === self.chat || chat === panelThread, isOpen, chat.rest() {
             ProjectSpaces.changed()
             return
         }

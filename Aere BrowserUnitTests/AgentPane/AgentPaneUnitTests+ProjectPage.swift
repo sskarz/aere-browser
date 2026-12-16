@@ -100,31 +100,43 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(answers.first?.count, 1)
     }
 
-    /// (Review M1) A rename opened in a thread is cancelled when the header goes back to the coordinator: Return then
-    /// renames nothing.
-    func testARenameLeftOpenIsCancelledWhenTheHeaderChanges() {
+    /// (Review M1) A rename left open is cancelled when what it renames changes: Return then renames nothing.
+    func testARenameLeftOpenIsCancelledWhenTheThreadOrProjectChanges() {
+        let bar = ProjectThreadBar(frame: NSRect(x: 0, y: 0, width: 440, height: 46))
+        var named: [String] = []
+        bar.onRename = { named.append($0) }
+        bar.apply(.init(kind: .codex, title: "t3 · Fix export"))
+        bar.beginRename()
+        XCTAssertTrue(bar.isRenaming)
+        XCTAssertEqual(bar.renameField.stringValue, "Fix export", "a thread is renamed without its id")
+        bar.renameField.stringValue = "Fix the export"
+        bar.apply(.init(kind: .claude, title: "t4 · Write docs"))  // another thread opens
+        XCTAssertFalse(bar.isRenaming)
+        bar.endRename(commit: true)
+        XCTAssertTrue(named.isEmpty, "the other thread isn't renamed")
+        bar.beginRename()
+        bar.renameField.stringValue = "Write the docs"
+        bar.endRename(commit: true)
+        XCTAssertEqual(named, ["Write the docs"])
+
         let header = ProjectPageHeaderView(frame: NSRect(x: 0, y: 0, width: 800, height: 52))
         var renamed: [(String, ProjectPageHeaderView.Model)] = []
         header.onRename = { renamed.append(($0, $1)) }
-        let thread = ProjectPageHeaderView.Model(projectName: "Aere Site", icon: .stamp(.star, .red),
-                                                 thread: .init(kind: .codex, title: "t3 · Fix export"))
-        header.apply(thread)
-        header.beginRename()
-        XCTAssertTrue(header.isRenaming)
-        XCTAssertEqual(header.renameField.stringValue, "Fix export", "a thread is renamed without its id")
-        header.renameField.stringValue = "Fix the export"
-        var back = thread
-        back.thread = nil
-        header.apply(back)  // Esc: back to the coordinator
-        XCTAssertFalse(header.isRenaming)
-        header.endRename(commit: true)
-        XCTAssertTrue(renamed.isEmpty, "the project isn't renamed")
-
+        let project = ProjectPageHeaderView.Model(projectName: "Aere Site", icon: .stamp(.star, .red))
+        header.apply(project)
         header.beginRename()
         header.renameField.stringValue = "Aere Site 2"
+        var other = project
+        other.projectName = "Docs"
+        header.apply(other)
+        XCTAssertFalse(header.isRenaming)
         header.endRename(commit: true)
-        XCTAssertEqual(renamed.first?.0, "Aere Site 2")
-        XCTAssertNil(renamed.first?.1.thread, "what it renames travels with the name")
+        XCTAssertTrue(renamed.isEmpty)
+        header.beginRename()
+        header.renameField.stringValue = "Docs 2"
+        header.endRename(commit: true)
+        XCTAssertEqual(renamed.first?.0, "Docs 2")
+        XCTAssertEqual(renamed.first?.1.projectName, "Docs", "what it renames travels with the name")
     }
 
     func testTheStatusLineFallsBackInOrder() {

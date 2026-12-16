@@ -413,6 +413,7 @@ enum ProjectSpaces {
         model.agentKinds = availableKinds.map { kinds in AgentThreadCommand.aliases.map(\.kind).filter { kinds.contains($0) } }
         // (Review) Without creating a pane controller in every window that shows a project.
         let shownChat = browser.isAgentPaneOpen ? browser.agentPaneController.chat : nil
+        let panelThread = browser.projectPageThread
         let selected = browser.isShowingAgentChat ? nil : browser.selectedItemID
         var waiting = 0
         // (Perf) Each project's inbox is gathered once here: the count and the Tabs side's answer card both read it.
@@ -460,7 +461,7 @@ enum ProjectSpaces {
             if !tabs.isEmpty, !showsTabs { line += tabs.count == 1 ? " · 1 tab" : " · \(tabs.count) tabs" }
             return ProjectSectionModel.Thread(key: ObjectIdentifier(chat), kind: chat.choice.kind, title: title(of: chat), line: line,
                                               status: status.kind, unseen: chat.hasUnseenFinish,
-                                              isSelected: chat === shownChat && (browser.isShowingAgentChat || !browser.agentPaneController.isInTab),
+                                              isSelected: (chat === shownChat || chat === panelThread) && (browser.isShowingAgentChat || !browser.agentPaneController.isInTab),
                                               tabs: tabs, showsTabs: showsTabs)
         }
         if let open {

@@ -288,18 +288,6 @@ enum ProjectInbox {
             + AgentBridgeFormat.untrusted(lines.joined(separator: "\n"))
     }
 
-    /// How a delivered note shows in the coordinator chat: one line per thread, without the outcomes or the fence
-    /// ("Told the coordinator: t2 · Fix the CSS (Claude Code) finished its turn without a report.").
-    static func shownNote(_ message: String) -> String {
-        let lines = message.split(separator: "\n").map(String.init).filter { $0.hasPrefix("- ") }.map { line in
-            var shown = String(line.dropFirst(2))
-            if let cut = shown.range(of: " Outcome: ") { shown = String(shown[..<cut.lowerBound]) }
-            return "• " + shown
-        }
-        guard !lines.isEmpty else { return "Told the coordinator about its threads." }
-        return "Told the coordinator:\n" + lines.joined(separator: "\n")
-    }
-
     private static func scheduleDelivery(_ project: UUID, after delay: Duration) {
         guard !(notes[project] ?? []).isEmpty else { return }
         // (Review) The earliest deadline wins: a steady stream of updates can't push delivery back forever.

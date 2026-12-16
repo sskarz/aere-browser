@@ -419,6 +419,10 @@ final class ProjectDeskView: FlippedDrawnView {
     private(set) var tabs: [ProjectSectionModel.Tab] = []
     private let column = FlippedView()
     private let heading = ProjectSectionView.smallCaps("PAGES IT OPENED")
+    /// Whose pages the column lists: "t2" for the thread open in the panel (nil: the chat's).
+    var columnOwner: String? {
+        didSet { if columnOwner != oldValue { heading.stringValue = "PAGES \(columnOwner?.uppercased() ?? "IT") OPENED" } }
+    }
     private let note = ScribbleLabels.body("Click one to see it. They also sit in Agent tabs on the Tabs side.", size: 11)
     private(set) var tabRows: [ProjectTabRowView] = []
     /// (Agent experience PR A) A project's page: the 52 pt header across the chat, and the right panel (Threads,
@@ -431,7 +435,7 @@ final class ProjectDeskView: FlippedDrawnView {
     var showsThreads = false { didSet { if showsThreads != oldValue { refreshVisibility() } } }
     /// The panel shows (kept per window by the window; the panel button and ⌥⌘P toggle it).
     var panelShown = true { didSet { if panelShown != oldValue { refreshVisibility() } } }
-    /// The panel's width, 280–460 pt (kept per window).
+    /// The panel's width, 320–600 pt (kept per window).
     var panelWidth: CGFloat = ProjectThreadsPanel.defaultWidth {
         didSet {
             panelWidth = min(ProjectThreadsPanel.maxWidth, max(ProjectThreadsPanel.minWidth, panelWidth))
@@ -439,6 +443,32 @@ final class ProjectDeskView: FlippedDrawnView {
         }
     }
     var isArchived = false { didSet { if isArchived != oldValue { refreshVisibility() } } }
+    /// (2026-12-16) The panel fills the page (⤢): the chat side is hidden, its chat as it was. ⤡ brings it back.
+    var isPanelExpanded = false {
+        didSet {
+            guard isPanelExpanded != oldValue else { return }
+            threadsPanel.isExpanded = isPanelExpanded
+            refreshVisibility()
+        }
+    }
+    /// ⤢ / ⤡, moving: the panel grows out over the page from its left edge, or draws back to it.
+    func setPanelExpanded(_ expanded: Bool, animated: Bool) {
+        layoutSubtreeIfNeeded()
+        let before = threadsPanel.frame
+        isPanelExpanded = expanded
+        layoutSubtreeIfNeeded()
+        let after = threadsPanel.frame
+        guard animated, window != nil, panelVisible, !isHiddenOrHasHiddenAncestor, !AereTheme.reduceMotion,
+              let layer = threadsPanel.layer, abs(before.minX - after.minX) > 1 else { return }
+        let move = CABasicAnimation(keyPath: "transform.translation.x")
+        move.fromValue = before.minX - after.minX
+        move.toValue = 0
+        move.duration = 0.3
+        move.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
+        layer.add(move, forKey: "aere.threads.expand")
+    }
+    /// The panel fills the page now (it can't while it is hidden, or on a page that isn't a project's).
+    var showsOnlyPanel: Bool { isPanelExpanded && panelVisible }
     /// (Tests) The window's width as the desk sees it (nil: the real one).
     var windowWidthOverride: CGFloat?
     /// (Review M2) The project the header and panel show, and each project's search query and panel tab, kept while
@@ -485,6 +515,7 @@ final class ProjectDeskView: FlippedDrawnView {
             addSubview(chat, positioned: .below, relativeTo: column)
         }
         chatView = chat
+        chat.isHidden = showsOnlyPanel
         needsLayout = true
     }
 
@@ -519,6 +550,7 @@ final class ProjectDeskView: FlippedDrawnView {
     /// Opens the viewer (or gives the open one); the panel folds behind it.
     func showViewer() -> ArtifactViewerView {
         panelOverViewer = false
+        isPanelExpanded = false
         if let viewer { return viewer }
         let viewer = ArtifactViewerView(place: .besideChat)
         addSubview(viewer, positioned: .below, relativeTo: threadsPanel)
@@ -543,9 +575,11 @@ final class ProjectDeskView: FlippedDrawnView {
     }
 
     private func refreshVisibility() {
-        header.isHidden = !showsThreads
+        header.isHidden = !showsThreads || showsOnlyPanel
         threadsPanel.isHidden = !panelVisible
-        archivedStrip.isHidden = !(showsThreads && isArchived)
+        archivedStrip.isHidden = !(showsThreads && isArchived) || showsOnlyPanel
+        chatView?.isHidden = showsOnlyPanel
+        viewer?.isHidden = showsOnlyPanel
         needsLayout = true
         needsDisplay = true
     }
@@ -564,10 +598,12 @@ final class ProjectDeskView: FlippedDrawnView {
         super.layout()
         // (PR C) With an artifact open the panel is never docked: it folds away, or overlays the viewer.
         let narrow = isNarrow || viewer != nil
-        let docked = panelVisible && !narrow
+        let docked = panelVisible && !narrow && !showsOnlyPanel
         let panelRoom = docked ? min(panelWidth, max(0, bounds.width - 420)) : 0
-        threadsPanel.isOverlay = panelVisible && narrow
-        if panelVisible {
+        threadsPanel.isOverlay = panelVisible && narrow && !showsOnlyPanel
+        if showsOnlyPanel {
+            threadsPanel.frame = bounds
+        } else if panelVisible {
             let shadow = narrow ? ProjectThreadsPanel.overlayShadow : 0
             let width = min(panelWidth + shadow, bounds.width)
             threadsPanel.frame = NSRect(x: bounds.width - (narrow ? width : panelRoom), y: 0, width: narrow ? width : panelRoom,
@@ -593,7 +629,7 @@ final class ProjectDeskView: FlippedDrawnView {
         }
         // (PR C) The viewer takes the room of the pages column.
         let columnWidth = showsColumn && viewer == nil ? min(Self.columnWidth, room * 0.35) : 0
-        column.isHidden = columnWidth == 0
+        column.isHidden = columnWidth == 0 || showsOnlyPanel
         if let chatView, chatView.superview === self {
             chatView.frame = NSRect(x: 0, y: top, width: room - columnWidth, height: max(0, bounds.height - top))
             (chatView as? AgentPaneView)?.coveredTrailing = threadsPanel.isOverlay ? max(0, chatView.frame.maxX - threadsPanel.frame.minX) : 0
@@ -613,8 +649,8 @@ final class ProjectDeskView: FlippedDrawnView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        if showsThreads {
-            // The header's band: paper, and a 1 pt hairline under it across the chat (the panel draws its own).
+        if showsThreads, !showsOnlyPanel {
+            // The header's band: paper, and a 1 pt hairline under it across the chat (the panel draws the same line on).
             ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
             ctx.fill(header.frame)
             ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
@@ -623,7 +659,7 @@ final class ProjectDeskView: FlippedDrawnView {
             ctx.addLine(to: CGPoint(x: header.frame.maxX, y: header.frame.maxY - 0.5))
             ctx.strokePath()
         }
-        guard showsColumn, viewer == nil else { return }
+        guard showsColumn, viewer == nil, !showsOnlyPanel else { return }
         // The column sits on paper, a faint hand-drawn rule between it and the chat.
         ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
         ctx.fill(column.frame)

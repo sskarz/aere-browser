@@ -6,13 +6,11 @@
 //  the project's stamp (22 pt), its name (17 pt semibold in the notebook face, with the red hand-drawn underline) and
 //  ▾ — name and ▾ are one button that opens the project menu (`aere.project.header.menu`; a double-click on the name
 //  renames it in place) — then flexible space, the Needs you pill while any thread waits on the person
-//  (`aere.project.header.needsYou`, "! Needs you · 2"), the panel button (`aere.project.header.panel`, ⌥⌘P; filled while
-//  the panel shows) and × (`aere.project.header.close`, back to plain chats).
+//  (`aere.project.header.needsYou`, "! Needs you · 2"), and, only while the threads panel is hidden, the button that
+//  brings it back (`aere.project.header.panel`, ⌥⌘P: the panel has its own while it shows). (2026-12-16) No ×: the
+//  sidebar and ⌘W leave the project.
 //
-//  Inside a thread the same row is a path: stamp, the project's name (a button back to the coordinator,
-//  `aere.project.header.back`), "›", the thread agent's logo (16 pt), "t3 · Fix export" (`aere.thread.header.title`,
-//  double-click renames) and the thread's ▾ (`aere.thread.header.menu`: Open in a tab, Rename, Resolve or Reopen,
-//  Delete thread…). Esc or ⌘[ goes back (the window handles those keys).
+//  A thread opens in the panel beside it (`ProjectThreadBar`), so this row is always the project's.
 //
 
 import AppKit
@@ -23,43 +21,25 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
     struct Model: Equatable {
         var projectName: String
         var icon: ProjectIcon
-        /// A thread on screen (nil: the coordinator, the project's own page).
-        var thread: Thread?
         var needsYou = 0
         var panelShown = true
-
-        struct Thread: Equatable {
-            var kind: AgentPaneAgentKind
-            /// "t3 · Fix export".
-            var title: String
-        }
     }
 
     private(set) var model = Model(projectName: "", icon: .stamp(.star, .ink))
     var onMenu: ((NSView) -> Void)?
-    var onThreadMenu: ((NSView) -> Void)?
-    var onBack: (() -> Void)?
     var onNeedsYou: (() -> Void)?
     var onPanel: (() -> Void)?
-    var onClose: (() -> Void)?
-    /// A new name typed in place, and the header as it was when the field opened (what it renames: the project, or the
-    /// thread then on screen).
+    /// A new name typed in place, and the header as it was when the field opened (the project it renames).
     var onRename: ((String, Model) -> Void)?
 
     let stamp = ProjectIconView(frame: .zero)
     /// The project's name and ▾: one button.
     let nameButton = ProjectHeaderTitleButton(identifier: "aere.project.header.menu", label: "Project menu")
-    /// The path's "‹project›" (a thread on screen).
-    let backButton = ProjectHeaderTextButton(identifier: "aere.project.header.back", label: "Back to the coordinator")
-    private let separator = ScribbleLabels.body("›", size: 15, swatch: .inkSecondary)
-    let threadLogo = AgentBrandLogoView(logo: nil, size: 16)
-    let threadButton = ProjectHeaderTitleButton(identifier: "aere.thread.header.menu", label: "Thread menu")
     let needsYouPill = ProjectNeedsYouPill(frame: .zero)
     /// (Inkwell) The chat's usage ring (set by the agent pane; hidden until its agent reports usage).
     let usageButton = AgentInkwellButton(identifier: "aere.project.header.usage")
     var onUsage: ((NSView) -> Void)?
-    let panelButton = ProjectPanelToggleButton(frame: .zero)
-    let closeButton = ScribbleIconButton(glyph: .close, identifier: "aere.project.header.close", label: "Close the project")
+    let panelButton = ProjectPanelToggleButton()
     /// The rename field (shown while renaming in place).
     let renameField = NSTextField(string: "")
     private(set) var isRenaming = false
@@ -79,25 +59,15 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
         nameButton.underlined = true
         nameButton.onPress = { [weak self] in guard let self else { return }; self.onMenu?(self.nameButton) }
         nameButton.onDoubleClick = { [weak self] in self?.beginRename() }
-        threadButton.titleFont = AereTheme.nsBodyFont(size: 15, weight: .semibold)
-        threadButton.onPress = { [weak self] in guard let self else { return }; self.onThreadMenu?(self.threadButton) }
-        threadButton.onDoubleClick = { [weak self] in self?.beginRename() }
-        ScribbleLabels.identify(threadButton.label, "aere.thread.header.title", label: "Thread")
-        backButton.onPress = { [weak self] in self?.onBack?() }
-        backButton.toolTip = "Back to the coordinator (Esc)"
         needsYouPill.onPress = { [weak self] in self?.onNeedsYou?() }
         usageButton.onPress = { [weak self] view in self?.onUsage?(view) }
         panelButton.target = self
         panelButton.action = #selector(panelPressed)
-        closeButton.target = self
-        closeButton.action = #selector(closePressed)
-        closeButton.toolTip = "Close the project"
         ScribbleLabels.makePlain(renameField, font: AereTheme.nsTitleFont(size: 17, weight: .semibold), multiline: false)
         ScribbleLabels.identify(renameField, "aere.project.header.rename", label: "Name")
         renameField.delegate = self
         renameField.isHidden = true
-        separator.alignment = .center
-        [stamp, nameButton, backButton, separator, threadLogo, threadButton, needsYouPill, usageButton, panelButton, closeButton, renameField]
+        [stamp, nameButton, needsYouPill, usageButton, panelButton, renameField]
             .forEach(addSubview)
         apply(model)
     }
@@ -110,30 +80,16 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
         stamp.icon = model.icon
         nameButton.title = model.projectName
         nameButton.setAccessibilityValue(model.projectName)
-        backButton.title = model.projectName
-        let inThread = model.thread != nil
-        nameButton.isHidden = inThread
-        backButton.isHidden = !inThread
-        separator.isHidden = !inThread
-        threadLogo.isHidden = !inThread
-        threadButton.isHidden = !inThread
-        if let thread = model.thread {
-            threadLogo.logo = AgentBrandLogo.forAgent(thread.kind.rawValue)
-            threadButton.title = thread.title
-            threadButton.setAccessibilityValue(thread.title)
-            threadButton.label.setAccessibilityValue(thread.title)
-        }
         needsYouPill.count = model.needsYou
         needsYouPill.isHidden = model.needsYou == 0
         panelButton.isOn = model.panelShown
-        // (Review M1) A rename left open is cancelled when what it renames changes (a thread opened or closed, another
-        // thread, the project renamed elsewhere).
-        if old.thread != model.thread || old.projectName != model.projectName { endRename(commit: false) }
+        panelButton.isHidden = model.panelShown
+        // (Review M1) A rename left open is cancelled when what it renames changes (another project, or renamed elsewhere).
+        if old.projectName != model.projectName { endRename(commit: false) }
         if old != model { needsLayout = true; needsDisplay = true }
     }
 
     @objc private func panelPressed() { onPanel?() }
-    @objc private func closePressed() { onClose?() }
 
     // MARK: Renaming in place
 
@@ -141,14 +97,9 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
         guard !isRenaming else { return }
         isRenaming = true
         renameTarget = model
-        let inThread = model.thread != nil
-        renameField.font = inThread ? AereTheme.nsBodyFont(size: 15, weight: .semibold) : AereTheme.nsTitleFont(size: 17, weight: .semibold)
-        // A thread's title is renamed without its id ("Fix export", not "t3 · Fix export").
-        var current = inThread ? (model.thread?.title ?? "") : model.projectName
-        if inThread, let dot = current.range(of: " · "), current.hasPrefix("t") { current = String(current[dot.upperBound...]) }
-        renameField.stringValue = current
+        renameField.stringValue = model.projectName
         renameField.isHidden = false
-        (inThread ? threadButton : nameButton).isHidden = true
+        nameButton.isHidden = true
         needsLayout = true
         layoutSubtreeIfNeeded()
         window?.makeFirstResponder(renameField)
@@ -162,6 +113,7 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
         renameTarget = nil
         let text = renameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         renameField.isHidden = true
+        nameButton.isHidden = false
         if window?.firstResponder === renameField.currentEditor() { window?.makeFirstResponder(nil) }
         apply(model)
         if commit, !text.isEmpty { onRename?(text, target) }
@@ -182,10 +134,9 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
         super.layout()
         let pad = Self.sidePadding
         let mid = Self.height / 2
-        // Right side: × and the panel button, then the pill.
-        closeButton.frame = NSRect(x: bounds.width - pad - 26, y: mid - 14, width: 28, height: 28)
-        panelButton.frame = NSRect(x: closeButton.frame.minX - 10 - 28, y: mid - 14, width: 28, height: 28)
-        var right = panelButton.frame.minX - 12
+        // Right side: the panel button (the panel is hidden), then the ring and the pill.
+        panelButton.frame = NSRect(x: bounds.width - 14 - 28, y: mid - 14, width: 28, height: 28)
+        var right = panelButton.isHidden ? bounds.width - pad : panelButton.frame.minX - 12
         if usageButton.hasUsage {
             let w = usageButton.preferredWidth
             usageButton.frame = NSRect(x: right - w, y: mid - 12, width: w, height: 24)
@@ -197,29 +148,15 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
             right = needsYouPill.frame.minX - 12
         }
         stamp.frame = NSRect(x: pad, y: mid - 11, width: 22, height: 22)
-        var x = stamp.frame.maxX + 12
-        if model.thread == nil {
-            let w = min(Self.maxNameWidth + 20, nameButton.preferredWidth, max(40, right - x))
-            nameButton.frame = NSRect(x: x, y: mid - 15, width: w, height: 30)
-            if isRenaming { renameField.frame = NSRect(x: x, y: mid - 11, width: min(320, max(80, right - x)), height: 22) }
-        } else {
-            let bw = min(200, backButton.preferredWidth)
-            backButton.frame = NSRect(x: x - 2, y: mid - 13, width: bw, height: 26)
-            x = backButton.frame.maxX + 4
-            separator.frame = NSRect(x: x, y: mid - 10, width: 14, height: 20)
-            x = separator.frame.maxX + 6
-            threadLogo.frame = NSRect(x: x, y: mid - 8, width: 16, height: 16)
-            x = threadLogo.frame.maxX + 8
-            let w = min(threadButton.preferredWidth, max(40, right - x))
-            threadButton.frame = NSRect(x: x, y: mid - 14, width: w, height: 28)
-            if isRenaming { renameField.frame = NSRect(x: x, y: mid - 10, width: min(320, max(80, right - x)), height: 20) }
-        }
+        let x = stamp.frame.maxX + 12
+        nameButton.frame = NSRect(x: x, y: mid - 15, width: min(Self.maxNameWidth + 20, nameButton.preferredWidth, max(40, right - x)), height: 30)
+        if isRenaming { renameField.frame = NSRect(x: x, y: mid - 11, width: min(320, max(80, right - x)), height: 22) }
     }
 }
 
 // MARK: - Pieces
 
-/// Text and a ▾ as one button: the project's name (underlined in red) or the thread's title. A click opens its menu;
+/// Text and a ▾ as one button: the project's name (underlined in red). A click opens its menu;
 /// a double-click on the text renames (the menu waits out the double-click time when the text was clicked).
 final class ProjectHeaderTitleButton: FlippedDrawnView {
     let label = NSTextField(labelWithString: "")
@@ -323,7 +260,7 @@ final class ProjectHeaderTitleButton: FlippedDrawnView {
     }
 }
 
-/// A plain text button (the path's project name).
+/// A plain text button (an artifact's bar: its thread).
 final class ProjectHeaderTextButton: FlippedDrawnView {
     private let label = NSTextField(labelWithString: "")
     var onPress: (() -> Void)?
@@ -448,13 +385,15 @@ final class ProjectPanelToggleButton: ScribbleDrawnButton {
     }
     private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
+    convenience init() { self.init(identifier: "aere.project.header.panel") }
+
+    init(identifier: String) {
+        super.init(frame: .zero)
         isBordered = false
         title = ""
         setButtonType(.momentaryChange)
         focusRingType = .none
-        ScribbleLabels.identify(self, "aere.project.header.panel", label: "Hide the threads panel")
+        ScribbleLabels.identify(self, identifier, label: "Hide the threads panel")
         setAccessibilityValue("shown")
         toolTip = "Show or hide the threads panel (⌥⌘P)"
     }
@@ -476,9 +415,10 @@ final class ProjectPanelToggleButton: ScribbleDrawnButton {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        if hovering || isHighlighted {
-            ctx.addPath(ScribblePen.roughRoundedRect(bounds.insetBy(dx: 2, dy: 2), radius: 7, seed: 3, wobble: 0.5, outline: false).cgPath)
-            ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.45)!)
+        // Pressed in while the panel shows.
+        if hovering || isHighlighted || isOn {
+            ctx.addPath(ScribblePen.roughRoundedRect(bounds.insetBy(dx: 1, dy: 1), radius: 7, seed: 3, wobble: 0.5, outline: false).cgPath)
+            ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: hovering || isHighlighted ? 0.45 : 0.22)!)
             ctx.fillPath()
         }
         let box = CGRect(x: bounds.midX - 8, y: bounds.midY - 7, width: 16, height: 14)

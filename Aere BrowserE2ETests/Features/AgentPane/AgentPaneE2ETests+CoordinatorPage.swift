@@ -152,9 +152,10 @@ extension AgentPaneE2ETests {
         // A plain chat next to it in the window's list: it used to be shown next.
         let plain = try XCTUnwrap(panes.startChat(choice, workplace: AgentChatWorkplace.none, firstMessage: ("Hello", nil), shows: false))
         _ = await waitUntil(timeout: 8) { plain.phase == .ready }
-        XCTAssertTrue(panes.chat === thread)
+        XCTAssertTrue(panes.panelThread === thread)
         assertPage(controller, window, space.id, "a thread")
         panes.closeChat(thread, ask: false)
+        XCTAssertNil(panes.panelThread)
         XCTAssertTrue(panes.chat === coordinator)
         assertPage(controller, window, space.id, "after the thread ended")
         _ = rig
@@ -652,15 +653,16 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 8) { thread.phase == .ready && thread.entries.count >= 2 }
         let panel = controller.projectDesk.threadsPanel
         for id in ["title", "preview", "time"] {
-            panes.select(coordinator)
+            panes.closePanelThread()
             controller.refreshProjectDesk()
             window.layoutIfNeeded()
             let row = try XCTUnwrap(panel.rows.first)
             let target = try XCTUnwrap(["title": row.titleFrame, "preview": row.lineFrame, "time": row.timeFrame][id])
             XCTAssertGreaterThan(target.width, 0, id)
             driver.clickInWindow(at: row.convert(NSPoint(x: target.minX + 4, y: target.midY), to: nil), in: window)
-            _ = await waitUntil(timeout: 3) { panes.chat === thread }
-            XCTAssertTrue(panes.chat === thread, "a click on its \(id)")
+            _ = await waitUntil(timeout: 3) { panes.panelThread === thread }
+            XCTAssertTrue(panes.panelThread === thread, "a click on its \(id)")
+            XCTAssertTrue(panes.chat === coordinator)
         }
 
         // The chips take their own clicks, and the row's menu opens over the preview too.

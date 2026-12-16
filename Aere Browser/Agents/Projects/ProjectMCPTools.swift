@@ -448,6 +448,11 @@ enum ProjectMCPTools {
         }
         // (Review) Open again now, not when the message reaches the agent: it counts as running from here.
         ProjectCoordinator.reopenIfResolved(thread)
+        // (2026-12-16) The person sees it in the coordinator's chat too ("Asked t3: …").
+        if sender.isCoordinator {
+            sender.appendCard(AgentPaneCard(kind: .asked(thread: thread.projectKey, name: ProjectCoordinator.threadLabel(thread),
+                                                         text: AgentAttentionCaption.singleLine(message, limit: 300))))
+        }
         ProjectSpaces.changed()
         return text(busy ? "Thread \(label) is busy; your message waits and goes when its turn ends." : "Sent to thread \(label).")
     }

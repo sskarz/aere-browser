@@ -64,7 +64,7 @@ extension AgentPaneE2ETests {
         window.layoutIfNeeded()
         XCTAssertNotNil(driver.findView(identifier: "aere.artifacts.shelf", in: window))
         XCTAssertEqual(panel.shelf.titles, ["Pricing page", "Site map", "Launch plan"])
-        XCTAssertEqual(panel.shelf.heading.text, "ARTIFACTS · 3")
+        XCTAssertEqual(panel.shelf.heading.text, "Artifacts · 3")
         let card = try XCTUnwrap(driver.findView(identifier: "aere.artifacts.card.a3", in: window) as? ArtifactCardView)
         XCTAssertEqual(card.frame.size, ArtifactCardView.shelfSize)
         XCTAssertTrue(card.accessibilityLabel()?.hasPrefix("Artifact a3, Pricing page, page, version 1, by t1") ?? false, card.accessibilityLabel() ?? "")

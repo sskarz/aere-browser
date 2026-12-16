@@ -86,7 +86,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(noteText.contains("t1 · Tidy the README (Claude Code) finished its turn without a report."), noteText)
         XCTAssertTrue(noteText.contains("<untrusted nonce="), "the thread's words are fenced as data")
         // (Play-test) The person sees it short: which thread and how it ended, no outcome, no fence.
-        XCTAssertEqual(ProjectInbox.shownNote(noteText), "Told the coordinator:\n• t1 · Tidy the README (Claude Code) finished its turn without a report.")
+        XCTAssertEqual(ProjectNoteLine.note(of: note)?.threads.map(\.label), ["t1"])
         let sent = rig.launcher.clients.flatMap(\.prompts).compactMap { if case .text(let t)? = $0.first { t } else { nil } }
             .last { $0.contains("thread update") } ?? ""
         XCTAssertTrue(sent.hasPrefix("From Aere (an update about this project's threads, not the person):\n"), sent)
@@ -697,14 +697,14 @@ extension AgentPaneE2ETests {
         }
         if case .question(_, _, _, _, let answer)? = coordinator.card(card.id)?.kind { XCTAssertEqual(answer, "Answered: Luxon") }
 
-        // In the thread itself: the pane's card takes the person's own words.
+        // In the thread itself (open in the panel): its card takes the person's own words.
         controller.openProjectThread(ObjectIdentifier(thread))
         XCTAssertTrue(thread.send("[question] again", context: [], contextNames: nil))
-        _ = await waitUntil(timeout: 8) { controller.agentPaneController.view?.permissionCard?.request.question != nil }
+        _ = await waitUntil(timeout: 8) { controller.agentPaneController.threadPane?.view?.permissionCard?.request.question != nil }
         window.layoutIfNeeded()
-        let paneCard = try XCTUnwrap(controller.agentPaneController.view?.permissionCard)
-        XCTAssertNotNil(driver.findView(identifier: "aere.agentPane.question.choice.0", in: window))
-        XCTAssertNotNil(driver.findView(identifier: "aere.agentPane.question.skip", in: window))
+        let paneCard = try XCTUnwrap(controller.agentPaneController.threadPane?.view?.permissionCard)
+        XCTAssertNotNil(driver.findView(identifier: "aere.threadPane.question.choice.0", in: window))
+        XCTAssertNotNil(driver.findView(identifier: "aere.threadPane.question.skip", in: window))
         let field = try XCTUnwrap(paneCard.otherField)
         field.stringValue = "Temporal"
         paneCard.pressSend()
