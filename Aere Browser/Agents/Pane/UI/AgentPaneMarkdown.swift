@@ -554,6 +554,8 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
     /// (2026-12-16) Threads and pull requests in the text are drawn as live links (`AgentPaneInlineLinks`); nil: as
     /// written.
     var linkContext: AgentPaneLinkContext?
+    /// (2026-12-16) While the answer streams, GitHub isn't asked about the PRs in it (a number may still be growing).
+    var isStreaming = false
 
     init() {
         let storage = NSTextStorage()
@@ -617,7 +619,7 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
 
     private func linked(_ piece: NSAttributedString?) -> NSAttributedString? {
         guard let piece, let linkContext else { return piece }
-        return AgentPaneInlineLinks.decorate(piece, in: linkContext)
+        return AgentPaneInlineLinks.decorate(piece, in: linkContext, asks: !isStreaming)
     }
 
     /// (2026-12-16) Draws the links again (a thread's or a PR's state changed); true when the text changed. The text is
@@ -629,9 +631,14 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
         var changed = false
         var texts: [NSAttributedString?] = []
         for (index, plain) in plainPieces.enumerated() {
+            // A piece with nothing to link stays as it is (no work); one with links is drawn again and compared by what
+            // it shows (its attachments are new objects each time).
+            guard let plain, AgentPaneInlineLinks.mayHaveRefs(plain) else { texts.append(blockTexts[index]); continue }
             let next = linked(plain)
-            if let next, let old = blockTexts[index], next.isEqual(to: old) { texts.append(old); continue }
-            if next == nil && blockTexts[index] == nil { texts.append(nil); continue }
+            if AgentPaneInlineLinks.signature(next) == AgentPaneInlineLinks.signature(blockTexts[index]) {
+                texts.append(blockTexts[index])
+                continue
+            }
             changed = true
             texts.append(next)
         }
@@ -1216,9 +1223,19 @@ final class AgentPaneMarkdownView: FlippedView {
     var linkContext: AgentPaneLinkContext? {
         didSet {
             guard linkContext != oldValue else { return }
+            AgentPaneInlineLinks.watch(oldValue?.projectID, -1)
+            AgentPaneInlineLinks.watch(linkContext?.projectID, 1)
             for case let text as AgentPaneTextBlockView in views { text.linkContext = linkContext }
             watchLinks()
-            if !source.isEmpty { redrawLinks(force: true) }
+            if !source.isEmpty { redrawLinks() }
+        }
+    }
+    /// (2026-12-16) The answer is still streaming: GitHub is asked about its PRs once it ends.
+    var isStreaming = false {
+        didSet {
+            guard isStreaming != oldValue else { return }
+            for case let text as AgentPaneTextBlockView in views { text.isStreaming = isStreaming }
+            if !isStreaming, linkContext != nil, !source.isEmpty { redrawLinks() }
         }
     }
     /// (2026-12-16) The links were drawn again and the height may have changed (the row measures itself again).
@@ -1293,6 +1310,7 @@ final class AgentPaneMarkdownView: FlippedView {
             let view = AgentPaneTextBlockView()
             view.onOpenLink = { [weak self] url in self?.onOpenLink?(url) }
             view.linkContext = linkContext
+            view.isStreaming = isStreaming
             return view
         case .code: return AgentPaneCodeBlockView(index: index)
         case .table: return AgentPaneTableBlockView(frame: .zero)
@@ -1364,25 +1382,26 @@ final class AgentPaneMarkdownView: FlippedView {
         guard linkObserver == nil else { return }
         linkObserver = NotificationCenter.default.addObserver(forName: AgentPaneInlineLinks.didChangeNotification, object: nil,
                                                               queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.redrawLinks(force: false) }
+            MainActor.assumeIsolated { self?.redrawLinks() }
         }
     }
 
     deinit {
         MainActor.assumeIsolated {
             if let linkObserver { NotificationCenter.default.removeObserver(linkObserver) }
+            AgentPaneInlineLinks.watch(linkContext?.projectID, -1)
         }
     }
 
-    /// Draws the text blocks' links again; measures again and tells the row when any changed.
-    private func redrawLinks(force: Bool) {
+    /// Draws the text blocks' links again; measures again and tells the row only when any changed.
+    private func redrawLinks() {
         var changed = false
         for (index, view) in views.enumerated() {
             guard let text = view as? AgentPaneTextBlockView, text.redrawLinks() else { continue }
             heights[index] = -1
             changed = true
         }
-        guard changed || force else { return }
+        guard changed else { return }
         needsLayout = true
         onRedrawn?()
     }

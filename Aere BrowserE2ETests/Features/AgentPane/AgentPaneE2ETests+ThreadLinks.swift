@@ -54,10 +54,9 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 8) { coordinator.phase == .ready }
         let pane = try XCTUnwrap(controller.agentPaneController.view)
         let row = try XCTUnwrap(pane.transcript.rows.last as? AgentPaneAgentRow)
-        let drawn = await waitUntil(timeout: 5) { self.drawnLinks(row).count == 3 && !self.drawnLinks(row).contains("pr:157:unknown") }
+        let expected = ["thread:t1:idle", "pr:157:merged", "pr:158:draft"]
+        let drawn = await waitUntil(timeout: 5) { self.drawnLinks(row) == expected }
         XCTAssertTrue(drawn, "\(drawnLinks(row))")
-        XCTAssertEqual(drawnLinks(row).first, "thread:t1:idle")
-        XCTAssertEqual(Array(drawnLinks(row).dropFirst()), ["pr:157:merged", "pr:158:draft"])
 
         // Clicking the thread's link opens it in the panel; the coordinator stays.
         let block = try XCTUnwrap(row.markdown.blockViews.first as? AgentPaneTextBlockView)

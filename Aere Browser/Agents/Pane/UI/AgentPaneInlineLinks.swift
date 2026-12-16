@@ -89,39 +89,48 @@ nonisolated enum AereInlineRefs {
                     number: number)
     }
 
-    /// Every reference in `text`, in order, never overlapping (a PR link wins over the "#157" inside it).
+    /// At most this many references are drawn in one block (an answer can't make Aere ask GitHub about thousands).
+    static let maxPerBlock = 40
+
+    /// Every reference in `text`, in order, never overlapping (a PR link wins over the "#157" inside it), at most
+    /// `maxPerBlock`.
     static func scan(_ text: String, threads: Bool) -> [Match] {
         let ns = text as NSString
         let all = NSRange(location: 0, length: ns.length)
         var found: [Match] = []
-        func free(_ range: NSRange) -> Bool { !found.contains { NSIntersectionRange($0.range, range).length > 0 } }
+        var taken = IndexSet()
+        func free(_ range: NSRange) -> Bool { !taken.intersects(integersIn: range.location..<(range.location + range.length)) }
+        func take(_ match: Match) {
+            found.append(match)
+            taken.insert(integersIn: match.range.location..<(match.range.location + match.range.length))
+        }
         if text.contains("github.com/") {
             for match in pullLink.matches(in: text, range: all) {
                 guard let number = Int(ns.substring(with: match.range(at: 3))) else { continue }
                 let repo = Repo(owner: ns.substring(with: match.range(at: 1)), name: trimmedRepoName(ns.substring(with: match.range(at: 2))))
-                found.append(Match(range: match.range, found: .pullLink(Pull(repo: repo, number: number))))
+                take(Match(range: match.range, found: .pullLink(Pull(repo: repo, number: number))))
             }
         }
         if text.range(of: "pr", options: .caseInsensitive) != nil || text.range(of: "pull", options: .caseInsensitive) != nil {
             for match in pullWords.matches(in: text, range: all) where free(match.range) {
                 if let number = Int(ns.substring(with: match.range(at: 1))) {
-                    found.append(Match(range: match.range, found: .pullNumber(number)))
+                    take(Match(range: match.range, found: .pullNumber(number)))
                 }
             }
         }
         if text.contains("#") {
             for match in hash.matches(in: text, range: all) where free(match.range) {
                 if let number = Int(ns.substring(with: match.range(at: 1))) {
-                    found.append(Match(range: match.range, found: .hashNumber(number)))
+                    take(Match(range: match.range, found: .hashNumber(number)))
                 }
             }
         }
         if threads, text.contains("t") {
             for match in threadID.matches(in: text, range: all) where free(match.range) {
-                found.append(Match(range: match.range, found: .thread("t" + ns.substring(with: match.range(at: 1)))))
+                take(Match(range: match.range, found: .thread("t" + ns.substring(with: match.range(at: 1)))))
             }
         }
-        return found.sorted { $0.range.location < $1.range.location }
+        return Array(found.sorted { $0.range.location < $1.range.location }.prefix(maxPerBlock))
     }
 
     /// The GitHub repository of a git remote address (https, ssh or scp-like), nil for anything else.
@@ -185,24 +194,44 @@ enum AerePullRequests {
     static var testAnswer: ((AereInlineRefs.Pull) async -> Info?)?
     /// How long an open or draft PR's state is trusted before it is asked again.
     static var openFor: TimeInterval = 120
+    /// How long "GitHub has no such PR" is trusted (a repository the person can't see may become visible).
+    static var missingFor: TimeInterval = 1800
     /// At most this many `gh` calls at once.
     static let maxRunning = 3
+    /// (Review) At most this many `gh` calls in `budgetWindow`: links can't use up the person's GitHub API quota.
+    static var budget = 60
+    static let budgetWindow: TimeInterval = 600
+    /// At most this many PRs remembered (the oldest answers go first).
+    static let maxKnown = 1000
 
     private static var known: [String: Info] = [:]
     private static var running: Set<String> = []
     private static var waiting: [AereInlineRefs.Pull] = []
-    /// After `gh` couldn't answer (not installed, not signed in), nothing is asked until then.
+    private static var waitingKeys: Set<String> = []
+    /// One PR's `gh` call failed (not a "no such PR"): it isn't asked again until then.
+    private static var failedUntil: [String: Date] = [:]
+    /// When the calls in the budget window started.
+    private static var callTimes: [Date] = []
+    /// After `gh` couldn't answer at all (not installed, not signed in), nothing is asked until then.
     private static var quietUntil: Date?
     /// `gh` calls made (tests).
     private(set) static var calls = 0
 
     static func info(_ pull: AereInlineRefs.Pull) -> Info? { known[pull.key] }
 
-    /// The state when known; asks `gh` (in the background) when it isn't, or when an open one may have changed.
-    static func state(of pull: AereInlineRefs.Pull) -> Info? {
+    /// The state when known. With `asks` (not while an answer streams), asks `gh` in the background when it isn't
+    /// known, or when an open one may have changed.
+    static func state(of pull: AereInlineRefs.Pull, asks: Bool = true) -> Info? {
         let info = known[pull.key]
-        let stale = info.map { ($0.state == .open || $0.state == .draft) && Date().timeIntervalSince($0.checkedAt) > openFor } ?? true
-        if stale { request(pull) }
+        if asks {
+            let age = info.map { Date().timeIntervalSince($0.checkedAt) } ?? .infinity
+            let stale: Bool = switch info?.state {
+            case .open, .draft: age > openFor
+            case .merged, .closed: false
+            case nil: info == nil || age > missingFor
+            }
+            if stale { request(pull) }
+        }
         return info
     }
 
@@ -210,66 +239,104 @@ enum AerePullRequests {
         known = [:]
         running = []
         waiting = []
+        waitingKeys = []
+        failedUntil = [:]
+        callTimes = []
         quietUntil = nil
         calls = 0
         testAnswer = nil
         openFor = 120
+        missingFor = 1800
+        budget = 60
     }
 
     private static func request(_ pull: AereInlineRefs.Pull) {
-        guard !running.contains(pull.key), !waiting.contains(pull) else { return }
+        guard !running.contains(pull.key), !waitingKeys.contains(pull.key) else { return }
         if let quietUntil, quietUntil > Date(), testAnswer == nil { return }
+        if let until = failedUntil[pull.key], until > Date() { return }
         guard AereSettings.shared.agentsEnabled || testAnswer != nil else { return }
         waiting.append(pull)
+        waitingKeys.insert(pull.key)
         startNext()
     }
 
     private static func startNext() {
+        let now = Date()
+        callTimes.removeAll { now.timeIntervalSince($0) > budgetWindow }
         while running.count < maxRunning, !waiting.isEmpty {
+            guard callTimes.count < budget else {
+                // Over budget: the rest wait for a later look (the next time an answer draws them).
+                waiting.removeAll()
+                waitingKeys.removeAll()
+                return
+            }
             let pull = waiting.removeFirst()
+            waitingKeys.remove(pull.key)
             running.insert(pull.key)
             calls += 1
+            callTimes.append(now)
             Task { @MainActor in
                 let answer = await ask(pull)
                 running.remove(pull.key)
-                if let answer {
-                    if known[pull.key] != answer { known[pull.key] = answer; AgentPaneInlineLinks.changed() }
-                    else { known[pull.key]?.checkedAt = answer.checkedAt }
-                } else if testAnswer == nil {
-                    // No `gh`, not signed in, or offline: quiet for a while (the links stay, with a grey mark).
+                switch answer {
+                case .found(let info):
+                    let old = known[pull.key]
+                    if known.count >= maxKnown, old == nil,
+                       let oldest = known.min(by: { $0.value.checkedAt < $1.value.checkedAt })?.key {
+                        known.removeValue(forKey: oldest)
+                    }
+                    known[pull.key] = info
+                    // Only a new state or title draws again (a re-check that finds the same changes nothing).
+                    if old?.state != info.state || old?.title != info.title || old == nil { AgentPaneInlineLinks.changed() }
+                case .failed:
+                    failedUntil[pull.key] = Date().addingTimeInterval(300)
+                case .unavailable:
+                    // No `gh`, or not signed in: quiet for a while (the links stay, with a grey mark).
                     quietUntil = Date().addingTimeInterval(600)
                     waiting.removeAll()
+                    waitingKeys.removeAll()
                 }
                 startNext()
             }
         }
     }
 
-    private static func ask(_ pull: AereInlineRefs.Pull) async -> Info? {
-        if let testAnswer { return await testAnswer(pull) }
+    private enum Answer {
+        case found(Info)
+        /// This one call failed (a rate limit, a 5xx, a repository it may not see).
+        case failed
+        /// `gh` isn't there or isn't signed in.
+        case unavailable
+    }
+
+    private static func ask(_ pull: AereInlineRefs.Pull) async -> Answer {
+        if let testAnswer { return await testAnswer(pull).map(Answer.found) ?? .failed }
         var environment = AgentWorktrees.environment
         guard let gh = AgentDetector.resolve("gh", inPath: environment["PATH"] ?? "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin") else {
-            return nil
+            return .unavailable
         }
         environment["GH_PROMPT_DISABLED"] = "1"
         environment["GH_NO_UPDATE_NOTIFIER"] = "1"
         // The owner, name and number come from a pattern of letters, digits and ".-_" only: one argument, no shell.
+        // Only standard output is read (`gh api` prints GitHub's answer there, an error's too).
         let result = await AgentDetector.run(gh, ["api", "repos/\(pull.repo.owner)/\(pull.repo.name)/pulls/\(pull.number)",
                                                  "--jq", "{state: .state, draft: .draft, merged: .merged, title: .title}"],
-                                             environment: environment, timeout: 20, includeErrors: true)
+                                             environment: environment, timeout: 20)
         let now = Date()
         if result.status != 0 {
             // GitHub answered that there is no such PR: that is an answer (a "#157" that is an issue stays plain).
-            return result.output.contains("Not Found") || result.output.contains("HTTP 404") ? Info(state: nil, title: nil, checkedAt: now) : nil
+            if result.output.contains("Not Found") { return .found(Info(state: nil, title: nil, checkedAt: now)) }
+            // gh's exit status 4: not signed in.
+            return result.status == 4 || result.launchError != nil ? .unavailable : .failed
         }
         guard let data = result.output.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return .failed }
         let state: State
         if object["merged"] as? Bool == true { state = .merged }
         else if (object["state"] as? String)?.lowercased() == "closed" { state = .closed }
         else if object["draft"] as? Bool == true { state = .draft }
         else { state = .open }
-        return Info(state: state, title: object["title"] as? String, checkedAt: now)
+        return .found(Info(state: state, title: object["title"] as? String, checkedAt: now))
     }
 }
 
@@ -409,6 +476,14 @@ enum AgentPaneInlineLinks {
     private static var observer: NSObjectProtocol?
     /// The last threads seen per project (a project change that leaves them as they were draws nothing again).
     private static var lastThreads: [UUID: [String: AgentPaneThreadRefs.Thread]] = [:]
+    /// (Review) How many answers on show draw links of each project: only those projects' threads are looked at again.
+    private static var watchers: [UUID: Int] = [:]
+
+    static func watch(_ project: UUID?, _ delta: Int) {
+        guard let project else { return }
+        let count = (watchers[project] ?? 0) + delta
+        if count > 0 { watchers[project] = count } else { watchers.removeValue(forKey: project); lastThreads.removeValue(forKey: project) }
+    }
 
     /// Marks a run made from `[words](thread:t3)` (its value: "t3").
     static let threadRefKey = NSAttributedString.Key("aere.inline.threadRef")
@@ -432,7 +507,7 @@ enum AgentPaneInlineLinks {
         observer = NotificationCenter.default.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 var moved = false
-                for project in Array(lastThreads.keys) {
+                for project in Array(lastThreads.keys) where watchers[project] != nil {
                     let now = AgentPaneThreadRefs.threads(in: project)
                     if now != lastThreads[project] { lastThreads[project] = now; moved = true }
                 }
@@ -447,20 +522,32 @@ enum AgentPaneInlineLinks {
     }
 
     /// Whether `text` may hold anything this draws (cheap; most paragraphs skip `decorate`).
-    nonisolated static func mayHaveRefs(_ text: NSAttributedString) -> Bool {
+    static func mayHaveRefs(_ text: NSAttributedString) -> Bool {
         let string = text.string
-        if string.contains("github.com/") || string.contains("#") { return true }
-        if string.range(of: "pr", options: .caseInsensitive) != nil || string.range(of: "pull", options: .caseInsensitive) != nil { return true }
+        if string.contains("github.com/") || string.range(of: #"#\d"#, options: .regularExpression) != nil { return true }
+        if string.range(of: #"(?i)\b(prs?|pull request)\b"#, options: .regularExpression) != nil { return true }
+        if string.range(of: #"\bt\d"#, options: .regularExpression) != nil { return true }
         var thread = false
         text.enumerateAttribute(threadRefKey, in: NSRange(location: 0, length: text.length)) { value, _, stop in
             if value != nil { thread = true; stop.pointee = true }
         }
-        if thread { return true }
-        return string.contains(where: { $0 == "t" || $0 == "T" })
+        return thread
+    }
+
+    /// What a drawn text shows, for telling whether drawing it again changed anything (attachments compare by
+    /// identity, so the attributed strings themselves never do): its characters and each link's kind and state.
+    static func signature(_ text: NSAttributedString?) -> String? {
+        guard let text else { return nil }
+        var out = text.string
+        text.enumerateAttribute(drawnKey, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            if let value = value as? String { out += "|\(range.location):\(value)" }
+        }
+        return out
     }
 
     /// `text` with its thread and PR references drawn as links with their state marks. Unchanged when it has none.
-    static func decorate(_ text: NSAttributedString, in context: AgentPaneLinkContext) -> NSAttributedString {
+    /// `asks` false (an answer still streaming): GitHub isn't asked about PRs (a number may still be growing).
+    static func decorate(_ text: NSAttributedString, in context: AgentPaneLinkContext, asks: Bool = true) -> NSAttributedString {
         guard text.length > 0, mayHaveRefs(text) else { return text }
         let threads: [String: AgentPaneThreadRefs.Thread] = context.projectID.map { project in
             if let known = lastThreads[project] { return known }
@@ -474,37 +561,48 @@ enum AgentPaneInlineLinks {
         var edits: [(NSRange, NSAttributedString)] = []
         let whole = NSRange(location: 0, length: text.length)
 
-        // Links the agent wrote: "[PR 157](https://github.com/…/pull/157)" and "[Fix export](thread:t3)".
-        text.enumerateAttributes(in: whole) { attributes, range, _ in
-            if let id = attributes[threadRefKey] as? String {
-                guard let thread = threads[id] else { return }
-                let words = (text.string as NSString).substring(with: range)
-                edits.append((range, threadLink(thread, words: words, base: attributes)))
-            } else if let url = attributes[.link] as? URL, let pull = AereInlineRefs.pull(in: url) {
-                var words = (text.string as NSString).substring(with: range)
-                if words.contains("github.com/") { words = label(of: pull, repo: repo) }
-                edits.append((range, pullLink(pull, words: words, base: attributes, confirmedOnly: false) ?? NSAttributedString(string: words, attributes: attributes)))
-            }
+        // Links the agent wrote: "[PR 157](https://github.com/…/pull/157)" and "[Fix export](thread:t3)", each one link
+        // (and one mark) however its words are styled inside.
+        var count = 0
+        text.enumerateAttribute(threadRefKey, in: whole) { value, range, _ in
+            guard let id = value as? String, let thread = threads[id], count < AereInlineRefs.maxPerBlock else { return }
+            count += 1
+            let words = (text.string as NSString).substring(with: range)
+            edits.append((range, threadLink(thread, words: words, base: text.attributes(at: range.location, effectiveRange: nil))))
+        }
+        text.enumerateAttribute(.link, in: whole) { value, range, _ in
+            guard let url = value as? URL, let pull = AereInlineRefs.pull(in: url), count < AereInlineRefs.maxPerBlock else { return }
+            count += 1
+            let base = text.attributes(at: range.location, effectiveRange: nil)
+            var words = (text.string as NSString).substring(with: range)
+            if words.contains("github.com/") { words = label(of: pull, repo: repo) }
+            edits.append((range, pullLink(pull, words: words, base: base, confirmedOnly: false, asks: asks)
+                ?? NSAttributedString(string: words, attributes: base)))
         }
 
         // Plain words: a bare PR address, "PR 157", "#157", "t3".
         text.enumerateAttributes(in: whole) { attributes, range, _ in
             guard attributes[.link] == nil, attributes[threadRefKey] == nil, attributes[codeKey] == nil else { return }
             let piece = (text.string as NSString).substring(with: range)
-            for match in AereInlineRefs.scan(piece, threads: !threads.isEmpty) {
+            for match in AereInlineRefs.scan(piece, threads: !threads.isEmpty) where count < AereInlineRefs.maxPerBlock {
+                count += 1
                 let at = NSRange(location: range.location + match.range.location, length: match.range.length)
                 let words = (piece as NSString).substring(with: match.range)
                 switch match.found {
                 case .pullLink(let pull):
-                    if let link = pullLink(pull, words: label(of: pull, repo: repo), base: attributes, confirmedOnly: false) { edits.append((at, link)) }
+                    if let link = pullLink(pull, words: label(of: pull, repo: repo), base: attributes, confirmedOnly: false, asks: asks) {
+                        edits.append((at, link))
+                    }
                 case .pullNumber(let number):
                     guard let repo else { continue }
-                    if let link = pullLink(AereInlineRefs.Pull(repo: repo, number: number), words: words, base: attributes, confirmedOnly: false) {
+                    if let link = pullLink(AereInlineRefs.Pull(repo: repo, number: number), words: words, base: attributes,
+                                           confirmedOnly: false, asks: asks) {
                         edits.append((at, link))
                     }
                 case .hashNumber(let number):
                     guard let repo else { continue }
-                    if let link = pullLink(AereInlineRefs.Pull(repo: repo, number: number), words: words, base: attributes, confirmedOnly: true) {
+                    if let link = pullLink(AereInlineRefs.Pull(repo: repo, number: number), words: words, base: attributes,
+                                           confirmedOnly: true, asks: asks) {
                         edits.append((at, link))
                     }
                 case .thread(let id):
@@ -526,8 +624,8 @@ enum AgentPaneInlineLinks {
     }
 
     private static func pullLink(_ pull: AereInlineRefs.Pull, words: String, base: [NSAttributedString.Key: Any],
-                                 confirmedOnly: Bool) -> NSAttributedString? {
-        let info = AerePullRequests.state(of: pull)
+                                 confirmedOnly: Bool, asks: Bool) -> NSAttributedString? {
+        let info = AerePullRequests.state(of: pull, asks: asks)
         if let info, info.state == nil { return nil }  // GitHub has no such PR
         if confirmedOnly && info == nil { return nil }  // "#157": only once it is known to be a PR
         var attributes = base
