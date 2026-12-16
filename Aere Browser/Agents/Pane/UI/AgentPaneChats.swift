@@ -8,16 +8,15 @@
 //    • `AgentPaneChatStrip` under the header: one chip per chat in this window (agent logo, the chat's name, a status
 //      mark), the chat on screen drawn as a card with its own ×, and "+N more" when they don't fit (it opens
 //      "Chats in this window"). Shown whenever the window has a chat.
-//    • (Agents redesign PR 2) Where a new chat works is picked in the composer, with its folder chip
-//      (`aere.agentPane.folderChip`: recent folders, Choose a folder…, No folder) and, for a git project, its copy chip
-//      (`aere.agentPane.copyChip`: "Its own copy" or "In this folder"). The "Work in" card of the old picker is gone.
+//    • (2026-12-16) Where a new chat outside a project works is picked from + ▸ Folder (the "Work in" menu: recent
+//      folders, Choose a folder…, No folder, and for a git project "Its own copy" or "In this folder"). The composer has
+//      no folder chips; a project's folders are set in its Context tab.
 //    • `AgentPaneChatStatus`: the one vocabulary for a chat's state (the chip's mark, the menu's line, the tests'
 //      word): Working, Needs you, Waiting for a free slot, Resting, Ready, Starting, Failed.
 //
 //  Identifiers (tests): chips `aere.agentPane.chat.<n>` (value = the status word), the chat on screen's ×
-//  `aere.agentPane.chatClose`, `aere.agentPane.chats.more`, the folder line `aere.agentPane.workplace`; the folder
-//  chip's menu rows `aere.agentPane.workIn.recent.<n>` / `.choose` / `.none`, the copy chip's `aere.agentPane.workIn.ownCopy`
-//  / `.sameFolder` / `.installTools`.
+//  `aere.agentPane.chatClose`, `aere.agentPane.chats.more`, the folder line `aere.agentPane.workplace`; the Work in
+//  menu's rows `aere.agentPane.workIn.recent.<n>` / `.choose` / `.none` / `.ownCopy` / `.sameFolder` / `.installTools`.
 //
 
 import AereAgentKit

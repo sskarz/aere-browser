@@ -19,8 +19,8 @@ names in code; plain-language settings; anything missing is set up for the perso
   "Resting · opens again when you pick it").
 - **New Chat** opens the picker for another chat; the chat on screen goes on in the strip (an empty chat that isn't
   doing anything ends, as before). A window holds 8 chats at most.
-- *(Superseded by Agents redesign PR 2: the "Work in" card is gone; the same choices are the composer's folder and
-  copy chips, see [agents-redesign.md](agents-redesign.md#pr-2-agent-chip).)* **Work in** at the top of the picker (`AgentPaneWorkplacePicker`): a folder button (recent folders, "Choose a
+- *(Superseded by Agents redesign PR 2: the "Work in" card is gone; the same choices are in + ▸ Folder (2026-12-16: no
+  longer composer chips), see [agents-redesign.md](agents-redesign.md#pr-2-agent-chip).)* **Work in** at the top of the picker (`AgentPaneWorkplacePicker`): a folder button (recent folders, "Choose a
   folder…", "No folder"). For a git project, two choices: **Its own copy** (default) or **In this folder**. A plain
   folder: the chat works in it. Without Apple's developer tools (no git), a git project can only be worked in
   directly, and the picker offers Apple's own installer (`xcode-select --install`, no password). The last folder and
