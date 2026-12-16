@@ -1,6 +1,8 @@
 @testable import Aere_Browser
+import AppKit
 import Darwin
 import Foundation
+import SwiftUI
 import XCTest
 
 /// (Install 2026-12-16) Where Aere runs from, what the install card shows at launch, and the copy into Applications.
@@ -69,6 +71,35 @@ final class InstallUnitTests: AereUnitTestCase {
         XCTAssertEqual(step(["--install-greeter=installed"], uiTesting: true, at: .elsewhere), .installed)
         XCTAssertNil(step(["--install-greeter=nonsense"], at: image))
         XCTAssertNil(step(["--install-greeter=offer"], uiTesting: true, at: .elsewhere, dev: false), "Release builds ignore the preview")
+    }
+
+    /// The callbacks are set after the view is built, as InstallGreeter does: every button must still reach them.
+    func testEveryButtonReachesACallbackSetAfterTheCardWasDrawn() throws {
+        func press(_ identifier: String, at step: InstallGreeterModel.Step, leftover: Bool = false) throws -> [String] {
+            let model = InstallGreeterModel(step: step)
+            if leftover { model.leftoverDiskImage = URL(fileURLWithPath: "/Volumes/A") }
+            let host = NSHostingView(rootView: InstallCardView(model: model))
+            host.frame = NSRect(x: 0, y: 0, width: 480, height: 400)
+            host.layoutSubtreeIfNeeded()
+            var called: [String] = []
+            model.onMove = { called.append("move") }
+            model.onLater = { called.append("later") }
+            model.onContinue = { called.append("continue") }
+            model.onShowDiskImage = { called.append("show") }
+            model.onEject = { called.append("eject") }
+            func find(_ view: NSView) -> NSButton? {
+                if let button = view as? NSButton, button.identifier?.rawValue == identifier { return button }
+                return view.subviews.lazy.compactMap(find).first
+            }
+            try XCTUnwrap(find(host), "No \(identifier) button").performClick(nil)
+            return called
+        }
+        XCTAssertEqual(try press("aere.install.move", at: .offer), ["move"])
+        XCTAssertEqual(try press("aere.install.later", at: .offer), ["later"])
+        XCTAssertEqual(try press("aere.install.continue", at: .installed), ["continue"])
+        XCTAssertEqual(try press("aere.install.eject", at: .installed, leftover: true), ["eject"])
+        XCTAssertEqual(try press("aere.install.later", at: .failed(.noPermission)), ["later"])
+        XCTAssertEqual(try press("aere.install.show", at: .failed(.noPermission)), ["show"])
     }
 
     func testCopyTrashesTheOldAppAndDropsQuarantine() throws {

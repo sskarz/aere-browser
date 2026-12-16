@@ -211,6 +211,8 @@ final class InstallCardWindow: NSWindow {
 
 // MARK: - The card
 
+/// The buttons call the model when pressed (`{ model.onMove() }`, never `model.onMove`): InstallGreeter sets the callbacks
+/// after the window has drawn this view, and a captured one would still be the empty default.
 struct InstallCardView: View {
     let model: InstallGreeterModel
 
@@ -241,9 +243,9 @@ struct InstallCardView: View {
                 title("Aere is still on the disk image")
                 bodyText("Move it to Applications so it stays after you eject the disk image and keeps getting updates.")
                 HStack(spacing: 10) {
-                    ScribbleActionButton(title: "Not now", identifier: "aere.install.later", action: model.onLater)
+                    ScribbleActionButton(title: "Not now", identifier: "aere.install.later", action: { model.onLater() })
                     ScribbleActionButton(title: "Move to Applications", identifier: "aere.install.move", style: .primary,
-                                         isDefault: true, action: model.onMove)
+                                         isDefault: true, action: { model.onMove() })
                 }
                 .fixedSize()
                 .padding(.top, 6)
@@ -265,9 +267,9 @@ struct InstallCardView: View {
                 title("Aere couldn’t move itself")
                 bodyText(Self.failureText(failure))
                 HStack(spacing: 10) {
-                    ScribbleActionButton(title: "Not now", identifier: "aere.install.later", action: model.onLater)
+                    ScribbleActionButton(title: "Not now", identifier: "aere.install.later", action: { model.onLater() })
                     ScribbleActionButton(title: "Show the disk image", identifier: "aere.install.show", style: .primary,
-                                         isDefault: true, action: model.onShowDiskImage)
+                                         isDefault: true, action: { model.onShowDiskImage() })
                 }
                 .fixedSize()
                 .padding(.top, 6)
@@ -355,10 +357,10 @@ private struct InstallCelebration: View {
                 HStack(spacing: 10) {
                     if model.leftoverDiskImage != nil {
                         ScribbleActionButton(title: "Put away the disk image", identifier: "aere.install.eject",
-                                             action: model.onEject)
+                                             action: { model.onEject() })
                     }
                     ScribbleActionButton(title: "Let’s go", identifier: "aere.install.continue", style: .primary,
-                                         isDefault: true, action: model.onContinue)
+                                         isDefault: true, action: { model.onContinue() })
                 }
                 .fixedSize()
                 .padding(.top, 6)
