@@ -1650,10 +1650,8 @@ final class ProjectThreadChipButton: FlippedDrawnView {
     private(set) var pullState: AerePullRequests.State?
     private var stateObserver: NSObjectProtocol?
 
-    deinit {
-        MainActor.assumeIsolated {
-            if let stateObserver { NotificationCenter.default.removeObserver(stateObserver) }
-        }
+    isolated deinit {
+        if let stateObserver { NotificationCenter.default.removeObserver(stateObserver) }
     }
 
     private func refreshState() {

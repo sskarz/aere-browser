@@ -75,7 +75,7 @@ extension AgentPaneE2ETests {
         let prLink = try XCTUnwrap(storage.attribute(.link, at: prAt, effectiveRange: nil))
         XCTAssertTrue(block.textView(block, clickedOnLink: prLink, at: prAt))
         _ = await waitUntil(timeout: 3) { controller.tabs.count == tabs + 1 }
-        XCTAssertEqual(controller.tabs.last?.url?.absoluteString, "https://github.com/acme/app/pull/157")
+        XCTAssertEqual(controller.tabs.last?.state.url?.absoluteString, "https://github.com/acme/app/pull/157")
     }
 
     func testAThreadRowsPRChipShowsItsState() async throws {

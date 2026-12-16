@@ -233,8 +233,10 @@ enum AerePullRequests {
                 let answer = await ask(pull)
                 running.remove(pull.key)
                 if let answer {
-                    if known[pull.key] != answer { known[pull.key] = answer; AgentPaneInlineLinks.changed() }
-                    else { known[pull.key]?.checkedAt = answer.checkedAt }
+                    // Only a new state or title draws the links again; the same answer just counts as fresh.
+                    let old = known[pull.key]
+                    known[pull.key] = answer
+                    if old == nil || old?.state != answer.state || old?.title != answer.title { AgentPaneInlineLinks.changed() }
                 } else if testAnswer == nil {
                     // No `gh`, not signed in, or offline: quiet for a while (the links stay, with a grey mark).
                     quietUntil = Date().addingTimeInterval(600)
@@ -518,6 +520,22 @@ enum AgentPaneInlineLinks {
             out.replaceCharacters(in: range, with: replacement)
         }
         return out
+    }
+
+    /// Whether two drawings of the same piece show the same links (words, states, titles). Marks and colours are new
+    /// objects each time, so the attributed strings themselves never compare equal.
+    static func same(_ a: NSAttributedString?, _ b: NSAttributedString?) -> Bool {
+        guard let a, let b else { return a == nil && b == nil }
+        guard a.string == b.string else { return false }
+        func links(_ text: NSAttributedString) -> [String] {
+            var out: [String] = []
+            text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, range, _ in
+                guard let drawn = attributes[drawnKey] as? String else { return }
+                out.append("\(range.location)|\(drawn)|\(attributes[.link] ?? "")|\(attributes[.toolTip] ?? "")")
+            }
+            return out
+        }
+        return links(a) == links(b)
     }
 
     /// "PR 157", or "owner/repo#157" for another repository's.

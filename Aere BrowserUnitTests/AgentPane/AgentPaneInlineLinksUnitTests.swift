@@ -164,6 +164,16 @@ final class AgentPaneInlineLinksUnitTests: AereUnitTestCase {
         XCTAssertGreaterThan(redrawn, 0)
     }
 
+    func testAnAnswerWhoseLinksDidNotChangeIsLeftAlone() throws {
+        let view = AgentPaneMarkdownView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        view.linkContext = context
+        view.show("Working on [Fix export](thread:t3).")
+        let block = try XCTUnwrap(view.blockViews.first as? AgentPaneTextBlockView)
+        block.setSelectedRange(NSRange(location: 2, length: 5))
+        XCTAssertFalse(block.redrawLinks(), "nothing a link shows changed")
+        XCTAssertEqual(block.selectedRange(), NSRange(location: 2, length: 5), "the selection stays")
+    }
+
     func testAnAnswerWithNoContextIsDrawnAsWritten() throws {
         let view = AgentPaneMarkdownView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         view.show("See PR 157 and [Fix export](thread:t3).")

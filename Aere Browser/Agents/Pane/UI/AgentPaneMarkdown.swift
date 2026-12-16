@@ -630,8 +630,7 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
         var texts: [NSAttributedString?] = []
         for (index, plain) in plainPieces.enumerated() {
             let next = linked(plain)
-            if let next, let old = blockTexts[index], next.isEqual(to: old) { texts.append(old); continue }
-            if next == nil && blockTexts[index] == nil { texts.append(nil); continue }
+            if AgentPaneInlineLinks.same(next, blockTexts[index]) { texts.append(blockTexts[index]); continue }
             changed = true
             texts.append(next)
         }
@@ -1368,10 +1367,8 @@ final class AgentPaneMarkdownView: FlippedView {
         }
     }
 
-    deinit {
-        MainActor.assumeIsolated {
-            if let linkObserver { NotificationCenter.default.removeObserver(linkObserver) }
-        }
+    isolated deinit {
+        if let linkObserver { NotificationCenter.default.removeObserver(linkObserver) }
     }
 
     /// Draws the text blocks' links again; measures again and tells the row when any changed.
