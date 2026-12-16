@@ -216,10 +216,12 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(refused.isError)
         XCTAssertTrue(refused.text.contains("Only the project's coordinator"), refused.text)
 
-        // report: a report card in the coordinator chat, the inbox, read_reports.
+        // report: a report card in the coordinator chat, read_reports.
         let reported = await projectCall(threadMCP, "report", ["text": "README done on the main folder."])
         XCTAssertFalse(reported.isError, reported.text)
-        XCTAssertTrue(ProjectSpaces.inbox(in: space.id).contains { $0.kind == .report && $0.line == "README done on the main folder." })
+        // (2026-12-16) The coordinator chat is on screen with the report's card, so it's kept as read: not in the inbox.
+        XCTAssertEqual(ProjectSpaces.allReports(in: space.id).filter { $0.text == "README done on the main folder." }.map(\.isRead), [true])
+        XCTAssertFalse(ProjectSpaces.inbox(in: space.id).contains { $0.kind == .report })
         XCTAssertTrue(cards(coordinator).contains { if case .report(_, _, let text) = $0.kind { text == "README done on the main folder." } else { false } })
         let reports = await projectCall(mcp, "read_reports")
         XCTAssertTrue(reports.text.contains("README done on the main folder."), reports.text)
