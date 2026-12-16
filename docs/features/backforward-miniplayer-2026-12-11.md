@@ -11,7 +11,7 @@ Measured:
 | Where | Back | From cache | Test |
 |---|---|---|---|
 | Fixture pages A → B → C (loopback) | 26–27 ms (forward 26 ms) | yes, same document, 0 new requests | `BrowserShellE2ETests.testBackAndForwardRestoreTheLivePageFromTheBackForwardCache` (`BFCACHE-METRIC`) |
-| en.wikipedia.org article → linked article → back | 96 ms | yes | `RealSitesE2ETests.testBackForwardCacheOnRealSites` (`--real-sites`, `BFCACHE-REAL`) |
+| en.wikipedia.org article → linked article → back | 96 ms | yes | `RealSitesE2ETests.testBackForwardCacheOnRealSites` (removed 2026-12-15; `--real-sites`, `BFCACHE-REAL`) |
 | google.com search results → result → back | 361 ms | yes | same |
 | developer.mozilla.org | 58–65 ms | yes | same |
 | apple.com | 65–82 ms | yes | same |

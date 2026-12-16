@@ -614,6 +614,13 @@ final class BrowserShellE2ETests: AereE2ETestCase {
         let pageWorld = try await evaluateJavaScript("typeof Notification + ',' + typeof window.webkit",
                                                      in: webView(of: tab)) as? String
         XCTAssertEqual(pageWorld, "function,undefined", "The Notification shim ran in the page world")
+        // WebGL: maps and 3D pages go blank when a setting or a WebKit update takes it away.
+        let webGL = try await evaluateJavaScript("""
+            (() => { const gl = document.createElement('canvas').getContext('webgl2'); if (!gl) return 'none';
+              gl.clearColor(0, 1, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); const p = new Uint8Array(4);
+              gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p); return Array.from(p).join(','); })()
+            """, in: webView(of: tab)) as? String
+        XCTAssertEqual(webGL, "0,255,0,255", "A page can draw with WebGL")
     }
 
     func browserShellSmoke_popupOpensAsRelatedTabWithOpenerAndClosesItself() async throws {

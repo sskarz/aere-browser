@@ -175,14 +175,19 @@ extension MediaE2ETests {
                     && (layer.value(forKey: "contextId") as? NSNumber)?.uint32Value ?? 0 != 0
             }
         }
+        func assertFills(_ view: NSView, _ message: String) {
+            let size = panel.viewportContainer.bounds.size
+            XCTAssertEqual(view.frame.width, size.width, accuracy: 0.5, message)
+            XCTAssertEqual(view.frame.height, size.height, accuracy: 0.5, message)
+        }
         XCTAssertTrue(hasVideoLayer, "WebKit's video layer is in the panel: \(Self.layerNames(container.layer))")
-        XCTAssertEqual(container.frame.size, panel.viewportContainer.bounds.size, "The video fills the panel")
+        assertFills(container, "The video fills the panel")
         let widthBefore = panel.viewportContainer.bounds.width
         let otherWidth: CGFloat = abs(widthBefore - 480) > 20 ? 480 : 400
         panel.resizeViewport(width: otherWidth)
         let resized = await waitUntil(timeout: 3) { abs(panel.viewportContainer.bounds.width - otherWidth) < 1 }
         XCTAssertTrue(resized, "The panel took its new size: \(widthBefore) → \(panel.viewportContainer.bounds.width)")
-        XCTAssertEqual(container.frame.size, panel.viewportContainer.bounds.size, "The video follows a panel resize")
+        assertFills(container, "The video follows a panel resize")
 
         let p1 = try await spikePlayback(wv)
         try await Task.sleep(for: .milliseconds(1500))

@@ -194,7 +194,7 @@ if (( premerge )); then
 fi
 
 if (( release_checks )); then
-  if (( has_only || build_only || verify || nightly || premerge || workers_given )) || [[ -n "$changed" ]]; then
+  if (( has_only || build_only || verify || nightly || premerge || workers_given || include_quarantined || real_ask || real_import || real_ai || ${#args} )) || [[ -n "$changed" ]]; then
     echo "error: --release-checks picks the tests itself and runs them one by one; it goes only with --slot, --no-build, --strict and --timings" >&2; exit 64
   fi
 fi
@@ -216,7 +216,7 @@ if (( release_checks )); then
   has_only=1
   real_sites=1
   export TEST_RUNNER_AERE_REAL_ADBLOCK=1 TEST_RUNNER_AERE_REAL_EXTENSIONS=1
-  echo "==> --release-checks: a skipped test means its site didn't answer: check that one by hand"
+  echo "==> --release-checks: ${#args} tests on real sites; one whose site doesn't answer is skipped and named at the end"
 fi
 
 # --changed and --verify compare with origin/main: bring it up to date first (a stale ref picks other PRs' tests).
@@ -739,6 +739,7 @@ else
                   --slot "${slot:-default}" --workers "$workers")
     (( ${#retry_results} )) && verdict_args+=(--retry "${retry_results[@]}")
     (( strict )) && verdict_args+=(--no-retry)
+    (( release_checks )) && verdict_args+=(--name-skipped)
     verdict_out="$("${support[@]}" "${verdict_args[@]}")"
     verdict_rc=$?
   fi

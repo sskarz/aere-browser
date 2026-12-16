@@ -61,7 +61,11 @@ final class RealHTTPSAndLinksE2ETests: AereE2ETestCase {
             XCTAssertFalse(tab.state.url?.absoluteString.contains("utm_") ?? true, "At \(String(describing: tab.state.url))")
             XCTAssertEqual(tab.state.url?.host(), "www.wikipedia.org")
         }
+        if !unreached.isEmpty { throw XCTSkip("No answer from \(unreached.joined(separator: ", ")); the other sites were checked") }
     }
+
+    /// The sites the network let down: the test ends as skipped, naming them, never as passed.
+    private var unreached: [String] = []
 
     /// The tab, or nil (after printing why) when the network let this one site down twice: that site is skipped,
     /// the others still run.
@@ -78,6 +82,7 @@ final class RealHTTPSAndLinksE2ETests: AereE2ETestCase {
             if done, !offline { return tab }
             print("REAL-HTTPS site=\(address) network-trouble attempt=\(attempt) failure=\(tab.state.navigationFailure?.title ?? "timed out")")
         }
+        unreached.append(address)
         return nil
     }
 

@@ -36,24 +36,10 @@ final class RealSiteRenderingE2ETests: AereE2ETestCase {
     private struct Site {
         let slug: String
         let address: String
-        /// A page that is allowed to be wider than the window (maps, canvases).
-        var scrollsSideways = false
-        /// A page whose top bar spans the width and has something at its right end.
-        var hasRightEdgeContent = true
-        /// Needs at least this fraction of non-dominant pixels in the page's snapshot.
-        var minimumInk = 0.01
     }
 
     private static let github = Site(slug: "github", address: "https://github.com/WebKit/WebKit")
-    private static let google = Site(slug: "google-search", address: "https://www.google.com/search?q=WebKit")
     private static let wikipedia = Site(slug: "wikipedia", address: "https://en.wikipedia.org/wiki/WebKit")
-    private static let apple = Site(slug: "apple", address: "https://www.apple.com/")
-    private static let bbc = Site(slug: "bbc-news", address: "https://www.bbc.com/news")
-    private static let youtube = Site(slug: "youtube", address: "https://www.youtube.com/",
-                                         hasRightEdgeContent: false, minimumInk: 0.002)
-    private static let reddit = Site(slug: "reddit", address: "https://www.reddit.com/")
-    private static let webgl = Site(slug: "webgl", address: "https://get.webgl.org/", scrollsSideways: true,
-                                    hasRightEdgeContent: false, minimumInk: 0.005)
 
     // MARK: Output
 
@@ -172,7 +158,7 @@ final class RealSiteRenderingE2ETests: AereE2ETestCase {
         XCTAssertTrue(ok, "\(site.slug) [\(state)]: the page is not laid out for its view: \(v.description)", file: file, line: line)
         // A Split View pane can be narrower than a page's own minimum width (Wikipedia's is ~537 px): that sideways
         // scroll is the site's, so panes are judged by viewport and frame only.
-        if !site.scrollsSideways, !pane {
+        if !pane {
             XCTAssertLessThanOrEqual(overflow, 1, "\(site.slug) [\(state)]: the page is wider than its view (\(v.description))", file: file, line: line)
         }
         return last
@@ -230,9 +216,9 @@ final class RealSiteRenderingE2ETests: AereE2ETestCase {
         let ink = inkCoverage(of: image)
         let strip = rightStripColours(image)
         render(String(format: "site=%@ state=%@ ink=%.3f colours=%d rightStripColours=%d", site.slug, state, ink.ratio, ink.colours, strip))
-        XCTAssertGreaterThan(ink.ratio, site.minimumInk, "\(site.slug) [\(state)]: the page looks blank")
+        XCTAssertGreaterThan(ink.ratio, 0.01, "\(site.slug) [\(state)]: the page looks blank")
         XCTAssertGreaterThan(ink.colours, 3, "\(site.slug) [\(state)]: the page looks blank (one colour)")
-        if checkRightEdge, site.hasRightEdgeContent {
+        if checkRightEdge {
             XCTAssertGreaterThan(strip, 1, "\(site.slug) [\(state)]: the right edge of the page is one flat colour (blank strip?)")
         }
     }
