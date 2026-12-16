@@ -316,7 +316,10 @@ enum ProjectSpaces {
     /// own question card. Reports and finished work ask nothing: they show in the coordinator chat and on the thread's
     /// row, and the number never counted things nothing on screen pointed to.
     static func attention(in spaceID: UUID) -> [InboxItem] {
-        inbox(in: spaceID).filter { $0.kind == .needsYou || $0.kind == .failed }
+        // (Review) A coordinator that stopped says why in its own chat, the page itself: the Threads panel and the
+        // header's pill can't point to it, so it isn't counted.
+        let coordinatorKey = coordinator(in: spaceID).map(ObjectIdentifier.init)
+        return inbox(in: spaceID).filter { $0.kind == .needsYou || ($0.kind == .failed && $0.chat != coordinatorKey) }
     }
 
     /// How many things ask something of the person (the project row's count).

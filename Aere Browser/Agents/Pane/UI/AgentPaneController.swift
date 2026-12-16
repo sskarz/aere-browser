@@ -961,7 +961,7 @@ final class AgentPaneController {
         }
         ProjectSpaces.changed()
         // (2026-12-16) A saved chat reopened only to be read: no agent until a message goes to it.
-        if startsWhenWritten, resume != nil, firstMessage == nil, project?.firstMessage == nil {
+        if startsWhenWritten, firstMessage == nil, project?.firstMessage == nil {
             chat.restUntilWritten()
         } else {
             Task { await chat.start() }
@@ -988,7 +988,7 @@ final class AgentPaneController {
         }
         if chat !== self.chat { select(chat) }
         chat.markSeen()
-        if chat.isCoordinator, let space = chat.projectSpaceID { ProjectSpaces.markReportsRead(in: space, all: true) }
+        if chat.isCoordinator, chat.isOnScreen(), let space = chat.projectSpaceID { ProjectSpaces.markReportsRead(in: space, all: true) }
         focusComposer()
     }
 
@@ -1030,7 +1030,7 @@ final class AgentPaneController {
         if let chat, isOpen { chat.markSeen() }
         // (2026-12-16) The coordinator chat holds every report's card: on screen, they're seen (the coordinator's
         // read_reports says so).
-        if let chat, isOpen, chat.isCoordinator, let space = chat.projectSpaceID { ProjectSpaces.markReportsRead(in: space, all: true) }
+        if let chat, chat.isCoordinator, chat.isOnScreen(), let space = chat.projectSpaceID { ProjectSpaces.markReportsRead(in: space, all: true) }
         // (2026-12-16) On the Agents side the sidebar's selection follows the chat on screen (a project's page is only
         // ever its own chats).
         if let chat { browser?.agentsSideFollows(chat) }
@@ -2173,7 +2173,8 @@ final class AgentPaneController {
         }
         let ready = Set(readyChoices.map(\.kind))
         for saved in AgentPaneRecentChats.load() where saved.spaceID == project && ready.contains(saved.kind) {
-            if chats.contains(where: { $0.agentSessionID == saved.sessionID }) || ProjectDeletion.isHidden(saved) { continue }
+            // (Review) `chatHolding`: a chat opened only to read has no agent session yet, but holds this one.
+            if chatHolding(saved.sessionID) != nil || ProjectDeletion.isHidden(saved) { continue }
             let title = saved.title.map { AgentAttentionCaption.singleLine($0, limit: 80) }.flatMap { $0.isEmpty ? nil : $0 }
                 ?? AereAgent(kind: saved.kind).displayName
             items.append(AgentPaneRecentItem(kind: saved.kind, title: title, state: AgentPaneRecentItem.day(saved.savedAt),

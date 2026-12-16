@@ -127,6 +127,9 @@ extension AgentPaneController {
         if !record.entries.isEmpty {
             chat.summaryIfFresh = ProjectCoordinator.summary(of: record.entries, project: project.name, role: record.role)
         }
+        // (Review) A coordinator opened to read is the project's coordinator all the same: cards kept for it and the
+        // threads' waiting questions show in it now (notes waiting for it wake it: that is work for it to do).
+        if chat.startsWhenWoken, chat.isCoordinator { ProjectInbox.coordinatorReady(chat) }
         ProjectSpaces.changed()
         return chat
     }
