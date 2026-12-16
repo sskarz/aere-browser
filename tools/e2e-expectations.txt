@@ -45,7 +45,6 @@ ContentBlockingE2ETests/testRealScaleStalePlanCacheFallsBackToFullConversion | 2
 AgentBridgeE2ETests/testConcurrentCallsAndCancellation | 2026-12-14 | 2027-01-15 | cancelledCalls 0 vs 1 in 2- and 3-worker full runs, also on main at 1974a76; passes alone
 # From the full runs of 2026-12-14/15:
 EaselCanvasE2ETests/testAnEaselCannotJoinASplitAndPageOnlyActionsAndCommandWDoTheRightThing | 2026-12-15 | 2027-01-15 | a page-only menu item ("Show in Finder") still enabled in 2- and 3-worker runs; passes alone
-LibraryE2ETests/testARunningDownloadIsNotClickableAndWearsItsProgress | 2026-12-15 | 2027-01-15 | the finished row isn't the same view after progress ticks, in full runs; passes alone (landed 2026-12-14: fix it rather than renew this)
 ListenToPageE2ETests/testReaderCardListenButtonMarksTheSentenceBeingRead | 2026-12-15 | 2027-01-15 | the hit test finds a glyph instead of the reader button in 2- and 3-worker runs; passes alone
 
 [slow]
