@@ -39,7 +39,9 @@ final class ArtifactSandboxE2ETests: AereE2ETestCase {
         try super.setUpWithError()
         counter = try ConnectionCounter()
         for path in ["fetch", "xhr", "form", "open", "top", "meta", "frame", "img", "beacon", "click"] {
-            fixtureServer.registerRoute("/hit/\(path)") { _ in .html("<title>hit</title>", headers: ["Access-Control-Allow-Origin": "*"]) }
+            for prefix in ["", "/control"] {
+                fixtureServer.registerRoute("\(prefix)/hit/\(path)") { _ in .html("<title>hit</title>", headers: ["Access-Control-Allow-Origin": "*"]) }
+            }
         }
     }
 
@@ -52,8 +54,9 @@ final class ArtifactSandboxE2ETests: AereE2ETestCase {
         try super.tearDownWithError()
     }
 
-    private func hostilePage(neighbour: String, preconnect: UInt16) -> String {
-        let server = fixtureServer.primaryBaseURL.absoluteString
+    /// `prefix` keeps the control page's addresses apart, so a late request of its own never counts against the sandbox.
+    private func hostilePage(neighbour: String, preconnect: UInt16, prefix: String = "") -> String {
+        let server = fixtureURL(prefix).absoluteString
         return """
         <!doctype html><html><head><title>Hostile</title>
         <link rel="preconnect" href="http://127.0.0.1:\(preconnect)"><link rel="prefetch" href="\(server)/hit/img"></head>
@@ -129,15 +132,19 @@ final class ArtifactSandboxE2ETests: AereE2ETestCase {
     func testAHostilePageReachesNothing() async throws {
         let neighbour = try await AereArtifacts.create(title: "Neighbour", kind: .page, summary: "",
                                                        payload: ArtifactPayload(files: ["index.html": Data("x".utf8), "secret.js": Data("window.stolen = 1".utf8)], entry: "index.html"), by: maker)
-        let html = hostilePage(neighbour: ArtifactSchemeHandler.host(neighbour.id, version: 1), preconnect: counter.port)
+        let host = ArtifactSchemeHandler.host(neighbour.id, version: 1)
+        let html = hostilePage(neighbour: host, preconnect: counter.port)
 
-        // The control: from an ordinary web view the same page does reach the server.
-        fixtureServer.registerRoute("/hostile") { _ in .html(html) }
+        // The control: from an ordinary web view the same page does reach the server (at addresses and a port of its own).
+        let controlCounter = try ConnectionCounter()
+        defer { controlCounter.stop() }
+        let controlHTML = hostilePage(neighbour: host, preconnect: controlCounter.port, prefix: "/control")
+        fixtureServer.registerRoute("/hostile") { _ in .html(controlHTML) }
         let plain = makeNonIntrusiveWebView(in: try await locateMainWindow())
         plain.load(URLRequest(url: fixtureURL("/hostile")))
         let server = fixtureServer!
         let reached = await waitUntil(timeout: 15) {
-            ["fetch", "xhr", "form"].allSatisfy { server.requestCount(matchingPath: "/hit/\($0)") > 0 }
+            ["fetch", "xhr", "form"].allSatisfy { server.requestCount(matchingPath: "/control/hit/\($0)") > 0 }
         }
         XCTAssertTrue(reached, "control: without the sandbox the page's requests arrive: \(server.recordedRequests.map(\.path))")
         plain.stopLoading()
