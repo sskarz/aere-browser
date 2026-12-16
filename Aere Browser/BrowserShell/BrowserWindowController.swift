@@ -614,7 +614,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         guard let deleted = windowTabs.deleteFolder(id) else { return }
         updatePageMenu()
-        showFolderDeletedNotice(deleted)
+        let toast = showUndoToastAsync(deleted.deletedMessage, identifier: Self.folderToastIdentifier,
+                                       undoIdentifier: "aere.folderDeletedUndo") { [weak self] in
+            await self?.undoDeleteFolder(deleted) ?? true
+        }
+        toast.itemID = deleted.id
         reloadSidebar()
         refreshSelection()
     }
@@ -630,26 +634,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
     }
 
-    var folderDeletedNotice: FolderDeletedNoticeView? { rootView.subviews.compactMap { $0 as? FolderDeletedNoticeView }.first }
-    /// How long the "Deleted …" notice stays (tests shorten it).
-    var folderDeletedNoticeSeconds: TimeInterval = 8
+    /// The newest "Deleted “Trips” and 3 tabs" on screen.
+    var folderDeletedNotice: ItemUndoToast? { undoToasts.last { $0.identifier?.rawValue == Self.folderToastIdentifier } }
+    private static let folderToastIdentifier = "aere.folderDeletedNotice"
 
-    private func showFolderDeletedNotice(_ deleted: DeletedFolder) {
-        folderDeletedNotice?.removeFromSuperview()
-        let notice = FolderDeletedNoticeView()
-        notice.present(FolderDeletedNoticeView.message(for: deleted), seconds: folderDeletedNoticeSeconds, in: rootView,
-                       anchor: rootView.container.convert(rootView.container.cardRect, to: rootView))
-        notice.onUndo = { [weak self, weak notice] in
-            notice?.removeFromSuperview()
-            guard let self else { return }
-            Task { await self.undoDeleteFolder(deleted) }
-        }
-    }
-
-    /// The notice's Undo: the folder comes back where it was, with everything that was in it.
-    func undoDeleteFolder(_ deleted: DeletedFolder) async {
-        guard await workspace.restoreFolder(deleted) != nil else { return }
+    /// The notice's Undo: the folder comes back where it was, with everything that was in it. False: it can't come back
+    /// (its Space is gone, or nothing that was in it would come with it).
+    func undoDeleteFolder(_ deleted: DeletedFolder) async -> Bool {
+        let restored = await workspace.restoreFolder(deleted) != nil
         reloadSidebar()
+        return restored || workspace.items[deleted.id] != nil  // (back another way meanwhile)
     }
 
     /// (M15a) Another window took this tab (a sidebar drag between windows): select its neighbour here.
@@ -846,6 +840,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
            (editor.delegate as? NSTextField)?.identifier?.rawValue == FolderRowView.renameFieldIdentifier {
             return false
         }
+        // (2026-12-16) "Delete …?" at an item: Esc is its Cancel, whatever is open under it.
+        if ItemDeleteConfirm.escape(in: window) { return true }
         // (Agent experience PR D) Commenting on an artifact: Esc is the note's or comment mode's, never Stop for the chat beside it.
         if ArtifactCommentsController.takesEscape(in: window) { return false }
         // (Ink Nudge) A back / forward swipe in progress ends without going anywhere.
@@ -3371,7 +3367,10 @@ extension BrowserWindowController: WindowTabsHost {
 
     func windowTabs(_ tabs: WindowTabs, showReopened itemID: UUID) { selectTab(id: itemID) }
 
-    func windowTabsWillRestoreFolder(_ tabs: WindowTabs) { folderDeletedNotice?.removeFromSuperview() }
+    /// ⇧⌘T brings a deleted folder back: there is nothing left to undo in its toast (the others stay).
+    func windowTabs(_ tabs: WindowTabs, willRestoreFolder id: UUID) {
+        undoToasts.filter { $0.itemID == id }.forEach { $0.removeFromSuperview() }
+    }
 
     func windowTabsClosedItemsDidChange(_ tabs: WindowTabs) { updatePageMenu() }
 }

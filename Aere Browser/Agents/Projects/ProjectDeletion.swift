@@ -331,8 +331,21 @@ enum ProjectDeletion {
     }
 
     private(set) static var pending: [UUID: Pending] = [:]
-    /// How long Undo is offered.
-    static var undoSeconds: TimeInterval = 8
+    /// How long Undo is offered: `ItemUndo.seconds`, as everywhere.
+    static var undoSeconds: TimeInterval {
+        get { ItemUndo.seconds }
+        set { ItemUndo.seconds = newValue }
+    }
+
+    /// The toast's words: "Deleted Aere Site · 2 copies kept".
+    static func deletedMessage(name: String, keptCopies: Int) -> String {
+        switch keptCopies {
+        case 0: "Deleted \(name)"
+        case 1: "Deleted \(name) · 1 copy kept"
+        default: "Deleted \(name) · \(keptCopies) copies kept"
+        }
+    }
+
     /// (Tests) Where kept copies go instead of `~/.aere/kept`.
     static var keptRootOverride: URL?
 
@@ -528,7 +541,7 @@ enum ProjectDeletion {
         pendingThreads = [:]
         settlements = [:]
         keptPlaces = [:]
-        undoSeconds = 8
+        ItemUndo.seconds = ItemUndo.standardSeconds
         keptRootOverride = nil
     }
 

@@ -6,6 +6,7 @@
 //
 //  - `BrowserWindowController.showUndoToast(_:undo:)`: "Deleted …  [Undo · 8]" at the bottom of the page card. Removing is
 //    instant; the toast offers to take it back for `ItemUndo.seconds`. Several stack, each with its own Undo.
+//    `showUndoToastAsync` is the same for an undo that has to wait for the store.
 //  - `ItemDeleteConfirm`: "Delete …?  [Cancel] [Delete]" in a small popover at the item, only where Undo is impossible.
 //
 
@@ -23,54 +24,100 @@ enum ItemUndo {
 final class ItemUndoToast: UndoToastView {
     static let standardIdentifier = "aere.undoToast"
     /// Its place from the bottom (a second one within the 8 s stacks above the first).
-    var row = 0
+    fileprivate(set) var row = 0
     static let rowHeight: CGFloat = 58
+    /// The item it can bring back, for an owner that has to take the toast away when the item comes back another way.
+    var itemID: UUID?
 
-    /// Its own id is `identifier`, its Undo's `<identifier>.undo`.
-    convenience init(identifier: String = ItemUndoToast.standardIdentifier, label: String = "Deleted") {
-        self.init(identifier: identifier, label: label, undoIdentifier: "\(identifier).undo", seedName: identifier)
+    /// Its own id is `identifier`, its Undo's `undoIdentifier` (nil: `<identifier>.undo`).
+    convenience init(identifier: String = ItemUndoToast.standardIdentifier, undoIdentifier: String? = nil, label: String = "Deleted") {
+        self.init(identifier: identifier, label: label, undoIdentifier: undoIdentifier ?? "\(identifier).undo", seedName: identifier)
+    }
+
+    /// Shows it at the bottom of `anchor` for `ItemUndo.seconds`, counting down ("Undo · 8", "Undo · 7", …).
+    func offer(_ message: String, in host: NSView, anchor: NSRect) {
+        let seconds = ItemUndo.seconds
+        undoTitle = "Undo · \(Int(seconds.rounded()))"
+        present(message, seconds: seconds, in: host, anchor: anchor)
+        let start = Date()
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, self.superview != nil else { return timer.invalidate() }
+                self.undoTitle = "Undo · \(max(0, Int((seconds - Date().timeIntervalSince(start)).rounded(.up))))"
+            }
+        }
     }
 }
 
 extension BrowserWindowController {
+    /// One extra button before Undo ("Show in Finder").
+    typealias UndoToastLink = (title: String, identifier: String, action: () -> Void)
+
     /// The Undo toasts on screen in this window, newest last.
     var undoToasts: [ItemUndoToast] { rootView.subviews.compactMap { $0 as? ItemUndoToast } }
 
     /// "<message>  [Undo · 8]" at the bottom of the page card, after something was removed.
     ///
-    /// `undo` puts it back and answers whether it could (false: the window says "Already deleted"). `link` is one extra
-    /// button before Undo ("Show in Finder"). Whoever removed the item finishes the removal itself when the time is up.
+    /// `undo` puts it back and answers whether it could (false: the window says "Already deleted"). Whoever removed the
+    /// item finishes the removal itself when the time is up.
     @discardableResult
-    func showUndoToast(_ message: String, identifier: String = ItemUndoToast.standardIdentifier,
-                       link: (title: String, identifier: String, action: () -> Void)? = nil,
-                       undo: @escaping () -> Bool) -> ItemUndoToast {
-        let toast = ItemUndoToast(identifier: identifier)
-        if let link { toast.addLink(link.title, identifier: link.identifier, action: link.action) }
-        let taken = Set(undoToasts.map(\.row))
-        toast.row = (0...).first { !taken.contains($0) } ?? 0
-        let seconds = ItemUndo.seconds
-        toast.undoTitle = "Undo · \(Int(seconds.rounded()))"
-        var anchor = rootView.container.convert(rootView.container.cardRect, to: rootView)
-        anchor.size.height -= CGFloat(toast.row) * ItemUndoToast.rowHeight
-        toast.present(message, seconds: seconds, in: rootView, anchor: anchor)
+    func showUndoToast(_ message: String, identifier: String = ItemUndoToast.standardIdentifier, undoIdentifier: String? = nil,
+                       link: UndoToastLink? = nil, undo: @escaping () -> Bool) -> ItemUndoToast {
+        let toast = offerUndoToast(message, identifier: identifier, undoIdentifier: undoIdentifier, link: link)
         toast.onUndo = { [weak self, weak toast] in
             toast?.removeFromSuperview()
-            if !undo() { self?.rootView.pageNotice.show("Already deleted", kind: .info) }
+            if !undo() { self?.sayAlreadyDeleted() }
         }
-        // "Undo · 8", "Undo · 7", …
-        let start = Date()
-        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak toast] timer in
-            MainActor.assumeIsolated {
-                guard let toast, toast.superview != nil else { return timer.invalidate() }
-                toast.undoTitle = "Undo · \(max(0, Int((seconds - Date().timeIntervalSince(start)).rounded(.up))))"
-            }
+        return toast
+    }
+
+    /// The same for an item whose way back takes a moment (it is read from the store first).
+    @discardableResult
+    func showUndoToastAsync(_ message: String, identifier: String = ItemUndoToast.standardIdentifier, undoIdentifier: String? = nil,
+                       link: UndoToastLink? = nil, undo: @escaping () async -> Bool) -> ItemUndoToast {
+        let toast = offerUndoToast(message, identifier: identifier, undoIdentifier: undoIdentifier, link: link)
+        toast.onUndo = { [weak self, weak toast] in
+            toast?.removeFromSuperview()
+            Task { if await !undo() { self?.sayAlreadyDeleted() } }
         }
+        return toast
+    }
+
+    private func sayAlreadyDeleted() { rootView.pageNotice.show("Already deleted", kind: .info) }
+
+    private func offerUndoToast(_ message: String, identifier: String, undoIdentifier: String?, link: UndoToastLink?) -> ItemUndoToast {
+        let toast = ItemUndoToast(identifier: identifier, undoIdentifier: undoIdentifier)
+        if let link { toast.addLink(link.title, identifier: link.identifier, action: link.action) }
+        var anchor = rootView.container.convert(rootView.container.cardRect, to: rootView)
+        // Deleting many quickly never stacks toasts off the top of the page card: the oldest makes room.
+        let most = max(1, Int(anchor.height / ItemUndoToast.rowHeight))
+        undoToasts.dropLast(most - 1).forEach { $0.removeFromSuperview() }
+        // (Tidy Tabs' and the other toasts with an Undo sit in the first place.)
+        let taken = Set(rootView.subviews.compactMap { $0 as? UndoToastView }.map { ($0 as? ItemUndoToast)?.row ?? 0 })
+        toast.row = (0...).first { !taken.contains($0) } ?? 0
+        anchor.size.height -= CGFloat(toast.row) * ItemUndoToast.rowHeight
+        toast.offer(message, in: rootView, anchor: anchor)
         return toast
     }
 }
 
+/// What is in the popover. It takes Esc itself: a key a popover leaves alone goes on to the view it hangs on, and the
+/// card there would close.
+private final class ItemDeleteConfirmView: FlippedView {
+    var onEscape: (() -> Void)?
+
+    override var acceptsFirstResponder: Bool { true }
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { onEscape?() } else { super.keyDown(with: event) }
+    }
+    override func cancelOperation(_ sender: Any?) { onEscape?() }
+}
+
 /// "Delete t3? Its chat goes; its artifacts stay.  [Cancel] [Delete]" in a small popover at the item. The question says
 /// in plain words what goes and what stays.
+///
+/// It hangs on the card (or the window) the item is in, not on the item's own view: a list that is made again while the
+/// question is up must not pull it away. So `onDelete` finds its item by id and does nothing when the item is gone.
 @MainActor
 final class ItemDeleteConfirm: NSObject {
     let view: FlippedView
@@ -79,21 +126,25 @@ final class ItemDeleteConfirm: NSObject {
     let deleteButton: ScribbleNSButton
     var onDelete: (() -> Void)?
     private var popover: NSPopover?
+    /// What the popover hangs on.
+    private weak var host: NSView?
 
-    /// (Tests) The last one asked. In a test nothing pops up: press `confirm()` or `cancel()` on it.
+    /// The last one asked. (Tests) Nothing pops up in a test: press `confirm()` or `cancel()` on it.
     private(set) static var last: ItemDeleteConfirm?
 
     /// `identifier` names the popover; its buttons are `<identifier>.cancel` and `<identifier>.confirm`.
     init(question: String, identifier: String = "aere.itemDelete", deleteTitle: String = "Delete") {
-        view = FlippedView(frame: NSRect(x: 0, y: 0, width: 300, height: 92))
+        let view = ItemDeleteConfirmView(frame: NSRect(x: 0, y: 0, width: 300, height: 92))
+        self.view = view
         questionLabel = ScribbleLabels.body(question, size: 13, swatch: .ink, weight: .semibold)
-        questionLabel.maximumNumberOfLines = 5
+        questionLabel.maximumNumberOfLines = 0  // what goes and what stays is never cut off
         questionLabel.lineBreakMode = .byWordWrapping
         questionLabel.cell?.wraps = true
         cancelButton = .make("Cancel", identifier: "\(identifier).cancel", target: nil, action: nil)
         deleteButton = .make(deleteTitle, identifier: "\(identifier).confirm", style: .primary, target: nil, action: nil)
         deleteButton.faceSwatch = .accent
         super.init()
+        view.onEscape = { [weak self] in self?.withdraw() }
         ScribbleLabels.identify(view, identifier, label: question)
         cancelButton.target = self
         cancelButton.action = #selector(cancelPressed)
@@ -122,7 +173,10 @@ final class ItemDeleteConfirm: NSObject {
     func show(relativeTo anchor: NSView) { show(relativeTo: anchor.bounds, of: anchor) }
 
     func show(relativeTo rect: NSRect, of anchor: NSView) {
+        if Self.last !== self { Self.last?.withdraw() }
         Self.last = self
+        let host = Self.host(of: anchor)
+        self.host = host
         guard !AereLaunchOptions.current.isXCTestHost, anchor.window != nil else { return }
         let controller = NSViewController()
         controller.view = view
@@ -131,13 +185,52 @@ final class ItemDeleteConfirm: NSObject {
         popover.contentViewController = controller
         popover.contentSize = view.frame.size
         self.popover = popover
-        popover.show(relativeTo: rect, of: anchor, preferredEdge: .maxY)
+        popover.show(relativeTo: host.convert(rect, from: anchor), of: host, preferredEdge: host.isFlipped ? .maxY : .minY)
+        // Esc is the question's while it is up, not the card's under it.
+        view.window?.makeKey()
+        view.window?.makeFirstResponder(view)
     }
 
-    @objc private func cancelPressed() { popover?.close() }
-    @objc private func deletePressed() {
+    /// The card over the page `anchor` is in, else its window's content.
+    private static func host(of anchor: NSView) -> NSView {
+        var view: NSView? = anchor
+        while let current = view {
+            if current is OverlayCardView { return current }
+            view = current.superview
+        }
+        return anchor.window?.contentView ?? anchor
+    }
+
+    /// Still waiting for an answer (a click elsewhere closes the popover: that is a no).
+    private var isOpen: Bool {
+        guard onDelete != nil else { return false }
+        return AereLaunchOptions.current.isXCTestHost || popover?.isShown == true
+    }
+
+    /// Esc while the window, not the popover, has the keyboard: closes only the question. False: none is up in `window`.
+    static func escape(in window: NSWindow?) -> Bool {
+        guard let last, last.isOpen, let window, last.host?.window === window else { return false }
+        last.withdraw()
+        return true
+    }
+
+    /// `view` leaves the window (a card closes): a question asked in it goes too, unanswered.
+    static func withdraw(askedIn view: NSView) {
+        guard let last, let host = last.host, host === view || host.isDescendant(of: view) else { return }
+        last.withdraw()
+    }
+
+    private func withdraw() {
+        onDelete = nil
         popover?.close()
-        onDelete?()
+    }
+
+    @objc private func cancelPressed() { withdraw() }
+    /// Once: a second press while the popover fades deletes nothing more.
+    @objc private func deletePressed() {
+        let delete = onDelete
+        withdraw()
+        delete?()
     }
 
     /// (Tests) Presses Delete.

@@ -249,11 +249,3 @@ final class ArtifactCommentRowView: FlippedDrawnView {
                              dark: AereTheme.Swatch.isDark(effectiveAppearance))
     }
 }
-
-/// "Cleared 2 comments" with Undo, at the bottom of the artifact.
-final class ArtifactCommentsClearedToast: UndoToastView {
-    convenience init() {
-        self.init(identifier: "aere.artifactCommentsClearedToast", label: "Comments cleared", undoIdentifier: "aere.artifactCommentsClearedToast.undo",
-                  seedName: "artifactCommentsClearedToast")
-    }
-}

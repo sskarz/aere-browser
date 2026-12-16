@@ -356,6 +356,7 @@ final class BrowserRootView: NSView {
     func dismissOverlay() {
         guard let overlay else { return }
         self.overlay = nil
+        ItemDeleteConfirm.withdraw(askedIn: overlay)  // "Delete …?" asked in the card goes with it
         let card = overlay.card
         let plan = AereMotion.plan(card.blendsAsPeek ? .peekOut : .overlayOut, window: window)
         // Where the fade starts: the picture on screen now (the card may still be coming in).
