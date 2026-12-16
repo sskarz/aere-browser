@@ -13,6 +13,8 @@ final class StateDumpE2ETests: AereE2ETestCase {
         let note = try XCTUnwrap(browser.workspace.newNote(in: browser.currentSpace)).id
         browser.workspace.updateNote(note, document: NoteDocument(blocks: [.init(runs: [.init(text: "Shopping")]), .init(runs: [.init(text: "a secret line")])]))
         browser.workspace.hibernationSweep(now: Date().addingTimeInterval(3600))
+        let slept = await waitUntil(timeout: 5) { browser.workspace.items[sleeping]?.tab?.isLoaded != true }
+        XCTAssertTrue(slept)
         let incognito = AereAppController.shared.openIncognitoWindow()
         incognito.openTab(url: fixtureURL("/page-c"))
 
