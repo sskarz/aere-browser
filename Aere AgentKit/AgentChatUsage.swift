@@ -1,0 +1,357 @@
+//
+//  AgentChatUsage.swift
+//  AereAgentKit
+//
+//  (Inkwell, 2026-12-16) What a chat's agent itself says about its usage: how full the chat's context is, what the
+//  session cost, the tokens of the last reply (and of the whole chat when the agent keeps that total), and the account's
+//  plan limits. Only what the agent reports: nothing is estimated, and a part the agent doesn't report stays nil, so
+//  the pane leaves it out. Aere never reads an agent's credentials or calls a provider itself.
+//
+//  Sources:
+//  - ACP `session/update` `usage_update` {used, size, cost?{amount, currency}, cumulativeUsage?} (context and cost;
+//    Claude Code, OpenCode, Antigravity), the `usage` of `session/prompt`'s answer (the turn's tokens) and its
+//    `_meta.quota.model_usage` (Claude Code / codex-acp: the turn's tokens by model).
+//  - ACP `quota/status` / `quota/status_update` {pools:[{poolId, label, state, meters:[{meterId, label, usedPercent,
+//    used, limit, unit, resetsAt, status}]}]} (Claude Code's plan limits), only from an agent that advertises
+//    `agentCapabilities.quota`; `auth/status` {accounts:[{label, active, _meta.claudeCode.kind}]} names the account.
+//  - Codex app-server `thread/tokenUsage/updated` {tokenUsage:{total, last, modelContextWindow}} and
+//    `account/rateLimits/read` / `account/rateLimits/updated` {rateLimits:{limitId, limitName, primary/secondary:
+//    {usedPercent, windowDurationMins, resetsAt}, credits, planType}}.
+//
+//  Token fields differ between agents: some count cached input inside `inputTokens` (ACP, OpenAI), others beside it
+//  (Anthropic). `Tokens.newInput` is worked out from the total so both read the same.
+//
+
+import Foundation
+
+nonisolated public struct AgentChatUsage: Sendable, Equatable {
+    /// One set of token counts, as the agent reported them (nil: not reported).
+    public struct Tokens: Sendable, Equatable {
+        public var total: Int
+        public var input: Int?
+        public var output: Int?
+        /// Part of `output`: thinking / reasoning.
+        public var thought: Int?
+        public var cacheRead: Int?
+        public var cacheWrite: Int?
+
+        public init(total: Int, input: Int? = nil, output: Int? = nil, thought: Int? = nil, cacheRead: Int? = nil, cacheWrite: Int? = nil) {
+            self.total = total
+            self.input = input
+            self.output = output
+            self.thought = thought
+            self.cacheRead = cacheRead
+            self.cacheWrite = cacheWrite
+        }
+
+        /// Input that came neither from nor into the cache: the total less the output and both cache counts (the same
+        /// whether the agent counts cached input inside `input` or beside it). Nil without an output count.
+        public var newInput: Int? {
+            guard let output else { return nil }
+            return max(0, total - output - (cacheRead ?? 0) - (cacheWrite ?? 0))
+        }
+
+        /// The share of the input that was read from the cache (0…1), when both are known.
+        public var cacheShare: Double? {
+            guard let read = cacheRead, let output else { return nil }
+            let input = total - output
+            return input > 0 ? min(1, Double(read) / Double(input)) : nil
+        }
+    }
+
+    public struct ModelTokens: Sendable, Equatable {
+        public var model: String
+        public var tokens: Tokens
+        public init(model: String, tokens: Tokens) { self.model = model; self.tokens = tokens }
+    }
+
+    /// One limit of a plan (a 5-hour window, a weekly window, a spend cap).
+    public struct Meter: Sendable, Equatable {
+        public var id: String
+        public var label: String
+        /// 0…100.
+        public var usedPercent: Double?
+        public var used: Double?
+        public var limit: Double?
+        public var unit: String?
+        public var resetsAt: Date?
+        /// `ok`, `warning`, `exceeded` (or nil).
+        public var status: String?
+        /// A value with no bar (Codex's credit balance).
+        public var text: String?
+
+        public init(id: String, label: String, usedPercent: Double? = nil, used: Double? = nil, limit: Double? = nil, unit: String? = nil,
+                    resetsAt: Date? = nil, status: String? = nil, text: String? = nil) {
+            self.id = id
+            self.label = label
+            self.usedPercent = usedPercent
+            self.used = used
+            self.limit = limit
+            self.unit = unit
+            self.resetsAt = resetsAt
+            self.status = status
+            self.text = text
+        }
+    }
+
+    /// One allowance (a plan, a model's weekly allowance, extra usage).
+    public struct Pool: Sendable, Equatable {
+        public var id: String
+        public var label: String?
+        public var description: String?
+        /// `available`, `exhausted`, `unavailable` (or nil).
+        public var state: String?
+        public var meters: [Meter]
+
+        public init(id: String, label: String? = nil, description: String? = nil, state: String? = nil, meters: [Meter] = []) {
+            self.id = id
+            self.label = label
+            self.description = description
+            self.state = state
+            self.meters = meters
+        }
+    }
+
+    /// Tokens in the chat's context now, and the model's window.
+    public var contextUsed: Int?
+    public var contextSize: Int?
+    /// What the session cost so far, as the agent counts it.
+    public var cost: Double?
+    public var costCurrency: String?
+    /// The last reply's tokens (the `session/prompt` answer).
+    public var lastTurn: Tokens?
+    public var lastTurnModels: [ModelTokens] = []
+    /// The whole chat's tokens, only when the agent keeps that total (ACP `cumulativeUsage`, Codex `total`).
+    public var chatTotal: Tokens?
+    /// The account's limits (in the agent's order).
+    public var pools: [Pool] = []
+    /// The account the agent uses ("Claude Max", "Anthropic API key").
+    public var accountLabel: String?
+    /// The agent said the account is a subscription (true) or pays per token (false); nil: it didn't say.
+    public var isSubscription: Bool?
+
+    public init() {}
+
+    /// Nothing reported yet.
+    public var isEmpty: Bool { self == AgentChatUsage() }
+
+    /// How full the context is (0…1), when both counts are known.
+    public var contextFraction: Double? {
+        guard let used = contextUsed, let size = contextSize, size > 0 else { return nil }
+        return min(1, max(0, Double(used) / Double(size)))
+    }
+
+    /// The agent reported limits to show.
+    public var hasLimits: Bool { pools.contains { !$0.meters.isEmpty || $0.description != nil } }
+}
+
+// MARK: - Reading ACP
+
+nonisolated public enum AgentChatUsageParsing {
+    static let maxPools = 12
+    static let maxMeters = 12
+    static let maxModels = 8
+
+    private static func int(_ value: Any?) -> Int? {
+        if let number = value as? NSNumber, !(value is Bool) {
+            let double = number.doubleValue
+            guard double.isFinite, double >= 0, double < 1e15 else { return nil }
+            return Int(double)
+        }
+        if let string = value as? String, let double = Double(string), double.isFinite, double >= 0, double < 1e15 { return Int(double) }
+        return nil
+    }
+
+    private static func double(_ value: Any?) -> Double? {
+        if let number = value as? NSNumber, !(value is Bool) {
+            let double = number.doubleValue
+            return double.isFinite ? double : nil
+        }
+        if let string = value as? String, let double = Double(string), double.isFinite { return double }
+        return nil
+    }
+
+    private static func line(_ value: Any?, limit: Int = 80) -> String? {
+        guard let string = value as? String else { return nil }
+        let text = AgentChatText.line(string)
+        guard !text.isEmpty else { return nil }
+        return String(text.prefix(limit))
+    }
+
+    /// ACP `Usage` {totalTokens, inputTokens?, outputTokens?, thoughtTokens?, cachedReadTokens?, cachedWriteTokens?}.
+    public static func acpTokens(_ value: Any?) -> AgentChatUsage.Tokens? {
+        guard let object = value as? [String: Any] else { return nil }
+        let input = int(object["inputTokens"])
+        let output = int(object["outputTokens"])
+        let read = int(object["cachedReadTokens"])
+        let write = int(object["cachedWriteTokens"])
+        // Required by the spec; an agent that leaves it out gets it from the parts it sent.
+        guard let total = int(object["totalTokens"]) ?? (input.flatMap { i in output.map { i + $0 } }) else { return nil }
+        return AgentChatUsage.Tokens(total: total, input: input, output: output, thought: int(object["thoughtTokens"]),
+                                     cacheRead: read, cacheWrite: write)
+    }
+
+    /// The shape codex-acp and claude-agent-acp put in `_meta.quota` ({totalTokens, inputTokens, cachedInputTokens,
+    /// cachedWriteTokens, outputTokens, reasoningOutputTokens}), and Codex's own `TokenUsageBreakdown`.
+    public static func codexTokens(_ value: Any?) -> AgentChatUsage.Tokens? {
+        guard let object = value as? [String: Any], let total = int(object["totalTokens"]) else { return nil }
+        let thought = int(object["reasoningOutputTokens"])
+        return AgentChatUsage.Tokens(total: total, input: int(object["inputTokens"]), output: int(object["outputTokens"]),
+                                     thought: thought == 0 ? nil : thought,
+                                     cacheRead: int(object["cachedInputTokens"]),
+                                     cacheWrite: int(object["cachedWriteTokens"]) ?? int(object["cacheWriteInputTokens"]))
+    }
+
+    /// Applies a `usage_update` (a patch: a field it leaves out keeps its value; `cost`/`cumulativeUsage` null clear).
+    public static func applyUsageUpdate(_ update: [String: Any], to usage: inout AgentChatUsage) {
+        if let used = int(update["used"]) { usage.contextUsed = used }
+        if let size = int(update["size"]), size > 0 { usage.contextSize = size }
+        if update.keys.contains("cost") {
+            if let cost = update["cost"] as? [String: Any], let amount = double(cost["amount"]), amount >= 0 {
+                usage.cost = amount
+                usage.costCurrency = line(cost["currency"], limit: 12) ?? "USD"
+            } else if update["cost"] is NSNull {
+                usage.cost = nil
+                usage.costCurrency = nil
+            }
+        }
+        if update.keys.contains("cumulativeUsage") {
+            usage.chatTotal = acpTokens(update["cumulativeUsage"])
+        }
+    }
+
+    /// Applies `session/prompt`'s answer: its `usage` (the turn) and the by-model rows of `_meta.quota`.
+    public static func applyPromptAnswer(_ answer: [String: Any], to usage: inout AgentChatUsage) {
+        guard let turn = acpTokens(answer["usage"]) else { return }
+        usage.lastTurn = turn
+        let rows = ((answer["_meta"] as? [String: Any])?["quota"] as? [String: Any])?["model_usage"] as? [[String: Any]] ?? []
+        usage.lastTurnModels = rows.prefix(maxModels).compactMap { row in
+            guard let model = line(row["model"], limit: 60), let tokens = codexTokens(row["token_count"]), tokens.total > 0 else { return nil }
+            return AgentChatUsage.ModelTokens(model: model, tokens: tokens)
+        }
+    }
+
+    /// ACP `QuotaStatusResponse` / `quota/status_update` {pools:[…]}: replaces the pools.
+    public static func quotaPools(_ value: Any?) -> [AgentChatUsage.Pool]? {
+        guard let object = value as? [String: Any], let pools = object["pools"] as? [[String: Any]] else { return nil }
+        return pools.prefix(maxPools).compactMap { pool in
+            guard let id = line(pool["poolId"]) else { return nil }
+            let meters: [AgentChatUsage.Meter] = (pool["meters"] as? [[String: Any]] ?? []).prefix(maxMeters).compactMap { meter in
+                guard let id = line(meter["meterId"]) else { return nil }
+                let percent = double(meter["usedPercent"]).map { min(100, max(0, $0)) }
+                return AgentChatUsage.Meter(id: id, label: line(meter["label"]) ?? id, usedPercent: percent,
+                                            used: double(meter["used"]), limit: double(meter["limit"]),
+                                            unit: line(meter["unit"], limit: 12), resetsAt: isoDate(meter["resetsAt"]),
+                                            status: line(meter["status"], limit: 20))
+            }
+            return AgentChatUsage.Pool(id: id, label: line(pool["label"]), description: line(pool["description"], limit: 120),
+                                       state: line(pool["state"], limit: 20), meters: meters)
+        }
+    }
+
+    /// ACP `auth/status` {state, accounts:[{label, active, _meta:{claudeCode:{kind}}}]}: the active account's label and
+    /// whether it's a subscription (Claude Code says `kind` "account" for a plan, "api_key" for a key).
+    public static func account(_ value: Any?) -> (label: String?, isSubscription: Bool?) {
+        guard let object = value as? [String: Any], let accounts = object["accounts"] as? [[String: Any]] else { return (nil, nil) }
+        guard let account = accounts.first(where: { ($0["active"] as? Bool) == true }) ?? accounts.first else { return (nil, nil) }
+        let kind = ((account["_meta"] as? [String: Any])?["claudeCode"] as? [String: Any])?["kind"] as? String
+        let subscription: Bool? = switch kind { case "account": true; case "api_key": false; default: nil }
+        return (line(account["label"], limit: 40), subscription)
+    }
+
+    static func isoDate(_ value: Any?) -> Date? {
+        guard let string = value as? String else { return nil }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: string) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: string)
+    }
+
+    // MARK: Codex
+
+    /// `thread/tokenUsage/updated`'s `tokenUsage`: the context is the last request's tokens in the model's window (as
+    /// Codex's own status line counts it); the chat total is `total`.
+    public static func applyCodexTokenUsage(_ tokenUsage: [String: Any], to usage: inout AgentChatUsage) {
+        if let last = codexTokens(tokenUsage["last"]) { usage.contextUsed = last.total }
+        if let window = int(tokenUsage["modelContextWindow"]), window > 0 { usage.contextSize = window }
+        if let total = codexTokens(tokenUsage["total"]) { usage.chatTotal = total }
+    }
+
+    /// Codex's plan names (`planType`), in words.
+    static func codexPlanName(_ plan: String?) -> String? {
+        guard let plan, !plan.isEmpty, plan != "unknown" else { return nil }
+        let names = ["free": "Free", "go": "Go", "plus": "Plus", "pro": "Pro", "team": "Team", "business": "Business",
+                     "enterprise": "Enterprise", "edu": "Edu"]
+        return "ChatGPT \(names[plan.lowercased()] ?? plan.capitalized) plan"
+    }
+
+    /// "5-hour limit", "Weekly limit" from a window's length in minutes.
+    static func windowName(_ minutes: Int?) -> String {
+        guard let minutes, minutes > 0 else { return "Limit" }
+        switch minutes {
+        case 10_080: return "Weekly limit"
+        case 1_440: return "Daily limit"
+        case 43_200...44_640: return "Monthly limit"
+        default:
+            if minutes % 1_440 == 0 { return "\(minutes / 1_440)-day limit" }
+            if minutes % 60 == 0 { return "\(minutes / 60)-hour limit" }
+            return "\(minutes)-minute limit"
+        }
+    }
+
+    /// One Codex `RateLimitSnapshot` as a pool (nil when it carries nothing to show).
+    public static func codexPool(_ snapshot: [String: Any], fallbackID: String = "codex") -> AgentChatUsage.Pool? {
+        let id = line(snapshot["limitId"]) ?? fallbackID
+        var meters: [AgentChatUsage.Meter] = []
+        for key in ["primary", "secondary"] {
+            guard let window = snapshot[key] as? [String: Any], let percent = double(window["usedPercent"]) else { continue }
+            let minutes = int(window["windowDurationMins"])
+            let resets = double(window["resetsAt"]).map { Date(timeIntervalSince1970: $0) }
+            meters.append(AgentChatUsage.Meter(id: key, label: windowName(minutes), usedPercent: min(100, max(0, percent)),
+                                               resetsAt: resets, status: percent >= 100 ? "exceeded" : nil))
+        }
+        if let credits = snapshot["credits"] as? [String: Any], (credits["hasCredits"] as? Bool) == true {
+            let text = (credits["unlimited"] as? Bool) == true ? "Unlimited" : line(credits["balance"], limit: 20)
+            if let text { meters.append(AgentChatUsage.Meter(id: "credits", label: "Credits", text: text)) }
+        }
+        guard !meters.isEmpty else { return nil }
+        let name = line(snapshot["limitName"]) ?? codexPlanName(snapshot["planType"] as? String)
+        let reached = snapshot["rateLimitReachedType"] is String
+        return AgentChatUsage.Pool(id: id, label: name, state: reached ? "exhausted" : "available", meters: meters)
+    }
+
+    /// `account/rateLimits/read`'s answer: every bucket (`rateLimitsByLimitId`), else the single `rateLimits`.
+    public static func codexRateLimits(_ answer: [String: Any]) -> [AgentChatUsage.Pool] {
+        let plan = ((answer["rateLimits"] as? [String: Any])?["planType"] as? String)
+        var pools: [AgentChatUsage.Pool] = []
+        if let byID = answer["rateLimitsByLimitId"] as? [String: Any], !byID.isEmpty {
+            // The main `codex` bucket first, the rest by name.
+            for key in byID.keys.sorted(by: { ($0 == "codex" ? 0 : 1, $0) < ($1 == "codex" ? 0 : 1, $1) }).prefix(maxPools) {
+                guard var snapshot = byID[key] as? [String: Any] else { continue }
+                if snapshot["planType"] == nil, key == "codex" { snapshot["planType"] = plan }
+                if let pool = codexPool(snapshot, fallbackID: key) { pools.append(pool) }
+            }
+        } else if let single = answer["rateLimits"] as? [String: Any], let pool = codexPool(single) {
+            pools.append(pool)
+        }
+        return pools
+    }
+
+    /// `account/rateLimits/updated` (sparse): merged into the bucket it names (the main one when it names none).
+    public static func mergeCodexRateLimits(_ update: [String: Any], into pools: inout [AgentChatUsage.Pool]) {
+        let id = line(update["limitId"]) ?? "codex"
+        guard let fresh = codexPool(update, fallbackID: id) else { return }
+        guard let index = pools.firstIndex(where: { $0.id == id }) else {
+            if pools.count < maxPools { pools.append(fresh) }
+            return
+        }
+        var pool = pools[index]
+        for meter in fresh.meters {
+            if let at = pool.meters.firstIndex(where: { $0.id == meter.id }) { pool.meters[at] = meter } else { pool.meters.append(meter) }
+        }
+        if fresh.label != nil { pool.label = fresh.label }
+        pool.state = fresh.state
+        pools[index] = pool
+    }
+}

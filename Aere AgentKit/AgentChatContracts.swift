@@ -509,6 +509,8 @@ nonisolated public enum AgentChatEvent: Sendable, Equatable {
     /// whole number, each time it changes), and whether it is in a turn now, its own follow-up turns included (they come
     /// after such a command ends, with the usual events but no `turnEnded`).
     case background(tasks: Int, inTurn: Bool)
+    /// (Inkwell) What the agent reported about its usage (the whole picture each time a part of it changes).
+    case usage(AgentChatUsage)
     /// Something went wrong that the person should see (one line, already cleaned); the chat may continue.
     case failed(String)
     /// The agent program ended (exit status, or nil when it was killed). Always the last event.

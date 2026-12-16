@@ -15,7 +15,7 @@ import Foundation
 import SwiftUI
 
 struct AgentPaneMenuItem {
-    enum Kind { case heading, action, choice, toggle, note, tile }
+    enum Kind { case heading, action, choice, toggle, note, tile, meter }
     var kind: Kind
     /// The row's identifier (`aere.agentPane.add.files`, `aere.agentPane.option.model.2`); headings have none.
     var id: String
@@ -29,6 +29,19 @@ struct AgentPaneMenuItem {
     var glyph: ScribbleGlyph?
     /// (Agents redesign PR 2) An agent's logo before the title (the agent menu).
     var logo: AgentBrandLogo?
+    /// (Inkwell) Meter: the words on the right ("31% used · resets 4:10 PM"), the bar under the row (0…1, nil: none) and
+    /// the bar's colour.
+    var value: String?
+    var fraction: Double?
+    var tone: AereTheme.Swatch = .ink
+
+    static func meter(_ id: String, _ title: String, value: String, fraction: Double?, tone: AereTheme.Swatch) -> AgentPaneMenuItem {
+        var item = AgentPaneMenuItem(kind: .meter, id: id, title: title)
+        item.value = value
+        item.fraction = fraction.map { min(1, max(0, $0)) }
+        item.tone = tone
+        return item
+    }
 
     static func tile(_ id: String, _ title: String, glyph: ScribbleGlyph, help: String, isEnabled: Bool = true) -> AgentPaneMenuItem {
         AgentPaneMenuItem(kind: .tile, id: id, title: title, detail: help, isEnabled: isEnabled, glyph: glyph)
@@ -44,6 +57,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
         didSet {
             isEnabled = item.isEnabled
             if item.kind == .choice || item.kind == .toggle { setAccessibilityValue(item.isOn ? "on" : "off") }
+            if item.kind == .meter { setAccessibilityValue(item.value) }
             needsDisplay = true
         }
     }
@@ -63,6 +77,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
         if item.kind == .choice || item.kind == .toggle {
             setAccessibilityValue(item.isOn ? "on" : "off")
         }
+        if item.kind == .meter { setAccessibilityValue(item.value) }
         toolTip = item.detail
     }
 
@@ -85,6 +100,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
                                                              options: [.usesLineFragmentOrigin], attributes: [.font: Self.noteFont])
             return max(22, ceil(rect.height) + 10)
         case .tile: return 52
+        case .meter: return item.fraction == nil ? 24 : 32
         case .toggle: return 28   // (2026-12-12) one line; what it sends is the tooltip
         default: return item.detail == nil ? 28 : 40
         }
@@ -120,6 +136,10 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
         }
         if item.kind == .tile {
             drawTile(ctx, dark: dark)
+            return
+        }
+        if item.kind == .meter {
+            drawMeter(ctx, dark: dark)
             return
         }
         if (isHovering || isHighlighted) && isEnabled {
@@ -177,6 +197,42 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
 }
 
 extension AgentPaneMenuRow {
+    /// (Inkwell) A meter: its words, the value on the right, and a thin bar under them.
+    fileprivate func drawMeter(_ ctx: CGContext, dark: Bool) {
+        let secondary = AereTheme.Swatch.inkSecondary.resolved(dark: dark)
+        let valueFont = AereTheme.nsBodyFont(size: 11.5)
+        let value = (item.value ?? "") as NSString
+        let valueWidth = min(bounds.width * 0.62, ceil(value.size(withAttributes: [.font: valueFont]).width))
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        (item.title as NSString).draw(with: NSRect(x: 10, y: 4, width: max(0, bounds.width - 30 - valueWidth), height: 17),
+                                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [
+            .font: AereTheme.nsBodyFont(size: 12.5), .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark), .paragraphStyle: style,
+        ])
+        let right = NSMutableParagraphStyle()
+        right.alignment = .right
+        right.lineBreakMode = .byTruncatingHead
+        value.draw(with: NSRect(x: bounds.width - 10 - valueWidth, y: 5, width: valueWidth, height: 16),
+                   options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [
+            .font: valueFont, .foregroundColor: secondary, .paragraphStyle: right,
+        ])
+        guard let fraction = item.fraction else { return }
+        let track = CGRect(x: 10, y: 23, width: max(0, bounds.width - 20), height: 5)
+        ctx.addPath(CGPath(roundedRect: track, cornerWidth: 2.5, cornerHeight: 2.5, transform: nil))
+        ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
+        ctx.fillPath()
+        if fraction > 0 {
+            let fill = CGRect(x: track.minX, y: track.minY, width: max(track.height, track.width * CGFloat(fraction)), height: track.height)
+            ctx.addPath(CGPath(roundedRect: fill, cornerWidth: 2.5, cornerHeight: 2.5, transform: nil))
+            ctx.setFillColor(item.tone.cgColor(dark: dark))
+            ctx.fillPath()
+        }
+        ctx.addPath(CGPath(roundedRect: track, cornerWidth: 2.5, cornerHeight: 2.5, transform: nil))
+        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.setLineWidth(0.9)
+        ctx.strokePath()
+    }
+
     /// A tile: a hand-drawn icon in a soft box, its word under it.
     fileprivate func drawTile(_ ctx: CGContext, dark: Bool) {
         let box = bounds.insetBy(dx: 3, dy: 2)
@@ -246,7 +302,7 @@ final class AgentPaneMenuView: FlippedDrawnView {
         rows.forEach { $0.removeFromSuperview() }
         rows = items.map { item in
             let row = AgentPaneMenuRow(item: item)
-            if item.kind != .heading && item.kind != .note {
+            if item.kind != .heading && item.kind != .note && item.kind != .meter {
                 row.target = self
                 row.action = #selector(rowPressed(_:))
             }
@@ -264,13 +320,18 @@ final class AgentPaneMenuView: FlippedDrawnView {
     var preferredWidth: CGFloat {
         let tiles = CGFloat(rows.filter { $0.item.kind == .tile }.count)
         let widest = rows.filter { $0.item.kind != .tile }.map { row -> CGFloat in
+            if row.item.kind == .meter {
+                let value = ((row.item.value ?? "") as NSString).size(withAttributes: [.font: AereTheme.nsBodyFont(size: 11.5)]).width
+                return (row.item.title as NSString).size(withAttributes: [.font: AgentPaneMenuRow.titleFont]).width + value + 40
+            }
             let title = (row.item.title as NSString).size(withAttributes: [.font: AgentPaneMenuRow.titleFont]).width
             let detail = row.item.kind == .toggle ? 0
                 : row.item.detail.map { ($0 as NSString).size(withAttributes: [.font: AgentPaneMenuRow.detailFont]).width } ?? 0
             let shortcut: CGFloat = row.item.shortcut == nil ? 0 : 44
             return max(title + shortcut, detail) + 44 + (row.item.logo == nil ? 0 : 26)
         }.max() ?? 160
-        return min(320, max(tiles > 0 ? 70 * tiles + 14 : 0, max(200, ceil(widest))))
+        // (Inkwell) The usage menu is a little wider: its rows carry words on both sides.
+        return min(name == "usage" ? 340 : 320, max(tiles > 0 ? 70 * tiles + 14 : 0, max(name == "usage" ? 280 : 200, ceil(widest))))
     }
 
     private var contentHeight: CGFloat { placed(width: 200, apply: false) + 5 }

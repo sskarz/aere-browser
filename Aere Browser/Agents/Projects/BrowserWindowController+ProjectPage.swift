@@ -37,6 +37,10 @@ extension BrowserWindowController {
         }
         header.onBack = { [weak self] in _ = self?.projectPageBack() }
         header.onNeedsYou = { [weak self] in self?.needsYouPressed() }
+        header.onUsage = { [weak self] view in
+            guard let self, self.hasAgentPaneController else { return }
+            self.agentPaneController.toggleUsageMenu(from: view)
+        }
         header.onPanel = { [weak self] in self?.toggleProjectPanel() }
         header.onClose = { [weak self] in self?.openProjectPage(nil) }
         header.onRename = { [weak self] name, target in self?.renameFromHeader(name, target: target) }

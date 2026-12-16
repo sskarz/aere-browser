@@ -17,6 +17,9 @@
 //  `thread/resume` {threadId, cwd, config with Aere's MCP server, model only when picked} reopens one: the answer's
 //  `thread.turns[].items[]` are replayed as `.userMessageChunk` / `.messageChunk`, then `.historyLoaded`.
 //
+//  (Inkwell) Usage: `thread/tokenUsage/updated` (this thread's) and, for a ChatGPT sign-in, `account/rateLimits/read` once
+//  plus `account/rateLimits/updated` become `.usage` (`AgentChatUsage`).
+//
 //  Aere's MCP server reaches codex through the PER-THREAD `config` of `thread/start` (the same override as
 //  `-c mcp_servers.aere.…`, but over the pipe): the chat key travels in that JSON line, never in argv (`ps`) and never in
 //  a config file. Context chips arrive as text with a header (`acceptsEmbeddedContext` false).
@@ -63,6 +66,8 @@ public actor CodexAppServerClient: AgentChatClient {
     private var accountDefaultModel: String?
     /// `account/read` said ChatGPT sign-in (not an API key): then `model/list` is exactly what this account may use.
     private var signedInWithChatGPT = false
+    /// (Inkwell) What Codex reported about usage: the thread's tokens and the account's limits.
+    private var usage = AgentChatUsage()
     private var chosenEffort: String?
     private var configOptions: [AgentChatConfigOption] = []
     public nonisolated static let modelOptionID = "model"
@@ -155,6 +160,15 @@ public actor CodexAppServerClient: AgentChatClient {
             if account["account"] == nil || account["account"] is NSNull {
                 await close()  // (#1718)
                 throw AgentChatError.notSignedIn("Codex isn't signed in. Sign in under Settings ▸ AI Agents (ChatGPT plan), or run codex login in Terminal.")
+            }
+        }
+        // (Inkwell) A ChatGPT plan's limits, asked once in the background; Codex pushes changes after each turn. An API key
+        // has none (the read fails or comes back empty, and the pane shows no limits).
+        if signedInWithChatGPT {
+            changeUsage { $0.isSubscription = true }
+            Task { [weak self] in
+                guard let self, let answer = try? await self.call("account/rateLimits/read", [:], timeout: Self.requestTimeout) else { return }
+                await self.adoptRateLimits(answer)
             }
         }
         // Images go as `localImage` items (the copy in the chat's folder).
@@ -631,6 +645,12 @@ public actor CodexAppServerClient: AgentChatClient {
             if let item = params["item"] as? [String: Any], let call = tool(from: item, finished: true) {
                 continuation.yield(.toolCallUpdate(call))
             }
+        case "thread/tokenUsage/updated":
+            guard (params["threadId"] as? String) == threadID, let tokens = params["tokenUsage"] as? [String: Any] else { return }
+            changeUsage { AgentChatUsageParsing.applyCodexTokenUsage(tokens, to: &$0) }
+        case "account/rateLimits/updated":
+            guard let limits = params["rateLimits"] as? [String: Any] else { return }
+            changeUsage { AgentChatUsageParsing.mergeCodexRateLimits(limits, into: &$0.pools) }
         case "turn/plan/updated":
             let entries: [AgentChatPlanEntry] = (params["plan"] as? [[String: Any]] ?? []).prefix(50).compactMap {
                 guard let step = $0["step"] as? String else { return nil }
@@ -661,6 +681,22 @@ public actor CodexAppServerClient: AgentChatClient {
         default:
             break
         }
+    }
+
+    // MARK: Usage (Inkwell)
+
+    private func changeUsage(_ change: (inout AgentChatUsage) -> Void) {
+        var next = usage
+        change(&next)
+        guard next != usage else { return }
+        usage = next
+        continuation.yield(.usage(next))
+    }
+
+    private func adoptRateLimits(_ json: AgentJSON) {
+        guard let object = json.object else { return }
+        let pools = AgentChatUsageParsing.codexRateLimits(object)
+        changeUsage { $0.pools = pools }
     }
 
     // MARK: Items → tool calls

@@ -16,6 +16,10 @@
 //  advertises `loadSession`: the agent replays the history as `session/update`s (`user_message_chunk` →
 //  `.userMessageChunk`, the rest as usual), then answers; the client then yields `.historyLoaded`. Nothing else is sent.
 //
+//  (Inkwell) Usage: `usage_update` updates and the prompt answer's `usage` become `.usage`; an agent that advertises
+//  `quota` / `auth.status` is asked `quota/status` / `auth/status` once its session exists and pushes changes after
+//  (`AgentChatUsage`). Read only: Aere never asks an agent to change anything for it.
+//
 //  Capabilities offered to the agent:
 //  - `fs.readTextFile` / `fs.writeTextFile` ONLY when the chat has a project folder, and then only inside it
 //    (`AgentChatFileSandbox`: symlinks resolved, escapes refused, 2 MB caps);
@@ -60,6 +64,10 @@ public actor ACPClient: AgentChatClient {
     private var reportsBackgroundWork = false
     private var backgroundTasks = 0
     private var agentInTurn = false
+    /// (Inkwell) What the agent reported about usage, and whether it answers `quota/status` / `auth/status`.
+    private var usage = AgentChatUsage()
+    private var offersQuota = false
+    private var offersAuthStatus = false
     private var nextPermission = 1
     /// Permission requests waiting for the person: our id → (the agent's request id, valid option ids).
     private var permissions: [String: (id: AgentJSON, options: Set<String>)] = [:]
@@ -148,6 +156,10 @@ public actor ACPClient: AgentChatClient {
         agentInfo.acceptsAdditionalDirectories = sessionCapabilities?["additionalDirectories"] is [String: Any]
         info = agentInfo
         reportsBackgroundWork = (agent?["name"] as? String)?.hasSuffix("claude-agent-acp") == true
+        // (Inkwell) `quota: {}` / `auth: {status: {}}` (ACP RFDs "Quotas and Limits", "auth/status"): asked once a session
+        // exists (Claude Code reads the limits through a live session), then the agent pushes changes.
+        offersQuota = agentCapabilities?["quota"] is [String: Any]
+        offersAuthStatus = (agentCapabilities?["auth"] as? [String: Any])?["status"] is [String: Any]
         return agentInfo
     }
 
@@ -194,6 +206,7 @@ public actor ACPClient: AgentChatClient {
         sessionID = id
         sessionCwd = cwd
         await adoptSettings(answer?.object ?? [:], id: id, options: options)
+        askForAccountUsage()
         return id
     }
 
@@ -284,6 +297,7 @@ public actor ACPClient: AgentChatClient {
         // settings go first, so a chat that waits for `.historyLoaded` has them too when it says it's ready.
         await adoptSettings(answer?.object ?? [:], id: id, options: options)
         continuation.yield(.historyLoaded)
+        askForAccountUsage()
         return id
     }
 
@@ -380,6 +394,7 @@ public actor ACPClient: AgentChatClient {
             throw error.chatError
         }
         let reason = (answer?.object?["stopReason"] as? String).flatMap(AgentChatStopReason.init(rawValue:)) ?? .endTurn
+        if let object = answer?.object { changeUsage { AgentChatUsageParsing.applyPromptAnswer(object, to: &$0) } }
         continuation.yield(.turnEnded(reason))
         return reason
     }
@@ -494,6 +509,8 @@ public actor ACPClient: AgentChatClient {
         case .notification(let method, let params):
             if method == "session/update" { sessionUpdate(params.object ?? [:]) }
             if method == "_claude/sdkMessage" { claudeMessage(params.object ?? [:]) }
+            if method == "quota/status_update" { adoptQuota(params) }
+            if method == "auth/status_update" { adoptAccount(params) }
         case .request(let id, let method, let params):
             await serverRequest(id: id, method: method, params: params.object ?? [:])
         case .invalid(let reason):
@@ -596,6 +613,46 @@ public actor ACPClient: AgentChatClient {
         continuation.yield(.permissionRequest(AgentChatPermissionRequest(id: key, toolCall: call, options: options)))
     }
 
+    // MARK: Usage (Inkwell)
+
+    /// Changes what the chat knows about usage; the pane hears of it only when something changed.
+    private func changeUsage(_ change: (inout AgentChatUsage) -> Void) {
+        var next = usage
+        change(&next)
+        guard next != usage else { return }
+        usage = next
+        continuation.yield(.usage(next))
+    }
+
+    /// The account's limits and name, asked once per session in the background (a slow answer holds nothing up).
+    private func askForAccountUsage() {
+        if offersQuota {
+            Task { [weak self] in
+                guard let self, let answer = try? await self.call("quota/status", [:], timeout: Self.requestTimeout) else { return }
+                await self.adoptQuota(answer)
+            }
+        }
+        if offersAuthStatus {
+            Task { [weak self] in
+                guard let self, let answer = try? await self.call("auth/status", [:], timeout: Self.requestTimeout) else { return }
+                await self.adoptAccount(answer)
+            }
+        }
+    }
+
+    private func adoptQuota(_ json: AgentJSON) {
+        guard let pools = AgentChatUsageParsing.quotaPools(json.object) else { return }
+        changeUsage { $0.pools = pools }
+    }
+
+    private func adoptAccount(_ json: AgentJSON) {
+        let account = AgentChatUsageParsing.account(json.object)
+        changeUsage {
+            $0.accountLabel = account.label
+            $0.isSubscription = account.isSubscription
+        }
+    }
+
     // MARK: session/update
 
     private func sessionUpdate(_ params: [String: Any]) {
@@ -633,6 +690,8 @@ public actor ACPClient: AgentChatClient {
                                         hint: hint.map(AgentChatText.line))
             }
             continuation.yield(.commands(commands))
+        case "usage_update":
+            changeUsage { AgentChatUsageParsing.applyUsageUpdate(update, to: &$0) }
         case "plan":
             let entries: [AgentChatPlanEntry] = (update["entries"] as? [[String: Any]] ?? []).prefix(50).compactMap {
                 guard let text = $0["content"] as? String else { return nil }

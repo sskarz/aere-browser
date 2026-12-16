@@ -1,0 +1,254 @@
+@testable import Aere_Browser
+import AereAgentKit
+import Foundation
+import XCTest
+
+/// (Inkwell, 2026-12-16) The usage meter: what each protocol's usage messages become (`AgentChatUsageParsing`), the ACP
+/// and Codex clients against the fake agent (`inkwell` prompts, `--usage`), and the menu's words (`AgentInkwell`).
+/// Only what the agent sent may show: nothing estimated, a part it leaves out stays out.
+extension AgentPaneUnitTests {
+    private func lastUsage(_ log: AgentChatLog) -> AgentChatUsage? {
+        log.events.compactMap { if case .usage(let usage) = $0 { usage } else { nil } }.last
+    }
+
+    // MARK: Parsing
+
+    func testInkwellACPUsageUpdateIsAPatch() {
+        var usage = AgentChatUsage()
+        AgentChatUsageParsing.applyUsageUpdate(["used": 84_000, "size": 200_000, "cost": ["amount": 0.5, "currency": "USD"]], to: &usage)
+        XCTAssertEqual(usage.contextUsed, 84_000)
+        XCTAssertEqual(usage.contextSize, 200_000)
+        XCTAssertEqual(try XCTUnwrap(usage.contextFraction), 0.42, accuracy: 0.0001)
+        XCTAssertEqual(usage.cost, 0.5)
+        // A later update without cost keeps it; null clears it; a size of 0 is ignored (no division by nothing).
+        AgentChatUsageParsing.applyUsageUpdate(["used": 90_000, "size": 0], to: &usage)
+        XCTAssertEqual(usage.contextUsed, 90_000)
+        XCTAssertEqual(usage.contextSize, 200_000)
+        XCTAssertEqual(usage.cost, 0.5)
+        AgentChatUsageParsing.applyUsageUpdate(["cost": NSNull()], to: &usage)
+        XCTAssertNil(usage.cost)
+        // Junk is dropped, not shown.
+        AgentChatUsageParsing.applyUsageUpdate(["used": "lots", "size": -3, "cost": ["amount": "free"]], to: &usage)
+        XCTAssertEqual(usage.contextUsed, 90_000)
+        XCTAssertEqual(usage.contextSize, 200_000)
+        XCTAssertNil(usage.cost)
+        // cumulativeUsage (ACP's running total) replaces the chat's total.
+        AgentChatUsageParsing.applyUsageUpdate(["cumulativeUsage": ["totalTokens": 500, "outputTokens": 100]], to: &usage)
+        XCTAssertEqual(usage.chatTotal?.total, 500)
+    }
+
+    func testInkwellNewInputReadsTheSameWhetherCacheIsInsideInputOrBeside() {
+        // Anthropic style: input excludes the cache counts; total is all four.
+        let beside = AgentChatUsage.Tokens(total: 90_000, input: 2_000, output: 6_000, cacheRead: 80_000, cacheWrite: 2_000)
+        // ACP / OpenAI style: input includes them; total is input + output.
+        let inside = AgentChatUsage.Tokens(total: 90_000, input: 84_000, output: 6_000, cacheRead: 80_000, cacheWrite: 2_000)
+        XCTAssertEqual(beside.newInput, 2_000)
+        XCTAssertEqual(inside.newInput, 2_000)
+        XCTAssertEqual(try XCTUnwrap(beside.cacheShare), 80_000 / 84_000, accuracy: 0.0001)
+        XCTAssertNil(AgentChatUsage.Tokens(total: 10).newInput, "no output count: no guess")
+    }
+
+    func testInkwellQuotaAccountAndPromptAnswer() throws {
+        let pools = try XCTUnwrap(AgentChatUsageParsing.quotaPools(["pools": [
+            ["poolId": "plan", "label": "Plan usage", "meters": [
+                ["meterId": "five_hour", "label": "5-hour limit", "usedPercent": 131, "resetsAt": "2030-01-01T10:00:00Z", "status": "ok"],
+                ["label": "no id"]]],
+            ["label": "no id"],
+        ]]))
+        XCTAssertEqual(pools.map(\.id), ["plan"])
+        XCTAssertEqual(pools[0].meters.count, 1)
+        XCTAssertEqual(pools[0].meters[0].usedPercent, 100, "clamped")
+        XCTAssertEqual(pools[0].meters[0].resetsAt, ISO8601DateFormatter().date(from: "2030-01-01T10:00:00Z"))
+        XCTAssertNil(AgentChatUsageParsing.quotaPools(["nope": 1]))
+
+        let plan = AgentChatUsageParsing.account(["state": "authenticated", "accounts": [
+            ["label": "Old", "active": false], ["label": "Claude Max", "active": true, "_meta": ["claudeCode": ["kind": "account"]]]]])
+        XCTAssertEqual(plan.label, "Claude Max")
+        XCTAssertEqual(plan.isSubscription, true)
+        let key = AgentChatUsageParsing.account(["accounts": [["label": "Anthropic API key", "_meta": ["claudeCode": ["kind": "api_key"]]]]])
+        XCTAssertEqual(key.isSubscription, false)
+        XCTAssertNil(AgentChatUsageParsing.account(["accounts": [["label": "Someone"]]]).isSubscription, "not said: unknown")
+
+        var usage = AgentChatUsage()
+        AgentChatUsageParsing.applyPromptAnswer(["stopReason": "end_turn"], to: &usage)
+        XCTAssertNil(usage.lastTurn, "an answer without usage changes nothing")
+        AgentChatUsageParsing.applyPromptAnswer([
+            "usage": ["totalTokens": 900, "inputTokens": 100, "outputTokens": 50, "cachedReadTokens": 700, "cachedWriteTokens": 50],
+            "_meta": ["quota": ["model_usage": [["model": "m1", "token_count": ["totalTokens": 800]], ["model": "m2", "token_count": ["totalTokens": 0]]]]],
+        ], to: &usage)
+        XCTAssertEqual(usage.lastTurn?.total, 900)
+        XCTAssertEqual(usage.lastTurnModels.map(\.model), ["m1"], "a model with nothing to report is left out")
+    }
+
+    func testInkwellCodexRateLimitsAndTokenUsage() {
+        let pools = AgentChatUsageParsing.codexRateLimits(["rateLimits": [
+            "limitId": "codex", "planType": "plus",
+            "primary": ["usedPercent": 48, "windowDurationMins": 300, "resetsAt": 2_000_000_000],
+            "secondary": ["usedPercent": 9, "windowDurationMins": 10_080],
+            "credits": ["hasCredits": true, "unlimited": false, "balance": "120"],
+        ]])
+        XCTAssertEqual(pools.count, 1)
+        XCTAssertEqual(pools[0].label, "ChatGPT Plus plan")
+        XCTAssertEqual(pools[0].meters.map(\.label), ["5-hour limit", "Weekly limit", "Credits"])
+        XCTAssertEqual(pools[0].meters[0].resetsAt, Date(timeIntervalSince1970: 2_000_000_000))
+        XCTAssertEqual(pools[0].meters[2].text, "120")
+        // An API key's empty answer: no pools.
+        XCTAssertTrue(AgentChatUsageParsing.codexRateLimits(["rateLimits": ["limitId": "codex"]]).isEmpty)
+        // Several buckets: the main one first.
+        let buckets = AgentChatUsageParsing.codexRateLimits(["rateLimitsByLimitId": [
+            "zeta": ["limitName": "Zeta model", "primary": ["usedPercent": 1, "windowDurationMins": 10_080]],
+            "codex": ["primary": ["usedPercent": 2, "windowDurationMins": 300]],
+        ], "rateLimits": ["planType": "pro"]])
+        XCTAssertEqual(buckets.map(\.id), ["codex", "zeta"])
+        XCTAssertEqual(buckets.map(\.label), ["ChatGPT Pro plan", "Zeta model"])
+
+        // A sparse update changes only what it carries.
+        var merged = pools
+        AgentChatUsageParsing.mergeCodexRateLimits(["primary": ["usedPercent": 60, "windowDurationMins": 300]], into: &merged)
+        XCTAssertEqual(merged[0].meters.map(\.usedPercent), [60, 9, nil])
+        XCTAssertEqual(merged[0].label, "ChatGPT Plus plan")
+
+        var usage = AgentChatUsage()
+        AgentChatUsageParsing.applyCodexTokenUsage([
+            "total": ["totalTokens": 150_000, "inputTokens": 140_000, "cachedInputTokens": 120_000, "outputTokens": 10_000, "reasoningOutputTokens": 4_000],
+            "last": ["totalTokens": 61_000, "inputTokens": 60_000, "cachedInputTokens": 50_000, "outputTokens": 1_000, "reasoningOutputTokens": 0],
+            "modelContextWindow": 258_000,
+        ], to: &usage)
+        XCTAssertEqual(usage.contextUsed, 61_000)
+        XCTAssertEqual(usage.contextSize, 258_000)
+        XCTAssertEqual(usage.chatTotal?.thought, 4_000)
+        XCTAssertEqual(usage.chatTotal?.newInput, 20_000)
+        XCTAssertNil(usage.cost, "Codex reports no cost, so none shows")
+        XCTAssertEqual(AgentChatUsageParsing.windowName(60), "1-hour limit")
+        XCTAssertEqual(AgentChatUsageParsing.windowName(2_880), "2-day limit")
+        XCTAssertEqual(AgentChatUsageParsing.windowName(nil), "Limit")
+    }
+
+    // MARK: Clients against the fake agent
+
+    func testInkwellACPClientReportsContextCostTurnAndLimits() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(["--usage"], scratch: scratch)
+        // Asked once the session exists: the plan's limits and the account.
+        let asked = await waitUntil { (self.lastUsage(log)?.pools.count ?? 0) == 2 && self.lastUsage(log)?.accountLabel != nil }
+        XCTAssertTrue(asked, "\(log.events)")
+        XCTAssertEqual(lastUsage(log)?.isSubscription, true)
+        XCTAssertEqual(lastUsage(log)?.pools.first?.meters.first?.usedPercent, 31)
+
+        try await ask(client, "inkwell")
+        let counted = await waitUntil { self.lastUsage(log)?.lastTurn != nil && log.turnEnds.count == 1 }
+        XCTAssertTrue(counted)
+        let usage = try XCTUnwrap(lastUsage(log))
+        XCTAssertEqual(usage.contextUsed, 84_000)
+        XCTAssertEqual(usage.contextSize, 200_000)
+        XCTAssertEqual(usage.cost, 3.12)
+        XCTAssertEqual(usage.lastTurn?.cacheRead, 80_000)
+        XCTAssertEqual(usage.lastTurn?.thought, 1_500)
+        XCTAssertEqual(usage.lastTurnModels.map(\.model), ["fake-large", "fake-small"])
+        XCTAssertEqual(usage.pools.first?.meters.first?.usedPercent, 40, "the pushed update replaced the limits")
+        // The usage arrives before the turn's end (the same ordered stream).
+        let usageIndex = try XCTUnwrap(log.events.lastIndex { if case .usage = $0 { true } else { false } })
+        let endIndex = try XCTUnwrap(log.events.lastIndex { if case .turnEnded = $0 { true } else { false } })
+        XCTAssertLessThan(usageIndex, endIndex)
+        await client.close()
+    }
+
+    func testInkwellACPClientWithoutQuotaAsksNothing() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(scratch: scratch)
+        try await ask(client, "inkwell")
+        _ = await waitUntil { self.lastUsage(log)?.lastTurn != nil }
+        let usage = try XCTUnwrap(lastUsage(log))
+        XCTAssertEqual(usage.contextUsed, 84_000)
+        XCTAssertTrue(usage.pools.isEmpty, "an agent without `quota` has no limits to show")
+        XCTAssertNil(usage.accountLabel)
+        await client.close()
+    }
+
+    func testInkwellCodexClientReportsTokensAndPlanLimits() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(codex: true, ["--usage"], scratch: scratch)
+        let read = await waitUntil { self.lastUsage(log)?.pools.isEmpty == false }
+        XCTAssertTrue(read, "\(log.events)")
+        XCTAssertEqual(lastUsage(log)?.pools.first?.meters.map(\.usedPercent), [48, 9])
+        try await ask(client, "inkwell")
+        let counted = await waitUntil { self.lastUsage(log)?.contextUsed == 61_000 && self.lastUsage(log)?.pools.first?.meters.first?.usedPercent == 55 }
+        XCTAssertTrue(counted, "\(log.events)")
+        let usage = try XCTUnwrap(lastUsage(log))
+        XCTAssertEqual(usage.contextSize, 258_000, "another thread's numbers are not this chat's")
+        XCTAssertEqual(usage.chatTotal?.total, 150_000)
+        XCTAssertEqual(usage.pools.first?.meters.map(\.usedPercent), [55, 9])
+        XCTAssertEqual(usage.isSubscription, true)
+        await client.close()
+    }
+
+    // MARK: The menu's words
+
+    func testInkwellMenuShowsOnlyWhatTheAgentReported() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var usage = AgentChatUsage()
+        XCTAssertFalse(AgentInkwell.hasSomethingToShow(usage))
+        usage.contextUsed = 84_000
+        usage.contextSize = 200_000
+        XCTAssertTrue(AgentInkwell.hasSomethingToShow(usage))
+        var items = AgentInkwell.items(usage, agent: "OpenCode", details: false, offersContextCommand: false, now: now)
+        XCTAssertEqual(items.map(\.title), ["Context", "84k of 200k tokens", "OpenCode doesn't report plan limits, so none are shown."])
+        XCTAssertEqual(items[1].value, "42% full")
+        XCTAssertFalse(items.contains { $0.id == AgentInkwell.detailsID }, "nothing under Details: no Details row")
+
+        // Paying per token: the cost shows up front.
+        usage.cost = 0.18
+        items = AgentInkwell.items(usage, agent: "OpenCode", details: false, offersContextCommand: false, now: now)
+        XCTAssertTrue(items.contains { $0.id == "aere.agentPane.usage.cost" && $0.value == "$0.18" })
+
+        // A plan: limits up front, the API-rate price only under Details with its note.
+        usage.isSubscription = true
+        usage.cost = 3.12
+        usage.pools = [AgentChatUsage.Pool(id: "plan", label: "Plan usage", meters: [
+            AgentChatUsage.Meter(id: "five_hour", label: "5-hour limit", usedPercent: 31, resetsAt: now.addingTimeInterval(3 * 3600)),
+            AgentChatUsage.Meter(id: "opus", label: "Opus weekly", usedPercent: 97, status: "warning")])]
+        usage.lastTurn = AgentChatUsage.Tokens(total: 90_000, input: 2_000, output: 6_000, thought: 1_500, cacheRead: 80_000, cacheWrite: 2_000)
+        items = AgentInkwell.items(usage, agent: "Claude Code", details: false, offersContextCommand: true, now: now)
+        XCTAssertFalse(items.contains { $0.id == "aere.agentPane.usage.cost" })
+        XCTAssertFalse(items.contains { $0.title.contains("doesn't report plan limits") })
+        let five = items.first { $0.id == "aere.agentPane.usage.plan.five_hour" }
+        XCTAssertEqual(five?.fraction, 0.31)
+        XCTAssertTrue(five?.value?.hasPrefix("31% used · resets ") == true, five?.value ?? "")
+        XCTAssertEqual(items.first { $0.id == "aere.agentPane.usage.plan.opus" }?.tone, .accent)
+        XCTAssertEqual(items.last?.id, AgentInkwell.detailsID)
+
+        items = AgentInkwell.items(usage, agent: "Claude Code", details: true, offersContextCommand: true, now: now)
+        let titles = items.map(\.title)
+        XCTAssertTrue(titles.contains("Last reply"))
+        XCTAssertTrue(titles.contains("Read from cache"))
+        XCTAssertTrue(titles.contains("Price at API rates"))
+        XCTAssertEqual(items.first { $0.id == "aere.agentPane.usage.turn.cacheRead" }?.value, "80k · 89%")
+        XCTAssertEqual(items.first { $0.id == "aere.agentPane.usage.turn.newInput" }?.value, "2k · 2%")
+        XCTAssertEqual(items.last?.id, AgentInkwell.contextCommandID)
+        XCTAssertFalse(titles.contains("Whole chat"), "no running total reported: none shown")
+        XCTAssertFalse(AgentInkwell.items(usage, agent: "Claude Code", details: true, offersContextCommand: false, now: now)
+            .contains { $0.id == AgentInkwell.contextCommandID })
+    }
+
+    func testInkwellFormatting() {
+        XCTAssertEqual(AgentInkwell.count(950), "950")
+        XCTAssertEqual(AgentInkwell.count(1_500), "1.5k")
+        XCTAssertEqual(AgentInkwell.count(2_000), "2k")
+        XCTAssertEqual(AgentInkwell.count(84_000), "84k")
+        XCTAssertEqual(AgentInkwell.count(1_210_000), "1.21M")
+        XCTAssertEqual(AgentInkwell.percent(0.004), "<1%")
+        XCTAssertEqual(AgentInkwell.percent(0.42), "42%")
+        XCTAssertEqual(AgentInkwell.money(3.126, currency: "USD"), "$3.13")
+        XCTAssertEqual(AgentInkwell.money(0.004, currency: "USD"), "$0.004")
+        XCTAssertEqual(AgentInkwell.money(12, currency: "credits"), "12 credits")
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let now = Date(timeIntervalSince1970: 1_800_000_000)  // Fri 2027-01-15 00:00 PT
+        XCTAssertNil(AgentInkwell.resets(now.addingTimeInterval(-1), now: now, calendar: calendar), "a past reset says nothing")
+        XCTAssertEqual(AgentInkwell.resets(now.addingTimeInterval(4 * 3600 + 600), now: now, calendar: calendar), "resets 4:10 AM")
+        XCTAssertEqual(AgentInkwell.resets(now.addingTimeInterval(3 * 86400 + 9 * 3600), now: now, calendar: calendar), "resets Mon 9 AM")
+        XCTAssertEqual(AgentInkwell.tone(0.5), .ink)
+        XCTAssertEqual(AgentInkwell.tone(0.85), .warningText)
+        XCTAssertEqual(AgentInkwell.tone(0.96), .accent)
+    }
+}

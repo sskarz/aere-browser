@@ -242,6 +242,8 @@ final class AgentPaneChat {
         case permission
         /// (Chat redesign) The agent's settings (model, mode, thinking) or slash commands changed.
         case options
+        /// (Inkwell) What the agent reported about its usage changed (`usage`).
+        case usage
     }
 
     /// How long the pane waits to gather chunks before redrawing (one 60 Hz frame).
@@ -338,6 +340,8 @@ final class AgentPaneChat {
     private(set) var configOptions: [AgentChatConfigOption] = []
     /// (Chat redesign) The agent's slash commands.
     private(set) var commands: [AgentChatCommand] = []
+    /// (Inkwell) What the agent last reported about its usage (context, cost, tokens, plan limits); empty until it does.
+    private(set) var usage = AgentChatUsage()
     /// (Chat redesign) Files waiting to go with the next message, and the copies of sent ones (removed on close).
     let attachments = AgentPaneAttachmentStore()
     /// A setting change in flight (its menu row shows it; a second change waits for the answer).
@@ -1959,6 +1963,10 @@ final class AgentPaneChat {
             turnEndsSeen += 1
         case .background(let tasks, let inTurn):
             backgroundChanged(tasks: tasks, inTurn: inTurn)
+        case .usage(let reported):
+            guard reported != usage else { return }
+            usage = reported
+            onChange?(.usage)
         case .failed(let message):
             appendEntry(.notice(text: AgentAttentionCaption.singleLine(message, limit: 300), isProblem: true))
         case .exited(let code):

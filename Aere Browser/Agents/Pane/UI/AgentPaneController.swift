@@ -453,6 +453,7 @@ final class AgentPaneController {
         pane.composer.onPasteFiles = { [weak self] board in self?.attach(from: board) ?? false }
         pane.onDropFiles = { [weak self] board in self?.attach(from: board) ?? false }
         pane.onMenuClosed = { [weak self] in self?.openMenuName = nil }
+        pane.usageButton.onPress = { [weak self] view in self?.toggleUsageMenu(from: view) }
         pane.composer.delegate = composerDelegate
         composerDelegate.onChange = { [weak self, weak pane] in
             pane?.composerDidChange()
@@ -597,6 +598,7 @@ final class AgentPaneController {
         refreshPhase()
         refreshChips()
         refreshSessions()
+        refreshUsage()
     }
 
     private func loadChoices() {
@@ -1169,7 +1171,7 @@ final class AgentPaneController {
             if case .phase = change, !chat.isRunning, let id = chat.openSessionID {
                 AgentSessionManager.shared.sessions[id]?.setIdle(true)
             }
-        case .entries, .reloaded, .plan, .options: break
+        case .entries, .reloaded, .plan, .options, .usage: break
         }
     }
 
@@ -1559,6 +1561,8 @@ final class AgentPaneController {
         case .plan:
             pane.plan.show(chat.plan)
             pane.needsLayout = true
+        case .usage:
+            refreshUsage()
         case .permission:
             showPermissionCard()
             refreshWorking()
@@ -1804,6 +1808,48 @@ final class AgentPaneController {
         }
     }
 
+    // MARK: Inkwell (the usage meter)
+
+    /// Details open in the Inkwell menu (kept while the window lives).
+    private var usageDetails = false
+    /// The ring the open Inkwell menu came from (the pane's, or the project page header's).
+    private weak var usageAnchor: NSView?
+
+    /// The ring was pressed: its menu opens (or closes when open).
+    func toggleUsageMenu(from anchor: NSView) {
+        if openMenuName == "usage" { view?.closeMenu(); return }
+        guard chat != nil else { return }
+        usageAnchor = anchor
+        reopenMenu("usage")
+    }
+
+    private func usageMenuItems() -> [AgentPaneMenuItem] {
+        guard let chat else { return [] }
+        return AgentInkwell.items(chat.usage, agent: chat.choice.displayName, details: usageDetails,
+                                  offersContextCommand: chat.commands.contains { $0.name == "context" })
+    }
+
+    /// The rings (the pane's and, on a project's page, its header's) and an open Inkwell menu show the chat's usage now.
+    private func refreshUsage() {
+        guard let pane = view else { return }
+        pane.usageButton.show(chat?.usage)
+        browser?.projectDeskStorage?.header.usageButton.show(chat?.usage)
+        if openMenuName == "usage" {
+            if chat == nil { pane.closeMenu() } else { reopenMenu("usage") }
+        }
+    }
+
+    /// "See what fills the context": the agent's own `/context`, sent as a message (it shows in the chat as its answer).
+    private func runContextCommand() {
+        guard let pane = view, let chat else { return }
+        if chat.send("/context", context: [], contextNames: nil, takesFiles: false) { return }
+        // Busy: it waits in the box for the person to send.
+        pane.composer.string = "/context"
+        pane.composer.needsDisplay = true
+        pane.composerDidChange()
+        browserWindowFocus(pane.composer)
+    }
+
     // MARK: Menus (add, model, options)
 
     /// The menu open now (`add`, `workIn`, `model`, `options`, …), nil when none (tests).
@@ -1833,6 +1879,7 @@ final class AgentPaneController {
         case "permissions": items = permissionMenuItems(); anchor = pane.composerCard.permissionButton
         case "commands": items = commandMenuItems(); anchor = pane.composerCard
         case "history": items = historyMenuItems(); anchor = pane.historyButton
+        case "usage": items = usageMenuItems(); anchor = usageAnchor ?? pane.usageButton
         default: items = optionsMenuItems(); anchor = pane.composerCard.optionsButton
         }
         if openMenuName == name, let menu = pane.popUpMenu {
@@ -2236,6 +2283,12 @@ final class AgentPaneController {
     private func menuPicked(_ item: AgentPaneMenuItem) {
         guard let pane = view else { return }
         switch item.id {
+        case AgentInkwell.detailsID:
+            usageDetails.toggle()
+            reopenMenu("usage")
+        case AgentInkwell.contextCommandID:
+            pane.closeMenu()
+            runContextCommand()
         case "aere.agentPane.add.files":
             pane.closeMenu()
             chooseFiles()
