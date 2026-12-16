@@ -345,8 +345,8 @@ extension AgentPaneE2ETests {
         panes.closeChat(other, ask: false)
         controller.openThreadsPanelRow(.saved(keys[0]))
         for index in 0..<(AgentPaneController.maxChats - panes.chats.count) {
-            let more = await projectCall(mcp, "start_thread", ["agent": "claude", "task": "Fill \(index)"])
-            XCTAssertFalse(more.isError, more.text)
+            XCTAssertNotNil(panes.startChat(coordinator.choice, workplace: AgentChatWorkplace.none,
+                                            project: AgentProjectStart(spaceID: space.id, firstMessage: ("Fill \(index)", nil)), shows: false))
         }
         XCTAssertEqual(panes.chats.count, AgentPaneController.maxChats)
         controller.openThreadsPanelRow(.saved(keys[1]))
