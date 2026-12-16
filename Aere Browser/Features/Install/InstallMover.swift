@@ -41,7 +41,14 @@ nonisolated enum InstallMover {
         throws(Failure) {
         let folder = destination.deletingLastPathComponent()
         guard fileManager.isWritableFile(atPath: folder.path) else { throw .noPermission }
-        if fileManager.fileExists(atPath: destination.path), isRunning(destination) { throw .inUse }
+        if fileManager.fileExists(atPath: destination.path) {
+            if isRunning(destination) { throw .inUse }
+            // (Security review N5, SEC-E1) Only an older Aere is ever replaced: a disk image whose Aere was renamed
+            // ("Slack.app") must not send another app of that name to the Trash and take its place.
+            if let theirs = bundleIdentifier(at: destination), theirs != bundleIdentifier(at: app) {
+                throw .copyFailed("\(destination.lastPathComponent) is another app")
+            }
+        }
         let staging = folder.appendingPathComponent(".\(destination.lastPathComponent).aere-moving-\(UUID().uuidString)",
                                                     isDirectory: true)
         do {
@@ -58,6 +65,14 @@ nonisolated enum InstallMover {
             }
             throw .copyFailed(error.localizedDescription)
         }
+    }
+
+    /// The bundle identifier in `app`'s Info.plist, read from disk (not `Bundle(url:)`, which caches); nil when none.
+    static func bundleIdentifier(at app: URL) -> String? {
+        let plist = app.appendingPathComponent("Contents/Info.plist")
+        guard let data = try? Data(contentsOf: plist),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return nil }
+        return info["CFBundleIdentifier"] as? String
     }
 
     /// Whether an app is running from `url` (an older Aere already open from Applications).
