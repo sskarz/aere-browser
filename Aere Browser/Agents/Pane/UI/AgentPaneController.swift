@@ -372,10 +372,6 @@ final class AgentPaneController {
         card.modelButton.action = #selector(modelPressed)
         card.agentButton.target = self
         card.agentButton.action = #selector(agentChipPressed)
-        card.folderButton.target = self
-        card.folderButton.action = #selector(folderChipPressed)
-        card.copyButton.target = self
-        card.copyButton.action = #selector(copyChipPressed)
         card.optionsButton.target = self
         card.optionsButton.action = #selector(optionsPressed)
         card.permissionButton.target = self
@@ -1252,34 +1248,11 @@ final class AgentPaneController {
     /// A folder or copy the person picked waits to restart the new chat box until the folder is checked.
     private var restartsNewChatForWorkplace = false
 
-    /// (Agents redesign PR 2) The folder chip ("aere-browser ⌄") and, for a git project, the copy chip ("Own copy ⌄"):
-    /// only in the new chat box (before the first message) and only when a folder applies. They show where the chat on
-    /// screen works; changing them starts the new chat again there.
-    private func refreshWorkplaceChips() {
-        guard let card = view?.composerCard else { return }
-        // (Agent experience PR A) A project's chats show no folder or own-copy chips: its folders, and how threads work
-        // in them, are in the page's Context tab.
-        let inProject = chat?.projectSpaceID != nil
-        guard let chat, chat.isNewChat, chat.entries.isEmpty, !inProject,
-              let folderName = chat.workplace.folderName ?? nextWorkplace.folderName,
-              chat.workplace.mode != .none || workplacePickerIsChecking else {
-            card.folderButton.isHidden = true
-            card.copyButton.isHidden = true
-            return
-        }
-        card.folderButton.isHidden = false
-        card.folderButton.title = folderName
-        card.folderButton.setAccessibilityValue(folderName)
-        card.folderButton.setAccessibilityLabel("Works in \(folderName)")
-        card.folderButton.isBusy = workplacePickerIsChecking
-        let isProject: Bool = switch nextFolderKind {
-        case .project?, .noGit?: true
-        default: chat.workplace.mode == .ownCopy
-        }
-        card.copyButton.isHidden = !isProject
-        let ownCopy = chat.workplace.mode == .ownCopy
-        card.copyButton.title = ownCopy ? "Own copy" : "In this folder"
-        card.copyButton.setAccessibilityValue(ownCopy ? "ownCopy" : "sameFolder")
+    /// (2026-12-16) The folder and own-copy choices aren't composer chips any more (the composer has exactly four: agent,
+    /// model, permissions, thinking). Outside a project they live in + → Folder (the "workIn" menu); the header line says
+    /// where the chat works. When that menu is open, it follows the folder check (a git project gains "Its own copy").
+    private func refreshWorkplaceMenu() {
+        if openMenuName == "workIn" { reopenMenu("workIn") }
     }
 
     /// Picks the folder (nil: no folder) the next chat works in; finds out whether it is a git project.
@@ -1362,28 +1335,7 @@ final class AgentPaneController {
     private func workInMenuItems() -> [AgentPaneMenuItem] {
         var items: [AgentPaneMenuItem] = [.heading("Work in")]
         recentFolderRows = [:]
-        // (Agents redesign PR 2) A project's threads work in its folder.
-        // (PR 3) A project with several folders: its threads work in all of them.
-        if let chat, let project = chat.projectSpaceID.flatMap({ AereProjects.project($0) }), project.folders.count > 1 {
-            for (index, folder) in project.folders.enumerated() {
-                var item = AgentPaneMenuItem(kind: .choice, id: "aere.agentPane.workIn.projectFolder.\(index)", title: folder.name,
-                                             detail: (folder.path as NSString).abbreviatingWithTildeInPath
-                                                 + (folder.mode == .ownCopy && folder.isGit ? " · own copy" : " · right in it"))
-                item.isOn = true
-                items.append(item)
-            }
-            items.append(.note("Threads of this project work in all its folders. Change them from the project's ··· menu, Folders…."))
-            return items
-        }
-        if let chat, chat.projectSpaceID != nil, let folder = nextWorkplace.folder ?? chat.workplace.folder {
-            var item = AgentPaneMenuItem(kind: .choice, id: "aere.agentPane.workIn.project", title: FileManager.default.displayName(atPath: folder.path),
-                                         detail: (folder.path as NSString).abbreviatingWithTildeInPath)
-            item.isOn = true
-            items.append(item)
-            items.append(AgentPaneMenuItem(kind: .action, id: "aere.agentPane.workIn.reveal", title: "Show in Finder"))
-            items.append(.note("Threads of this project work in its folder."))
-            return items
-        }
+        // (2026-12-16) Only outside a project: a project's folders are set in its Context tab, not here.
         let current = nextWorkplace.folder?.standardizedFileURL.path
         for (index, folder) in AgentWorkplaceMemory.recentFolders.enumerated() {
             let id = "aere.agentPane.workIn.recent.\(index)"
@@ -1399,6 +1351,12 @@ final class AgentPaneController {
                                      detail: "An empty folder of its own")
         none.isOn = current == nil
         items.append(none)
+        // (2026-12-16) The own-copy choice moved here from its chip: shown for a git project (or a folder that would be one
+        // with Apple's developer tools) once the folder is checked.
+        switch nextFolderKind {
+        case .project?, .noGit?: items += copyMenuItems()
+        default: if chat?.workplace.mode == .ownCopy { items += copyMenuItems() }
+        }
         return items
     }
 
@@ -1627,7 +1585,7 @@ final class AgentPaneController {
         } else {
             card.modelButton.isHidden = true
         }
-        refreshWorkplaceChips()
+        refreshWorkplaceMenu()
         if let permission = chat?.permissionOption {
             card.permissionButton.isHidden = false
             card.permissionButton.title = Self.shortName(permission.currentName)
@@ -1689,8 +1647,7 @@ final class AgentPaneController {
         let anchor: NSView
         switch name {
         case "agent": items = agentMenuItems(); anchor = pane.composerCard.agentButton
-        case "workIn": items = workInMenuItems(); anchor = pane.composerCard.folderButton
-        case "copy": items = copyMenuItems(); anchor = pane.composerCard.copyButton
+        case "workIn": items = workInMenuItems(); anchor = pane.composerCard.addButton
         case "add": items = addMenuItems(); anchor = pane.composerCard.addButton
         case "model": items = modelMenuItems(); anchor = pane.composerCard.modelButton
         case "permissions": items = permissionMenuItems(); anchor = pane.composerCard.permissionButton
@@ -1722,9 +1679,13 @@ final class AgentPaneController {
             .tile("aere.agentPane.add.photos", "Photos", glyph: .photo,
                   help: images ? "Attach photos" : "\(agent) gets the photo's path, not the picture", isEnabled: canAdd),
         ]
-        // (Agents redesign PR 2) Before the first message, outside a project: a folder for the chat to work in.
-        if let chat, chat.isNewChat, chat.entries.isEmpty, chat.projectSpaceID == nil, chat.workplace.mode == .none {
-            items.append(.tile("aere.agentPane.add.folder", "Folder", glyph: .folder, help: "Work in a folder on this Mac"))
+        // (Agents redesign PR 2) Before the first message, outside a project: where the chat works. (2026-12-16) Always
+        // offered there (the folder chips are gone): it opens the "Work in" menu (recent folders, Choose a folder…, No
+        // folder, and for a git project its own copy or right in the folder). A project's folders are in its Context tab.
+        if let chat, chat.isNewChat, chat.entries.isEmpty, chat.projectSpaceID == nil {
+            let name = chat.workplace.mode == .none ? nil : (chat.workplace.folderName ?? nextWorkplace.folderName)
+            items.append(.tile("aere.agentPane.add.folder", "Folder", glyph: .folder,
+                               help: name.map { "Works in \($0). Change the folder" } ?? "Work in a folder on this Mac"))
         }
         return items
     }
@@ -1755,9 +1716,6 @@ final class AgentPaneController {
         if !choicesLoaded { loadChoices() }
         toggleMenu("agent")
     }
-
-    @objc private func folderChipPressed() { toggleMenu("workIn") }
-    @objc private func copyChipPressed() { toggleMenu("copy") }
 
     /// "Pick an agent" (before the first message) or "Switch agent" (after it): only agents ready to chat.
     private func agentMenuItems() -> [AgentPaneMenuItem] {
@@ -1920,7 +1878,7 @@ final class AgentPaneController {
     private(set) static var lastSwitchPrivacyLine: String?
 
     private func copyMenuItems() -> [AgentPaneMenuItem] {
-        var items: [AgentPaneMenuItem] = [.heading("Where it works")]
+        var items: [AgentPaneMenuItem] = [.heading("How it works there")]
         let ownCopy = chat?.workplace.mode == .ownCopy
         if case .noGit? = nextFolderKind {
             var copy = AgentPaneMenuItem(kind: .choice, id: "aere.agentPane.workIn.ownCopy", title: "Its own copy",
@@ -2101,7 +2059,11 @@ final class AgentPaneController {
         case "aere.agentPane.add.photos":
             pane.closeMenu()
             chooseFiles(photosOnly: true)
-        case "aere.agentPane.workIn.choose", "aere.agentPane.add.folder":
+        case "aere.agentPane.add.folder":
+            // (2026-12-16) The + menu's Folder opens the "Work in" menu in its place.
+            pane.closeMenu()
+            reopenMenu("workIn")
+        case "aere.agentPane.workIn.choose":
             pane.closeMenu()
             chooseFolder()
         case "aere.agentPane.workIn.none":
@@ -2116,9 +2078,6 @@ final class AgentPaneController {
         case "aere.agentPane.workIn.installTools":
             pane.closeMenu()
             installToolsPressed()
-        case "aere.agentPane.workIn.reveal":
-            pane.closeMenu()
-            workplacePressed()
         default:
             if let folder = recentFolderRows[item.id] {
                 pane.closeMenu()

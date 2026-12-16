@@ -318,21 +318,27 @@ extension AgentPaneE2ETests {
         let pane = try paneView(controller)
         try await panePickAgent(.claude, window: window)
         window.layoutIfNeeded()
-        XCTAssertTrue(pane.composerCard.folderButton.isHidden, "no folder until one is picked")
+        // (2026-12-16) Exactly four chips: agent, model, permissions, thinking. No folder or own-copy chip.
+        XCTAssertNil(driver.findView(identifier: "aere.agentPane.folderChip", in: window))
+        XCTAssertNil(driver.findView(identifier: "aere.agentPane.copyChip", in: window))
+        XCTAssertEqual(pane.composerCard.subviews.compactMap { ($0 as? AgentPanePillButton)?.identifier?.rawValue },
+                       ["aere.agentPane.agentChip", "aere.agentPane.modelChip", "aere.agentPane.permissions", "aere.agentPane.options"])
+        XCTAssertNil(pane.workplaceLine, "no folder until one is picked")
 
-        // (Agents redesign PR 2) + ▸ Folder: the new chat starts again in it.
+        // (Agents redesign PR 2) + ▸ Folder ▸ Choose a folder…: the new chat starts again in it.
         let add = try paneOpenMenu("add", in: window)
         XCTAssertNotNil(add.row("aere.agentPane.add.folder"))
         paneClick(try paneFind("aere.agentPane.add.folder", in: window), in: window)
+        window.layoutIfNeeded()
+        let workIn = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.menu", in: window) as? AgentPaneMenuView)
+        XCTAssertEqual(workIn.name, "workIn")
+        paneClick(try paneFind("aere.agentPane.workIn.choose", in: window), in: window)
         let moved = await waitUntil(timeout: 5) {
             panes.chat?.phase == .ready && panes.chat?.workplace.folder?.standardizedFileURL == folder.standardizedFileURL
         }
         XCTAssertTrue(moved, "\(String(describing: panes.chat?.workplace))")
         XCTAssertEqual(panes.nextWorkplace, .sameFolder(folder))
         window.layoutIfNeeded()
-        let folderButton = try paneFind("aere.agentPane.folderChip", in: window)
-        XCTAssertEqual(folderButton.accessibilityValue() as? String, "Notes Folder")
-        XCTAssertTrue(pane.composerCard.copyButton.isHidden, "not a git project: no copy offered")
         await paneSnapshot(window, "agent-pane-work-in-folder-light")
 
         XCTAssertEqual(rig.launcher.folders.last, .some(folder.standardizedFileURL), "the agent works in the folder")
@@ -346,17 +352,16 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(AgentWorkplaceMemory.folder?.standardizedFileURL, folder.standardizedFileURL)
         XCTAssertEqual(AgentWorkplaceMemory.recentFolders.map(\.standardizedFileURL), [folder.standardizedFileURL])
 
-        // Folder chip ▸ No folder: an empty folder of its own, as before (the empty chat starts again there).
+        // + ▸ Folder ▸ No folder: an empty folder of its own, as before (the empty chat starts again there).
         let menu = try paneOpenMenu("workIn", in: window)
         XCTAssertNotNil(menu.row("aere.agentPane.workIn.recent.0"))
+        XCTAssertNil(menu.row("aere.agentPane.workIn.ownCopy"), "not a git project: no copy offered")
         paneClick(try paneFind("aere.agentPane.workIn.none", in: window), in: window)
         XCTAssertEqual(panes.nextWorkplace, .none)
         _ = await waitUntil(timeout: 5) { rig.launcher.folders.last == .some(nil) && panes.chat?.phase == .ready }
         XCTAssertEqual(rig.launcher.folders.last, .some(nil))
         XCTAssertEqual(panes.chats.count, 1, "the folder chat had no message: it gave way")
         XCTAssertNil(pane.workplaceLine)
-        window.layoutIfNeeded()
-        XCTAssertTrue(pane.composerCard.folderButton.isHidden)
 
         // A folder that's gone isn't offered again.
         try FileManager.default.removeItem(at: folder)
@@ -395,8 +400,12 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(try git(["worktree", "list"], in: project).contains(copy.path))
         XCTAssertEqual(pane.workplaceLine, "site · own copy · \(branch)")
         window.layoutIfNeeded()
-        XCTAssertFalse(pane.composerCard.copyButton.isHidden, "a git project offers its own copy")
-        XCTAssertEqual(pane.composerCard.copyButton.accessibilityValue() as? String, "ownCopy")
+        // (2026-12-16) + ▸ Folder lists the own-copy choice for a git project (no chip for it any more).
+        let workIn = try paneOpenMenu("workIn", in: window)
+        XCTAssertEqual(workIn.row("aere.agentPane.workIn.ownCopy")?.item.isOn, true, "a git project offers its own copy")
+        XCTAssertEqual(workIn.row("aere.agentPane.workIn.sameFolder")?.item.isOn, false)
+        await paneSnapshot(window, "agent-pane-work-in-own-copy-menu-light")
+        pane.closeMenu()
         await paneSnapshot(window, "agent-pane-work-in-own-copy-light")
         await paneSnapshot(window, "agent-pane-work-in-own-copy-dark")
 
@@ -456,8 +465,8 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { !panes.workplacePickerIsChecking && panes.nextWorkplace.folder != nil }
         XCTAssertEqual(panes.nextWorkplace.mode, .sameFolder, "without git the chat works in the folder itself")
         _ = await waitUntil(timeout: 5) { panes.chat?.workplace.folder != nil && panes.chat?.phase == .ready }
-        // (Agents redesign PR 2) The copy chip ▸ "Its own copy" is off, with Apple's installer offered.
-        let menu = try paneOpenMenu("copy", in: window)
+        // (Agents redesign PR 2) + ▸ Folder ▸ "Its own copy" is off, with Apple's installer offered.
+        let menu = try paneOpenMenu("workIn", in: window)
         XCTAssertEqual(menu.row("aere.agentPane.workIn.ownCopy")?.item.isEnabled, false)
         let install = try paneFind("aere.agentPane.workIn.installTools", in: window)
         XCTAssertFalse(install.isHiddenOrHasHiddenAncestor)
