@@ -410,6 +410,7 @@ extension AgentPaneE2ETests {
             rig.launcher.loadsFailAfterReplay = fails
             rig.launcher.holdsChoices = true
             rig.launcher.holdsLoads = true
+            let clients = rig.launcher.clients.count
 
             // Aere still looks for the agents: the page has its history, not the general new chat box.
             controller.openProjectPage(space.id)
@@ -426,8 +427,12 @@ extension AgentPaneE2ETests {
             // The agent replays its session: none of it is drawn.
             _ = await waitUntil(timeout: 3) { rig.launcher.isAskedForChoices }
             rig.launcher.answerChoices()
-            _ = await waitUntil(timeout: 8) { rig.launcher.clients.last?.loaded == [session] }
-            try await Task.sleep(for: .milliseconds(100))
+            let reopening = await waitUntil(timeout: 8) {
+                panes.chat != nil && rig.launcher.clients.count > clients && rig.launcher.clients.last?.loaded == [session]
+            }
+            XCTAssertTrue(reopening)
+            let drewReplay = await waitUntil(timeout: 0.2) { panes.chat?.entries.map(\.kind) != before }
+            XCTAssertFalse(drewReplay)
             window.layoutIfNeeded()
             let back = try XCTUnwrap(panes.chat)
             XCTAssertEqual(back.phase, .starting)
@@ -483,8 +488,7 @@ extension AgentPaneE2ETests {
         rig.launcher.choiceList = []
         controller.agentPaneController.forgetChoicesForTests()
         controller.openProjectPage(space.id)
-        _ = await waitUntil(timeout: 3) { controller.agentPaneController.choicesLoaded && pane.window != nil }
-        try await Task.sleep(for: .milliseconds(100))
+        _ = await waitUntil(timeout: 3) { controller.agentPaneController.choicesLoaded && (try? self.paneView(controller))?.empty.isHidden == false }
         window.layoutIfNeeded()
         let without = try paneView(controller)
         XCTAssertFalse(without.empty.isHidden)
@@ -507,18 +511,20 @@ extension AgentPaneE2ETests {
         let panes = controller.agentPaneController
         XCTAssertNotNil(ProjectChatStore.coordinatorRecord(in: space.id))
         controller.newProjectThread()
-        let end = Date().addingTimeInterval(8)
-        while panes.chat == nil, Date() < end {
-            XCTAssertNil(try paneView(controller).opening, "a thread's box is on its way, not the coordinator")
-            try await Task.sleep(for: .milliseconds(1))
+        var showedHistory = false
+        _ = await waitUntil(timeout: 8, pollIntervalMilliseconds: 1) {
+            if panes.chat == nil, (try? self.paneView(controller))?.opening != nil { showedHistory = true }
+            return panes.chat != nil
         }
+        XCTAssertFalse(showedHistory, "a thread's box is on its way, not the coordinator")
         XCTAssertEqual(panes.chat?.isCoordinator, false)
 
         // Held there (a git project's copy is looked into first): still not the coordinator's history.
         panes.holdNewChatBox()
         panes.select(nil)
         _ = await waitUntil(timeout: 3) { panes.choicesLoaded && !panes.isCoordinatorOnItsWay }
-        try await Task.sleep(for: .milliseconds(50))
+        let showsCoordinator = await waitUntil(timeout: 0.2) { (try? self.paneView(controller))?.opening != nil }
+        XCTAssertFalse(showsCoordinator)
         XCTAssertNil(panes.chat)
         XCTAssertNil(try paneView(controller).opening)
         panes.releaseNewChatBox()
@@ -549,8 +555,7 @@ extension AgentPaneE2ETests {
         addTeardownBlock { try? FileManager.default.removeItem(at: away) }
         _ = await waitUntil(timeout: 3) { rig.launcher.isAskedForChoices }
         rig.launcher.answerChoices()
-        _ = await waitUntil(timeout: 5) { panes.coordinatorBlock != nil }
-        try await Task.sleep(for: .milliseconds(200))
+        _ = await waitUntil(timeout: 5) { (try? self.paneView(controller)).map { self.drawnTexts($0).contains("folder can't be found") } ?? false }
         window.layoutIfNeeded()
         let pane = try paneView(controller)
         XCTAssertNil(panes.chat)
@@ -559,8 +564,8 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(pane.composerCard.isHidden, "no composer that does nothing")
         XCTAssertTrue(pane.empty.isHidden)
         let starts = panes.autoStarts
-        try await Task.sleep(for: .milliseconds(200))
-        XCTAssertEqual(panes.autoStarts, starts, "it isn't tried over and over")
+        let triedAgain = await waitUntil(timeout: 0.3) { panes.autoStarts != starts }
+        XCTAssertFalse(triedAgain, "it isn't tried over and over")
 
         // Back again, and the project pressed: the coordinator is there.
         try FileManager.default.moveItem(at: away, to: folder)

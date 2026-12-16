@@ -50,7 +50,7 @@ final class FakePaneChatClient: AgentChatClient {
     var history: [AgentChatSessionSummary]?
     var replay: [String: [(user: String, agent: String)]] = [:]
     /// The replay stays half-way while this is true; then the reopen fails, when asked to.
-    var holdsLoad: () -> Bool = { false }
+    var heldLoad: () async -> Void = {}
     var loadFailsAfterReplay = false
     private(set) var loaded: [String] = []
     private(set) var listCalls = 0
@@ -119,7 +119,7 @@ final class FakePaneChatClient: AgentChatClient {
             emit(.userMessageChunk(turn.user))
             emit(.messageChunk(turn.agent))
         }
-        while holdsLoad(), !closed { try await Task.sleep(for: .milliseconds(10)) }
+        await heldLoad()
         if loadFailsAfterReplay { throw AgentChatError.protocolError("Internal error") }
         emit(.historyLoaded)
         return id
@@ -409,7 +409,19 @@ final class FakePaneLauncher: AgentPaneLaunching {
     var replay: [String: [(user: String, agent: String)]] = [:]
 
     /// Set: a reopened session's replay stays half-way (what the pane shows meanwhile).
-    var holdsLoads = false
+    var holdsLoads = false {
+        didSet {
+            guard !holdsLoads else { return }
+            let waiting = heldLoads
+            heldLoads = []
+            waiting.forEach { $0.resume() }
+        }
+    }
+    private var heldLoads: [CheckedContinuation<Void, Never>] = []
+    private func waitWhileLoadsAreHeld() async {
+        guard holdsLoads else { return }
+        await withCheckedContinuation { heldLoads.append($0) }
+    }
     var loadsFailAfterReplay = false
 
     /// Set: `choices()` doesn't answer until `answerChoices()`.
@@ -489,7 +501,7 @@ final class FakePaneLauncher: AgentPaneLaunching {
         client.offeredCommands = commandsByKind[kind] ?? []
         client.history = historyByKind[kind]
         client.replay = replay
-        client.holdsLoad = { [weak self] in self?.holdsLoads ?? false }
+        client.heldLoad = { [weak self] in await self?.waitWhileLoadsAreHeld() }
         client.loadFailsAfterReplay = loadsFailAfterReplay
         clients.append(client)
         return client
