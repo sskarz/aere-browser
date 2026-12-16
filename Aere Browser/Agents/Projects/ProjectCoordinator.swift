@@ -347,10 +347,18 @@ enum ProjectCoordinator {
     }
 
     /// The rule "Always allow in this project" would add for `request`, or nil when none may be added for it.
-    static func rule(for request: AgentChatPermissionRequest) -> String? {
+    /// (SEC-C6, Sanskar 2026-12-15) With `chat`, a command whose input names no folder (Claude Code's never does) is
+    /// tied to the folder the thread works in, so the rule holds only there; with no folder known there is no rule.
+    /// Rules saved before this (a command with no folder) no longer match, so those commands are asked again.
+    static func rule(for request: AgentChatPermissionRequest, in chat: AgentPaneChat? = nil) -> String? {
         let kind = request.toolCall.kind
         if lowRiskKinds.contains(kind) { return kind }
-        if kind == "execute", let command = command(of: request.toolCall) {
+        if kind == "execute", var command = command(of: request.toolCall) {
+            if let chat, !command.contains(folderSeparator) {
+                guard let folder = chat.sessionWorkingFolder ?? chat.workplace.workingFolder?.path, !folder.isEmpty,
+                      !folder.contains(folderSeparator) else { return nil }
+                command += folderSeparator + folder
+            }
             let rule = "execute:" + command
             return isValidRule(rule) ? rule : nil
         }
@@ -402,12 +410,14 @@ enum ProjectCoordinator {
     /// the Context tab's "Allowed without asking") works at once. Nil: the person is asked. Never for the coordinator's
     /// own questions (those are always asked).
     static func standingAnswer(for request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> String? {
-        guard let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request),
+        guard let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request, in: chat),
               allowedKinds(in: project).contains(rule) else { return nil }
+        // (PR 97 review) A rule holds only while the thread works on the person's own words (its latest message is
+        // theirs, not an agent's). (SEC-C6) Command rules too, not only kind rules.
+        guard chat.latestMessageIsThePersons else { return nil }
         if !rule.hasPrefix("execute:") {
-            // (PR 97 review) A kind rule holds only while the thread works on the person's own words (its latest
-            // message is theirs, not an agent's), and only for files inside the project's folders or the thread's own.
-            guard chat.latestMessageIsThePersons, touchesOnlyProjectFiles(request.toolCall, chat: chat, project: project) else { return nil }
+            // A kind rule also only for files inside the project's folders or the thread's own.
+            guard touchesOnlyProjectFiles(request.toolCall, chat: chat, project: project) else { return nil }
         }
         return request.options.first { $0.kind == "allow_once" }?.id
     }
@@ -415,10 +425,11 @@ enum ProjectCoordinator {
     /// (PR 97 review) Whether "Always allow in this project" would hold for `request` once its rule is saved: the
     /// card offers it only then.
     static func wouldHold(_ request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> Bool {
-        guard let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request),
+        guard let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request, in: chat),
               request.options.contains(where: { $0.kind == "allow_once" }) else { return false }
+        guard chat.latestMessageIsThePersons else { return false }
         if rule.hasPrefix("execute:") { return true }
-        return chat.latestMessageIsThePersons && touchesOnlyProjectFiles(request.toolCall, chat: chat, project: project)
+        return touchesOnlyProjectFiles(request.toolCall, chat: chat, project: project)
     }
 
     /// The input fields that name the files a read, search or edit works on.
@@ -625,7 +636,7 @@ enum ProjectCoordinator {
         }
         guard let option = wanted.lazy.compactMap({ kind in request.options.first { $0.kind == kind } }).first else { return false }
         if answer == .alwaysInProject {
-            guard let rule = rule(for: request), let project = thread.projectSpaceID else { return false }
+            guard let rule = rule(for: request, in: thread), let project = thread.projectSpaceID else { return false }
             allow(rule, in: project)
             answers[cardKey(thread, requestID)] = "Always allowed in this project"
         }
