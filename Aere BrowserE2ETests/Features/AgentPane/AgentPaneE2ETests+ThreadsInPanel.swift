@@ -8,7 +8,7 @@ import XCTest
 /// opening inside the panel: the coordinator's chat stays as it is, replies go to the thread, ⤢ fills the page, ‹ goes back.
 extension AgentPaneE2ETests {
     /// A project's page with its coordinator and one thread (started by it, its turn over).
-    private func pageWithThread(_ name: String, width: CGFloat = 1_440) async throws
+    private func pageWithThread(_ name: String, width: CGFloat = 1_440, agent: AgentPaneAgentKind = .claude) async throws
         -> (controller: BrowserWindowController, window: NSWindow, space: Space, coordinator: AgentPaneChat, thread: AgentPaneChat) {
         let defaults = AereSettings.shared.defaults
         defaults.removeObject(forKey: BrowserWindowController.panelWidthKey)
@@ -17,8 +17,9 @@ extension AgentPaneE2ETests {
         var frame = window.frame
         frame.size = NSSize(width: width, height: 900)
         window.setFrame(frame, display: true)
+        AereProjects.edit(space.id) { $0.coordinator = agent }
         let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
-        let started = await projectCall(try projectMCP(coordinator), "start_thread", ["agent": "claude", "task": "Fix the footer"])
+        let started = await projectCall(try projectMCP(coordinator), "start_thread", ["agent": agent.rawValue, "task": "Fix the footer"])
         XCTAssertFalse(started.isError, started.text)
         _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).first?.phase == .ready && coordinator.phase == .ready }
         let thread = try XCTUnwrap(ProjectSpaces.threads(in: space.id).first)
@@ -218,6 +219,17 @@ extension AgentPaneE2ETests {
         controller.setProjectPanelExpanded(true)
         XCTAssertFalse(panes.escapePressed(), "Esc is the page's: it puts the panel back")
         XCTAssertNotNil(coordinator.pendingPermission, "its turn goes on")
+        // A menu open in the coordinator's pane closes first; the turn goes on.
+        controller.setProjectPanelExpanded(false)
+        controller.openProjectThread(ObjectIdentifier(thread))
+        panes.threadPane?.focusComposer()
+        panes.view?.composerCard.agentButton.performClick(nil)
+        XCTAssertNotNil(panes.view?.popUpMenu)
+        XCTAssertTrue(panes.escapePressed())
+        XCTAssertNil(panes.view?.popUpMenu)
+        XCTAssertNotNil(coordinator.pendingPermission)
+        XCTAssertTrue(controller.projectPageBack())
+        controller.setProjectPanelExpanded(true)
         // Hidden while it fills the page (⌥⌘P): it comes back beside the chat.
         controller.toggleProjectPanel()
         XCTAssertFalse(controller.projectDesk.panelVisible)
@@ -243,14 +255,113 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(controller.projectPageEscape())
         XCTAssertEqual(empty.phase, .closed)
         XCTAssertEqual(panes.chats.count, 2, "its agent doesn't run on out of reach")
+        controller.openProjectThread(ObjectIdentifier(thread))
+        XCTAssertEqual(panes.threadPane?.view?.composer.string, "", "its words never go to another thread")
+        panes.threadPane?.view?.composer.string = "and then"
 
         controller.startAgentThread(.claude, task: "")
         _ = await waitUntil(timeout: 8) { panes.panelThread?.isNewChat ?? false }
+        XCTAssertEqual(panes.threadPane?.view?.composer.string, "Write the ", "the project's next empty thread has them")
         controller.openProjectThread(ObjectIdentifier(thread))
         XCTAssertTrue(panes.panelThread === thread)
+        XCTAssertEqual(panes.threadPane?.view?.composer.string, "and then", "its own draft")
         XCTAssertEqual(panes.chats.count, 2)
         XCTAssertEqual(ProjectSpaces.threads(in: space.id).count, 1)
     }
+
+    /// (Review) An agent's `open: true` never puts an artifact over a thread the person has open: the card has Open.
+    func testAnArtifactNeverOpensOverAnOpenThread() async throws {
+        _ = paneRig()
+        let (controller, _, _, coordinator, thread) = try await pageWithThread("artifact-over-thread")
+        let panes = controller.agentPaneController, wasFront = ArtifactCards.isWindowInFront
+        ArtifactCards.isWindowInFront = { _ in true }
+        defer { ArtifactCards.isWindowInFront = wasFront }
+        controller.openProjectThread(ObjectIdentifier(thread))
+        for chat in [coordinator, thread] {
+            XCTAssertFalse(ArtifactCards.open(UUID(), from: chat))
+            XCTAssertTrue(panes.panelThread === thread)
+            XCTAssertTrue(controller.projectDesk.panelVisible)
+        }
+        XCTAssertTrue(controller.projectPageBack())
+        XCTAssertTrue(ArtifactCards.open(UUID(), from: coordinator), "with the list it may")
+    }
+
+    /// (Review) Reading saved threads one after another never fills the window's places, and starts nothing.
+    func testReadingSavedThreadsKeepsNoPlaces() async throws {
+        _ = paneRig()
+        let (controller, _, space, _, thread) = try await pageWithThread("read-saved")
+        let panes = controller.agentPaneController, key = thread.projectKey
+        panes.closeChat(thread, ask: false)
+        XCTAssertEqual(panes.chats.count, 1)
+        for _ in 0..<2 {
+            controller.openThreadsPanelRow(.saved(key))
+            let read = try XCTUnwrap(panes.panelThread)
+            XCTAssertEqual(read.projectKey, key)
+            XCTAssertEqual(read.phase, .resting)
+            XCTAssertTrue(controller.projectPageBack())
+            XCTAssertEqual(panes.chats.count, 1)
+        }
+        XCTAssertNotNil(ProjectChatStore.record(key), "it is still saved")
+        XCTAssertEqual(ProjectSpaces.threads(in: space.id).count, 0)
+        // Written to, it stays.
+        controller.openThreadsPanelRow(.saved(key))
+        panes.threadPane?.view?.composer.string = "Go on"
+        panes.threadPane?.sendFromComposer()
+        let woken = try XCTUnwrap(panes.panelThread)
+        _ = await waitUntil(timeout: 8) { woken.phase == .ready }
+        XCTAssertTrue(controller.projectPageBack())
+        XCTAssertTrue(panes.chats.contains { $0 === woken })
+    }
+
+    // MARK: Every agent
+
+    /// The page is the same with each agent Aere runs, as the coordinator and as the thread: quiet lines, a thread in the
+    /// panel, a reply, its question answered there, ⤢ and ‹.
+    private func checkThePage(with kind: AgentPaneAgentKind, named name: String) async throws {
+        let rig = paneRig()
+        rig.launcher.choiceList = [AgentPaneAgentChoice(kind: kind, displayName: name, isAvailable: true, unavailableReason: nil, models: [])]
+        let (controller, window, _, coordinator, thread) = try await pageWithThread("every-agent-\(kind.rawValue)", agent: kind)
+        XCTAssertEqual(coordinator.choice.kind, kind)
+        XCTAssertEqual(thread.choice.kind, kind)
+        let panes = controller.agentPaneController
+        let pane = try XCTUnwrap(panes.view)
+        let reported = await projectCall(try projectMCP(thread), "report", ["text": "Done."])
+        XCTAssertFalse(reported.isError, reported.text)
+        coordinator.flush()
+        window.layoutIfNeeded()
+        XCTAssertEqual(pane.transcript.noteRows.last?.line?.text, "t1 · Fix the footer reported back")
+        XCTAssertTrue(pane.transcript.cardRows.isEmpty, "no boxes")
+
+        XCTAssertTrue(try XCTUnwrap(pane.transcript.noteRows.last?.links.first).accessibilityPerformPress())
+        XCTAssertTrue(panes.panelThread === thread)
+        XCTAssertTrue(panes.chat === coordinator)
+        let threadPane = try XCTUnwrap(panes.threadPane), view = try XCTUnwrap(threadPane.view)
+        view.composer.string = "Make it blue"
+        threadPane.sendFromComposer()
+        _ = await waitUntil(timeout: 5) { thread.phase == .ready && thread.entries.contains { if case .user("Make it blue", _) = $0.kind { true } else { false } } }
+        XCTAssertEqual(view.transcript.rows.count, thread.entries.count, "its answer shows there")
+
+        view.composer.string = "[question] which?"
+        threadPane.sendFromComposer()
+        _ = await waitUntil(timeout: 5) { thread.pendingPermission != nil && view.permissionCard != nil }
+        XCTAssertNotNil(view.permissionCard, "its question is the panel's")
+        XCTAssertNil(pane.permissionCard, "never the coordinator's")
+        controller.setProjectPanelExpanded(true)
+        XCTAssertTrue(controller.projectDesk.showsOnlyPanel)
+        controller.setProjectPanelExpanded(false)
+        XCTAssertNotNil(view.permissionCard)
+        thread.cancel()
+        _ = await waitUntil(timeout: 5) { thread.pendingPermission == nil }
+        XCTAssertTrue(controller.projectPageBack())
+        XCTAssertNil(panes.panelThread)
+        XCTAssertTrue(panes.chat === coordinator)
+    }
+
+    func testThePageWithClaudeCode() async throws { try await checkThePage(with: .claude, named: "Claude Code") }
+    func testThePageWithCodex() async throws { try await checkThePage(with: .codex, named: "Codex") }
+    func testThePageWithAntigravity() async throws { try await checkThePage(with: .antigravity, named: "Antigravity") }
+    func testThePageWithCopilot() async throws { try await checkThePage(with: .copilot, named: "GitHub Copilot") }
+    func testThePageWithOpenCode() async throws { try await checkThePage(with: .opencode, named: "OpenCode") }
 
     // MARK: Passing notes
 

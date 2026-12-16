@@ -553,6 +553,8 @@ final class AgentPaneChat {
     /// (`start`) with the first message sent to it. Opening an idle thread used to start its agent, which showed it
     /// "working" for a moment and kept a program running for nothing.
     private(set) var startsWhenWoken = false
+    /// A saved chat that was opened and read, with nothing sent or added to it.
+    var wasOnlyRead: Bool { startsWhenWoken && phase == .resting && queuedMessages.isEmpty && attachments.pending.isEmpty }
     /// `wake` asked a chat that never started to start: `start` may run from `.starting`.
     private var startFromWake = false
 

@@ -236,7 +236,7 @@ extension BrowserWindowController {
         // (Review) Hidden, it no longer fills the page: it comes back beside the chat.
         let uncovers = !desk.panelWanted && desk.isPanelExpanded
         if uncovers { desk.setPanelExpanded(false, animated: false) }
-        defer { if uncovers, hasAgentPaneController, let chat = agentPaneController.chat, chat.isOnScreen() { chat.markSeen() } }
+        defer { if uncovers, hasAgentPaneController { agentPaneController.chatCameIntoView() } }
         if !desk.panelWanted, let responder = window?.firstResponder as? NSView, responder.isDescendant(of: desk.threadsPanel) {
             if hasAgentPaneController { agentPaneController.focusComposer() }
         }
@@ -260,7 +260,7 @@ extension BrowserWindowController {
             // Never typing into a chat that is out of sight.
             if pane.panelThread != nil { pane.threadPane?.focusComposer() } else { window?.makeFirstResponder(nil) }
         }
-        if !expanded, let chat = pane.chat, chat.isOnScreen() { chat.markSeen() }
+        if !expanded { pane.chatCameIntoView() }
     }
 
     /// A thread was put in the panel: the panel shows it (hidden, or behind an artifact, it comes up first).

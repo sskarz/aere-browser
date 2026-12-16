@@ -3304,7 +3304,7 @@ extension BrowserWindowController {
         agentChatFrontOver = selectedItemID
         reloadSidebar()
         refreshSelection()
-        agentPaneController.focusComposer()
+        agentPaneController.focusLastComposer()
     }
 
     /// The page under the chat comes back; the chat's row stays.
