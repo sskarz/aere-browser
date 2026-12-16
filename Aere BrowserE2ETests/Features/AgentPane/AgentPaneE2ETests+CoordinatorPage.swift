@@ -133,7 +133,8 @@ extension AgentPaneE2ETests {
         await ProjectChatStore.flush()
         ProjectChatStore.loadNow()
         controller.openProjectPage(space.id)
-        _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: space.id)?.phase == .ready }
+        // (2026-12-16) It rests until written to: no agent starts for the page.
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: space.id)?.phase == .resting }
         let back = try XCTUnwrap(panes.chat)
         XCTAssertEqual(back.projectKey, coordinator.projectKey)
         XCTAssertTrue(back.entries.contains { if case .user(let text, _) = $0.kind { text == "Remember the plan" } else { false } })
@@ -399,7 +400,7 @@ extension AgentPaneE2ETests {
         let coordinator = try await paneCoordinator(controller, space.id, message: "Remember the plan")
         let panes = controller.agentPaneController
         let session = try XCTUnwrap(coordinator.agentSessionID)
-        let before = coordinator.entries.map(\.kind)
+        var before = coordinator.entries.map(\.kind)
         let note = "<untrusted nonce=\"0123456789abcdef\">\nA thread's report\n</untrusted nonce=\"0123456789abcdef\">"
         for fails in [false, true] {
             panes.close(animated: false)
@@ -425,26 +426,37 @@ extension AgentPaneE2ETests {
             XCTAssertFalse(pane.composerCard.isHidden, "the composer is where it stays")
             XCTAssertTrue(drawnTexts(pane).contains("Remember the plan"), drawnTexts(pane))
 
-            // The agent replays its session: none of it is drawn.
+            // (2026-12-16) The chat is there, resting: no agent starts until a message goes to it.
             _ = await waitUntil(timeout: 3) { rig.launcher.isAskedForChoices }
             rig.launcher.answerChoices()
+            _ = await waitUntil(timeout: 8) { panes.chat != nil }
+            let back = try XCTUnwrap(panes.chat)
+            XCTAssertEqual(back.phase, .resting)
+            XCTAssertEqual(rig.launcher.clients.count, clients, "no agent program for opening the page")
+            XCTAssertEqual(back.entries.map(\.kind), before)
+            let next = fails ? "Go on after the failed load" : "Go on"
+            XCTAssertTrue(back.send(next, context: [], contextNames: nil))
+            let mine = back.entries.map(\.kind)
+
+            // The agent replays its session: none of it is drawn.
             let reopening = await waitUntil(timeout: 8) {
-                panes.chat != nil && rig.launcher.clients.count > clients && rig.launcher.clients.last?.loaded == [session]
+                rig.launcher.clients.count > clients && rig.launcher.clients.last?.loaded == [session]
             }
             XCTAssertTrue(reopening)
-            let drewReplay = await waitUntil(timeout: 0.2) { panes.chat?.entries.map(\.kind) != before }
+            let drewReplay = await waitUntil(timeout: 0.2) { back.entries.map(\.kind) != mine }
             XCTAssertFalse(drewReplay)
             window.layoutIfNeeded()
-            let back = try XCTUnwrap(panes.chat)
             XCTAssertEqual(back.phase, .starting)
-            XCTAssertEqual(back.entries.map(\.kind), before, "its own rows, the replay left out")
+            XCTAssertEqual(back.entries.map(\.kind), mine, "its own rows, the replay left out")
             XCTAssertTrue(pane.empty.isHidden)
             XCTAssertFalse(pane.transcript.isHidden)
             XCTAssertTrue(drawnTexts(pane).contains("Remember the plan"), drawnTexts(pane))
             XCTAssertFalse(drawnTexts(pane).contains("untrusted"), drawnTexts(pane))
 
             rig.launcher.holdsLoads = false
-            _ = await waitUntil(timeout: 8) { back.phase == .ready }
+            _ = await waitUntil(timeout: 8) {
+                back.phase == .ready && back.entries.contains { if case .agent(let text) = $0.kind { text.contains(next) } else { false } }
+            }
             XCTAssertEqual(back.phase, .ready)
             XCTAssertEqual(Array(back.entries.map(\.kind).prefix(before.count)), before)
             XCTAssertFalse(back.entries.contains { if case .user(let text, _) = $0.kind { text == note } else { false } })
@@ -454,8 +466,9 @@ extension AgentPaneE2ETests {
                 XCTAssertTrue(back.entries.contains { if case .notice(let text, _) = $0.kind { text.contains("starting from a summary") } else { false } })
                 XCTAssertTrue(back.entries.contains { $0.from == "Aere · a summary of this chat so far" })
             } else {
-                XCTAssertEqual(back.entries.count, before.count)
+                XCTAssertEqual(back.entries.count, before.count + 2, "its history, the message and the answer: no replay")
             }
+            before = back.entries.map(\.kind)  // the next round reopens this
         }
     }
 
@@ -571,20 +584,29 @@ extension AgentPaneE2ETests {
         // Back again, and the project pressed: the coordinator is there.
         try FileManager.default.moveItem(at: away, to: folder)
         controller.openProjectPage(space.id)
-        _ = await waitUntil(timeout: 8) { panes.chat?.phase == .ready }
+        // (2026-12-16) It rests until written to (no agent starts for the page).
+        _ = await waitUntil(timeout: 8) { panes.chat?.phase == .resting }
         XCTAssertEqual(panes.chat?.projectKey, key)
 
-        // Signed out: the reason shows under the history, and the saved chat isn't filled with failed starts.
+        // Signed out: opening the page starts nothing, so nothing fails and the saved chat isn't filled with failed
+        // starts; writing to it says why under the history.
         await relaunchChats(panes)
         let saved = try XCTUnwrap(ProjectChatStore.record(key)).entries.count
         rig.launcher.signedOut = [.claude]
         controller.openProjectPage(space.id)
+        _ = await waitUntil(timeout: 8) { panes.chat?.phase == .resting }
+        let resting = try XCTUnwrap(panes.chat)
+        XCTAssertEqual(resting.phase, .resting)
+        await relaunchChats(panes)
+        XCTAssertEqual(ProjectChatStore.record(key)?.entries.count, saved)
+        controller.openProjectPage(space.id)
+        _ = await waitUntil(timeout: 8) { panes.chat?.phase == .resting }
+        XCTAssertTrue(panes.chat?.send("Are you there?", context: [], contextNames: nil) ?? false)
         _ = await waitUntil(timeout: 8) { if case .failed? = panes.chat?.phase { true } else { false } }
         let failed = try XCTUnwrap(panes.chat)
         XCTAssertTrue(failed.entries.contains { if case .notice(let text, _) = $0.kind { text.contains("isn't signed in") } else { false } })
         XCTAssertTrue(failed.entries.contains { if case .user(let text, _) = $0.kind { text == "Remember the plan" } else { false } })
         await relaunchChats(panes)
-        XCTAssertEqual(ProjectChatStore.record(key)?.entries.count, saved)
 
         // Archived, with the agent it ran on gone: its history and why, and Unarchive brings it back without another click.
         let codexOnly = [AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])]
