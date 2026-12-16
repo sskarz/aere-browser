@@ -1,4 +1,5 @@
 @testable import Aere_Browser
+import CoreGraphics
 import Foundation
 
 /// A rule the tabs and Spaces broke.
@@ -33,6 +34,8 @@ final class WorkspaceRunner {
         var profilesRemoved: Set<UUID> = []
         var profilesAdded = 0
         var titlesMayFollow = false
+        /// The window that may select something else. The others' selection only moves when what they showed is gone.
+        var mover: FakeWindow?
         /// More that must hold, with the state after.
         var then: ((WorkspaceState) throws -> Void)?
     }
@@ -43,7 +46,7 @@ final class WorkspaceRunner {
     }
 
     /// A mistake put in on purpose, to prove the checks notice (see `WorkspaceRandomUnitTests`).
-    enum PlantedBug { case moveToSpaceUnpins, closeTakesANeighbour }
+    enum PlantedBug { case moveToSpaceUnpins, closeTakesANeighbour, closeSelectsTheLastTab }
     var plantedBug: PlantedBug?
     /// How long the archive may take to match. Only a failing run waits this long; the shrinker, which fails many times, sets less.
     var patience: Duration = .seconds(10)
@@ -53,7 +56,11 @@ final class WorkspaceRunner {
     private(set) var store: AereStore
     private(set) var engine: FakeTabEngine
     private(set) var workspace: Workspace
-    private(set) var window: FakeWindow
+    private(set) var windows: [FakeWindow] = []
+    private var front = 0
+    /// The window in front.
+    private var window: FakeWindow { windows[front] }
+    private var shownIDs: Set<UUID> { Set(windows.flatMap(\.displayedItemIDs)) }
     /// What was done, in words.
     private(set) var log: [String] = []
 
@@ -65,17 +72,28 @@ final class WorkspaceRunner {
     private var notes: [UUID: String] = [:]
     private var drawings: [UUID: String] = [:]
 
-    private struct ClosedTab { var url: URL; var spot: ClosedTabSpot?; var history: Data?; var profileID: UUID }
-    private var closedTabs: [ClosedTab] = []
+    /// One thing ⇧⌘T can bring back.
+    struct Closed {
+        enum What {
+            case tab(url: URL, spot: ClosedTabSpot?, history: Data?)
+            case folder(DeletedFolder, step: Int)
+            case archived(UUID)
+            case pinned(UUID, SidebarItemKind)
+        }
+        var what: What
+        var profileID: UUID
+    }
     private var deletedFolders: [(folder: DeletedFolder, step: Int)] = []
     private var tidied: (record: TidyUndoRecord, order: [WorkspaceState.Container: [UUID]], step: Int)?
     private var stepCount = 0
+    /// What the windows selected in this step.
+    private var newlySelected: Set<UUID> = []
 
     private var names: [UUID: String] = [:]
     private var counts: [String: Int] = [:]
     private var pageCount = 0
 
-    private static let maxItems = 40, maxSpaces = 6, maxProfiles = 3
+    private static let maxItems = 40, maxSpaces = 6, maxProfiles = 3, maxWindows = 3
     private static let archiveThreshold: TimeInterval = 12 * 60 * 60
 
     /// An empty database to copy, so each run doesn't repeat every migration.
@@ -94,8 +112,7 @@ final class WorkspaceRunner {
         let opened = try await AereStore.open(at: folder.appendingPathComponent("aere.sqlite"))
         store = opened.0
         workspace = Self.makeWorkspace(store: opened.0, snapshot: opened.1, engine: engine)
-        window = FakeWindow(workspace: workspace)
-        workspace.addObserver(window)
+        windows = [FakeWindow(workspace: workspace)]
     }
 
     private static func makeWorkspace(store: AereStore, snapshot: WorkspaceSnapshot, engine: FakeTabEngine) -> Workspace {
@@ -121,16 +138,48 @@ final class WorkspaceRunner {
     private func step(_ action: WorkspaceAction) async throws {
         stepCount += 1
         let before = WorkspaceState(workspace)
-        let shownLoaded = Set(window.displayedItemIDs.filter { workspace.items[$0]?.tab?.isLoaded == true })
+        let shownLoaded = shownIDs.filter { workspace.items[$0]?.tab?.isLoaded == true }
+        let shown = windows.map { (window: $0, spaceID: $0.currentSpaceID, selected: $0.selectedItemID) }
         guard let expected = try await perform(action, before) else { return }
         engine.finishLoads()
         let after = WorkspaceState(workspace)
+        newlySelected = Set(windows.compactMap { window in
+            shown.contains { $0.window === window && $0.selected == window.selectedItemID } ? nil : window.selectedItemID
+        })
+        // (Selecting again what is selected counts too.)
+        if let again = expected.mover?.selectedItemID { newlySelected.insert(again) }
         try check(expected, before, after)
-        for id in shownLoaded where window.displayedItemIDs.contains(id) && !expected.aimed.contains(id) {
+        try checkWindows(expected, after, shown)
+        for id in shownLoaded where shownIDs.contains(id) && !expected.aimed.contains(id) {
             try require(workspace.items[id]?.tab?.isLoaded == true, "a tab on screen is never put to sleep", name(id))
         }
         try checkSound(after)
         try await checkArchive()
+    }
+
+    /// The row can be selected and is in the sidebar of the window's Space (worked out here, not asked of `WindowTabs`).
+    private func isInSidebar(_ id: UUID, of window: FakeWindow, _ state: WorkspaceState) -> Bool {
+        guard let item = state.items[id], item.kind != .folder, let space = state.spaces.first(where: { $0.id == window.currentSpaceID }) else { return false }
+        return item.section == .favorite ? item.profileID == space.profileID : item.spaceID == space.id
+    }
+
+    /// No window shows something else because of what happened in another, or of something it wasn't showing.
+    private func checkWindows(_ expected: Expected, _ after: WorkspaceState, _ before: [(window: FakeWindow, spaceID: UUID, selected: UUID?)]) throws {
+        for (window, spaceID, selected) in before where windows.contains(where: { $0 === window }) {
+            if selected != nil, window.selectedItemID == nil, let space = workspace.space(window.currentSpaceID) {
+                try require(workspace.todayItems(in: space).isEmpty, "a window that loses its selection shows another tab of Today", space.name)
+            }
+            guard window !== expected.mover, workspace.space(spaceID) != nil else { continue }
+            try require(window.currentSpaceID == spaceID, "a window stays on its Space")
+            guard let selected else {
+                try require(window.selectedItemID == nil, "an empty window stays empty until something is opened in it")
+                continue
+            }
+            if isInSidebar(selected, of: window, after) {
+                try require(window.selectedItemID == selected, "a window keeps its selection while it is there",
+                            "\(name(selected)) became \(window.selectedItemID.map(name) ?? "nothing")")
+            }
+        }
     }
 
     private func require(_ condition: Bool, _ rule: String, _ detail: @autoclosure () -> String = "") throws {
@@ -164,7 +213,9 @@ final class WorkspaceRunner {
             if !expected.aimed.contains(id) {
                 var new = new, old = old
                 // A tab's title follows its page: at a quit, or when a pane wakes with its neighbour.
-                if expected.titlesMayFollow || window.displayedItemIDs.contains(id) { new.title = ""; old.title = "" }
+                if expected.titlesMayFollow || shownIDs.contains(id) { new.title = ""; old.title = "" }
+                // Selecting what is in a closed Today folder opens the folder.
+                if new.isExpanded, newlySelected.contains(where: { after.items[$0]?.parentID == id }) { old.isExpanded = true }
                 try require(new == old, "no action changes something it wasn't aimed at", "\(name(id)): \(old) became \(new)")
             }
         }
@@ -219,7 +270,16 @@ final class WorkspaceRunner {
         for space in state.spaces {
             try require(profiles.contains(space.profileID), "a Space's profile exists", space.name)
         }
-        try require(spaces[window.currentSpaceID] != nil, "the Space in front exists")
+        for window in windows {
+            guard let space = workspace.space(window.currentSpaceID) else {
+                throw BrokenRule(rule: "a window's Space exists", detail: "")
+            }
+            guard let id = window.selectedItemID else { continue }
+            try require(isInSidebar(id, of: window, state), "what a window shows is in its sidebar", "\(name(id)) in \(space.name)")
+            for pane in window.displayedItemIDs where workspace.items[pane]?.kind == .tab {
+                try require(workspace.items[pane]?.tab?.isLoaded == true, "a tab on screen is loaded", name(pane))
+            }
+        }
 
         for item in state.items.values {
             try require(profiles.contains(item.profileID), "an item's profile exists", name(item.id))
@@ -363,7 +423,6 @@ final class WorkspaceRunner {
     private func perform(_ action: WorkspaceAction, _ before: WorkspaceState) async throws -> Expected? {
         let (a, b, c) = (action.a, action.b, action.c)
         var expected = Expected()
-        window.onCloseRequest = { [unowned self] id in _ = self.close(id, before) }
         switch action.kind {
 
         // MARK: Tabs
@@ -417,49 +476,57 @@ final class WorkspaceRunner {
 
         case .popup:
             guard !isFull, let item = pickRow(a, where: { $0.tab?.isLoaded == true }), let tab = item.tab as? FakeTab else { return nil }
+            // It comes to the front in the window that shows its opener, else the first whose sidebar has the opener.
+            let showing = windows.first(where: { $0.selectedItemID == item.id })
+                ?? windows.first(where: { isInSidebar(item.id, of: $0, before) })
             let popup = engine.makePopup(of: tab, url: newPage())
             workspace.tab(tab, didOpen: popup, inBackground: b % 2 == 0)
             note("\(place(item.id)) opens \(name(popup.id))\(b % 2 == 0 ? " behind" : "")")
             expected.added = 1...1
+            if b % 2 != 0, let showing {
+                expected.mover = showing
+                expected.then = { [unowned self] after in
+                    try self.require(!self.isInSidebar(popup.id, of: showing, after) || showing.selectedItemID == popup.id,
+                                     "a page a tab opens comes to the front", self.name(popup.id))
+                }
+            }
 
         case .pageCloses:
             guard let item = pickRow(a, where: { $0.tab?.isLoaded == true }), let tab = item.tab else { return nil }
             note("the page of \(place(item.id)) closes itself")
-            expected = closing(item.id, before)
+            // The first window that shows it closes it, as ⌘W there would.
+            let showing = windows.first(where: { $0.selectedItemID == item.id })
+            if let showing { noteClosed(item, before, in: showing) }
             workspace.tabDidRequestClose(tab)
+            expected = closing(item.id, before)
+            expected.mover = showing
 
         case .select:
             guard let item = pickRow(a, where: { $0.isSelectable }) else { return nil }
             note("select \(place(item.id))")
             window.select(item.id)
             let id = item.id, spaceID = space.id
+            expected.mover = window
             expected.then = { [unowned self] after in
+                try self.require(self.window.selectedItemID == id, "what is clicked is selected", self.name(id))
+                if item.section == .today, let folderID = item.parentID {
+                    try self.require(after.items[folderID]?.isExpanded == true, "a selected tab's folder is open", self.name(id))
+                }
                 try self.require(after.spaces.first { $0.id == spaceID }?.selectedItemID == id, "the Space remembers what is selected")
                 try self.require(self.workspace.items[id]?.kind != .tab || self.workspace.items[id]?.tab?.isLoaded == true,
                                  "a selected tab is loaded", self.name(id))
             }
 
         case .close:
-            guard let item = pickRow(a, where: { $0.isSelectable }) else { return nil }
+            // Every other time what is on screen, as ⌘W does.
+            let selected = b % 2 == 0 ? window.selectedItemID.flatMap { workspace.items[$0] } : nil
+            guard let item = selected ?? pickRow(a, where: { $0.isSelectable }) else { return nil }
             note("close \(place(item.id))")
             return close(item.id, before)
 
         case .reopen:
-            guard !isFull, let index = closedTabs.lastIndex(where: { $0.profileID == space.profileID }) else { return nil }
-            let closed = closedTabs.remove(at: index)
-            let item = workspace.reopenTab(url: closed.url, at: closed.spot, in: space, interactionState: closed.history)
-            note("reopen the closed tab: \(place(item.id))")
-            expected.added = 1...2
-            let spaceID = space.id
-            expected.then = { [unowned self] after in
-                try self.require(after.items[item.id]?.page == closed.url, "a reopened tab shows the page it had")
-                let added = Set(after.items.keys).subtracting(before.items.keys)
-                if let spot = closed.spot, spot.spaceID == spaceID, let folder = before.items[spot.folderID],
-                   folder.kind == .folder, folder.section == .today, folder.spaceID == spaceID {
-                    try self.require(after.items[item.id]?.parentID == folder.id, "a reopened tab goes back in its folder")
-                }
-                try self.require(added.count == 1 || added == [item.id, closed.spot?.folderID], "only its own folder comes back with a tab")
-            }
+            guard !isFull else { return nil }
+            return try await reopen(before)
 
         // MARK: The sidebar
         case .pin, .favorite:
@@ -546,33 +613,22 @@ final class WorkspaceRunner {
                 guard let item = before.items[id], item.kind != .folder, item.kind != .tab || item.section != .today else { continue }
                 archive[id] = entry(item)
             }
-            guard let deleted = workspace.deleteFolder(folder.id) else {
+            let profileID = folder.profileID
+            guard let deleted = window.tabs.deleteFolder(folder.id) else {
                 throw BrokenRule(rule: "a folder can be deleted", detail: name(folder.id))
             }
+            window.wakePanes()
             deletedFolders.append((deleted, stepCount))
+            window.closed.append(Closed(what: .folder(deleted, step: stepCount), profileID: profileID))
 
         case .undoDeleteFolder:
             guard !isFull, let (deleted, deletedStep) = deletedFolders.popLast(), let root = deleted.rows.first?.record else { return nil }
             note("undo deleting \(name(root.id))")
-            let hasHome = root.spaceID.map { workspace.space($0) != nil } ?? (workspace.profile(root.profileID) != nil)
-            var due = deleted.rows.filter { row in
-                before.items[row.record.id] == nil && (!row.archived || archive[row.record.id] != nil || row.record.kind == .tab)
-            }.map(\.record.id)
             let restored = await workspace.restoreFolder(deleted)
-            try require((restored != nil) == hasHome, "a deleted folder comes back while its Space is there", name(root.id))
-            guard restored != nil else { return expected }
-            // Restored and archived again since: it stays in the archive, unless that was within a second of the deletion.
-            due.removeAll { (archivedAtStep[$0] ?? 0) > deletedStep && archive[$0] != nil && workspace.items[$0] == nil }
-            for id in due { archive[id] = nil }
-            expected.added = due.count...due.count
-            expected.then = { [unowned self] after in
-                try self.require(due.allSatisfy { after.items[$0] != nil }, "a folder comes back with everything in it",
-                                 "\(due.filter { after.items[$0] == nil }.map(self.name))")
-                for row in deleted.rows.dropFirst() where due.contains(row.record.id) {
-                    try self.require(after.items[row.record.id]?.parentID == row.record.parentID,
-                                     "what was in a folder comes back inside it", self.name(row.record.id))
-                }
-            }
+            let comesBack = canRestore(deleted, before)
+            try require((restored != nil) == comesBack, "a deleted folder comes back while its Space is there", name(root.id))
+            guard comesBack else { return expected }
+            return restoring(deleted, deletedAt: deletedStep, before)
 
         case .ungroup:
             guard let folder = pickRow(a, where: { $0.kind == .folder }) else { return nil }
@@ -600,6 +656,7 @@ final class WorkspaceRunner {
             let together = group?.itemIDs.contains(item.id) ?? false
             let shouldWork: Bool
             let made: SplitGroup?
+            let wasShown = window.displayedItemIDs.contains(anchor.id)
             if action.kind == .split {
                 note("split \(place(anchor.id)) with \(place(item.id))")
                 shouldWork = !together && (group?.itemIDs.count ?? 0) < SplitGroup.maxPanes
@@ -609,16 +666,42 @@ final class WorkspaceRunner {
             } else {
                 note("put \(place(item.id)) in the pane of \(place(anchor.id))")
                 shouldWork = !together
-                made = try? workspace.replaceInSplit(anchor.id, with: item.id, in: space)
+                if wasShown {
+                    made = (try? window.tabs.replaceInSplit(anchor.id, with: item.id)).flatMap { workspace.splitGroup(containing: item.id) }
+                } else {
+                    made = try? workspace.replaceInSplit(anchor.id, with: item.id, in: space)
+                }
             }
             try require((made != nil) == shouldWork, "a Split View takes a tab that isn't in it, up to 4", name(item.id))
             if shouldWork {
+                // What is added to the Split View on screen becomes the focused pane.
+                if wasShown {
+                    window.select(item.id)
+                    expected.mover = window
+                }
                 expected.splitAimed = [anchor.id, item.id]
                 let replacing = action.kind == .replacePane, anchorID = anchor.id, itemID = item.id
                 expected.then = { [unowned self] after in
                     let panes = after.splits.first { $0.itemIDs.contains(itemID) }?.itemIDs ?? []
                     try self.require(panes.contains(itemID) && panes.contains(anchorID) != replacing,
                                      "a tab joins the Split View it was dropped on", "\(panes.map(self.name))")
+                }
+            }
+
+        case .closePane:
+            guard window.displayedItemIDs.count > 1, let id = pick(window.displayedItemIDs, a), let item = workspace.items[id] else { return nil }
+            note("close the pane of \(place(id))")
+            let others = Set(window.displayedItemIDs).subtracting([id]), wasSelected = window.selectedItemID == id
+            window.tabs.leaveSplitBeforeClosing(id)
+            expected = close(item.id, before)
+            expected.splitAimed = [id]
+            expected.mover = wasSelected ? window : nil
+            let then = expected.then
+            expected.then = { [unowned self] after in
+                try then?(after)
+                try self.require(!after.splits.contains { $0.itemIDs.contains(id) }, "a closed pane leaves its Split View", self.name(id))
+                if wasSelected {
+                    try self.require(self.window.selectedItemID.map(others.contains) == true, "closing a pane focuses another one")
                 }
             }
 
@@ -654,10 +737,16 @@ final class WorkspaceRunner {
         case .switchSpace:
             guard let target = pick(workspace.spaces.filter { $0.id != space.id }, a) else { return nil }
             note("switch to \(target.name)")
-            window.currentSpaceID = target.id
-            window.selectedItemID = nil
-            workspace.setLastSpace(target.id)
-            if let id = target.selectedItemID { window.select(id) }
+            let remembered = target.selectedItemID
+            window.switchToSpace(target.id)
+            expected.mover = window
+            expected.then = { [unowned self] after in
+                try self.require(self.window.currentSpaceID == target.id, "the Space that was clicked is in front")
+                if let remembered, self.isInSidebar(remembered, of: self.window, after) {
+                    try self.require(self.window.selectedItemID == remembered, "a Space comes back with what was selected in it",
+                                     self.name(remembered))
+                }
+            }
 
         case .editSpace:
             guard let target = pick(workspace.spaces, a), let profile = pick(workspace.profiles, b) else { return nil }
@@ -743,13 +832,15 @@ final class WorkspaceRunner {
             guard let item = pickRow(a, where: { $0.kind == kind }) else { return nil }
             note("delete \(place(item.id)) for good")
             expected.removed = [item.id]
+            window.tabs.leaveBeforeDeleting(item.id)
             if kind == .note { workspace.deleteNote(item.id) } else { workspace.deleteEasel(item.id) }
 
         // MARK: The archive
         case .archive:
             guard let item = pickRow(a, where: { $0.section == .today && $0.isSelectable }), let old = before.items[item.id] else { return nil }
             note("archive \(place(item.id))")
-            workspace.archive(item.id)
+            if item.kind == .tab { window.tabs.archive(item.id) } else { workspace.archive(item.id) }
+            window.wakePanes()
             archive[item.id] = entry(old)
             expected.removed = [item.id]
             expected.mayGo = emptyTodayFolders(before, spaceID: old.spaceID)
@@ -772,7 +863,7 @@ final class WorkspaceRunner {
 
         case .archiveSweep:
             note("a day passes: old Today tabs are archived")
-            let shown = Set(window.displayedItemIDs)
+            let shown = shownIDs
             for item in before.items.values where item.section == .today && item.kind != .folder && !shown.contains(item.id) {
                 expected.removed.insert(item.id)
                 archive[item.id] = entry(item)
@@ -842,7 +933,7 @@ final class WorkspaceRunner {
             guard let item = pick(rows().filter { $0.tab?.isLoaded == true }, a), let tab = item.tab as? FakeTab else { return nil }
             tab.isBusy = b % 4 == 0
             note("put \(place(item.id)) to sleep\(tab.isBusy ? " while it plays" : "")")
-            let may = !tab.isBusy && !window.displayedItemIDs.contains(item.id)
+            let may = !tab.isBusy && !shownIDs.contains(item.id)
             var slept = false
             workspace.sleepBackgroundTab(item) { slept = $0 }
             try require(slept == may && tab.isLoaded != may, "a tab sleeps only when it is hidden and quiet", name(item.id))
@@ -851,9 +942,51 @@ final class WorkspaceRunner {
         case .sleepSweep:
             note("an hour passes: hidden tabs go to sleep")
             workspace.hibernationSweep(now: Date().addingTimeInterval(3600))
-            let shown = Set(window.displayedItemIDs)
+            let shown = shownIDs
             for item in workspace.items.values where item.kind == .tab && !shown.contains(item.id) {
                 try require(item.tab?.isLoaded != true, "hidden tabs go to sleep after a while", name(item.id))
+            }
+
+        // MARK: Windows
+        case .newWindow:
+            guard windows.count < Self.maxWindows else { return nil }
+            note("new window on \(space.name)")
+            windows.append(FakeWindow(workspace: workspace, spaceID: space.id))
+            front = windows.count - 1
+
+        case .closeWindow:
+            guard windows.count > 1 else { return nil }
+            note("close window \(front + 1)")
+            workspace.removeObserver(windows.remove(at: front))
+            front = 0
+            store.saveWindows(windowRecords())
+
+        case .switchWindow:
+            guard windows.count > 1 else { return nil }
+            front = (front + 1 + a % (windows.count - 1)) % windows.count
+            note("window \(front + 1) comes to the front")
+
+        case .dragFromWindow:
+            guard windows.count > 1, let source = pick(windows.filter { $0 !== window }, a),
+                  let from = workspace.space(source.currentSpaceID), from.id != space.id else { return nil }
+            let list = workspace.pinnedTree(in: from, visibleOnly: false).map(\.item) + workspace.todayTree(in: from, visibleOnly: false).map(\.item)
+            guard let item = pick(list.filter { $0.kind == .tab }, b) else { return nil }
+            let id = item.id, page = before.items[item.id]?.page
+            let section: SidebarSection = c % 2 == 0 ? .today : .pinned
+            let target = SidebarDropTarget.section(section, index: nil)
+            guard workspace.canDrop(id, on: target, in: space, foreign: true) else { return nil }
+            note("drag \(place(id)) from another window into \(section.rawValue) of \(space.name)")
+            _ = source.tabs.release(id)
+            try require(workspace.drop(id, on: target, in: space, foreign: true), "a drop does what its indicator says", name(id))
+            window.select(id)
+            expected.aimed = [id]
+            expected.sections = [id: section]
+            expected.mover = window
+            let spaceID = space.id
+            expected.then = { [unowned self] after in
+                try self.require(after.items[id]?.spaceID == spaceID && self.window.selectedItemID == id,
+                                 "a tab dragged to another window is shown there", self.name(id))
+                try self.require(after.items[id]?.page == page, "a tab that moves keeps its page", self.name(id))
             }
 
         // MARK: Saving
@@ -892,20 +1025,151 @@ final class WorkspaceRunner {
         return expected
     }
 
-    /// ⌘W, as a window does it: what ⇧⌘T needs is noted first.
+    /// ⌘W in the window in front.
     private func close(_ id: UUID, _ before: WorkspaceState) -> Expected {
-        guard let item = workspace.items[id], let old = before.items[id] else { return Expected() }
-        if item.section == .today, item.kind == .tab, let url = old.page {
-            closedTabs.append(ClosedTab(url: url, spot: workspace.closedTabSpot(of: item),
-                                        history: item.tab?.captureInteractionState() ?? item.interactionState, profileID: item.profileID))
-        }
-        if item.section == .today, item.kind != .tab { archive[id] = entry(old) }
-        if window.selectedItemID == id { window.selectedItemID = nil }
-        workspace.closeItem(id)
+        guard let item = workspace.items[id] else { return Expected() }
+        let wasSelected = window.selectedItemID == id
+        let today = workspace.todayItems(in: space).map(\.id), opener = item.tab?.openerID
+        let panes = Set(window.displayedItemIDs).subtracting([id])
+        noteClosed(item, before, in: window)
+        window.close(id)
         if plantedBug == .closeTakesANeighbour, let next = before.siblings(of: id).first(where: { $0 != id }) {
             workspace.closeItem(next)
         }
-        return closing(id, before)
+        if plantedBug == .closeSelectsTheLastTab, wasSelected, let last = workspace.todayItems(in: space).last { window.select(last.id) }
+        var expected = closing(id, before)
+        guard wasSelected else { return expected }
+        expected.mover = window
+        let then = expected.then
+        expected.then = { [unowned self] after in
+            try then?(after)
+            guard let now = self.window.selectedItemID else { return }
+            var near = panes
+            if let opener { near.insert(opener) }
+            if let index = today.firstIndex(of: id) {
+                for other in [index - 1, index + 1] where today.indices.contains(other) { near.insert(today[other]) }
+            } else if let first = today.first {
+                near.insert(first)  // a pinned tab or a favorite has no neighbours in Today
+            }
+            try self.require(near.contains(now), "closing a tab selects its opener, a pane beside it or a neighbour",
+                             "\(self.name(now)) after closing \(self.name(id))")
+        }
+        return expected
+    }
+
+    /// What ⇧⌘T should bring back for `item`, and what its closing puts in the archive.
+    private func noteClosed(_ item: SidebarItem, _ before: WorkspaceState, in window: FakeWindow) {
+        guard let old = before.items[item.id] else { return }
+        let what: Closed.What
+        switch (item.kind, item.section) {
+        case (.tab, .today):
+            guard let url = old.page else { return }
+            what = .tab(url: url, spot: workspace.closedTabSpot(of: item), history: item.tab?.captureInteractionState() ?? item.interactionState)
+        case (.tab, _), (.folder, _): return
+        case (_, .today):
+            archive[item.id] = entry(old)
+            what = .archived(item.id)
+        default: what = .pinned(item.id, item.kind)
+        }
+        window.closed.append(Closed(what: what, profileID: item.profileID))
+    }
+
+    /// ⇧⌘T in the window in front: the newest thing closed there, in this profile, that can still come back.
+    private func reopen(_ before: WorkspaceState) async throws -> Expected {
+        let space = space, window = window
+        var found: Closed?
+        while found == nil, let index = window.closed.lastIndex(where: { profile(of: $0) == space.profileID }) {
+            let next = window.closed.remove(at: index)
+            let comesBack = switch next.what {
+            case .tab: true
+            case .folder(let deleted, _): canRestore(deleted, before)
+            case .archived(let id): before.items[id] == nil && archive[id]?.profileID == space.profileID
+            case .pinned(let id, let kind): before.items[id]?.kind == kind && isInSidebar(id, of: window, before)
+            }
+            if comesBack { found = next }
+        }
+        window.tabs.reopenClosed()
+        await window.tabs.waitForReopens()
+        var expected = Expected()
+        guard let found else {
+            note("reopen: nothing left to bring back")
+            return expected
+        }
+        switch found.what {
+        case .tab(let url, let spot, let history):
+            note("reopen the closed tab of \(url.absoluteString)")
+            expected.added = 1...2
+            expected.mover = window
+            expected.then = { [unowned self] after in
+                let added = Set(after.items.keys).subtracting(before.items.keys)
+                guard let id = window.selectedItemID, added.contains(id) else {
+                    throw BrokenRule(rule: "a reopened tab is selected", detail: url.absoluteString)
+                }
+                try self.require(after.items[id]?.page == url, "a reopened tab shows the page it had", self.name(id))
+                if history != nil {
+                    try self.require(self.workspace.items[id]?.tab?.captureInteractionState() == history, "a reopened tab keeps its back list", self.name(id))
+                }
+                if let spot, spot.spaceID == space.id, let folder = before.items[spot.folderID],
+                   folder.kind == .folder, folder.section == .today, folder.spaceID == space.id {
+                    try self.require(after.items[id]?.parentID == folder.id, "a reopened tab goes back in its folder")
+                }
+                try self.require(added.count == 1 || added == [id, spot?.folderID], "only its own folder comes back with a tab")
+            }
+        case .folder(let deleted, let step):
+            note("reopen the deleted \(name(deleted.id))")
+            return restoring(deleted, deletedAt: step, before)
+        case .archived(let id):
+            note("reopen the closed \(name(id))")
+            archive[id] = nil
+            expected.added = 1...1
+            expected.mover = window
+            expected.then = { [unowned self] after in
+                try self.require(after.items[id] != nil && window.selectedItemID == id, "a reopened note or sketchbook is back and selected", self.name(id))
+            }
+        case .pinned(let id, _):
+            note("reopen the pinned \(place(id))")
+            expected.mover = window
+            expected.then = { [unowned self] _ in
+                try self.require(window.selectedItemID == id, "a reopened pinned note or sketchbook is selected", self.name(id))
+            }
+        }
+        return expected
+    }
+
+    /// The profile a closed thing belongs to now: a folder goes with its Space, a pinned note or Sketchbook is wherever its row
+    /// is, the rest stays where it was closed.
+    private func profile(of closed: Closed) -> UUID {
+        if case .folder(let deleted, _) = closed.what, let spaceID = deleted.rows[0].record.spaceID, let space = workspace.space(spaceID) {
+            return space.profileID
+        }
+        if case .pinned(let id, _) = closed.what, let item = workspace.items[id] { return item.profileID }
+        return closed.profileID
+    }
+
+    private func canRestore(_ deleted: DeletedFolder, _ before: WorkspaceState) -> Bool {
+        let root = deleted.rows[0].record
+        return before.items[root.id] == nil && (root.spaceID.map { workspace.space($0) != nil } ?? (workspace.profile(root.profileID) != nil))
+    }
+
+    /// What bringing a deleted folder back should change.
+    private func restoring(_ deleted: DeletedFolder, deletedAt deletedStep: Int, _ before: WorkspaceState) -> Expected {
+        var due = deleted.rows.filter { row in
+            before.items[row.record.id] == nil && (!row.archived || archive[row.record.id] != nil || row.record.kind == .tab)
+        }.map(\.record.id)
+        // Restored and archived again since: it stays in the archive, unless that was within a second of the deletion.
+        due.removeAll { (archivedAtStep[$0] ?? 0) > deletedStep && archive[$0] != nil && workspace.items[$0] == nil }
+        for id in due { archive[id] = nil }
+        var expected = Expected()
+        expected.added = due.count...due.count
+        expected.then = { [unowned self] after in
+            try self.require(due.allSatisfy { after.items[$0] != nil }, "a folder comes back with everything in it",
+                             "\(due.filter { after.items[$0] == nil }.map(self.name))")
+            for row in deleted.rows.dropFirst() where due.contains(row.record.id) {
+                try self.require(after.items[row.record.id]?.parentID == row.record.parentID,
+                                 "what was in a folder comes back inside it", self.name(row.record.id))
+            }
+        }
+        return expected
     }
 
     private func moveToSpace(_ item: SidebarItem, _ target: Space, _ before: WorkspaceState, _ move: () -> Void) throws -> Expected {
@@ -981,9 +1245,19 @@ final class WorkspaceRunner {
         return expected
     }
 
+    private func windowRecords() -> [WindowRecord] {
+        ([window] + windows.filter { $0 !== window }).map {
+            WindowRecord(id: UUID(), spaceID: $0.currentSpaceID, frame: .zero, selectedItemID: $0.selectedItemID,
+                         isSidebarCollapsed: false, isFullScreen: false)
+        }
+    }
+
     /// Quits (or is killed) and starts again from the database: the same tabs and Spaces, in the same order.
     private func reopenApp(forced: Bool, _ before: WorkspaceState) async throws {
         note(forced ? "force quit and open again" : "quit and open again")
+        // A quit saves the windows, the one in front first (`AereAppController.saveWindowSession`).
+        let shown = windowRecords()
+        if !forced { store.saveWindows(shown) }
         if forced {
             store.flush()
             store.close()  // nothing the old session does from here on is saved
@@ -992,12 +1266,11 @@ final class WorkspaceRunner {
             workspace.shutdown()
             store.close()
         }
-        let (spaceID, selectedID) = (window.currentSpaceID, window.selectedItemID)
         engine = FakeTabEngine()
         let opened = try await AereStore.open(at: databaseURL)
         store = opened.0
         workspace = Self.makeWorkspace(store: opened.0, snapshot: opened.1, engine: engine)
-        (closedTabs, deletedFolders, tidied) = ([], [], nil)
+        (deletedFolders, tidied) = ([], nil)
 
         let after = WorkspaceState(workspace)
         try require(after.profiles == before.profiles, "a relaunch keeps the profiles", "\(before.profiles) became \(after.profiles)")
@@ -1014,9 +1287,21 @@ final class WorkspaceRunner {
         try require(after.order == before.order, "a relaunch keeps the order")
         try require(after.splits == before.splits, "a relaunch keeps the Split Views", "\(before.splits) became \(after.splits)")
 
-        window = FakeWindow(workspace: workspace)
-        workspace.addObserver(window)
-        if workspace.space(spaceID) != nil { window.currentSpaceID = spaceID }
-        if let selectedID { window.select(selectedID) }
+        // Windows are saved on a quit and when one closes: after a force quit the last saved ones come back, where they
+        // still can (`AereAppController.restoreWindows`, `BrowserWindowController.applyRestored`).
+        let saved = opened.1.windows
+        if !forced { try require(saved == shown, "a quit keeps the windows") }
+        front = 0
+        windows = saved.filter { workspace.space($0.spaceID) != nil }.map { record in
+            let window = FakeWindow(workspace: workspace, spaceID: record.spaceID)
+            if let id = record.selectedItemID { window.select(id) }
+            return window
+        }
+        if windows.isEmpty { windows = [FakeWindow(workspace: workspace)] }
+        guard !forced else { return }
+        for (window, record) in zip(windows, shown) {
+            try require(window.currentSpaceID == record.spaceID && (record.selectedItemID == nil || window.selectedItemID == record.selectedItemID),
+                        "a window comes back as it was", record.selectedItemID.map(name) ?? "")
+        }
     }
 }

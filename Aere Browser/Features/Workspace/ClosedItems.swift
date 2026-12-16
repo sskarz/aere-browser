@@ -70,9 +70,13 @@ struct ClosedItemsStack: Equatable {
     }
 
     /// The most recently closed entry of `profileID` (entries pushed without a profile belong to every profile),
-    /// removed.
-    mutating func pop(profileID: UUID) -> ClosedItem? {
-        guard let index = entries.lastIndex(where: { $0.profileID == nil || $0.profileID == profileID }) else { return nil }
+    /// removed. What still has a place belongs to the profile of that place (`currentProfile`): a deleted folder to its
+    /// Space's, a pinned note or Sketchbook to its row's. Either may have changed since it was closed.
+    mutating func pop(profileID: UUID, currentProfile: (ClosedItem) -> UUID? = { _ in nil }) -> ClosedItem? {
+        guard let index = entries.lastIndex(where: { entry in
+            guard let profile = currentProfile(entry.item) ?? entry.profileID else { return true }
+            return profile == profileID
+        }) else { return nil }
         return entries.remove(at: index).item
     }
 

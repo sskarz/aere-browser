@@ -5526,3 +5526,27 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `Engine/WebKitTab.swift` (`syncState`), `TabHost.tabDidMoveWithinPage`, `Features/Workspace/Workspace.swift`.
 - **Fix / Mitigation:** Such a move saves the tab too, after 2 seconds, and up to 10 on a page that keeps moving. Back and Forward inside a page count as loading for a moment, so the move is reported when the loading ends. Every relaunch test missed this because ending a test session saves like a normal quit. Lesson: only killing the process tests what is saved without a quit.
 - **Verification:** `ForceQuitE2ETests`, `WorkspaceFoundBugsUnitTests.testAMoveWithinAPageIsSavedWithoutAQuit`.
+
+### 2216. Deleting the Space in front could leave an empty window (2026-12-15)
+- **Area:** Spaces
+- **Symptom:** Delete the Space you are in. Aere goes to another Space, but shows an empty window although that Space has tabs: either nothing was selected there yet, or its tab was asleep and stayed so.
+- **Root Cause:** The window took the next Space's remembered selection and nothing else, without loading it. Clicking a Space falls back to its first Today tab and loads it; this path did neither.
+- **Files / Symbols:** `BrowserShell/WindowTabs.swift` (`workspaceDidChange`, `firstSelection(in:)`).
+- **Fix / Mitigation:** The same fallback as `switchToSpace`, saved as the Space's selection, and preferring a tab that isn't in a closed folder. Found by the random test once it drove real windows.
+- **Verification:** `WindowTabsUnitTests.testDeletingTheSpaceInFrontShowsATabOfTheNextOne`, `testASpaceWithoutASelectionShowsATabThatIsInSight`.
+
+### 2217. ⇧⌘T couldn't bring a deleted folder or a pinned note back after its Space changed profile (2026-12-15)
+- **Area:** ⇧⌘T
+- **Symptom:** Delete a folder (or close a pinned note or Sketchbook), give its Space another profile, press ⇧⌘T: nothing happens, or something older comes back.
+- **Root Cause:** Each closed item is kept under the profile it was closed in, but these still have a place, and its profile had changed.
+- **Files / Symbols:** `ClosedItemsStack.pop(profileID:currentProfile:)`, `WindowTabs.popClosed`.
+- **Fix / Mitigation:** They are matched on the profile their place has now.
+- **Verification:** `WindowTabsUnitTests.testADeletedFolderComesBackAfterItsSpaceMovedToAnotherProfile`, `testAPinnedNoteComesBackAfterItsSpaceMovedToAnotherProfile`.
+
+### 2218. A window could show an empty page for the tab it has selected (2026-12-15)
+- **Area:** Windows
+- **Symptom:** The selected tab is blank until it is clicked again: after the same pinned tab is closed in another window, or after the Space in front gets another profile.
+- **Root Cause:** Each took the tab's page away and nothing loaded it. Only selecting a tab did.
+- **Files / Symbols:** `WindowTabs.workspaceDidChange`, `waitsToWake`.
+- **Fix / Mitigation:** After any change, a window loads its selected tab if it isn't loaded, except while a launch opens links first. The random test's window first loaded every tab on screen itself, which hid this; a reviewer noticed. Lesson: a stand-in must not do more than the thing it stands in for.
+- **Verification:** `WindowTabsUnitTests.testAPinnedTabClosedInOneWindowLoadsAgainInTheOther`, `testTheTabOnScreenLoadsAgainWhenItsSpaceChangesProfile`, `WorkspaceRandomUnitTests`.

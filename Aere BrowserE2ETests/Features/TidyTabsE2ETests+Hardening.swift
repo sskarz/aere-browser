@@ -444,6 +444,7 @@ extension TidyTabsE2ETests {
             guard case .applied = result else { return XCTFail("\(result)") }
             XCTAssertEqual(loaded(), 0, "No tab was loaded by a tidy")
             let hibernated = try await openTabAndWait(fixtureURL("/page-a"))
+            _ = try await openTabAndWait(fixtureURL("/page-b"))  // a window keeps the tab it shows loaded
             ws.hibernateAll()
             let handle = ws.items.values.first { $0.id == hibernated.id }?.tab as? WebKitTab
             let loadedBefore = handle?.isLoaded

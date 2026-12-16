@@ -54,17 +54,18 @@ AERE_UNIT_DD=/tmp/aere-dd-unit-2 tools/unit.sh                       # own deriv
 
 ## Random actions on tabs and Spaces (2026-12-15)
 
-`Workspace/WorkspaceRandomUnitTests.swift` plays random lists of actions on the real `Workspace` and its real database, with a fake web engine and a fake window, and checks after every step. It is for bugs that need a sequence nobody scripted.
+`Workspace/WorkspaceRandomUnitTests.swift` plays random lists of actions on the real `Workspace` and its real database, with a fake web engine and up to three windows (the real `WindowTabs`, without views), and checks after every step. It is for bugs that need a sequence nobody scripted.
 
 | File | |
 |---|---|
-| `FakeTabEngine.swift` | `TabEngine` and tabs without WebKit: pages "load" when the test says so, the back/forward list is the saved state. `FakeWindow` is the selection and the panes on screen. |
-| `WorkspaceActions.swift` | The 52 actions and how often each comes up, made from a seed (SplitMix64): the same seed always gives the same list. |
+| `FakeTabEngine.swift` | `TabEngine` and tabs without WebKit: pages "load" when the test says so, the back/forward list is the saved state. `FakeWindow` is a window without views: the real `WindowTabs`, and what `BrowserWindowController` passes on to it. |
+| `WorkspaceActions.swift` | The 57 actions and how often each comes up, made from a seed (SplitMix64): the same seed always gives the same list. |
 | `WorkspaceState.swift` | A copy of everything that must be right, to compare before and after. |
 | `WorkspaceRunner.swift` | Does each action, says what it may change, and checks. |
 | `WorkspaceFoundBugsUnitTests.swift` | Each bug it found, as a small test of its own. |
+| `WindowTabsUnitTests.swift` | What a window selects after a close or a delete, and ⇧⌘T. |
 
-Checked after every action: ids are unique; folders, Spaces, profiles and Split View panes exist and match; what the action wasn't aimed at is unchanged, in the same order; a pinned item stays pinned and keeps its address; the archive holds exactly what was put away; no page stays open without a row. Every ten actions the app quits or is force quit, in turn, and must come back the same.
+Checked after every action: ids are unique; folders, Spaces, profiles and Split View panes exist and match; what the action wasn't aimed at is unchanged, in the same order; a pinned item stays pinned and keeps its address; the archive holds exactly what was put away; no page stays open without a row. For each window: what it shows exists, is in its Space and is loaded; its selection moves only when the action should move it; a close selects a pane beside it, its opener or a neighbour; ⇧⌘T brings back the newest closed item that still can. Every ten actions the app quits or is force quit, in turn, and must come back the same; after a quit so must the windows (they are saved on a quit and when one closes, so after a force quit the last saved ones come back).
 
 ```bash
 AERE_SEED=72 tools/unit.sh --quick                                   # replay one failure (add AERE_STEPS when its report does)
@@ -76,9 +77,9 @@ AERE_FIRST_SEED=50000 AERE_SEQUENCES=2500 AERE_STEPS=200 \
 - The default is 200 sequences of 40 actions with fixed seeds, so a change is never failed by an old bug it only happened to meet. New seeds belong in a long search.
 - A failure prints the rule, the seed and the shortest list of actions that still breaks it. Fix the bug, then add those few steps to `WorkspaceFoundBugsUnitTests`.
 - A new action on the model: add a `Kind`, do it in `WorkspaceRunner.perform`, and name only what it is meant to change.
-- `WorkspaceRandomChecksUnitTests` plants two bugs and expects them found, so the checks can't quietly stop working.
+- `WorkspaceRandomChecksUnitTests` plants three bugs and expects them found, so the checks can't quietly stop working.
 
-**Not covered:** which tab is selected after a close, and ⇧⌘T's own list (both are `BrowserWindowController`'s); drops from another window (one small test only); Sketchbook pictures and undo; agent tabs, Live Folders and imports; anything WebKit does.
+**Not covered:** what `BrowserWindowController` draws, and the list of windows `AereAppController` saves; ⇧⌘T after a relaunch (its list is kept in memory only); Sketchbook pictures and undo; agent tabs, Live Folders and imports; anything WebKit does.
 
 ## What moved (2026-12-14)
 

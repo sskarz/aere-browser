@@ -25,7 +25,7 @@ nonisolated struct WorkspaceAction: Equatable, Sendable {
         // Folders
         case newPinnedFolder, newTodayFolder, renameFolder, toggleFolder, deleteFolder, undoDeleteFolder, ungroup
         // Split View
-        case split, replacePane, leaveSplit, unsplit, swapPanes, resizePanes
+        case split, replacePane, closePane, leaveSplit, unsplit, swapPanes, resizePanes
         // Spaces and profiles
         case newSpace, switchSpace, editSpace, deleteSpace, newProfile, renameProfile, deleteProfile
         // Notes and Sketchbooks
@@ -36,6 +36,8 @@ nonisolated struct WorkspaceAction: Equatable, Sendable {
         case tidy, undoTidy
         // Sleep
         case sleep, sleepSweep
+        // Windows
+        case newWindow, closeWindow, switchWindow, dragFromWindow
         // Saving
         case quitAndReopen, forceQuitAndReopen
 
@@ -45,7 +47,8 @@ nonisolated struct WorkspaceAction: Equatable, Sendable {
             case .openTab: 12
             case .drop: 10
             case .select, .close, .moveToSpace, .pin, .split, .newPinnedFolder, .newTodayFolder: 5
-            case .openLink, .navigate, .reopen, .unpin, .favorite, .newNote, .archive, .restore, .switchSpace: 4
+            case .reopen: 6
+            case .openLink, .navigate, .unpin, .favorite, .newNote, .archive, .restore, .switchSpace: 4
             case .deleteFolder, .undoDeleteFolder, .newSpace, .tidy, .replacePane: 3
             case .deleteSpace, .deleteProfile, .clearArchive, .archiveSweep, .quitAndReopen, .forceQuitAndReopen: 1
             default: 2
