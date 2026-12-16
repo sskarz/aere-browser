@@ -765,7 +765,8 @@ final class AereAppController {
         guard let workspace else {
             pendingURLs.append(contentsOf: urls)
             wantsWindowAfterLaunch = true
-            if !launchOptions.isXCTestHost { launch() }
+            // (Install 2026-12-16) While the install card is up the links wait: the browser starts when it goes.
+            if !launchOptions.isXCTestHost, InstallGreeter.current == nil { launch() }
             return nil
         }
         // (Sign-in Slip) The first window asked for after a launch made only for a sign-in: the last session's windows.
@@ -1498,7 +1499,12 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let controller = AereAppController.shared
         if !controller.launchOptions.isXCTestHost && controller.browserControllers.isEmpty {
-            controller.launch()
+            // (Install 2026-12-16) Opened from the disk image, or the first launch after installing: the install card
+            // comes first, and the browser starts when it goes.
+            let carded = InstallGreeter.startIfNeeded(options: controller.launchOptions) {
+                if controller.browserControllers.isEmpty { controller.launch() }
+            }
+            if !carded { controller.launch() }
         }
         #if AERE_DEV
         StateDump.listen { StateDump.json(windows: controller.orderedBrowserControllers, workspace: controller.workspace) }
@@ -1529,6 +1535,11 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         let controller = AereAppController.shared
+        // (Install 2026-12-16) The install card is up: the Dock icon brings it forward (the browser starts after it).
+        if let card = InstallGreeter.current {
+            card.window.makeKeyAndOrderFront(nil)
+            return true
+        }
         // (Sign-in Slip) A sign-in window open on its own counts as no window: the Dock icon brings the held ones back.
         if controller.windowsHeldForSignIn != nil, controller.browserControllers.isEmpty, !controller.launchOptions.isXCTestHost {
             controller.openBrowserWindow()

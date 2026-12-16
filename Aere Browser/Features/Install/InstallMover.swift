@@ -1,0 +1,86 @@
+//
+//  InstallMover.swift
+//  Aere Browser
+//
+//  (Install 2026-12-16) "Move to Applications": copies the running app from the disk image into /Applications (an
+//  older copy there goes to the Trash first), then hands over to the copy: a small shell waits for this process to
+//  quit, ejects the disk image and opens the copy with `--installed-from-disk-image`, which shows "Aere is in
+//  Applications" once. Nothing needs sudo: /Applications is writable by an admin account; when it isn't, the copy
+//  fails and the person is shown the disk image window to drag it themselves.
+//
+
+import AppKit
+import Darwin
+import Foundation
+
+nonisolated enum InstallMover {
+    /// The launch argument the moved copy is opened with.
+    static let installedArgument = "--installed-from-disk-image"
+
+    enum Failure: Error, Equatable {
+        case noPermission
+        case copyFailed(String)
+    }
+
+    /// Where the app goes: `/Applications/<the bundle's name>`.
+    static func destination(for app: URL, applications: URL = URL(fileURLWithPath: "/Applications", isDirectory: true)) -> URL {
+        applications.appendingPathComponent(app.lastPathComponent, isDirectory: true)
+    }
+
+    /// Copies `app` to `destination`. An app already there goes to the Trash (recoverable), never deleted. The copy
+    /// loses the download quarantine flag: the person already opened this signed, notarized app, so the copy should
+    /// open without asking again. Runs on the caller's thread (call it off the main thread: the app is large).
+    static func copy(_ app: URL, to destination: URL, fileManager: FileManager = .default) throws(Failure) {
+        let folder = destination.deletingLastPathComponent()
+        guard fileManager.isWritableFile(atPath: folder.path) else { throw .noPermission }
+        do {
+            if fileManager.fileExists(atPath: destination.path) {
+                try fileManager.trashItem(at: destination, resultingItemURL: nil)
+            }
+            try fileManager.copyItem(at: app, to: destination)
+        } catch {
+            let error = error as NSError
+            if error.domain == NSCocoaErrorDomain,
+               [NSFileWriteNoPermissionError, NSFileWriteVolumeReadOnlyError].contains(error.code) {
+                throw .noPermission
+            }
+            throw .copyFailed(error.localizedDescription)
+        }
+        removeQuarantine(under: destination, fileManager: fileManager)
+    }
+
+    /// Drops `com.apple.quarantine` from the bundle and everything in it (symlinks themselves, not their targets).
+    static func removeQuarantine(under root: URL, fileManager: FileManager = .default) {
+        let name = "com.apple.quarantine"
+        removexattr(root.path, name, XATTR_NOFOLLOW)
+        guard let items = fileManager.enumerator(at: root, includingPropertiesForKeys: nil) else { return }
+        for case let url as URL in items { removexattr(url.path, name, XATTR_NOFOLLOW) }
+    }
+
+    /// The hand-over script: waits for `pid` to end, ejects the volume, opens the copy. Arguments arrive as `$1…$3`, so
+    /// no path is ever spliced into shell text.
+    static let handOverScript = """
+    while /bin/kill -0 "$1" 2>/dev/null; do /bin/sleep 0.2; done
+    /usr/bin/hdiutil detach -quiet "$2" >/dev/null 2>&1 || /usr/sbin/diskutil eject "$2" >/dev/null 2>&1
+    /usr/bin/open "$3" --args \(installedArgument)
+    """
+
+    /// Starts the hand-over and quits this copy.
+    @MainActor
+    static func handOver(to destination: URL, ejecting volume: URL) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", handOverScript, "aere-hand-over",
+                             String(ProcessInfo.processInfo.processIdentifier), volume.path, destination.path]
+        do {
+            try process.run()
+        } catch {
+            // No shell: open the copy now (it shows the celebration), leave the disk image mounted.
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.arguments = [installedArgument]
+            configuration.createsNewApplicationInstance = true
+            NSWorkspace.shared.openApplication(at: destination, configuration: configuration)
+        }
+        NSApp.terminate(nil)
+    }
+}
