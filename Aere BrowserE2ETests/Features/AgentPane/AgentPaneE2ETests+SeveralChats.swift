@@ -310,6 +310,7 @@ extension AgentPaneE2ETests {
 
     func testAChatWorksInTheFolderPickedInPlainLanguage() async throws {
         let rig = paneRig()
+        rig.launcher.optionsByKind[.claude] = FakePaneChatClient.sampleOptions
         let folder = try makePlainFolder("Notes Folder")
         AgentPaneController.testFolderPanelResult = folder
         let (controller, window) = try paneWindow()
