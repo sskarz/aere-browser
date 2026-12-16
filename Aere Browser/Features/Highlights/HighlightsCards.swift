@@ -9,7 +9,7 @@
 //  • `aere.highlightsCard` (this page's highlights): rows `aere.highlightRow.<id>` (value "found" / "missing"), the
 //    ones the page no longer holds under "Not found on this page" (`aere.highlightsMissingHeader`); per row Send to
 //    Note (`aere.highlightSendToNote.<id>`), Add to Easel (`aere.highlightAddToEasel.<id>`), Edit
-//    (`aere.highlightEdit.<id>`) and Remove (`aere.highlightRemove.<id>`, two presses); for all: Send All to Note
+//    (`aere.highlightEdit.<id>`) and Remove (`aere.highlightRemove.<id>`, at once with an Undo toast); for all: Send All to Note
 //    (`aere.highlightsSendAllToNote`) and Add All to Easel ▾ (`aere.highlightsAddAllToEasel`, a menu of New Easel and
 //    this Space's Easels: `aere.highlightsEasel.new`, `aere.highlightsEasel.<title>`). A notice line
 //    (`aere.highlightsNotice`) says what happened.
@@ -223,7 +223,6 @@ final class HighlightsCard: OverlayCardView {
     private var rows: [Row] = []
     private(set) var records: [HighlightRecord] = []
     private(set) var placements: [UUID: HighlightPlacement] = [:]
-    private(set) var armedID: UUID?
     private(set) var noticeText = ""
 
     static let width: CGFloat = 600
@@ -254,7 +253,6 @@ final class HighlightsCard: OverlayCardView {
     func setContent(_ records: [HighlightRecord], placements: [UUID: HighlightPlacement]) {
         self.records = records
         self.placements = placements
-        if let armed = armedID, !records.contains(where: { $0.id == armed }) { armedID = nil }
         let shown = records.filter { placements[$0.id] != .missing }
         let missing = records.filter { placements[$0.id] == .missing }
         rows = shown.map { .item($0, placements[$0.id] ?? .pending) }
@@ -298,42 +296,28 @@ final class HighlightsCard: OverlayCardView {
 
     private func itemRow(_ record: HighlightRecord, placement: HighlightPlacement) -> NSView {
         let id = record.id.uuidString
-        let armed = armedID == record.id
         var detail = record.note.isEmpty ? "" : record.note.split(whereSeparator: \.isNewline).joined(separator: " ")
         if placement == .missing { detail = detail.isEmpty ? "Not found on this page" : "Not found on this page · \(detail)" }
-        if armed { detail = "Remove this highlight? Press × again." }
         var buttons: [LibraryRowView.ButtonSpec] = []
         if !isPrivate {
             buttons.append(.init(glyph: .note, identifier: "aere.highlightSendToNote.\(id)", label: "Send to Note") { [weak self] in
-                self?.disarm()
                 self?.actions.sendToNote([record])
             })
             buttons.append(.init(glyph: .easel, identifier: "aere.highlightAddToEasel.\(id)", label: "Add to Sketchbook") { [weak self] in
-                self?.disarm()
                 self?.actions.addToEasel([record], .lastUsed)
             })
         }
         buttons.append(.init(glyph: .pen, identifier: "aere.highlightEdit.\(id)", label: "Edit Highlight") { [weak self] in
-            self?.disarm()
             self?.actions.edit(record)
         })
-        buttons.append(.init(glyph: .close, identifier: "aere.highlightRemove.\(id)",
-                             label: armed ? "Remove Highlight — press again" : "Remove Highlight") { [weak self] in
-            guard let self else { return }
-            if self.armedID == record.id {
-                self.armedID = nil
-                self.actions.remove(record)
-            } else {
-                self.armedID = record.id
-                self.list.refreshVisible()
-            }
+        buttons.append(.init(glyph: .close, identifier: "aere.highlightRemove.\(id)", label: "Remove Highlight") { [weak self] in
+            self?.actions.remove(record)
         })
         let row = LibraryRowView(identifier: "aere.highlightRow.\(id)", title: "“\(record.oneLine)”", detail: detail,
                                  leading: HighlightDotView(color: record.color), buttons: buttons,
                                  primaryLabel: placement == .missing ? "Not found on this page" : "Show on the Page")
-        row.setAccessibilityValue(armed ? "armed" : placement.rawValue)
+        row.setAccessibilityValue(placement.rawValue)
         row.onPrimary = { [weak self] in
-            self?.disarm()
             guard placement != .missing else {
                 self?.setNotice("That text isn't on this page any more.")
                 return
@@ -343,16 +327,7 @@ final class HighlightsCard: OverlayCardView {
         return row
     }
 
-    func disarm() {
-        guard armedID != nil else { return }
-        armedID = nil
-        list.refreshVisible()
-    }
-
-    @objc private func sendAllPressed() {
-        disarm()
-        actions.sendToNote(records)
-    }
+    @objc private func sendAllPressed() { actions.sendToNote(records) }
 
     private func easelMenu() -> NSMenu {
         let menu = NSMenu()

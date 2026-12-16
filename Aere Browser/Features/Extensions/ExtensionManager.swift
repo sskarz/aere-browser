@@ -856,6 +856,9 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
                 try? controller?.unload(context)
                 contexts[record.id] = nil
                 removeStoredData(of: record.id, in: controller)
+            } else {
+                // (2026-12-16) A switched-off extension has no context, but its data goes too, as the question says.
+                removeStoredData(of: record.id, in: tabProfile(record.profileID).flatMap { controller(for: $0) })
             }
             deleteFiles(relativePath: record.directory)
             rebuildStoreUserScripts()

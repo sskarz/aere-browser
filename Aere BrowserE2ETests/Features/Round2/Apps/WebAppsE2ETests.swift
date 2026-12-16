@@ -482,15 +482,19 @@ final class WebAppsE2ETests: AereE2ETestCase {
             XCTAssertEqual(center.revealedPaths.last?.path, center.app(app.id)?.launcherPath)
         }
 
-        try await scenario("Remove takes two presses; launcher, icon, window and row go") {
+        try await scenario("Remove… asks; then launcher, icon, window and row go") {
             let record = try XCTUnwrap(center.app(app.id))
             let launcher = try XCTUnwrap(record.launcherPath)
             let icon = try XCTUnwrap(center.iconURL(of: record))
             let remove = "aere.webApps.remove.\(app.id.uuidString)"
             press(remove, in: window)
-            XCTAssertNotNil(center.app(app.id), "One press only arms it")
-            XCTAssertEqual(driver.findView(identifier: remove, in: window)?.accessibilityValue() as? String, "armed")
+            let ask = try XCTUnwrap(ItemDeleteConfirm.last)
+            XCTAssertTrue(ask.questionLabel.stringValue.hasPrefix("Remove “\(record.name)”? Its app goes"), ask.questionLabel.stringValue)
+            ask.cancel()
+            ask.confirm()
+            XCTAssertNotNil(center.app(app.id), "Cancel removes nothing")
             press(remove, in: window)
+            ItemDeleteConfirm.last?.confirm()
             XCTAssertNil(center.app(app.id))
             XCTAssertNil(appWindow(app.id), "Its window closed")
             await center.waitUntilIdle()

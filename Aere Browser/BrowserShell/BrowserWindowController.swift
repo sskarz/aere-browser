@@ -1049,7 +1049,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
         }
         if !isIncognito, let host = pageURL.host(), !host.isEmpty {
-            card.setForgetAvailable(true)
+            card.setForgettable(site: Workspace.site(ofHost: host))
             card.onForget = { [weak self] in
                 guard let self else { return }
                 self.dismissOverlay()
@@ -2057,6 +2057,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             guard let self else { return }
             manager?.installFromStore(text, profileID: self.currentSpace.profileID, presenter: self)
         }
+        card.onRemove = { [weak self] id in self?.confirmRemoveExtension(id) }
         presentCard(card, .centered)
     }
 
@@ -2084,19 +2085,26 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         return menu
     }
 
-    /// (2026-12-09) Asks before removing (the extension's data goes with it); `aere.extensionRemoveCard`.
+    /// (2026-12-09) Asks before removing (the extension's data goes with it): at its row in the open Extensions card, at its
+    /// toolbar button, or with neither on screen over the page card.
     func confirmRemoveExtension(_ id: UUID) {
         guard !isIncognito, let registry = AereAppController.shared.workspace?.extensions, let record = registry.record(id) else {
             return AereSound.beep()
         }
         commandBar.dismiss()
-        let card = ExtensionRemoveCard(name: record.name)
-        card.onRemove = { [weak self] in
-            registry.remove(id)
-            self?.dismissOverlay()
+        let row = (rootView.overlay?.card as? ExtensionsManagerCard)?.removeButton(for: id)
+        let button = rootView.overlay == nil ? rootView.sidebar.extensionsToolbar.button(for: id) : nil
+        // (A collapsed sidebar is slid out of the window: its buttons can't hold a question.)
+        let place = [row, button].compactMap { $0 }.first { view in
+            let middle = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: rootView)
+            return view.window != nil && !view.isHiddenOrHasHiddenAncestor && rootView.bounds.contains(middle)
         }
-        card.onCancel = { [weak self] in self?.dismissOverlay() }
-        presentCard(card, .centered)
+        let card = rootView.container.cardRect
+        ItemDeleteConfirm.ask("Remove “\(record.name)”? The extension goes, with its settings and data in this profile.",
+                              identifier: "aere.extensionRemoveAsk", deleteTitle: "Remove", at: place ?? rootView.container,
+                              rect: place == nil ? NSRect(x: card.midX - 1, y: card.midY - 1, width: 2, height: 2) : nil) {
+            registry.remove(id)  // (nothing when it is gone already)
+        }
     }
 
     /// (M6) "Allow <extension>?" — `completion` gets true / false, or nil if the card went away unanswered.
@@ -2954,13 +2962,31 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             reload()
             return saved
         }
-        card.onDelete = { [weak card, weak manager] address in
-            manager?.delete(id: address.id, profileID: profileID)
-            card?.setStatus("Deleted \(address.title).")
-            reload()
-        }
+        card.onDelete = { [weak self] address in self?.deleteAddress(address) }
         presentCard(card, .centered, identifier: "aere.addressesOverlay")
         reload()
+    }
+
+    /// Deletes a saved address at once, with Undo.
+    private func deleteAddress(_ address: SavedAddress) {
+        guard let manager = AereAppController.shared.addresses,
+              let saved = manager.address(id: address.id, profileID: address.profileID) else { return }
+        manager.delete(id: saved.id, profileID: saved.profileID)
+        showAddressesAgain(of: saved.profileID)
+        showUndoToast("Deleted the address “\(saved.title)”") { [weak self, weak manager] in
+            guard let self, let manager, self.workspace.profile(saved.profileID) != nil else { return false }
+            manager.putBack(saved)
+            self.showAddressesAgain(of: saved.profileID)
+            return true
+        }
+    }
+
+    /// The Addresses card, if it is open (perhaps opened again since), lists `profileID`'s addresses anew.
+    private func showAddressesAgain(of profileID: UUID) {
+        guard let card = rootView.overlay?.card as? AddressesCard, card.profileID == profileID,
+              let manager = AereAppController.shared.addresses else { return }
+        card.setStatus("")
+        card.show(addresses: manager.addresses(profileID: profileID))
     }
 
     func restoreArchived(_ id: UUID) {

@@ -33,41 +33,40 @@ final class SitePermissionsCard: OverlayCardView {
     let blockerToggle = ScribbleToggle(identifier: "aere.contentBlockerToggle", label: "Block ads and trackers on this site")
     private let blockerLabel = ScribbleLabels.body("Block ads and trackers", size: 13, swatch: .ink, weight: .medium)
     var onToggleBlocking: ((Bool) -> Void)?
-    /// (M12a) "Forget This Site": the site's history and website data. The first press arms it ("Forget
-    /// history and data?", value "armed"); the second forgets. Hidden in incognito windows.
+    /// (M12a) "Forget This Site…": the site's history and website data, after asking at the button. Hidden in incognito
+    /// windows.
     private(set) var forgetButton: ScribbleNSButton!
     var onForget: (() -> Void)?
-    private var isForgetArmed = false
+    /// What is forgotten: the whole site ("bbc.co.uk"), not only the page's host.
+    private var forgettableSite: String?
 
     init(host: String) {
         super.init(identifier: "aere.sitePermissionsCard", title: host.isEmpty ? "This Site" : host)
         blockerToggle.target = self
         blockerToggle.action = #selector(blockerToggled)
-        forgetButton = .make("Forget This Site", identifier: "aere.siteForgetButton", target: self,
+        forgetButton = .make("Forget This Site…", identifier: "aere.siteForgetButton", target: self,
                              action: #selector(forgetClicked))
-        forgetButton.setAccessibilityValue("")
         forgetButton.isHidden = true
         blockerLabel.identifier = NSUserInterfaceItemIdentifier("aere.contentBlockerLabel")
         [emptyLabel, blockerToggle, blockerLabel, forgetButton].forEach(addSubview)
         setBlocking(isOn: nil)
     }
 
-    /// Shows "Forget This Site" (persistent profiles only).
-    func setForgetAvailable(_ available: Bool) {
-        forgetButton.isHidden = !available
+    /// Shows "Forget This Site…" for `site` (persistent profiles only).
+    func setForgettable(site: String) {
+        forgettableSite = site
+        forgetButton.isHidden = site.isEmpty
         needsLayout = true
     }
 
+    /// What goes and what stays: see `Workspace.forgetSite` (it leaves zoom and the camera, microphone and location answers).
     @objc private func forgetClicked() {
-        if isForgetArmed {
-            onForget?()
-            return
+        guard let forgettableSite else { return }
+        ItemDeleteConfirm.ask("Forget \(forgettableSite)? Its history, cookies and other website data go from this profile, so you'll be signed out there. "
+                                  + "Saved passwords, zoom, and camera, microphone and location answers stay.",
+                              identifier: "aere.siteForgetAsk", deleteTitle: "Forget", at: forgetButton) { [weak self] in
+            self?.onForget?()
         }
-        isForgetArmed = true
-        forgetButton.title = "Forget history and data?"
-        forgetButton.setAccessibilityValue("armed")
-        superview?.needsLayout = true
-        needsLayout = true
     }
 
     /// Shows the content-blocking switch (nil hides it). (Play-test 2026-12-13) `offInSpace`: blocking is off for the
