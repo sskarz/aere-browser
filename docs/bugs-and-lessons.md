@@ -5566,3 +5566,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `AgentPaneController.open`, `openAsDesk`, `leaveDesk`; `BrowserWindowController.showProjectPageSoon`, `showOpenProjectOnAgentsSide`, `agentsSideFollows`.
 - **Fix / Mitigation:** The Agents side is always the desk; the remembered placement is for the Tabs side. Lesson: every test and play-test started from fresh settings, so none had the remembered placement: try a feature with the settings a long-time user has.
 - **Verification:** `AgentPaneE2ETests+CoordinatorPage.swift`.
+
+### 2221. Things could be made but not removed (2026-12-16)
+- **Area:** Whole app, design process
+- **Symptom:** Reading List pages had no screen, a visit couldn't be deleted in the Library, an agent couldn't be disconnected, passwords couldn't be edited, and notes were deleted at once with no Undo. An audit of about 60 kinds of item found a gap in most of them (`docs/design/managing-things-audit.md`).
+- **Root Cause:** Each feature was reviewed and tested by itself, for what it does. Nothing listed what every item needs (find, open, rename, close, remove, undo), so nobody saw that a piece was missing, and each feature wrote its own menu, its own "press twice" and its own toast.
+- **Files / Symbols:** `ManagedItems`, `ItemMenu`, `ItemMenuRule`, `ItemRowKeys` (`Design/`); `tools/check-managed-items.sh`.
+- **Fix / Mitigation:** The rule is written down (`docs/design/managing-things.md`) and every item is in `ManagedItems` with its open gaps. `tools/unit.sh` fails on a table, sidebar row kind, Library section or list row that isn't there, and the list of open gaps can only shrink. The gaps themselves are fixed in the next parts. Lesson: when the same thing is missing in many features, write the list of what each needs and let a check compare it with the source.
+- **Verification:** `ManagedItemsUnitTests`, `ManagedItemsE2ETests.testSidebarMenusFollowTheRule`, `tools/check-managed-items.sh --self-test`.

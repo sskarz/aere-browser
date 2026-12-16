@@ -31,6 +31,7 @@ Debug builds are **"Aere Browser Dev"** (own bundle id, storage and icon), so th
 
 - One feature or fix per pull request, with E2E tests in the feature's test class (`Aere BrowserE2ETests/Features/<Feature>E2ETests*.swift`).
 - Update the docs with the change: the feature's `docs/features/*.md`, `docs/development.md` (architecture item, layout), and a numbered lesson in `docs/bugs-and-lessons.md` for every real bug's root cause.
+- **Managing things:** whatever a person (or an agent) can make, they can also find, open, rename, close and remove. Go through the checklist in [`docs/design/managing-things.md`](docs/design/managing-things.md#checklist-for-every-new-feature) and write the new thing down in `ManagedItems`; `tools/unit.sh` fails without it.
 - Keep the shared design tokens (`AereTheme`, `AereMotion.Timing`); no hard-coded colours or durations in views.
 - Expose a stable `aere.*` accessibility identifier on anything a test must find or press.
 

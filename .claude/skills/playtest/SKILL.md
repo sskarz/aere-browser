@@ -14,6 +14,9 @@ Full guide: `docs/playtest/real-input.md`. Mac mini only (it moves the real poin
    `pt find <query>` to see what is on screen and where.
 4. `pt shot <name>` after each meaningful step and READ every PNG: judge it as a person would (layout, clipping,
    wrong state). Try the edge cases too (empty, long text, quick repeats, Escape, undo, relaunch with `pt restart`).
-5. Report what you did and saw, with the screenshots that show it. Anything that needs a trackpad gesture, camera,
+5. For every new or changed thing a person or an agent can make (`docs/design/managing-things.md`): make it, rename it,
+   remove it from right-click, from the keyboard and with the visible control, press Undo each time, remove it once more,
+   then `pt restart` and check it is still gone.
+6. Report what you did and saw, with the screenshots that show it. Anything that needs a trackpad gesture, camera,
    mic, Touch ID or a system permission dialog goes on the owner's daily hand-test list instead.
-6. `tools/playtest/pt stop` when done; `tools/playtest/pt clean --dd` when the thread is finished.
+7. `tools/playtest/pt stop` when done; `tools/playtest/pt clean --dd` when the thread is finished.

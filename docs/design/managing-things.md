@@ -13,8 +13,8 @@ The audit that led to this rule, with every gap found on 2026-12-16, is in
 | Need | How Aere does it |
 | --- | --- |
 | **Find it** | It shows somewhere the person can see without knowing it exists: the sidebar, the Library, Settings or the item's own page. A thing that is only in a database or on disk is not findable. |
-| **Open it** | Click (or Return on the selected row). |
-| **Rename it** (if it has a name) | Right-click ▸ Rename…, Return on the selected row, or double-click the name. Renaming happens in place where the name is shown. |
+| **Open it** | Click, or ⌘↓ on the selected row. Return opens it only when it has no name to change. |
+| **Rename it** (if it has a name) | Right-click ▸ Rename…, Return on the selected row (as in Finder), or double-click the name. Renaming happens in place where the name is shown. |
 | **Close it** (if it can be open) | ⌘W when it is in front closes *that* thing, never its parent. Closing never deletes. ⇧⌘T brings back what this window closed. |
 | **Remove it** | Right-click ▸ Delete… (last in the menu, after a separator), ⌫ or ⌘⌫ on the selected row, and a visible control (× on hover or a Delete button). |
 | **Undo** | Removing is instant, with the shared 8 s Undo toast. |
@@ -43,23 +43,26 @@ developer terms. Say what goes: "Delete "Trip notes"? It goes to the Trash for 8
 
 | Need | Use |
 | --- | --- |
-| Item kinds and their actions | `ManagedItems` (`Aere Browser/Design/ManagedItems.swift`) |
-| Right-click menu in the standard order | `ItemMenu` (same file) |
-| ⌫ / Return / double-click on rows | `ItemRowKeys` (same file) |
-| 8 s Undo toast | `BrowserWindowController.showUndoToast(_:undo:)`, built on `UndoToastView` |
-| Confirm when Undo is impossible | `ItemDeleteConfirm` (popover next to the item) |
+| Item kinds and how each is managed | `ManagedItems` (`Aere Browser/Design/ManagedItems.swift`; the entries are in `ManagedItems+Sidebar`, `+Library`, `+Settings`, `+Agents` and `+NotManaged.swift`) |
+| Right-click menu in the standard order | `ItemMenu` (`Aere Browser/Design/ItemMenu.swift`); `ItemMenuRule` (same file) says what is wrong with any menu |
+| ⌫, Return, ⌘↓ and double-click on rows | `ItemRowKeys` (`ItemMenu.swift`): ⌫ and ⌘⌫ delete; Return renames an item with a name the person can change and opens any other; ⌘↓ always opens; a held key counts once |
+| 8 s Undo toast | `BrowserWindowController.showUndoToast(_:identifier:link:undo:)` (`Aere Browser/Design/ItemRemoval.swift`); the time is `ItemUndo.seconds` |
+| Confirm when Undo is impossible | `ItemDeleteConfirm` (`ItemRemoval.swift`; a popover next to the item) |
 | Rename in place | the row's inline rename, or `showRename` for things without a row |
 
 ## The checks that keep this true
 
-- **`ManagedItems` lists every item kind** with how it is found, made, opened, renamed, closed and removed, or a written
-  reason why it is not something a person manages (for example an internal cache).
-- **`tools/check-managed-items.sh`** runs in `tools/unit.sh --quick`. It fails when a new stored table, sidebar row
-  kind, Library row kind or Settings list appears with no `ManagedItems` entry.
-- **`ManagedItemsUnitTests`** checks each entry's menu has the standard order, a Delete or Close, a Rename when the
-  item has a name, and a removal that is undoable or confirmed.
-- **`ManagedItemsE2ETests`** makes one of every kind in the real app, right-clicks it, presses ⌫, checks the Undo toast,
-  presses Undo, deletes again and checks the data is really gone.
+- **`ManagedItems` lists every item kind** with how it is found, made, opened, renamed, closed and removed today, or a
+  written reason why it is not something a person manages (for example an internal cache). What the rule asks for and
+  isn't there yet is a `ManagedGap` that names its row in the audit.
+- **`tools/check-managed-items.sh`** runs at the start of every `tools/unit.sh`. It fails when a stored table, a sidebar
+  row kind, a Library section or a list row type has no `ManagedItems` entry, when an entry's source is gone, and when
+  two entries claim the same one. It can't see things kept only in files, UserDefaults or the Keychain: add those by hand.
+- **`ManagedItemsUnitTests`** checks the shared menu and keys, that each entry's removal can be undone, is confirmed with
+  a reason or loses nothing, that every gap is a row of the audit, and that the list of open gaps only shrinks.
+- **`ManagedItemsE2ETests`** makes one of each thing in the sidebar in the real app and reads its real right-click menu
+  against the rule, with today's problems written down exactly. Each later part adds its own items: press ⌫, check the
+  Undo toast, press Undo, delete again and check the data is really gone.
 
 ## Checklist for every new feature
 
