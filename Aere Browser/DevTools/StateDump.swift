@@ -5,7 +5,8 @@
 //  (Test plan step 6) What Aere believes is open, as JSON: windows, Spaces, sidebar items and Split Views. An agent that
 //  play-tests compares it with what is on screen (`tools/playtest/pt state`), and a failed E2E test attaches it.
 //  Compiled only into Dev builds (AERE_DEV, from AERE_FLAVOR); tools/make-aere-browser-dmg.sh refuses a Release that has it.
-//  It leaves out private windows (only their number), note and Sketchbook text, page text, and any user name or password in an address.
+//  It leaves out private windows (only their number), notes' text and titles (a title is the first line), page text, and the
+//  parts of an address that can hold a secret: user name, password, query values and fragment.
 //
 
 #if AERE_DEV
@@ -88,7 +89,7 @@ enum StateDump {
             spaces: (workspace?.spaces ?? []).map { .init(id: $0.id, name: $0.name, profile: $0.profileID, selected: $0.selectedItemID) },
             items: items.map { item in
                 Report.Item(id: item.id, kind: item.kind.rawValue, section: item.section.rawValue, profile: item.profileID, space: item.spaceID,
-                            folder: item.parentID, title: item.title, url: address(item.url),
+                            folder: item.parentID, title: item.kind == .note ? "" : item.title, url: address(item.url),
                             page: item.tab?.isLoaded == true ? address(item.tab?.state.url) : nil,
                             isLoaded: item.tab?.isLoaded ?? false, isLoading: item.tab?.state.isLoading ?? false,
                             isExpanded: item.kind == .folder ? item.isExpanded : nil)
@@ -103,15 +104,15 @@ enum StateDump {
         return (try? encoder.encode(report(windows: windows, workspace: workspace))) ?? Data()
     }
 
-    /// An address without its user name and password. The whole of a `data:` page would be its text.
+    /// An address without its user name, password, query values and fragment (sign-in links carry tokens there). The whole of
+    /// a `data:` page would be its text.
     static func address(_ url: URL?) -> String? {
         guard let url else { return nil }
         if url.scheme?.lowercased() == "data" { return "data:" }
-        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false), parts.user != nil || parts.password != nil else {
-            return url.absoluteString
-        }
-        (parts.user, parts.password) = (nil, nil)
-        return parts.string
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return "\(url.scheme ?? ""):" }
+        (parts.user, parts.password, parts.fragment) = (nil, nil, nil)
+        parts.queryItems = parts.queryItems?.map { URLQueryItem(name: $0.value == nil ? "…" : $0.name, value: "…") }
+        return parts.string?.replacingOccurrences(of: "%E2%80%A6", with: "…")
     }
 
     private static func kind(_ item: ClosedItem) -> String {

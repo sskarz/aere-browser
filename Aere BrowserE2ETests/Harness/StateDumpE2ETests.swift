@@ -14,7 +14,7 @@ final class StateDumpE2ETests: AereE2ETestCase {
         browser.workspace.updateNote(note, document: NoteDocument(blocks: [.init(runs: [.init(text: "Shopping")]), .init(runs: [.init(text: "a secret line")])]))
         browser.workspace.hibernationSweep(now: Date().addingTimeInterval(3600))
         let incognito = AereAppController.shared.openIncognitoWindow()
-        incognito.openTab(url: fixtureURL("/page-a?private"))
+        incognito.openTab(url: fixtureURL("/page-c"))
 
         let windows = AereAppController.shared.orderedBrowserControllers
         let json = StateDump.json(windows: windows, workspace: AereAppController.shared.workspace)
@@ -31,7 +31,8 @@ final class StateDumpE2ETests: AereE2ETestCase {
         XCTAssertNil(asleep.page)
         XCTAssertEqual(asleep.url, fixtureURL("/page-b").absoluteString)
         let text = String(decoding: json, as: UTF8.self)
-        XCTAssertFalse(text.contains("?private"), "A private tab is in the dump")
+        XCTAssertFalse(text.contains("/page-c"), "A private tab is in the dump")
         XCTAssertFalse(text.contains("a secret line"), "A note's text is in the dump")
+        XCTAssertFalse(text.contains("Shopping"), "A note's title is its first line")
     }
 }

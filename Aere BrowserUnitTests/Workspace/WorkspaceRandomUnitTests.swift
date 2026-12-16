@@ -67,8 +67,14 @@ class WorkspaceRandomTestCase: AereUnitTestCase {
         }
         // A search with a time limit instead of a count (`tools/nightly.sh`).
         let deadline = Self.number("AERE_SECONDS").map { ContinuousClock.now + .seconds($0) }
+        var played = 0
+        defer { if deadline != nil { print("    \(played) random sequences played") } }
         for seed in seeds {
-            if let deadline, ContinuousClock.now >= deadline { return }
+            if let deadline, ContinuousClock.now >= deadline {
+                XCTAssertGreaterThan(played, 0, "AERE_SECONDS was over before the first sequence")
+                return
+            }
+            played += 1
             guard let failure = try await play(WorkspaceAction.sequence(seed: seed, count: steps)) else { continue }
             let shortest = try await shrink(failure)
             XCTFail(report(seed: seed, steps: steps, shortest))

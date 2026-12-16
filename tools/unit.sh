@@ -169,8 +169,11 @@ echo "    log: $log"
 
 started=$SECONDS
 if (( build_only )); then
+  # A sanitizer changes the build; every other option is about running.
+  build_args=()
+  for (( i = 1; i < ${#args}; i++ )); do [[ "${args[i]}" == -enable*Sanitizer ]] && build_args+=("${args[i]}" "${args[i+1]}"); done
   xcodebuild build-for-testing -skipPackagePluginValidation -project "Aere Browser.xcodeproj" -scheme "Aere Browser Unit" \
-    -destination "platform=macOS" -derivedDataPath "$dd" "AERE_BUNDLE_SUFFIX=.unit" "${args[@]}" > "$log" 2>&1
+    -destination "platform=macOS" -derivedDataPath "$dd" "AERE_BUNDLE_SUFFIX=.unit" "${build_args[@]}" > "$log" 2>&1
   rc=$?
   if (( rc == 0 && props )); then (cd tools/props && swift build --build-tests -j 2) >> "$log" 2>&1; rc=$?; fi
   rm -rf "$hosts" "$run_start"

@@ -1,11 +1,12 @@
+@testable import Aere_Browser
 import AppKit
 import WebKit
 import XCTest
 
 /// What a failing test leaves behind so a failure from an overnight run can be read in the morning: a picture of
 /// each visible app window and a text dump of its view tree (types, frames, hidden flags, identifiers, labels,
-/// text and the web views' addresses), and what the app itself believes is open (`StateDump`). `AereE2ETestCase.record(_:)` attaches these to the first issue of a failing
-/// test; tools/e2e.sh exports them to `<derived data>/Logs/e2e/e2e-<time>-failures/`.
+/// text and the web views' addresses), and what the app itself believes is open (`StateDump`).
+/// `AereE2ETestCase.record(_:)` attaches these to the first issue of a failing test; tools/e2e.sh exports them to `<derived data>/Logs/e2e/e2e-<time>-failures/`.
 ///
 /// The picture comes from AppKit's own drawing (`cacheDisplay`), so it needs no Screen Recording permission and
 /// never shows other apps. Web content drawn by the WebKit process can come out blank in it; the view tree names

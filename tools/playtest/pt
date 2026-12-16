@@ -319,6 +319,7 @@ cmd_state() {
   require_running
   # An older build without the state dump would end on the signal.
   grep -qa "aere.state-dump" "$(cat "$SESSION/app")/Contents/MacOS/"* || die "this build has no state dump; run: pt build"
+  ps -o args= -p "$AERE_PLAYTEST_PID" | grep -q -- "--state-dump=" || die "started by an older pt; run: pt stop, then pt start"
   rm -f "$SESSION/state.json"
   kill -USR1 "$AERE_PLAYTEST_PID" || die "could not ask pid $AERE_PLAYTEST_PID"
   local i
