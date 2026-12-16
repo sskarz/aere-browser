@@ -1,0 +1,91 @@
+# Private API names the app may use. tools/check-private-api.py fails when the app uses a name that isn't here, or
+# when a line here is no longer used.
+#
+# One per line:  <name>  |  what it is for
+#
+# Release builds already used every call below when the list was made; the owner decided on 2026-12-15 to keep them.
+# A new one is the owner's decision: ask first, guard the call with responds(to:) and give it a fallback.
+
+# Pages, tabs and settings (WebKit)
+_addUserScriptImmediately: | agents: run a script in a page that is already open
+_backgroundColor | the colour behind a page, read
+_setBackgroundColor: | the colour behind a page, set
+_close | close a page and let its process go
+_tryClose | close a page after its "leave this page?" question
+_doAfterNextPresentationUpdate: | wait until a page has drawn
+_features | WebKit's feature switches
+key | the name of a WebKit feature switch
+_isEnabledForFeature: | read a feature switch
+_setEnabled:forFeature: | set a feature switch
+_hasOpener | whether a page was opened by another page
+_inspector | Web Inspector
+show | open Web Inspector
+_isRedirect | whether a navigation is a redirect
+_isUserInitiated | whether a person started a navigation or a pop-up
+_pinnedState | back and forward swipe: whether the page can still scroll sideways
+_setHiddenPageDOMTimerThrottlingAutoIncreases: | slower timers in hidden pages, checked
+hiddenPageDOMTimerThrottlingAutoIncreases | slower timers in hidden pages, set
+_setIgnoresNonWheelEvents: | artifacts: no pointer events for the page while the person comments
+_setWindowOcclusionDetectionEnabled: | keep a page drawing when its window is covered (agent tabs, extension pages, test runs), checked
+windowOcclusionDetectionEnabled | keep a page drawing when its window is covered (agent tabs, extension pages, test runs), set
+_webView:contextMenuDidCreateDownload: | downloads started from a page's menu
+_webView:mouseDidMoveOverElement:withFlags:userInfo: | the link under the pointer
+_webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler: | the "leave this page?" question
+_warmInitialProcess | start WebKit's process early
+absoluteLinkURL | the link under the pointer
+
+# Content blocking (WebKit)
+_WKContentRuleListAction | count blocked requests
+blockedLoad | count blocked requests
+_webView:contentRuleListWithIdentifier:performedAction:forURL: | count blocked requests
+
+# Sound, video and Picture in Picture (WebKit, PIP.framework)
+_isPlayingAudio | which tab plays sound
+_mediaMutedState | whether a tab is muted
+_setPageMuted: | mute a tab
+_setAutoplayPolicy: | autoplay per site
+_updateWebpagePreferences: | autoplay per site, on the open page
+_isPictureInPictureActive | whether a page is in Picture in Picture
+_setAllowsPictureInPictureMediaPlayback: | Picture in Picture allowed, checked
+allowsPictureInPictureMediaPlayback | Picture in Picture allowed, set
+PIPViewController | miniplayer: only the video
+WebVideoPresentationInterfaceMacObjC | miniplayer: only the video
+WebVideoViewContainer | miniplayer: only the video
+presentViewControllerAsPictureInPicture: | miniplayer: only the video
+presentViewControllerAsPictureInPicture:completionHandler: | miniplayer: only the video
+dismissViewController: | miniplayer: only the video
+pipDidClose: | miniplayer: only the video
+boundsDidChangeForVideoViewContainer: | miniplayer: only the video
+superviewDidChangeForVideoViewContainer: | miniplayer: only the video
+delegate | miniplayer: only the video
+_WKUserStyleSheet | miniplayer's fallback: hide the rest of the page
+_addUserStyleSheet: | miniplayer's fallback: hide the rest of the page
+_removeUserStyleSheet: | miniplayer's fallback: hide the rest of the page
+initWithSource:forWKWebView:forMainFrameOnly:includeMatchPatternStrings:excludeMatchPatternStrings:baseURL:level:contentWorld: | miniplayer's fallback: hide the rest of the page
+alloc | miniplayer's fallback: hide the rest of the page
+
+# The pointer and sign-in (macOS)
+_CGSDefaultConnection | miniplayer: the pointer while Aere is in the background
+CGSSetConnectionProperty | miniplayer: the pointer while Aere is in the background
+callbackURLScheme | sign-in sheets: the address an app waits for
+
+# Not private calls: names in addresses, files and messages that start with an underscore. Add one without asking.
+_ACCESS_TOKEN | environment variable ending
+_API_KEY | environment variable ending
+_API_SECRET | environment variable ending
+_API_TOKEN | environment variable ending
+_AUTH_TOKEN | environment variable ending
+_BEARER_TOKEN | environment variable ending
+_OAUTH_TOKEN | environment variable ending
+_SECRET_KEY | environment variable ending
+_artifact | an agent tool's name
+_custom | an agent question's own answer
+_meta | agent protocol field
+_encoding | tracking parameter
+_gl | tracking parameter
+_hsenc | tracking parameter
+_hsmi | tracking parameter
+_openstat | tracking parameter
+_r | tracking parameter
+_t | tracking parameter
+_zenPinnedInitialState | field in another browser's session file
