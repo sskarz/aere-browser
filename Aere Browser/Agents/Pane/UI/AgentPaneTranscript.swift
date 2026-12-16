@@ -551,9 +551,11 @@ final class AgentPaneToolStepView: FlippedDrawnView {
         }
         if let literal { add(call.kind == "execute" ? "Command" : "Step", literal) }
         // (Play-test) A shell step's input is its command again (shown above): left out.
-        let inputRepeatsCommand = call.kind == "execute" && literal != nil && ["\"command\"", "\"CommandLine\""].contains { (call.detail ?? "").contains($0) }
+        // (Security review N5, SEC-E3) Only when the input's command is exactly the one shown above: a command longer than
+        // the title's 300 characters (or an input that isn't whole JSON) keeps its Input, which says when it is cut itself.
+        let inputRepeatsCommand = call.kind == "execute" && literal.map { AgentPaneToolText.inputRepeats($0, detail: call.detail) } == true
         if let detail = call.detail, !detail.isEmpty, !inputRepeatsCommand {
-            add("Input", String(detail.prefix(AgentPaneActivityRow.maxPartLength * 2)))
+            add("Input", AgentPaneToolText.shownInput(detail, limit: AgentPaneActivityRow.maxPartLength * 2))
         }
         if let output = call.output.map(AgentPaneToolText.withoutFences), !output.isEmpty {
             let lines = output.split(separator: "\n", omittingEmptySubsequences: false)
@@ -661,8 +663,8 @@ enum AgentPaneDiffText {
     }
 }
 
-/// Thinking and tools between two pieces of answer: a header ("Working · 3 steps" while it runs, "Used 3 tools ·
-/// thought 6 s" after) and, open while the agent works and folded once it's done, a dashed trail of steps.
+/// Thinking and tools between two pieces of answer: a header (the step under way while it runs, "Reading Package.swift ·
+/// 3 steps"; what the steps did after, "Ran 2 commands, read a file · thought 6 s") and, open while the agent works and folded once it's done, a dashed trail of steps.
 final class AgentPaneActivityRow: AgentPaneRowView {
     let toggle = NSButton(title: "", target: nil, action: nil)
     /// The open trail (`aere.agentPane.activityDetails.<id>`, its value = every step as text).

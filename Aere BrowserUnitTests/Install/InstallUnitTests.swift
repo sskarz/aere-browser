@@ -170,6 +170,58 @@ final class InstallUnitTests: AereUnitTestCase {
         }
     }
 
+    /// (Review 2026-12-16) An old disk image opened after Aere updated itself never trades the newer app for its own.
+    func testANewerAppInApplicationsIsKept() throws {
+        let fileManager = FileManager.default
+        let root = fileManager.temporaryDirectory.appendingPathComponent("aere-install-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fileManager.removeItem(at: root) }
+        func app(_ folder: String, id: String = "com.example.aere", build: String?) throws -> URL {
+            let url = root.appendingPathComponent("\(folder)/Aere Browser.app", isDirectory: true)
+            try fileManager.createDirectory(at: url.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+            var info: [String: Any] = ["CFBundleIdentifier": id]
+            if let build { info["CFBundleVersion"] = build }
+            XCTAssertTrue((info as NSDictionary).write(to: url.appendingPathComponent("Contents/Info.plist"), atomically: true))
+            return url
+        }
+        let ours = try app("image", build: "914")
+        XCTAssertTrue(InstallMover.installedIsNewer(at: try app("newer", build: "930"), than: ours))
+        XCTAssertFalse(InstallMover.installedIsNewer(at: try app("older", build: "900"), than: ours))
+        XCTAssertFalse(InstallMover.installedIsNewer(at: try app("same", build: "914"), than: ours))
+        XCTAssertFalse(InstallMover.installedIsNewer(at: try app("other", id: "com.example.other", build: "999"), than: ours),
+                       "Another app is never a newer Aere (copy refuses to replace it)")
+        XCTAssertFalse(InstallMover.installedIsNewer(at: try app("nobuild", build: nil), than: ours))
+        XCTAssertFalse(InstallMover.installedIsNewer(at: root.appendingPathComponent("none/Aere Browser.app"), than: ours))
+    }
+
+    /// (Security review N5, SEC-E1) A renamed Aere never replaces another app of that name.
+    func testCopyNeverReplacesAnotherApp() throws {
+        let fileManager = FileManager.default
+        let root = fileManager.temporaryDirectory.appendingPathComponent("aere-install-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fileManager.removeItem(at: root) }
+        func app(_ path: String, id: String) throws -> URL {
+            let url = root.appendingPathComponent(path, isDirectory: true)
+            try fileManager.createDirectory(at: url.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+            let plist = try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": id], format: .xml, options: 0)
+            try plist.write(to: url.appendingPathComponent("Contents/Info.plist"))
+            return url
+        }
+        let source = try app("image/Slack.app", id: "com.sanskarthapa.Aere-Browser")
+        let other = try app("Applications/Slack.app", id: "com.tinyspeck.slackmacgap")
+        XCTAssertEqual(InstallMover.bundleIdentifier(at: other), "com.tinyspeck.slackmacgap")
+        XCTAssertThrowsError(try InstallMover.copy(source, to: other, trash: { _ in XCTFail("Another app is never trashed") })) {
+            XCTAssertEqual($0 as? InstallMover.Failure, .anotherApp("Slack.app"))
+        }
+        XCTAssertThrowsError(try InstallMover.copy(source, to: other, isRunning: { _ in true })) {
+            XCTAssertEqual($0 as? InstallMover.Failure, .anotherApp("Slack.app"), "An open Slack isn't called another Aere")
+        }
+        XCTAssertEqual(InstallMover.bundleIdentifier(at: other), "com.tinyspeck.slackmacgap", "Left as it was")
+        // An older Aere (same identifier) is still replaced.
+        let older = try app("Applications/Aere Browser.app", id: "com.sanskarthapa.Aere-Browser")
+        var trashed: [URL] = []
+        try InstallMover.copy(source, to: older, trash: { trashed.append($0); try fileManager.removeItem(at: $0) })
+        XCTAssertEqual(trashed, [older])
+    }
+
     func testHandOverScriptTakesItsPathsAsArguments() {
         let script = InstallMover.handOverScript
         XCTAssertTrue(script.contains("\"$1\"") && script.contains("\"$2\"") && script.contains("\"$3\""))

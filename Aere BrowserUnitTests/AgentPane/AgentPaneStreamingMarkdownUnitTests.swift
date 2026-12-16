@@ -30,6 +30,16 @@ final class AgentPaneStreamingMarkdownUnitTests: AereUnitTestCase {
         XCTAssertEqual(settled("**done**"), "**done**", "a closing marker shows")
     }
 
+    /// (Security review N5, SEC-E2) A long line of openers and closers that match nothing (an agent can be steered into
+    /// writing one) is settled in linear time: it runs on every streamed frame.
+    func testPathologicalMarkersStayFast() {
+        let line = String(repeating: "_a ", count: 10_000) + String(repeating: "a* ", count: 10_000)
+        let start = Date()
+        let out = settled(line)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1.0, "settled must not scan the open markers for every closer")
+        XCTAssertTrue(out.hasSuffix("_"), "the openers are still closed for now")
+    }
+
     func testPlainTextIsLeftAlone() {
         XCTAssertEqual(settled("my_var_name is set"), "my_var_name is set")
         XCTAssertEqual(settled("2 * 3 = 6"), "2 * 3 = 6")

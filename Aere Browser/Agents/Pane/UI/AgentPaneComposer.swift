@@ -17,9 +17,9 @@
 //  the header line under the title says where it works. Chips that don't fit on one line go on to a second.
 //
 //  + (`aere.agentPane.add`) opens the add menu: a row of icons (Files ⌘U, Photos, Screenshot) and what goes with the
-//  message (`aere.agentPane.chip.<kind>`: This page, All tabs, History). The model pill (`aere.agentPane.model`) and the options pill
-//  (`aere.agentPane.options`) show only what the agent itself offers (ACP session config options, Codex's model list);
-//  an agent that offers none shows neither. Files also come in by paste (⌘V of files or a picture) and by dropping
+//  message (`aere.agentPane.chip.<kind>`: This page, All tabs, History). The model, permissions and thinking chips show
+//  only what the agent itself offers (ACP session config options, Codex's model list); an agent that offers none of one
+//  shows no chip for it. Files also come in by paste (⌘V of files or a picture) and by dropping
 //  them on the pane. Every control is an AppKit view tests press with real clicks.
 //
 

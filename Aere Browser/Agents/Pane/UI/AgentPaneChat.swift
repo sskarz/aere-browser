@@ -14,9 +14,9 @@
 //  chunk.
 //
 //  (2026-12-14, smooth reveal) Some agents send their answer a line at a time (Antigravity: ~70 characters every
-//  ~150 ms; Claude Code: ~15 every ~50 ms). A chunk bigger than `revealBurstCharacters`, or any chunk while earlier text
-//  still waits, goes to `revealBacklog` and is typed out over about the time between the agent's chunks (never more
-//  than `revealMaxDelay`), word by word, one frame at a time. Only text that really arrived is shown: nothing is made up
+//  ~150 ms; Claude Code: ~15 every ~50 ms). (2026-12-16) Every chunk, token-sized ones too, goes to `revealBacklog` and
+//  is typed out over about the time between the agent's chunks (never more than `revealMaxDelay`), word by word, one
+//  frame at a time. Only text that really arrived is shown: nothing is made up
 //  and nothing is held back longer than that. Anything else that adds a row (a tool call, a thought, a notice, the
 //  turn's end, closing) first shows everything still waiting, so rows keep the agent's order. Replays aren't paced.
 //
@@ -56,7 +56,7 @@ struct AgentPaneEntry: Equatable {
     var isStreaming = false
 }
 
-/// A run of thoughts and tool calls ("Used 4 tools · thought 6 s"), expandable to every tool's title, input and output.
+/// A run of thoughts and tool calls ("Ran 2 commands, read a file · thought 6 s"), expandable to every tool's title, input and output.
 struct AgentPaneActivity: Equatable {
     /// The newest `AgentPaneChat.maxToolsPerActivity` tool calls (older ones are only counted in `droppedTools`).
     var tools: [AgentChatToolCall] = []
@@ -250,11 +250,6 @@ final class AgentPaneChat {
     // (Smooth reveal) See the header.
     /// Off: every chunk shows at once. Off under tests (most read an answer right after its chunks) unless one turns it on.
     static var smoothReveal = !AereBuildIdentity.isXCTestHostProcess
-    /// A chunk up to this many characters shows at once when nothing waits (Claude Code's token-sized chunks).
-    static let revealBurstCharacters = 24
-    /// (2026-12-16) Every chunk is paced, also token-sized ones (Claude Code's ~15 characters every ~50 ms), so text
-    /// flows a few characters each frame instead of in bursts. Off: chunks up to `revealBurstCharacters` show at once.
-    static var paceEveryChunk = true
     /// (2026-12-16) The answer still streaming is drawn without half-parsed Markdown (`AgentPaneStreamingMarkdown`).
     static var settlesStreamingText = !AereBuildIdentity.isXCTestHostProcess
     /// Text that arrived is shown within about this long (the reveal speeds up to keep to it).
@@ -2115,7 +2110,7 @@ final class AgentPaneChat {
 
     // MARK: Smooth reveal (2026-12-14)
 
-    /// An answer chunk: shown at once, or (bigger ones, or while earlier text waits) queued and typed out.
+    /// An answer chunk: queued and typed out (shown at once when not pacing: replays, tests, outside a turn).
     private func receiveReply(_ text: String) {
         guard !text.isEmpty else { return }
         let now = Date()
@@ -2129,10 +2124,8 @@ final class AgentPaneChat {
             appendReply(text)
             return
         }
-        if !Self.paceEveryChunk, revealBacklog.isEmpty, text.utf16.count <= Self.revealBurstCharacters {
-            appendReply(text)
-            return
-        }
+        // (2026-12-16) Every chunk is paced, also token-sized ones (Claude Code's ~15 characters every ~50 ms), so text
+        // flows a few characters each frame instead of in bursts.
         revealBacklog += text
         // Recounted: a character can join across two chunks (an emoji sequence).
         revealBacklogCount = revealBacklog.count
@@ -2249,6 +2242,12 @@ final class AgentPaneChat {
 
     private func setPhase(_ phase: Phase) {
         guard phase != self.phase else { return }
+        // (Review 2026-12-16) Whatever ends a running turn (not only `endTurn`), the waiting text shows and the answer is
+        // drawn as the agent sent it: a streaming answer left `isStreaming` would keep its last line held back.
+        if self.phase == .running {
+            revealAll()
+            endStreamingReply()
+        }
         self.phase = phase
         if phase == .ready { scheduleRest() } else { cancelRest() }
         onChange?(.phase)
