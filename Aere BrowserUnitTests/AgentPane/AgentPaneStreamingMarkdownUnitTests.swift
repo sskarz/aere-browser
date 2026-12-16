@@ -42,7 +42,8 @@ final class AgentPaneStreamingMarkdownUnitTests: AereUnitTestCase {
     func testAStillComingLinkShowsItsWords() {
         XCTAssertEqual(settled("see [the docs](https://exa"), "see the docs")
         XCTAssertEqual(settled("see [the do"), "see the do")
-        XCTAssertEqual(settled("see [the docs]"), "see the docs")
+        XCTAssertEqual(settled("see [the docs]"), "see ", "a link once \"(\" comes, or text: it waits a character")
+        XCTAssertEqual(settled("see [1] here"), "see [1] here")
         XCTAssertEqual(settled("see [the docs](https://example.com) now"), "see [the docs](https://example.com) now")
     }
 
@@ -58,6 +59,27 @@ final class AgentPaneStreamingMarkdownUnitTests: AereUnitTestCase {
         XCTAssertEqual(settled("Intro\n``"), "Intro\n")
         XCTAssertEqual(settled("Intro\n```swi"), "Intro\n")
         XCTAssertEqual(settled("#"), "")
+    }
+
+    func testATaskBoxWaitsForItsWords() {
+        for partial in ["- [", "- [ ", "- [x", "- [ ]", "- [x]", "- [X]"] {
+            XCTAssertEqual(settled("Todo\n" + partial), "Todo\n", partial)
+        }
+        XCTAssertEqual(settled("Todo\n- [x] Do"), "Todo\n- [x] Do")
+        XCTAssertEqual(settled("Todo\n- [docs](https://exa"), "Todo\n- docs")
+    }
+
+    func testBoldOpenedOnAnEarlierLineOfTheParagraphIsClosed() {
+        XCTAssertEqual(settled("This is **bold\nconti"), "This is **bold\nconti**")
+        XCTAssertEqual(settled("- item **a\nNext"), "- item **a\nNext", "a list item is a block of its own")
+        XCTAssertEqual(settled("Para **a\n\nNew"), "Para **a\n\nNew", "a blank line ends the paragraph")
+    }
+
+    func testATableWithoutEdgePipesAlsoAppearsWhole() {
+        XCTAssertEqual(settled("Intro\nName | Size\n"), "Intro\n")
+        XCTAssertEqual(settled("Intro\nName | Size\n---|"), "Intro\n")
+        XCTAssertEqual(settled("Intro\nName | Size\n---|---\na.txt | 2"), "Intro\nName | Size\n---|---\n")
+        XCTAssertEqual(settled("A | B is a choice.\nThen more"), "A | B is a choice.\nThen more")
     }
 
     func testATableAppearsOnceItsSeparatorCame() {

@@ -95,22 +95,23 @@ extension AgentPaneE2ETests {
 
         try await paneSend("[markdown]", controller: controller, window: window)
         _ = await waitUntil(timeout: 5, pollIntervalMilliseconds: 5) { chat.chunkCount > 0 }
-        var frames = 0
+        // Every poll (about a frame apart) while the turn runs: no raw Markdown on screen.
         var streamingFrames = 0
-        while chat.phase == .running, frames < 1_000 {
-            frames += 1
+        var rawSeen: [String] = []
+        let ended = await waitUntil(timeout: 20, pollIntervalMilliseconds: 16) {
             window.layoutIfNeeded()
-            if let row = lastAnswerRow(pane) {
+            if let row = self.lastAnswerRow(pane) {
                 if chat.entries.last?.isStreaming == true { streamingFrames += 1 }
-                for view in row.markdown.blockViews {
-                    guard let text = view as? AgentPaneTextBlockView else { continue }
-                    for raw in ["**", "](", "# ", "| ", "``"] {
-                        XCTAssertFalse(text.string.contains(raw), "\(raw) drawn while streaming: \(text.string)")
+                for case let text as AgentPaneTextBlockView in row.markdown.blockViews {
+                    for raw in ["**", "](", "# ", "| ", "``"] where text.string.contains(raw) {
+                        rawSeen.append("\(raw) in \(text.string)")
                     }
                 }
             }
-            try await Task.sleep(for: .milliseconds(16))
+            return chat.phase != .running
         }
+        XCTAssertTrue(ended, "the turn ended")
+        XCTAssertEqual(rawSeen, [], "raw Markdown drawn while streaming")
         XCTAssertGreaterThan(streamingFrames, 5, "the answer was seen while it streamed")
         _ = await paneWaitTurn(controller)
         _ = await waitUntil(timeout: 3) { self.lastAnswerRow(pane)?.text == FakePaneChatClient.sampleMarkdown }

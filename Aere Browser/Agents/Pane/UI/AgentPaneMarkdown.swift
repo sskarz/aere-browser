@@ -676,7 +676,7 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
         guard let storage = textStorage, location < storage.length, !AereTheme.reduceMotion else { return }
         fades.append((NSRange(location: location, length: storage.length - location), CACurrentMediaTime()))
         // A fade only ever covers what is still fading: older ones that ended are dropped in `stepFade`.
-        if fades.count > 64 { fades.removeFirst(fades.count - 64) }
+        if fades.count > 64 { fades.removeFirst(fades.count - 64) }  // (the oldest have all but ended)
         stepFade()
         guard fadeTimer == nil, !fades.isEmpty else { return }
         let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
@@ -698,6 +698,7 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
             let range = NSIntersectionRange(fade.range, whole)
             guard range.length > 0 else { continue }
             layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: range)
+            layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: range)
             let progress = (now - fade.start) / Self.fadeDuration
             guard progress < 1 else { continue }
             // Ease out: quick at first, settling at full ink.
@@ -705,6 +706,12 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
             storage.enumerateAttribute(.foregroundColor, in: range) { value, sub, _ in
                 let color = (value as? NSColor) ?? NSColor.textColor
                 layout.addTemporaryAttribute(.foregroundColor, value: color.withAlphaComponent(color.alphaComponent * alpha),
+                                             forCharacterRange: sub)
+            }
+            // Inline code's shading fades with its words.
+            storage.enumerateAttribute(.backgroundColor, in: range) { value, sub, _ in
+                guard let color = value as? NSColor else { return }
+                layout.addTemporaryAttribute(.backgroundColor, value: color.withAlphaComponent(color.alphaComponent * alpha),
                                              forCharacterRange: sub)
             }
             still.append((range, fade.start))
@@ -716,8 +723,11 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
     private func endFade() {
         fadeTimer?.invalidate()
         fadeTimer = nil
-        if !fades.isEmpty, let storage = textStorage, let layout = layoutManager {
-            layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: NSRange(location: 0, length: storage.length))
+        // Everything back to full ink (also characters a dropped or moved fade left dimmed).
+        if let storage = textStorage, let layout = layoutManager, storage.length > 0 {
+            let whole = NSRange(location: 0, length: storage.length)
+            layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: whole)
+            layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: whole)
         }
         fades = []
     }

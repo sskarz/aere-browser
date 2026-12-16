@@ -308,14 +308,18 @@ final class AgentPaneAgentRow: AgentPaneRowView {
 
     /// (2026-12-16) Whether the last text shown was a streaming answer's (its last words may still be fading in).
     private var wasStreaming = false
+    private var hasShown = false
 
     private func apply() {
         guard case .agent(let value) = entry.kind else { return }
         // (Smooth streaming) While the answer streams, no half-parsed Markdown and new words fade in; the update that
         // finishes it (the held-back end appears) fades in too.
-        markdown.fadesNewText = entry.isStreaming || wasStreaming
+        // A row made for an answer already well under way (the chat was opened again mid-answer) shows what is
+        // there at once; only what comes after fades.
+        markdown.fadesNewText = (entry.isStreaming || wasStreaming) && (hasShown || value.utf16.count < 400)
         markdown.show(entry.isStreaming ? AgentPaneStreamingMarkdown.settled(value) : value)
         wasStreaming = entry.isStreaming
+        hasShown = true
         ScribbleLabels.identify(self, "aere.agentPane.reply.\(entry.id)", label: "Answer")
         setAccessibilityValue(value)
     }

@@ -32,7 +32,7 @@ nonisolated enum AgentPaneStreamingMarkdown {
 
         if let fence = openFence {
             // Code streams as it comes; only a line that may be the closing fence waits.
-            let trimmed = partial.trimmingCharacters(in: .whitespaces)
+            let trimmed = partial.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty, let mark = fence.first, trimmed.allSatisfy({ $0 == mark }) {
                 return lines.joined(separator: "\n") + "\n"
             }
@@ -40,22 +40,41 @@ nonisolated enum AgentPaneStreamingMarkdown {
         }
 
         let previous = lines.last
-        if holdsBack(partial, after: previous) {
+        let before = lines.dropLast().last
+        if holdsBack(partial, after: previous, before: before) {
             // A table's header row waits for its separator.
-            if let previous, isTableHeaderCandidate(previous, before: lines.dropLast().last) {
+            if let previous, isTableHeaderCandidate(previous, before: before) {
                 lines.removeLast()
             }
             return lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
         }
         if partial.isEmpty {
-            if let previous, isTableHeaderCandidate(previous, before: lines.dropLast().last) {
+            if let previous, isTableHeaderCandidate(previous, before: before) {
                 lines.removeLast()
                 return lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
             }
             return text
         }
-        let head = lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
-        return head + closingInline(partial)
+        // Bold or italic opened on an earlier line of the same paragraph (agents that wrap their lines) is closed
+        // too: the parser joins a paragraph's lines before styling them.
+        var start = lines.count
+        if isParagraphLine(partial) {
+            while start > 0, lines.count - start < 40, isParagraphLine(lines[start - 1]) { start -= 1 }
+        }
+        let head = start == 0 ? "" : lines[..<start].joined(separator: "\n") + "\n"
+        let paragraph = (lines[start...] + [partial]).joined(separator: "\n")
+        return head + closingInline(paragraph)
+    }
+
+    /// A line that continues a plain paragraph (not blank, not a block of its own).
+    private static func isParagraphLine(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = trimmed.first else { return false }
+        if "#>|`~".contains(first) { return false }
+        if line.hasPrefix("  ") || line.hasPrefix("\t") { return false }
+        if AgentPaneMarkdownParser.listItem(line) != nil { return false }
+        if trimmed.allSatisfy({ "-*_ ".contains($0) }) { return false }
+        return true
     }
 
     // MARK: Blocks
@@ -76,8 +95,8 @@ nonisolated enum AgentPaneStreamingMarkdown {
     }
 
     /// Whether the unfinished line could still turn into another kind of block, so it waits for more.
-    private static func holdsBack(_ partial: String, after previous: String?) -> Bool {
-        let trimmed = partial.trimmingCharacters(in: .whitespaces)
+    private static func holdsBack(_ partial: String, after previous: String?, before: String?) -> Bool {
+        let trimmed = partial.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         guard let first = trimmed.first else { return false }
         // A code fence (```, ```swift) or the start of one.
@@ -97,19 +116,30 @@ nonisolated enum AgentPaneStreamingMarkdown {
             let rest = trimmed.dropFirst(digits.count)
             if rest.isEmpty || rest == "." || rest == ")" { return true }
         }
+        // A task box before its words ("- [", "- [x]").
+        if let item = AgentPaneMarkdownParser.listItem(partial + "x"), item.checked == nil {
+            let words = item.text.dropLast()
+            if words == "[" || words == "[ " || words == "[x" || words == "[X" || words == "[ ]" || words == "[x]" || words == "[X]" {
+                return true
+            }
+        }
         // A table row draws whole, once its line is done.
         if first == "|" { return true }
-        // A table separator that doesn't start with a pipe (":---|").
-        if first == ":", let previous, previous.contains("|"), trimmed.allSatisfy({ "|:- ".contains($0) }) { return true }
+        if let previous, previous.contains("|") {
+            // A separator under a header without pipes at its ends ("---|---").
+            if trimmed.allSatisfy({ "|:- ".contains($0) }) { return true }
+            // A row of a table without pipes at its ends.
+            if let before, before.contains("|") { return true }
+        }
         return false
     }
 
     /// A finished line that would be a table's header once a separator row comes under it: it starts with a pipe and
     /// isn't already a row of a table above it.
     private static func isTableHeaderCandidate(_ line: String, before: String?) -> Bool {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard trimmed.hasPrefix("|"), trimmed.count > 1 else { return false }
-        if let before, before.trimmingCharacters(in: .whitespaces).hasPrefix("|") { return false }
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.contains("|"), trimmed.count > 1 else { return false }
+        if let before, before.contains("|") { return false }
         return true
     }
 
@@ -275,7 +305,7 @@ nonisolated enum AgentPaneStreamingMarkdown {
         }
         let label = Array(body[(open + 1)..<close])
         let after = body[(close + 1)...]
-        if after.isEmpty { return Array(body[..<open]) + label }  // "[the docs]" before its "("
+        if after.isEmpty { return Array(body[..<open]) }  // "[the docs]": a link (once "(" comes) or text; waits
         guard after.first == "(" else { return body }
         if after.contains(")") { return body }
         return Array(body[..<open]) + label  // "[the docs](https://exa"
