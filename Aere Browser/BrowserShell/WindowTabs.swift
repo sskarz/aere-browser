@@ -221,7 +221,7 @@ final class WindowTabs {
         let next = fallbackSelection(closing: item).flatMap { $0 == itemID ? nil : $0 }
         moveSelection(to: next.flatMap { workspace.items[$0] }.flatMap { workspace.isItem($0, visibleIn: currentSpace) ? $0.id : nil }
             ?? workspace.todayItems(in: currentSpace).first { $0.id != itemID }?.id)
-        selectedTab?.wake()
+        wakeSelection()
         return true
     }
 

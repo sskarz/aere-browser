@@ -1924,7 +1924,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         windowTabs.leaveBeforeDeleting(id)
         easelCanvases[id] = nil
         workspace.deleteEasel(id)
-        selectedTab?.wake()
+        windowTabs.wakeSelection()
         reloadSidebar()
         refreshSelection()
     }
@@ -1935,7 +1935,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         noteEditors[id] = nil
         windowTabs.leaveBeforeDeleting(id)
         workspace.deleteNote(id)
-        selectedTab?.wake()
+        windowTabs.wakeSelection()
         reloadSidebar()
         refreshSelection()
     }
