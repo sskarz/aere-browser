@@ -380,6 +380,9 @@ final class PageSafetyE2ETests: AereE2ETestCase {
         let read = await waitUntil(timeout: 8) { tab.state.navigationFailure?.certificate != nil }
         XCTAssertTrue(read)
         XCTAssertEqual(tab.state.navigationFailure?.certificate?.reason, .wrongHost)
+        // The card is drawn a moment after the state says why the page failed.
+        let card = await waitUntil(timeout: 8) { self.driver.findView(identifier: "aere.certificateDetailsButton", in: window) != nil }
+        XCTAssertTrue(card, "The certificate card offers Show details")
         try realPress("aere.certificateDetailsButton", in: window)
         let details = (driver.findView(identifier: "aere.certificateDetails", in: window) as? NSTextField)?.stringValue ?? ""
         XCTAssertTrue(details.contains("made for a different website"), details)
