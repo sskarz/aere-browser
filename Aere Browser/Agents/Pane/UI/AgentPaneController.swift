@@ -1850,7 +1850,7 @@ final class AgentPaneController {
     /// transcript as Aere's message. Nothing is added to how the agent runs. The old chat stays in the strip.
     func switchAgent(of chat: AgentPaneChat, to choice: AgentPaneAgentChoice) {
         guard let browser else { return }
-        let from = "From your chat with \(chat.choice.displayName)"
+        let from = "your chat with \(chat.choice.displayName)"  // shown as "From your chat with …"
         // (PR 2 review) As Hand to: the note can be edited first, and the first time it says where the note goes.
         let told = chat.projectSpaceID.map { ProjectSpaces.hasToldAboutHandOff($0) }
             ?? AereSettings.shared.defaults.bool(forKey: Self.toldAboutSwitchKey)

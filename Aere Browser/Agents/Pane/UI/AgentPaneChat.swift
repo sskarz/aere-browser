@@ -1190,6 +1190,19 @@ final class AgentPaneChat {
         AgentRunSlots.shared.enqueue(ticket)
     }
 
+    /// (Instant agent switch) Until the picks the chips show reached the agent (and, for an agent that listed settings
+    /// before, its first list came): at most a few seconds, then the message goes anyway.
+    private func waitForPicks() async {
+        let until = Date().addingTimeInterval(5)
+        let listWait = Date().addingTimeInterval(1)
+        let listedBefore = !AgentPaneOptionsMemory.last(for: choice.kind).isEmpty
+        while Date() < until {
+            let waitingForList = listedBefore && !appliedRememberedOptions && Date() < listWait
+            guard !pendingPicks.isEmpty || waitingForList, phase == .running, !stopAskedThisTurn else { return }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+    }
+
     /// The slot is ours: the turn runs.
     private func runTurn(_ content: [AgentChatContent]) {
         guard phase == .waiting, let client else {
@@ -1215,6 +1228,14 @@ final class AgentPaneChat {
         if client.sendsTurnEnded { clientSendsTurnEnded = true }
         Task { [weak self] in
             do {
+                // (Instant agent switch) The chips may show picks the agent hasn't taken yet (the permission mode, a
+                // model picked while it started): the message waits for them, so it never runs on the agent's defaults.
+                await self?.waitForPicks()
+                // Stopped while it waited: the message never went.
+                if self?.stopAskedThisTurn == true {
+                    self?.turnEnded(.cancelled)
+                    return
+                }
                 let reason = try await client.prompt(content)
                 await self?.drainEvents(expectTurnEnd: true, turnEndsBefore: turnEndsBefore)
                 // (Smooth reveal) The answer's last line types out before the turn ends (at most `revealMaxDelay`);
