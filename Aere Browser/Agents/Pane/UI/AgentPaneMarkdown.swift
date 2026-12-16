@@ -699,6 +699,7 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
             guard range.length > 0 else { continue }
             layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: range)
             layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: range)
+            layout.removeTemporaryAttribute(.underlineColor, forCharacterRange: range)
             let progress = (now - fade.start) / Self.fadeDuration
             guard progress < 1 else { continue }
             // Ease out: quick at first, settling at full ink.
@@ -708,11 +709,13 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
                 layout.addTemporaryAttribute(.foregroundColor, value: color.withAlphaComponent(color.alphaComponent * alpha),
                                              forCharacterRange: sub)
             }
-            // Inline code's shading fades with its words.
-            storage.enumerateAttribute(.backgroundColor, in: range) { value, sub, _ in
-                guard let color = value as? NSColor else { return }
-                layout.addTemporaryAttribute(.backgroundColor, value: color.withAlphaComponent(color.alphaComponent * alpha),
-                                             forCharacterRange: sub)
+            // Inline code's shading and a link's underline fade with their words.
+            for key in [NSAttributedString.Key.backgroundColor, .underlineColor] {
+                storage.enumerateAttribute(key, in: range) { value, sub, _ in
+                    guard let color = value as? NSColor else { return }
+                    layout.addTemporaryAttribute(key, value: color.withAlphaComponent(color.alphaComponent * alpha),
+                                                 forCharacterRange: sub)
+                }
             }
             still.append((range, fade.start))
         }
@@ -728,6 +731,7 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
             let whole = NSRange(location: 0, length: storage.length)
             layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: whole)
             layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: whole)
+            layout.removeTemporaryAttribute(.underlineColor, forCharacterRange: whole)
         }
         fades = []
     }

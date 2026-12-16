@@ -42,7 +42,7 @@ final class AgentPaneStreamingMarkdownUnitTests: AereUnitTestCase {
     func testAStillComingLinkShowsItsWords() {
         XCTAssertEqual(settled("see [the docs](https://exa"), "see the docs")
         XCTAssertEqual(settled("see [the do"), "see the do")
-        XCTAssertEqual(settled("see [the docs]"), "see ", "a link once \"(\" comes, or text: it waits a character")
+        XCTAssertEqual(settled("see [the docs]"), "see the docs", "words already on show stay while \"(\" is awaited")
         XCTAssertEqual(settled("see [1] here"), "see [1] here")
         XCTAssertEqual(settled("see [the docs](https://example.com) now"), "see [the docs](https://example.com) now")
     }

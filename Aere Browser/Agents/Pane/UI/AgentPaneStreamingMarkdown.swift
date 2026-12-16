@@ -305,7 +305,7 @@ nonisolated enum AgentPaneStreamingMarkdown {
         }
         let label = Array(body[(open + 1)..<close])
         let after = body[(close + 1)...]
-        if after.isEmpty { return Array(body[..<open]) }  // "[the docs]": a link (once "(" comes) or text; waits
+        if after.isEmpty { return Array(body[..<open]) + label }  // "[the docs]" before its "(" (words never blink)
         guard after.first == "(" else { return body }
         if after.contains(")") { return body }
         return Array(body[..<open]) + label  // "[the docs](https://exa"
