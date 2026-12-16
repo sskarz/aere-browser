@@ -152,8 +152,11 @@ nonisolated enum AgentPaneStreamingMarkdown {
         var body = Array(line.dropFirst(prefixLength))
         body = unfinishedLinkShown(body)
 
-        enum Token: Equatable { case star1, star2, under1, under2, tilde2 }
+        enum Token: Hashable { case star1, star2, under1, under2, tilde2 }
         var stack: [(token: Token, at: Int)] = []
+        // (Security review N5, SEC-E2) How many of each token are open: a closer with none open doesn't scan the stack,
+        // so a long line of openers and unmatched closers ("_a _a … a* a*") stays linear, not quadratic, per frame.
+        var openCount: [Token: Int] = [:]
         var codeOpen: (ticks: Int, at: Int)?
         var danglingFrom: Int?
         var i = 0
@@ -209,8 +212,9 @@ nonisolated enum AgentPaneStreamingMarkdown {
             let canClose = before.map { !$0.isWhitespace } ?? false
             let canOpen = (after.map { !$0.isWhitespace } ?? false) && !isWord(before)
             var closedAny = false
-            for token in tokens.reversed() where canClose {
+            for token in tokens.reversed() where canClose && openCount[token, default: 0] > 0 {
                 if let index = stack.lastIndex(where: { $0.token == token }) {
+                    for entry in stack[index...] { openCount[entry.token, default: 0] -= 1 }
                     stack.removeSubrange(index...)
                     closedAny = true
                 }
@@ -219,7 +223,12 @@ nonisolated enum AgentPaneStreamingMarkdown {
                 if after == nil { danglingFrom = nil }
                 continue
             }
-            if canOpen { for token in tokens { stack.append((token, i)) } }
+            if canOpen {
+                for token in tokens {
+                    stack.append((token, i))
+                    openCount[token, default: 0] += 1
+                }
+            }
         }
 
         var cut = body.count
