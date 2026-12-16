@@ -84,6 +84,8 @@ extension AgentPaneE2ETests {
     }
 
     private func pressCard(_ controller: BrowserWindowController, _ window: NSWindow, _ card: AgentPaneCard, _ action: String) throws {
+        // A new card is in the chat at once, its row with the next flush (1/60 s): don't race it on a busy Mac.
+        controller.agentPaneController.chat?.flush()
         window.layoutIfNeeded()
         let rows = controller.agentPaneController.view?.transcript.cardRows ?? []
         let row = try XCTUnwrap(rows.first { if case .card(let shown) = $0.entry.kind { shown.id == card.id } else { false } }, "the card shows")
