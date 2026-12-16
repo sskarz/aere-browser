@@ -69,13 +69,12 @@ enum ProjectSides {
 
 // MARK: - The switch
 
-/// "Tabs 7 | Agents 4" at the top of a project Space's sidebar. With something waiting on the person while the Tabs
-/// side shows, the Agents half carries a red count.
+/// "Tabs | Agents" at the top of a project Space's sidebar. With something waiting on the person while the Tabs side
+/// shows, the Agents half carries a red count. (2026-12-16, Sanskar) No other number: the halves used to show how many
+/// tabs and agent chats were open, which read as something waiting on him.
 final class ProjectSideSwitch: FlippedDrawnView {
     var onPick: ((ProjectSide) -> Void)?
     private(set) var side: ProjectSide = .agents
-    private(set) var tabsCount = 0
-    private(set) var agentsCount = 0
     /// What waits on the person (shown in red on the Agents half while the Tabs side is in front).
     private(set) var attention = 0
     let tabsButton = ProjectSideSwitch.segment("aere.project.side.tabs", label: "Tabs")
@@ -104,7 +103,7 @@ final class ProjectSideSwitch: FlippedDrawnView {
         agentsButton.target = self
         agentsButton.action = #selector(agentsPressed)
         [tabsButton, agentsButton].forEach(addSubview)
-        apply(side: .agents, tabs: 0, agents: 0, attention: 0)
+        apply(side: .agents, attention: 0)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -112,10 +111,8 @@ final class ProjectSideSwitch: FlippedDrawnView {
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    func apply(side: ProjectSide, tabs: Int, agents: Int, attention: Int) {
+    func apply(side: ProjectSide, attention: Int) {
         self.side = side
-        tabsCount = tabs
-        agentsCount = agents
         self.attention = attention
         setAccessibilityValue(side.rawValue)
         tabsButton.setAccessibilityValue(side == .tabs ? "selected" : "")
@@ -174,18 +171,12 @@ final class ProjectSideSwitch: FlippedDrawnView {
         ctx.setLineJoin(.round)
         ctx.strokePath()
 
-        func label(_ word: String, count: Int, in rect: CGRect, selected: Bool, badge: Int) {
+        func label(_ word: String, in rect: CGRect, selected: Bool, badge: Int) {
             let ink: AereTheme.Swatch = selected ? .onInk : .ink
             let word = NSAttributedString(string: word, attributes: [
                 .font: AereTheme.nsBodyFont(size: 12.5, weight: .semibold), .foregroundColor: ink.resolved(dark: dark),
             ])
-            let countText = NSAttributedString(string: count > 0 ? " \(count)" : "", attributes: [
-                .font: AereTheme.nsBodyFont(size: 11.5, weight: .medium),
-                .foregroundColor: (selected ? AereTheme.Swatch.onInk : AereTheme.Swatch.inkSecondary).resolved(dark: dark),
-            ])
-            let text = NSMutableAttributedString(attributedString: word)
-            text.append(countText)
-            let size = text.size()
+            let size = word.size()
             var badgeWidth: CGFloat = 0
             var badgeText: NSAttributedString?
             if badge > 0 {
@@ -196,7 +187,7 @@ final class ProjectSideSwitch: FlippedDrawnView {
                 badgeWidth = max(16, attributed.size().width + 9) + 5
             }
             let x = rect.midX - (size.width + badgeWidth) / 2
-            text.draw(at: CGPoint(x: x, y: rect.midY - size.height / 2))
+            word.draw(at: CGPoint(x: x, y: rect.midY - size.height / 2))
             if let badgeText {
                 let pill = CGRect(x: x + size.width + 5, y: rect.midY - 8, width: badgeWidth - 5, height: 16)
                 ctx.addPath(ScribblePen.roughRoundedRect(pill, radius: 8, seed: seed &+ 3, wobble: 0.4, outline: false).cgPath)
@@ -206,10 +197,9 @@ final class ProjectSideSwitch: FlippedDrawnView {
                 badgeText.draw(at: CGPoint(x: pill.midX - badgeSize.width / 2, y: pill.midY - badgeSize.height / 2))
             }
         }
-        label("Tabs", count: tabsCount, in: CGRect(x: face.minX, y: face.minY, width: half, height: face.height),
+        label("Tabs", in: CGRect(x: face.minX, y: face.minY, width: half, height: face.height),
               selected: side == .tabs, badge: 0)
-        label("Agents", count: side == .tabs && attention > 0 ? 0 : agentsCount,
-              in: CGRect(x: face.minX + half, y: face.minY, width: half, height: face.height),
+        label("Agents", in: CGRect(x: face.minX + half, y: face.minY, width: half, height: face.height),
               selected: side == .agents, badge: side == .tabs ? attention : 0)
     }
 }
