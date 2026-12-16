@@ -100,7 +100,7 @@ open "/tmp/aere-dd/Build/Products/Debug/Aere Browser Dev.app"
 
 ## Contributing
 
-Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/development.md`](docs/development.md) (layout, build, tests, conventions, architecture). Tests run inside the app, behind your windows, through `tools/e2e.sh`; never run the `Aere BrowserUITests` target, it takes over your mouse and keyboard.
+Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/development.md`](docs/development.md) (layout, build, tests, conventions, architecture). Tests run inside the app, behind your windows, through `tools/e2e.sh`.
 
 The documentation index is [`docs/README.md`](docs/README.md). Security issues: see [`SECURITY.md`](SECURITY.md).
 

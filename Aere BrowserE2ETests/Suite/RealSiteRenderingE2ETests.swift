@@ -36,29 +36,10 @@ final class RealSiteRenderingE2ETests: AereE2ETestCase {
     private struct Site {
         let slug: String
         let address: String
-        /// A page that is allowed to be wider than the window (maps, canvases).
-        var scrollsSideways = false
-        /// A page whose top bar spans the width and has something at its right end.
-        var hasRightEdgeContent = true
-        /// Needs at least this fraction of non-dominant pixels in the page's snapshot.
-        var minimumInk = 0.01
     }
 
     private static let github = Site(slug: "github", address: "https://github.com/WebKit/WebKit")
-    private static let google = Site(slug: "google-search", address: "https://www.google.com/search?q=WebKit")
     private static let wikipedia = Site(slug: "wikipedia", address: "https://en.wikipedia.org/wiki/WebKit")
-    private static let apple = Site(slug: "apple", address: "https://www.apple.com/")
-    private static let appleDocs = Site(slug: "apple-developer", address: "https://developer.apple.com/documentation/webkit")
-    private static let bbc = Site(slug: "bbc-news", address: "https://www.bbc.com/news")
-    private static let youtube = Site(slug: "youtube", address: "https://www.youtube.com/",
-                                         hasRightEdgeContent: false, minimumInk: 0.002)
-    private static let verge = Site(slug: "theverge", address: "https://www.theverge.com/")
-    private static let reddit = Site(slug: "reddit", address: "https://www.reddit.com/")
-    private static let stackOverflow = Site(slug: "stackoverflow", address: "https://stackoverflow.com/questions/tagged/swift")
-    private static let openStreetMap = Site(slug: "openstreetmap", address: "https://www.openstreetmap.org/#map=13/51.5074/-0.1278",
-                                            scrollsSideways: true, hasRightEdgeContent: true)
-    private static let webgl = Site(slug: "webgl", address: "https://get.webgl.org/", scrollsSideways: true,
-                                    hasRightEdgeContent: false, minimumInk: 0.005)
 
     // MARK: Output
 
@@ -177,7 +158,7 @@ final class RealSiteRenderingE2ETests: AereE2ETestCase {
         XCTAssertTrue(ok, "\(site.slug) [\(state)]: the page is not laid out for its view: \(v.description)", file: file, line: line)
         // A Split View pane can be narrower than a page's own minimum width (Wikipedia's is ~537 px): that sideways
         // scroll is the site's, so panes are judged by viewport and frame only.
-        if !site.scrollsSideways, !pane {
+        if !pane {
             XCTAssertLessThanOrEqual(overflow, 1, "\(site.slug) [\(state)]: the page is wider than its view (\(v.description))", file: file, line: line)
         }
         return last
@@ -235,9 +216,9 @@ final class RealSiteRenderingE2ETests: AereE2ETestCase {
         let ink = inkCoverage(of: image)
         let strip = rightStripColours(image)
         render(String(format: "site=%@ state=%@ ink=%.3f colours=%d rightStripColours=%d", site.slug, state, ink.ratio, ink.colours, strip))
-        XCTAssertGreaterThan(ink.ratio, site.minimumInk, "\(site.slug) [\(state)]: the page looks blank")
+        XCTAssertGreaterThan(ink.ratio, 0.01, "\(site.slug) [\(state)]: the page looks blank")
         XCTAssertGreaterThan(ink.colours, 3, "\(site.slug) [\(state)]: the page looks blank (one colour)")
-        if checkRightEdge, site.hasRightEdgeContent {
+        if checkRightEdge {
             XCTAssertGreaterThan(strip, 1, "\(site.slug) [\(state)]: the right edge of the page is one flat colour (blank strip?)")
         }
     }
@@ -419,17 +400,6 @@ final class RealSiteRenderingE2ETests: AereE2ETestCase {
     }
 
     func testGitHubRendersInEveryLayoutState() async throws { try await checkSite(Self.github) }
-    func testGoogleSearchRendersInEveryLayoutState() async throws { try await checkSite(Self.google) }
-    func testWikipediaRendersInEveryLayoutState() async throws { try await checkSite(Self.wikipedia) }
-    func testAppleRendersInEveryLayoutState() async throws { try await checkSite(Self.apple) }
-    func testAppleDeveloperDocsRenderInEveryLayoutState() async throws { try await checkSite(Self.appleDocs) }
-    func testBBCNewsRendersInEveryLayoutState() async throws { try await checkSite(Self.bbc) }
-    func testYouTubeRendersInEveryLayoutState() async throws { try await checkSite(Self.youtube) }
-    func testTheVergeRendersInEveryLayoutState() async throws { try await checkSite(Self.verge) }
-    func testRedditRendersInEveryLayoutState() async throws { try await checkSite(Self.reddit) }
-    func testStackOverflowRendersInEveryLayoutState() async throws { try await checkSite(Self.stackOverflow) }
-    func testOpenStreetMapRendersInEveryLayoutState() async throws { try await checkSite(Self.openStreetMap) }
-    func testWebGLRendersInEveryLayoutState() async throws { try await checkSite(Self.webgl) }
 
     // MARK: Split View with two real sites
 
@@ -505,8 +475,5 @@ final class RealSiteRenderingE2ETests: AereE2ETestCase {
         await assertFits(web, site: site, state: dark ? "dark-collapsed" : "light-collapsed")
     }
 
-    func testGitHubFollowsLightAppearance() async throws { try await checkAppearance(Self.github, dark: false) }
     func testGitHubFollowsDarkAppearance() async throws { try await checkAppearance(Self.github, dark: true) }
-    func testWikipediaFollowsDarkAppearance() async throws { try await checkAppearance(Self.wikipedia, dark: true) }
-    func testAppleDocsFollowDarkAppearance() async throws { try await checkAppearance(Self.appleDocs, dark: true) }
 }

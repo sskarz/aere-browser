@@ -1638,6 +1638,8 @@ One line per test of the base (main `b76938f`, 1,391 tests in 151 classes), grou
 - `testAddressPillPlaceholderFitsWithNoPage` → merged `PageRobustnessE2ETests.testRealSiteRegressionsOnFixtures`
 - `testResizeHandleAndPageToolsFollowTheLayoutAfterAnAnimatedCollapseAndExpand` → merged `PageRobustnessE2ETests.testRealSiteRegressionsOnFixtures`
 
+(Of the next two classes' tests marked "kept", 28 were removed on 2026-12-15 as repeats of another live-site test.)
+
 **RealSiteRenderingE2ETests** (web stream)
 
 - `testGitHubRendersInEveryLayoutState` → kept `RealSiteRenderingE2ETests.testGitHubRendersInEveryLayoutState`

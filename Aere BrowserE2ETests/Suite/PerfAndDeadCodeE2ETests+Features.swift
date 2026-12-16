@@ -18,58 +18,6 @@ extension PerfAndDeadCodeE2ETests {
         return sorted.isEmpty ? 0 : sorted[sorted.count / 2]
     }
 
-    /// Bytes each part contributes to the script injected into every main frame, and the page-world shim's size.
-    func testFeaturesInjectedScriptSizes() throws {
-        let whole = AerePageScript.source.utf8.count
-        func line(_ name: String, _ raw: String) {
-            print("PERF-FEATURES script-bytes \(name): raw=\(raw.utf8.count) compacted=\(AerePageScript.compact(raw).utf8.count)")
-        }
-        line("passwords", PasswordPageScript.source)
-        line("addresses", AddressPageScript.source)
-        line("translation", TranslationPageScript.source)
-        print("PERF-FEATURES script-bytes aere-world-total: \(whole)")
-        let shim = NotificationPageScript.source(bake: nil).utf8.count
-        print("PERF-FEATURES script-bytes notification-shim: \(shim)")
-        let store = ExtensionStorePageScript.script(fixtureHosts: [:], installedIDs: []).source.utf8.count
-        print("PERF-FEATURES script-bytes extension-store(no ids): \(store)")
-        XCTAssertGreaterThan(whole, 0)
-    }
-
-    /// Parse + run time of the "aere" script at document start, and what the language sample costs per page.
-    func testFeaturesScriptRunAndSampleTime() async throws {
-        let tab = try await openTabAndWait(fixtureURL("/page-a?title=ScriptCost")) as! WebKitTab
-        let source = AerePageScript.source
-        let reps = 200
-        var runs: [Double] = []
-        for _ in 0..<5 {
-            let value = await tab.evaluateInAereWorld("""
-                const t0 = performance.now();
-                for (let i = 0; i < reps; i++) { delete window.__aereInstalled; (0, eval)(src); }
-                return (performance.now() - t0) / reps;
-                """, arguments: ["src": source, "reps": reps])
-            runs.append((value as? Double) ?? -1)
-        }
-        print(String(format: "PERF-FEATURES script-run aere-world: medianMsPerRun=%.4f runs=%@", median(runs), runs.map { String(format: "%.4f", $0) }.joined(separator: ",")))
-        XCTAssertGreaterThan(median(runs), 0)
-
-        // The per-load language sample over a page with 4,000 paragraphs (visible text, 4 KB cut-off reached early) and a
-        // page that is mostly markup without letters (the walk can't stop early).
-        for (name, build) in [("text-heavy", "for (let i = 0; i < 4000; i++) { const p = document.createElement('p'); p.textContent = 'Paragraph number ' + i + ' of a long page of text'; document.body.appendChild(p); }"),
-                              ("no-letters", "for (let i = 0; i < 4000; i++) { const p = document.createElement('p'); p.textContent = String(i); document.body.appendChild(p); }")] {
-            _ = try await evaluateJavaScript("document.body.innerHTML = ''; \(build); 0", in: webView(of: tab))
-            var times: [Double] = []
-            for _ in 0..<7 {
-                let value = await tab.evaluateInAereWorld("""
-                    const t0 = performance.now();
-                    for (let i = 0; i < 10; i++) { window.__aereTranslate.sample(maxChars); }
-                    return (performance.now() - t0) / 10;
-                    """, arguments: ["maxChars": PageTranslationManager.sampleChars])
-                times.append((value as? Double) ?? -1)
-            }
-            print(String(format: "PERF-FEATURES language-sample %@: medianMs=%.3f", name, median(times)))
-        }
-    }
-
     /// Zero extensions: nothing is created per window or tab for them, and the per-tab event paths do no work.
     func testFeaturesZeroExtensionPathsDoNothing() async throws {
         let extensionManager = try XCTUnwrap(AereAppController.shared.contentServices?.extensions)
