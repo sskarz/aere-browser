@@ -131,12 +131,11 @@ nonisolated extension ManagedItems {
             opened: "Click its button.",
             renamed: nil,
             closed: nil,
-            removed: "Remove on the card, or Remove Extension… on right-click on its button.",
+            removed: "Remove… on the card, or Remove Extension… on right-click on its button.",
             removal: .confirm(because: "What it stored goes for good."),
             sources: [.table("extensions"), .row("ExtensionRowView")],
             gaps: [
                 .init(need: .menu, part: 4, auditRow: "Extensions"),
-                .init(need: .remove, part: 4, auditRow: "Extensions"),
                 .init(need: .keys, part: 4, auditRow: "Lists in Settings and its cards")
             ]
         ),

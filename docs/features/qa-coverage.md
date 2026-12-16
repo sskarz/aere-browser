@@ -457,7 +457,7 @@ Every new control is pressed by `Smoke/HistorySmokeE2ETests` (9 tests); details 
 | Range picker | `aere.clearDataRange` (items `aere.clearDataRange.{lastHour,today,todayAndYesterday,all}`) | `testClearingOnlyHistoryKeepsCookiesAndRangesKeepOlderVisits` | new in M12a |
 | Toggles | `aere.clearDataHistory`, `aere.clearDataSiteData`, `aere.clearDataCache` | `testClearingOnlyHistoryKeepsCookiesAndRangesKeepOlderVisits` (incl. all off: Clear disabled) | new in M12a |
 | Cancel / Clear | `aere.clearDataCancelButton`, `aere.clearDataConfirmButton` | `testCommandYMenuItemsAndCommandBarOpenTheCards`, every clearing test | new in M12a |
-| Forget This Site | `aere.siteForgetButton` | `testForgetThisSiteRemovesOnlyThatSitesHistoryAndData` (armed, then forgets), hidden in incognito | new in M12a |
+| Forget This Site | `aere.siteForgetButton` | `testForgetThisSiteRemovesOnlyThatSitesHistoryAndData` (asks, then forgets), hidden in incognito | new in M12a |
 
 Snapshots: `m12a-history-card-{light,dark}`, `m12a-history-window-{light,dark}`, `m12a-clear-data-card-{light,dark}`, `m12a-clear-data-card-in-window-light`, `m12a-history-search-empty-light`, `m12a-site-settings-forget-light`.
 
@@ -526,10 +526,10 @@ Every new control is pressed by `Smoke/PasswordsSmokeE2ETests` (9 tests); detail
 | Status | `aere.passwordsStatus` | copy denied / copied / deleted messages | new in M12c |
 | Copy user name | `aere.passwordCopyUsername.<n>` | copied, no authentication; disabled for "No user name" | new in M12c |
 | Copy password | `aere.passwordCopyPassword.<n>` | denied, allowed (concealed type), 5-minute unlock, expiry, reopen, 60 s clear | new in M12c |
-| Delete | `aere.passwordDelete.<n>` | arm (value "armed"), then delete | new in M12c |
+| Delete | `aere.passwordDelete.<n>` | asks (`aere.passwordDeleteAsk`), then deletes | new in M12c |
 | Never saved | `aere.passwordsNeverHeader`, `aere.passwordException.<n>`, `aere.passwordExceptionRemove.<n>` | `testUpdateNeverAndNotNow` (remove; offers return), `testPasswordsCardListsSearchesCopiesAndDeletes` (search) | new in M12c |
 
-Snapshots: `m12c-save-prompt-{light,dark}`, `m12c-suggestions-{light,dark}`, `m12c-passwords-card-{light,dark}`, `m12c-passwords-card-armed-{light,dark}`.
+Snapshots: `m12c-save-prompt-{light,dark}`, `m12c-suggestions-{light,dark}`, `m12c-passwords-card-{light,dark}`.
 
 Not covered: the Keychain backend, a real Touch ID / password prompt, and the real `NSPasteboard.general` (by rule); a login inside a same-origin iframe (not supported); real sites' login forms (no sign-ins in real-site QA).
 
@@ -695,7 +695,7 @@ Not covered: Notification Center itself (as before); a click that launches Aere;
 | Addresses card | `aere.addressesCard` (overlay `aere.addressesOverlay`) | Command Bar, Tools menu; refused in incognito; Light / Dark snapshots | new in M12f |
 | Rows | `aere.addressRow.<n>`, `aere.addressesList` | order, text stops before the buttons | new in M12f |
 | Edit | `aere.addressEdit.<n>` | editor shows saved values; Return saves | new in M12f |
-| Delete | `aere.addressDelete.<n>` | first press arms ("armed"), second deletes, status "Deleted …" | new in M12f |
+| Delete | `aere.addressDelete.<n>` | deletes at once with Undo, status "Deleted …" | new in M12f |
 | Add Address | `aere.addressAddButton` | opens the "New address" editor | new in M12f |
 | Empty label | `aere.addressesEmptyLabel` | shown for a profile with none | new in M12f |
 | Status | `aere.addressesStatus` | Saved / Deleted / validation messages, on the buttons' row | new in M12f |

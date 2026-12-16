@@ -257,7 +257,7 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
     4 Search keyword: undo, menu, keys
     4 Keyboard shortcut: undo
     4 Filter list: find, undo, menu, keys
-    4 Extension: menu, remove, keys
+    4 Extension: menu, keys
     4 Backup: find, remove
     4 What a site may do: find, remove
     4 Always-translated language: find

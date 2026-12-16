@@ -85,7 +85,7 @@ Status: H = can't be done at all, M = possible but inconsistent, L = polish. Eac
 | Search keywords | Delete no Undo (:196); Restore Defaults wipes custom ones with no confirm (:201, `SiteSearch.swift:198`) | M | Undo; confirm |
 | Shortcuts | Reset All with no confirm (`ShortcutsEditorView.swift:410`) | M | Confirm |
 | Filter-list URLs, "Never saved" sites | Removed at once (`ContentBlockingCard.swift:270`, `PasswordViews.swift:313`) | M | Undo |
-| Extensions | No right-click on manager rows; disabled extension's `chrome.storage` not wiped on remove (`ExtensionManager.swift:851-858`) | M | Reuse `extensionMenu(for:)` (`BWC:2068`); wipe via `controller(for:)` |
+| Extensions | No right-click on manager rows; disabled extension's `chrome.storage` not wiped on remove (`ExtensionManager.swift:851-858`) (wiped since PR 1) | M | Reuse `extensionMenu(for:)` (`BWC:2068`); wipe via `controller(for:)` |
 | Backups | No Delete / Show in Finder (`BackupCards.swift`) | L | Add both |
 | Settings discoverability | Passwords, Addresses, Flight Paths, Content Blocking open only from Tools menu / Command Bar | L | Buttons via `AereSettingsExtraRows` |
 | Lists in Settings and its cards | No right-click and no ⌫ / Return on any row: passwords, "Never saved" sites, addresses, Flight Paths, search keywords, filter lists, extensions, profiles, Dock web apps | M | `ItemMenu` + `ItemRowKeys` on the row classes |
