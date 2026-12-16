@@ -215,6 +215,11 @@ extension LibraryE2ETests {
         let small = await waitUntil { downloads.items.first { $0.filename == "aere-sample.txt" }?.status == .finished }
         XCTAssertTrue(small)
         let done = try XCTUnwrap(downloads.items.first { $0.filename == "aere-sample.txt" })
+        // Finishing rebuilds the list once, a turn after the status changes: wait for the finished row itself.
+        let listed = await waitUntil {
+            (self.driver.findView(identifier: "aere.libraryRow.downloads.\(done.id.uuidString)", in: window) as? LibraryRowView)?.isInert == false
+        }
+        XCTAssertTrue(listed, "The finished row can be clicked")
         window.layoutIfNeeded()
         let doneRow = try XCTUnwrap(driver.findView(identifier: "aere.libraryRow.downloads.\(done.id.uuidString)", in: window) as? LibraryRowView)
         let runningRow = try XCTUnwrap(driver.findView(identifier: "aere.libraryRow.downloads.\(slow.id.uuidString)", in: window) as? LibraryRowView)

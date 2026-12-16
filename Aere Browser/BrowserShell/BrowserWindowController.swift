@@ -174,8 +174,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// opening links into this window first; `wakeSelection()` loads it later if it is still selected then.
     func applyRestored(_ record: WindowRecord, wakesSelection: Bool = true) {
         windowRecordID = record.id
-        if let id = record.selectedItemID, let item = workspace.items[id], item.isSelectable,
-           workspace.isItem(item, visibleIn: currentSpace) {
+        if let id = record.selectedItemID, windowTabs.canShow(id) {
             if wakesSelection {
                 selectTab(id: id)
             } else if selectedItemID != id {
@@ -488,9 +487,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             if agentChatTabOpen { showAgentChatTab() }
             return
         }
-        guard let item = workspace.items[id], item.isSelectable, workspace.isItem(item, visibleIn: currentSpace) else {
-            return
-        }
+        guard windowTabs.canShow(id) else { return }
         agentChatIsFront = false
         windowTabs.select(id)
         // (Flip side) An agent's tab selected on the Tabs side opens the "Agent tabs" folder it sits in.
@@ -1924,7 +1921,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         windowTabs.leaveBeforeDeleting(id)
         easelCanvases[id] = nil
         workspace.deleteEasel(id)
-        selectedTab?.wake()
+        windowTabs.wakeSelection()
         reloadSidebar()
         refreshSelection()
     }
@@ -1935,7 +1932,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         noteEditors[id] = nil
         windowTabs.leaveBeforeDeleting(id)
         workspace.deleteNote(id)
-        selectedTab?.wake()
+        windowTabs.wakeSelection()
         reloadSidebar()
         refreshSelection()
     }

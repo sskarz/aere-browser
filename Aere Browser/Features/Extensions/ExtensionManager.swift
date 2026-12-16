@@ -1347,7 +1347,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
             if let expiry = earlier.expiry { earliestExpiry = min(earliestExpiry ?? expiry, expiry) }
         }
         guard !open.isEmpty else {
-            if answered.isEmpty { suppressedSiteAccessPrompts += 1 } else { reusedSiteAccessAnswers += 1 }
+            if answered.isEmpty { suppressedSiteAccessPrompts += 1 }
             completionHandler(answered, answered.isEmpty ? nil : earliestExpiry)
             return
         }
@@ -1391,8 +1391,6 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
     private var dismissedSiteAccess: [String: TimeInterval] = [:]
     /// (M15b QA) The last answer per extension + window kind + site pattern, reused until `until` (system uptime, #350).
     private var answeredSiteAccess: [String: (answer: SiteAccessAnswer, until: TimeInterval, expiry: Date?)] = [:]
-    /// Requests answered from `answeredSiteAccess` without a card (tests).
-    private(set) var reusedSiteAccessAnswers = 0
     /// Requests refused by the cooldown (tests).
     private(set) var suppressedSiteAccessPrompts = 0
     /// The expiry date the last "Allow Once" handed to WebKit (tests).

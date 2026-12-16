@@ -231,22 +231,16 @@ nonisolated enum SafeZip {
 
     // MARK: Helpers
 
-    private static func u16(_ bytes: [UInt8], _ offset: Int) -> UInt16 {
+    /// Little-endian integers at `offset`, an index of `bytes` itself (a `Data` slice's indices start where it does).
+    private static func u16<Bytes: RandomAccessCollection>(_ bytes: Bytes, _ offset: Int) -> UInt16
+    where Bytes.Element == UInt8, Bytes.Index == Int {
         UInt16(bytes[offset]) | UInt16(bytes[offset + 1]) << 8
     }
 
-    private static func u32(_ bytes: [UInt8], _ offset: Int) -> UInt32 {
+    private static func u32<Bytes: RandomAccessCollection>(_ bytes: Bytes, _ offset: Int) -> UInt32
+    where Bytes.Element == UInt8, Bytes.Index == Int {
         UInt32(bytes[offset]) | UInt32(bytes[offset + 1]) << 8 | UInt32(bytes[offset + 2]) << 16
             | UInt32(bytes[offset + 3]) << 24
-    }
-
-    private static func u16(_ data: Data, _ offset: Int) -> UInt16 {
-        UInt16(data[offset]) | UInt16(data[offset + 1]) << 8
-    }
-
-    private static func u32(_ data: Data, _ offset: Int) -> UInt32 {
-        UInt32(data[offset]) | UInt32(data[offset + 1]) << 8 | UInt32(data[offset + 2]) << 16
-            | UInt32(data[offset + 3]) << 24
     }
 
     private static let crcTable: [UInt32] = (0..<256).map { value -> UInt32 in

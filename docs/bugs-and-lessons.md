@@ -2261,7 +2261,7 @@ Every significant bug, SDK quirk, build failure, or architectural pitfall encoun
 - **What happened (M15b QA).** A popup ran `scripting.executeScript` on four tabs (two on 127.0.0.1, one on localhost, one on [::1]). WebKit first asked for all three sites at once, then again tab by tab, each request held until the one before was answered. After "Always Allow on these sites" the user still saw three more cards, and a "Don't Allow" for 127.0.0.1 was asked again for the second 127.0.0.1 tab.
 - **Fix.**
   - `ExtensionManager` keeps answers per extension, window kind (private or not) and site pattern: Allow Once until it expires, Always / Don't Allow for `siteAccessCooldown` (after that the record's patterns decide).
-  - A request whose sites all have a fresh answer is answered without a card (`reusedSiteAccessAnswers`). Otherwise the card asks only about the sites still open, and the answer is combined with the fresh ones (earliest expiry).
+  - A request whose sites all have a fresh answer is answered without a card. Otherwise the card asks only about the sites still open, and the answer is combined with the fresh ones (earliest expiry).
 - **Lesson:** WebKit's permission prompts are not one per user action. Remember answers at the granularity the user gave them (per site), not per request.
 
 ### 351. Closing a Second Window Told Extensions Its Tabs Were Closed (QA)
@@ -2335,7 +2335,7 @@ Every significant bug, SDK quirk, build failure, or architectural pitfall encoun
 ### 370. Select Before the Workspace Notifies, When the Selection Leaves the Split
 
 - **What could happen.** A tab dropped on the middle of a Split View pane takes that pane's place (`Workspace.replaceInSplit`). Doing it as the edge drops do (mutate the workspace, then `selectTab`) runs one `workspaceDidChange` → `refreshSelection` with the old selection in between. When the replaced pane was the focused one, the old selection is no longer in any split: for that one refresh the window shows the replaced tab full-card, and the other panes leave the window. Auto picture in picture (#232) pops a playing video out when its tab leaves the displayed set, so another pane's video would pop out and back in; the find bar and extensions would retarget twice.
-- **Fix.** `BrowserWindowController.replaceSplitPane` sets `selectedItemID` to the dropped tab before calling the workspace (restored if it throws), so the notification already shows the final panes; `selectTab` afterwards only saves the selection and focuses. The replaced tab gets `noteActivity` so its hibernation / archive clocks start when it leaves the screen.
+- **Fix.** `BrowserWindowController.replaceSplitPane` (through `WindowTabs.replaceInSplit`) sets `selectedItemID` to the dropped tab before calling the workspace (restored if it throws), so the notification already shows the final panes; `selectTab` afterwards only saves the selection and focuses. The replaced tab gets `noteActivity` so its hibernation / archive clocks start when it leaves the screen.
 - **Lesson:** a window's selection and the workspace's split groups are read together by every refresh. When a change moves the selection out of the group it is changing, update the selection first; adding a pane never had the problem because the anchor stays in the group.
 
 ## Page fit (#380–#389)

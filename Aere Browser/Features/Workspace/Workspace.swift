@@ -674,16 +674,52 @@ final class Workspace {
     /// The Today rows depth-first: top-level items, and (Tidy Tabs) a folder's children right after it, one level deep.
     /// With `visibleOnly`, children of collapsed folders are skipped.
     func todayTree(in space: Space, visibleOnly: Bool = true) -> [(item: SidebarItem, depth: Int)] {
+        var rows = sectionRows(.today, in: space)
         var result: [(SidebarItem, Int)] = []
-        for item in children(section: .today, parentID: nil, spaceID: space.id, profileID: space.profileID) {
+        result.reserveCapacity(rows.count)
+        for item in rows.top {
             result.append((item, 0))
             if item.kind == .folder, item.isExpanded || !visibleOnly {
-                for child in children(section: .today, parentID: item.id, spaceID: space.id, profileID: space.profileID) {
-                    result.append((child, 1))
-                }
+                for child in rows.inside(item.id, ordered: ordered) { result.append((child, 1)) }
             }
         }
         return result
+    }
+
+    /// (Perf 2026-12-16) A Space's rows of one section (not favorites), from one pass over `items`. The trees used to
+    /// filter all of `items` again for every folder they opened, so the sidebar and every Command Bar keystroke (which
+    /// opens every pinned folder of every Space) cost (folders + 1) passes. The rows inside folders are only grouped by
+    /// folder when a folder is opened, so a tree with every folder closed costs what it did: one pass and one sort.
+    /// Each list holds what `children(section:parentID:spaceID:profileID:)` returns, in the same order.
+    private struct SectionRows {
+        let top: [SidebarItem]
+        private let nested: [SidebarItem]
+        private var byFolder: [UUID: [SidebarItem]]?
+        var count: Int { top.count + nested.count }
+
+        init(top: [SidebarItem], nested: [SidebarItem]) {
+            self.top = top
+            self.nested = nested
+        }
+
+        /// The rows directly inside `folderID`, in order.
+        mutating func inside(_ folderID: UUID, ordered: ([SidebarItem]) -> [SidebarItem]) -> [SidebarItem] {
+            if byFolder == nil {
+                var grouped: [UUID: [SidebarItem]] = [:]
+                for item in nested { if let parentID = item.parentID { grouped[parentID, default: []].append(item) } }
+                byFolder = grouped
+            }
+            return byFolder?[folderID].map(ordered) ?? []
+        }
+    }
+
+    private func sectionRows(_ section: SidebarSection, in space: Space) -> SectionRows {
+        var top: [SidebarItem] = []
+        var nested: [SidebarItem] = []
+        for item in items.values where item.section == section && item.spaceID == space.id {
+            if item.parentID == nil { top.append(item) } else { nested.append(item) }
+        }
+        return SectionRows(top: ordered(top), nested: nested)
     }
 
     /// (Tidy Tabs) The Today folders of `space`, in order.
@@ -693,14 +729,18 @@ final class Workspace {
 
     /// The pinned tree, depth-first. With `visibleOnly`, children of collapsed folders are skipped.
     func pinnedTree(in space: Space, visibleOnly: Bool = true) -> [(item: SidebarItem, depth: Int)] {
+        var rows = sectionRows(.pinned, in: space)
         var result: [(SidebarItem, Int)] = []
-        func walk(_ parent: UUID?, _ depth: Int) {
-            for item in children(section: .pinned, parentID: parent, spaceID: space.id, profileID: space.profileID) {
+        result.reserveCapacity(rows.count)
+        func walk(_ list: [SidebarItem], _ depth: Int) {
+            for item in list {
                 result.append((item, depth))
-                if item.kind == .folder, item.isExpanded || !visibleOnly { walk(item.id, depth + 1) }
+                if item.kind == .folder, item.isExpanded || !visibleOnly {
+                    walk(rows.inside(item.id, ordered: ordered), depth + 1)
+                }
             }
         }
-        walk(nil, 0)
+        walk(rows.top, 0)
         return result
     }
 
@@ -1560,6 +1600,7 @@ final class Workspace {
         tree.removeAll { items[$0.id] == nil }  // a live folder's feed rows are gone already
         var rows: [DeletedFolder.Row] = []
         var deleted: [UUID] = []
+        var leftOutAgentTabs = false
         for item in tree {
             var record = item.record
             var archived = false
@@ -1601,13 +1642,20 @@ final class Workspace {
             case .folder:
                 deleted.append(item.id)
             }
-            rows.append(DeletedFolder.Row(record: record, archived: archived, easel: keptEasel, note: keptNote))
+            // (2026-12-12) An agent's tab using another profile's data (`dataProfileID`) isn't kept for Undo / ⇧⌘T: its
+            // record has no `dataProfileID`, so it would come back as the person's tab, loading the agent's page and
+            // back/forward list with the person's cookies, and be saved. It closes, as ⌘W closes it.
+            if item.kind == .tab, item.dataProfileID != nil {
+                leftOutAgentTabs = true
+            } else {
+                rows.append(DeletedFolder.Row(record: record, archived: archived, easel: keptEasel, note: keptNote))
+            }
             items[item.id] = nil
         }
         store?.deleteItems(deleted)
         // (#803) The gap it leaves in its container stays.
         notify()
-        return rows.isEmpty ? nil : DeletedFolder(rows: rows)
+        return rows.isEmpty ? nil : DeletedFolder(rows: rows, leftOutAgentTabs: leftOutAgentTabs)
     }
 
     /// Puts a deleted folder back where it was with everything that was in it (Undo, ⇧⌘T): tabs reopen unloaded with
@@ -1663,7 +1711,7 @@ final class Workspace {
         }
         // A Today folder goes when its last tab does, so it doesn't come back when nothing that was in it would.
         let contents = deleted.rows.filter { $0.record.kind != .folder }
-        if first.record.section == .today, !contents.isEmpty, !contents.contains(where: { row in
+        if first.record.section == .today, !contents.isEmpty || deleted.leftOutAgentTabs, !contents.contains(where: { row in
             items[row.record.id] == nil && !archivedSince.contains(row.record.id)
                 && (!row.archived || row.record.kind == .tab || taken[row.record.id] != nil)
         }) { return nil }
@@ -2483,6 +2531,13 @@ final class Workspace {
     func archive(_ id: UUID) {
         guard let item = items[id], item.section == .today, item.kind == .tab || item.kind == .easel || item.kind == .note,
               let store else { return }
+        // (2026-12-12) An agent's tab using another profile's data is never written (`dataProfileID`): archived, its page
+        // and back/forward list would be kept on disk under this profile and Restore would load them with the person's
+        // cookies. It closes instead (the archive sweep and the row's Archive both come here).
+        if item.kind == .tab, item.dataProfileID != nil {
+            closeItem(id)
+            return
+        }
         let record: ArchivedTabRecord
         if item.kind != .tab {
             // An Easel's document stays in `easels`, (M14) a note's text in `notes`, while archived: memory lets go of

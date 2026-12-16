@@ -118,6 +118,8 @@ struct DeletedFolder: Equatable {
     /// When it was deleted: an archive row written after that (the tab was restored and archived again) is not the
     /// folder's any more.
     var deletedAt = Date()
+    /// Agent tabs were in it that aren't kept in `rows`: with nothing else in it, it wasn't an empty folder.
+    var leftOutAgentTabs = false
 
     var id: UUID { rows[0].record.id }
     var title: String { rows[0].record.title }

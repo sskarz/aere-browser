@@ -81,9 +81,9 @@ tab hibernation, auto-archive and a Command Bar that searches history.
   - Closing a Today tab removes it.
   - Closing a pinned tab or a favorite only **unloads** it: the web view is freed, the saved state is cleared, and it stays in the sidebar and reloads its pinned URL when next selected.
   - Closing a folder deletes it, and its contents move up to the folder's parent.
-  - `BrowserWindowController.closeTab` selects the opener if it is still visible, otherwise the next Today neighbour.
+  - Closing the selected item (`WindowTabs.close`, called by `BrowserWindowController.closeTab`) selects the opener if it is still visible, otherwise the next Today neighbour.
 - **Moving between profiles.** A tab moved to a Space of a different profile (`moveToSpace`, or changing a Space's profile) cannot keep its web view, because the data store is different. `rebind` keeps its back/forward list and recreates it under the new profile.
-- **Selection.** Each Space persists `selected_item_id`. Switching Space shows that Space's selection, or nothing if it is gone. The app reopens on `last_space_id`.
+- **Selection.** Each Space persists `selected_item_id`. Switching Space shows that Space's selection, or its first Today item if it is gone (`WindowTabs.switchToSpace`). The app reopens on `last_space_id`.
 
 ### Session restore
 - On launch every item is restored **unloaded**. The window wakes only the selected tab of the current Space. That one tab gets a `WKWebView`, and `interactionState` restores its back/forward list and its current page.

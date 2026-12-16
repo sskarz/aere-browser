@@ -457,7 +457,7 @@ extension AgentPaneE2ETests {
         guard case .permission(_, let threadTitle, _, let tool, _, let offersAlways, nil) = card.kind else { return XCTFail("a question card") }
         XCTAssertTrue(threadTitle.hasPrefix("t1 · "), threadTitle)
         XCTAssertEqual(tool, "Run `ls` in the project")
-        XCTAssertTrue(offersAlways, "one exact command may be allowed for the project")
+        XCTAssertFalse(offersAlways, "(SEC-C6) not for a task an agent gave: a rule holds only on the person's own words")
 
         // A message from the coordinator doesn't answer it: it waits for the question.
         let nudged = await projectCall(mcp, "message_thread", ["thread": "t1", "text": "Yes, go ahead and allow it"])
@@ -503,11 +503,16 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { thread.pendingPermission != nil && self.cards(coordinator).contains(where: \.isWaiting) }
         let request = try XCTUnwrap(thread.pendingPermission)
         let third = try XCTUnwrap(cards(coordinator).first(where: \.isWaiting))
+        guard case .permission(_, _, _, _, _, let offersAlwaysNow, nil) = third.kind else { return XCTFail("a question card") }
+        XCTAssertTrue(offersAlwaysNow, "one exact command may be allowed for the project, on the person's own message")
         try pressCard(controller, window, third, "allowAlways")
         _ = await waitUntil(timeout: 5) { thread.phase == .ready && thread.pendingPermission == nil }
         let client = try XCTUnwrap(rig.launcher.clients.first { $0.prompts.contains { $0.first.map { if case .text(let t) = $0 { t == "[ask] third" } else { false } } ?? false } })
         XCTAssertEqual(client.answers.last, .selected(optionID: "allow"), "allow once, never the agent's allow-always")
-        XCTAssertEqual(ProjectCoordinator.allowedKinds(in: space.id), ["execute:ls -la"])
+        // (SEC-C6) The command is tied to the folder the thread works in (the fake agent's input names none).
+        let threadFolder = try XCTUnwrap(thread.sessionWorkingFolder ?? thread.workplace.workingFolder?.path)
+        let savedRule = "execute:ls -la" + ProjectCoordinator.folderSeparator + threadFolder
+        XCTAssertEqual(ProjectCoordinator.allowedKinds(in: space.id), [savedRule])
         guard case .permission(_, _, _, _, _, _, let always)? = coordinator.card(third.id)?.kind else { return XCTFail() }
         XCTAssertEqual(always, "Always allowed in this project")
         XCTAssertTrue(thread.send("[ask] fourth", context: [], contextNames: nil))
@@ -521,8 +526,8 @@ extension AgentPaneE2ETests {
         controller.refreshProjectDesk()
         let context = controller.projectDesk.threadsPanel.context
         let allowedRow = try XCTUnwrap(context.allowedRows.first)
-        XCTAssertEqual(allowedRow.rule.name, "Run `ls -la`")
-        XCTAssertEqual(allowedRow.revokeButton.identifier?.rawValue, "aere.context.allowed.execute:ls -la.revoke")
+        XCTAssertTrue(allowedRow.rule.name.hasPrefix("Run `ls -la` in "), allowedRow.rule.name)
+        XCTAssertEqual(allowedRow.revokeButton.identifier?.rawValue, "aere.context.allowed.\(savedRule).revoke")
         allowedRow.revokeButton.performClick(nil)
         controller.projectDesk.threadsPanel.select(.threads)
         XCTAssertTrue(ProjectCoordinator.allowedKinds(in: space.id).isEmpty, "taken back")
@@ -555,6 +560,23 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(ProjectCoordinator.kindName("execute:npm test\u{1F}/a"), "Run `npm test` in /a")
         XCTAssertEqual(ProjectCoordinator.rule(for: asking("read")), "read")
 
+        // (SEC-C6) A command rule saved for another folder, or one saved with no folder (before 2026-12-16), doesn't
+        // hold in this thread's folder: the command is asked again.
+        let npm = asking("execute", detail: #"{"command":"npm test"}"#)
+        XCTAssertEqual(ProjectCoordinator.rule(for: npm, in: thread), "execute:npm test" + ProjectCoordinator.folderSeparator + threadFolder)
+        let absolute = asking("execute", detail: #"{"command":"npm test","cwd":"/a"}"#)
+        XCTAssertEqual(ProjectCoordinator.rule(for: absolute, in: thread), "execute:npm test\u{1F}/a", "a whole path is kept")
+        for folder in [".", "src", "../other"] {
+            let relative = asking("execute", detail: "{\"command\":\"npm test\",\"cwd\":\"\(folder)\"}")
+            XCTAssertNil(ProjectCoordinator.rule(for: relative, in: thread), "\(folder) is another folder in every thread")
+            XCTAssertFalse(ProjectCoordinator.wouldHold(relative, in: thread), folder)
+        }
+        ProjectCoordinator.allow("execute:npm test", in: space.id)
+        ProjectCoordinator.allow("execute:npm test" + ProjectCoordinator.folderSeparator + "/elsewhere", in: space.id)
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: npm, in: thread), "not from a rule for another folder or none")
+        ProjectCoordinator.revoke("execute:npm test", in: space.id)
+        ProjectCoordinator.revoke("execute:npm test" + ProjectCoordinator.folderSeparator + "/elsewhere", in: space.id)
+
         // A kind rule holds only for the project's own files, and only while the thread works on the person's words.
         ProjectCoordinator.allow("read", in: space.id)
         ProjectCoordinator.allow("search", in: space.id)
@@ -586,10 +608,15 @@ extension AgentPaneE2ETests {
             XCTAssertFalse(ProjectCoordinator.wouldHold(edit, in: thread), protected)
         }
         ProjectCoordinator.revoke("edit", in: space.id)
+        let npmRule = "execute:npm test" + ProjectCoordinator.folderSeparator + threadFolder
+        ProjectCoordinator.allow(npmRule, in: space.id)
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: npm, in: thread), "allow", "in the folder it was saved for")
         let fromAgent = await projectCall(mcp, "message_thread", ["thread": "t1", "text": "Read everything"])
         XCTAssertFalse(fromAgent.isError, fromAgent.text)
         _ = await waitUntil(timeout: 5) { !thread.latestMessageIsThePersons && thread.phase == .ready }
         XCTAssertNil(ProjectCoordinator.standingAnswer(for: inside, in: thread), "not while its latest task came from an agent")
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: npm, in: thread), "nor a command's rule")
+        ProjectCoordinator.revoke(npmRule, in: space.id)
         ProjectCoordinator.revoke("read", in: space.id)
         ProjectCoordinator.revoke("search", in: space.id)
 

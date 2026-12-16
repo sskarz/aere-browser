@@ -90,12 +90,13 @@ final class RealAskProviderE2ETests: AereE2ETestCase {
             // The provider took the question and asks for a sign-in first, keeping it for after (Mistral signed out).
             print("ASK-REAL \(provider.rawValue) sent, then the provider's own sign-in page (it keeps the question)")
         case .sent:
-            let shown = try await evaluateJavaScript(
-                // Outside the message box: a question still sitting in a contenteditable box is in innerText too.
-                "(() => { const c = document.body.cloneNode(true); c.querySelectorAll('textarea, input, [contenteditable], script, style, noscript, template').forEach(e => e.remove()); "
-                    + "return c.textContent.replace(/\\s+/g, ' ').includes(\(String(reflecting: String(question.prefix(60))))); })()",
-                in: try webView(of: tab)) as? Bool
-            XCTAssertEqual(shown, true, "\(provider): the question shows on the page after sending")
+            let page = try webView(of: tab)
+            // Outside the message box: a question still sitting in a contenteditable box is in innerText too.
+            let script = "(() => { const c = document.body.cloneNode(true); c.querySelectorAll('textarea, input, [contenteditable], script, style, noscript, template').forEach(e => e.remove()); "
+                + "return c.textContent.replace(/\\s+/g, ' ').includes(\(String(reflecting: String(question.prefix(60))))); })()"
+            // "Sent" can come before the site has drawn the question in its conversation.
+            let shown = await waitUntilAsync(timeout: 15) { (try? await self.evaluateJavaScript(script, in: page)) as? Bool == true }
+            XCTAssertTrue(shown, "\(provider): the question shows on the page after sending")
             XCTAssertNil(browser.askCopyCard, "\(provider): no copy card once sent")
         case .signedOut:
             XCTAssertTrue(sawSignInCard, "\(provider): signed out, the card said to sign in while Aere waited")
