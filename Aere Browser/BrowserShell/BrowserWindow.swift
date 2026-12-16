@@ -51,6 +51,8 @@ enum BrowserShortcut: Hashable {
     case flipProjectSide
     /// (Agent experience PR A) ⌥⌘P: show / hide a project page's right panel; ⌥⌘F: search its threads.
     case toggleProjectPanel, searchThreads
+    /// (Managing things) ⌃⌘S: the arrow keys, Return and ⌫ act on the sidebar's rows.
+    case goToSidebar
     /// (2026-12-13) ⌃1–⌃8 switch this window to Space N, ⌃9 to the last Space (like ⌘1–⌘9 for tabs).
     case selectSpace(Int)
 

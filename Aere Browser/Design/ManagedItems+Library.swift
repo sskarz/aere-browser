@@ -124,8 +124,7 @@ nonisolated extension ManagedItems {
             gaps: [
                 .init(need: .rename, part: 3, auditRow: "Live Folders"),
                 .init(need: .remove, part: 3, auditRow: "Live Folders"),
-                .init(need: .undo, part: 3, auditRow: "Live Folders"),
-                .init(need: .keys, part: 2, auditRow: "Sidebar rows")
+                .init(need: .undo, part: 3, auditRow: "Live Folders")
             ]
         ),
         .init(

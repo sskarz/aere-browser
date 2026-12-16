@@ -1682,6 +1682,8 @@ struct BrowserCommands: Commands {
         CommandGroup(replacing: .sidebar) {
             Button("Toggle Sidebar") { perform(.toggleSidebar) }
                 .keyboardShortcut(key(.toggleSidebar))
+            Button("Go to Sidebar") { perform(.goToSidebar) }
+                .keyboardShortcut(key(.goToSidebar))
             // (2026-12-13) ⌃1–⌃9 (rebindable): the Nth Space of the window, the last one for 9. A number past the
             // last Space does nothing.
             Menu("Switch to Space") {

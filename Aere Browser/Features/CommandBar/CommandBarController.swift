@@ -470,6 +470,7 @@ enum AppCommand: String, CaseIterable, Equatable {
     case newSpace
     case editSpace
     case deleteSpace
+    case goToSidebar
     /// (2026-12-13 footer redesign) The footer lost its Archived Tabs button and profile pill, and Downloads shows only
     /// while something downloads: each is a command too (and in the + menu).
     case showDownloads
@@ -553,7 +554,7 @@ enum AppCommand: String, CaseIterable, Equatable {
     static var toolsMenuCommands: [AppCommand] {
         allCases.filter {
             ![.showHistory, .clearBrowsingData, .checkForUpdates, .previewUpdateCard, .showLibrary, .tidyTabs, .addToDock, .lockPrivateWindows,
-              .addToReadingList, .newProject, .newPrivateWindow].contains($0) && !pageCommands.contains($0) && !windowCommands.contains($0)
+              .addToReadingList, .newProject, .newPrivateWindow, .goToSidebar].contains($0) && !pageCommands.contains($0) && !windowCommands.contains($0)
                 && !captureMenuCommands.contains($0) && !pageToolCommands.contains($0)
         }
     }
@@ -626,6 +627,7 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .newSpace: "New Space"
         case .editSpace: "Edit Space"
         case .deleteSpace: "Delete Space"
+        case .goToSidebar: "Go to Sidebar"
         case .showDownloads: "Downloads"
         case .showArchivedTabs: "Archived Tabs"
         case .switchProfile: "Switch Profile"
@@ -719,6 +721,7 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .newSpace: ["new space", "add space", "create space", "make a space"]
         case .editSpace: ["edit space", "rename space", "space name", "space icon", "change space"]
         case .deleteSpace: ["delete space", "remove space"]
+        case .goToSidebar: ["go to sidebar", "sidebar", "focus sidebar"]
         case .newProfile: ["new profile", "add profile", "create profile", "separate profile"]
         case .showDownloads: ["downloads", "show downloads", "downloaded files", "download list", "my downloads"]
         case .showArchivedTabs: ["archived tabs", "archive", "show archive", "closed tabs", "old tabs", "tab archive"]

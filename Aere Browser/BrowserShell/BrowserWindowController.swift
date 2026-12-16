@@ -379,6 +379,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         beginTidyTitles()
         sidebar.menuProvider = { [weak self] target in self?.menu(for: target) }
         sidebar.keysProvider = { [weak self] target in self?.rowKeys(for: target) ?? ItemRowKeys() }
+        sidebar.keyboard.onLeave = { [weak self] in self?.focusSelectedContent() }
+        sidebar.keyboard.onFocusChange = { [weak self] isFocused in self?.sidebarKeyboardChanged(isFocused) }
         sidebar.onShowLibrary = { [weak self] in self?.showLibraryFromFooter() }
         sidebar.onToggleAgentPane = { [weak self] in _ = self?.toggleAgentPane() }
         installProjectSection()  // (Project Spaces, step 2) BrowserWindowController+Projects.swift
@@ -1193,10 +1195,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         row.scrollToVisible(row.bounds)
         let original = item.displayTitle
+        let fromKeyboard = rootView.sidebar.keyboard.isFocused
         row.beginInlineRename { [weak self] typed in
             guard let self else { return }
             if floats { self.rootView.floating.overlayDidDismiss() }
-            self.giveKeyboardBackAfterRename()
+            self.giveKeyboardBackAfterRename(to: fromKeyboard ? id : nil)
             // Untouched (or Esc): nothing to do, and a rename made meanwhile some other way is kept.
             guard let typed, let item = self.workspace.items[id], Workspace.cleanedName(typed) != Workspace.cleanedName(original)
             else { return }
@@ -1210,11 +1213,35 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
     }
 
-    /// Return and Esc leave the keyboard nowhere: it goes back to the page. (A click somewhere else took it there.)
-    private func giveKeyboardBackAfterRename() {
+    /// Return and Esc leave the keyboard nowhere: it goes back to the row it came from, or to the page. (A click somewhere
+    /// else took it there.)
+    private func giveKeyboardBackAfterRename(to id: UUID?) {
         DispatchQueue.main.async { [weak self] in
             guard let self, let window = self.window, window.firstResponder === window, self.rootView.overlay == nil else { return }
-            self.focusSelectedContent()
+            if let id { self.rootView.sidebar.keyboard.focus(on: .item(id)) }
+            if window.firstResponder === window { self.focusSelectedContent() }
+        }
+    }
+
+    /// Go to Sidebar (⌃⌘S): the keys act on its rows (`SidebarKeyboard`). Again: back to the page.
+    func goToSidebar() {
+        commandBar.dismiss()
+        guard rootView.overlay == nil else { return }
+        let keyboard = rootView.sidebar.keyboard
+        guard !keyboard.isFocused else { return focusSelectedContent() }
+        if rootView.floatsSidebar { rootView.floating.holdForOverlay() }
+        rootView.layoutSubtreeIfNeeded()
+        keyboard.focus()
+    }
+
+    /// A hidden sidebar stays out while it has the keyboard, or while a name is typed or a card is open after that.
+    private func sidebarKeyboardChanged(_ isFocused: Bool) {
+        guard rootView.floatsSidebar else { return }
+        if isFocused { return rootView.floating.holdForOverlay() }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.rootView.sidebar.keyboard.isFocused, self.rootView.overlay == nil,
+                  !SidebarRowRename.isTyping(in: self.window) else { return }
+            self.rootView.floating.overlayDidDismiss()
         }
     }
 
@@ -1857,6 +1884,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .showArchivedTabs: showArchiveDrawer()
         case .switchProfile: showProfileSwitcher()
         case .newSpace: showSpaceEditor(editing: nil)
+        case .goToSidebar: goToSidebar()
         case .editSpace: showSpaceEditor(editing: currentSpace.id)
         case .deleteSpace:
             commandBar.dismiss()
@@ -3059,6 +3087,7 @@ extension BrowserWindowController: BrowserShortcutHandling {
         case .addSplitPane: showCommandBar(.splitPane)
         case .removeSplitPane: removeFocusedFromSplit()
         case .toggleSidebar: toggleSidebar()
+        case .goToSidebar: goToSidebar()
         case .reload: selectedTab?.reload()
         case .stop:
             // (M18) ⌘. on an agent-controlled tab stops the agent first (Agents/Sessions answers).

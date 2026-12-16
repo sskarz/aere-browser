@@ -17,10 +17,7 @@ nonisolated extension ManagedItems {
             closed: "⌘W, the × on its row, or Close Tab on right-click. ⇧⌘T opens it again.",
             removed: "Closing it removes it. Archive Tab on right-click puts it with Tabs put away.",
             removal: .nothingLost(because: "⇧⌘T opens a closed tab again, and the page is in History."),
-            sources: [.sidebarRow("tab"), .row("TabRowView"), .row("TabSwitcherRowView")],
-            gaps: [
-                .init(need: .keys, part: 2, auditRow: "Sidebar rows")
-            ]
+            sources: [.sidebarRow("tab"), .row("TabRowView"), .row("TabSwitcherRowView")]
         ),
         .init(
             name: "Pinned tab",
@@ -32,10 +29,7 @@ nonisolated extension ManagedItems {
             removed: "Delete Tab on right-click; it goes with Tabs put away.",
             removal: .undo,
             sources: [],
-            noSource: "The same row type and table as a Today tab, in another section.",
-            gaps: [
-                .init(need: .keys, part: 2, auditRow: "Sidebar rows")
-            ]
+            noSource: "The same row type and table as a Today tab, in another section."
         ),
         .init(
             name: "Favorite",
@@ -47,10 +41,7 @@ nonisolated extension ManagedItems {
             removed: "Delete Tab on right-click; it goes with Tabs put away.",
             removal: .undo,
             sources: [],
-            noSource: "The same table as a Today tab, in another section; drawn as a tile.",
-            gaps: [
-                .init(need: .keys, part: 2, auditRow: "Sidebar rows")
-            ]
+            noSource: "The same table as a Today tab, in another section; drawn as a tile."
         ),
         .init(
             name: "Folder",
@@ -61,10 +52,7 @@ nonisolated extension ManagedItems {
             closed: nil,
             removed: "Delete Folder on right-click takes everything inside too; Remove Folder, Keep Tabs takes only the folder.",
             removal: .undo,
-            sources: [.sidebarRow("folder"), .row("FolderRowView")],
-            gaps: [
-                .init(need: .keys, part: 2, auditRow: "Sidebar rows")
-            ]
+            sources: [.sidebarRow("folder"), .row("FolderRowView")]
         ),
         .init(
             name: "Note",
@@ -77,7 +65,6 @@ nonisolated extension ManagedItems {
             removal: .undo,
             sources: [.sidebarRow("note"), .table("notes"), .library("notes"), .row("NoteRowView"), .row("LibraryNoteCardCell")],
             gaps: [
-                .init(need: .keys, part: 2, auditRow: "Sidebar rows"),
                 .init(need: .menu, part: 3, auditRow: "Notes, Sketchbooks, Captures in Library"),
                 .init(need: .keys, part: 3, auditRow: "Library rows")
             ]
@@ -93,7 +80,6 @@ nonisolated extension ManagedItems {
             removal: .undo,
             sources: [.sidebarRow("easel"), .table("easels"), .library("easels"), .row("EaselRowView"), .row("LibrarySketchTile")],
             gaps: [
-                .init(need: .keys, part: 2, auditRow: "Sidebar rows"),
                 .init(need: .rename, part: 3, auditRow: "Notes, Sketchbooks, Captures in Library"),
                 .init(need: .menu, part: 3, auditRow: "Notes, Sketchbooks, Captures in Library"),
                 .init(need: .keys, part: 3, auditRow: "Library rows")
@@ -120,10 +106,7 @@ nonisolated extension ManagedItems {
             closed: nil,
             removed: "Delete Space… on right-click or in the Command Bar; the last Space stays.",
             removal: .confirm(because: "Its tabs, pinned tabs, folders, notes and Sketchbooks go for good."),
-            sources: [.table("spaces")],
-            gaps: [
-                .init(need: .keys, part: 2, auditRow: "Spaces")
-            ]
+            sources: [.table("spaces")]
         ),
         .init(
             name: "Profile",

@@ -124,6 +124,8 @@ final class SidebarView: FlippedDrawnView {
     /// (2026-12-10) Developer mode: the port and the quick actions under the pill (hidden on other pages).
     let devModeBar = DevModeBarView()
     let favoritesGrid = FavoritesGridView()
+    /// (Managing things) Holds the keyboard while the keys act on a row.
+    private(set) lazy var keyboard = SidebarKeyboard(sidebar: self)
     /// (M6) One button per enabled extension of the window's profile; hidden when there are none.
     let extensionsToolbar = ExtensionsToolbarView()
     /// (Project Spaces, step 2) A project's threads, inbox and coordinator, above Pinned.
@@ -325,6 +327,7 @@ final class SidebarView: FlippedDrawnView {
         [addressPill, devModeBar, readerModeButton, sitePermissionsButton, translateButton, aiButton, extensionsToolbar, favoritesGrid, scrollView, incognitoTag,
          libraryButton, agentButton, spaceSwitcher, newSpaceButton, mediaControls, updateCard]
             .forEach(addSubview)
+        addSubview(keyboard)
         mediaControls.isHidden = true
         addSubview(dropIndicator)
         projectDropHint.isHidden = true
@@ -593,6 +596,7 @@ final class SidebarView: FlippedDrawnView {
         needsLayout = true
         layoutSubtreeIfNeeded()
         if sameSpace { blendRows(from: before) }
+        keyboard.rowsDidChange()
         animateStaples(from: staplesBefore, gone: goneStaples, animated: sameSpace)
         let selectedEasel = (pinnedRows + todayRows).first {
             ($0 as? GlyphItemRowView)?.isSelected == true

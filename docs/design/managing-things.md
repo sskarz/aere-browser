@@ -46,6 +46,7 @@ developer terms. Say what goes: "Delete "Trip notes"? It goes to the Trash for 8
 | Item kinds and how each is managed | `ManagedItems` (`Aere Browser/Design/ManagedItems.swift`; the entries are in `ManagedItems+Sidebar`, `+Library`, `+Settings`, `+Agents` and `+NotManaged.swift`) |
 | Right-click menu in the standard order | `ItemMenu` (`Aere Browser/Design/ItemMenu.swift`); `ItemMenuRule` (same file) says what is wrong with any menu |
 | ⌫, Return, ⌘↓ and double-click on rows | `ItemRowKeys` (`ItemMenu.swift`): ⌫ and ⌘⌫ delete; Return renames an item with a name the person can change and opens any other; ⌘↓ always opens; a held key counts once |
+| The row the keys act on | `ItemFocusMark` (the accent line round it). In the sidebar `SidebarKeyboard` holds the keyboard: ⌃⌘S goes there, a click never does, so ⌫ in a page or a note can't reach a row. In a card's list the row itself takes it (`TouchUpRowView`) |
 | 8 s Undo toast | `BrowserWindowController.showUndoToast(_:identifier:link:undo:)` (`Aere Browser/Design/ItemRemoval.swift`); the time is `ItemUndo.seconds` |
 | Confirm when Undo is impossible | `ItemDeleteConfirm` (`ItemRemoval.swift`; a popover next to the item) |
 | Rename in place | the row's inline rename, or `showRename` for things without a row |

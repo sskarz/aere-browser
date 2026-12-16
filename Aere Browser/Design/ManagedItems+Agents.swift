@@ -82,10 +82,7 @@ nonisolated extension ManagedItems {
             closed: "⌘W, the × on its row, or Close Chat on right-click.",
             removed: "Closing it takes the row away; the chat stays in Recent. Delete Chat… on right-click deletes the chat too.",
             removal: .nothingLost(because: "The chat is still in Recent and History."),
-            sources: [.sidebarRow("agentChat"), .row("AgentChatRowView")],
-            gaps: [
-                .init(need: .keys, part: 2, auditRow: "Sidebar rows")
-            ]
+            sources: [.sidebarRow("agentChat"), .row("AgentChatRowView")]
         ),
         .init(
             name: "Report of a thread",

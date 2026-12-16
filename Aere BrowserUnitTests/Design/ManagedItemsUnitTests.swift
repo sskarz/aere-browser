@@ -190,6 +190,8 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
 
     /// The items whose rows have the shared keys today: ⌫ and Return on the selected row (`ItemRowKeys`, or their own).
     private let rowsWithKeys: Set<String> = [
+        // In the sidebar they act on the row with the mark (`SidebarKeyboard`).
+        "Today tab", "Pinned tab", "Favorite", "Folder", "Feed Folder", "Space", "Agent chat shown as a tab",
         "Keyboard shortcut",  // its recorder: Return records, ⌫ takes the keys away
     ]
 
@@ -250,16 +252,7 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
     /// Every gap that is still open. Fixed one: take it out here and in ManagedItems. A new thing with a gap doesn't go in
     /// here: it is made whole first (docs/design/managing-things.md).
     private let openGaps = """
-    2 Today tab: keys
-    2 Pinned tab: keys
-    2 Favorite: keys
-    2 Folder: keys
-    2 Note: keys
-    2 Sketchbook: keys
-    2 Space: keys
     2 Touch-up: find, undo, menu, keys
-    2 Feed Folder: keys
-    2 Agent chat shown as a tab: keys
     3 Note: menu, keys
     3 Sketchbook: rename, menu, keys
     3 Download: find, remove, undo, menu, keys

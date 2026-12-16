@@ -128,10 +128,11 @@ tab hibernation, auto-archive and a Command Bar that searches history.
   - Buttons: Save, Cancel and (when editing) Delete.
   - A duplicate name is shown in `aere.spaceEditorError`.
   - Switching Space swaps the sidebar contents and retints the window bezel with the Space theme.
+- **The keyboard in the sidebar** (2026-12-16, `SidebarKeyboard`): ⌃⌘S (Go to Sidebar; View menu, Command Bar) puts the keyboard on a marked row, or Tab does with the Mac's Keyboard navigation on. ↑ ↓ walk the Favorites, Pinned, Today and the Space dots, ← → fold and unfold a folder (or go along the tiles and dots), Return renames, ⌫ or ⌘⌫ does what Delete (or Close, for a Today tab) does on right-click, ⌘↓ or Space opens, Esc goes back to the page. A click never brings the keyboard there: the page, note or field has it, so ⌫ while typing can't touch a row.
 - **Context menus** are built by `BrowserWindowController.menu(for:)` from `itemMenu(for:)` (`BrowserWindowController+SidebarMenus.swift`), so every one is an `ItemMenu` in the standard order. Every `NSMenuItem` carries an `aere.menu.*` identifier, which lets tests run them (`chooseMenuItem`). By target:
-  - **Today tab:** pin, addToFavorites, newFolder (puts the tab in a new pinned folder), copyURL, moveToSpace.<name>, archive, close.
-  - **Pinned tab:** unpin, addToFavorites, copyURL, moveToFolder.<title> or moveToFolder.top, moveToSpace.<name> (stays pinned), close.
-  - **Favorite:** removeFromFavorites, close.
+  - **Today tab:** pin, addToFavorites, newFolder (puts the tab in a new pinned folder), copyURL, moveToSpace.<name>, renameTab, archive, close.
+  - **Pinned tab:** unpin, addToFavorites, copyURL, moveToFolder.<title> or moveToFolder.top, moveToSpace.<name> (stays pinned), renameTab, close (Unload Tab), deleteTab (to Tabs put away, with Undo).
+  - **Favorite:** removeFromFavorites, renameTab (in a small card: a tile shows no name), close, deleteTab.
   - **Folder:** renameFolder (typed over in its row, as a double-click on the name does), newSubfolder, ungroupFolder ("Remove Folder, Keep Tabs"), deleteFolder (deletes the contents too; `docs/features/folder-delete.md`).
   - **Space dot:** editSpace, deleteSpace (asks first unless the Space is empty).
 - **Folders.**
