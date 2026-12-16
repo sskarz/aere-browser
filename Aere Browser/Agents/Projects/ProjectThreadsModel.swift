@@ -199,9 +199,10 @@ struct ProjectThreadsModel: Equatable {
 
     /// (Perf) Built once, not on every call (a regex literal is compiled again for each new instance).
     private nonisolated static let pullLinkPattern = #/https:\/\/github\.com\/[\w.\-]+\/[\w.\-]+\/pull\/(\d+)/#
-    private nonisolated static let pullNumberPattern = #/(?:^|[\s(\[])(?:PR\s*)?#(\d{1,6})\b/#
+    private nonisolated static let pullNumberPattern = #/(?:^|[\s(\[])(?:(?:PRs?\s*)?#|PRs?\s)(\d{1,6})\b/#
 
-    /// PR numbers in `texts` (newest text last): GitHub pull links first (with their URL), then "PR #110" / "#110".
+    /// PR numbers in `texts` (newest text last): GitHub pull links first (with their URL), then "PR #110" / "#110" /
+    /// "PR 110" (how the aere-projects skill asks agents to write it).
     nonisolated static func pullRequests(in texts: [String], limit: Int = 3) -> [PullRequest] {
         var found: [PullRequest] = []
         func add(_ pr: PullRequest) {
@@ -212,13 +213,13 @@ struct ProjectThreadsModel: Equatable {
             }
         }
         for text in texts.reversed() {
-            // (Perf) A text with no link / no "#" can't match: most last messages skip the (slow) regex scans.
+            // (Perf) A text with no link / no "#" or "PR" can't match: most last messages skip the (slow) regex scans.
             if text.contains("github.com/") {
                 for match in text.matches(of: pullLinkPattern) {
                     if let number = Int(match.1) { add(PullRequest(number: number, url: URL(string: String(match.0)))) }
                 }
             }
-            if text.contains("#") {
+            if text.contains("#") || text.contains("PR") {
                 for match in text.matches(of: pullNumberPattern) {
                     if let number = Int(match.1) { add(PullRequest(number: number, url: nil)) }
                 }

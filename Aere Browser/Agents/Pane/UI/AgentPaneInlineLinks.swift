@@ -644,7 +644,8 @@ enum AgentPaneInlineLinks {
         attributes[drawnKey] = "pr:\(pull.number):\(state?.rawValue ?? "unknown")"
         let font = base[.font] as? NSFont ?? AgentPaneMarkdownStyle.bodyFont
         let out = NSMutableAttributedString(attributedString: mark(.pull(state), font: font, attributes: attributes))
-        out.append(NSAttributedString(string: "\u{2009}" + words, attributes: attributes))
+        out.append(gap(attributes))
+        out.append(NSAttributedString(string: words, attributes: attributes))
         return out
     }
 
@@ -659,7 +660,8 @@ enum AgentPaneInlineLinks {
         attributes[drawnKey] = "thread:\(thread.id):\(thread.state)"
         let font = base[.font] as? NSFont ?? AgentPaneMarkdownStyle.bodyFont
         let out = NSMutableAttributedString(attributedString: mark(.thread(thread.state), font: font, attributes: attributes))
-        out.append(NSAttributedString(string: "\u{2009}" + words, attributes: attributes))
+        out.append(gap(attributes))
+        out.append(NSAttributedString(string: words, attributes: attributes))
         return out
     }
 
@@ -678,6 +680,14 @@ enum AgentPaneInlineLinks {
         case .closed: AereTheme.Swatch.accent
         case .draft, nil: AereTheme.Swatch.inkSecondary
         }
+    }
+
+    /// Between a mark and its words: a narrow no-break space (a mark never ends a line without its words), no underline.
+    private static func gap(_ attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
+        var plain = attributes
+        plain[.underlineStyle] = nil
+        plain[.underlineColor] = nil
+        return NSAttributedString(string: "\u{202F}", attributes: plain)
     }
 
     private static func mark(_ kind: Mark, font: NSFont, attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {

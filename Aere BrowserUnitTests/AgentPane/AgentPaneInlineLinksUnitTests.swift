@@ -104,6 +104,16 @@ final class AgentPaneInlineLinksUnitTests: AereUnitTestCase {
         XCTAssertEqual(drawn(AgentPaneInlineLinks.decorate(paragraph("[Fix export](thread:t3)"), in: plain)), [], "not a project chat")
     }
 
+    func testAMarkStaysWithItsWordsAndOnlyTheWordsAreUnderlined() throws {
+        let text = AgentPaneInlineLinks.decorate(paragraph("Started [Fix export](thread:t3)."), in: context)
+        let at = (text.string as NSString).range(of: "Fix export").location
+        XCTAssertEqual((text.string as NSString).substring(with: NSRange(location: at - 2, length: 2)), "\u{FFFC}\u{202F}",
+                       "a no-break space: the mark never ends a line alone")
+        XCTAssertNil(text.attribute(.underlineStyle, at: at - 1, effectiveRange: nil))
+        XCTAssertNotNil(text.attribute(.link, at: at - 1, effectiveRange: nil), "the gap still opens the link")
+        XCTAssertEqual(text.attribute(.underlineStyle, at: at, effectiveRange: nil) as? Int, NSUnderlineStyle.single.rawValue)
+    }
+
     func testPullRequestsGetTheirRealState() async throws {
         let source = paragraph("Merged in PR 157, draft https://github.com/acme/app/pull/158, issue #12, and #157.")
         _ = AgentPaneInlineLinks.decorate(source, in: context)  // asks
