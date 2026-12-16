@@ -64,6 +64,7 @@ AERE_UNIT_DD=/tmp/aere-dd-unit-2 tools/unit.sh                       # own deriv
 | `WorkspaceRunner.swift` | Does each action, says what it may change, and checks. |
 | `WorkspaceFoundBugsUnitTests.swift` | Each bug it found, as a small test of its own. |
 | `WindowTabsUnitTests.swift` | What a window selects after a close or a delete, and ⇧⌘T. |
+| `FolderTabReopenUnitTests.swift` | ⇧⌘T for tabs closed in a folder: moved from the E2E tier (2026-12-15), 3.4 s there and 0.3 s here. |
 
 Checked after every action: ids are unique; folders, Spaces, profiles and Split View panes exist and match; what the action wasn't aimed at is unchanged, in the same order; a pinned item stays pinned and keeps its address; the archive holds exactly what was put away; no page stays open without a row. For each window: what it shows exists, is in its Space and is loaded; its selection moves only when the action should move it; a close selects a pane beside it, its opener or a neighbour; ⇧⌘T brings back the newest closed item that still can. Every ten actions the app quits or is force quit, in turn, and must come back the same; after a quit so must the windows (they are saved on a quit and when one closes, so after a force quit the last saved ones come back).
 
