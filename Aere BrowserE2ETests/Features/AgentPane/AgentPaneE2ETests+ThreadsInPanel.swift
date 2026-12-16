@@ -235,6 +235,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(link.accessibilityPerformPress())
         XCTAssertTrue(panes.panelThread === thread)
         XCTAssertTrue(panes.chat === coordinator)
+        XCTAssertTrue(panes.threadPane?.view?.transcript.noteRows.first?.line?.text.hasPrefix("Reported back to the coordinator · ") ?? false)
         XCTAssertTrue(controller.projectPageEscape())
 
         // The flight: from the row to the line, over the page, gone by itself. None while the list is away.

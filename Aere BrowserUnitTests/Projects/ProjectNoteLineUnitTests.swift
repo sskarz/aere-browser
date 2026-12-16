@@ -114,6 +114,13 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         XCTAssertTrue(transcript.noteRows[1].links[0].toolTip?.contains("A long report") ?? false)
     }
 
+    func testAThreadSaysWhenItReported() {
+        let date = Date(timeIntervalSince1970: 1_797_460_000)
+        let lines = ProjectNoteLine.lines([steps(), card(.reportedBack(at: date)), said("Done.")])
+        XCTAssertEqual(lines[1]?.text, "Reported back to the coordinator · \(date.formatted(date: .omitted, time: .shortened))")
+        XCTAssertEqual(lines.count, 1)
+    }
+
     func testALongLineStaysInsideItsRow() {
         let row = ProjectNoteLineRow(entry: asked("t3", String(repeating: "very long words ", count: 40)))
         row.line = ProjectNoteLine.note(of: row.entry)

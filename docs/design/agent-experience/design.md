@@ -74,7 +74,7 @@ One row, 52 pt tall, 20 pt side padding, a 1 pt `inkFaint` hairline under it. Le
 - Flexible space.
 - **Needs you pill**, only while at least one thread waits on the person: red ink, "! Needs you · 2". Clicking it shows the panel and scrolls to Needs you, or opens the thread when only one waits (`aere.project.header.needsYou`).
 - **Panel button**, the sidebar-right glyph, filled while the panel shows (`aere.project.header.panel`, ⌥⌘P).
-- **×** closes the project page and returns to plain chats (`aere.project.header.close`).
+- (2026-12-16, `docs/design/project-page-claude/`) No ×: the sidebar and ⌘W leave the project. The panel button sits in the panel's own band while it shows, next to ⤢, and a thread opens in the panel instead of turning this row into a path.
 Removed from this row: `···` (now ▾), the "resting" / "ready" word, the "Coordinator · <agent> ·" line, folder chips (`aere.coordinator.folder.N`), the mode chip (`aere.coordinator.mode`), the history clock (a project has one continuous chat), expand (the page is already full width) and + (a new thread is the panel's +). The coordinator's working state shows where the work is: the ink trail in the chat and the composer's Stop button.
 **Inside a thread.** Opening a thread keeps the same row and turns it into a path: stamp, project name (a button back to the coordinator), "›", the agent's logo 16 pt, "t3 · Fix export" (rename by double-click), then the thread's own ▾ menu: Open in a tab, Rename, Resolve or Reopen, Delete thread…. Esc or ⌘[ goes back.
 **The project menu** (from ▾ in the header, `···` on the sidebar row, or a right-click on the row):

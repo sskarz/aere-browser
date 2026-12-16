@@ -23,6 +23,8 @@ struct ProjectNoteLine: Equatable {
         case ended(how: String)
         /// Aere told the coordinator about threads whose own line is further up (or that have none).
         case caughtUp
+        /// In a thread's own chat: it told the coordinator.
+        case told(at: Date)
     }
 
     struct Thread: Equatable {
@@ -71,9 +73,13 @@ struct ProjectNoteLine: Equatable {
     var kind: Kind
     var threads: [Thread]
 
-    /// From the coordinator to its threads.
-    var isOutgoing: Bool { Self.isOutgoing(kind) }
-    private static func isOutgoing(_ kind: Kind) -> Bool { kind == .started || kind == .asked }
+    /// Sent by this chat: from the coordinator to its threads, or a thread's report.
+    var isOutgoing: Bool {
+        switch kind {
+        case .started, .asked, .told: true
+        case .reported, .ended, .caughtUp: false
+        }
+    }
 
     // MARK: Which entries share a line
 
@@ -116,7 +122,7 @@ struct ProjectNoteLine: Equatable {
     static func isNote(_ entry: AgentPaneEntry) -> Bool {
         switch entry.kind {
         case .user: entry.from == AgentPaneChat.aereNoteSource
-        case .card(let card): card.noteThread != nil || card.isNote
+        case .card(let card): card.isNote
         default: false
         }
     }
@@ -140,6 +146,7 @@ struct ProjectNoteLine: Equatable {
             case .asked(_, let named, let text): return line(.asked, named, text)
             case .report(_, let named, let text): return line(.reported, named, text)
             case .ended(_, let named, let text, let how): return line(.ended(how: how), named, text)
+            case .reportedBack(let date): return ProjectNoteLine(kind: .told(at: date), threads: [])
             default: return nil
             }
         default: return nil
@@ -175,6 +182,8 @@ struct ProjectNoteLine: Equatable {
             // Why, when there's one: nobody else says it here.
             let why = one ? AgentAttentionCaption.singleLine(threads[0].words, limit: 200) : ""
             return names() + [.text(why.isEmpty ? " failed" : " failed: \(why)")]
+        case .told(let date):
+            return [.text("Reported back to the coordinator · \(date.formatted(date: .omitted, time: .shortened))")]
         case .caughtUp:
             return threads.isEmpty ? [.text("Caught up on its threads")] : [.text("Caught up on ")] + names()
         }
@@ -224,7 +233,7 @@ extension AgentPaneCard {
     /// Drawn as a quiet line (`ProjectNoteLine`), not a card.
     var isNote: Bool {
         switch kind {
-        case .threadStarted, .asked, .report, .ended: true
+        case .threadStarted, .asked, .report, .ended, .reportedBack: true
         default: false
         }
     }
@@ -287,7 +296,7 @@ final class ProjectNoteLineRow: AgentPaneRowView {
         parts.forEach(addSubview)
         let isMessage = if case .user = entry.kind { true } else { false }
         ScribbleLabels.identify(self, isMessage ? "aere.agentPane.message.\(entry.id)" : "aere.note.\(entry.id)",
-                                label: line?.isOutgoing == true ? "To the threads" : "From the threads")
+                                label: line?.threads.isEmpty == false ? (line?.isOutgoing == true ? "To the threads" : "From the threads") : "Note")
         setAccessibilityValue(line?.text ?? "")
         needsLayout = true
         needsDisplay = true

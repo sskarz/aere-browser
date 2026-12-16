@@ -304,7 +304,7 @@ extension AgentPaneController {
             openThread(thread)
         case .report(let thread, _, _), .ended(let thread, _, _, _):
             openThread(thread)
-        case .catchUp:
+        case .catchUp, .reportedBack:
             break
         case .artifact(let artifact):
             if action == "manage" { browser?.showLibrary(section: .artifacts); return }
