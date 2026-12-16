@@ -346,11 +346,28 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 8) { thread.phase == .ready && thread.entries.count >= 2 }
         let key = thread.projectKey
         ProjectSpaces.addReport(from: thread, text: "Opened https://github.com/acme/app/pull/42 for review.")
-        final class Answers { var state = "OPEN"; var asked: [ProjectThreadResolving.PullQuery] = [] }
+        final class Answers { var state = "OPEN"; var author = "someone-else"; var asked: [ProjectThreadResolving.PullQuery] = [] }
         let answers = Answers()
+        ProjectThreadResolving.testLogin = { "me" }
         ProjectThreadResolving.testState = { query in
             answers.asked.append(query)
-            return [ProjectThreadResolving.PullState(number: 42, state: answers.state)]
+            return [ProjectThreadResolving.PullState(number: 42, state: answers.state, url: "https://github.com/acme/app/pull/42",
+                                                     author: answers.author)]
+        }
+        // Someone else's PR it only mentioned: merged or not, it doesn't resolve the thread.
+        answers.state = "MERGED"
+        await ProjectThreadResolving.checkNow()
+        XCTAssertFalse(ProjectCoordinator.isResolved(thread), "not its own PR")
+        XCTAssertNotEqual(ProjectChatStore.record(key)?.resolved, true)
+        ProjectThreadResolving.resetForTests()
+        ProjectThreadResolving.testLogin = { "me" }
+        answers.author = "me"
+        answers.state = "OPEN"
+        answers.asked = []
+        ProjectThreadResolving.testState = { query in
+            answers.asked.append(query)
+            return [ProjectThreadResolving.PullState(number: 42, state: answers.state, url: "https://github.com/acme/app/pull/42",
+                                                     author: answers.author)]
         }
         await ProjectThreadResolving.checkNow()
         XCTAssertEqual(answers.asked, [.url(try XCTUnwrap(URL(string: "https://github.com/acme/app/pull/42")))])
@@ -377,6 +394,21 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(ProjectChatStore.record(key)?.resolved, false)
         controller.refreshProjectDesk()
         XCTAssertEqual(controller.projectDesk.threadsPanel.model.rows.first { $0.id.key == key }?.group, .idle)
+        // (Review) Reopened, the PR that resolved it once doesn't resolve it again.
+        await ProjectThreadResolving.checkNow()
+        XCTAssertEqual(ProjectChatStore.record(key)?.resolved, false)
+        XCTAssertEqual(ProjectChatStore.record(key)?.settledPulls, ["https://github.com/acme/app/pull/42"])
+
+        // Without gh (not signed in): nothing is asked, and nothing resolves.
+        ProjectThreadResolving.resetForTests()
+        ProjectThreadResolving.testLogin = { nil }
+        answers.asked = []
+        ProjectThreadResolving.testState = { query in
+            answers.asked.append(query)
+            return []
+        }
+        await ProjectThreadResolving.checkNow()
+        XCTAssertTrue(answers.asked.isEmpty)
     }
 
     /// (2026-12-16) The project row's number counts only what asks something of the person, and each thing it counts

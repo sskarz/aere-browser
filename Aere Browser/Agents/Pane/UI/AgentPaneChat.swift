@@ -557,6 +557,10 @@ final class AgentPaneChat {
     private var startFromWake = false
     /// (2026-12-16) The thread called `report` with `done`: it is resolved when this turn ends (if it ends well).
     var resolvesWhenTurnEnds = false
+    /// Who a reopened chat's summary comes from (Aere; it never reopens a resolved thread by itself).
+    static let summarySource = "Aere · a summary of this chat so far"
+    /// (Review) A message is on its way to the agent (kept for after a wake, or queued behind a turn).
+    var hasMessageWaiting: Bool { contentAfterWake != nil || !queuedMessages.isEmpty }
 
     /// (2026-12-16) Instead of `start`: the chat rests until a message goes to it (the person's, the coordinator's, a
     /// comment). Only before it started.
@@ -1056,7 +1060,7 @@ final class AgentPaneChat {
             // (PR 4) Couldn't be reopened: the summary is its first message (shown as Aere's).
             if let summary = summaryIfFresh {
                 summaryIfFresh = nil
-                if !reopened { send(summary, context: [], contextNames: nil, from: "Aere · a summary of this chat so far") }
+                if !reopened { send(summary, context: [], contextNames: nil, from: Self.summarySource) }
             }
             // (Review) The message that woke a chat that never started goes now, before anything else can (as `wake`
             // does); after a summary's turn it goes once that ends.
@@ -1268,7 +1272,7 @@ final class AgentPaneChat {
         if from == nil, let project = projectSpaceID { ProjectMessageGuard.personWrote(in: project) }
         // (2026-12-16) Any message to a resolved thread (the person's, the coordinator's) opens it again. (A command Aere
         // sends for the person, Inkwell's `/context`, doesn't.)
-        if setsTitle { ProjectCoordinator.reopenIfResolved(self) }
+        if setsTitle, from != Self.summarySource { ProjectCoordinator.reopenIfResolved(self) }
         ProjectCoordinator.persist(self)
         if phase == .resting {
             contentAfterWake = content
@@ -1327,6 +1331,8 @@ final class AgentPaneChat {
             return
         }
         reportedThisTurn = false
+        // (Review) A `done` from a turn whose end was never told (its background work outlived it) isn't this turn's.
+        resolvesWhenTurnEnds = false
         stopAskedThisTurn = false
         holdBeforeMessage = .none
         setPhase(.running)

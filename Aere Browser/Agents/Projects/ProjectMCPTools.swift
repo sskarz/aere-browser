@@ -214,14 +214,21 @@ enum ProjectMCPTools {
         default:
             let message = (arguments["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !message.isEmpty else { return error("report needs text.") }
+            let isDone = arguments["done"] as? Bool == true
             switch ProjectMessageGuard.checkReport(from: chat, text: message) {
             case .ok: ProjectMessageGuard.recordReport(from: chat, text: message)
-            case .duplicate: return text("Dropped: you just reported that.")
+            case .duplicate:
+                // (Review) The same words again, now saying it's done: the done still counts.
+                if isDone {
+                    chat.resolvesWhenTurnEnds = true
+                    return text("Dropped the repeated report. Your thread is resolved when this turn ends; end it now.")
+                }
+                return text("Dropped: you just reported that.")
             case .tooMany(let why): return error("Not reported: \(why). Put it in one report, or wait a minute.")
             case .stopped: return error("Not reported.")
             }
             ProjectSpaces.addReport(from: chat, text: message)
-            if arguments["done"] as? Bool == true {
+            if isDone {
                 chat.resolvesWhenTurnEnds = true
                 return text("Reported. The person and the coordinator see it. Your thread is resolved when this turn ends; end it now.")
             }
@@ -439,6 +446,8 @@ enum ProjectMCPTools {
             if thread.phase == .closed { return error("Thread \(label) has stopped; it can't take messages.") }
             return error("Thread \(label) already has \(AgentPaneChat.maxQueuedMessages) messages waiting. Try again when it's done.")
         }
+        // (Review) Open again now, not when the message reaches the agent: it counts as running from here.
+        ProjectCoordinator.reopenIfResolved(thread)
         ProjectSpaces.changed()
         return text(busy ? "Thread \(label) is busy; your message waits and goes when its turn ends." : "Sent to thread \(label).")
     }

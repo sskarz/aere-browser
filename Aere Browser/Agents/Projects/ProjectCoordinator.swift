@@ -100,6 +100,9 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
     var resolved = false
     /// (2026-12-16) Why it is resolved, as its row says it ("Marked done", "PR #158 merged"); nil: the person resolved it.
     var resolvedNote: String?
+    /// (2026-12-16, review) Pull requests (their URLs) that already resolved it once: reopened, it isn't resolved for
+    /// them again.
+    var settledPulls: [String]?
     var updatedAt: Date
     var entries: [Entry] = []
 
@@ -710,6 +713,7 @@ enum ProjectCoordinator {
                                        number: chat.projectThreadNumber, startedByCoordinator: chat.startedByCoordinator,
                                        resolved: old?.resolved ?? false, updatedAt: Date())
         record.resolvedNote = old?.resolvedNote
+        record.settledPulls = old?.settledPulls
         record.entries = ProjectChatStore.stored(chat.entries)
         ProjectChatStore.save(record)
     }
@@ -740,12 +744,21 @@ enum ProjectCoordinator {
     }
 
     /// (2026-12-16) Resolves a saved thread that has no chat (its pull request merged while it slept). `note`: why.
-    static func resolve(record key: UUID, note: String?) {
+    static func resolve(record key: UUID, note: String?, pulls: [String] = []) {
         guard var record = ProjectChatStore.record(key), record.role == .thread, !record.resolved else { return }
         record.resolved = true
         record.resolvedNote = note
+        record.settledPulls = Array(Set((record.settledPulls ?? []) + pulls)).sorted()
         ProjectChatStore.save(record)
+        ThreadStatusLines.forget(key)
         ProjectSpaces.changed()
+    }
+
+    /// (Review) Remembers the pull requests that resolved a live thread (see `settledPulls`).
+    static func settle(pulls: [String], of key: UUID) {
+        guard !pulls.isEmpty, var record = ProjectChatStore.record(key) else { return }
+        record.settledPulls = Array(Set((record.settledPulls ?? []) + pulls)).sorted()
+        ProjectChatStore.save(record)
     }
 
     // MARK: Summaries
