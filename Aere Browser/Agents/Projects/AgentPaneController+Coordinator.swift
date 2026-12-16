@@ -98,7 +98,8 @@ extension AgentPaneController {
     }
 
     /// Reopens a saved project chat (the coordinator, or a thread asleep since Aere restarted). Nil: its agent isn't set
-    /// up here (any more), or the window is full.
+    /// up here (any more), or the window is full. (2026-12-16) `shows`: the person opened it to read: it rests (no agent
+    /// program) until a message goes to it. Out of sight (a message or comment on its way to it) it starts at once.
     @discardableResult
     func reopenProjectChat(_ record: ProjectChatRecord, shows: Bool) -> AgentPaneChat? {
         // (Agent experience PR B) A thread being deleted (its Undo is still offered) is never woken.
@@ -117,7 +118,8 @@ extension AgentPaneController {
         let resume = record.sessionID.map { AgentPaneResume(id: $0, cwd: record.cwd, title: record.title) }
         let start = AgentProjectStart(spaceID: record.projectID, isCoordinator: record.role == .coordinator,
                                       startedByCoordinator: record.startedByCoordinator)
-        guard let chat = startChat(choice, resume: resume, workplace: place, project: start, shows: shows) else { return nil }
+        guard let chat = startChat(choice, resume: resume, workplace: place, project: start, shows: shows,
+                                   startsWhenWritten: shows) else { return nil }
         // Set before it starts (its start runs after this turn of the main actor).
         chat.projectKey = record.key
         chat.projectThreadNumber = record.number

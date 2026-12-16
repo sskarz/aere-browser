@@ -41,12 +41,14 @@ extension AgentPaneE2ETests {
         controller.reloadSidebar()
         window.layoutIfNeeded()
 
-        // The answers: every project counts its unread reports, and they add up.
+        // The answers: (2026-12-16) reports ask nothing of the person, so no project counts them (each project's reports
+        // are still gathered: that is what this measures).
         let model = try XCTUnwrap(ProjectSpaces.sectionModel(for: space, in: controller))
         let made = model.projects.filter { $0.name.hasPrefix("Perf project ") }
         XCTAssertEqual(made.count, projects)
-        XCTAssertTrue(made.allSatisfy { $0.needsYou == ProjectSpaces.maxReports }, "each counts its unread reports")
-        XCTAssertGreaterThanOrEqual(model.waitingCount, projects * ProjectSpaces.maxReports)
+        XCTAssertTrue(made.allSatisfy { $0.needsYou == 0 }, "unread reports aren't counted")
+        XCTAssertTrue(made.allSatisfy { ProjectSpaces.inbox(in: $0.id).count == ProjectSpaces.maxReports }, "the inbox still lists them")
+        XCTAssertEqual(model.waitingCount, 0)
         XCTAssertFalse(model.chats.isEmpty, "the recent chats are listed")
         _ = await waitUntil(timeout: 2) { controller.rootView.sidebar.projectSection.model?.waitingCount == model.waitingCount }
 

@@ -813,7 +813,7 @@ final class AgentPaneController {
     func startChat(_ choice: AgentPaneAgentChoice, model: String? = nil, resume: AgentPaneResume? = nil,
                    resumeIsLastChat: Bool = false, workplace: AgentChatWorkplace? = nil,
                    project: AgentProjectStart? = nil, firstMessage: (text: String, from: String?)? = nil,
-                   shows: Bool = true, isNewChatBox: Bool = false) -> AgentPaneChat? {
+                   shows: Bool = true, isNewChatBox: Bool = false, startsWhenWritten: Bool = false) -> AgentPaneChat? {
         // (Review) Never a coordinator or a project's thread, or a chat with messages waiting to go. (PR 2 review) A new chat
         // box nothing was written in gives way whatever its Space.
         if shows, let current = chat, (current.isDisposableWhenEmpty && current.projectSpaceID == nil) || current.isNewChat {
@@ -960,7 +960,12 @@ final class AgentPaneController {
             refreshStrip()
         }
         ProjectSpaces.changed()
-        Task { await chat.start() }
+        // (2026-12-16) A saved chat reopened only to be read: no agent until a message goes to it.
+        if startsWhenWritten, resume != nil, firstMessage == nil, project?.firstMessage == nil {
+            chat.restUntilWritten()
+        } else {
+            Task { await chat.start() }
+        }
         return chat
     }
 
@@ -972,7 +977,8 @@ final class AgentPaneController {
         return isOpen && !isClosing && chat == nil
     }
 
-    /// (Project Spaces, step 2) Shows `chat` in this window's pane (opening it, or its tab), waking it if it rests.
+    /// (Project Spaces, step 2) Shows `chat` in this window's pane (opening it, or its tab). (2026-12-16) A resting chat
+    /// stays resting: looking at it starts no agent (it said "working" for a moment, then idle); a message wakes it.
     func show(_ chat: AgentPaneChat) {
         guard chats.contains(where: { $0 === chat }) else { return }
         if isInTab, let browser {
@@ -982,7 +988,7 @@ final class AgentPaneController {
         }
         if chat !== self.chat { select(chat) }
         chat.markSeen()
-        if chat.phase == .resting { chat.wake() }
+        if chat.isCoordinator, let space = chat.projectSpaceID { ProjectSpaces.markReportsRead(in: space, all: true) }
         focusComposer()
     }
 
@@ -1005,7 +1011,7 @@ final class AgentPaneController {
     }
 
     /// (Project Spaces, step 1) Shows `chat` (nil: a new chat, started with the default agent). A resting chat stays resting until
-    /// the person picks it in the strip or sends it a message.
+    /// a message is sent to it.
     func select(_ chat: AgentPaneChat?) {
         if let chat, !chats.contains(where: { $0 === chat }) { return }
         let changed = chat !== self.chat
@@ -1022,18 +1028,19 @@ final class AgentPaneController {
         refreshAll()
         showPermissionCard()
         if let chat, isOpen { chat.markSeen() }
+        // (2026-12-16) The coordinator chat holds every report's card: on screen, they're seen (the coordinator's
+        // read_reports says so).
+        if let chat, isOpen, chat.isCoordinator, let space = chat.projectSpaceID { ProjectSpaces.markReportsRead(in: space, all: true) }
         // (2026-12-16) On the Agents side the sidebar's selection follows the chat on screen (a project's page is only
         // ever its own chats).
         if let chat { browser?.agentsSideFollows(chat) }
         ProjectSpaces.changed()
     }
 
-    /// A chip in the strip was pressed: that chat shows; a resting one picks up where it left off.
+    /// A chip in the strip was pressed: that chat shows (a resting one wakes when it's written to).
     func selectChat(at index: Int) {
         guard chats.indices.contains(index) else { return }
-        let picked = chats[index]
-        select(picked)
-        if picked.phase == .resting { picked.wake() }
+        select(chats[index])
         focusComposer()
     }
 

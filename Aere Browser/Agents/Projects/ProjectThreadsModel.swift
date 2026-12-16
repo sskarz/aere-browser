@@ -242,7 +242,8 @@ struct ProjectThreadsModel: Equatable {
             let group: Group
             var since: Date?
             switch status.kind {
-            case .needsYou: group = .needsYou; since = chat.turnStartedAt ?? chat.lastTurnEndedAt
+            // (2026-12-16) A thread that stopped needs the person too: the project's count includes it, and it shows here.
+            case .needsYou, .failed: group = .needsYou; since = chat.turnStartedAt ?? chat.lastTurnEndedAt
             case .working, .starting, .waiting: group = .working; since = chat.turnStartedAt ?? (chat.isWorkingInBackground ? chat.lastTurnEndedAt : nil)
             default: group = .idle; since = chat.lastTurnEndedAt
             }
