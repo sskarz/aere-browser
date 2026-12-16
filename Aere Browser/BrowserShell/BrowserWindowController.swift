@@ -1651,7 +1651,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     func focusSelectedContent() {
         if isShowingAgentChat {
-            agentPaneController.focusComposer()
+            agentPaneController.focusLastComposer()
             return
         }
         if let note = selectedNoteID, let window {
@@ -3304,7 +3304,7 @@ extension BrowserWindowController {
         agentChatFrontOver = selectedItemID
         reloadSidebar()
         refreshSelection()
-        agentPaneController.focusComposer()
+        agentPaneController.focusLastComposer()
     }
 
     /// The page under the chat comes back; the chat's row stays.

@@ -310,8 +310,20 @@ enum ProjectSpaces {
         }
     }
 
-    /// How many inbox items wait (the header's count).
-    static func inboxCount(in spaceID: UUID) -> Int { inbox(in: spaceID).count }
+    /// (2026-12-16) What asks something of the person: a question waiting for them, or a thread that stopped. Only these
+    /// are counted (the number on the project's row, the Tabs side's Agents count and its answer card), and each shows on
+    /// the project's page: in the Threads panel's Needs you group (the header's Needs you pill), or as the coordinator's
+    /// own question card. Reports and finished work ask nothing: they show in the coordinator chat and on the thread's
+    /// row, and the number never counted things nothing on screen pointed to.
+    static func attention(in spaceID: UUID) -> [InboxItem] {
+        // (Review) A coordinator that stopped says why in its own chat, the page itself: the Threads panel and the
+        // header's pill can't point to it, so it isn't counted.
+        let coordinatorKey = coordinator(in: spaceID).map(ObjectIdentifier.init)
+        return inbox(in: spaceID).filter { $0.kind == .needsYou || ($0.kind == .failed && $0.chat != coordinatorKey) }
+    }
+
+    /// How many things ask something of the person (the project row's count).
+    static func inboxCount(in spaceID: UUID) -> Int { attention(in: spaceID).count }
 
     // MARK: Reports (step 3)
 
@@ -336,7 +348,10 @@ enum ProjectSpaces {
         let clean = AgentAttentionCaption.singleLine(text, limit: maxReportCharacters)
         guard !clean.isEmpty else { return }
         var list = reports[space] ?? []
-        list.append(Report(chatKey: chat.projectKey, from: "\(title(of: chat)) · \(chat.choice.displayName)", text: clean, at: Date()))
+        // (2026-12-16) Its card shows in the coordinator chat: with that chat on screen, the person has seen it.
+        let seen = coordinator(in: space)?.isOnScreen() ?? false
+        list.append(Report(chatKey: chat.projectKey, from: "\(title(of: chat)) · \(chat.choice.displayName)", text: clean, at: Date(),
+                           isRead: seen))
         if list.count > maxReports { list.removeFirst(list.count - maxReports) }
         reports[space] = list
         chat.reportedThisTurn = true
@@ -352,13 +367,18 @@ enum ProjectSpaces {
         changed()
     }
 
-    /// The person opened a thread (every report it sent) or one report's inbox item: those leave the inbox.
-    static func markReportsRead(in spaceID: UUID, of chat: ObjectIdentifier? = nil, report: UUID? = nil) {
+    /// The person opened a thread (every report it sent) or one report's inbox item: those leave the inbox. `all`: the
+    /// coordinator chat, where every report's card is, was on screen.
+    static func markReportsRead(in spaceID: UUID, of chat: ObjectIdentifier? = nil, report: UUID? = nil, all: Bool = false) {
         guard var list = reports[spaceID] else { return }
         let key = chat.flatMap { self.chat($0) }?.projectKey
-        for index in list.indices where (key != nil && list[index].chatKey == key) || (report != nil && list[index].id == report) {
+        var marked = false
+        for index in list.indices where !list[index].isRead
+            && (all || (key != nil && list[index].chatKey == key) || (report != nil && list[index].id == report)) {
             list[index].isRead = true
+            marked = true
         }
+        guard marked else { return }
         reports[spaceID] = list
         ProjectInbox.saveSoon(spaceID)
         changed()
@@ -390,10 +410,11 @@ enum ProjectSpaces {
         let selected = browser.isShowingAgentChat ? nil : browser.selectedItemID
         var waiting = 0
         // (Perf) Each project's inbox is gathered once here: the count and the Tabs side's answer card both read it.
+        // (2026-12-16) Only what asks something of the person (`attention`).
         let projects = AereProjects.list(profileID: space.profileID)
         var inboxes: [UUID: [InboxItem]] = [:]
         for project in projects {
-            let items = inbox(in: project.id)
+            let items = attention(in: project.id)
             inboxes[project.id] = items
             let count = items.count
             waiting += count
@@ -402,14 +423,13 @@ enum ProjectSpaces {
         }
         model.archivedCount = AereProjects.list(profileID: space.profileID, archived: true).count
         if let open {
-            model.inboxCount = (inboxes[open.id] ?? ProjectSpaces.inbox(in: open.id)).count
+            model.inboxCount = (inboxes[open.id] ?? ProjectSpaces.attention(in: open.id)).count
             model.isMuted = isMuted(open.id)
         }
         // (Flip side) The first thing waiting on the person in any project: the Tabs side's answer card.
         for project in projects {
             if let first = (inboxes[project.id] ?? []).first(where: { $0.chat != nil }), let key = first.chat {
-                var detail = AgentAttentionCaption.singleLine(first.line, limit: 80)
-                if first.kind == .review { detail = "Ready to review" }
+                let detail = AgentAttentionCaption.singleLine(first.line, limit: 80)
                 model.attention = .init(chat: key, title: first.title, line: detail, isQuestion: first.kind == .needsYou)
                 break
             }

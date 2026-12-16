@@ -157,7 +157,7 @@ final class AgentPaneCardRow: AgentPaneRowView {
             }
             if items.contains(where: { $0.started == nil }), items.count > 1 { add("Start all", "startAll", primary: true) }
             value = "plan"
-        case .artifact, .threadStarted, .asked, .report, .ended:
+        case .artifact, .threadStarted, .asked, .report, .ended, .reportedBack:
             break  // ArtifactCardRow draws the first, ProjectNoteLineRow the rest
         }
         ScribbleLabels.identify(self, "aere.card.\(entry.id)", label: heading.stringValue.isEmpty ? body.stringValue : heading.stringValue)

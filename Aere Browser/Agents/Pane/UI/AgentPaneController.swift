@@ -150,16 +150,30 @@ final class AgentPaneController {
             return
         }
         guard chats.contains(where: { $0 === thread }) else { return }
+        watchFocus()
         madeThreadPane.showThread(thread)
     }
 
     private func showThread(_ thread: AgentPaneChat?) {
         guard thread !== chat else { return }
-        if let old = chat, let pane = view {
-            let typed = pane.composer.string
-            drafts[old.projectKey] = typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : typed
+        let old = chat
+        // (Review) It leaves for the window's own pane ("Open in a Tab"): the same chat goes on there, with what was typed.
+        let isMoving = old != nil && host?.chat === old
+        if let old, let pane = view {
+            let typed = pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : pane.composer.string
+            if isMoving, let composer = host?.view?.composer, composer.string.isEmpty {
+                drafts[old.projectKey] = nil
+                composer.string = typed ?? ""
+                composer.needsDisplay = true
+                host?.view?.composerDidChange()
+            } else if isMoving {
+                drafts[old.projectKey] = typed
+            } else if old.isNewChat { keepUnsent(typed, of: old) } else { drafts[old.projectKey] = typed }
         }
         chat = thread
+        // (Review) A thread nobody wrote in has no row to come back to: it ends when it leaves the panel, as an empty new
+        // chat does. A saved one that was only read goes back to being saved (it would keep one of the window's 8 places).
+        if let old, !isMoving, old.phase != .closed, old.isNewChat || old.wasOnlyRead { host?.closeChat(old, ask: false, reselect: false) }
         view?.closeMenu()
         view?.setPermissionCard(nil)
         view?.transcript.setWorking(phrase: nil, seconds: nil)
@@ -173,11 +187,46 @@ final class AgentPaneController {
         view = pane
         choicesLoaded = true
         startObserving()
+        if thread.isNewChat, host?.isOpeningSavedChat != true { takeUnsent(for: thread) }
         pane.composer.string = drafts[thread.projectKey] ?? ""
         pane.composer.needsDisplay = true
         pane.composerDidChange()
         refreshAll()
         if thread.isOnScreen() { thread.markSeen() }
+    }
+
+    /// (Review) What was typed or added in a project's empty thread that went away unsent (‹, another thread opened, another
+    /// agent picked): the project's next empty thread has it, never another thread.
+    private var unsent: [UUID: (words: String?, files: AgentPaneCarriedFiles?)] = [:]
+
+    private func keepUnsent(_ words: String?, of thread: AgentPaneChat) {
+        guard let project = thread.projectSpaceID else { return }
+        let files = thread.phase == .closed ? nil : thread.attachments.handOverPending()
+        guard words != nil || files != nil else { return }
+        unsent.removeValue(forKey: project)?.files?.discard()
+        unsent[project] = (words, files)
+    }
+
+    private func takeUnsent(for thread: AgentPaneChat) {
+        guard let project = thread.projectSpaceID, let kept = unsent.removeValue(forKey: project) else { return }
+        drafts[thread.projectKey] = kept.words
+        kept.files.map(thread.attachments.adopt)
+    }
+
+    private func dropUnsent() {
+        unsent.values.forEach { $0.files?.discard() }
+        unsent = [:]
+    }
+
+    /// `startChat` is bringing back a saved chat (it has no rows yet, as an empty one).
+    private var isOpeningSavedChat = false
+
+    /// (Review) A saved thread was put in the panel before it had its own key: what was typed for it comes back now.
+    func restoreDraft() {
+        guard let chat, let pane = view, pane.composer.string.isEmpty, let typed = drafts[chat.projectKey] else { return }
+        pane.composer.string = typed
+        pane.composer.needsDisplay = true
+        pane.composerDidChange()
     }
 
     /// The pane's view as the panel's: no header of its own (the panel's thread bar is it), card paper, a thread's reading
@@ -186,16 +235,21 @@ final class AgentPaneController {
         let pane = makeView()
         pane.isInTab = true
         pane.isThreadPane = true
-        func rename(_ view: NSView) {
-            if view.accessibilityIdentifier().hasPrefix("aere.agentPane") {
-                let id = "aere.threadPane" + view.accessibilityIdentifier().dropFirst("aere.agentPane".count)
-                view.setAccessibilityIdentifier(id)
-                if view.identifier?.rawValue.hasPrefix("aere.agentPane") == true { view.identifier = NSUserInterfaceItemIdentifier(id) }
-            }
-            view.subviews.forEach(rename)
-        }
-        rename(pane)
+        nameAsThreadPane(pane)
         return pane
+    }
+
+    /// In the thread pane, "aere.agentPane.…" identifiers of `view` and what is in it become "aere.threadPane.…": its
+    /// controls, menus and question cards are never taken for the coordinator's. (The transcript's rows keep theirs, inside
+    /// `aere.threadPane.transcript`.)
+    private func nameAsThreadPane(_ view: NSView) {
+        guard isThreadPane else { return }
+        if view.accessibilityIdentifier().hasPrefix("aere.agentPane") {
+            let id = "aere.threadPane" + view.accessibilityIdentifier().dropFirst("aere.agentPane".count)
+            view.setAccessibilityIdentifier(id)
+            if view.identifier?.rawValue.hasPrefix("aere.agentPane") == true { view.identifier = NSUserInterfaceItemIdentifier(id) }
+        }
+        view.subviews.forEach(nameAsThreadPane)
     }
 
     /// The pane's chat is in view (its window's chat side, or the panel, shows it).
@@ -214,11 +268,50 @@ final class AgentPaneController {
 
     /// Esc in the window: the pane the keyboard is in has it (so it never stops the other one's turn).
     func escapePressed() -> Bool {
-        let covered = isDesk && browser?.projectDeskStorage?.showsOnlyPanel == true
-        if let threadPane, threadPane.chat != nil, threadPane.hasFocus || covered { return threadPane.handleEscape() }
+        // (Review) An open menu closes first, whichever pane has it (a click on its chip doesn't move the keyboard).
+        for pane in [threadPane, self] {
+            if let pane, pane.isChatInView, let view = pane.view, view.popUpMenu != nil {
+                view.closeMenu()
+                return true
+            }
+        }
+        // (Review) The panel fills the page: the coordinator is out of sight, so Esc never stops it.
+        if isDesk, browser?.projectDeskStorage?.showsOnlyPanel == true {
+            return threadPane.map { $0.isChatInView && $0.handleEscape() } ?? false
+        }
+        if let threadPane, threadPane.chat != nil, threadPane.hasFocus { return threadPane.handleEscape() }
         if handleEscape() { return true }
         guard let threadPane, threadPane.chat != nil, threadPane.isChatInView, !hasFocus else { return false }
         return threadPane.handleEscape()
+    }
+
+    /// (Review) The keyboard was last in the thread open in the panel, not in the coordinator's chat.
+    private(set) var wasInThread = false
+    private var focusWatch: NSKeyValueObservation?
+
+    /// Where typing goes back to when something over the page closes (the Command Bar, Find, the private lock): the
+    /// composer the keyboard was in, so words meant for a thread never land in the coordinator's.
+    func focusLastComposer() {
+        if wasInThread, let threadPane, threadPane.chat != nil, threadPane.isChatInView { return threadPane.focusComposer() }
+        focusComposer()
+    }
+
+    /// The coordinator's chat is back on screen (the panel filled the page): what came meanwhile is seen now.
+    func chatCameIntoView() {
+        guard let chat, chat.isOnScreen() else { return }
+        chat.markSeen()
+        if chat.isCoordinator, let space = chat.projectSpaceID { ProjectSpaces.markReportsRead(in: space, all: true) }
+    }
+
+    /// Watches which of the two chats has the keyboard (from when a thread first opens in the panel).
+    private func watchFocus() {
+        guard focusWatch == nil, let window = browser?.window else { return }
+        focusWatch = window.observe(\.firstResponder) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.threadPane?.hasFocus ?? false { self.wasInThread = true } else if self.hasFocus { self.wasInThread = false }
+            }
+        }
     }
 
     // MARK: Registry
@@ -582,7 +675,7 @@ final class AgentPaneController {
         // (PR 4) The coordinator chat's header and cards.
         pane.transcript.onCardAction = { [weak self] card, action in self?.cardAction(card, action) }
         pane.transcript.onCardWords = { [weak self] card, words in self?.cardWords(card, words) }
-        pane.transcript.onNotes = { [weak self] threads, row in self?.browser?.showNotes(threads, on: row) }
+        pane.transcript.onNotes = { [weak self] threads, row in self?.notesArrived(threads, row) }
         // (Agent experience PR A) "Change in Context" under a new project's composer.
         pane.onChangeInContext = { [weak self] in self?.browser?.showProjectContext() }
         return pane
@@ -659,6 +752,13 @@ final class AgentPaneController {
         observers = []
         statusTimer?.invalidate()
         statusTimer = nil
+    }
+
+    /// Notes between the coordinator and its threads are new on screen. (Review) Not a saved chat's, coming back.
+    private func notesArrived(_ threads: [ProjectNoteLine.Thread], _ row: ProjectNoteLineRow) {
+        let restored = chat?.lastRestoredEntry ?? -1
+        let new = threads.filter { $0.entry > restored }
+        if !new.isEmpty { browser?.showNotes(new, on: row) }
     }
 
     // MARK: State → view
@@ -942,7 +1042,7 @@ final class AgentPaneController {
     func startChat(_ choice: AgentPaneAgentChoice, model: String? = nil, resume: AgentPaneResume? = nil,
                    resumeIsLastChat: Bool = false, workplace: AgentChatWorkplace? = nil,
                    project: AgentProjectStart? = nil, firstMessage: (text: String, from: String?)? = nil,
-                   shows: Bool = true, isNewChatBox: Bool = false) -> AgentPaneChat? {
+                   shows: Bool = true, isNewChatBox: Bool = false, startsWhenWritten: Bool = false) -> AgentPaneChat? {
         // (Review) Never a coordinator or a project's thread, or a chat with messages waiting to go. (PR 2 review) A new chat
         // box nothing was written in gives way whatever its Space.
         if shows, let current = chat, (current.isDisposableWhenEmpty && current.projectSpaceID == nil) || current.isNewChat {
@@ -950,7 +1050,12 @@ final class AgentPaneController {
         }
         // A chat started out of sight (the coordinator's start_thread) at the limit: an empty new chat box makes room.
         if !shows, chats.count >= Self.maxChats, let box = chats.last(where: { $0.isNewChat }) {
-            closeChat(box, ask: false, reselect: box === chat)
+            if box === panelThread { closePanelThread() } else { closeChat(box, ask: false, reselect: box === chat) }
+        }
+        // (Review) A thread about to open in the panel takes the place of the one there, if nobody wrote in that one.
+        if shows, chats.count >= Self.maxChats, let project, !project.isCoordinator, project.spaceID == browser?.openProjectID,
+           let old = panelThread, old.isNewChat || old.wasOnlyRead {
+            setPanelThread(nil)
         }
         // (2026-12-16, review) Coordinators nobody wrote to, left behind by looking at other projects, make room too.
         if chats.count >= Self.maxChats, let box = chats.first(where: {
@@ -1084,7 +1189,9 @@ final class AgentPaneController {
         }
         if shows, !isNewChatBox, belongsInPanel(chat) {
             // A project's thread opens in its panel; the coordinator stays where it is.
+            isOpeningSavedChat = startsWhenWritten
             showInPanel(chat)
+            isOpeningSavedChat = false
         } else if shows {
             select(chat)
             view.map { browserWindowFocus($0.composer) }
@@ -1092,7 +1199,12 @@ final class AgentPaneController {
             refreshStrip()
         }
         ProjectSpaces.changed()
-        Task { await chat.start() }
+        // (2026-12-16) A saved chat reopened only to be read: no agent until a message goes to it.
+        if startsWhenWritten, firstMessage == nil, project?.firstMessage == nil {
+            chat.restUntilWritten()
+        } else {
+            Task { await chat.start() }
+        }
         return chat
     }
 
@@ -1104,7 +1216,8 @@ final class AgentPaneController {
         return isOpen && !isClosing && chat == nil
     }
 
-    /// (Project Spaces, step 2) Shows `chat` in this window's pane (opening it, or its tab), waking it if it rests.
+    /// (Project Spaces, step 2) Shows `chat` in this window's pane (opening it, or its tab). (2026-12-16) A resting chat
+    /// stays resting: looking at it starts no agent (it said "working" for a moment, then idle); a message wakes it.
     func show(_ chat: AgentPaneChat) {
         guard chats.contains(where: { $0 === chat }) else { return }
         // (2026-12-16) On a project's page its threads open in the panel: the chat side is strictly the coordinator's.
@@ -1120,7 +1233,7 @@ final class AgentPaneController {
         }
         if chat !== self.chat { select(chat) }
         chat.markSeen()
-        if chat.phase == .resting { chat.wake() }
+        if chat.isCoordinator, chat.isOnScreen(), let space = chat.projectSpaceID { ProjectSpaces.markReportsRead(in: space, all: true) }
         focusComposer()
     }
 
@@ -1143,7 +1256,7 @@ final class AgentPaneController {
     }
 
     /// (Project Spaces, step 1) Shows `chat` (nil: a new chat, started with the default agent). A resting chat stays resting until
-    /// the person picks it in the strip or sends it a message.
+    /// a message is sent to it.
     func select(_ chat: AgentPaneChat?) {
         if let chat, !chats.contains(where: { $0 === chat }) { return }
         let changed = chat !== self.chat
@@ -1162,18 +1275,19 @@ final class AgentPaneController {
         refreshAll()
         showPermissionCard()
         if let chat, isOpen { chat.markSeen() }
+        // (2026-12-16) The coordinator chat holds every report's card: on screen, they're seen (the coordinator's
+        // read_reports says so).
+        if let chat, chat.isCoordinator, chat.isOnScreen(), let space = chat.projectSpaceID { ProjectSpaces.markReportsRead(in: space, all: true) }
         // (2026-12-16) On the Agents side the sidebar's selection follows the chat on screen (a project's page is only
         // ever its own chats).
         if let chat { browser?.agentsSideFollows(chat) }
         ProjectSpaces.changed()
     }
 
-    /// A chip in the strip was pressed: that chat shows; a resting one picks up where it left off.
+    /// A chip in the strip was pressed: that chat shows (a resting one wakes when it's written to).
     func selectChat(at index: Int) {
         guard chats.indices.contains(index) else { return }
-        let picked = chats[index]
-        select(picked)
-        if picked.phase == .resting { picked.wake() }
+        select(chats[index])
         focusComposer()
     }
 
@@ -1242,6 +1356,7 @@ final class AgentPaneController {
     func endAllChats() {
         dropCarriedAttachments()
         for chat in chats.reversed() { closeChat(chat, ask: false, reselect: false) }
+        threadPane?.dropUnsent()
         statusTimer?.invalidate()
         statusTimer = nil
     }
@@ -1750,6 +1865,7 @@ final class AgentPaneController {
             guard let self, let chat, chat === self.chat else { return }
             chat.answerQuestion(requestID: requestID, words: words)
         }
+        nameAsThreadPane(card)
         pane.setPermissionCard(card)
     }
 
@@ -1913,6 +2029,7 @@ final class AgentPaneController {
         let on = chipsOn.intersection(visible)
         card.setTokens(visible.filter { on.contains($0) })
         card.setFiles(chat?.attachments.pending ?? [])
+        nameAsThreadPane(card)
         card.hint.stringValue = ""
         // (Agents redesign PR 2) The chat's agent.
         if let chat {
@@ -2061,6 +2178,7 @@ final class AgentPaneController {
         }
         if openMenuName == name, let menu = pane.popUpMenu {
             menu.setItems(items)
+            nameAsThreadPane(menu)
             // Re-sized now: the menu was sized for its earlier rows ("Asking…"), and a row past its old bottom
             // ("Show more") couldn't be clicked until the next layout.
             pane.placeMenu()
@@ -2069,6 +2187,7 @@ final class AgentPaneController {
         }
         let menu = AgentPaneMenuView(name: name, items: items)
         menu.onPick = { [weak self] item in self?.menuPicked(item) }
+        nameAsThreadPane(menu)
         pane.openMenu(menu, from: anchor)
         openMenuName = name
     }
@@ -2150,7 +2269,11 @@ final class AgentPaneController {
               let choice = readyChoices.first(where: { $0.kind == kind })
                 ?? (host?.knownChoices ?? knownChoices).first(where: { $0.kind == kind && $0.isAvailable })
         else { return }
-        if isThreadPane {
+        if isThreadPane, chat.isNewChat {
+            // (Review) Nobody wrote in it yet: it starts again with this agent, its words and files kept for it.
+            host?.closePanelThread()
+            browser?.startAgentThread(kind, task: "")
+        } else if isThreadPane {
             host?.switchAgent(of: chat, to: choice)
         } else if chat.isNewChat || chat.isNewCoordinatorBox {
             restartNewChat(with: choice)
@@ -2330,7 +2453,8 @@ final class AgentPaneController {
         }
         let ready = Set(readyChoices.map(\.kind))
         for saved in AgentPaneRecentChats.load() where saved.spaceID == project && ready.contains(saved.kind) {
-            if chats.contains(where: { $0.agentSessionID == saved.sessionID }) || ProjectDeletion.isHidden(saved) { continue }
+            // (Review) `chatHolding`: a chat opened only to read has no agent session yet, but holds this one.
+            if chatHolding(saved.sessionID) != nil || ProjectDeletion.isHidden(saved) { continue }
             let title = saved.title.map { AgentAttentionCaption.singleLine($0, limit: 80) }.flatMap { $0.isEmpty ? nil : $0 }
                 ?? AereAgent(kind: saved.kind).displayName
             items.append(AgentPaneRecentItem(kind: saved.kind, title: title, state: AgentPaneRecentItem.day(saved.savedAt),

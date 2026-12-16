@@ -49,6 +49,7 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
     func testNotesOfATurnShareALine() {
         XCTAssertEqual(texts([steps(), started("t1"), steps(), started("t2"), started("t3"), started("t4")]), [1: "Started 4 threads t1 t2 t3 t4"])
         XCTAssertEqual(texts([asked("t3", "a"), asked("t1", "b")]), [0: "Asked t3 and t1"])
+        XCTAssertEqual(texts([asked("t3", "a"), asked("t3", "b")]), [0: "Asked t3: a", 1: "Asked t3: b"])
         // Three threads, two of which said something; Aere's message about them is part of those lines.
         XCTAssertEqual(texts([reported("t3"), ended("t2"), reported("t4"), reported("t1"), told("t3", "t2", "t4", "t1")]),
                        [0: "t3, t4 and t1 reported back", 1: "t2 · Title t2 finished without a report"])
@@ -112,6 +113,13 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         transcript.noteRows[0].links.forEach { $0.press() }
         XCTAssertEqual(opened, [keys["t1"], keys["t2"]])
         XCTAssertTrue(transcript.noteRows[1].links[0].toolTip?.contains("A long report") ?? false)
+    }
+
+    func testAThreadSaysWhenItReported() {
+        let date = Date(timeIntervalSince1970: 1_797_460_000)
+        let lines = ProjectNoteLine.lines([steps(), card(.reportedBack(at: date)), said("Done.")])
+        XCTAssertEqual(lines[1]?.text, "Reported back to the coordinator · \(date.formatted(date: .omitted, time: .shortened))")
+        XCTAssertEqual(lines.count, 1)
     }
 
     func testALongLineStaysInsideItsRow() {

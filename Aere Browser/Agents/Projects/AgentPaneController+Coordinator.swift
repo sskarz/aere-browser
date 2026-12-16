@@ -98,7 +98,8 @@ extension AgentPaneController {
     }
 
     /// Reopens a saved project chat (the coordinator, or a thread asleep since Aere restarted). Nil: its agent isn't set
-    /// up here (any more), or the window is full.
+    /// up here (any more), or the window is full. (2026-12-16) `shows`: the person opened it to read: it rests (no agent
+    /// program) until a message goes to it. Out of sight (a message or comment on its way to it) it starts at once.
     @discardableResult
     func reopenProjectChat(_ record: ProjectChatRecord, shows: Bool) -> AgentPaneChat? {
         // (Agent experience PR B) A thread being deleted (its Undo is still offered) is never woken.
@@ -117,7 +118,8 @@ extension AgentPaneController {
         let resume = record.sessionID.map { AgentPaneResume(id: $0, cwd: record.cwd, title: record.title) }
         let start = AgentProjectStart(spaceID: record.projectID, isCoordinator: record.role == .coordinator,
                                       startedByCoordinator: record.startedByCoordinator)
-        guard let chat = startChat(choice, resume: resume, workplace: place, project: start, shows: shows) else { return nil }
+        guard let chat = startChat(choice, resume: resume, workplace: place, project: start, shows: shows,
+                                   startsWhenWritten: shows) else { return nil }
         // Set before it starts (its start runs after this turn of the main actor).
         chat.projectKey = record.key
         chat.projectThreadNumber = record.number
@@ -125,6 +127,9 @@ extension AgentPaneController {
         if !record.entries.isEmpty {
             chat.summaryIfFresh = ProjectCoordinator.summary(of: record.entries, project: project.name, role: record.role)
         }
+        // (Review) A coordinator opened to read is the project's coordinator all the same: cards kept for it and the
+        // threads' waiting questions show in it now (notes waiting for it wake it: that is work for it to do).
+        if chat.startsWhenWoken, chat.isCoordinator { ProjectInbox.coordinatorReady(chat) }
         ProjectSpaces.changed()
         return chat
     }
@@ -133,7 +138,10 @@ extension AgentPaneController {
     private func showSaved(_ entries: [ProjectChatRecord.Entry], in chat: AgentPaneChat) {
         chat.restoredEntries = ProjectChatStore.kinds(entries)
         chat.showSavedEntries(drawn: chat === self.chat || chat === panelThread)
-        if chat === self.chat { refreshAll() } else if chat === panelThread { threadPane?.refreshAll() }
+        if chat === self.chat { refreshAll() } else if chat === panelThread {
+            threadPane?.refreshAll()
+            threadPane?.restoreDraft()
+        }
     }
 
     // MARK: The project's page
@@ -262,6 +270,7 @@ extension AgentPaneController {
         guard let chat, let project = AereProjects.project(chat.projectSpaceID) else { return }
         pane.projectPage = .init(name: project.name, icon: project.icon, agent: "", isCoordinator: false, folderLine: "",
                                  isArchived: project.isArchived)
+        pane.composer.setAccessibilityLabel("Reply in \(BrowserWindowController.threadTitle(chat))")
         if project.isArchived {
             pane.composer.placeholder = "This project is archived. Unarchive it to carry on."
         } else if chat.phase == .ready || chat.phase == .resting {
@@ -304,7 +313,7 @@ extension AgentPaneController {
             openThread(thread)
         case .report(let thread, _, _), .ended(let thread, _, _, _):
             openThread(thread)
-        case .catchUp:
+        case .catchUp, .reportedBack:
             break
         case .artifact(let artifact):
             if action == "manage" { browser?.showLibrary(section: .artifacts); return }

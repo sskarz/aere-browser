@@ -279,6 +279,58 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(rested, "done: it rests as usual")
     }
 
+    /// (2026-12-16) The project row's number counts only what asks something of the person, and each thing it counts
+    /// shows on the project's page. Sanskar's "home" project showed 2 with every thread idle: two unread reports, which
+    /// nothing on the page pointed to. Reports and finished work aren't counted; a question or a thread that stopped is,
+    /// in the Threads panel's Needs you group (the number the header's pill shows). Reports that arrive or wait while the
+    /// coordinator chat is on screen are seen there.
+    func testTheProjectCountPointsOnlyToWhatNeedsThePerson() async throws {
+        let rig = paneRig()
+        let (controller, window, space) = try inboxProject("count-site")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
+        let panes = controller.agentPaneController
+        let thread = try await startPersonThread(controller, space.id, task: "First piece")
+        _ = await waitUntil(timeout: 8) { thread.phase == .ready && thread.entries.count >= 2 }
+        let section = controller.rootView.sidebar.projectSection
+        let projectRow = { self.driver.findView(identifier: "aere.agents.project.0", in: window) }
+
+        // A report while the coordinator chat is out of sight: unread, and still not counted.
+        panes.putAway(animated: false)
+        ProjectSpaces.addReport(from: thread, text: "The first piece is done.")
+        XCTAssertEqual(ProjectSpaces.inbox(in: space.id).map(\.kind), [.report], "the inbox still lists it")
+        XCTAssertEqual(ProjectSpaces.inboxCount(in: space.id), 0, "a report asks nothing of the person")
+        controller.reloadSidebar()
+        window.layoutIfNeeded()
+        XCTAssertEqual(section.model?.projects.first { $0.id == space.id }?.needsYou, 0)
+        XCTAssertEqual(section.model?.waitingCount, 0)
+        XCTAssertNotEqual(projectRow()?.accessibilityValue() as? String, "1 need you")
+
+        // The coordinator chat, where its card is, comes on screen: the report is seen.
+        controller.openProjectPage(space.id)
+        _ = await waitUntil(timeout: 3) { panes.isOpen && panes.chat === coordinator }
+        XCTAssertTrue(ProjectSpaces.allReports(in: space.id).allSatisfy(\.isRead), "seen in the coordinator chat")
+        // One that arrives while it is on screen is seen at once.
+        ProjectSpaces.addReport(from: thread, text: "And the second one.")
+        XCTAssertTrue(ProjectSpaces.allReports(in: space.id).allSatisfy(\.isRead))
+
+        // A thread that stopped asks for the person: counted, and in the panel's Needs you group.
+        let client = try XCTUnwrap(rig.launcher.clients.last { !$0.closed })
+        client.emitForTests(.exited(3))
+        _ = await waitUntil(timeout: 3) { if case .failed = thread.phase { true } else { false } }
+        XCTAssertEqual(ProjectSpaces.inboxCount(in: space.id), 1)
+        controller.reloadSidebar()
+        controller.refreshProjectDesk()
+        window.layoutIfNeeded()
+        _ = await waitUntil(timeout: 3) { projectRow()?.accessibilityValue() as? String == "1 need you" }
+        XCTAssertEqual(projectRow()?.accessibilityValue() as? String, "1 need you")
+        let panel = controller.projectDesk.threadsPanel
+        XCTAssertEqual(panel.model.rows(in: .needsYou).map(\.id), [.live(thread.projectKey)], "what the count points to")
+        XCTAssertEqual(panel.model.needsYouCount, 1, "the header's pill says the same")
+        let line = panel.model.rows(in: .needsYou).first?.line ?? ""
+        XCTAssertTrue(line.hasPrefix("Stopped"), "it says it stopped, not its last report: \(line)")
+        await paneSnapshot(window, "project-count-stopped-thread-light")
+    }
+
     func testNotesAreBatchedHeldWhileBusyAndStopWithoutThePerson() async throws {
         _ = paneRig()
         let (controller, _, space) = try inboxProject("notes-site")
@@ -514,8 +566,8 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 8) { controller.agentPaneController.threadPane?.view?.permissionCard?.request.question != nil }
         window.layoutIfNeeded()
         let paneCard = try XCTUnwrap(controller.agentPaneController.threadPane?.view?.permissionCard)
-        XCTAssertNotNil(driver.findView(identifier: "aere.agentPane.question.choice.0", in: window))
-        XCTAssertNotNil(driver.findView(identifier: "aere.agentPane.question.skip", in: window))
+        XCTAssertNotNil(driver.findView(identifier: "aere.threadPane.question.choice.0", in: window))
+        XCTAssertNotNil(driver.findView(identifier: "aere.threadPane.question.skip", in: window))
         let field = try XCTUnwrap(paneCard.otherField)
         field.stringValue = "Temporal"
         paneCard.pressSend()

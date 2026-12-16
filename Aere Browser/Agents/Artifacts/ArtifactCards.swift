@@ -217,6 +217,8 @@ enum ArtifactCards {
     /// or with another tab, chat or app in front, opening it would take them away from that: the card has Open.
     static func open(_ id: UUID, from chat: AgentPaneChat) -> Bool {
         guard chat.isOnScreen(), isWindowInFront(chat), let window = chat.homeWindow, window.isShowingAgentChat else { return false }
+        // (2026-12-16, review) A thread is open in the project's panel: the viewer would take its place, mid-sentence.
+        guard window.agentPaneController.threadPane?.isChatInView != true else { return false }
         window.openArtifact(id)
         return true
     }

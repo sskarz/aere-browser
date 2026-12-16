@@ -681,7 +681,9 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
 
     /// The ink ring's state for `row`'s question: played already (still), or to play now.
     fileprivate func ringState(for row: ProjectThreadsModel.Row) -> ProjectThreadsRowView.Ring {
-        guard row.group == .needsYou, let question = row.question else { return .none }
+        guard row.group == .needsYou else { return .none }
+        // (Play-test 2026-12-16) A thread that stopped asks no question, but needs the person: the mark, with no motion.
+        guard let question = row.question else { return .still }
         if ringsPlayed.contains(question) { return .still }
         ringsPlayed.insert(question)
         if reduceMotion() {
@@ -1246,6 +1248,8 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
     private let glyph = CAShapeLayer()
     /// The check on a resolved thread's filled circle.
     private let check = CAShapeLayer()
+    /// The working glyph: a small endless ink trail (no pen).
+    private let feed = InkFeedLayer()
     private let ring = CAShapeLayer()
     private let stamp = CATextLayer()
     private(set) var ringShown = false
@@ -1300,8 +1304,11 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         stamp.contentsScale = 2
         stamp.opacity = 0
         stamp.cornerRadius = 6
+        feed.showsPen = false
+        feed.isHidden = true
         layer?.addSublayer(glyph)
         layer?.addSublayer(check)
+        layer?.addSublayer(feed)
         layer?.addSublayer(ring)
         layer?.addSublayer(stamp)
     }
@@ -1342,7 +1349,7 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         }
         ring.removeAllAnimations()
         stamp.removeAllAnimations()
-        glyph.removeAllAnimations()
+        glyph.removeAllAnimations()  // (the working feed keeps running across updates: a restart would show)
         ringShown = false
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -1439,10 +1446,7 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         let box = glyphRect
         check.path = nil
         switch row.group {
-        case .working:
-            glyph.path = Self.trailPath(in: box.insetBy(dx: 0, dy: 3))
-            glyph.lineWidth = 1.8
-        case .needsYou:
+        case .working, .needsYou:
             glyph.path = nil
         case .idle:
             glyph.path = CGPath(ellipseIn: box.insetBy(dx: 2, dy: 2), transform: nil)
@@ -1460,18 +1464,16 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
             check.strokeColor = AereTheme.Swatch.card.cgColor(dark: dark)
             check.lineWidth = 1.7
         }
-        CATransaction.commit()
-        if row.group == .working, !AereTheme.reduceMotion {
-            // The trail draws itself along, over and over.
-            let draw = CABasicAnimation(keyPath: "strokeEnd")
-            draw.fromValue = 0.15
-            draw.toValue = 1
-            draw.duration = 1.1
-            draw.autoreverses = true
-            draw.repeatCount = .infinity
-            draw.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            glyph.add(draw, forKey: "trail")
+        feed.isHidden = row.group != .working
+        if row.group == .working {
+            feed.frame = box
+            feed.configure(geometry: .init(penX: box.width - 1, midY: box.height / 2, amplitude: 3.6, wavelength: 9,
+                                           lineWidth: 1.8, fadeLeft: 4, fadeRight: 3),
+                           ink: AereTheme.Swatch.ink.cgColor(dark: dark), penColor: nil)
         }
+        CATransaction.commit()
+        // The trail slides along endlessly (still under Reduce Motion).
+        if row.group == .working, !AereTheme.reduceMotion { feed.start() } else { feed.stop() }
     }
 
     private func styleRing() {
