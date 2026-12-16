@@ -233,6 +233,10 @@ extension BrowserWindowController {
             desk.panelShown.toggle()
             AereSettings.shared.defaults.set(desk.panelShown, forKey: Self.panelShownKey)
         }
+        // (Review) Hidden, it no longer fills the page: it comes back beside the chat.
+        let uncovers = !desk.panelWanted && desk.isPanelExpanded
+        if uncovers { desk.setPanelExpanded(false, animated: false) }
+        defer { if uncovers, hasAgentPaneController, let chat = agentPaneController.chat, chat.isOnScreen() { chat.markSeen() } }
         if !desk.panelWanted, let responder = window?.firstResponder as? NSView, responder.isDescendant(of: desk.threadsPanel) {
             if hasAgentPaneController { agentPaneController.focusComposer() }
         }

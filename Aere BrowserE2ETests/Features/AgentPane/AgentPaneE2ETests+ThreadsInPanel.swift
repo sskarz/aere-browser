@@ -189,6 +189,69 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(coordinator.isRunning)
     }
 
+    /// (Review) The Command Bar or Find closing puts the keyboard back in the thread it was in, and Esc over a panel that
+    /// fills the page never stops the coordinator behind it.
+    func testTheKeyboardGoesBackToTheThreadItWasIn() async throws {
+        _ = paneRig()
+        let (controller, window, _, coordinator, thread) = try await pageWithThread("focus-site")
+        let panes = controller.agentPaneController
+        controller.openProjectThread(ObjectIdentifier(thread))
+        window.layoutIfNeeded()
+        let composer = try XCTUnwrap(panes.threadPane?.view?.composer)
+        panes.threadPane?.focusComposer()
+        XCTAssertTrue(window.firstResponder === composer)
+        window.makeFirstResponder(nil)  // (the Command Bar takes it)
+        controller.focusSelectedContent()
+        XCTAssertTrue(window.firstResponder === composer, "words meant for the thread don't land in the coordinator's chat")
+        panes.focusComposer()
+        window.makeFirstResponder(nil)
+        controller.focusSelectedContent()
+        XCTAssertTrue(window.firstResponder === panes.view?.composer, "the coordinator's when it was there")
+        XCTAssertTrue(controller.projectPageEscape())
+        controller.focusSelectedContent()
+        XCTAssertTrue(window.firstResponder === panes.view?.composer)
+
+        // The coordinator waits for an answer while the list fills the page.
+        XCTAssertTrue(coordinator.send("[question] which?", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { coordinator.pendingPermission != nil && panes.view?.permissionCard != nil }
+        XCTAssertNotNil(panes.view?.permissionCard)
+        controller.setProjectPanelExpanded(true)
+        XCTAssertFalse(panes.escapePressed(), "Esc is the page's: it puts the panel back")
+        XCTAssertNotNil(coordinator.pendingPermission, "its turn goes on")
+        // Hidden while it fills the page (⌥⌘P): it comes back beside the chat.
+        controller.toggleProjectPanel()
+        XCTAssertFalse(controller.projectDesk.panelVisible)
+        controller.toggleProjectPanel()
+        XCTAssertTrue(controller.projectDesk.panelVisible)
+        XCTAssertFalse(controller.projectDesk.showsOnlyPanel)
+        coordinator.cancel()
+    }
+
+    /// (Review) A thread nobody wrote in has no row: it ends when it leaves the panel, and picking another agent starts it
+    /// again without a hand-over note.
+    func testAnEmptyThreadDoesNotLingerWhenItLeavesThePanel() async throws {
+        _ = paneRig()
+        let (controller, _, space, coordinator, thread) = try await pageWithThread("empty-thread")
+        let panes = controller.agentPaneController
+        controller.startAgentThread(.claude, task: "")
+        _ = await waitUntil(timeout: 8) { panes.panelThread?.isNewChat ?? false }
+        let empty = try XCTUnwrap(panes.panelThread)
+        XCTAssertTrue(empty.isNewChat)
+        XCTAssertTrue(panes.chat === coordinator)
+        XCTAssertEqual(panes.chats.count, 3)
+        panes.threadPane?.view?.composer.string = "Write the "
+        XCTAssertTrue(controller.projectPageEscape())
+        XCTAssertEqual(empty.phase, .closed)
+        XCTAssertEqual(panes.chats.count, 2, "its agent doesn't run on out of reach")
+
+        controller.startAgentThread(.claude, task: "")
+        _ = await waitUntil(timeout: 8) { panes.panelThread?.isNewChat ?? false }
+        controller.openProjectThread(ObjectIdentifier(thread))
+        XCTAssertTrue(panes.panelThread === thread)
+        XCTAssertEqual(panes.chats.count, 2)
+        XCTAssertEqual(ProjectSpaces.threads(in: space.id).count, 1)
+    }
+
     // MARK: Passing notes
 
     /// Reports and "ended" cards are one line each, with the agent's text untouched; the name opens the thread in the

@@ -104,7 +104,9 @@ struct ProjectNoteLine: Equatable {
                     found[index] = line
                 }
                 run = []  // what comes next is a new turn's
-            } else if let shared = run.first(where: { found[$0]?.kind == note.kind }), let thread = note.threads.first {
+            } else if let shared = run.last(where: { found[$0]?.kind == note.kind }), let thread = note.threads.first,
+                      // Asked twice: two lines, so neither question goes missing.
+                      note.kind != .asked || found[shared]?.threads.contains(where: { $0.isSame(thread) }) == false {
                 if let at = found[shared]?.threads.firstIndex(where: { $0.isSame(thread) }) {
                     found[shared]?.threads[at] = thread
                 } else {

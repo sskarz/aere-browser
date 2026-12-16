@@ -1651,7 +1651,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     func focusSelectedContent() {
         if isShowingAgentChat {
-            agentPaneController.focusComposer()
+            agentPaneController.focusLastComposer()
             return
         }
         if let note = selectedNoteID, let window {

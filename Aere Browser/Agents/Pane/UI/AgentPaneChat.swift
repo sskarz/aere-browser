@@ -787,6 +787,7 @@ final class AgentPaneChat {
             entries[entries.count - 1].from = item.from
         }
         savedEntryCount = entries.count
+        lastRestoredEntry = entries.last?.id
         if drawn { dirty.removeAll() } else { scheduleFlush() }
     }
 
@@ -796,6 +797,8 @@ final class AgentPaneChat {
         hadSavedEntries && !hasBeenReady && !changedSinceRestored && entries.dropFirst(savedEntryCount).allSatisfy { if case .notice = $0.kind { true } else { false } }
     }
     private var savedEntryCount = 0
+    /// The id of the last row that came from the saved chat.
+    private(set) var lastRestoredEntry: Int?
     /// The person renamed it, or one of its restored cards was answered.
     private var changedSinceRestored = false
     private var hasBeenReady = false

@@ -138,7 +138,10 @@ extension AgentPaneController {
     private func showSaved(_ entries: [ProjectChatRecord.Entry], in chat: AgentPaneChat) {
         chat.restoredEntries = ProjectChatStore.kinds(entries)
         chat.showSavedEntries(drawn: chat === self.chat || chat === panelThread)
-        if chat === self.chat { refreshAll() } else if chat === panelThread { threadPane?.refreshAll() }
+        if chat === self.chat { refreshAll() } else if chat === panelThread {
+            threadPane?.refreshAll()
+            threadPane?.restoreDraft()
+        }
     }
 
     // MARK: The project's page
@@ -267,6 +270,7 @@ extension AgentPaneController {
         guard let chat, let project = AereProjects.project(chat.projectSpaceID) else { return }
         pane.projectPage = .init(name: project.name, icon: project.icon, agent: "", isCoordinator: false, folderLine: "",
                                  isArchived: project.isArchived)
+        pane.composer.setAccessibilityLabel("Reply in \(BrowserWindowController.threadTitle(chat))")
         if project.isArchived {
             pane.composer.placeholder = "This project is archived. Unarchive it to carry on."
         } else if chat.phase == .ready || chat.phase == .resting {

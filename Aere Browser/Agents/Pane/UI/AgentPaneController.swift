@@ -150,16 +150,22 @@ final class AgentPaneController {
             return
         }
         guard chats.contains(where: { $0 === thread }) else { return }
+        watchFocus()
         madeThreadPane.showThread(thread)
     }
 
     private func showThread(_ thread: AgentPaneChat?) {
         guard thread !== chat else { return }
-        if let old = chat, let pane = view {
-            let typed = pane.composer.string
-            drafts[old.projectKey] = typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : typed
+        let old = chat
+        if let old, let pane = view {
+            let typed = pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : pane.composer.string
+            // (An empty thread that gives way to another one, with another agent say, takes its words along.)
+            if old.isNewChat { thread.map { if let typed { drafts[$0.projectKey] = typed } } } else { drafts[old.projectKey] = typed }
         }
         chat = thread
+        // (Review) A thread nobody wrote in has no row to come back to: it ends when it leaves the panel, as an empty new
+        // chat does.
+        if let old, old.isNewChat, old.phase != .closed { host?.closeChat(old, ask: false, reselect: false) }
         view?.closeMenu()
         view?.setPermissionCard(nil)
         view?.transcript.setWorking(phrase: nil, seconds: nil)
@@ -180,22 +186,35 @@ final class AgentPaneController {
         if thread.isOnScreen() { thread.markSeen() }
     }
 
+    /// (Review) A saved thread was put in the panel before it had its own key: what was typed for it comes back now.
+    func restoreDraft() {
+        guard let chat, let pane = view, pane.composer.string.isEmpty, let typed = drafts[chat.projectKey] else { return }
+        pane.composer.string = typed
+        pane.composer.needsDisplay = true
+        pane.composerDidChange()
+    }
+
     /// The pane's view as the panel's: no header of its own (the panel's thread bar is it), card paper, a thread's reading
     /// column. Its controls have identifiers of their own ("aere.threadPane.composer"): both panes are on screen.
     private func makeThreadView() -> AgentPaneView {
         let pane = makeView()
         pane.isInTab = true
         pane.isThreadPane = true
-        func rename(_ view: NSView) {
-            if view.accessibilityIdentifier().hasPrefix("aere.agentPane") {
-                let id = "aere.threadPane" + view.accessibilityIdentifier().dropFirst("aere.agentPane".count)
-                view.setAccessibilityIdentifier(id)
-                if view.identifier?.rawValue.hasPrefix("aere.agentPane") == true { view.identifier = NSUserInterfaceItemIdentifier(id) }
-            }
-            view.subviews.forEach(rename)
-        }
-        rename(pane)
+        nameAsThreadPane(pane)
         return pane
+    }
+
+    /// In the thread pane, "aere.agentPane.…" identifiers of `view` and what is in it become "aere.threadPane.…": its
+    /// controls, menus and question cards are never taken for the coordinator's. (The transcript's rows keep theirs, inside
+    /// `aere.threadPane.transcript`.)
+    private func nameAsThreadPane(_ view: NSView) {
+        guard isThreadPane else { return }
+        if view.accessibilityIdentifier().hasPrefix("aere.agentPane") {
+            let id = "aere.threadPane" + view.accessibilityIdentifier().dropFirst("aere.agentPane".count)
+            view.setAccessibilityIdentifier(id)
+            if view.identifier?.rawValue.hasPrefix("aere.agentPane") == true { view.identifier = NSUserInterfaceItemIdentifier(id) }
+        }
+        view.subviews.forEach(nameAsThreadPane)
     }
 
     /// The pane's chat is in view (its window's chat side, or the panel, shows it).
@@ -214,11 +233,34 @@ final class AgentPaneController {
 
     /// Esc in the window: the pane the keyboard is in has it (so it never stops the other one's turn).
     func escapePressed() -> Bool {
-        let covered = isDesk && browser?.projectDeskStorage?.showsOnlyPanel == true
-        if let threadPane, threadPane.chat != nil, threadPane.hasFocus || covered { return threadPane.handleEscape() }
+        // (Review) The panel fills the page: the coordinator is out of sight, so Esc never stops it.
+        if isDesk, browser?.projectDeskStorage?.showsOnlyPanel == true { return threadPane?.handleEscape() ?? false }
+        if let threadPane, threadPane.chat != nil, threadPane.hasFocus { return threadPane.handleEscape() }
         if handleEscape() { return true }
         guard let threadPane, threadPane.chat != nil, threadPane.isChatInView, !hasFocus else { return false }
         return threadPane.handleEscape()
+    }
+
+    /// (Review) The keyboard was last in the thread open in the panel, not in the coordinator's chat.
+    private(set) var wasInThread = false
+    private var focusWatch: NSKeyValueObservation?
+
+    /// Where typing goes back to when something over the page closes (the Command Bar, Find, the private lock): the
+    /// composer the keyboard was in, so words meant for a thread never land in the coordinator's.
+    func focusLastComposer() {
+        if wasInThread, let threadPane, threadPane.chat != nil, threadPane.isChatInView { return threadPane.focusComposer() }
+        focusComposer()
+    }
+
+    /// Watches which of the two chats has the keyboard (from when a thread first opens in the panel).
+    private func watchFocus() {
+        guard focusWatch == nil, let window = browser?.window else { return }
+        focusWatch = window.observe(\.firstResponder) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.threadPane?.hasFocus ?? false { self.wasInThread = true } else if self.hasFocus { self.wasInThread = false }
+            }
+        }
     }
 
     // MARK: Registry
@@ -582,7 +624,7 @@ final class AgentPaneController {
         // (PR 4) The coordinator chat's header and cards.
         pane.transcript.onCardAction = { [weak self] card, action in self?.cardAction(card, action) }
         pane.transcript.onCardWords = { [weak self] card, words in self?.cardWords(card, words) }
-        pane.transcript.onNotes = { [weak self] threads, row in self?.browser?.showNotes(threads, on: row) }
+        pane.transcript.onNotes = { [weak self] threads, row in self?.notesArrived(threads, row) }
         // (Agent experience PR A) "Change in Context" under a new project's composer.
         pane.onChangeInContext = { [weak self] in self?.browser?.showProjectContext() }
         return pane
@@ -659,6 +701,13 @@ final class AgentPaneController {
         observers = []
         statusTimer?.invalidate()
         statusTimer = nil
+    }
+
+    /// Notes between the coordinator and its threads are new on screen. (Review) Not a saved chat's, coming back.
+    private func notesArrived(_ threads: [ProjectNoteLine.Thread], _ row: ProjectNoteLineRow) {
+        let restored = chat?.lastRestoredEntry ?? -1
+        let new = threads.filter { $0.entry > restored }
+        if !new.isEmpty { browser?.showNotes(new, on: row) }
     }
 
     // MARK: State → view
@@ -1753,6 +1802,7 @@ final class AgentPaneController {
             guard let self, let chat, chat === self.chat else { return }
             chat.answerQuestion(requestID: requestID, words: words)
         }
+        nameAsThreadPane(card)
         pane.setPermissionCard(card)
     }
 
@@ -2147,7 +2197,10 @@ final class AgentPaneController {
               let choice = readyChoices.first(where: { $0.kind == kind })
                 ?? (host?.knownChoices ?? knownChoices).first(where: { $0.kind == kind && $0.isAvailable })
         else { return }
-        if isThreadPane {
+        if isThreadPane, chat.isNewChat {
+            // (Review) Nobody wrote in it yet: it starts again with this agent, with nothing to hand over.
+            browser?.startAgentThread(kind, task: "")
+        } else if isThreadPane {
             host?.switchAgent(of: chat, to: choice)
         } else if chat.isNewChat || chat.isNewCoordinatorBox {
             restartNewChat(with: choice)

@@ -566,8 +566,8 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 8) { controller.agentPaneController.threadPane?.view?.permissionCard?.request.question != nil }
         window.layoutIfNeeded()
         let paneCard = try XCTUnwrap(controller.agentPaneController.threadPane?.view?.permissionCard)
-        XCTAssertNotNil(driver.findView(identifier: "aere.agentPane.question.choice.0", in: window))
-        XCTAssertNotNil(driver.findView(identifier: "aere.agentPane.question.skip", in: window))
+        XCTAssertNotNil(driver.findView(identifier: "aere.threadPane.question.choice.0", in: window))
+        XCTAssertNotNil(driver.findView(identifier: "aere.threadPane.question.skip", in: window))
         let field = try XCTUnwrap(paneCard.otherField)
         field.stringValue = "Temporal"
         paneCard.pressSend()
