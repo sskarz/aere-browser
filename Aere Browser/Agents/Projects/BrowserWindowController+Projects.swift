@@ -325,7 +325,7 @@ extension BrowserWindowController {
         switch row.id {
         case .open(let key):
             guard let chat = ProjectSpaces.chat(key), let owner = ProjectSpaces.controller(of: chat) else { return }
-            AgentChatRemoval.close(chat, in: owner)
+            AgentChatRemoval.close(chat, in: owner, from: self)
         case .recent(let saved):
             AgentPaneClosedChats.add(saved.sessionID)
             noteClosedAgentChat(saved)
@@ -358,19 +358,29 @@ extension BrowserWindowController {
                                                  identifier: "aere.chatDelete")
         Self.lastChatDeleteConfirm = confirm
         let go = { [weak self, weak open] in
-            guard let self, let key = AgentChatRemoval.begin(kind: kind, sessionID: sessionID, title: title, profileID: profile,
-                                                            open: open, in: self) else { return }
+            guard let self else { return }
+            // (Review) A chat the agent can't reopen (no saved record) can't come back: no Undo is offered for it, and it
+            // goes at once.
+            let undoable = AgentChatRemoval.canBringBack(sessionID: sessionID, kind: kind)
+            guard let key = AgentChatRemoval.begin(kind: kind, sessionID: sessionID, title: title, profileID: profile,
+                                                   open: open, in: self) else { return }
             let shown = AgentAttentionCaption.singleLine(title, limit: 48)
-            self.showDeletedToast(shown.isEmpty ? "Deleted the chat" : "Deleted “\(shown)”", copies: []) {
-                AgentChatRemoval.undo(key)
+            let message = shown.isEmpty ? "Deleted the chat" : "Deleted “\(shown)”"
+            guard undoable else {
+                AgentChatRemoval.finish(key, askAgent: true)
+                self.rootView.pageNotice.show(message, kind: .saved)
+                return
             }
+            self.showDeletedToast(message, copies: []) { AgentChatRemoval.undo(key) }
         }
         if let answer = Self.testChatDeleteAnswer {
             if answer { go() }
             return
         }
         confirm.onDelete = go
-        guard !isTesting, let place = anchor, place.window != nil else { return }
+        // (Review) The row may have been made again while the menu was up: the Chats section stands in.
+        let section = rootView.sidebar.projectSection
+        guard !isTesting, let place = anchor?.window != nil ? anchor : (section.window != nil ? section : nil) else { return }
         confirm.show(relativeTo: place)
     }
 
@@ -384,11 +394,16 @@ extension BrowserWindowController {
     /// ⇧⌘T on the Agents side: the chat this window closed last opens again where it left off. False: none (or not on
     /// the Agents side), and ⇧⌘T reopens a tab as before.
     func reopenClosedAgentChat() -> Bool {
-        guard projectSide == .agents else { return false }
-        while let saved = closedAgentChats.popLast() {
-            // Deleted since, or already open again: the one before it.
-            if AgentChatRemoval.wasDeleted(saved.sessionID) { continue }
-            if ProjectSpaces.allChats.contains(where: { $0.agentSessionID == saved.sessionID && $0.phase != .closed }) { continue }
+        // (Review) Only over the plain chats: a page the agent opened, or a project's page, reopens a tab as before.
+        guard projectSide == .agents, openProjectID == nil, isShowingAgentChat else { return false }
+        let profile = currentSpace.profileID
+        // Deleted since, or already open again: dropped. Another profile's chats stay for its own Spaces.
+        closedAgentChats.removeAll { saved in
+            AgentChatRemoval.wasDeleted(saved.sessionID)
+                || ProjectSpaces.allChats.contains { $0.agentSessionID == saved.sessionID && $0.phase != .closed }
+        }
+        if let index = closedAgentChats.lastIndex(where: { $0.profileID == profile }) {
+            let saved = closedAgentChats.remove(at: index)
             AgentPaneClosedChats.remove(saved.sessionID)
             openSidebarChat(.init(id: .recent(saved), kind: saved.kind, title: recentTitleForReopen(saved), at: saved.savedAt ?? Date(),
                                   needsYou: false, isSelected: false))

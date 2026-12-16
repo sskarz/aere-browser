@@ -1107,7 +1107,7 @@ final class AgentPaneController {
     /// Chats too (nothing is deleted; see AgentChatRemoval).
     private func closeChatPressed() {
         guard let chat else { return }
-        if chat.projectSpaceID == nil, !chat.isNewChat { return AgentChatRemoval.close(chat, in: self) }
+        if chat.projectSpaceID == nil, !chat.isNewChat { return AgentChatRemoval.close(chat, in: self, from: browser) }
         closeChat(chat, ask: true)
     }
 
@@ -1117,7 +1117,7 @@ final class AgentPaneController {
     @discardableResult
     func closeShownChat() -> Bool {
         guard isDesk, let chat, chat.projectSpaceID == nil, !chat.isNewChat else { return false }
-        AgentChatRemoval.close(chat, in: self)
+        AgentChatRemoval.close(chat, in: self, from: browser)
         return true
     }
 
@@ -2146,6 +2146,11 @@ final class AgentPaneController {
                 browser?.rootView.pageNotice.show("That chat is open in another window.", kind: .problem)
                 return
             }
+            // (2026-12-16, review) A Recent row that wasn't refreshed yet never reopens a chat being deleted.
+            guard !AgentChatRemoval.wasDeleted(saved.sessionID) else {
+                browser?.rootView.pageNotice.show("That chat is being deleted. Press Undo to keep it.", kind: .problem)
+                return
+            }
             guard let choice = readyChoices.first(where: { $0.kind == saved.kind }) else { return }
             reopenedRecents += 1
             if let current = chat, current.isDisposableWhenEmpty, current.isNewChat { closeChat(current, ask: false, reselect: false) }
@@ -2698,6 +2703,11 @@ final class AgentPaneController {
             if open !== chat { select(open) }
             return
         }
+        // (2026-12-16, review) A chat being deleted (its Undo still showing) or deleted isn't opened again.
+        if AgentChatRemoval.wasDeleted(session.id) {
+            browser?.rootView.pageNotice.show("That chat is being deleted. Press Undo to keep it.", kind: .problem)
+            return
+        }
         // Never a second process on a session another window's chat is using (or is starting on).
         if Self.sessionInUse(session.id, besides: self) {
             pane.status = "open in another window"
@@ -2786,7 +2796,12 @@ enum AgentPaneFeature {
     /// Tests: closes every pane and resets the hooks.
     static func resetForTests() {
         routesExpandUnderTests = false
-        for controller in AgentPaneController.all { controller.close(animated: false) }
+        for controller in AgentPaneController.all {
+            controller.close(animated: false)
+            controller.browser?.closedAgentChats = []  // (2026-12-16) no test reopens another test's closed chat
+        }
+        AgentChatRemoval.resetForTests()
+        AereSettings.shared.defaults.removeObject(forKey: AgentPaneClosedChats.defaultsKey)
         AgentPaneChat.flushDelay = 1.0 / 60
         AgentPaneChat.smoothReveal = false
         AgentPaneChat.settlesStreamingText = false
