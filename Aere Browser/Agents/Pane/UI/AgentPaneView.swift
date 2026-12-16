@@ -378,6 +378,20 @@ final class AgentPaneView: ScribbleDrawnView {
     /// Recent. `chat`: a chat (before its first message, the new chat box).
     enum Mode { case newChat, chat, unavailable }
     var mode: Mode = .newChat { didSet { if mode != oldValue { closeMenu(); needsLayout = true } } }
+    /// (2026-12-16) `newChat` on a project's page whose coordinator is on its way: the saved chat (nil: still being read)
+    /// in the transcript, or the project's empty state, with the composer where it will be.
+    enum Opening: Equatable {
+        case history(ProjectChatRecord?)
+        case empty
+        static func == (a: Opening, b: Opening) -> Bool {
+            switch (a, b) {
+            case (.empty, .empty): true
+            case (.history(let a), .history(let b)): a?.key == b?.key && a?.updatedAt == b?.updatedAt
+            default: false
+            }
+        }
+    }
+    var opening: Opening? { didSet { if opening != oldValue { needsLayout = true } } }
     /// The off note shows "Turn on Agents" (Agents are switched off, rather than unavailable for another reason).
     var offersTurnOn = false { didSet { if offersTurnOn != oldValue { needsLayout = true } } }
     /// (2026-12-12) Shown in the page card as a tab (full width) instead of beside it.
@@ -637,10 +651,12 @@ final class AgentPaneView: ScribbleDrawnView {
         }
         // (Agents redesign PR 2) The new chat box: the heading, the composer under it, Recent under that. (PR A) On a
         // project's page the coordinator's box is the project's empty state.
-        let isBox = mode == .newChat || (mode == .chat && showsEmpty)
-        let isHero = onPage && isBox && page?.isCoordinator == true && mode == .chat
+        let opening = onPage && mode == .newChat ? opening : nil
+        let opensHistory = if case .history = opening { true } else { false }
+        let isBox = (mode == .newChat && !opensHistory) || (mode == .chat && showsEmpty)
+        let isHero = onPage && isBox && page?.isCoordinator == true && (mode == .chat || opening == .empty)
         var bottom = bodyBottom
-        let showsComposer = mode == .chat
+        let showsComposer = mode == .chat || opening != nil
         composerCard.isHidden = !showsComposer
         let side: CGFloat = 10
         // The part of the card the panel leaves (all of it unless a narrow window's panel lies over it).
@@ -668,7 +684,7 @@ final class AgentPaneView: ScribbleDrawnView {
             bottom -= h + 8
         }
         // Middle: the transcript, the new chat box, or the off note.
-        transcript.isHidden = mode != .chat || isBox
+        transcript.isHidden = (mode != .chat && !opensHistory) || isBox
         empty.isHidden = !isBox || isHero
         projectHero.isHidden = !isHero
         folderLineLabel.isHidden = !isHero || (page?.folderLine ?? "").isEmpty

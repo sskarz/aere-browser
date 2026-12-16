@@ -480,7 +480,7 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         XCTAssertFalse(cards(other).contains { $0.state == .making })
 
         // And one read back from disk.
-        XCTAssertEqual(ArtifactCards.settled(ArtifactCard(state: .making, title: "Old"), chat: other).state, .refused)
+        XCTAssertEqual(ArtifactCards.settled(ArtifactCard(state: .making, title: "Old"), chatKey: other.projectKey).state, .refused)
     }
 
     // MARK: Saved chats

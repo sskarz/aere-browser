@@ -55,7 +55,7 @@ extension AgentPaneController {
                                                                 firstMessage: (summary, "Aere · a summary of the chat so far")))
                 // (Review) The old record goes only once the new chat is there.
                 if let next {
-                    next.restoredEntries = ProjectChatStore.kinds(record.entries)
+                    showSaved(record.entries, in: next)
                     ProjectChatStore.remove(record.key)
                 } else {
                     select(nil)  // (2026-12-16) the window is full: the project's page says so, never over another chat
@@ -108,9 +108,7 @@ extension AgentPaneController {
         // Set before it starts (its start runs after this turn of the main actor).
         chat.projectKey = record.key
         chat.projectThreadNumber = record.number
-        chat.restoredEntries = ProjectChatStore.kinds(record.entries)
-        // (2026-12-16) Already on screen: not the empty box while its history is on the way.
-        if chat === self.chat { refreshEmpty() }
+        showSaved(record.entries, in: chat)
         if !record.entries.isEmpty {
             chat.summaryIfFresh = ProjectCoordinator.summary(of: record.entries, project: project.name, role: record.role)
         }
@@ -118,7 +116,28 @@ extension AgentPaneController {
         return chat
     }
 
+    /// (2026-12-16) A reopened chat's saved rows, drawn with it (never an empty box, or the agent's own replay, first).
+    private func showSaved(_ entries: [ProjectChatRecord.Entry], in chat: AgentPaneChat) {
+        chat.restoredEntries = ProjectChatStore.kinds(entries)
+        chat.showSavedEntries()
+        if chat === self.chat { refreshAll() }
+    }
+
     // MARK: The project's page
+
+    /// (2026-12-16) What the project's page shows while its coordinator isn't there yet (just after a relaunch Aere still
+    /// looks for the agents, or reads the saved chats): its saved history, or the project's own empty state. Never the
+    /// general new chat box. Nil: no project's page, or nothing is on its way (no agent ready, the window is full, the
+    /// coordinator is in another window): the box says so.
+    var openingPage: AgentPaneView.Opening? {
+        guard chat == nil, isDesk, let project = browser?.openProject, !threadBoxRequested, !coordinatorIsElsewhere,
+              AereSettings.shared.agentsEnabled, chats.count < Self.maxChats, isChatOnItsWay else { return nil }
+        guard ProjectChatStore.isLoaded else { return .history(nil) }
+        guard let record = ProjectChatStore.coordinatorRecord(in: project.id), !record.entries.isEmpty else {
+            return project.isArchived ? nil : .empty
+        }
+        return .history(record)
+    }
 
     /// (Agent experience PR A) A chat of the open project shown on its page: the page's header replaces the pane's own,
     /// and the coordinator's first box is the project's empty state ("What should we work on in Aere Docs?").
@@ -134,6 +153,12 @@ extension AgentPaneController {
             pane.projectPage = .init(name: project.name, icon: project.icon,
                                      agent: project.coordinator.map { AereAgent(kind: $0).displayName } ?? "", isCoordinator: true,
                                      folderLine: Self.folderLine(of: project), isArchived: project.isArchived)
+            switch openingPage {
+            case _ where project.isArchived: pane.composer.placeholder = "This project is archived. Unarchive it to carry on."
+            case .history: pane.composer.placeholder = "Message the coordinator…"
+            case .empty: pane.composer.placeholder = "What should we work on in \(project.name)?"
+            case nil: break
+            }
             return
         }
         let agent = chat.isCoordinator ? chat.choice.displayName

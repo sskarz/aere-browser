@@ -1240,6 +1240,7 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
     var titleText: String { titleLabel.stringValue }
     /// The title's and the time's frames, and how the title ends when it's too long (tests).
     var titleFrame: NSRect { titleLabel.frame }
+    var lineFrame: NSRect { lineLabel.frame }
     var timeFrame: NSRect { timeLabel.frame }
     var titleLineBreakMode: NSLineBreakMode? {
         let text = titleLabel.attributedStringValue

@@ -376,4 +376,161 @@ extension AgentPaneE2ETests {
         ProjectDeletion.finishThread(thread.projectKey)
         XCTAssertTrue(panes.chat === plain)
     }
+
+    // MARK: After a relaunch
+
+    /// What the pane's transcript draws, row by row.
+    private func drawnTexts(_ pane: AgentPaneView) -> String {
+        pane.transcript.rows.compactMap {
+            switch $0.entry.kind {
+            case .user(let text, _), .agent(let text), .notice(let text, _): text
+            default: nil
+            }
+        }.joined(separator: "\n")
+    }
+
+    /// Sanskar's report: a project opened after a relaunch flashed "What should we work on?", then the raw note Aere had
+    /// sent its agent, before the chat. The saved history is there from the first moment, and the replay never shows.
+    func testAReopenedProjectShowsItsHistoryAtOnceAndNeverTheReplay() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []
+        let (controller, window, space) = try coordinatorPageProject("no-flash")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Remember the plan")
+        let panes = controller.agentPaneController
+        let session = try XCTUnwrap(coordinator.agentSessionID)
+        let before = coordinator.entries.map(\.kind)
+        let note = "<untrusted nonce=\"0123456789abcdef\">\nA thread's report\n</untrusted nonce=\"0123456789abcdef\">"
+        for fails in [false, true] {
+            panes.close(animated: false)
+            await ProjectChatStore.flush()
+            ProjectChatStore.loadNow()
+            ProjectSpaces.resetForTests()
+            panes.forgetChoicesForTests()
+            rig.launcher.replay[session] = [(user: note, agent: "Replayed answer")]
+            rig.launcher.loadsFailAfterReplay = fails
+            rig.launcher.holdsChoices = true
+            rig.launcher.holdsLoads = true
+
+            // Aere still looks for the agents: the page has its history, not the general new chat box.
+            controller.openProjectPage(space.id)
+            window.layoutIfNeeded()
+            let pane = try paneView(controller)
+            XCTAssertNil(panes.chat)
+            assertPage(controller, window, space.id, "while the agents are looked for")
+            XCTAssertTrue(pane.empty.isHidden, "no \u{201C}What should we work on?\u{201D}")
+            XCTAssertTrue(pane.projectHero.isHidden)
+            XCTAssertFalse(pane.transcript.isHidden)
+            XCTAssertFalse(pane.composerCard.isHidden, "the composer is where it stays")
+            XCTAssertTrue(drawnTexts(pane).contains("Remember the plan"), drawnTexts(pane))
+
+            // The agent replays its session: none of it is drawn.
+            _ = await waitUntil(timeout: 3) { rig.launcher.isAskedForChoices }
+            rig.launcher.answerChoices()
+            _ = await waitUntil(timeout: 8) { rig.launcher.clients.last?.loaded == [session] }
+            try await Task.sleep(for: .milliseconds(100))
+            window.layoutIfNeeded()
+            let back = try XCTUnwrap(panes.chat)
+            XCTAssertEqual(back.phase, .starting)
+            XCTAssertEqual(back.entries.map(\.kind), before, "its own rows, the replay left out")
+            XCTAssertTrue(pane.empty.isHidden)
+            XCTAssertFalse(pane.transcript.isHidden)
+            XCTAssertTrue(drawnTexts(pane).contains("Remember the plan"), drawnTexts(pane))
+            XCTAssertFalse(drawnTexts(pane).contains("untrusted"), drawnTexts(pane))
+
+            rig.launcher.holdsLoads = false
+            _ = await waitUntil(timeout: 8) { back.phase == .ready }
+            XCTAssertEqual(back.phase, .ready)
+            XCTAssertEqual(Array(back.entries.map(\.kind).prefix(before.count)), before)
+            XCTAssertFalse(back.entries.contains { if case .user(let text, _) = $0.kind { text == note } else { false } })
+            XCTAssertFalse(back.entries.contains { if case .agent(let text) = $0.kind { text == "Replayed answer" } else { false } })
+            if fails {
+                // Its session couldn't be reopened: said once, after the history, and it carries on from a summary.
+                XCTAssertTrue(back.entries.contains { if case .notice(let text, _) = $0.kind { text.contains("starting from a summary") } else { false } })
+                XCTAssertTrue(back.entries.contains { $0.from == "Aere · a summary of this chat so far" })
+            } else {
+                XCTAssertEqual(back.entries.count, before.count)
+            }
+        }
+    }
+
+    func testANewProjectOpenedWhileAgentsAreLookedForShowsItsOwnEmptyPage() async throws {
+        let rig = paneRig()
+        let (controller, window, space) = try coordinatorPageProject("no-flash-new")
+        ProjectChatStore.loadNow()
+        rig.launcher.holdsChoices = true
+        controller.openProjectPage(space.id)
+        _ = await waitUntil(timeout: 3) { rig.launcher.isAskedForChoices && controller.projectDesk.panelVisible }
+        controller.refreshProjectDesk()
+        window.layoutIfNeeded()
+        let pane = try paneView(controller)
+        XCTAssertNil(controller.agentPaneController.chat)
+        XCTAssertTrue(pane.empty.isHidden, "not the general box")
+        XCTAssertFalse(pane.projectHero.isHidden, "the project's own empty page")
+        XCTAssertFalse(pane.composerCard.isHidden)
+        let hero = pane.projectHero.frame
+        let composer = pane.composerCard.frame
+        _ = await waitUntil(timeout: 3) { rig.launcher.isAskedForChoices }
+        rig.launcher.answerChoices()
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: space.id)?.phase == .ready }
+        window.layoutIfNeeded()
+        XCTAssertFalse(pane.projectHero.isHidden)
+        XCTAssertEqual(pane.projectHero.frame, hero, "nothing moves when the coordinator is there")
+        XCTAssertEqual(pane.composerCard.frame, composer)
+
+        // No agent is ready: the box with its line to Settings still comes up.
+        controller.agentPaneController.close(animated: false)
+        ProjectSpaces.resetForTests()
+        rig.launcher.choiceList = []
+        controller.agentPaneController.forgetChoicesForTests()
+        controller.openProjectPage(space.id)
+        _ = await waitUntil(timeout: 3) { controller.agentPaneController.choicesLoaded && pane.window != nil }
+        try await Task.sleep(for: .milliseconds(100))
+        window.layoutIfNeeded()
+        let without = try paneView(controller)
+        XCTAssertFalse(without.empty.isHidden)
+        XCTAssertFalse(without.empty.noAgentLink.isHidden)
+    }
+
+    // MARK: A thread's row
+
+    /// The whole row opens its thread (its preview took the click); its chips, menu and drag stay.
+    func testAThreadOpensFromItsTitlePreviewAndTime() async throws {
+        _ = paneRig()
+        let (controller, window, space) = try coordinatorPageProject("row-click")
+        window.setContentSize(NSSize(width: 1_440, height: 800))
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Remember the plan")
+        let panes = controller.agentPaneController
+        let choice = try XCTUnwrap(panes.readyChoices.first)
+        let thread = try XCTUnwrap(panes.startChat(choice, workplace: AgentChatWorkplace.none,
+                                                   project: AgentProjectStart(spaceID: space.id, firstMessage: ("Write a long enough line", nil)),
+                                                   shows: false))
+        _ = await waitUntil(timeout: 8) { thread.phase == .ready && thread.entries.count >= 2 }
+        let panel = controller.projectDesk.threadsPanel
+        for id in ["title", "preview", "time"] {
+            panes.select(coordinator)
+            controller.refreshProjectDesk()
+            window.layoutIfNeeded()
+            let row = try XCTUnwrap(panel.rows.first)
+            let target = try XCTUnwrap(["title": row.titleFrame, "preview": row.lineFrame, "time": row.timeFrame][id])
+            XCTAssertGreaterThan(target.width, 0, id)
+            driver.clickInWindow(at: row.convert(NSPoint(x: target.minX + 4, y: target.midY), to: nil), in: window)
+            _ = await waitUntil(timeout: 3) { panes.chat === thread }
+            XCTAssertTrue(panes.chat === thread, "a click on its \(id)")
+        }
+
+        // The chips take their own clicks, and the row's menu opens over the preview too.
+        let row = ProjectThreadsRowView()
+        row.frame = NSRect(x: 0, y: 0, width: 320, height: 90)
+        let holder = FlippedDrawnView(frame: row.frame)
+        holder.addSubview(row)
+        row.configure(ProjectThreadsModel.Row(id: .live(UUID()), kind: .claude, threadID: "t1", name: "Docs", agentName: "Claude Code",
+                                         line: "Wrote two pages", since: nil, group: .idle, question: nil, isSelected: false,
+                                         artifacts: 2), identifier: "aere.threads.row.0", query: "", ring: .none)
+        row.layoutSubtreeIfNeeded()
+        let chip = try XCTUnwrap(row.chipButtons.first)
+        let overChip = chip.convert(NSPoint(x: chip.bounds.midX, y: chip.bounds.midY), to: holder)
+        XCTAssertTrue(row.hitTest(overChip)?.isDescendant(of: chip) ?? false)
+        XCTAssertTrue(row.hitTest(NSPoint(x: row.lineFrame.midX, y: row.lineFrame.midY)) === row)
+        XCTAssertNil(row.hitTest(NSPoint(x: 500, y: 500)))
+    }
 }

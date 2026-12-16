@@ -49,6 +49,9 @@ final class FakePaneChatClient: AgentChatClient {
     /// `replay` (user, agent) pairs.
     var history: [AgentChatSessionSummary]?
     var replay: [String: [(user: String, agent: String)]] = [:]
+    /// The replay stays half-way while this is true; then the reopen fails, when asked to.
+    var holdsLoad: () -> Bool = { false }
+    var loadFailsAfterReplay = false
     private(set) var loaded: [String] = []
     private(set) var listCalls = 0
     /// (History fix) `listSessions` gets no answer while this is set (until the client closes).
@@ -116,6 +119,8 @@ final class FakePaneChatClient: AgentChatClient {
             emit(.userMessageChunk(turn.user))
             emit(.messageChunk(turn.agent))
         }
+        while holdsLoad(), !closed { try await Task.sleep(for: .milliseconds(10)) }
+        if loadFailsAfterReplay { throw AgentChatError.protocolError("Internal error") }
         emit(.historyLoaded)
         return id
     }
@@ -403,6 +408,10 @@ final class FakePaneLauncher: AgentPaneLaunching {
     var historyByKind: [AgentPaneAgentKind: [AgentChatSessionSummary]] = [:]
     var replay: [String: [(user: String, agent: String)]] = [:]
 
+    /// Set: a reopened session's replay stays half-way (what the pane shows meanwhile).
+    var holdsLoads = false
+    var loadsFailAfterReplay = false
+
     /// Set: `choices()` doesn't answer until `answerChoices()`.
     var holdsChoices = false
     private var heldChoices: [CheckedContinuation<Void, Never>] = []
@@ -480,6 +489,8 @@ final class FakePaneLauncher: AgentPaneLaunching {
         client.offeredCommands = commandsByKind[kind] ?? []
         client.history = historyByKind[kind]
         client.replay = replay
+        client.holdsLoad = { [weak self] in self?.holdsLoads ?? false }
+        client.loadFailsAfterReplay = loadsFailAfterReplay
         clients.append(client)
         return client
     }

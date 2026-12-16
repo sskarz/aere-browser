@@ -399,6 +399,12 @@ final class AgentPaneChat {
     /// (PR 4) Rows to show instead of the agent's own replay (a saved project chat: its cards are Aere's, the agent
     /// doesn't know them); shown first in a chat that starts again.
     var restoredEntries: [(kind: AgentPaneEntry.Kind, from: String?)]?
+    /// (2026-12-16) The saved rows are in (`showSavedEntries`), before the agent started: nothing it replays is drawn.
+    private var showsSavedEntries = false
+    private var hadSavedEntries = false
+    /// What the agent sends while its session is reopened is left out (the saved rows show instead). Its replay holds
+    /// Aere's own notes to it ("<untrusted nonce=…"), which nobody wrote here.
+    private var hidesReplay = false
     /// (PR 4) Sent as the first message when the saved session can't be reopened (what was said, shortened).
     var summaryIfFresh: String?
     /// (PR 97 review) Reopened from its record only to take a message (`message_thread`): if its agent can't start,
@@ -710,33 +716,42 @@ final class AgentPaneChat {
 
     /// (PR 4) Puts the saved rows in (once).
     private func installRestoredEntries() {
+        showSavedEntries()
+        guard showsSavedEntries else { return }
+        showsSavedEntries = false
+        // (Coordinator inbox) A reopened coordinator gets what was kept for it.
+        if isCoordinator { ProjectInbox.coordinatorReady(self) }
+    }
+
+    /// (2026-12-16) The saved rows, as soon as the chat is made (its agent takes a second or more to start).
+    func showSavedEntries() {
         guard let restored = restoredEntries else { return }
         restoredEntries = nil
+        showsSavedEntries = true
+        hadSavedEntries = !restored.isEmpty
         for item in restored {
-            var kind = item.kind
-            // (Review) A question card restored from disk stands for nothing that still waits.
-            if case .card(var card) = kind, case .permission(let t, let title, let request, let tool, let toolKind, let always, nil) = card.kind,
-               !ProjectCoordinator.isLive(card: card.id) {
-                card.kind = .permission(thread: t, threadTitle: title, requestID: request, tool: tool, toolKind: toolKind,
-                                        offersAlways: always, answer: "No longer asked (Aere restarted)")
-                kind = .card(card)
-            }
-            if case .card(var card) = kind, case .question(let t, let title, let request, let question, nil) = card.kind,
-               !ProjectCoordinator.isLive(card: card.id) {
-                card.kind = .question(thread: t, threadTitle: title, requestID: request, question: question,
-                                      answer: "No longer asked (Aere restarted)")
-                kind = .card(card)
-            }
-            if case .card(var card) = kind, case .artifact(let shown) = card.kind, shown.state == .making {
-                card.kind = .artifact(ArtifactCards.settled(shown, chat: self))
-                kind = .card(card)
-            }
-            appendEntry(kind)
+            appendEntry(Self.settled(item.kind, chatKey: projectKey))
             entries[entries.count - 1].from = item.from
         }
         scheduleFlush()
-        // (Coordinator inbox) A reopened coordinator gets what was kept for it.
-        if isCoordinator { ProjectInbox.coordinatorReady(self) }
+    }
+
+    /// A saved row as it stands after a relaunch.
+    static func settled(_ saved: AgentPaneEntry.Kind, chatKey: UUID) -> AgentPaneEntry.Kind {
+        guard case .card(var card) = saved else { return saved }
+        switch card.kind {
+        // (Review) A question card restored from disk stands for nothing that still waits.
+        case .permission(let t, let title, let request, let tool, let toolKind, let always, nil) where !ProjectCoordinator.isLive(card: card.id):
+            card.kind = .permission(thread: t, threadTitle: title, requestID: request, tool: tool, toolKind: toolKind,
+                                    offersAlways: always, answer: "No longer asked (Aere restarted)")
+        case .question(let t, let title, let request, let question, nil) where !ProjectCoordinator.isLive(card: card.id):
+            card.kind = .question(thread: t, threadTitle: title, requestID: request, question: question,
+                                  answer: "No longer asked (Aere restarted)")
+        case .artifact(let shown) where shown.state == .making:
+            card.kind = .artifact(ArtifactCards.settled(shown, chatKey: chatKey))
+        default: return saved
+        }
+        return .card(card)
     }
 
     var isNewChat: Bool {
@@ -795,13 +810,15 @@ final class AgentPaneChat {
         setPhase(.starting)
         // (PR 4) A project chat continued with another agent shows what was said first.
         if resume == nil {
-            let hadHistory = restoredEntries?.isEmpty == false
             installRestoredEntries()
             // (PR 97 review) A saved chat with no session to reopen carries on from its summary too.
-            if hadHistory, summaryIfFresh != nil {
+            if hadSavedEntries, summaryIfFresh != nil {
                 appendEntry(.notice(text: "This chat carries on in a new session, starting from a summary.", isProblem: false))
             }
+        } else {
+            showSavedEntries()
         }
+        defer { hidesReplay = false }
         guard AereSettings.shared.agentsEnabled else {
             return fail("Agents are switched off. Turn them on in Settings ▸ Agents.")
         }
@@ -872,6 +889,8 @@ final class AgentPaneChat {
             if let resume, info.canLoadSessions {
                 do {
                     isReplayingHistory = true
+                    // (PR 4) A saved project chat shows its own transcript (with Aere's cards) rather than the replay.
+                    hidesReplay = showsSavedEntries
                     // (Review) A saved folder that is gone (e.g. its own copy was removed) isn't sent: the chat's
                     // working folder is (nil = where the agent was started). Aere's own temporary folders are made again.
                     let cwd = resume.cwd.flatMap { path -> String? in
@@ -889,20 +908,16 @@ final class AgentPaneChat {
                         guard phase == .starting else { return }
                         restoreReplayedArtifacts()
                     }
-                    // (PR 4) A saved project chat shows its own transcript (with Aere's cards) rather than the replay.
-                    if restoredEntries != nil {
-                        dropReplayedEntries()
-                        installRestoredEntries()
-                    }
+                    installRestoredEntries()
                 } catch {
                     guard phase == .starting else { return }
                     // The process is gone: no new session either (the outer catch says why).
                     if case .closed = error as? AgentChatError { throw error }
                     await waitForQuietEvents()
                     endReplay()
-                    if restoredEntries != nil || summaryIfFresh != nil {
+                    if showsSavedEntries || summaryIfFresh != nil {
                         // (PR 4) A saved project chat: its history shows, and the agent carries on from a summary.
-                        dropReplayedEntries()
+                        if !showsSavedEntries { dropReplayedEntries() }
                         installRestoredEntries()
                         appendEntry(.notice(text: "\(choice.displayName) couldn't pick this chat up where it left off (\(Self.reopenReason(error, agent: choice.displayName))), so it carries on in a new session, starting from a summary.",
                                             isProblem: false))
@@ -923,7 +938,7 @@ final class AgentPaneChat {
                     if droppedStaleReplay { dropReplayedEntries() }
                 }
             } else {
-                if resume != nil, restoredEntries != nil || summaryIfFresh != nil {
+                if resume != nil, showsSavedEntries || summaryIfFresh != nil {
                     installRestoredEntries()
                     appendEntry(.notice(text: "\(choice.displayName) can't reopen its earlier chats, so it carries on in a new session, starting from a summary.",
                                         isProblem: false))
@@ -1714,7 +1729,7 @@ final class AgentPaneChat {
         eventsHandled += 1
         lastEventAt = .now
         guard phase != .closed else { return }
-        if isWaking {
+        if isWaking || hidesReplay {
             // (Project Spaces, step 1) The agent replays the transcript the chat already shows: only its settings,
             // commands, the end of the replay and a failure count.
             switch event {
