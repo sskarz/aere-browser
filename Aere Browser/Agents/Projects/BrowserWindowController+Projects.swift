@@ -467,8 +467,11 @@ extension BrowserWindowController {
                     self.openAgentPaneForProject()
                 }
                 let (place, notice) = await ProjectSpaces.workplaceSaying(for: current)
-                pane.replaceEmptyNewChat()
-                if pane.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: project.id, firstMessage: first)) != nil,
+                // (2026-12-16, review) Out of sight if the person moved on: it never opens its project in another Space.
+                let isStillHere = self.currentSpace.id == space.id && self.openProjectID == project.id
+                if isStillHere { pane.replaceEmptyNewChat() }
+                if pane.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: project.id, firstMessage: first),
+                                  shows: isStillHere) != nil,
                    let notice {
                     self.rootView.pageNotice.show(notice, kind: .info)
                 }

@@ -45,6 +45,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var projectDeskStorage: ProjectDeskView?
     /// (2026-12-16) This window had its look at whether it opened on a project's page.
     var showedFirstProjectPage = false
+    /// (2026-12-16) Which wait to show a project's page is the newest (`showProjectPageSoon`; selecting a tab ends it).
+    var projectPageRequests = 0
     /// (Flip side) The Tabs side's "Agent tabs" folder: its row's id (never a workspace item) and whether it is open.
     let agentTabsFolderRowID = UUID()
     /// The project Spaces whose "Agent tabs" folder is open in this window (each Space keeps its own).
@@ -486,6 +488,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// Selects a tab item of this Space (Today, pinned or favorite), waking it if it is unloaded — or (M6) an
     /// Easel, whose canvas then fills the page card.
     func selectTab(id: UUID) {
+        projectPageRequests += 1  // (2026-12-16, review) a tab asked for by name is never covered by a project's page
         if id == agentChatRowID {
             if agentChatTabOpen { showAgentChatTab() }
             return
@@ -513,6 +516,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
             switchToSpace(target)
         }
+        showTabsSide(forOwnTab: itemID)  // (2026-12-16, review) as `jumpToTab` does
         selectTab(id: itemID)
         return selectedItemID == itemID
     }

@@ -71,9 +71,9 @@ extension BrowserWindowController {
         guard projectSide == .agents, hasAgentPaneController else { return }
         let pane = agentPaneController
         if let project = openProject {
-            // "@agent" is starting a thread here: that one shows, not the coordinator first.
+            // "@agent" is starting a thread here, or + asked for one: that one shows, not the coordinator first.
             if pane.chat?.projectSpaceID != project.id {
-                if pane.isStartPending { pane.select(nil) } else { pane.showCoordinator(of: project) }
+                if pane.isStartPending || pane.threadBoxRequested { pane.select(nil) } else { pane.returnToCoordinator(of: project) }
             }
         } else if pane.chat == nil {
             pane.openForNewChat(animated: false)
@@ -86,14 +86,13 @@ extension BrowserWindowController {
     /// switch that goes on to show a tab (a link, a search result) shows that tab instead.
     func showProjectPageSoon() {
         guard projectSide == .agents, openProjectID != nil else { return }
-        let space = currentSpace.id, selected = selectedItemID
+        projectPageRequests += 1
+        let request = projectPageRequests, space = currentSpace.id, selected = selectedItemID
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, !self.isClosingWindow, self.currentSpace.id == space, self.selectedItemID == selected,
-                      self.projectSide == .agents, let project = self.openProject, !self.isShowingAgentChat else { return }
-                // Its coordinator is on screen in another window: that window isn't brought forward for this.
-                if let live = ProjectSpaces.coordinator(in: project.id), let owner = ProjectSpaces.controller(of: live)?.browser,
-                   owner !== self { return }
+                guard let self, !self.isClosingWindow, self.projectPageRequests == request,
+                      self.currentSpace.id == space, self.selectedItemID == selected,
+                      self.projectSide == .agents, self.openProject != nil, !self.isShowingAgentChat else { return }
                 self.setProjectSide(.agents)
             }
         }

@@ -188,9 +188,9 @@ final class AgentPaneEmptyView: FlippedView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// `noAgent`: no agent is ready (the line to Settings shows).
-    func show(noAgent: Bool) {
-        title.stringValue = Self.heading
+    /// `noAgent`: no agent is ready (the line to Settings shows). `heading`: said instead of the usual question.
+    func show(noAgent: Bool, heading: String? = nil) {
+        title.stringValue = heading ?? Self.heading
         noAgentLink.isHidden = !noAgent
         needsLayout = true
     }

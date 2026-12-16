@@ -67,6 +67,9 @@ final class AgentPaneController {
     private var deskWasBeside = false
     /// (2026-12-16) The desk took a chat the person has as a tab: leaving the Agents side makes it that tab again.
     private var deskWasTab = false
+    /// (2026-12-16, review) The chat the person had beside the page (or as a tab) when the desk took the pane: it is the
+    /// one there again afterwards, not the project's coordinator.
+    private weak var chatBeforeDesk: AgentPaneChat?
     /// (Agents redesign PR 2) What detection found last (every agent the pane knows), and the ones ready to chat.
     private(set) var knownChoices: [AgentPaneAgentChoice] = []
     /// The agents ready to chat (roster order): the detected ones, minus any that just said they aren't signed in
@@ -140,7 +143,10 @@ final class AgentPaneController {
             if browser.isShowingAgentChat { browser.leaveAgentChatTab() } else { browser.showAgentChatTab() }
             return
         }
-        if isOpen { putAway(animated: true) } else { open(animated: true) }
+        if isOpen { return putAway(animated: true) }
+        // (2026-12-16, review) On the Agents side with a project lit, the chat only ever opens as that project's page.
+        if let browser, browser.projectSide == .agents, browser.openProjectID != nil { return browser.setProjectSide(.agents) }
+        open(animated: true)
     }
 
     /// Whether another window's chat has the agent session `id`, or is starting on it.
@@ -217,6 +223,7 @@ final class AgentPaneController {
         } else {
             isDesk = true
             deskWasBeside = true
+            chatBeforeDesk = chat
         }
         browser.showAgentChatTab()
     }
@@ -233,6 +240,7 @@ final class AgentPaneController {
             // (2026-12-16) The chat is a tab the person placed: on the Agents side it is the desk too.
             isDesk = true
             deskWasTab = true
+            chatBeforeDesk = chat
             browser.showAgentChatTab()
         } else if !browser.isShowingAgentChat {
             browser.showAgentChatTab()
@@ -247,6 +255,7 @@ final class AgentPaneController {
             isDesk = false
             deskWasTab = false
             browser.leaveAgentChatTab()
+            giveBackChat()
             refreshAll()
             return
         }
@@ -263,6 +272,25 @@ final class AgentPaneController {
         let root = browser.rootView
         root.agentPaneWidth = AereSettings.shared.agentPaneWidth
         root.setAgentPane(pane, animated: false)
+        giveBackChat()
+    }
+
+    /// (2026-12-16, review) The pane is the person's again after the desk: a project's chat that came on screen there gives
+    /// way to the chat they had (or, if that one ended, their newest plain chat).
+    private func giveBackChat() {
+        let before = chatBeforeDesk
+        chatBeforeDesk = nil
+        guard chat == nil || chat?.projectSpaceID != nil else { return }
+        if let back = chats.first(where: { $0 === before }) ?? chats.last(where: { $0.projectSpaceID == nil }), back !== chat {
+            select(back)
+        }
+    }
+
+    /// (2026-12-16, review) The open project's coordinator is in another window: this window's page never starts an agent
+    /// by itself (+ still starts a thread here).
+    var coordinatorIsElsewhere: Bool {
+        guard isDesk, let project = browser?.openProjectID, let live = ProjectSpaces.coordinator(in: project) else { return false }
+        return !chats.contains { $0 === live }
     }
 
     /// (2026-12-12) The chat goes back beside the page; its tab row goes away. The chat goes on.
@@ -547,7 +575,7 @@ final class AgentPaneController {
             pane.mode = .newChat
             pane.titleLabel.stringValue = "Agent"
             pane.headerLogo.logo = nil
-            pane.empty.show(noAgent: choicesLoaded && readyChoices.isEmpty)
+            refreshEmpty()
             refreshWorkplace()
             loadChoices()
         }
@@ -603,7 +631,7 @@ final class AgentPaneController {
         knownChoices = list
         choicesLoaded = true
         if chat == nil {
-            pane.empty.show(noAgent: readyChoices.isEmpty)
+            refreshEmpty()
             pane.status = readyChoices.isEmpty ? "no agent ready" : "new chat"
             pane.needsLayout = true
             scheduleAutoStart()
@@ -621,6 +649,7 @@ final class AgentPaneController {
         Task { @MainActor [weak self] in
             guard let self, self.isOpen, !self.isClosing, self.chat == nil, self.pendingStarts == 0,
                   AereSettings.shared.agentsEnabled, self.chats.count < Self.maxChats,
+                  self.threadBoxRequested || !self.coordinatorIsElsewhere,
                   let choice = AgentPaneAgentPicking.defaultChoice(self.readyChoices, last: AgentPaneLastAgent.load())
             else { return }
             self.autoStarts += 1
@@ -752,6 +781,13 @@ final class AgentPaneController {
         if !shows, chats.count >= Self.maxChats, let box = chats.last(where: { $0.isNewChat }) {
             closeChat(box, ask: false, reselect: box === chat)
         }
+        // (2026-12-16, review) Coordinators nobody wrote to, left behind by looking at other projects, make room too.
+        if chats.count >= Self.maxChats, let box = chats.first(where: {
+            $0 !== chat && $0.isNewCoordinatorBox && $0.resume == nil && ($0.restoredEntries?.isEmpty ?? true) && $0.queuedMessages.isEmpty
+                && $0.attachments.pending.isEmpty
+        }) {
+            closeChat(box, ask: false, reselect: false)
+        }
         guard chats.count < Self.maxChats else {
             if isNewChatBox { dropCarriedAttachments() }
             browser?.rootView.pageNotice.show("A window holds \(Self.maxChats) chats at most. Close one to start another.", kind: .problem)
@@ -791,6 +827,7 @@ final class AgentPaneController {
             let stale = pickerProjectSpaceID != current.id || pickerProjectMode != current.singleFolder?.mode
             let picked = workplacePickerIsChecking || stale || current.singleFolder == nil ? nil : nextWorkplace
             let start = AgentProjectStart(spaceID: current.id, firstMessage: firstMessage)
+            let space = browser?.currentSpace.id
             pendingStarts += 1
             Task { [weak self] in
                 var (place, notice) = await ProjectSpaces.workplaceSaying(for: current, ownCopy: picked.map { $0.mode != .sameFolder })
@@ -800,11 +837,15 @@ final class AgentPaneController {
                 }
                 self?.pendingStarts -= 1
                 guard let self else { return }
-                guard self.mayStillStart(isNewChatBox: isNewChatBox) else {
+                // (2026-12-16, review) The person closed the project, or went to another Space, meanwhile: an empty box
+                // isn't started any more, and a thread with a message starts out of sight. Neither opens the project again.
+                let isStillHere = self.browser?.openProjectID == current.id && self.browser?.currentSpace.id == space
+                guard self.mayStillStart(isNewChatBox: isNewChatBox), isStillHere || !isNewChatBox else {
                     if isNewChatBox { self.dropCarriedAttachments() }
+                    if !isStillHere, self.chat == nil, self.choicesLoaded { self.scheduleAutoStart() }
                     return
                 }
-                if self.startChat(choice, model: model, workplace: place, project: start, shows: shows,
+                if self.startChat(choice, model: model, workplace: place, project: start, shows: shows && isStillHere,
                                   isNewChatBox: isNewChatBox) != nil, let notice {
                     self.browser?.rootView.pageNotice.show(notice, kind: .info)
                 }
@@ -1549,7 +1590,14 @@ final class AgentPaneController {
     /// The empty chat's suggestions show until the first message.
     private func refreshEmpty() {
         guard let pane = view else { return }
-        guard let chat else { pane.showsEmpty = false; return }
+        guard let chat else {
+            pane.showsEmpty = false
+            // (2026-12-16, review) A project's page whose coordinator is in another window says so (it starts nothing).
+            let elsewhere = coordinatorIsElsewhere && !threadBoxRequested
+            pane.empty.show(noAgent: !elsewhere && choicesLoaded && readyChoices.isEmpty,
+                            heading: elsewhere ? "The coordinator is open in another window. Click the project to go there." : nil)
+            return
+        }
         let wasEmpty = pane.showsEmpty
         pane.showsEmpty = chat.entries.isEmpty
         if pane.showsEmpty { pane.empty.show(noAgent: false) }

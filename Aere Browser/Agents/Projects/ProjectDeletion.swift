@@ -532,6 +532,18 @@ enum ProjectDeletion {
 
     private static func afterChange() {
         ProjectSpaces.changed()
-        for controller in AgentPaneController.all { controller.browser?.refreshProjectDesk() }
+        for controller in AgentPaneController.all {
+            controller.browser?.refreshProjectDesk()
+            guard let browser = controller.browser, controller.isOpen, !browser.isClosingWindow else { continue }
+            // (2026-12-16, review) The chat on screen went with it (or its project is back): what the sidebar has lit shows,
+            // never the deleted chat's last words.
+            if controller.isDesk {
+                if controller.chat == nil || controller.chat?.projectSpaceID != browser.openProjectID {
+                    browser.showOpenProjectOnAgentsSide()
+                }
+            } else if controller.chat == nil {
+                controller.select(nil)
+            }
+        }
     }
 }
