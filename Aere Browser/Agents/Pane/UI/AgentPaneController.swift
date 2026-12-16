@@ -1614,7 +1614,10 @@ final class AgentPaneController {
             card.optionsButton.isHidden = true
         } else {
             card.optionsButton.isHidden = false
-            card.optionsButton.title = others.prefix(2).map { Self.optionSummary($0) }.joined(separator: " · ")
+            // (2026-12-16) One setting on the chip: the thinking level when the agent has one (its other settings, such as
+            // Claude Code's fast mode, are in the same menu), so it never reads "Think: default · Fast mode: Off".
+            let shown = others.first { $0.category == "thought_level" } ?? others[0]
+            card.optionsButton.title = Self.optionSummary(shown)
             card.optionsButton.setAccessibilityValue(others.map { "\($0.id)=\($0.currentValue)" }.joined(separator: ","))
             card.optionsButton.isBusy = others.contains { chat?.changingOption == $0.id }
         }
@@ -1823,7 +1826,8 @@ final class AgentPaneController {
     /// transcript as Aere's message. Nothing is added to how the agent runs. The old chat stays in the strip.
     func switchAgent(of chat: AgentPaneChat, to choice: AgentPaneAgentChoice) {
         guard let browser else { return }
-        let from = "From your chat with \(chat.choice.displayName)"
+        // The transcript puts "From " in front of `from` itself (it read "From From your chat with …").
+        let from = "your chat with \(chat.choice.displayName)"
         // (PR 2 review) As Hand to: the note can be edited first, and the first time it says where the note goes.
         let told = chat.projectSpaceID.map { ProjectSpaces.hasToldAboutHandOff($0) }
             ?? AereSettings.shared.defaults.bool(forKey: Self.toldAboutSwitchKey)
