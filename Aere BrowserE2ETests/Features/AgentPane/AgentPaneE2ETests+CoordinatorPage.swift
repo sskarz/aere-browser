@@ -107,9 +107,9 @@ extension AgentPaneE2ETests {
         XCTAssertNil(controller.openProjectID, "a plain chat: no project is lit")
         XCTAssertFalse(controller.showsProjectPage)
 
-        // The strip over a plain chat lists plain chats only, and ending it never brings the coordinator up.
-        XCTAssertEqual(panes.stripChats.map(ObjectIdentifier.init), [ObjectIdentifier(plain)])
-        XCTAssertEqual(try paneView(controller).chatStrip.chips.count, 1)
+        // (2026-12-16) The header names the plain chat (not the agent), and ending another plain chat never brings the
+        // coordinator up.
+        XCTAssertEqual(try paneView(controller).titleLabel.stringValue, "A plain question")
         controller.newPlainChat()
         _ = await waitUntil(timeout: 8) { panes.chat !== plain && panes.chat?.phase == .ready }
         panes.endChat()
@@ -228,7 +228,7 @@ extension AgentPaneE2ETests {
             XCTAssertTrue(panes.isOpen)
             XCTAssertFalse(panes.isInTab, "beside the page again")
             XCTAssertTrue(panes.chat === plain)
-            XCTAssertTrue(try paneView(controller).showsChatStrip)
+            XCTAssertEqual(try paneView(controller).titleLabel.stringValue, "A plain question", "the header names it")
             controller.setProjectSide(.agents)
         }
     }

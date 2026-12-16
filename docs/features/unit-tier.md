@@ -112,7 +112,7 @@ Notable tests that stayed in E2E, and why:
 - The pane's chat tests in `+SessionHistory`, `+ProtocolKeys` and `+ProtocolQAKeys` (all but one): they switch Agents on, use `AgentServices.shared` or the socket.
 - `AgentPaneE2ETests.testTheLaunchersClientsPromiseTheTurnEndMarker`: it needs the pane UI support's 300-line in-process fake client.
 - `CommandBarHistoryE2ETests.testTheCursorStaysOnTheFirstRowWhenTheTopSiteArrives`: it builds a `CommandBarController` with its text field.
-- View tests (cursor nib, Command Bar rows, monitor cards, the pane's Markdown and chat strip) and every consolidated `scenario*` wrapper that drives windows (Capture, Easels, Importers, Space swipe / switch, Motion, Sidebar, Translation, Onboarding, Media and others).
+- View tests (cursor nib, Command Bar rows, monitor cards, the pane's Markdown and header) and every consolidated `scenario*` wrapper that drives windows (Capture, Easels, Importers, Space swipe / switch, Motion, Sidebar, Translation, Onboarding, Media and others).
 - Everything in the opt-in `Real*` classes.
 
 | Old (E2E) | New (unit) | File |

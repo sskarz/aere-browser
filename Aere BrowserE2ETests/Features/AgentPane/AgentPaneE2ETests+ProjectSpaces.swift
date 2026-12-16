@@ -315,24 +315,43 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(AgentThreadCommand.editDistance("claudia", "claude"), 2)
     }
 
-    /// (Play-test, beta 25) Two chats in a narrow pane both show (titles cut shorter) instead of "+1 more"; with many,
-    /// "+N more" still takes the rest.
-    func testTwoChatsInANarrowPaneBothShow() {
-        let strip = AgentPaneChatStrip(frame: NSRect(x: 0, y: 0, width: 300, height: AgentPaneChatStrip.height))
-        let ready = AgentPaneChatStatus(kind: .ready, line: "Ready")
-        func model(_ title: String, selected: Bool) -> AgentPaneChatChipModel {
-            AgentPaneChatChipModel(kind: .claude, title: title, status: ready, isSelected: selected, detail: nil)
-        }
-        strip.show([model("Fix the Safari export button for real this time", selected: true),
-                    model("Rewrite the Settings copy so people get it", selected: false)])
-        strip.layoutSubtreeIfNeeded()
-        XCTAssertEqual(strip.visibleCount, 2)
-        XCTAssertTrue(strip.moreButton.isHidden)
-        XCTAssertTrue(strip.chips.allSatisfy { !$0.isHidden && $0.frame.maxX <= 300.5 })
-        strip.show((0..<6).map { model("A long chat name number \($0)", selected: $0 == 0) })
-        strip.layoutSubtreeIfNeeded()
-        XCTAssertLessThan(strip.visibleCount, 6)
-        XCTAssertFalse(strip.moreButton.isHidden)
+    /// (2026-12-16, simpler chat header) No chat strip: the chat's name has the header's line to itself up to the
+    /// buttons, and the line under it is the folder (icon and name), "·", then the state. Without a folder (a project's
+    /// chats), only the state.
+    func testTheHeaderGivesTheChatsNameItsOwnLineAndTheFolderGoesUnderIt() {
+        let pane = AgentPaneView(frame: NSRect(x: 0, y: 0, width: 340, height: 600))
+        pane.mode = .chat
+        pane.offersHistory = true
+        pane.titleLabel.stringValue = "Fix the Safari export button for real this time"
+        pane.workplaceLine = "aere-site · own copy · aere/claude-3f2a"
+        pane.workplaceName = "aere-site"
+        pane.status = "working · 1:24"
+        pane.layoutSubtreeIfNeeded()
+        XCTAssertNil(pane.subviews.first { $0.identifier?.rawValue == "aere.agentPane.chats" }, "no chat strip")
+        let title = pane.titleLabel.frame, history = pane.historyButton.frame
+        XCTAssertLessThanOrEqual(title.maxX, history.minX, "the name stops before the buttons")
+        XCTAssertGreaterThan(title.width, 140, "a side pane leaves the name more than two words")
+        let folder = pane.workplaceButton
+        let folderX = folder.frame.minX
+        XCTAssertFalse(folder.isHidden)
+        XCTAssertEqual(folder.title, "aere-site", "the folder's name only")
+        XCTAssertEqual(folder.glyph, .folder)
+        XCTAssertTrue(folder.toolTip?.contains("own copy · aere/claude-3f2a") == true, folder.toolTip ?? "")
+        XCTAssertEqual(folder.accessibilityValue() as? String, "aere-site · own copy · aere/claude-3f2a")
+        XCTAssertGreaterThan(folder.frame.minY, title.maxY, "under the name")
+        XCTAssertFalse(pane.statusDot.isHidden)
+        XCTAssertGreaterThan(pane.statusLabel.frame.minX, folder.frame.maxX, "the state follows the folder")
+        XCTAssertEqual(pane.statusLabel.frame.midY, folder.frame.midY, accuracy: 2, "on the same line")
+        XCTAssertLessThanOrEqual(pane.statusLabel.frame.maxX, pane.bounds.width)
+        XCTAssertGreaterThanOrEqual(pane.transcript.frame.minY, folder.frame.maxY, "the chat starts under the line")
+
+        // No folder: only the state, where the folder would start.
+        pane.workplaceLine = nil
+        pane.workplaceName = nil
+        pane.layoutSubtreeIfNeeded()
+        XCTAssertTrue(pane.workplaceButton.isHidden)
+        XCTAssertTrue(pane.statusDot.isHidden)
+        XCTAssertEqual(pane.statusLabel.frame.minX, folderX, accuracy: 0.5)
     }
 
     func testAtAgentStartsAThreadWithItsTask() async throws {

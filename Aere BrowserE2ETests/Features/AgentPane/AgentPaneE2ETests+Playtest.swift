@@ -95,7 +95,7 @@ extension AgentPaneE2ETests {
         let (controller, window) = try paneWindow()
         let panes = controller.agentPaneController
 
-        // A chat in its own copy, one message, then closed by its ×: nothing changed, so the copy goes.
+        // A chat in its own copy, one message, then closed (Close Chat): nothing changed, so the copy goes.
         let first = try await playtestOpenCopyChat(project: project, controller: controller, window: window)
         let copy = try XCTUnwrap(first.workplace.copy)
         XCTAssertTrue(copy.path.hasPrefix(copies.path), copy.path)
@@ -104,7 +104,7 @@ extension AgentPaneE2ETests {
         let sessionID = try XCTUnwrap(first.agentSessionID)
         XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, sessionID)
         XCTAssertEqual(AgentPaneLastChat.load()?.cwd, copy.path, "the session ran in the copy")
-        paneClick(try paneFind("aere.agentPane.chatClose", in: window), in: window)
+        paneCloseChat(controller)
         let gone = await waitUntil(timeout: 10) { !FileManager.default.fileExists(atPath: copy.path) }
         XCTAssertTrue(gone, "the unused copy went")
 
@@ -129,7 +129,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(answered)
 
         // Closed again (copy removed again), then reopened from the history (the same start as the history menu's).
-        paneClick(try paneFind("aere.agentPane.chatClose", in: window), in: window)
+        paneCloseChat(controller)
         let goneAgain = await waitUntil(timeout: 10) { !FileManager.default.fileExists(atPath: copy.path) }
         XCTAssertTrue(goneAgain)
         let choice = try XCTUnwrap(panes.readyChoices.first { $0.kind == .claude })
@@ -139,7 +139,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(third.agentSessionID, sessionID, "\(playtestRows(third))")
         XCTAssertFalse(playtestRows(third).contains { $0.hasPrefix("notice:") }, "\(playtestRows(third))")
         XCTAssertEqual(third.workplace.copy?.path, copy.path)
-        paneClick(try paneFind("aere.agentPane.chatClose", in: window), in: window)
+        paneCloseChat(controller)
         _ = await waitUntil(timeout: 10) { !FileManager.default.fileExists(atPath: copy.path) }
     }
 
@@ -160,7 +160,7 @@ extension AgentPaneE2ETests {
         try await paneSend("stream please", controller: controller, window: window)
         _ = await paneWaitTurn(controller, timeout: 10)
         let sessionID = try XCTUnwrap(first.agentSessionID)
-        paneClick(try paneFind("aere.agentPane.chatClose", in: window), in: window)
+        paneCloseChat(controller)
         let gone = await waitUntil(timeout: 10) { !FileManager.default.fileExists(atPath: copy.path) }
         XCTAssertTrue(gone)
 
@@ -199,7 +199,7 @@ extension AgentPaneE2ETests {
             XCTAssertLessThanOrEqual(text.components(separatedBy: "couldn't").count - 1, 1, text)
             XCTAssertEqual(text.filter { $0 == "." }.count, 1, "one sentence: \(text)")
         }
-        paneClick(try paneFind("aere.agentPane.chatClose", in: window), in: window)
+        paneCloseChat(controller)
     }
 
     // MARK: 2. Quitting ends the agents
@@ -278,7 +278,7 @@ extension AgentPaneE2ETests {
 
         // The agent writes a file as it closes: the copy has a change by the time it is checked, so it is kept (asked).
         AgentPaneController.testCopyAnswer = false
-        paneClick(try paneFind("aere.agentPane.chatClose", in: window), in: window)
+        paneCloseChat(controller)
         let ended = await processIsGone(agent, timeout: 5)
         XCTAssertTrue(ended)
         let settled = await waitUntil(timeout: 10) {

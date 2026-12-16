@@ -460,10 +460,7 @@ final class AgentPaneController {
         }
         pane.empty.onOpenSettings = { Self.openAgentSettings() }
         pane.recentList.onPick = { [weak self] item in self?.recentPicked(item) }
-        // (Project Spaces, step 1) The chat strip, the folder line and "Work in".
-        pane.chatStrip.onSelect = { [weak self] index in self?.stripPicked(index) }
-        pane.chatStrip.onMore = { [weak self] in self?.openChatsMenu() }
-        pane.chatStrip.onClose = { [weak self] in self?.closeChatPressed() }
+        // (Project Spaces, step 1) The folder line and "Work in".
         pane.workplaceButton.target = self
         pane.workplaceButton.action = #selector(workplacePressed)
         pane.transcript.onOpenLink = { [weak self] url in self?.openLink(url) }
@@ -562,11 +559,10 @@ final class AgentPaneController {
             pane.mode = .unavailable
             pane.offersTurnOn = true
             pane.unavailableLabel.stringValue = "Agents are switched off. Turn them on to chat with a coding agent (Claude Code, Codex, Antigravity or Copilot) here. It's the same switch as Settings ▸ AI Agents ▸ Let AI agents use Aere."
-            pane.titleLabel.stringValue = "Agent"
+            pane.title = "Agent"
             pane.headerLogo.logo = nil
             pane.status = "off"
             pane.setExternalRows([])
-            pane.showsChatStrip = false
             refreshChips()
             return
         }
@@ -574,7 +570,7 @@ final class AgentPaneController {
         if let chat {
             pane.mode = .chat
             openingRecord = nil
-            pane.titleLabel.stringValue = chat.choice.displayName
+            pane.title = chatName(of: chat)
             pane.headerLogo.logo = AgentBrandLogo.forAgent(chat.choice.kind.rawValue)
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
             pane.plan.show(chat.plan)
@@ -584,7 +580,7 @@ final class AgentPaneController {
             showPermissionCard()
         } else {
             pane.mode = .newChat
-            pane.titleLabel.stringValue = "Agent"
+            pane.title = "Agent"
             pane.headerLogo.logo = nil
             refreshWorkplace()
             loadChoices()
@@ -592,7 +588,6 @@ final class AgentPaneController {
         }
         if !choicesLoaded, chat != nil { loadChoices() }
         refreshRecent()
-        refreshStrip()
         browser?.agentChatTabTitleChanged()
         refreshPhase()
         refreshChips()
@@ -707,7 +702,9 @@ final class AgentPaneController {
         wasRunning = running
         wasRunningChat = chat
         pane.isTurnRunning = chat?.isBusy ?? false
-        pane.workplaceLine = chat?.workplace.line
+        refreshWorkplaceLine()
+        // (2026-12-16) The header names the chat: its name changes with its first message.
+        if let chat { pane.title = chatName(of: chat) }
         let name = chat?.choice.displayName ?? "the agent"
         switch chat?.phase {
         case nil where AereSettings.shared.agentsEnabled && chats.count >= Self.maxChats:
@@ -752,7 +749,6 @@ final class AgentPaneController {
         pane.sendButton.isEnabled = (chat?.phase == .ready || chat?.phase == .resting) && !pane.composerCard.isArchivedOff
         refreshWorking()
         refreshEmpty()
-        refreshStrip()
         let ticking = running || chats.contains { $0.isRunning }
         if ticking, statusTimer == nil {
             statusTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -766,8 +762,6 @@ final class AgentPaneController {
 
     private var wasRunning = false
     private weak var wasRunningChat: AgentPaneChat?
-    /// The chats the open "Chats in this window" menu lists, in its order (a chat closing meanwhile doesn't shift a pick).
-    private var chatsMenuChats: [AgentPaneChat] = []
 
     /// The chat's turn is held on the person: a site permission or download card (or a hand-off) waits for an answer.
     var isWaitingForYou: Bool {
@@ -954,8 +948,6 @@ final class AgentPaneController {
         if shows {
             select(chat)
             view.map { browserWindowFocus($0.composer) }
-        } else {
-            refreshStrip()
         }
         ProjectSpaces.changed()
         Task { await chat.start() }
@@ -1079,8 +1071,6 @@ final class AgentPaneController {
             } else if view != nil {
                 select(nil)
             }
-        } else {
-            refreshStrip()
         }
         refreshSessions()
         ProjectSpaces.changed()
@@ -1101,14 +1091,6 @@ final class AgentPaneController {
         for chat in chats.reversed() { closeChat(chat, ask: false, reselect: false) }
         statusTimer?.invalidate()
         statusTimer = nil
-    }
-
-    /// The chat strip's × (the chat on screen). (2026-12-16) A plain chat is closed as a tab is: it leaves the sidebar's
-    /// Chats too (nothing is deleted; see AgentChatRemoval).
-    private func closeChatPressed() {
-        guard let chat else { return }
-        if chat.projectSpaceID == nil, !chat.isNewChat { return AgentChatRemoval.close(chat, in: self, from: browser) }
-        closeChat(chat, ask: true)
     }
 
     /// (2026-12-16) ⌘W on the Agents side: the plain chat on screen closes (it leaves the sidebar's Chats; the agent keeps
@@ -1134,8 +1116,9 @@ final class AgentPaneController {
         AgentPaneChatStatus.of(chat, needsYou: needsYou(chat))
     }
 
-    /// A chat's name in the strip: its first message, else the agent's name (numbered when several have none).
-    func stripTitle(of chat: AgentPaneChat) -> String {
+    /// A chat's name (the header, the sidebar's Chats, Recent): its first message, else the agent's name (numbered when
+    /// several have none).
+    func chatName(of chat: AgentPaneChat) -> String {
         if let title = chat.title, !title.isEmpty { return title }
         // (2026-12-16) Numbered among the chats listed with it only: a project's untitled coordinator made the one plain
         // chat beside it "Antigravity 2".
@@ -1144,40 +1127,10 @@ final class AgentPaneController {
         return "\(chat.choice.displayName) \(n + 1)"
     }
 
-    private func chipModel(_ chat: AgentPaneChat) -> AgentPaneChatChipModel {
-        var details: [String] = []
-        if let bytes = chat.memoryFootprint { details.append("Uses about \(AgentProcessMemory.text(bytes))") }
-        if let line = chat.workplace.line { details.append(line) }
-        return AgentPaneChatChipModel(kind: chat.choice.kind, title: stripTitle(of: chat), status: status(of: chat),
-                                      isSelected: chat === self.chat, detail: details.isEmpty ? nil : details.joined(separator: " · "))
-    }
-
-    /// The strip shows whenever the window has a chat (its × is how a chat ends; New Chat keeps it going).
-    private func refreshStrip() {
-        guard let pane = view else { return }
-        // (PR 97 review) Not on a project's page or its threads: the threads panel beside them replaces the strip.
-        let inProject = chat?.projectSpaceID != nil && browser?.openProject?.id == chat?.projectSpaceID
-        // (2026-12-16) Only the empty new chat box: nothing to switch to or close (its × only made another box).
-        let shows = AereSettings.shared.agentsEnabled && stripChats.contains { !$0.isNewChat } && !inProject
-        pane.showsChatStrip = shows
-        if shows { pane.chatStrip.show(stripChats.map(chipModel)) }
-    }
-
-    /// (2026-12-16) The chats listed together: a project's coordinator and threads are never among the plain chats (they
-    /// are on the project's page), nor the other way round.
-    var stripChats: [AgentPaneChat] { chats.filter { $0.projectSpaceID == chat?.projectSpaceID } }
-
-    private func stripPicked(_ index: Int) {
-        let listed = stripChats
-        guard listed.indices.contains(index), let place = chats.firstIndex(where: { $0 === listed[index] }) else { return }
-        selectChat(at: place)
-    }
-
-    /// A chat that isn't on screen changed: only its chip (and the window's clock) follow.
+    /// A chat that isn't on screen changed: only Recent (and the window's clock) follow.
     private func otherChatChanged(_ chat: AgentPaneChat, _ change: AgentPaneChat.Change) {
         switch change {
         case .phase, .permission:
-            refreshStrip()
             if view?.showsEmpty == true || self.chat == nil { refreshRecent() }
             if chat.isRunning, statusTimer == nil, view != nil { refreshPhase() }
             // (Review) A turn in the background ended: its tabs stop saying the agent is browsing.
@@ -1188,38 +1141,23 @@ final class AgentPaneController {
         }
     }
 
-    /// "+N more": every chat of this window with its state; picking one shows it.
-    private func chatsMenuItems() -> [AgentPaneMenuItem] {
-        var items: [AgentPaneMenuItem] = [.heading("Chats in this window")]
-        chatsMenuChats = stripChats
-        for (index, chat) in chatsMenuChats.enumerated() {
-            var item = AgentPaneMenuItem(kind: .choice, id: "aere.agentPane.chats.item.\(index)", title: stripTitle(of: chat),
-                                         detail: status(of: chat).line)
-            item.isOn = chat === self.chat
-            items.append(item)
-        }
-        let slots = AgentRunSlots.shared
-        items.append(.note("\(slots.limit) can work at once on this Mac. More wait their turn."))
-        return items
-    }
-
-    private func openChatsMenu() {
+    /// (2026-12-16) The line under the chat's name: a plain chat's folder ("aere-browser"; the tooltip has the whole
+    /// line). A project's chats show none: the project's settings say where its chats work.
+    private func refreshWorkplaceLine() {
         guard let pane = view else { return }
-        if openMenuName == "chats" { pane.closeMenu(); return }
-        let menu = AgentPaneMenuView(name: "chats", items: chatsMenuItems())
-        menu.onPick = { [weak self] item in self?.menuPicked(item) }
-        pane.openMenu(menu, from: pane.chatStrip.moreButton)
-        openMenuName = "chats"
+        let plain = chat.flatMap { $0.projectSpaceID == nil ? $0 : nil }
+        pane.workplaceLine = plain?.workplace.line
+        pane.workplaceName = plain?.workplace.folderName
     }
 
-    /// The folder line: the chat's folder (or copy) in Finder.
+    /// The folder line: (2026-12-16) opens the chat's folder (or its copy) in Finder, showing what's in it.
     @objc private func workplacePressed() {
         guard let folder = chat?.workplace.workingFolder else { return }
         revealedFolders += 1
-        if Self.testRevealsInFinder { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+        if Self.testRevealsInFinder { NSWorkspace.shared.open(folder) }
     }
 
-    /// Folders shown in Finder from the folder line (tests), and whether Finder really opens (off under tests).
+    /// Folders opened in Finder from the folder line (tests), and whether Finder really opens (off under tests).
     private(set) var revealedFolders = 0
     static var testRevealsInFinder = true
 
@@ -1406,8 +1344,9 @@ final class AgentPaneController {
         if let pane = view {
             if inNewBox, workplacePickerIsChecking, let name = nextWorkplace.folderName {
                 pane.workplaceLine = "\(name) · checking…"
+                pane.workplaceName = pane.workplaceLine
             } else {
-                pane.workplaceLine = chat?.workplace.line
+                refreshWorkplaceLine()
             }
         }
         guard openMenuName == "workIn" else { return }
@@ -1577,7 +1516,6 @@ final class AgentPaneController {
         case .permission:
             showPermissionCard()
             refreshWorking()
-            refreshStrip()
         }
     }
 
@@ -2113,7 +2051,7 @@ final class AgentPaneController {
         for open in chats.reversed() where open !== chat && open.projectSpaceID == project && !open.isNewChat {
             var state = status(of: open).line
             if open.hasUnseenFinish { state = "Ready to review ✓" }
-            items.append(AgentPaneRecentItem(kind: open.choice.kind, title: stripTitle(of: open), state: state,
+            items.append(AgentPaneRecentItem(kind: open.choice.kind, title: chatName(of: open), state: state,
                                              target: .open(ObjectIdentifier(open))))
         }
         let ready = Set(readyChoices.map(\.kind))
@@ -2291,14 +2229,6 @@ final class AgentPaneController {
                let kind = AgentPaneAgentKind(rawValue: String(item.id.dropFirst("aere.agentPane.agent.".count))) {
                 pane.closeMenu()
                 agentPicked(kind)
-                return
-            }
-            if item.id.hasPrefix("aere.agentPane.chats.item."), let index = Int(item.id.dropFirst("aere.agentPane.chats.item.".count)) {
-                pane.closeMenu()
-                if chatsMenuChats.indices.contains(index), let picked = chats.firstIndex(where: { $0 === chatsMenuChats[index] }) {
-                    selectChat(at: picked)
-                }
-                chatsMenuChats = []
                 return
             }
             if let picked = historyRows[item.id] {

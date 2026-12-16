@@ -3,8 +3,9 @@
 //  Aere Browser
 //
 //  (M18 Phase 5, pane-ui) The Agent pane's views (`aere.agentPane`): a card beside the page card, drawn in Scribble.
-//  Top to bottom: the header (agent name and state, chat history `aere.agentPane.history`, open as a tab / back to the
-//  side `aere.agentPane.placement`, New Chat `aere.agentPane.newChat`, close `aere.agentPane.close`), other agents'
+//  Top to bottom: the header (the agent's logo and the chat's name, chat history `aere.agentPane.history`, open as a tab /
+//  back to the side `aere.agentPane.placement`, New Chat `aere.agentPane.newChat`, close `aere.agentPane.close`; under the
+//  name, the chat's folder `aere.agentPane.workplace` and its state `aere.agentPane.status`), other agents'
 //  sessions (MCP / command line) as condensed rows, then the chat: the transcript, the plan, the permission card and
 //  the composer card (`AgentPaneComposerView`: files, context tokens, message, + menu, the agent / model / permissions / thinking
 //  chips, Send / Stop). (Agents redesign PR 2) There is no agent chooser: before the first message the chat is
@@ -318,9 +319,22 @@ final class AgentPaneView: ScribbleDrawnView {
     // Header
     /// (2026-12-12) The chat's agent logo before its name.
     let headerLogo = AgentBrandLogoView(logo: nil, size: 20)
+    /// (2026-12-16) The chat's name (as in the sidebar's Chats), not the agent's: the logo says which agent.
     let titleLabel = AgentPaneRowView.label("Agent", font: AereTheme.nsTitleFont(size: 15, weight: .bold), selectable: false)
     let statusLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11), swatch: .inkSecondary, selectable: false)
-    /// (2026-12-14) The header's state ("working · 1:24"); a change lays the header out again (the title gives it room).
+    /// (2026-12-16) "·" between the folder and the state.
+    let statusDot = AgentPaneRowView.label("·", font: AereTheme.nsBodyFont(size: 11), swatch: .inkSecondary, selectable: false)
+    /// (2026-12-16) The header's name; a change lays the header out again (and moves the underline).
+    var title: String {
+        get { titleLabel.stringValue }
+        set {
+            guard newValue != titleLabel.stringValue else { return }
+            titleLabel.stringValue = newValue
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+    /// (2026-12-14) The state under the name ("working · 1:24"); a change lays the header out again.
     var status: String {
         get { statusLabel.stringValue }
         set {
@@ -339,20 +353,20 @@ final class AgentPaneView: ScribbleDrawnView {
     let unavailableLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5), swatch: .inkSecondary, selectable: false)
     /// (2026-12-11) Under the off note: switches Agents on right here (the same switch as Settings ▸ Agents).
     let turnOnButton = ScribbleNSButton(frame: .zero)
-    /// (Project Spaces, step 1) The chats of this window, under the header (`showsChatStrip`).
-    let chatStrip = AgentPaneChatStrip(frame: .zero)
-    /// (Project Spaces, step 1) Where the chat on screen works ("aere-browser · own copy · aere/claude-3f2a"); a click
-    /// shows the folder in Finder.
+    /// (Project Spaces, step 1) Where the chat on screen works: (2026-12-16) a folder icon and the folder's name under
+    /// the chat's name; a click opens the folder in Finder. The tooltip has the whole line (own copy and its branch).
     let workplaceButton = AgentPaneLinkButton(frame: .zero)
-    var showsChatStrip = false { didSet { if showsChatStrip != oldValue { needsLayout = true } } }
-    /// The chat on screen's folder line (nil: no line).
-    var workplaceLine: String? {
-        didSet {
-            guard workplaceLine != oldValue else { return }
-            workplaceButton.title = workplaceLine ?? ""
-            workplaceButton.setAccessibilityValue(workplaceLine ?? "")
-            needsLayout = true
-        }
+    /// The chat on screen's folder and how it works there ("aere-browser · own copy · aere/claude-3f2a"; nil: no folder).
+    var workplaceLine: String? { didSet { if workplaceLine != oldValue { refreshWorkplaceButton() } } }
+    /// The folder's name the line shows ("aere-browser"; nil: the whole `workplaceLine`).
+    var workplaceName: String? { didSet { if workplaceName != oldValue { refreshWorkplaceButton() } } }
+
+    private func refreshWorkplaceButton() {
+        let line = workplaceLine ?? ""
+        workplaceButton.title = line.isEmpty ? "" : (workplaceName ?? line)
+        workplaceButton.setAccessibilityValue(line)
+        workplaceButton.toolTip = line.isEmpty || line == workplaceButton.title ? "Open in Finder" : "Open in Finder\n\(line)"
+        needsLayout = true
     }
     let transcript = AgentPaneTranscriptView(frame: .zero)
     /// (Agents redesign PR 2) The new chat box's heading, and "Recent" under the box.
@@ -424,6 +438,9 @@ final class AgentPaneView: ScribbleDrawnView {
     private var cardRect: NSRect = .zero
 
     static let headerHeight: CGFloat = 46
+    /// (2026-12-16) The line under the name (folder and state): its top, and where the body starts under it.
+    static let headerLineY: CGFloat = 40
+    static let headerBottom: CGFloat = 62
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -446,8 +463,10 @@ final class AgentPaneView: ScribbleDrawnView {
         turnOnButton.seed = AereTheme.seed(for: "aere.agentPane.turnOn")
         turnOnButton.refusesFirstResponder = true
         ScribbleLabels.identify(turnOnButton, "aere.agentPane.turnOn", label: "Turn on Agents")
-        workplaceButton.toolTip = "Show in Finder"
+        workplaceButton.toolTip = "Open in Finder"
+        workplaceButton.glyph = .folder
         ScribbleLabels.identify(workplaceButton, "aere.agentPane.workplace", label: "Where this chat works")
+        statusDot.setAccessibilityElement(false)
         menuShield.onClick = { [weak self] in self?.closeMenu() }
         projectHero.isHidden = true
         folderLineLabel.lineBreakMode = .byTruncatingMiddle
@@ -460,7 +479,7 @@ final class AgentPaneView: ScribbleDrawnView {
         changeInContextButton.isHidden = true
         ScribbleLabels.identify(changeInContextButton, "aere.project.empty.changeInContext", label: "Change in Context")
 
-        [projectHero, folderLineLabel, changeInContextButton, headerLogo, titleLabel, statusLabel, historyButton, placementButton, newChatButton, closeButton, chatStrip, workplaceButton,
+        [projectHero, folderLineLabel, changeInContextButton, headerLogo, titleLabel, statusLabel, historyButton, placementButton, newChatButton, closeButton, workplaceButton, statusDot,
          unavailableLabel, turnOnButton, transcript, empty, recentList, plan, composerCard].forEach(addSubview)
         registerForDraggedTypes(AgentPaneAttachmentStore.pasteboardTypes)
     }
@@ -536,7 +555,7 @@ final class AgentPaneView: ScribbleDrawnView {
             // (Agents redesign PR 2) In the new chat box the composer sits high: a menu that doesn't fit above it drops
             // below it instead.
             let wanted = menu.height(forWidth: width)
-            let above = composerCard.frame.minY - Self.headerHeight - 10
+            let above = composerCard.frame.minY - Self.headerBottom - 10
             let below = bounds.height - composerCard.frame.maxY - 10
             if wanted > above, below > above {
                 let x = min(max(8, a.minX - 4), bounds.width - width - 10)
@@ -548,7 +567,7 @@ final class AgentPaneView: ScribbleDrawnView {
             a.size.height = 0
         }
         // (2026-12-12) A header button's menu (history) drops down below the header instead of rising off the top; so
-        // do the chat strip's and the picker's "Work in" menus (anything in the top half of the pane).
+        // does anything else in the top half of the pane.
         if a.maxY <= Self.headerHeight || (!a.isEmpty && a.midY < bounds.height / 2 && !anchor.isDescendant(of: composerCard)) {
             let top = a.maxY + 6
             let height = min(menu.height(forWidth: width), max(80, bounds.height - top - 10))
@@ -557,7 +576,7 @@ final class AgentPaneView: ScribbleDrawnView {
             menuShield.frame = bounds
             return
         }
-        let height = min(menu.height(forWidth: width), max(80, a.minY - Self.headerHeight - 6))
+        let height = min(menu.height(forWidth: width), max(80, a.minY - Self.headerBottom - 6))
         let x = min(max(8, a.minX - 4), bounds.width - width - 10)
         menu.frame = NSRect(x: x, y: a.minY - 6 - height, width: width, height: height)
         menuShield.frame = bounds
@@ -621,29 +640,28 @@ final class AgentPaneView: ScribbleDrawnView {
         let leftmostButton = historyButton.isHidden ? placementButton.frame.minX : historyButton.frame.minX
         let logoWidth: CGFloat = headerLogo.isHidden ? 0 : 26
         headerLogo.frame = NSRect(x: left + pad, y: 12, width: 20, height: 20)
+        // (2026-12-16) The name has the line to itself, up to the buttons (the state moved under it: beside it, a side
+        // pane left the name two words).
         let titleX = left + pad + logoWidth
         let titleWidth = max(20, leftmostButton - 8 - titleX)
-        // The status sits beside the title, clear of the title's underline.
-        // (2026-12-14) The status keeps room for "working · 1:24" (in a narrow side pane it wrapped and showed only
-        // "working ·"); the title gives way first, down to a short stub.
-        let statusWanted = min(110, ceil(statusLabel.attributedStringValue.size().width) + 4)
-        let titleRoom = max(min(titleWidth * 0.7, 60), titleWidth - 6 - statusWanted)
-        let titleText = min(titleRoom, ceil(titleLabel.attributedStringValue.size().width) + 6)
-        titleLabel.frame = NSRect(x: titleX, y: 12, width: titleText, height: 20)
-        statusLabel.frame = NSRect(x: titleX + titleText + 6, y: 16, width: max(0, titleWidth - titleText - 6), height: 15)
-        var y = onPage ? 12 : Self.headerHeight
-        let bodyBottom = cardRect.maxY - (onPage ? 16 : 10)
-        // (Project Spaces, step 1) The window's chats, then where the chat on screen works.
-        chatStrip.isHidden = !showsChatStrip || mode == .unavailable || onPage
-        if !chatStrip.isHidden {
-            chatStrip.frame = NSRect(x: left + pad - 2, y: y - 6, width: inner + 4, height: AgentPaneChatStrip.height)
-            y += AgentPaneChatStrip.height - 2
-        }
+        titleLabel.frame = NSRect(x: titleX, y: 12, width: min(titleWidth, ceil(titleLabel.attributedStringValue.size().width) + 6), height: 20)
+        // Under the name: the folder (a project's chats have none), "·", then the state.
+        let lineY = Self.headerLineY
         workplaceButton.isHidden = mode != .chat || (workplaceLine ?? "").isEmpty || onPage
+        var lineX = left + pad
         if !workplaceButton.isHidden {
-            workplaceButton.frame = NSRect(x: left + pad, y: y - 4, width: min(inner, workplaceButton.textWidth + 4), height: 18)
-            y += 18
+            let width = min(workplaceButton.textWidth + 4, max(60, (inner - 20) * 0.6))
+            workplaceButton.frame = NSRect(x: lineX, y: lineY, width: width, height: 18)
+            lineX += width + 3
         }
+        statusDot.isHidden = workplaceButton.isHidden || statusLabel.stringValue.isEmpty || onPage
+        if !statusDot.isHidden {
+            statusDot.frame = NSRect(x: lineX, y: lineY + 1.5, width: 8, height: 15)
+            lineX += 11
+        }
+        statusLabel.frame = NSRect(x: lineX, y: lineY + 1.5, width: max(0, left + pad + inner - lineX), height: 15)
+        var y = onPage ? 12 : Self.headerBottom
+        let bodyBottom = cardRect.maxY - (onPage ? 16 : 10)
         // Other agents' sessions
         for row in externalRows {
             let h = row.height(forWidth: inner)

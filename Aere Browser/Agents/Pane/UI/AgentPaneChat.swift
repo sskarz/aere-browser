@@ -286,7 +286,7 @@ final class AgentPaneChat {
     let resumeIsLastChat: Bool
     /// (Project Spaces, step 1) Where the agent works: no folder, the picked folder, or its own copy (made in `start`).
     private(set) var workplace: AgentChatWorkplace
-    /// (Project Spaces, step 1) The chat's name in the pane's chat strip: its first message (or the reopened chat's
+    /// (Project Spaces, step 1) The chat's name (the pane's header, the sidebar's Chats): its first message (or the reopened chat's
     /// title), one line.
     private(set) var title: String?
     /// (Project Spaces, step 1) What `.starting` is doing, for the status line ("making its own copy…").
@@ -801,19 +801,6 @@ final class AgentPaneChat {
         guard let pid = client?.processIdentifier, pid > 0 else { return nil }
         return pid
     }
-
-    /// (Project Spaces, step 1) The memory the agent's program (and what it runs) uses now, nil when it isn't running.
-    /// (Nightly review) Read at most every 10 s: the strip refreshes every second while a chat works, and each read walks
-    /// the process list (and a changing number redrew every chip each second).
-    var memoryFootprint: UInt64? {
-        guard let pid = client?.processIdentifier, pid > 0 else { return nil }
-        let now = ProcessInfo.processInfo.systemUptime
-        if let cached = memorySample, cached.pid == pid, now - cached.at < 10 { return cached.bytes }
-        let bytes = AgentProcessMemory.footprint(ofGroup: pid)
-        memorySample = (pid, now, bytes)
-        return bytes
-    }
-    private var memorySample: (pid: pid_t, at: TimeInterval, bytes: UInt64?)?
 
     /// (Session history) The agent lists its own sessions (known once the chat has started).
     var canListSessions: Bool { agentInfo?.canListSessions ?? false }

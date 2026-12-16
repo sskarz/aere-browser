@@ -172,7 +172,7 @@ enum ProjectSpaces {
 
     /// A chat's name: its first message, else its agent's name.
     static func title(of chat: AgentPaneChat) -> String {
-        controller(of: chat)?.stripTitle(of: chat) ?? chat.title ?? chat.choice.displayName
+        controller(of: chat)?.chatName(of: chat) ?? chat.title ?? chat.choice.displayName
     }
 
     // MARK: Projects
