@@ -1,0 +1,159 @@
+@testable import Aere_Browser
+import AereAgentKit
+import AppKit
+import Foundation
+import XCTest
+
+/// (Friendly steps + progress phrases, 2026-12-16) Tool calls read as plain sentences, from what each harness already
+/// sends (no prompt is added to any agent), and the working mark's playful phrases.
+@MainActor
+final class AgentPaneToolTextUnitTests: XCTestCase {
+    private func call(_ title: String, _ kind: String, _ status: AgentChatToolStatus = .completed, detail: String? = nil,
+                      paths: [String] = [], summary: String? = nil) -> AgentChatToolCall {
+        AgentChatToolCall(id: UUID().uuidString, title: title, kind: kind, status: status, detail: detail, paths: paths, summary: summary)
+    }
+
+    private func line(_ c: AgentChatToolCall) -> String { AgentPaneToolText.line(for: c) }
+
+    func testTheAgentsOwnWordsArePutInTheStepsTense() {
+        // Claude Code / OpenCode / Copilot shell calls carry a description.
+        XCTAssertEqual(line(call("hostname && df -h /", "execute", .completed, summary: "Show computer name and free disk space")),
+                       "Showed computer name and free disk space")
+        XCTAssertEqual(line(call("git status", "execute", .inProgress, summary: "Show working tree status")),
+                       "Showing working tree status")
+        XCTAssertEqual(line(call("npm test", "execute", .failed, summary: "Run the tests")), "Couldn't run the tests")
+        XCTAssertEqual(line(call("ls", "execute", .completed, summary: "Find all Swift files")), "Found all Swift files")
+        XCTAssertEqual(line(call("ls", "execute", .inProgress, summary: "Lists files in current directory")),
+                       "Listing files in current directory", "OpenCode's third-person descriptions")
+        XCTAssertEqual(line(call("x", "execute", .completed, summary: "Fetches the latest tags")), "Fetched the latest tags")
+        XCTAssertEqual(line(call("mcp__linear__create_issue", "other", summary: "Users can't log in")), "Used create issue",
+                       "another tool's description is its content, not what the step is for")
+        XCTAssertEqual(line(call("x", "execute", .completed, summary: "Quietly tidy the cache")), "Quietly tidy the cache",
+                       "a sentence that doesn't start with a known verb stays as the agent wrote it")
+        // The command is still there, in the details.
+        XCTAssertEqual(AgentPaneToolText.literal(for: call("git status", "execute", summary: "Show working tree status")), "git status")
+    }
+
+    func testCommandsWithoutWordsReadAsWhatTheyDo() {
+        XCTAssertEqual(line(call("ls -la ~/Desktop", "execute")), "Listed files")
+        XCTAssertEqual(line(call("`cat README.md`", "execute", .inProgress)), "Reading README.md")
+        XCTAssertEqual(line(call("/bin/zsh -lc 'cd /tmp/app && npm install'", "execute")), "Installed packages", "codex's shell wrapper")
+        XCTAssertEqual(line(call("rg -n TODO src", "execute")), "Searched for “TODO”")
+        XCTAssertEqual(line(call("git status --short", "execute")), "Checked the changes")
+        XCTAssertEqual(line(call("df -h", "execute")), "Checked free disk space")
+        XCTAssertEqual(line(call("FOO=1 swift test", "execute", .inProgress)), "Running the tests")
+        XCTAssertEqual(line(call("curl -s https://example.com/a", "execute")), "Downloaded from example.com")
+        XCTAssertEqual(line(call("frobnicate --all", "execute")), "Ran a command")
+        XCTAssertEqual(line(call("aere read --mode text", "execute")), "Used the browser")
+        XCTAssertEqual(AgentPaneToolText.literal(for: call("ls -la ~/Desktop", "execute")), "ls -la ~/Desktop",
+                       "the command follows its sentence, faint")
+        XCTAssertEqual(AgentPaneToolText.literal(for: call("`git status`", "execute", summary: "Show status")), "git status",
+                       "the command without its backticks")
+        XCTAssertEqual(line(call("cat > /tmp/notes.md << 'EOF' hello EOF", "execute")), "Wrote notes.md", "a heredoc writes a file")
+        XCTAssertEqual(line(call("git -C /tmp/app log --oneline", "execute")), "Read the history")
+        XCTAssertEqual(line(call("rg -t swift Widget", "execute")), "Searched for “Widget”")
+        XCTAssertEqual(line(call("head -n 20 /a/Notes.md", "execute")), "Read Notes.md")
+        XCTAssertEqual(line(call("npm run test:unit", "execute")), "Ran the tests")
+        XCTAssertEqual(line(call("unzip pack.zip", "execute")), "Unpacked files")
+        XCTAssertEqual(line(call("", "execute")), "Ran a command")
+    }
+
+    func testFilesSearchesAndTheWeb() {
+        XCTAssertEqual(line(call("Read /Users/me/app/Package.swift (1 - 40)", "read")), "Read Package.swift")
+        XCTAssertEqual(line(call("Read file", "read", .inProgress, paths: ["/a/b/Notes.md"])), "Reading Notes.md")
+        XCTAssertEqual(line(call("Edit `Sources/App.swift`", "edit")), "Edited App.swift")
+        XCTAssertEqual(line(call("Write /tmp/new.txt", "edit", .inProgress)), "Writing new.txt")
+        XCTAssertEqual(line(call("Change a.swift, b.swift", "edit", paths: ["/x/a.swift", "/x/b.swift"])), "Edited 2 files")
+        XCTAssertEqual(line(call("grep -n \"TODO\" src", "search", detail: #"{"pattern":"TODO"}"#)), "Searched for “TODO”")
+        XCTAssertEqual(line(call("Fetch https://www.apple.com/mac", "fetch")), "Visited apple.com")
+        XCTAssertEqual(line(call("Search \"swift concurrency\"", "fetch", .inProgress)), "Searching the web for “swift concurrency”")
+        XCTAssertEqual(line(call("Search: best pens", "fetch")), "Searched the web for “best pens”", "codex's web search")
+        XCTAssertEqual(line(call("mcp__github__list_issues", "other")), "Used list issues")
+        XCTAssertEqual(line(call("github.list_issues", "mcp", .inProgress)), "Using list issues")
+        XCTAssertEqual(line(call("MCP Tool search_docs", "execute")), "Used search docs", "Antigravity's MCP calls")
+        XCTAssertEqual(line(call("Viewed the project layout", "read")), "Viewed the project layout",
+                       "a harness title that is already a sentence is kept")
+        XCTAssertEqual(line(call("Plan the export", "think")), "Plan the export")
+    }
+
+    func testTheFoldedTrailSaysWhatTheStepsDid() {
+        let one = [call("x", "execute", summary: "Show computer name and free disk space")]
+        XCTAssertEqual(AgentPaneToolText.summary(of: one, dropped: 0), "Showed computer name and free disk space")
+        let many = [call("ls", "execute"), call("pwd", "execute"), call("Read a.swift", "read"), call("Edit b.swift", "edit")]
+        XCTAssertEqual(AgentPaneToolText.summary(of: many, dropped: 0), "Ran 2 commands, read a file, changed a file")
+        let five = many + [call("Fetch https://a.com", "fetch"), call("grep x", "search")]
+        XCTAssertEqual(AgentPaneToolText.summary(of: five, dropped: 0), "Ran 2 commands, read a file, changed a file and 2 more steps")
+        XCTAssertEqual(AgentPaneToolText.summary(of: many, dropped: 900), "Used 904 tools", "dropped steps can't be told apart")
+        XCTAssertNil(AgentPaneToolText.summary(of: [], dropped: 0))
+        XCTAssertEqual(AgentPaneToolText.summary(of: [call("/bin/zsh -lc 'aere read'", "execute"), call("ls", "execute")], dropped: 0),
+                       "Used the browser, ran a command", "codex's wrapped aere command is the browser")
+        var failed = AgentPaneActivity(tools: [call("npm test", "execute", .failed, summary: "Run the tests")])
+        failed.isRunning = false
+        XCTAssertEqual(failed.summary, "Couldn't run the tests", "one failed step isn't counted twice")
+        var activity = AgentPaneActivity(tools: many)
+        activity.isRunning = false
+        XCTAssertEqual(activity.summary, "Ran 2 commands, read a file, changed a file")
+    }
+
+    func testPlayTestFindings() {
+        // Every verb of a list is put in the tense.
+        XCTAssertEqual(line(call("x", "execute", .completed, summary: "List files, show computer name, disk space, and README")),
+                       "Listed files, showed computer name, disk space, and README")
+        XCTAssertEqual(line(call("x", "execute", .inProgress, summary: "Fetch example.com and extract its page title")),
+                       "Fetching example.com and extracting its page title")
+        XCTAssertEqual(line(call("x", "execute", .failed, summary: "Fetch example.com and extract its title")),
+                       "Couldn't fetch example.com and extract its title")
+        XCTAssertEqual(line(call("x", "execute", .completed, summary: "Show disk usage and open ports")),
+                       "Showed disk usage and open ports", "a word that is often a noun keeps its form after a bare and")
+        XCTAssertEqual(line(call("x", "execute", .completed, summary: "List files, and open the log")), "Listed files, and opened the log")
+        // Claude Code's placeholder titles before the real one comes.
+        XCTAssertEqual(line(call("Read File", "read", .inProgress)), "Reading a file")
+        XCTAssertEqual(line(call("Terminal", "execute", .inProgress)), "Running a command")
+        XCTAssertNil(AgentPaneToolText.literal(for: call("Terminal", "execute", .inProgress)))
+        XCTAssertEqual(line(call("Preparing file…", "edit", .inProgress)), "Editing files")
+        // Output fences.
+        XCTAssertEqual(AgentPaneToolText.withoutFences("```console\nfile.txt\n```\n"), "file.txt")
+        XCTAssertEqual(AgentPaneToolText.withoutFences("plain\n```"), "plain\n```")
+        // A turn that only thought.
+        var thought = AgentPaneActivity()
+        thought.thoughtStarted = Date(timeIntervalSinceNow: -1)
+        thought.thoughtEnded = Date()
+        thought.isRunning = false
+        XCTAssertEqual(thought.summary, "Thought 1 s")
+    }
+
+    func testHostileTitlesStayOneShortLine() {
+        let long = String(repeating: "a", count: 5000) + "\n\u{202E}evil"
+        let shown = line(call(long, "execute", summary: long))
+        XCTAssertLessThanOrEqual(shown.count, 161)
+        XCTAssertFalse(shown.contains("\n"))
+        XCTAssertFalse(shown.contains("\u{202E}"))
+        XCTAssertLessThanOrEqual(line(call(long, "read")).count, 161)
+    }
+
+    func testProgressPhrasesAreAeresOwnAndDontRepeatSoon() {
+        XCTAssertGreaterThanOrEqual(AgentPaneWorkingWords.all.count, 40)
+        XCTAssertEqual(Set(AgentPaneWorkingWords.all).count, AgentPaneWorkingWords.all.count, "no duplicates")
+        var recent: [String] = []
+        for _ in 0..<200 {
+            let next = AgentPaneWorkingWords.next(avoiding: recent)
+            XCTAssertTrue(next.hasSuffix("…"))
+            XCTAssertFalse(recent.contains(next), "a phrase doesn't come back within the last 8")
+            recent = Array((recent + [next]).suffix(8))
+        }
+    }
+
+    func testTheWorkingMarkWritesAPhraseAndSaysWhatItDoes() {
+        let working = AgentPaneWorkingView(frame: NSRect(x: 0, y: 0, width: 600, height: 28))
+        working.show(phrase: "reading files", seconds: 12)
+        XCTAssertEqual(working.phrase, "reading files")
+        let playful = try? XCTUnwrap(working.playfulPhrase)
+        XCTAssertEqual(working.label.stringValue, playful)
+        XCTAssertEqual(working.elapsed.stringValue, "reading files · 12 s")
+        working.isWaiting = true
+        working.show(phrase: "waiting for you", seconds: nil)
+        XCTAssertEqual(working.label.stringValue, "waiting for you", "waiting is said plainly")
+        XCTAssertNil(working.playfulPhrase)
+        XCTAssertEqual(working.elapsed.stringValue, "")
+    }
+}

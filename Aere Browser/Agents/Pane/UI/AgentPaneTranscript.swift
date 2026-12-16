@@ -401,28 +401,6 @@ final class AgentPaneNoticeRow: AgentPaneRowView {
 
 // MARK: - Tool trail
 
-/// How a tool call reads in the trail: a verb ("Read", "Run", "Edit") from its kind.
-enum AgentPaneToolKind {
-    static func verb(for call: AgentChatToolCall) -> String {
-        let title = call.title.lowercased()
-        if title.hasPrefix("aere.") || title.contains("mcp__aere") { return "Aere" }
-        switch call.kind {
-        case "read": return "Read"
-        case "edit": return "Edit"
-        case "delete": return "Delete"
-        case "move": return "Move"
-        case "search": return "Search"
-        case "execute": return "Run"
-        case "fetch": return "Fetch"
-        case "think": return "Think"
-        case "mcp": return "Tool"
-        case "click": return "Click"
-        case "wait": return "Wait"
-        default: return call.kind.isEmpty || call.kind == "other" ? "Tool" : call.kind.prefix(1).uppercased() + call.kind.dropFirst()
-        }
-    }
-}
-
 /// A spinning red arc (Core Animation: no timer on the main thread). Still under Reduce Motion.
 final class AgentPaneSpinnerView: NSView {
     private let arc = CAShapeLayer()
@@ -513,25 +491,46 @@ final class AgentPaneToolStepView: FlippedDrawnView {
     }
 
     private var hasDetails: Bool {
-        !(call.detail ?? "").isEmpty || !(call.output ?? "").isEmpty || !call.diffs.isEmpty
+        !(call.detail ?? "").isEmpty || !(call.output ?? "").isEmpty || !call.diffs.isEmpty || literal != nil
     }
+
+    /// The call as the agent sent it, when the sentence doesn't already say it (shown first in the details; worked
+    /// out once per change of the call).
+    private var literal: String?
 
     private func apply() {
         // (2026-12-14) A call of Aere's own tools reads as what it does ("Aere  open a page · https://…").
+        // (Friendly steps, 2026-12-16) Any other call reads as a sentence ("Showed free disk space"); a command's own
+        // text follows faint, and the call as sent is in the details.
         let aereLine = AgentPanePermissionText.stepLine(call)
-        let title = NSMutableAttributedString(string: (aereLine == nil ? AgentPaneToolKind.verb(for: call) : "Aere") + "  ", attributes: [
-            .font: AereTheme.nsBodyFont(size: 12.5, weight: .bold), .foregroundColor: AereTheme.Swatch.ink.nsColor,
-        ])
-        let shown = aereLine.map { AgentAttentionCaption.singleLine($0, limit: 160) }
-            ?? (call.title.isEmpty ? call.kind : AgentAttentionCaption.singleLine(call.title, limit: 160))
-        title.append(NSAttributedString(string: shown, attributes: [
-            .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
-            .foregroundColor: (call.status == .failed ? AereTheme.Swatch.accent : AereTheme.Swatch.inkSecondary).nsColor,
-        ]))
+        literal = aereLine == nil ? AgentPaneToolText.literal(for: call) : nil
+        let title = NSMutableAttributedString()
+        let failedColor = AereTheme.Swatch.accent.nsColor
+        if let aereLine {
+            title.append(NSAttributedString(string: "Aere  ", attributes: [
+                .font: AereTheme.nsBodyFont(size: 12.5, weight: .bold), .foregroundColor: AereTheme.Swatch.ink.nsColor,
+            ]))
+            title.append(NSAttributedString(string: AgentAttentionCaption.singleLine(aereLine, limit: 160), attributes: [
+                .font: AereTheme.nsBodyFont(size: 12.5),
+                .foregroundColor: call.status == .failed ? failedColor : AereTheme.Swatch.inkSecondary.nsColor,
+            ]))
+        } else {
+            title.append(NSAttributedString(string: AgentPaneToolText.line(for: call), attributes: [
+                .font: AereTheme.nsBodyFont(size: 12.5, weight: .medium),
+                .foregroundColor: call.status == .failed ? failedColor : AereTheme.Swatch.ink.nsColor,
+            ]))
+            // A command Aere read itself follows its sentence, faint (the agent's own words need no subtitle).
+            if call.kind == "execute", call.summary == nil, let command = literal {
+                title.append(NSAttributedString(string: "   " + AgentAttentionCaption.singleLine(command, limit: 160), attributes: [
+                    .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular), .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+                ]))
+            }
+        }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
         title.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: title.length))
         header.attributedTitle = title
+        header.setAccessibilityLabel(title.string.trimmingCharacters(in: .whitespaces))
         header.setAccessibilityValue(call.status.rawValue)
         spinner.isHidden = !(call.status == .inProgress || call.status == .pending)
         if isExpanded { body.show(details()) }
@@ -550,8 +549,13 @@ final class AgentPaneToolStepView: FlippedDrawnView {
             ]))
             out.append(NSAttributedString(string: text, attributes: [.font: mono, .foregroundColor: color.nsColor]))
         }
-        if let detail = call.detail, !detail.isEmpty { add("Input", String(detail.prefix(AgentPaneActivityRow.maxPartLength * 2))) }
-        if let output = call.output, !output.isEmpty {
+        if let literal { add(call.kind == "execute" ? "Command" : "Step", literal) }
+        // (Play-test) A shell step's input is its command again (shown above): left out.
+        let inputRepeatsCommand = call.kind == "execute" && literal != nil && ["\"command\"", "\"CommandLine\""].contains { (call.detail ?? "").contains($0) }
+        if let detail = call.detail, !detail.isEmpty, !inputRepeatsCommand {
+            add("Input", String(detail.prefix(AgentPaneActivityRow.maxPartLength * 2)))
+        }
+        if let output = call.output.map(AgentPaneToolText.withoutFences), !output.isEmpty {
             let lines = output.split(separator: "\n", omittingEmptySubsequences: false)
             let shown = lines.prefix(24).joined(separator: "\n") + (lines.count > 24 ? "\n… \(lines.count - 24) more lines" : "")
             add("Output", String(shown.prefix(4000)))
@@ -715,7 +719,10 @@ final class AgentPaneActivityRow: AgentPaneRowView {
         guard let activity else { return }
         let running = activity.isRunning
         let count = activity.tools.count + activity.droppedTools
-        let title = running && count > 0 ? "Working · \(count) step\(count == 1 ? "" : "s")" : activity.summary
+        // (Friendly steps) While it runs, the step under way in words ("Reading Package.swift · 3 steps").
+        let current = activity.tools.last { $0.status == .inProgress || $0.status == .pending }
+        let doing = current.map { AgentPanePermissionText.stepLine($0).map { "Aere: " + $0 } ?? AgentPaneToolText.line(for: $0) } ?? "Working"
+        let title = running && count > 0 ? "\(doing) · \(count) step\(count == 1 ? "" : "s")" : activity.summary
         let chevron = isExpanded ? "⌄  " : "›  "
         toggle.attributedTitle = NSAttributedString(string: chevron + title, attributes: [
             .font: AereTheme.nsBodyFont(size: 12, weight: .bold), .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
@@ -790,7 +797,9 @@ final class AgentPaneActivityRow: AgentPaneRowView {
             case .failed: mark = "✗"
             }
             let kind = call.kind.isEmpty ? "tool" : call.kind
-            lines.append("\(mark) \(kind)  \(AgentAttentionCaption.singleLine(call.title, limit: 160))")
+            // (Friendly steps) VoiceOver reads the step's sentence, then the call as sent.
+            let literal = AgentPaneToolText.literal(for: call).map { "  (\($0))" } ?? ""
+            lines.append("\(mark) \(AgentPaneToolText.line(for: call))\(literal)")
             if let detail = call.detail, !detail.isEmpty {
                 lines.append("    in:  " + AgentAttentionCaption.singleLine(detail, limit: maxPartLength))
             }
@@ -925,18 +934,64 @@ final class AgentPaneWorkingView: FlippedView {
         didSet { if isWaiting != oldValue { updateAnimations() } }
     }
 
+    /// What the agent does, in plain words ("reading files", "waiting for you"; tests read this).
+    private(set) var phrase = ""
+    /// (Progress phrases) The playful phrase written while the agent works ("Doodling…"), a new random one every
+    /// `AgentPaneWorkingWords.holdSeconds`; nil while it waits on someone.
+    private(set) var playfulPhrase: String?
+    private var playfulSince = Date.distantPast
+    private var recentPhrases: [String] = []
+    /// The detail line in full ("running a command · 12 s") and the seconds alone, shown when the pane is too narrow.
+    private var fullDetail = ""
+    private var timeOnly = ""
+
     func show(phrase: String, seconds: Int?) {
-        if label.stringValue != phrase {
-            label.stringValue = phrase
-            setAccessibilityValue(phrase)
+        self.phrase = phrase
+        let hand: String
+        let detail: String
+        if isWaiting {
+            // Waiting on the person (or a free slot) is said plainly.
+            playfulPhrase = nil
+            hand = phrase
+            detail = ""
+        } else {
+            if playfulPhrase == nil || Date().timeIntervalSince(playfulSince) >= AgentPaneWorkingWords.holdSeconds {
+                let next = AgentPaneWorkingWords.next(avoiding: recentPhrases)
+                recentPhrases = Array((recentPhrases + [next]).suffix(8))
+                playfulPhrase = next
+                playfulSince = Date()
+            }
+            hand = playfulPhrase ?? phrase
+            let time = seconds.map { $0 < 60 ? "\($0) s" : String(format: "%d:%02d", $0 / 60, $0 % 60) }
+            detail = [phrase, time].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            timeOnly = time ?? ""
+        }
+        if isWaiting { timeOnly = "" }
+        let detailChanged = fullDetail != detail
+        fullDetail = detail
+        if label.stringValue != hand {
+            if !label.stringValue.isEmpty, !AereTheme.reduceMotion, window != nil {
+                // A soft fade between phrases (none under Reduce Motion).
+                label.wantsLayer = true
+                let fade = CATransition()
+                fade.type = .fade
+                fade.duration = 0.35
+                label.layer?.add(fade, forKey: "phrase")
+            }
+            label.stringValue = hand
             needsLayout = true
         }
-        let time = seconds.map { $0 < 60 ? "\($0) s" : String(format: "%d:%02d", $0 / 60, $0 % 60) } ?? ""
-        if elapsed.stringValue != time { elapsed.stringValue = time; needsLayout = true }
+        // VoiceOver hears what the agent does, not the playful phrase nor the ticking seconds.
+        if (accessibilityValue() as? String) != phrase { setAccessibilityValue(phrase) }
+        if detailChanged { elapsed.stringValue = detail; needsLayout = true }
     }
 
     override var isHidden: Bool {
-        didSet { if isHidden != oldValue { updateAnimations() } }
+        didSet {
+            if isHidden != oldValue { updateAnimations() }
+            // The next turn starts with a fresh phrase.
+            if isHidden { playfulPhrase = nil; label.stringValue = "" }
+        }
     }
 
     override func viewDidMoveToWindow() {
@@ -975,8 +1030,14 @@ final class AgentPaneWorkingView: FlippedView {
         pen.bounds = CGRect(x: 0, y: 0, width: 5, height: 5)
         pen.position = points.last ?? .zero
         let labelWidth = ceil(label.attributedStringValue.size().width) + 6
-        label.frame = NSRect(x: Self.markWidth + 8, y: 3, width: labelWidth, height: 22)
-        elapsed.frame = NSRect(x: label.frame.maxX + 4, y: 8, width: 60, height: 14)
+        // (Play-test) Tall enough for the hand font's g, y and p tails.
+        label.frame = NSRect(x: Self.markWidth + 8, y: 2, width: labelWidth, height: Self.height - 2)
+        // In a narrow pane the seconds stay and "what it does" goes (it is still the accessibility value).
+        let room = bounds.width - label.frame.maxX - 4
+        elapsed.stringValue = fullDetail
+        if ceil(elapsed.attributedStringValue.size().width) + 6 > room { elapsed.stringValue = timeOnly }
+        let detailWidth = ceil(elapsed.attributedStringValue.size().width) + 6
+        elapsed.frame = NSRect(x: label.frame.maxX + 4, y: 8, width: max(0, min(detailWidth, room)), height: 14)
         updateAnimations()
     }
 
