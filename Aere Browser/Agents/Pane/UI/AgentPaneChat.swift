@@ -2249,6 +2249,12 @@ final class AgentPaneChat {
 
     private func setPhase(_ phase: Phase) {
         guard phase != self.phase else { return }
+        // (Review 2026-12-16) Whatever ends a running turn (not only `endTurn`), the waiting text shows and the answer is
+        // drawn as the agent sent it: a streaming answer left `isStreaming` would keep its last line held back.
+        if self.phase == .running {
+            revealAll()
+            endStreamingReply()
+        }
         self.phase = phase
         if phase == .ready { scheduleRest() } else { cancelRest() }
         onChange?(.phase)
