@@ -351,6 +351,14 @@ final class AgentPaneChat {
     /// (Instant agent switch) Picks not applied by the agent yet: made in the box before the agent listed its settings,
     /// or remembered picks on their way to it. The chips show them meanwhile, so nothing flips back and forth.
     private var pendingPicks: [String: String] = [:]
+    /// (Review) The agent listed settings before but not this time (the wait for its list ran out): last time's list no
+    /// longer shows, and messages don't wait for it again.
+    private var listNeverCame = false
+    /// Before the agent's first list is handled: picks are queued, the chips show last time's list.
+    private var beforeFirstList: Bool {
+        configOptions.isEmpty && !listNeverCame
+            && (phase == .idle || phase == .starting || (phase == .ready && !appliedRememberedOptions))
+    }
     private(set) var plan: [AgentChatPlanEntry] = []
     /// The permission question on screen (the first one waiting).
     var pendingPermission: AgentChatPermissionRequest? { permissionQueue.first }
@@ -1207,11 +1215,20 @@ final class AgentPaneChat {
     private func waitForPicks() async {
         let until = Date().addingTimeInterval(5)
         let listWait = Date().addingTimeInterval(1)
-        let listedBefore = !AgentPaneOptionsMemory.last(for: choice.kind).isEmpty
+        let listedBefore = !listNeverCame && !AgentPaneOptionsMemory.last(for: choice.kind).isEmpty
         while Date() < until {
             let waitingForList = listedBefore && !appliedRememberedOptions && Date() < listWait
-            guard !pendingPicks.isEmpty || waitingForList, phase == .running, !stopAskedThisTurn else { return }
+            guard !pendingPicks.isEmpty || waitingForList, phase == .running, !stopAskedThisTurn else { break }
             try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        // (Review) Never again for this chat: no list came (the picks can't go), or picks the agent never answered.
+        if configOptions.isEmpty, !appliedRememberedOptions, listedBefore, Date() >= listWait {
+            listNeverCame = true
+            pendingPicks = [:]
+            onChange?(.options)
+        } else if Date() >= until {
+            pendingPicks = [:]
+            onChange?(.options)
         }
     }
 
@@ -1223,7 +1240,6 @@ final class AgentPaneChat {
             ticket = nil
             return
         }
-        sessionOnDisk = true
         reportedThisTurn = false
         stopAskedThisTurn = false
         holdBeforeMessage = .none
@@ -1243,11 +1259,15 @@ final class AgentPaneChat {
                 // (Instant agent switch) The chips may show picks the agent hasn't taken yet (the permission mode, a
                 // model picked while it started): the message waits for them, so it never runs on the agent's defaults.
                 await self?.waitForPicks()
-                // Stopped while it waited: the message never went.
-                if self?.stopAskedThisTurn == true {
-                    self?.turnEnded(.cancelled)
+                // (Review) Closed or failed meanwhile: nothing goes (the slot went back with it).
+                guard let chat = self, chat.phase == .running else { return }
+                // Stopped while it waited: the message never went (and is said so: never "arrived").
+                if chat.stopAskedThisTurn {
+                    chat.settleMessage(arrived: false)
+                    chat.turnEnded(.cancelled)
                     return
                 }
+                chat.sessionOnDisk = true
                 let reason = try await client.prompt(content)
                 await self?.drainEvents(expectTurnEnd: true, turnEndsBefore: turnEndsBefore)
                 // (Smooth reveal) The answer's last line types out before the turn ends (at most `revealMaxDelay`);
@@ -1582,7 +1602,7 @@ final class AgentPaneChat {
     var shownOptions: [AgentChatConfigOption] {
         if configOptions.isEmpty {
             // (Review) Also until the first list is handled once the chat is ready (its event can come a moment later).
-            guard phase == .idle || phase == .starting || (phase == .ready && !appliedRememberedOptions) else { return [] }
+            guard beforeFirstList else { return [] }
             return AgentPaneOptionsMemory.predicted(for: choice.kind, picks: pendingPicks)
         }
         return AgentPaneOptionsMemory.applying(pendingPicks, to: configOptions)
@@ -1606,7 +1626,7 @@ final class AgentPaneChat {
     func setOption(_ id: String, value: String) {
         // (Instant agent switch) Picked from last time's list while the agent starts: kept, shown, and applied with the
         // remembered picks once the agent lists its settings.
-        if configOptions.isEmpty, phase == .idle || phase == .starting, changingOption == nil,
+        if beforeFirstList, changingOption == nil,
            let option = shownOptions.first(where: { $0.id == id }), option.currentValue != value,
            AgentPaneOptionsMemory.isValid(value, for: option) {
             pendingPicks[id] = value
@@ -1616,8 +1636,9 @@ final class AgentPaneChat {
         // (Review) Against what the chips show: a pick still on its way (`pendingPicks`) is replaced by this one.
         guard let client, phase == .ready || phase == .running, changingOption == nil,
               let option = shownOptions.first(where: { $0.id == id }), option.currentValue != value else { return }
-        pendingPicks[id] = nil
-        if configOptions.first(where: { $0.id == id })?.currentValue == value {
+        // (Review) Already the agent's value, and no other pick on its way that would land after this one: nothing to send.
+        let onItsWay = pendingPicks.removeValue(forKey: id) != nil
+        if !onItsWay, configOptions.first(where: { $0.id == id })?.currentValue == value {
             onChange?(.options)
             if option.category != "mode" { AereSettings.shared.defaults.set(value, forKey: Self.rememberedKey(choice.kind, id)) }
             return
@@ -1890,7 +1911,8 @@ final class AgentPaneChat {
             configOptions = list
             // (Review) The agent's own defaults come only from a fresh session's first list; later lists (a pick, a
             // reopened session) refresh what it offers but never stand for its defaults.
-            AgentPaneOptionsMemory.remember(list, for: choice.kind, asDefaults: !appliedRememberedOptions && resume == nil && !isWaking)
+            AgentPaneOptionsMemory.remember(list, for: choice.kind, asDefaults: !appliedRememberedOptions && resume == nil && !isWaking
+                                                && model == choice.models.first)
             applyRememberedOptions()
             onChange?(.options)
         case .commands(let list):
