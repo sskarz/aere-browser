@@ -109,6 +109,8 @@ extension AgentPaneController {
         chat.projectKey = record.key
         chat.projectThreadNumber = record.number
         chat.restoredEntries = ProjectChatStore.kinds(record.entries)
+        // (2026-12-16) Already on screen: not the empty box while its history is on the way.
+        if chat === self.chat { refreshEmpty() }
         if !record.entries.isEmpty {
             chat.summaryIfFresh = ProjectCoordinator.summary(of: record.entries, project: project.name, role: record.role)
         }

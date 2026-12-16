@@ -424,7 +424,7 @@ final class AgentPaneComposerView: FlippedDrawnView {
         ScribbleLabels.identify(textView, "aere.agentPane.composer", label: "Message")
         scroll.documentView = textView
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
+        scroll.hasVerticalScroller = false
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
         hint.alignment = .right
@@ -472,8 +472,15 @@ final class AgentPaneComposerView: FlippedDrawnView {
         guard let lm = textView.layoutManager, let container = textView.textContainer else { return 22 }
         if abs(container.size.width - width) > 0.5 { container.size = NSSize(width: width, height: .greatestFiniteMagnitude) }
         lm.ensureLayout(for: container)
-        return min(160, max(22, lm.usedRect(for: container).height + 8))
+        let needed = lm.usedRect(for: container).height + 8
+        // (2026-12-16) The scroll bar only when the message is taller than the box: with `autohidesScrollers` alone it
+        // flashed over the empty box after a relaunch (laid out once before the field had its width).
+        let scrolls = needed > Self.maxTextHeight + 0.5
+        if scroll.hasVerticalScroller != scrolls { scroll.hasVerticalScroller = scrolls }
+        return min(Self.maxTextHeight, max(22, needed))
     }
+
+    private static let maxTextHeight: CGFloat = 160
 
     private func attachmentsHeight(_ width: CGFloat, apply: Bool) -> CGFloat {
         var y: CGFloat = 0
