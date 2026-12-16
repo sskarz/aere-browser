@@ -154,6 +154,8 @@ public actor ACPClient: AgentChatClient {
             canListSessions: listCapability is [String: Any] || (listCapability as? Bool) == true,
             canLoadSessions: (agentCapabilities?["loadSession"] as? Bool) ?? false)
         agentInfo.acceptsAdditionalDirectories = sessionCapabilities?["additionalDirectories"] is [String: Any]
+        // (2026-12-16) `sessionCapabilities.delete` is an object (`{}`) when supported; absent or null: never call it.
+        agentInfo.canDeleteSessions = sessionCapabilities?["delete"] is [String: Any]
         info = agentInfo
         reportsBackgroundWork = (agent?["name"] as? String)?.hasSuffix("claude-agent-acp") == true
         // (Inkwell) `quota: {}` / `auth: {status: {}}` (ACP RFDs "Quotas and Limits", "auth/status"): asked once a session
@@ -302,6 +304,21 @@ public actor ACPClient: AgentChatClient {
     }
 
     public func sessionWorkingDirectory() async -> String? { sessionCwd }
+
+    /// (2026-12-16) `session/delete` {sessionId}. The spec: a session that is already gone succeeds, and a `-32002`
+    /// (resource not found) answer counts as deleted.
+    public func deleteSession(_ id: String) async throws {
+        guard let info else { throw AgentChatError.notReady("The agent hasn't started yet.") }
+        guard info.canDeleteSessions else { throw AgentChatError.protocolError("This agent can't delete its sessions.") }
+        guard !id.isEmpty else { throw AgentChatError.protocolError("No session to delete.") }
+        do {
+            _ = try await call("session/delete", ["sessionId": id], timeout: Self.requestTimeout)
+        } catch let error as AgentRPCError {
+            if error.code == -32002 { return }
+            if Self.isAuthRequired(error) { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
+            throw error.chatError
+        }
+    }
 
     /// (Chat redesign) The session's settings from a `session/new` or `session/load` answer: config options, else the
     /// older `models` / `modes` fields; the person's model pick applied when the agent offers it.

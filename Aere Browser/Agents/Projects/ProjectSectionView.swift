@@ -49,6 +49,8 @@ final class ProjectSectionView: FlippedView {
     /// The open project's ··· button.
     var onProjectMore: ((UUID, NSView) -> Void)?
     var onOpenChat: ((ProjectSectionModel.ChatRow) -> Void)?
+    /// (2026-12-16) A Chats row's right-click menu (Open / Close / Delete…), with the row to show a confirm on.
+    var chatMenu: ((ProjectSectionModel.ChatRow, NSView) -> NSMenu?)?
     var onArchived: ((NSView) -> Void)?
 
     let sideSwitch = ProjectSideSwitch()
@@ -254,6 +256,10 @@ final class ProjectSectionView: FlippedView {
                                         badge: chat.needsYou ? 1 : 0, isSelected: chat.isSelected,
                                         identifier: "aere.agents.chat.\(index)")
             row.onSelect = { [weak self] in self?.onOpenChat?(chat) }
+            row.menuProvider = { [weak self, weak row] in
+                guard let row else { return nil }
+                return self?.chatMenu?(chat, row)
+            }
             addSubview(row)
             chatRows.append(row)
         }

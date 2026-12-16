@@ -47,6 +47,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var showedFirstProjectPage = false
     /// (2026-12-16) Which wait to show a project's page is the newest (`showProjectPageSoon`; selecting a tab ends it).
     var projectPageRequests = 0
+    /// (2026-12-16) Chats outside projects this window closed (⌘W, the strip's ×), newest last: ⇧⌘T on the Agents side
+    /// reopens them (AgentChatRemoval).
+    var closedAgentChats: [AgentPaneLastChat] = []
     /// (Flip side) The Tabs side's "Agent tabs" folder: its row's id (never a workspace item) and whether it is open.
     let agentTabsFolderRowID = UUID()
     /// The project Spaces whose "Agent tabs" folder is open in this window (each Space keeps its own).
@@ -662,6 +665,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// ⇧⌘T: brings back the most recently closed item of any kind (`WindowTabs.reopenClosed`).
     func reopenClosedTab() {
         commandBar.dismiss()
+        // (2026-12-16) On the Agents side ⇧⌘T brings back the chat this window closed last.
+        if reopenClosedAgentChat() { return }
         windowTabs.reopenClosed()
     }
 
@@ -3117,8 +3122,10 @@ extension BrowserWindowController: BrowserShortcutHandling {
         if spaceSlide.mode == .settling { spaceSlide.finishNow() }
         if privateLock.isLocked { return performWhileLocked(shortcut) }  // (Apps 2026-12-10)
         // (Easel canvas round) An Easel has no page: a key about the page does nothing, quietly (no beep, no notice).
-        // (2026-12-12) ⌘W over the agent chat tab closes the chat, never the page hidden under it.
+        // (2026-12-12) ⌘W over the agent chat tab closes the chat, never the page hidden under it. (2026-12-16) On the
+        // Agents side a plain chat closes for real (it leaves the sidebar's Chats; nothing is deleted).
         if case .closeTab = shortcut, isShowingAgentChat, rootView.overlay == nil {
+            if !showsProjectPage, hasAgentPaneController, agentPaneController.closeShownChat() { return true }
             closeTab(id: agentChatRowID)
             return true
         }

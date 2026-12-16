@@ -83,6 +83,9 @@ PAGE_SIZE = int(arg_value("--page-size") or "100")
 # --lazy-sessions: like Claude Code, a new session is written to the store only with its first prompt (one that never
 # got a message can't be loaded or listed).
 LAZY_SESSIONS = "--lazy-sessions" in args
+# (2026-12-16) Deleting a session from the history: ACP advertises `sessionCapabilities.delete` and answers session/delete,
+# codex answers thread/delete (both: an unknown id succeeds), unless --no-delete (no capability; codex: Method not found).
+DELETES = HISTORY and "--no-delete" not in args
 # --load-error TEXT: session/load always fails with this message (-32603), as an agent's own trouble would.
 LOAD_ERROR = arg_value("--load-error")
 # (Playtest) --strict-cwd: like Claude Code, which keeps a session under the folder it ran in, session/load of a stored
@@ -280,6 +283,12 @@ def record_turn(sid, user, agent):
     if not entry.get("title"):
         entry["title"] = user[:80]
     entry["updatedAt"] = time.time()
+    save_store(data)
+
+
+def delete_session(sid):
+    data = load_store()
+    data["sessions"] = [x for x in data["sessions"] if x.get("id") != sid]
     save_store(data)
 
 
@@ -639,6 +648,8 @@ def acp_main():
             if HISTORY:
                 capabilities["loadSession"] = True
                 capabilities["sessionCapabilities"] = {"list": {}}
+                if DELETES:
+                    capabilities["sessionCapabilities"]["delete"] = {}
             if ADDITIONAL_DIRS:
                 capabilities.setdefault("sessionCapabilities", {})["additionalDirectories"] = {}
             if USAGE:
@@ -715,6 +726,9 @@ def acp_main():
             acp_list(msg)
         elif method == "session/load" and HISTORY:
             acp_load(msg)
+        elif method == "session/delete" and DELETES:
+            delete_session((msg.get("params") or {}).get("sessionId"))
+            send({"id": msg["id"], "result": {}})
         elif method == "session/prompt":
             # Prompts run on their own thread so a `cancel` notification (read by the reader) is seen while waiting.
             t = threading.Thread(target=acp_prompt, args=(msg,), daemon=True)
@@ -976,6 +990,12 @@ def codex_main():
             data = [cx_thread(x, False) for x in every[offset:offset + limit]]
             send({"id": msg["id"], "result": {"data": data, "nextCursor": str(offset + limit) if offset + limit < len(every) else None,
                                               "backwardsCursor": None}})
+        elif method == "thread/delete" and DELETES:
+            delete_session((msg.get("params") or {}).get("threadId"))
+            send({"id": msg["id"], "result": {}})
+        elif method == "thread/delete":
+            # An app-server from before thread/delete, as the real one answers an unknown method.
+            send({"id": msg["id"], "error": {"code": -32600, "message": "Invalid request: unknown variant `thread/delete`, expected one of `initialize`, `thread/start`"}})
         elif method == "thread/resume":
             params = msg.get("params") or {}
             entry = find_session(load_store(), params.get("threadId"))

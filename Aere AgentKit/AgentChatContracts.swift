@@ -115,6 +115,9 @@ nonisolated public struct AgentChatAgentInfo: Sendable, Equatable {
     /// (Agents redesign PR 3) The agent takes extra workspace roots on `session/new` and `session/load` (ACP
     /// `sessionCapabilities.additionalDirectories`, an object when supported).
     public var acceptsAdditionalDirectories = false
+    /// (2026-12-16) The agent deletes one of its own sessions from its history (ACP `sessionCapabilities.delete`, an
+    /// object when supported, stable since June 2026; codex `thread/delete`).
+    public var canDeleteSessions = false
 
     public init(name: String, version: String?, acceptsImages: Bool, acceptsEmbeddedContext: Bool,
                 canListSessions: Bool = false, canLoadSessions: Bool = false) {
@@ -565,6 +568,10 @@ public protocol AgentChatClient: AnyObject, Sendable {
     /// (Session history) The folder the current session runs in, as sent to the agent (nil before a session, or
     /// when the client doesn't know).
     func sessionWorkingDirectory() async -> String?
+    /// (2026-12-16) Deletes one of the agent's own sessions from its history (ACP `session/delete`, codex
+    /// `thread/delete`). Only when `AgentChatAgentInfo.canDeleteSessions`; call after `start()`. A session the agent no
+    /// longer has counts as deleted (ACP: `-32002` is a success). Needs no session of its own.
+    func deleteSession(_ id: String) async throws
     /// True when every `prompt` that returns puts `.turnEnded` into `events` first, so a turn can wait for that marker
     /// instead of guessing from a quiet moment that the stream is drained. No default (review): a wrapper that forgot
     /// it silently said false. Clients that answer false are drained until the stream goes quiet.
@@ -591,6 +598,10 @@ extension AgentChatClient {
     }
 
     public func sessionWorkingDirectory() async -> String? { nil }
+
+    public func deleteSession(_ id: String) async throws {
+        throw AgentChatError.protocolError("This agent can't delete its sessions.")
+    }
 }
 
 /// (Session history) Reading the agents' session lists into `AgentChatSessionSummary`s: strict and bounded.

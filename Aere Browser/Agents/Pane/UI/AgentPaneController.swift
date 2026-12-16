@@ -1105,10 +1105,22 @@ final class AgentPaneController {
         statusTimer = nil
     }
 
-    /// The chat strip's × (the chat on screen).
+    /// The chat strip's × (the chat on screen). (2026-12-16) A plain chat is closed as a tab is: it leaves the sidebar's
+    /// Chats too (nothing is deleted; see AgentChatRemoval).
     private func closeChatPressed() {
         guard let chat else { return }
+        if chat.projectSpaceID == nil, !chat.isNewChat { return AgentChatRemoval.close(chat, in: self, from: browser) }
         closeChat(chat, ask: true)
+    }
+
+    /// (2026-12-16) ⌘W on the Agents side: the plain chat on screen closes (it leaves the sidebar's Chats; the agent keeps
+    /// it, Recent and History still offer it, ⇧⌘T brings it back). False when there is no such chat (an empty new chat
+    /// box, a project's page): ⌘W then does what it did before.
+    @discardableResult
+    func closeShownChat() -> Bool {
+        guard isDesk, let chat, chat.projectSpaceID == nil, !chat.isNewChat else { return false }
+        AgentChatRemoval.close(chat, in: self, from: browser)
+        return true
     }
 
     // MARK: Chats in this window (Project Spaces, step 1)
@@ -1127,7 +1139,9 @@ final class AgentPaneController {
     /// A chat's name in the strip: its first message, else the agent's name (numbered when several have none).
     func stripTitle(of chat: AgentPaneChat) -> String {
         if let title = chat.title, !title.isEmpty { return title }
-        let same = chats.filter { $0.title == nil && $0.choice.kind == chat.choice.kind }
+        // (2026-12-16) Numbered among the chats listed with it only: a project's untitled coordinator made the one plain
+        // chat beside it "Antigravity 2".
+        let same = chats.filter { $0.title == nil && $0.choice.kind == chat.choice.kind && $0.projectSpaceID == chat.projectSpaceID }
         guard same.count > 1, let n = same.firstIndex(where: { $0 === chat }) else { return chat.choice.displayName }
         return "\(chat.choice.displayName) \(n + 1)"
     }
@@ -1145,7 +1159,8 @@ final class AgentPaneController {
         guard let pane = view else { return }
         // (PR 97 review) Not on a project's page or its threads: the threads panel beside them replaces the strip.
         let inProject = chat?.projectSpaceID != nil && browser?.openProject?.id == chat?.projectSpaceID
-        let shows = AereSettings.shared.agentsEnabled && !chats.isEmpty && !inProject
+        // (2026-12-16) Only the empty new chat box: nothing to switch to or close (its × only made another box).
+        let shows = AereSettings.shared.agentsEnabled && stripChats.contains { !$0.isNewChat } && !inProject
         pane.showsChatStrip = shows
         if shows { pane.chatStrip.show(stripChats.map(chipModel)) }
     }
@@ -2179,6 +2194,11 @@ final class AgentPaneController {
                 browser?.rootView.pageNotice.show("That chat is open in another window.", kind: .problem)
                 return
             }
+            // (2026-12-16, review) A Recent row that wasn't refreshed yet never reopens a chat being deleted.
+            guard !AgentChatRemoval.wasDeleted(saved.sessionID) else {
+                browser?.rootView.pageNotice.show("That chat is being deleted. Press Undo to keep it.", kind: .problem)
+                return
+            }
             guard let choice = readyChoices.first(where: { $0.kind == saved.kind }) else { return }
             reopenedRecents += 1
             if let current = chat, current.isDisposableWhenEmpty, current.isNewChat { closeChat(current, ask: false, reselect: false) }
@@ -2737,6 +2757,11 @@ final class AgentPaneController {
             if open !== chat { select(open) }
             return
         }
+        // (2026-12-16, review) A chat being deleted (its Undo still showing) or deleted isn't opened again.
+        if AgentChatRemoval.wasDeleted(session.id) {
+            browser?.rootView.pageNotice.show("That chat is being deleted. Press Undo to keep it.", kind: .problem)
+            return
+        }
         // Never a second process on a session another window's chat is using (or is starting on).
         if Self.sessionInUse(session.id, besides: self) {
             pane.status = "open in another window"
@@ -2825,7 +2850,12 @@ enum AgentPaneFeature {
     /// Tests: closes every pane and resets the hooks.
     static func resetForTests() {
         routesExpandUnderTests = false
-        for controller in AgentPaneController.all { controller.close(animated: false) }
+        for controller in AgentPaneController.all {
+            controller.close(animated: false)
+            controller.browser?.closedAgentChats = []  // (2026-12-16) no test reopens another test's closed chat
+        }
+        AgentChatRemoval.resetForTests()
+        AereSettings.shared.defaults.removeObject(forKey: AgentPaneClosedChats.defaultsKey)
         AgentPaneChat.flushDelay = 1.0 / 60
         AgentPaneChat.smoothReveal = false
         AgentPaneChat.settlesStreamingText = false
