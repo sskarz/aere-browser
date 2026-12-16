@@ -386,8 +386,11 @@ extension AgentPaneE2ETests {
         await ProjectThreadResolving.checkNow()
         XCTAssertEqual(answers.asked.count, asked)
 
-        // The person reopens it from its menu: back under Idle, asleep.
+        // The person reopens it from its menu on the project's page (the panel lists threads only while it shows): back
+        // under Idle, asleep.
+        controller.openProjectPage(space.id)
         controller.refreshProjectDesk()
+        XCTAssertEqual(controller.projectDesk.threadsPanel.model.rows.first { $0.id.key == key }?.line, "Resolved · PR #42 merged")
         let menu = try XCTUnwrap(controller.threadRowMenu(.saved(key)))
         let reopen = try XCTUnwrap(menu.item(withIdentifier: "aere.menu.thread.reopen"))
         menu.performActionForItem(at: menu.index(of: reopen))
