@@ -921,6 +921,7 @@ final class AgentPaneWorkingView: FlippedView {
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.addSublayer(mark)
+        layOutMark()  // (laid out before the first layout pass, so it can start as soon as it's shown)
         [label, elapsed].forEach(addSubview)
         ScribbleLabels.identify(self, "aere.agentPane.working", label: "Working")
         setAccessibilityElement(true)
@@ -1006,13 +1007,7 @@ final class AgentPaneWorkingView: FlippedView {
 
     override func layout() {
         super.layout()
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let ink = AereTheme.Swatch.ink.cgColor(dark: dark)
-        // One cursive line across the mark's width, written by a red pen that stays at its right end.
-        mark.frame = CGRect(x: 0, y: 0, width: Self.markWidth, height: Self.height)
-        mark.configure(geometry: .init(penX: Self.markWidth - 7, midY: 16, amplitude: 4.6, wavelength: 23, lineWidth: 2,
-                                       fadeLeft: 24),
-                       ink: ink, penColor: AereTheme.Swatch.accent.cgColor(dark: dark))
+        layOutMark()
         let labelWidth = ceil(label.attributedStringValue.size().width) + 6
         // (Play-test) Tall enough for the hand font's g, y and p tails.
         label.frame = NSRect(x: Self.markWidth + 8, y: 2, width: labelWidth, height: Self.height - 2)
@@ -1023,6 +1018,15 @@ final class AgentPaneWorkingView: FlippedView {
         let detailWidth = ceil(elapsed.attributedStringValue.size().width) + 6
         elapsed.frame = NSRect(x: label.frame.maxX + 4, y: 8, width: max(0, min(detailWidth, room)), height: 14)
         updateAnimations()
+    }
+
+    /// One cursive line across the mark's width, written by a red pen that stays at its right end.
+    private func layOutMark() {
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        mark.frame = CGRect(x: 0, y: 0, width: Self.markWidth, height: Self.height)
+        mark.configure(geometry: .init(penX: Self.markWidth - 7, midY: 16, amplitude: 4.6, wavelength: 23, lineWidth: 2,
+                                       fadeLeft: 24),
+                       ink: AereTheme.Swatch.ink.cgColor(dark: dark), penColor: AereTheme.Swatch.accent.cgColor(dark: dark))
     }
 
     private func updateAnimations() {
