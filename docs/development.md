@@ -377,6 +377,10 @@ tools/e2e.sh --slot 7 --no-build --verify          # gate: this branch's new / c
 tools/nightly.sh --status                          # what last night's run found (it runs at 1 AM; tools/nightly.sh runs it now)
 tools/e2e.sh --flake-report                        # which tests failed or flaked in the last 7 days (flake log)
 
+# Before a release, next to the full suite: the 10 release checks on real public websites ([release] in
+# tools/e2e-expectations.txt). A skipped one means its site didn't answer: check that one by hand.
+tools/e2e.sh --slot 2 --release-checks
+
 # Opt-in real-website tests (loads public sites, read-only; never part of the default offline suite)
 tools/e2e.sh --real-sites -only-testing:"Aere BrowserE2ETests/RealSiteRenderingE2ETests"
 tools/e2e.sh --real-sites -only-testing:"Aere BrowserE2ETests/RealSitesE2ETests"
@@ -663,7 +667,7 @@ Target settings in `project.xcproj`:
    - Easels: created in Today (`aere.newEaselButton` on the Today header; Settings `aere.settings.showEaselButtonToggle` / `aere.sidebar.showEaselButton`, default on); × / middle click / ⌘W like sites — Pinned frees the canvas, Today archives (schema v16 `archived_tabs.kind`), and the 12 h idle sweep archives Today Easels like Today tabs (owner's decision), Restore brings back the drawing; clearing the archive deletes archived Easels. Archived tabs and Easels expire 30 days after archiving (`ArchivePolicy.retention`, swept at launch and every 3 h, `--archive-retention-seconds=N` under tests; the drawer says "expires in N days" in the last 3); ⇧⌘T reopens website tabs only (owner's decision).
    - Start page (#420): its `NSHostingView` has `safeAreaRegions = []`; under the hidden title bar it reported a top safe area and left a pale strip. The owner's "outer edge shows the other Space's colour" was real (#422, fixed on the second report): the Space bezel draws nothing itself and forwarded redraws to its `EdgeStripsView` only `if needsDisplay`, which AppKit reads back as false on such a view, so its 8 pt ring kept the Space shown at the last resize. `SpaceBezelView.repaint()` now redraws the strips directly; `EdgeStripsView.redrawRequests` lets tests check it (pixels alone pass in the test host even with the bug).
    - Mini-player / Now Playing (#432): `window.__aereMedia` play / pause / toggle go through `navigator.mediaSession.callActionHandler` first, then pause any element still playing — YouTube resumes a video paused behind its back.
-   - Real-site rendering (#430–#431): opt-in `RealSiteRenderingE2ETests` (12 public sites; fit after animated collapse, resize, sidebar resize, Split View, Space switch; pixels, fonts, images, scroll, Light/Dark; `M10-RENDER` lines), run with `tools/e2e.sh --real-sites …`; it found #430 (layout read back animated frames).
+   - Real-site rendering (#430–#431): opt-in `RealSiteRenderingE2ETests` (GitHub in every layout state, GitHub's dark look, two sites in split view since 2026-12-15; 12 public sites before; fit after animated collapse, resize, sidebar resize, Split View, Space switch; pixels, fonts, images, scroll, Light/Dark; `M10-RENDER` lines), run with `tools/e2e.sh --real-sites …`; it found #430 (layout read back animated frames).
    - Box outlines (#410–#411): `ScribblePen.roughRoundedRect` always closes inside its rect (the old closing drift was clipped on the left) and varies per seed (start, direction, overlap, tail, corner radii, side bows, second pass); cached paths.
 
 23. **Versions and auto-update (2026-12-04 — see `docs/features/updates-and-releases.md`, architecture section 27):**

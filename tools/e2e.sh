@@ -32,6 +32,8 @@
 #                                                  tools/unit.sh, the [premerge] tests of tools/e2e-expectations.txt, then
 #                                                  the tests nearest this branch's change that still fit (by the times in
 #                                                  tools/e2e-times.tsv). The full suite runs at night and before a release
+#   tools/e2e.sh --release-checks                  before a release, next to the full suite: the [release] tests of
+#                                                  tools/e2e-expectations.txt on real public websites, one by one
 #
 # Flakes and new tests (docs/features/build-flavors-and-parallel-testing.md, "Flakes, retries and --verify"):
 #   Every run retries each failed test once, alone (one worker, after the other passes), and reports it as
@@ -88,6 +90,7 @@ no_build=0
 workers=1
 changed=""
 premerge=0
+release_checks=0
 workers_given=0
 timings=0
 strict=0
@@ -111,6 +114,7 @@ while (( $# )); do
     --build-only) build_only=1; shift ;;
     --no-build) no_build=1; shift ;;
     --premerge) premerge=1; shift ;;
+    --release-checks) release_checks=1; shift ;;
     --workers) workers_given=1; workers="${2:-}"; shift 2 || { echo "error: --workers needs a number" >&2; exit 64; } ;;
     --workers=*) workers_given=1; workers="${1#--workers=}"; shift ;;
     --changed) changed="origin/main"; shift ;;
@@ -125,7 +129,7 @@ while (( $# )); do
     --include-quarantined) include_quarantined=1; shift ;;
     --nightly) nightly=1; shift ;;
     --no-preflight) preflight=0; shift ;;
-    -h|--help) sed -n '2,68p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,70p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) args+=("$1"); shift ;;
   esac
 done
@@ -189,6 +193,12 @@ if (( premerge )); then
   (( workers_given )) || workers=3
 fi
 
+if (( release_checks )); then
+  if (( has_only || build_only || verify || nightly || premerge || workers_given )) || [[ -n "$changed" ]]; then
+    echo "error: --release-checks picks the tests itself and runs them one by one; it goes only with --slot, --no-build, --strict and --timings" >&2; exit 64
+  fi
+fi
+
 # The expectations file must name real tests, and no quarantine may have expired.
 "${support[@]}" expectations check || { echo "error: fix tools/e2e-expectations.txt first" >&2; exit 65; }
 if [[ ! "$workers" =~ '^[1-3]$' ]]; then
@@ -196,6 +206,17 @@ if [[ ! "$workers" =~ '^[1-3]$' ]]; then
 fi
 if (( build_only )) && { (( workers > 1 )) || [[ -n "$changed" ]] || (( timings )); }; then
   echo "error: --workers, --changed and --timings are for runs; --build-only runs nothing" >&2; exit 64
+fi
+
+# --release-checks: the real-website tests named in [release], with every switch they need.
+if (( release_checks )); then
+  picked="$("${support[@]}" expectations list release)"
+  [[ -n "$picked" ]] || { echo "error: the [release] list in tools/e2e-expectations.txt is empty" >&2; exit 65; }
+  for t in ${(f)picked}; do args+=("-only-testing:Aere BrowserE2ETests/$t"); done
+  has_only=1
+  real_sites=1
+  export TEST_RUNNER_AERE_REAL_ADBLOCK=1 TEST_RUNNER_AERE_REAL_EXTENSIONS=1
+  echo "==> --release-checks: a skipped test means its site didn't answer: check that one by hand"
 fi
 
 # --changed and --verify compare with origin/main: bring it up to date first (a stale ref picks other PRs' tests).

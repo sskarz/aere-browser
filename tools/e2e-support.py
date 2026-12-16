@@ -32,7 +32,7 @@ from collections import Counter, defaultdict
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS_DIR = os.path.join(ROOT, "Aere BrowserE2ETests")
 EXPECTATIONS = os.path.join(ROOT, "tools", "e2e-expectations.txt")
-SECTIONS = ("solo", "flaky", "slow", "quarantined", "nightly", "ultrawide", "premerge")
+SECTIONS = ("solo", "flaky", "slow", "quarantined", "nightly", "ultrawide", "premerge", "release")
 TIMES = os.path.join(ROOT, "tools", "e2e-times.tsv")
 DEFAULT_LOG = os.path.expanduser("~/Library/Logs/Aere/e2e-flakes.tsv")
 LOG_FIELDS = ("time", "commit", "branch", "slot", "workers", "test", "outcome", "seconds", "message")

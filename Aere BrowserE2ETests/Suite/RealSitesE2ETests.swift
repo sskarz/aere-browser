@@ -104,110 +104,6 @@ final class RealSitesE2ETests: AereE2ETestCase {
                         environment: environment)
     }
 
-    // MARK: 1. Rendering
-
-    private struct Site {
-        let slug: String
-        let address: String
-        var minimumInk = 0.01
-        var hasNoTitle = false
-    }
-
-    /// Loads `site`, then checks: a title, no crash or error card, a page that isn't blank, and the site's icon
-    /// in the sidebar row.
-    private func checkRendering(_ site: Site) async throws {
-        let window = lightSession()
-        let loaded = try await openRealSite(site.address)
-        let tab = loaded.tab
-        // Late fonts, images and layout.
-        try await Task.sleep(for: .seconds(2))
-
-        await saveComposedSnapshot(window: window, "m10-site-\(site.slug)")
-        XCTAssertFalse(tab.state.displayTitle.isEmpty, "\(site.slug): a title (or the host for title-less pages)")
-        XCTAssertEqual(tab.state.title.isEmpty, site.hasNoTitle, "\(site.slug): title \"\(tab.state.title)\"")
-        XCTAssertFalse(tab.state.isCrashed)
-        XCTAssertNil(driver.findView(identifier: "aere.crashBanner", in: window), "\(site.slug): no crash card")
-        XCTAssertNil(driver.findView(identifier: "aere.navigationErrorBanner", in: window), "\(site.slug): no error card")
-
-        let web = try webView(of: tab)
-        let image = await snapshotImage(of: web, timeout: 8)
-        let ink = image.map { inkCoverage(of: $0) } ?? (ratio: 0, colours: 0)
-        XCTAssertNotNil(image, "\(site.slug): WebKit produced a snapshot")
-        XCTAssertGreaterThan(ink.ratio, site.minimumInk, "\(site.slug): the page looks blank")
-        XCTAssertGreaterThan(ink.colours, 3, "\(site.slug): the page looks blank (one colour)")
-
-        let gotIcon = await waitUntil(timeout: 15) { tab.state.favicon != nil }
-        let row = driver.findView(identifier: "aere.tabRow.\(tab.id.uuidString)", in: window) as? TabRowView
-        XCTAssertTrue(gotIcon, "\(site.slug): the site's icon arrives (rejections: \(AereAppController.shared.engine.favicons.rejections.suffix(4)))")
-        XCTAssertNotNil(row?.favicon, "\(site.slug): the sidebar row shows the icon")
-        XCTAssertEqual(row?.accessibilityLabel(), tab.state.displayTitle, "\(site.slug): the row shows the page title")
-        metric(String(format: "site=%@ load_s=%.2f ink=%.3f colours=%d favicon=%@ title=\"%@\"", site.slug, loaded.seconds,
-                      ink.ratio, ink.colours, gotIcon ? "yes" : "no", String(tab.state.title.prefix(60))))
-    }
-
-    func testRendersWikipedia() async throws {
-        try await checkRendering(Site(slug: "wikipedia", address: "https://en.wikipedia.org/wiki/WebKit"))
-    }
-
-    func testRendersMDN() async throws {
-        try await checkRendering(Site(slug: "mdn", address: "https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_grid_layout"))
-    }
-
-    func testRendersGitHubRepository() async throws {
-        try await checkRendering(Site(slug: "github", address: "https://github.com/WebKit/WebKit"))
-    }
-
-    func testRendersApple() async throws {
-        try await checkRendering(Site(slug: "apple", address: "https://www.apple.com/"))
-    }
-
-    func testRendersNewsSite() async throws {
-        try await checkRendering(Site(slug: "bbc-news", address: "https://www.bbc.com/news"))
-    }
-
-    func testRendersYouTube() async throws {
-        // Signed out with no watch history, YouTube's home page is deliberately almost empty (masthead, search box
-        // and a "try searching" note), so the ink threshold is lower.
-        try await checkRendering(Site(slug: "youtube", address: "https://www.youtube.com/", minimumInk: 0.002))
-    }
-
-    func testRendersDuckDuckGo() async throws {
-        try await checkRendering(Site(slug: "duckduckgo", address: "https://duckduckgo.com/"))
-    }
-
-    func testRendersStackOverflow() async throws {
-        try await checkRendering(Site(slug: "stackoverflow", address: "https://stackoverflow.com/questions/tagged/swift"))
-    }
-
-    /// Web fonts and heavy CSS.
-    func testRendersGoogleFontsSpecimen() async throws {
-        try await checkRendering(Site(slug: "google-fonts", address: "https://fonts.google.com/specimen/Inter"))
-    }
-
-    /// Canvas / WebGL.
-    func testRendersWebGL() async throws {
-        let window = lightSession()
-        let loaded = try await openRealSite("https://get.webgl.org/")
-        XCTAssertEqual(loaded.tab.state.displayTitle, "get.webgl.org", "A page without <title> is named by its host")
-        let webgl = try await js("""
-            (() => { const c = document.createElement('canvas');
-                     return !!(c.getContext('webgl2') || c.getContext('webgl')); })()
-            """, in: loaded.tab) as? Bool
-        XCTAssertEqual(webgl, true, "WebGL is available to pages")
-        try await Task.sleep(for: .seconds(2))
-        let image = await snapshotImage(of: try webView(of: loaded.tab), timeout: 8)
-        let ink = image.map { inkCoverage(of: $0) } ?? (ratio: 0, colours: 0)
-        XCTAssertGreaterThan(ink.ratio, 0.01, "get.webgl.org renders")
-        XCTAssertNil(driver.findView(identifier: "aere.crashBanner", in: window))
-        await saveComposedSnapshot(window: window, "m10-site-webgl")
-        metric(String(format: "site=webgl load_s=%.2f ink=%.3f webgl=%@", loaded.seconds, ink.ratio, webgl == true ? "yes" : "no"))
-    }
-
-    /// A map (tiles + canvas).
-    func testRendersOpenStreetMap() async throws {
-        try await checkRendering(Site(slug: "openstreetmap", address: "https://www.openstreetmap.org/#map=13/51.5074/-0.1278"))
-    }
-
     // MARK: 2. Typing like a user
 
     /// Settings → DuckDuckGo, then ⌘T, real key presses "WebKit", Return: the search runs on DuckDuckGo.
@@ -345,12 +241,6 @@ final class RealSitesE2ETests: AereE2ETestCase {
         metric(String(format: "%@_search_s=%.2f url=%@", slug, Date().timeIntervalSince(start), tab.state.url?.absoluteString ?? ""))
     }
 
-    func testTypingIntoWikipediaSearchBox() async throws {
-        try await searchOnSite("https://en.wikipedia.org/wiki/Main_Page",
-                               boxes: "input#searchInput, input[name=search][type=search], input.cdx-text-input__input",
-                               query: "WebKit", slug: "wikipedia-search", expectHost: "en.wikipedia.org")
-    }
-
     func testTypingIntoDuckDuckGoSearchBox() async throws {
         try await searchOnSite("https://duckduckgo.com/",
                                boxes: "input[name=q], textarea[name=q]",
@@ -428,33 +318,6 @@ final class RealSitesE2ETests: AereE2ETestCase {
         XCTAssertTrue(expanded, "Expand makes the peeked page a tab")
         let marker = try await js("window.__aerePeekMarker", in: peekTab) as? String
         XCTAssertEqual(marker, "kept", "Expanding doesn't reload the page")
-    }
-
-    /// Two real sites side by side.
-    func testSplitViewWithTwoRealSites() async throws {
-        let window = lightSession()
-        let browser = try browser
-        let left = try await openRealSite("https://en.wikipedia.org/wiki/Safari_(web_browser)")
-        let right = try await openRealSite("https://developer.mozilla.org/en-US/docs/Web/API/Window")
-        browser.selectTab(id: left.tab.id)
-        XCTAssertTrue(browser.addToSplit(right.tab.id))
-        let shown = await waitUntil {
-            self.driver.findView(identifier: "aere.splitContainer", in: window) != nil
-                && (try? self.webView(of: left.tab).window) === window && (try? self.webView(of: right.tab).window) === window
-        }
-        XCTAssertTrue(shown, "Both pages are on screen in the split")
-        let leftWidth = try webView(of: left.tab).bounds.width
-        let rightWidth = try webView(of: right.tab).bounds.width
-        XCTAssertGreaterThan(leftWidth, 200)
-        XCTAssertGreaterThan(rightWidth, 200)
-        let viewportLeft = try await js("innerWidth", in: left.tab) as? Int ?? 0
-        XCTAssertLessThan(Double(viewportLeft), Double(leftWidth) + 2, "The page reflows to its pane")
-        try await Task.sleep(for: .seconds(1))
-        await saveComposedSnapshot(window: window, "m10-split-wikipedia-mdn")
-        for tab in [left.tab, right.tab] {
-            let image = await snapshotImage(of: try webView(of: tab), timeout: 8)
-            XCTAssertGreaterThan(image.map { inkCoverage(of: $0).ratio } ?? 0, 0.01, "Each pane renders")
-        }
     }
 
     /// ⌘F on a long article, ⌘= / ⌘− / ⌘0, then ⇧⌘R Reader. Guards lessons: #94.

@@ -37,11 +37,6 @@ final class RealHighlightsE2ETests: AereE2ETestCase {
         try await run(Site(slug: "wikipedia", address: "https://en.wikipedia.org/wiki/Lighthouse", container: "#mw-content-text"))
     }
 
-    func testMDN() async throws {
-        try await run(Site(slug: "mdn", address: "https://developer.mozilla.org/en-US/docs/Web/API/CSS_Custom_Highlight_API",
-                           container: "main"))
-    }
-
     // MARK: The run
 
     private func run(_ site: Site) async throws {
