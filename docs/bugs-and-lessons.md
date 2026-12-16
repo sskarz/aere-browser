@@ -5558,3 +5558,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `Workspace.restoreFolder`.
 - **Fix / Mitigation:** It looks for every tab; one that was archived since stays there, and a Today folder of which nothing is left to bring back doesn't come back empty. Found by the first trial of the nightly run (seed 20803001682).
 - **Verification:** `WorkspaceFoundBugsUnitTests.testATabArchivedSinceStaysInTheArchiveWhenItsDeletedFolderComesBack`.
+
+### 2220. A project never showed its header or its Threads panel (2026-12-16)
+- **Area:** Agents, projects
+- **Symptom:** A project is lit in the sidebar, but the window shows its coordinator as an ordinary agent chat: the pane's own header (history, expand, +, ×), no project header, no Threads or Context. After a relaunch or a switch of Space, a web page or the start page shows under the lit project instead.
+- **Root Cause:** The page is drawn only while the pane `isDesk`, and `open(asDesk:)` left that off when the person had once pressed "Open as a tab" (`aere.agentPane.placement` = "tab"), which is remembered for good; `openAsDesk` didn't turn it on for a chat already in a tab either. Nothing opened the page at launch or after a switch of Space.
+- **Files / Symbols:** `AgentPaneController.open`, `openAsDesk`, `leaveDesk`; `BrowserWindowController.showProjectPageSoon`, `showOpenProjectOnAgentsSide`, `agentsSideFollows`.
+- **Fix / Mitigation:** The Agents side is always the desk; the remembered placement is for the Tabs side. Lesson: every test and play-test started from fresh settings, so none had the remembered placement: try a feature with the settings a long-time user has.
+- **Verification:** `AgentPaneE2ETests+CoordinatorPage.swift`.

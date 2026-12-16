@@ -62,6 +62,11 @@ extension BrowserWindowController {
                                                                  queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.isClosingWindow, !self.isIncognito else { return }
+                // (2026-12-16) The projects were read: a window that opened on a project's Agents side shows its page.
+                if !self.showedFirstProjectPage, AereProjects.isLoaded {
+                    self.showedFirstProjectPage = true
+                    self.showProjectPageSoon()
+                }
                 // (Review) Another window flipped this Space to Tabs: the chat filling this one goes too.
                 if self.hasAgentPaneController, self.agentPaneController.isDesk, !self.showsProjectDesk {
                     self.agentPaneController.leaveDesk()
@@ -77,6 +82,13 @@ extension BrowserWindowController {
                 if self.hasAgentPaneController { self.agentPaneController.projectContextChanged() }
             }
         }
+    }
+
+    /// (2026-12-16) A window opened once the projects are known: no change tells it to look.
+    func showFirstProjectPageIfKnown() {
+        guard !showedFirstProjectPage, AereProjects.isLoaded else { return }
+        showedFirstProjectPage = true
+        showProjectPageSoon()
     }
 
     func popUpProjectMenu(_ menu: NSMenu, from view: NSView) {

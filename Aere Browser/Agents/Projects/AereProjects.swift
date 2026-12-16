@@ -207,6 +207,8 @@ enum AereProjects {
 
     private(set) static var all: [UUID: AereProject] = [:]
     private static weak var store: AereStore?
+    /// (2026-12-16) The store's projects were read (and its project Spaces moved over).
+    private(set) static var isLoaded = false
 
     // MARK: Reading
 
@@ -332,6 +334,7 @@ enum AereProjects {
         // (PR 3 review) Once per store, by identity (an address can come back after a store goes, as in a relaunch).
         guard store !== self.store else { return }
         all = [:]
+        isLoaded = false
         self.store = store
         migrateRemovedModes()
         Task { @MainActor in
@@ -339,6 +342,7 @@ enum AereProjects {
                 all[record.id] = AereProject(record: record)
             }
             await migrate(workspace)
+            if store === self.store { isLoaded = true }
             ProjectSpaces.changed()
         }
     }

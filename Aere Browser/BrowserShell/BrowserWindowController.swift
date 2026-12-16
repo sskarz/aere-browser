@@ -43,6 +43,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// (Flip side) A thread's chat with its "Pages it opened" column, filling the page card on a project's Agents side
     /// (BrowserWindowController+ProjectSides).
     var projectDeskStorage: ProjectDeskView?
+    /// (2026-12-16) This window had its look at whether it opened on a project's page.
+    var showedFirstProjectPage = false
     /// (Flip side) The Tabs side's "Agent tabs" folder: its row's id (never a workspace item) and whether it is open.
     let agentTabsFolderRowID = UUID()
     /// The project Spaces whose "Agent tabs" folder is open in this window (each Space keeps its own).
@@ -462,6 +464,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if wakesSelection { windowTabs.wakeSelection() }
         reloadSidebar()
         refreshSelection()
+        showFirstProjectPageIfKnown()  // (2026-12-16) a window opened on a project's Agents side
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -522,6 +525,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (2026-12-12) The agent chat's row: its × closes the chat (it reopens where it left off next time).
         // (Project Spaces, step 1) Like the pane's ×: chats that were talked in go on (and rest when idle).
         if id == agentChatRowID {
+            // (2026-12-16) ⌘W on a project's page closes the project, as its header's × does.
+            if showsProjectPage { return openProjectPage(nil) }
             agentPaneController.putAway(animated: false)
             return
         }
@@ -1127,6 +1132,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         refreshSelection()
         scheduleNeighbourWarming()
         if hasAgentPaneController { agentPaneController.projectContextChanged() }  // (Project Spaces) "Work in" follows
+        showProjectPageSoon()
     }
 
     private func toggleFolder(_ id: UUID) {

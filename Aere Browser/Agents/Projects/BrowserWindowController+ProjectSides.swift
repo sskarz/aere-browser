@@ -71,11 +71,32 @@ extension BrowserWindowController {
         guard projectSide == .agents, hasAgentPaneController else { return }
         let pane = agentPaneController
         if let project = openProject {
-            if pane.chat?.projectSpaceID != project.id { pane.showCoordinator(of: project) }
+            // "@agent" is starting a thread here: that one shows, not the coordinator first.
+            if pane.chat?.projectSpaceID != project.id {
+                if pane.isStartPending { pane.select(nil) } else { pane.showCoordinator(of: project) }
+            }
         } else if pane.chat == nil {
             pane.openForNewChat(animated: false)
         }
         refreshProjectDesk()
+    }
+
+    /// (2026-12-16) Aere opened, a new window, or another Space: with a project open on the Agents side its page comes up
+    /// (it used to be a web page, or the start page, under the project's lit row). On the next turn of the run loop: a
+    /// switch that goes on to show a tab (a link, a search result) shows that tab instead.
+    func showProjectPageSoon() {
+        guard projectSide == .agents, openProjectID != nil else { return }
+        let space = currentSpace.id, selected = selectedItemID
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.isClosingWindow, self.currentSpace.id == space, self.selectedItemID == selected,
+                      self.projectSide == .agents, let project = self.openProject, !self.isShowingAgentChat else { return }
+                // Its coordinator is on screen in another window: that window isn't brought forward for this.
+                if let live = ProjectSpaces.coordinator(in: project.id), let owner = ProjectSpaces.controller(of: live)?.browser,
+                   owner !== self { return }
+                self.setProjectSide(.agents)
+            }
+        }
     }
 
     /// (2026-12-16) A chat came on screen on the Agents side: the sidebar's selection follows it. A plain chat (or another
@@ -88,6 +109,9 @@ extension BrowserWindowController {
             .flatMap { $0.profileID == currentSpace.profileID ? $0.id : nil }
         guard wanted != openProjectID else { return }
         AereProjects.setOpenProject(wanted, in: currentSpace.id)
+        // At once, so the header and panel never lag the chat by a frame.
+        reloadSidebar()
+        refreshProjectDesk()
     }
 
     /// ⌘J (and View ▸ Show Tabs or Agents): the other side of the Space.

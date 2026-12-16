@@ -65,6 +65,8 @@ final class AgentPaneController {
     private(set) var isDesk = false
     /// The desk took the chat from beside the page: leaving the Agents side puts it back there (not away).
     private var deskWasBeside = false
+    /// (2026-12-16) The desk took a chat the person has as a tab: leaving the Agents side makes it that tab again.
+    private var deskWasTab = false
     /// (Agents redesign PR 2) What detection found last (every agent the pane knows), and the ones ready to chat.
     private(set) var knownChoices: [AgentPaneAgentChoice] = []
     /// The agents ready to chat (roster order): the detected ones, minus any that just said they aren't signed in
@@ -133,6 +135,8 @@ final class AgentPaneController {
     /// (or, when it is already in front, the page under it comes back).
     func toggle() {
         if isInTab, let browser {
+            // (2026-12-16) A project's page is put away with its side: its lit row never stays over a web page.
+            if browser.isShowingAgentChat, browser.showsProjectPage { return browser.setProjectSide(.tabs) }
             if browser.isShowingAgentChat { browser.leaveAgentChatTab() } else { browser.showAgentChatTab() }
             return
         }
@@ -179,8 +183,11 @@ final class AgentPaneController {
         let placedAsTab = AereSettings.shared.defaults.string(forKey: Self.placementKey) == "tab"
         if placedAsTab || asDesk {
             isInTab = true
-            isDesk = asDesk && !placedAsTab
+            // (2026-12-16) The Agents side is the desk wherever the person keeps the pane otherwise: with "open as a tab"
+            // remembered this used to be false, and a project's header and panel never showed.
+            isDesk = asDesk
             deskWasBeside = false
+            deskWasTab = false
             pane.isInTab = true
             browser.rootView.sidebar.agentButton.isPaneOpen = true
             browser.showAgentChatTab()
@@ -222,15 +229,27 @@ final class AgentPaneController {
             open(animated: false, asDesk: true)
         } else if !isInTab {
             openAsTab(remember: false)
+        } else if !isDesk {
+            // (2026-12-16) The chat is a tab the person placed: on the Agents side it is the desk too.
+            isDesk = true
+            deskWasTab = true
+            browser.showAgentChatTab()
         } else if !browser.isShowingAgentChat {
             browser.showAgentChatTab()
         }
     }
 
     /// (Flip side) The Agents side was left (the Tabs side, another Space): a chat shown there goes away (it keeps
-    /// working; its thread's row brings it back). A chat the person placed as a tab stays.
+    /// working; its thread's row brings it back). A chat the person placed as a tab keeps its row.
     func leaveDesk() {
         guard isDesk else { return }
+        if deskWasTab, let browser {
+            isDesk = false
+            deskWasTab = false
+            browser.leaveAgentChatTab()
+            refreshAll()
+            return
+        }
         guard deskWasBeside, let browser, let pane = view else { return dismissView(animated: false) }
         // (Review) The pane was open beside the page before the desk took it: it goes back there.
         isInTab = false
@@ -252,6 +271,7 @@ final class AgentPaneController {
         isInTab = false
         isDesk = false
         deskWasBeside = false
+        deskWasTab = false
         pane.isInTab = false
         AereSettings.shared.defaults.removeObject(forKey: Self.placementKey)
         browser.removeAgentChatTab()
@@ -321,6 +341,7 @@ final class AgentPaneController {
             isInTab = false
             isDesk = false
             deskWasBeside = false
+            deskWasTab = false
             view?.isInTab = false
             view?.removeFromSuperview()
             browser.removeAgentChatTab()
@@ -966,7 +987,12 @@ final class AgentPaneController {
             view?.closeMenu()
             view?.transcript.setWorking(phrase: nil, seconds: nil)
             view?.composerCard.setFiles([])
-            if reselect, !chats.isEmpty {
+            if reselect, view != nil, let project = browser?.openProject, browser?.showsProjectDesk == true,
+               chat.projectSpaceID == project.id {
+                // (2026-12-16) A project's page goes back to its coordinator, never to another chat of the window. (An
+                // empty box making room for a thread doesn't start the coordinator in that room.)
+                if chat.isNewChat, ProjectSpaces.coordinator(in: project.id) == nil { select(nil) } else { returnToCoordinator(of: project) }
+            } else if reselect, !chats.isEmpty {
                 select(chats[min(index, chats.count - 1)])
             } else if view != nil {
                 select(nil)
@@ -1823,6 +1849,8 @@ final class AgentPaneController {
     /// (Agents redesign PR 2) A particular chat is about to start (a project's thread, "@agent"): no new chat box starts
     /// by itself meanwhile. Pair with `releaseNewChatBox()`.
     func holdNewChatBox() { pendingStarts += 1 }
+    /// (2026-12-16) A particular chat is about to start here.
+    var isStartPending: Bool { pendingStarts > 0 }
 
     func releaseNewChatBox() {
         pendingStarts = max(0, pendingStarts - 1)

@@ -52,6 +52,8 @@ extension AgentPaneController {
                 if let next {
                     next.restoredEntries = ProjectChatStore.kinds(record.entries)
                     ProjectChatStore.remove(record.key)
+                } else {
+                    select(nil)  // (2026-12-16) the window is full: the project's page says so, never over another chat
                 }
                 return
             }
@@ -59,11 +61,20 @@ extension AgentPaneController {
         let kind = project.coordinator ?? AgentPaneAgentPicking.defaultChoice(readyChoices, last: AgentPaneLastAgent.load())?.kind
         if let choice = readyChoices.first(where: { $0.kind == kind }) ?? AgentPaneAgentPicking.defaultChoice(readyChoices, last: AgentPaneLastAgent.load()),
            let place = ProjectCoordinator.workplace(for: project) {
-            startChat(choice, workplace: place, project: AgentProjectStart(spaceID: project.id, isCoordinator: true), isNewChatBox: true)
+            if startChat(choice, workplace: place, project: AgentProjectStart(spaceID: project.id, isCoordinator: true), isNewChatBox: true) == nil {
+                select(nil)
+            }
         } else {
             // Agents still being looked for: the box starts on its own once they are known (as the coordinator).
             select(nil)
         }
+    }
+
+    /// (2026-12-16) The coordinator, without bringing another window forward (one that has it on screen): then this
+    /// window's project page shows the box for a thread.
+    func returnToCoordinator(of project: AereProject) {
+        if let live = ProjectSpaces.coordinator(in: project.id), !chats.contains(where: { $0 === live }) { return select(nil) }
+        showCoordinator(of: project)
     }
 
     /// Reopens a saved project chat (the coordinator, or a thread asleep since Aere restarted). Nil: its agent isn't set
