@@ -6,18 +6,20 @@
 //
 //      [ file chips + context tokens ]            files attached / what goes with the message ("This page ×")
 //      [ Ask Claude Code…               ]          the message (`aere.agentPane.composer`)
-//      (+) [✳ Claude Code ⌄] [Opus 4.5 ⌄] [aere-browser ⌄] [Own copy ⌄] [Auto ⌄] [Think: high ⌄] (↑)
+//      (+) [✳ Claude Code ⌄] [Opus 4.5 ⌄] [Auto ⌄] [Think: high ⌄]                                       (↑)
 //
-//  (Agents redesign PR 2) The agent is a chip (`aere.agentPane.agentChip`): its menu picks the agent of a new chat, or
-//  continues a chat in a new one with another agent. The model chip (`aere.agentPane.modelChip`) reads the agent's own
-//  list ("Default model" until it is known). Before the first message, when a folder applies, the folder chip
-//  (`aere.agentPane.folderChip`) and, for a git project, the copy chip (`aere.agentPane.copyChip`) say where the chat
-//  works. Chips that don't fit on one line go on to a second.
+//  (2026-12-16, owner's ask) Exactly four choices: the agent (`aere.agentPane.agentChip`), its model
+//  (`aere.agentPane.modelChip`), its permission level (`aere.agentPane.permissions`) and its thinking level
+//  (`aere.agentPane.options`). The agent chip's menu picks the agent of a new chat, or continues a chat in a new one with
+//  another agent. The model chip reads the agent's own list ("Default model" until it is known). Folders aren't chips:
+//  a project's folders (and whether each thread gets its own copy) are set in the project's Context tab / Edit project
+//  sheet, like Claude Projects; a chat outside a project picks its folder from + → Folder before its first message, and
+//  the header line under the title says where it works. Chips that don't fit on one line go on to a second.
 //
 //  + (`aere.agentPane.add`) opens the add menu: a row of icons (Files ⌘U, Photos, Screenshot) and what goes with the
-//  message (`aere.agentPane.chip.<kind>`: This page, All tabs, History). The model pill (`aere.agentPane.model`) and the options pill
-//  (`aere.agentPane.options`) show only what the agent itself offers (ACP session config options, Codex's model list);
-//  an agent that offers none shows neither. Files also come in by paste (⌘V of files or a picture) and by dropping
+//  message (`aere.agentPane.chip.<kind>`: This page, All tabs, History). The model, permissions and thinking chips show
+//  only what the agent itself offers (ACP session config options, Codex's model list); an agent that offers none of one
+//  shows no chip for it. Files also come in by paste (⌘V of files or a picture) and by dropping
 //  them on the pane. Every control is an AppKit view tests press with real clicks.
 //
 
@@ -364,9 +366,6 @@ final class AgentPaneComposerView: FlippedDrawnView {
     /// (Agents redesign PR 2) The chat's agent.
     let agentButton = AgentPanePillButton(identifier: "aere.agentPane.agentChip", label: "Agent")
     let modelButton = AgentPanePillButton(identifier: "aere.agentPane.modelChip", label: "Model")
-    /// (Agents redesign PR 2) Where a new chat works: its folder, and for a git project its own copy or the folder.
-    let folderButton = AgentPanePillButton(identifier: "aere.agentPane.folderChip", label: "Folder")
-    let copyButton = AgentPanePillButton(identifier: "aere.agentPane.copyChip", label: "Own copy or this folder")
     let permissionButton = AgentPanePillButton(identifier: "aere.agentPane.permissions", label: "Permissions")
     let optionsButton = AgentPanePillButton(identifier: "aere.agentPane.options", label: "Options")
     let sendButton = AgentPaneRoundButton(glyph: .send, identifier: "aere.agentPane.send", label: "Send")
@@ -425,17 +424,14 @@ final class AgentPaneComposerView: FlippedDrawnView {
         ScribbleLabels.identify(textView, "aere.agentPane.composer", label: "Message")
         scroll.documentView = textView
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
+        scroll.hasVerticalScroller = false
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
         hint.alignment = .right
         hint.maximumNumberOfLines = 1
         ScribbleLabels.identify(hint, "aere.agentPane.chipHint", label: "What goes with the message")
-        [scroll, addButton, agentButton, modelButton, folderButton, copyButton, permissionButton, optionsButton, hint, sendButton,
-         stopButton].forEach(addSubview)
+        [scroll, addButton, agentButton, modelButton, permissionButton, optionsButton, hint, sendButton, stopButton].forEach(addSubview)
         agentButton.isHidden = true
-        folderButton.isHidden = true
-        copyButton.isHidden = true
         modelButton.isHidden = true
         permissionButton.isHidden = true
         optionsButton.isHidden = true
@@ -476,8 +472,15 @@ final class AgentPaneComposerView: FlippedDrawnView {
         guard let lm = textView.layoutManager, let container = textView.textContainer else { return 22 }
         if abs(container.size.width - width) > 0.5 { container.size = NSSize(width: width, height: .greatestFiniteMagnitude) }
         lm.ensureLayout(for: container)
-        return min(160, max(22, lm.usedRect(for: container).height + 8))
+        let needed = lm.usedRect(for: container).height + 8
+        // (2026-12-16) The scroll bar only when the message is taller than the box: with `autohidesScrollers` alone it
+        // flashed over the empty box after a relaunch (laid out once before the field had its width).
+        let scrolls = needed > Self.maxTextHeight + 0.5
+        if scroll.hasVerticalScroller != scrolls { scroll.hasVerticalScroller = scrolls }
+        return min(Self.maxTextHeight, max(22, needed))
     }
+
+    private static let maxTextHeight: CGFloat = 160
 
     private func attachmentsHeight(_ width: CGFloat, apply: Bool) -> CGFloat {
         var y: CGFloat = 0
@@ -507,7 +510,7 @@ final class AgentPaneComposerView: FlippedDrawnView {
 
     /// The chips in the bar, in order (hidden ones left out).
     private var pills: [AgentPanePillButton] {
-        [agentButton, modelButton, folderButton, copyButton, permissionButton, optionsButton].filter { !$0.isHidden }
+        [agentButton, modelButton, permissionButton, optionsButton].filter { !$0.isHidden }
     }
 
     /// (Agents redesign PR 2) The chips line by line: the first line starts after +, every line ends before Send.

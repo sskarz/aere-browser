@@ -21,7 +21,12 @@ extension AgentPaneController {
     func showCoordinator(of project: AereProject) {
         threadBoxRequested = false
         if let live = ProjectSpaces.coordinator(in: project.id) {
-            if chats.contains(where: { $0 === live }) { show(live) } else { browser?.openProjectThread(ObjectIdentifier(live)) }
+            if chats.contains(where: { $0 === live }) {
+                show(live)
+            } else {
+                if isDesk { select(nil) }  // (2026-12-16, review) no plain chat stays here under the lit row
+                browser?.openProjectThread(ObjectIdentifier(live))
+            }
             return
         }
         // A plain or thread box on screen gives way.
@@ -32,7 +37,7 @@ extension AgentPaneController {
             Task { @MainActor [weak self] in
                 await ProjectChatStore.waitUntilLoaded()
                 guard let self, let project = AereProjects.project(id), self.browser?.openProject?.id == id else { return }
-                self.showCoordinator(of: project)
+                self.returnToCoordinator(of: project)
             }
             return
         }
@@ -43,7 +48,7 @@ extension AgentPaneController {
             if wanted == record.kind, reopenProjectChat(record, shows: true) != nil { return }
             let choice = readyChoices.first { $0.kind == wanted }
                 ?? AgentPaneAgentPicking.defaultChoice(readyChoices, last: AgentPaneLastAgent.load())
-            if let choice, let place = ProjectCoordinator.workplace(for: project) {
+            if let choice, !project.isArchived, let place = ProjectCoordinator.workplace(for: project) {
                 let summary = ProjectCoordinator.summary(of: record.entries, project: project.name, role: .coordinator)
                 let next = startChat(choice, workplace: place,
                                      project: AgentProjectStart(spaceID: project.id, isCoordinator: true,
@@ -52,18 +57,31 @@ extension AgentPaneController {
                 if let next {
                     next.restoredEntries = ProjectChatStore.kinds(record.entries)
                     ProjectChatStore.remove(record.key)
+                } else {
+                    select(nil)  // (2026-12-16) the window is full: the project's page says so, never over another chat
                 }
                 return
             }
         }
+        // (2026-12-16, review) An archived project is read-only: no new coordinator starts in it.
+        guard !project.isArchived else { return select(nil) }
         let kind = project.coordinator ?? AgentPaneAgentPicking.defaultChoice(readyChoices, last: AgentPaneLastAgent.load())?.kind
         if let choice = readyChoices.first(where: { $0.kind == kind }) ?? AgentPaneAgentPicking.defaultChoice(readyChoices, last: AgentPaneLastAgent.load()),
            let place = ProjectCoordinator.workplace(for: project) {
-            startChat(choice, workplace: place, project: AgentProjectStart(spaceID: project.id, isCoordinator: true), isNewChatBox: true)
+            if startChat(choice, workplace: place, project: AgentProjectStart(spaceID: project.id, isCoordinator: true), isNewChatBox: true) == nil {
+                select(nil)
+            }
         } else {
             // Agents still being looked for: the box starts on its own once they are known (as the coordinator).
             select(nil)
         }
+    }
+
+    /// (2026-12-16) The coordinator, without bringing another window forward (one that has it on screen): then this
+    /// window's project page says where it is.
+    func returnToCoordinator(of project: AereProject) {
+        if let live = ProjectSpaces.coordinator(in: project.id), !chats.contains(where: { $0 === live }) { return select(nil) }
+        showCoordinator(of: project)
     }
 
     /// Reopens a saved project chat (the coordinator, or a thread asleep since Aere restarted). Nil: its agent isn't set
@@ -91,6 +109,8 @@ extension AgentPaneController {
         chat.projectKey = record.key
         chat.projectThreadNumber = record.number
         chat.restoredEntries = ProjectChatStore.kinds(record.entries)
+        // (2026-12-16) Already on screen: not the empty box while its history is on the way.
+        if chat === self.chat { refreshEmpty() }
         if !record.entries.isEmpty {
             chat.summaryIfFresh = ProjectCoordinator.summary(of: record.entries, project: project.name, role: record.role)
         }
@@ -104,9 +124,16 @@ extension AgentPaneController {
     /// and the coordinator's first box is the project's empty state ("What should we work on in Aere Docs?").
     func refreshProjectPage() {
         guard let pane = view else { return }
-        guard isDesk, let chat, let space = chat.projectSpaceID, let browser, browser.openProjectID == space,
+        // (2026-12-16) With no chat yet (it is starting, or in another window) the page has its one header all the same.
+        guard isDesk, let browser, let space = browser.openProjectID, chat.map({ $0.projectSpaceID == space }) ?? true,
               let project = AereProjects.project(space) else {
             pane.projectPage = nil
+            return
+        }
+        guard let chat else {
+            pane.projectPage = .init(name: project.name, icon: project.icon,
+                                     agent: project.coordinator.map { AereAgent(kind: $0).displayName } ?? "", isCoordinator: true,
+                                     folderLine: Self.folderLine(of: project), isArchived: project.isArchived)
             return
         }
         let agent = chat.isCoordinator ? chat.choice.displayName

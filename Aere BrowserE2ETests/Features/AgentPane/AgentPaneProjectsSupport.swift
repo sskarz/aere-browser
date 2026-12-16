@@ -32,6 +32,8 @@ extension AgentPaneE2ETests {
                                           icon: icon, folders: folders, coordinator: nil, profileID: profileID, id: spaceID)
             addTeardownBlock { MainActor.assumeIsolated { paneRemoveProject(controller, spaceID) } }
         }
+        // The test's window is new: without this, the project counts as open when Aere opened and its page comes up by itself.
+        controller.showedFirstProjectPage = true
         AereProjects.setOpenProject(project.id, in: spaceID)
         let hasTabs = space.map { !controller.workspace.todayItems(in: $0).filter { $0.kind == .tab }.isEmpty } ?? false
         if !hasTabs { ProjectSides.set(.agents, for: spaceID) }

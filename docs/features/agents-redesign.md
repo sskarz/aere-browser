@@ -236,10 +236,13 @@ The agent is a chip in the composer, not a first step. There is no chooser scree
   - `aere.agentPane.agentChip`: the agent's logo and name.
   - `aere.agentPane.modelChip`: read live from the agent; "Default model" while it starts; hidden when the agent
     offers no models. Never a hard-coded name.
-  - `aere.agentPane.folderChip` and `aere.agentPane.copyChip` ("Own copy" / "In this folder"): only before the
-    first message and only when a folder applies (a project Space, or one picked). Outside projects, **+ ▸ Folder**
-    (`aere.agentPane.add.folder`) picks one. Changing either starts the new chat again there.
-  - Then the permission pill and send, as before.
+  - `aere.agentPane.permissions` (permission level) and `aere.agentPane.options` (thinking level), both read live.
+  - (2026-12-16, owner's ask) That's all: exactly four chips (agent, model, permissions, thinking). No folder or
+    own-copy chips. A project's folders, and whether each thread gets its own copy, are set in the project's Context
+    tab / Edit project sheet (like Claude Projects). Outside a project, **+ ▸ Folder** (`aere.agentPane.add.folder`,
+    before the first message) opens the Work in menu: recent folders, Choose a folder…, No folder, and for a git
+    project "Its own copy" / "In this folder". The header line under the title says where the chat works. Changing
+    either starts the new chat again there.
 - **Recent** under the box (`aere.agentPane.recent`, rows `aere.agentPane.recent.<n>`; "Recent in <project>" in a
   project): this window's other chats with their state ("Working · 4 min", "Ready to review ✓", "Needs you…"), then
   saved chats (`AgentPaneRecentChats`, `aere.agentPane.recentChats`, 12 kept, ids and titles only) whose agent is
@@ -355,9 +358,9 @@ Every Space has the Tabs | Agents switch (⌘J flips it). The Agents side lists:
   "Archived · N" at the end brings archived projects back.
 - CHATS: chats outside projects (open ones, then recent ones), with the agent's logo, title and how long ago.
 
-Clicking a project opens its page: the chat box (placeholder "…for <project>"), with folder and copy chips when the
-project has one folder, and "Recent in <project>". Clicking the open project again goes back to plain chats. The
-project a Space has open is remembered per Space (`aere.projects.openIn`).
+Clicking a project opens its page: the chat box (placeholder "…for <project>"; its folders are set in
+the Context tab, not in the chat box). Clicking the open project again stays on its coordinator (2026-12-16: it used
+to go back to plain chats). The project a Space has open is remembered per Space (`aere.projects.openIn`).
 
 ### New project
 

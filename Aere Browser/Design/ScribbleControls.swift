@@ -133,6 +133,8 @@ struct ScribbleActionButton: NSViewRepresentable {
     var isCircled = false
     var face: AereTheme.Swatch? = nil
     var label: AereTheme.Swatch? = nil
+    /// Return presses it (the one button a card is about).
+    var isDefault = false
     let action: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(action: action) }
@@ -156,6 +158,7 @@ struct ScribbleActionButton: NSViewRepresentable {
         button.isCircled = isCircled
         button.faceSwatch = face
         button.labelSwatch = label
+        button.keyEquivalent = isDefault ? "\r" : ""
         button.seed = AereTheme.seed(for: identifier)
         button.identifier = NSUserInterfaceItemIdentifier(identifier)
         button.setAccessibilityIdentifier(identifier)
