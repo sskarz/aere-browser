@@ -157,14 +157,23 @@ final class AgentPaneController {
     private func showThread(_ thread: AgentPaneChat?) {
         guard thread !== chat else { return }
         let old = chat
+        // (Review) It leaves for the window's own pane ("Open in a Tab"): the same chat goes on there, with what was typed.
+        let isMoving = old != nil && host?.chat === old
         if let old, let pane = view {
             let typed = pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : pane.composer.string
-            if old.isNewChat { keepUnsent(typed, of: old) } else { drafts[old.projectKey] = typed }
+            if isMoving, let composer = host?.view?.composer, composer.string.isEmpty {
+                drafts[old.projectKey] = nil
+                composer.string = typed ?? ""
+                composer.needsDisplay = true
+                host?.view?.composerDidChange()
+            } else if isMoving {
+                drafts[old.projectKey] = typed
+            } else if old.isNewChat { keepUnsent(typed, of: old) } else { drafts[old.projectKey] = typed }
         }
         chat = thread
         // (Review) A thread nobody wrote in has no row to come back to: it ends when it leaves the panel, as an empty new
         // chat does. A saved one that was only read goes back to being saved (it would keep one of the window's 8 places).
-        if let old, old.phase != .closed, old.isNewChat || old.wasOnlyRead { host?.closeChat(old, ask: false, reselect: false) }
+        if let old, !isMoving, old.phase != .closed, old.isNewChat || old.wasOnlyRead { host?.closeChat(old, ask: false, reselect: false) }
         view?.closeMenu()
         view?.setPermissionCard(nil)
         view?.transcript.setWorking(phrase: nil, seconds: nil)
@@ -1039,7 +1048,12 @@ final class AgentPaneController {
         }
         // A chat started out of sight (the coordinator's start_thread) at the limit: an empty new chat box makes room.
         if !shows, chats.count >= Self.maxChats, let box = chats.last(where: { $0.isNewChat }) {
-            closeChat(box, ask: false, reselect: box === chat)
+            if box === panelThread { closePanelThread() } else { closeChat(box, ask: false, reselect: box === chat) }
+        }
+        // (Review) A thread about to open in the panel takes the place of the one there, if nobody wrote in that one.
+        if shows, chats.count >= Self.maxChats, let project, !project.isCoordinator, project.spaceID == browser?.openProjectID,
+           let old = panelThread, old.isNewChat || old.wasOnlyRead {
+            setPanelThread(nil)
         }
         // (2026-12-16, review) Coordinators nobody wrote to, left behind by looking at other projects, make room too.
         if chats.count >= Self.maxChats, let box = chats.first(where: {

@@ -313,6 +313,47 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(panes.chats.contains { $0 === woken })
     }
 
+    /// (Review) "Open in a Tab" on a saved thread that was only read: that thread shows in the tab, with what was typed.
+    func testASavedThreadOpensInATab() async throws {
+        _ = paneRig()
+        let (controller, _, _, _, thread) = try await pageWithThread("saved-in-tab")
+        let panes = controller.agentPaneController, key = thread.projectKey
+        panes.closeChat(thread, ask: false)
+        controller.openThreadsPanelRow(.saved(key))
+        let read = try XCTUnwrap(panes.panelThread)
+        panes.threadPane?.view?.composer.string = "and then"
+        controller.openThreadInTab(ObjectIdentifier(read))
+        XCTAssertTrue(panes.chat === read, "the thread itself, never an empty chat")
+        XCTAssertNil(panes.panelThread)
+        XCTAssertNotEqual(read.phase, .closed)
+        XCTAssertTrue(panes.isInTab)
+        XCTAssertEqual(panes.view?.composer.string, "and then")
+        XCTAssertFalse(read.entries.isEmpty)
+    }
+
+    /// (Review) With every place taken, the thread being read makes room for the next one.
+    func testTheThreadBeingReadMakesRoomForTheNext() async throws {
+        _ = paneRig()
+        let (controller, _, space, coordinator, thread) = try await pageWithThread("full-window")
+        let panes = controller.agentPaneController, mcp = try projectMCP(coordinator)
+        let second = await projectCall(mcp, "start_thread", ["agent": "claude", "task": "Another"])
+        XCTAssertFalse(second.isError, second.text)
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).filter { $0.phase == .ready }.count == 2 }
+        let other = try XCTUnwrap(ProjectSpaces.threads(in: space.id).first { $0 !== thread })
+        let keys = [thread.projectKey, other.projectKey]
+        panes.closeChat(thread, ask: false)
+        panes.closeChat(other, ask: false)
+        controller.openThreadsPanelRow(.saved(keys[0]))
+        for index in 0..<(AgentPaneController.maxChats - panes.chats.count) {
+            let more = await projectCall(mcp, "start_thread", ["agent": "claude", "task": "Fill \(index)"])
+            XCTAssertFalse(more.isError, more.text)
+        }
+        XCTAssertEqual(panes.chats.count, AgentPaneController.maxChats)
+        controller.openThreadsPanelRow(.saved(keys[1]))
+        XCTAssertEqual(panes.panelThread?.projectKey, keys[1])
+        XCTAssertEqual(panes.chats.count, AgentPaneController.maxChats)
+    }
+
     // MARK: Every agent
 
     /// The page is the same with each agent Aere runs, as the coordinator and as the thread: quiet lines, a thread in the
