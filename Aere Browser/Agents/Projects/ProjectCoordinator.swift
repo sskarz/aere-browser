@@ -736,7 +736,7 @@ enum ProjectCoordinator {
                 line = AgentAttentionCaption.singleLine("(Aere passed on the person's pick on your question card: \(entry.text))", limit: 300)
             case "user":
                 // (Nightly SEC-C3) Another agent's message keeps the label its bubble has.
-                let who = entry.from.map { AgentPaneChat.isAgentSource($0) ? "From \($0) (an agent, not the person): " : "\($0): " }
+                let who = entry.from.map { AgentPaneChat.isAgentSource($0) ? "From \($0) (an agent, not the person): " : "From \($0): " }
                 line = AgentAttentionCaption.singleLine((who ?? "The person: ") + entry.text, limit: 600)
             case "agent": line = AgentAttentionCaption.singleLine("You: " + entry.text, limit: 600)
             case "card":

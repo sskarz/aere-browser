@@ -107,6 +107,8 @@ extension PageSafetyE2ETests {
         let read = await waitUntil(timeout: 8) { tab.state.navigationFailure?.certificate != nil }
         XCTAssertTrue(read, "The certificate card shows")
         XCTAssertEqual(tab.state.navigationFailure?.certificate?.isStrictTransport, true)
+        let drawn = await waitUntil(timeout: 8) { self.driver.findView(identifier: "aere.certificateDetailsButton", in: window) != nil }
+        XCTAssertTrue(drawn, "The certificate card offers Show details")
         try realPress("aere.certificateDetailsButton", in: window)
         let details = try XCTUnwrap(driver.findView(identifier: "aere.certificateDetails", in: window) as? NSTextField)
         XCTAssertFalse(details.isHidden)
@@ -177,6 +179,8 @@ extension PageSafetyE2ETests {
         let card = await waitUntil(timeout: 8) { tab.state.navigationFailure?.certificate != nil }
         XCTAssertTrue(card)
         XCTAssertEqual(tab.state.navigationFailure?.certificate?.isStrictTransport, false, "An IP address is never HSTS")
+        let drawn = await waitUntil(timeout: 8) { self.driver.findView(identifier: "aere.certificateDetailsButton", in: window) != nil }
+        XCTAssertTrue(drawn, "The certificate card offers Show details")
         try realPress("aere.certificateDetailsButton", in: window)
         try realPress("aere.certificateVisitAnywayButton", in: window)
         let loaded = await waitForLoad(of: tab, title: "Port One")

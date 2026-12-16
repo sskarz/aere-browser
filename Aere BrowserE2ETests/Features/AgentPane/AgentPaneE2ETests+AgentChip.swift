@@ -153,7 +153,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(note.contains("Please carry on from here."), note)
         // Visible in the transcript as Aere's message: nothing is added to how the agent runs.
         let firstEntry = try XCTUnwrap(panes.chat?.entries.first)
-        XCTAssertEqual(firstEntry.from, "From your chat with Claude Code")
+        XCTAssertEqual(firstEntry.from, "your chat with Claude Code", "shown as \"From your chat with Claude Code\"")
         guard case .user(let shownText, _) = firstEntry.kind else { return XCTFail("not a message: \(firstEntry.kind)") }
         XCTAssertEqual(shownText, note, "the transcript shows exactly what the agent got")
         XCTAssertNil(codex.sessionOptions?.model, "the agent's own default model, nothing set by Aere")
