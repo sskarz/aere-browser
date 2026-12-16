@@ -170,12 +170,13 @@ final class BrowserWindow: NSWindow {
 
     private var isDroppingClick = false
 
-    /// (Managing things) The second click of a double-click on a button that removes at once (`removesAtOnce`): true, and
-    /// nothing sees it, neither its press nor its release.
-    private func dropsRepeatClick(_ event: NSEvent) -> Bool {
+    /// (Managing things) The second click of a double-click on a button that removes at once (`removesAtOnce`), and the
+    /// click beside a delete question that closes it: true, and nothing sees it, neither its press nor its release.
+    private func dropsClick(_ event: NSEvent) -> Bool {
         switch event.type {
         case .leftMouseDown:
-            isDroppingClick = false
+            isDroppingClick = ItemDeleteConfirm.takesClick(event, in: self)
+            if isDroppingClick { return true }
             guard event.clickCount > 1, let content = contentView else { return false }
             let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
             isDroppingClick = (content.hitTest(point) as? ScribbleDrawnButton)?.removesAtOnce == true
@@ -201,7 +202,7 @@ final class BrowserWindow: NSWindow {
                 return
             }
         }
-        if dropsRepeatClick(event) { return }
+        if dropsClick(event) { return }
         if event.type == .leftMouseDown || event.type == .rightMouseDown { mouseDownObserver?(event) }
         if event.type == .keyDown, event.keyCode == 53,
            event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,

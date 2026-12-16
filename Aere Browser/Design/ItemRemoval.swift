@@ -131,6 +131,8 @@ final class ItemDeleteConfirm: NSObject {
     private var popover: NSPopover?
     /// What the popover hangs on.
     private weak var host: NSView?
+    /// When the event came that the popover closed itself on.
+    private var closedByEventAt: TimeInterval?
 
     /// The last one asked. (Tests) Nothing pops up in a test: press `confirm()` or `cancel()` on it.
     private(set) static var last: ItemDeleteConfirm?
@@ -143,6 +145,7 @@ final class ItemDeleteConfirm: NSObject {
         questionLabel.maximumNumberOfLines = 0  // what goes and what stays is never cut off
         questionLabel.lineBreakMode = .byWordWrapping
         questionLabel.cell?.wraps = true
+        questionLabel.attributedStringValue = Self.styled(question, like: questionLabel)
         cancelButton = .make("Cancel", identifier: "\(identifier).cancel", target: nil, action: nil)
         deleteButton = .make(deleteTitle, identifier: "\(identifier).confirm", style: .primary, target: nil, action: nil)
         deleteButton.faceSwatch = .accent
@@ -175,6 +178,23 @@ final class ItemDeleteConfirm: NSObject {
 
     func show(relativeTo anchor: NSView) { show(relativeTo: anchor.bounds, of: anchor) }
 
+    /// The question itself in bold ink; what goes and what stays after it in the lighter one, so a long one reads at a glance.
+    private static func styled(_ question: String, like label: NSTextField) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byWordWrapping
+        let text = NSMutableAttributedString(string: question, attributes: [
+            .font: label.font ?? AereTheme.nsBodyFont(size: 13, weight: .semibold),
+            .foregroundColor: AereTheme.Swatch.ink.nsColor, .paragraphStyle: paragraph,
+        ])
+        // The last one: an item's own name may hold a question mark.
+        if let end = question.range(of: "? ", options: .backwards)?.upperBound {
+            text.addAttributes([.font: AereTheme.nsBodyFont(size: 12, weight: .regular),
+                                .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor],
+                               range: NSRange(end..., in: question))
+        }
+        return text
+    }
+
     func show(relativeTo rect: NSRect, of anchor: NSView) {
         if Self.last !== self { Self.last?.withdraw() }
         Self.last = self
@@ -183,8 +203,11 @@ final class ItemDeleteConfirm: NSObject {
         guard !AereLaunchOptions.current.isXCTestHost, anchor.window != nil else { return }
         let controller = NSViewController()
         controller.view = view
+        // Not the popover's see-through look: it blends text into what is behind, and "Delete" went grey.
+        view.appearance = NSAppearance(named: AereTheme.Swatch.isDark(host.effectiveAppearance) ? .darkAqua : .aqua)
         let popover = NSPopover()
         popover.behavior = .transient
+        popover.delegate = self
         popover.contentViewController = controller
         popover.contentSize = view.frame.size
         self.popover = popover
@@ -217,6 +240,17 @@ final class ItemDeleteConfirm: NSObject {
         return true
     }
 
+    /// A click in `window` beside the question answers no and does nothing else: it must not also close the card under it
+    /// or press what it landed on. True: the click was that one.
+    static func takesClick(_ event: NSEvent, in window: NSWindow) -> Bool {
+        guard let last, last.host?.window === window else { return false }
+        // The popover may have closed itself on this very click already.
+        if last.closedByEventAt == event.timestamp { return true }
+        guard last.isOpen else { return false }
+        last.withdraw()
+        return true
+    }
+
     /// `view` leaves the window (a card closes): a question asked in it goes too, unanswered.
     static func withdraw(askedIn view: NSView) {
         guard let last, let host = last.host, host === view || host.isDescendant(of: view) else { return }
@@ -240,4 +274,11 @@ final class ItemDeleteConfirm: NSObject {
     func confirm() { deletePressed() }
     /// (Tests) Presses Cancel.
     func cancel() { cancelPressed() }
+}
+
+extension ItemDeleteConfirm: NSPopoverDelegate {
+    func popoverWillClose(_ notification: Notification) {
+        onDelete = nil
+        closedByEventAt = NSApp.currentEvent?.timestamp
+    }
 }
