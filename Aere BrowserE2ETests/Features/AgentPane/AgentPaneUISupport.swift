@@ -49,6 +49,9 @@ final class FakePaneChatClient: AgentChatClient {
     /// `replay` (user, agent) pairs.
     var history: [AgentChatSessionSummary]?
     var replay: [String: [(user: String, agent: String)]] = [:]
+    /// The replay stays half-way while this is true; then the reopen fails, when asked to.
+    var heldLoad: () async -> Void = {}
+    var loadFailsAfterReplay = false
     private(set) var loaded: [String] = []
     private(set) var listCalls = 0
     /// (History fix) `listSessions` gets no answer while this is set (until the client closes).
@@ -116,6 +119,8 @@ final class FakePaneChatClient: AgentChatClient {
             emit(.userMessageChunk(turn.user))
             emit(.messageChunk(turn.agent))
         }
+        await heldLoad()
+        if loadFailsAfterReplay { throw AgentChatError.protocolError("Internal error") }
         emit(.historyLoaded)
         return id
     }
@@ -403,6 +408,22 @@ final class FakePaneLauncher: AgentPaneLaunching {
     var historyByKind: [AgentPaneAgentKind: [AgentChatSessionSummary]] = [:]
     var replay: [String: [(user: String, agent: String)]] = [:]
 
+    /// Set: a reopened session's replay stays half-way (what the pane shows meanwhile).
+    var holdsLoads = false {
+        didSet {
+            guard !holdsLoads else { return }
+            let waiting = heldLoads
+            heldLoads = []
+            waiting.forEach { $0.resume() }
+        }
+    }
+    private var heldLoads: [CheckedContinuation<Void, Never>] = []
+    private func waitWhileLoadsAreHeld() async {
+        guard holdsLoads else { return }
+        await withCheckedContinuation { heldLoads.append($0) }
+    }
+    var loadsFailAfterReplay = false
+
     /// Set: `choices()` doesn't answer until `answerChoices()`.
     var holdsChoices = false
     private var heldChoices: [CheckedContinuation<Void, Never>] = []
@@ -480,6 +501,8 @@ final class FakePaneLauncher: AgentPaneLaunching {
         client.offeredCommands = commandsByKind[kind] ?? []
         client.history = historyByKind[kind]
         client.replay = replay
+        client.heldLoad = { [weak self] in await self?.waitWhileLoadsAreHeld() }
+        client.loadFailsAfterReplay = loadsFailAfterReplay
         clients.append(client)
         return client
     }

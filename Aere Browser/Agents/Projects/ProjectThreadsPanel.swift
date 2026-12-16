@@ -1156,6 +1156,10 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
         lineLabel.lineBreakMode = .byTruncatingTail
         lineLabel.cell?.truncatesLastVisibleLine = true
         lineLabel.setAccessibilityElement(false)
+        // (2026-12-16) The preview is part of the row: a click on it opens the thread (a wrapping label is selectable
+        // text by default, which took the click).
+        lineLabel.isSelectable = false
+        titleLabel.isSelectable = false
         timeLabel.alignment = .right
         timeLabel.setAccessibilityElement(false)
         logo.setAccessibilityElement(false)
@@ -1236,6 +1240,7 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
     var titleText: String { titleLabel.stringValue }
     /// The title's and the time's frames, and how the title ends when it's too long (tests).
     var titleFrame: NSRect { titleLabel.frame }
+    var lineFrame: NSRect { lineLabel.frame }
     var timeFrame: NSRect { timeLabel.frame }
     var titleLineBreakMode: NSLineBreakMode? {
         let text = titleLabel.attributedStringValue
@@ -1401,6 +1406,11 @@ final class ProjectThreadsRowView: FlippedDrawnView, NSDraggingSource {
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
+    /// (2026-12-16) The whole row is one button (title, preview, time): only its chips take their own clicks.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return chipButtons.contains(where: { hit === $0 || hit.isDescendant(of: $0) }) ? hit : self
+    }
     override func mouseDown(with event: NSEvent) { dragStart = convert(event.locationInWindow, from: nil) }
     override func mouseUp(with event: NSEvent) {
         defer { dragStart = nil }

@@ -72,6 +72,8 @@ final class AgentPaneController {
     private weak var chatBeforeDesk: AgentPaneChat?
     /// (Agents redesign PR 2) What detection found last (every agent the pane knows), and the ones ready to chat.
     private(set) var knownChoices: [AgentPaneAgentChoice] = []
+    /// (Tests) As after a relaunch: the agents aren't known until they are looked for again.
+    func forgetChoicesForTests() { knownChoices = [] }
     /// The agents ready to chat (roster order): the detected ones, minus any that just said they aren't signed in
     /// (until Settings ▸ AI Agents is opened, or a chat with it starts).
     var readyChoices: [AgentPaneAgentChoice] { AgentPaneAgentPicking.ready(knownChoices, signedOut: AgentPaneSignInMemory.load()) }
@@ -392,6 +394,7 @@ final class AgentPaneController {
         externalRows = [:]
         nextExternalIndex = 0
         choicesLoaded = false
+        openingRecord = nil
         resetHistory()
     }
 
@@ -570,6 +573,7 @@ final class AgentPaneController {
         pane.offersTurnOn = false
         if let chat {
             pane.mode = .chat
+            openingRecord = nil
             pane.titleLabel.stringValue = chat.choice.displayName
             pane.headerLogo.logo = AgentBrandLogo.forAgent(chat.choice.kind.rawValue)
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
@@ -582,9 +586,9 @@ final class AgentPaneController {
             pane.mode = .newChat
             pane.titleLabel.stringValue = "Agent"
             pane.headerLogo.logo = nil
-            refreshEmpty()
             refreshWorkplace()
             loadChoices()
+            refreshEmpty()  // (2026-12-16) after it: a project's page knows its chat is on its way
         }
         if !choicesLoaded, chat != nil { loadChoices() }
         refreshRecent()
@@ -637,11 +641,12 @@ final class AgentPaneController {
         guard let pane = view else { return }
         knownChoices = list
         choicesLoaded = true
+        appliedChoices = choicesGeneration
         if chat == nil {
+            scheduleAutoStart()
             refreshEmpty()
             pane.status = readyChoices.isEmpty ? "no agent ready" : "new chat"
             pane.needsLayout = true
-            scheduleAutoStart()
         }
         refreshRecent()
         if openMenuName == "agent" { reopenMenu("agent") }
@@ -653,15 +658,43 @@ final class AgentPaneController {
     /// With no chat on screen, a new chat with the default agent starts (after this turn of the run loop, so a pane
     /// that is closing or a start already on its way is seen first).
     private func scheduleAutoStart() {
+        scheduledStarts += 1
         Task { @MainActor [weak self] in
-            guard let self, self.isOpen, !self.isClosing, self.chat == nil, self.pendingStarts == 0,
+            guard let self else { return }
+            self.scheduledStarts -= 1
+            // Nothing started after all: the page says what it can.
+            defer { if self.chat == nil, self.isOpen { self.refreshEmpty(); self.refreshProjectPage() } }
+            guard self.isOpen, !self.isClosing, self.chat == nil, self.pendingStarts == 0,
                   AereSettings.shared.agentsEnabled, self.chats.count < Self.maxChats,
                   self.threadBoxRequested || !self.coordinatorIsElsewhere,
+                  self.threadBoxRequested || self.coordinatorBlock == nil || self.coordinatorBlock?.project.id != self.browser?.openProjectID,
                   let choice = AgentPaneAgentPicking.defaultChoice(self.readyChoices, last: AgentPaneLastAgent.load())
             else { return }
             self.autoStarts += 1
             self.startChat(choice, isNewChatBox: true)
         }
+    }
+
+    private var scheduledStarts = 0
+    /// (2026-12-16) The agents, or the saved chats, are still being looked for, or a start is about to happen.
+    var isCoordinatorOnItsWay: Bool { !choicesLoaded || appliedChoices != choicesGeneration || scheduledStarts > 0 }
+    /// The open project's coordinator can't start (its folder is gone…), and why. With the project as it was then: when
+    /// it changes (Unarchive, another folder), it is tried again.
+    var coordinatorBlock: (project: AereProject, why: String)?
+    private var appliedChoices = 0
+    /// The saved chat drawn on the project's page before its coordinator is there.
+    private var openingRecord: AgentPaneView.Opening?
+
+    private func showOpeningPage(in pane: AgentPaneView) {
+        pane.opening = openingPage
+        guard case .history(let record, let why) = pane.opening else { openingRecord = nil; return }
+        guard openingRecord != pane.opening else { return }
+        openingRecord = pane.opening
+        var rows = ProjectChatStore.kinds(record?.entries ?? []).enumerated().map { index, item in
+            AgentPaneEntry(id: index, kind: AgentPaneChat.settled(item.kind), from: item.from)
+        }
+        if let why { rows.append(AgentPaneEntry(id: rows.count, kind: .notice(text: why, isProblem: true))) }
+        pane.transcript.reload(rows)
     }
 
     private func refreshPhase() {
@@ -1584,14 +1617,15 @@ final class AgentPaneController {
     /// (2026-12-16, review) The coordinator started or ended in another window: a page without a chat follows.
     func followCoordinatorElsewhere() {
         guard isOpen, isDesk, chat == nil, saidElsewhere != (coordinatorIsElsewhere && !threadBoxRequested) else { return }
+        if !coordinatorIsElsewhere || threadBoxRequested, choicesLoaded { scheduleAutoStart() }
         refreshEmpty()
-        if !saidElsewhere, choicesLoaded { scheduleAutoStart() }
     }
 
     func refreshEmpty() {
         guard let pane = view else { return }
         guard let chat else {
             pane.showsEmpty = false
+            showOpeningPage(in: pane)
             // (2026-12-16, review) A project's page whose coordinator is in another window says so (it starts nothing).
             let elsewhere = coordinatorIsElsewhere && !threadBoxRequested
             saidElsewhere = elsewhere
@@ -1603,6 +1637,7 @@ final class AgentPaneController {
         // (2026-12-16) A chat that starts with a message waiting (a thread continued with another agent, a hand-off) is
         // not an empty box: without this the composer jumped up under "What should we work on?" until it was sent.
         let restoring = !(chat.restoredEntries?.isEmpty ?? true) && (chat.phase == .idle || chat.phase == .starting)
+        pane.opening = nil
         pane.showsEmpty = chat.entries.isEmpty && chat.queuedMessages.isEmpty && !restoring
         if pane.showsEmpty { pane.empty.show(noAgent: false) }
         // The + ▸ Folder choice and its menu are the new chat box's: they go with its first message.
