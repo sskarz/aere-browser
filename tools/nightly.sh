@@ -226,7 +226,7 @@ finish_part() {
   fi
   (( rc )) && failed+=("$part_name")
   say "$part_name: $result, $(( part_took / 60 )) min $(( part_took % 60 )) s"
-  grep -hE '^==> Verdict|^ +(Passed|Failed): total|^ +property tests|random sequences played' "${full[@]}" 2>/dev/null | sed -E 's/^(==> )? */  /' | tee -a "$report"
+  grep -hE '^==> Verdict|^ +(Passed|Failed): total|^ +property tests' "$log" | sed -E 's/^(==> )? */  /' | tee -a "$report"
   (( rc == 0 )) && return
   [[ -n "$problems" ]] && say "$problems"
   grep -hE '^ +(FAILED|NEW FLAKY) |error: ' "$log" | sort -u | head -30 | cut -c1-300 | tee -a "$report"
