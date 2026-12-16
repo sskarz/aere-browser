@@ -562,6 +562,13 @@ extension AgentPaneE2ETests {
         // hold in this thread's folder: the command is asked again.
         let npm = asking("execute", detail: #"{"command":"npm test"}"#)
         XCTAssertEqual(ProjectCoordinator.rule(for: npm, in: thread), "execute:npm test" + ProjectCoordinator.folderSeparator + threadFolder)
+        let absolute = asking("execute", detail: #"{"command":"npm test","cwd":"/a"}"#)
+        XCTAssertEqual(ProjectCoordinator.rule(for: absolute, in: thread), "execute:npm test\u{1F}/a", "a whole path is kept")
+        for folder in [".", "src", "../other"] {
+            let relative = asking("execute", detail: "{\"command\":\"npm test\",\"cwd\":\"\(folder)\"}")
+            XCTAssertNil(ProjectCoordinator.rule(for: relative, in: thread), "\(folder) is another folder in every thread")
+            XCTAssertFalse(ProjectCoordinator.wouldHold(relative, in: thread), folder)
+        }
         ProjectCoordinator.allow("execute:npm test", in: space.id)
         ProjectCoordinator.allow("execute:npm test" + ProjectCoordinator.folderSeparator + "/elsewhere", in: space.id)
         XCTAssertNil(ProjectCoordinator.standingAnswer(for: npm, in: thread), "not from a rule for another folder or none")

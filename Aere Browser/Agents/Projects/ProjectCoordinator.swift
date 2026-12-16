@@ -354,7 +354,12 @@ enum ProjectCoordinator {
         let kind = request.toolCall.kind
         if lowRiskKinds.contains(kind) { return kind }
         if kind == "execute", var command = command(of: request.toolCall) {
-            if let chat, !command.contains(folderSeparator) {
+            if let chat {
+                // A folder named relatively (".", "src") would hold in every thread's folder: no rule, so it is asked.
+                if let cut = command.range(of: folderSeparator) {
+                    guard command[cut.upperBound...].hasPrefix("/") else { return nil }
+                    return isValidRule("execute:" + command) ? "execute:" + command : nil
+                }
                 guard let folder = chat.sessionWorkingFolder ?? chat.workplace.workingFolder?.path, !folder.isEmpty,
                       !folder.contains(folderSeparator) else { return nil }
                 command += folderSeparator + folder
