@@ -21,6 +21,8 @@ nonisolated enum InstallMover {
         case noPermission
         /// Another copy is running from the destination.
         case inUse
+        /// Another app (not an Aere) has this name in Applications.
+        case anotherApp(String)
         case copyFailed(String)
     }
 
@@ -41,7 +43,14 @@ nonisolated enum InstallMover {
         throws(Failure) {
         let folder = destination.deletingLastPathComponent()
         guard fileManager.isWritableFile(atPath: folder.path) else { throw .noPermission }
-        if fileManager.fileExists(atPath: destination.path), isRunning(destination) { throw .inUse }
+        if fileManager.fileExists(atPath: destination.path) {
+            // (Security review N5, SEC-E1) Only an older Aere is ever replaced: a disk image whose Aere was renamed
+            // ("Slack.app") must not send another app of that name to the Trash and take its place.
+            if let theirs = bundleIdentifier(at: destination), theirs != bundleIdentifier(at: app) {
+                throw .anotherApp(destination.lastPathComponent)
+            }
+            if isRunning(destination) { throw .inUse }
+        }
         let staging = folder.appendingPathComponent(".\(destination.lastPathComponent).aere-moving-\(UUID().uuidString)",
                                                     isDirectory: true)
         do {
@@ -58,6 +67,28 @@ nonisolated enum InstallMover {
             }
             throw .copyFailed(error.localizedDescription)
         }
+    }
+
+    /// (Review 2026-12-16) The Aere already at `destination` is a newer build than `app` (an old disk image opened after
+    /// Aere updated itself): it is kept, and the hand-over opens it, rather than trading it for the older one.
+    static func installedIsNewer(at destination: URL, than app: URL) -> Bool {
+        func info(_ bundle: URL) -> (id: String, build: Int)? {
+            let plist = bundle.appendingPathComponent("Contents/Info.plist")
+            guard let dictionary = NSDictionary(contentsOf: plist) as? [String: Any],
+                  let id = dictionary["CFBundleIdentifier"] as? String,
+                  let build = (dictionary["CFBundleVersion"] as? String).flatMap({ Int($0) }) else { return nil }
+            return (id, build)
+        }
+        guard let installed = info(destination), let ours = info(app), installed.id == ours.id else { return false }
+        return installed.build > ours.build
+    }
+
+    /// The bundle identifier in `app`'s Info.plist, read from disk (not `Bundle(url:)`, which caches); nil when none.
+    static func bundleIdentifier(at app: URL) -> String? {
+        let plist = app.appendingPathComponent("Contents/Info.plist")
+        guard let data = try? Data(contentsOf: plist),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return nil }
+        return info["CFBundleIdentifier"] as? String
     }
 
     /// Whether an app is running from `url` (an older Aere already open from Applications).

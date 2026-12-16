@@ -281,6 +281,30 @@ enum AgentPaneToolText {
         return text
     }
 
+    /// (Security review N5, SEC-E3) Whether a shell step's input holds the same command as the one shown (`literal`): its
+    /// `command` (`CommandLine`) is that line, at most inside a plain shell's `-c` / `-lc`. A cut title ("…"), a cut or
+    /// unparsable input, a command that isn't one string (an argv array), one with line breaks (shown as one line, a
+    /// second command can read as the first one's comment), in backticks or run by another program all say no, so the
+    /// input stays on show. Other fields of the input (`cwd`, a timeout) aren't compared.
+    static func inputRepeats(_ literal: String, detail: String?) -> Bool {
+        guard let detail, let input = AgentPanePermissionText.jsonObject(in: detail),
+              let command = (input["command"] as? String) ?? (input["CommandLine"] as? String) else { return false }
+        let lineBreaks = CharacterSet.newlines.union(.controlCharacters)
+        guard command.trimmingCharacters(in: .whitespacesAndNewlines).rangeOfCharacter(from: lineBreaks) == nil else { return false }
+        let line = AgentAttentionCaption.singleLine(command)
+        if line == literal { return true }
+        let words = line.split(separator: " ", maxSplits: 2).map(String.init)
+        guard words.count == 3, ["sh", "bash", "zsh", "/bin/sh", "/bin/bash", "/bin/zsh"].contains(words[0]),
+              ["-c", "-lc"].contains(words[1]) else { return false }
+        return shellCommand(line) == literal
+    }
+
+    /// A step's input as far as it is shown: its first `limit` characters, saying how much more there is.
+    static func shownInput(_ detail: String, limit: Int) -> String {
+        let rest = detail.count - limit
+        return rest > 0 ? detail.prefix(limit) + "\n… \(rest) more characters" : detail
+    }
+
     /// Aere's reading of a shell line: its main command (after `cd …`, `env`, assignments) in plain words.
     static func command(_ title: String) -> Phrase {
         let line = shellCommand(title)

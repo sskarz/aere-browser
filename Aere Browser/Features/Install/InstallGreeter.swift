@@ -150,10 +150,12 @@ final class InstallGreeter {
         }
         let destination = InstallMover.destination(for: app)
         let inUse = InstallMover.isRunning(at: destination)
+        // (Review 2026-12-16) A newer Aere already in Applications stays: this older copy only hands over to it.
+        let keepsInstalled = InstallMover.installedIsNewer(at: destination, than: app)
         Task.detached(priority: .userInitiated) {
             let result: InstallMover.Failure?
             do throws(InstallMover.Failure) {
-                try InstallMover.copy(app, to: destination, isRunning: { _ in inUse })
+                if !keepsInstalled { try InstallMover.copy(app, to: destination, isRunning: { _ in inUse }) }
                 result = nil
             } catch {
                 result = error
@@ -286,6 +288,8 @@ struct InstallCardView: View {
             "This account can’t add apps to Applications. Drag Aere into Applications in the disk image window instead."
         case .inUse:
             "Another copy of Aere is open from Applications. Quit it, then try again, or drag Aere into Applications yourself."
+        case .anotherApp(let name):
+            "Applications already has a different app named “\(name)”, so Aere left it alone. Download Aere again and open that copy."
         case .copyFailed:
             "Something got in the way. Drag Aere into Applications in the disk image window instead."
         }
