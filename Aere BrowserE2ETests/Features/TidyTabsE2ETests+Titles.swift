@@ -787,6 +787,7 @@ extension TidyTabsE2ETests {
         try await Task.sleep(for: .milliseconds(700))
         XCTAssertEqual(sameTitle.state.displayTitle, before, "Reload keeps the short title")
         // Hibernate and wake: the override is on the handle, so a sleeping tab shows it and nothing loads it.
+        _ = try await openTabAndWait(fixtureURL("/page-b"))  // a window keeps the tab it shows loaded
         (sameTitle as? WebKitTab)?.hibernate()
         XCTAssertEqual(sameTitle.state.displayTitle, before)
         ws.notify()
