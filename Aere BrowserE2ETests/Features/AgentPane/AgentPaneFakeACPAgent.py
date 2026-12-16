@@ -942,6 +942,9 @@ def codex_main():
         elif method == "thread/delete" and DELETES:
             delete_session((msg.get("params") or {}).get("threadId"))
             send({"id": msg["id"], "result": {}})
+        elif method == "thread/delete":
+            # An app-server from before thread/delete, as the real one answers an unknown method.
+            send({"id": msg["id"], "error": {"code": -32600, "message": "Invalid request: unknown variant `thread/delete`, expected one of `initialize`, `thread/start`"}})
         elif method == "thread/resume":
             params = msg.get("params") or {}
             entry = find_session(load_store(), params.get("threadId"))

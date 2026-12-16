@@ -71,15 +71,36 @@ enum AgentChatRemoval {
 
     // MARK: Closing
 
-    /// Ends `chat` (the person closed it): it leaves the sidebar's Chats, and this window can bring it back with ⇧⌘T.
-    static func close(_ chat: AgentPaneChat, in controller: AgentPaneController) {
+    /// Ends `chat` (the person closed it): it leaves the sidebar's Chats, and `window` (where the person closed it) can
+    /// bring it back with ⇧⌘T.
+    static func close(_ chat: AgentPaneChat, in controller: AgentPaneController, from window: BrowserWindowController?) {
         if let id = chat.agentSessionID {
             AgentPaneClosedChats.add(id)
             if let saved = AgentPaneRecentChats.load().first(where: { $0.sessionID == id && $0.kind == chat.choice.kind }) {
-                controller.browser?.noteClosedAgentChat(saved)
+                window?.noteClosedAgentChat(saved)
             }
         }
         controller.closeChat(chat, ask: true)
+    }
+
+    /// The chats of `kind` that hold `sessionID`: live on it, or still starting on it (reopening it).
+    static func chats(holding sessionID: String, kind: AgentPaneAgentKind, in controller: AgentPaneController) -> [AgentPaneChat] {
+        controller.chats.filter { chat in
+            chat.choice.kind == kind && chat.phase != .closed
+                && (chat.agentSessionID == sessionID || (chat.agentSessionID == nil && chat.resume?.id == sessionID))
+        }
+    }
+
+    /// Whether a project's thread or coordinator keeps `sessionID` (a plain chat reopened from the agent's History can hold
+    /// one): deleting it would pull the thread's history out from under the project.
+    static func belongsToProject(_ sessionID: String, kind: AgentPaneAgentKind) -> Bool {
+        ProjectChatStore.records.values.contains { $0.sessionID == sessionID && $0.kind == kind }
+    }
+
+    /// Whether Undo can bring the chat back: the agent can reopen it (it is among the saved chats).
+    static func canBringBack(sessionID: String?, kind: AgentPaneAgentKind) -> Bool {
+        guard let sessionID else { return false }
+        return AgentPaneRecentChats.load().contains { $0.sessionID == sessionID && $0.kind == kind }
     }
 
     // MARK: Deleting
@@ -109,12 +130,12 @@ enum AgentChatRemoval {
         if let sessionID, isPending(sessionID) { return nil }
         guard sessionID != nil || open != nil else { return nil }
         for controller in AgentPaneController.all {
-            for chat in controller.chats where chat === open || (sessionID != nil && chat.agentSessionID == sessionID) {
-                controller.closeChat(chat, ask: false)
-            }
+            var closing = sessionID.map { chats(holding: $0, kind: kind, in: controller) } ?? []
+            if let open, controller.chats.contains(where: { $0 === open }), !closing.contains(where: { $0 === open }) { closing.append(open) }
+            for chat in closing { controller.closeChat(chat, ask: false) }
         }
         let key = UUID()
-        let work = DispatchWorkItem { MainActor.assumeIsolated { finish(key) } }
+        let work = DispatchWorkItem { MainActor.assumeIsolated { finish(key, askAgent: true) } }
         pending[key] = Pending(kind: kind, sessionID: sessionID, title: title, profileID: profileID, timer: work, window: window)
         DispatchQueue.main.asyncAfter(deadline: .now() + undoSeconds, execute: work)
         ProjectSpaces.changed()
@@ -130,32 +151,69 @@ enum AgentChatRemoval {
         return true
     }
 
-    /// Aere forgets the chat, and asks its agent to delete it.
-    static func finish(_ key: UUID) {
+    /// Aere forgets the chat, and (`askAgent`) asks its agent to delete it. At quit the agent's delete waits for the next
+    /// launch (`AgentDeleteQueue`): there is no time to start an agent then.
+    static func finish(_ key: UUID, askAgent: Bool) {
         guard let entry = pending.removeValue(forKey: key) else { return }
         entry.timer?.cancel()
         guard let sessionID = entry.sessionID else { return ProjectSpaces.changed() }
         deleted.insert(sessionID)
         AgentPaneRecentChats.forget { $0.sessionID == sessionID && $0.kind == entry.kind }
         AgentPaneClosedChats.remove(sessionID)
-        // Opened again in the meantime (it can't be, from Aere's lists): it ends here too.
+        // Opened again in the meantime (Aere's lists refuse it; the agent's History can't be reached in time): it ends here.
         for controller in AgentPaneController.all {
-            for chat in controller.chats where chat.agentSessionID == sessionID { controller.closeChat(chat, ask: false) }
+            for chat in chats(holding: sessionID, kind: entry.kind, in: controller) { controller.closeChat(chat, ask: false) }
         }
         ProjectSpaces.changed()
-        let window = entry.window
-        let name = agentName(entry.kind)
-        let task = Task { @MainActor in
-            let outcome = await deleteFromAgent(entry.kind, sessionID: sessionID, profileID: entry.profileID)
+        // (Review) A project's thread that holds the same session keeps it: only Aere's plain-chat records go.
+        guard !belongsToProject(sessionID, kind: entry.kind) else { return }
+        let request = AgentDeleteQueue.Request(kind: entry.kind, sessionID: sessionID, profileID: entry.profileID)
+        AgentDeleteQueue.add(request)
+        guard askAgent else { return }
+        askAgentToDelete(request, window: entry.window)
+    }
+
+    /// Asks the agent, then says in `window` what it couldn't do.
+    private static func askAgentToDelete(_ request: AgentDeleteQueue.Request, window: BrowserWindowController?) {
+        let name = agentName(request.kind)
+        let key = UUID()
+        let task = Task { @MainActor [weak window] in
+            defer { agentDeletes[key] = nil }
+            let outcome = await deleteFromAgent(request.kind, sessionID: request.sessionID, profileID: request.profileID)
             lastOutcome = outcome
+            // Done (or the agent can't): nothing to try again at the next launch. A failure is tried again then.
+            if outcome != .failedToStart { AgentDeleteQueue.remove(request) }
             let line: String? = switch outcome {
             case .deleted: nil
             case .unsupported: "Deleted from Aere. \(name) can't delete chats, so it keeps its own copy."
             case .failed(let why): "Deleted from Aere, but \(name) couldn't delete its own copy: \(why)"
+            case .failedToStart: "Deleted from Aere. \(name) couldn't start to delete its own copy; Aere tries again next time it opens."
             }
             if let line, let window, !window.isClosingWindow { window.rootView.pageNotice.show(line, kind: .info) }
         }
-        agentDeletes.append(task)
+        agentDeletes[key] = task
+    }
+
+    /// Quit: every delete still in its Undo time is final now (Aere forgets the chats; the agents are asked at the next
+    /// launch).
+    static func finishAllForQuit() {
+        for key in Array(pending.keys) { finish(key, askAgent: false) }
+    }
+
+    /// Launch: the agents' deletes that didn't happen last time (Aere quit first, or the agent couldn't start).
+    /// One at a time (each starts an agent's program), ten at most per launch.
+    static func resumeAgentDeletes() {
+        guard AereSettings.shared.agentsEnabled, agentDeletes.isEmpty else { return }
+        let owed = Array(AgentDeleteQueue.load().prefix(10))
+        guard !owed.isEmpty else { return }
+        let key = UUID()
+        agentDeletes[key] = Task { @MainActor in
+            defer { agentDeletes[key] = nil }
+            for request in owed {
+                let outcome = await deleteFromAgent(request.kind, sessionID: request.sessionID, profileID: request.profileID)
+                if outcome != .failedToStart { AgentDeleteQueue.remove(request) }
+            }
+        }
     }
 
     // MARK: The agent's own delete
@@ -164,21 +222,20 @@ enum AgentChatRemoval {
         case deleted
         /// The agent has no delete of its own (it keeps the session).
         case unsupported
-        /// One plain clause.
+        /// The agent answered with an error (one plain clause).
         case failed(String)
+        /// The agent's program couldn't be started (not installed, signed out): tried again at the next launch.
+        case failedToStart
     }
 
     /// (Tests) Replaces asking the agent.
     static var testAgentDelete: ((AgentPaneAgentKind, String) async -> Outcome)?
     /// (Tests) What the last delete got from the agent, and the deletes still asking.
     private(set) static var lastOutcome: Outcome?
-    private static var agentDeletes: [Task<Void, Never>] = []
+    private static var agentDeletes: [UUID: Task<Void, Never>] = [:]
 
     static func waitForAgentDeletes() async {
-        while let task = agentDeletes.first {
-            await task.value
-            agentDeletes.removeFirst()
-        }
+        while let task = agentDeletes.values.first { await task.value }
     }
 
     /// Starts the agent's program on its own (no session of its own, no folder), asks it to delete `sessionID` through
@@ -191,11 +248,16 @@ enum AgentChatRemoval {
         do {
             client = try launcher.makeClient(for: kind, model: nil, projectFolder: nil, profileID: profileID)
         } catch {
-            return .failed(AgentPaneChat.reopenReason(error, agent: agentName(kind)))
+            return .failedToStart
         }
         defer { Task { await client.close() } }
+        let info: AgentChatAgentInfo
         do {
-            let info = try await client.start()
+            info = try await client.start()
+        } catch {
+            return .failedToStart
+        }
+        do {
             noteAgent(kind, deletesSessions: info.canDeleteSessions)
             guard info.canDeleteSessions else { return .unsupported }
             try await client.deleteSession(sessionID)
@@ -215,7 +277,43 @@ enum AgentChatRemoval {
         deleted = []
         deletes = [:]
         lastOutcome = nil
-        agentDeletes = []
+        agentDeletes = [:]
         testAgentDelete = nil
+        AgentDeleteQueue.clear()
+    }
+}
+
+/// (2026-12-16, review) Deletes an agent still owes (Aere quit during the Undo time, or the agent couldn't start): the
+/// agent, the session id and the profile whose keys start it; nothing else. Tried again at the next launch.
+@MainActor
+enum AgentDeleteQueue {
+    nonisolated struct Request: Codable, Equatable, Sendable {
+        var kind: AgentPaneAgentKind
+        var sessionID: String
+        var profileID: UUID?
+    }
+
+    static let defaultsKey = "aere.agentPane.agentDeletesOwed"
+    static let maxKept = 50
+
+    static func load() -> [Request] {
+        guard let data = AereSettings.shared.defaults.data(forKey: defaultsKey), data.count <= 64 * 1024 else { return [] }
+        return (try? JSONDecoder().decode([Request].self, from: data)) ?? []
+    }
+
+    static func add(_ request: Request) {
+        save([request] + load().filter { $0 != request })
+    }
+
+    static func remove(_ request: Request) {
+        let list = load()
+        if list.contains(request) { save(list.filter { $0 != request }) }
+    }
+
+    static func clear() { AereSettings.shared.defaults.removeObject(forKey: defaultsKey) }
+
+    private static func save(_ list: [Request]) {
+        guard let data = try? JSONEncoder().encode(Array(list.prefix(maxKept))) else { return }
+        AereSettings.shared.defaults.set(data, forKey: defaultsKey)
     }
 }

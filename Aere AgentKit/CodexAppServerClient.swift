@@ -235,7 +235,11 @@ public actor CodexAppServerClient: AgentChatClient {
         do {
             _ = try await call("thread/delete", ["threadId": id], timeout: Self.requestTimeout)
         } catch let error as AgentRPCError {
-            if error.code == -32601 { throw AgentChatError.protocolError("This agent can't delete its sessions.") }
+            // An app-server from before thread/delete: "Method not found", or (review) its request decoder's
+            // -32600 "Invalid request: unknown variant `thread/delete`".
+            if error.code == -32601 || (error.code == -32600 && error.message.lowercased().contains("unknown variant")) {
+                throw AgentChatError.protocolError("This agent can't delete its sessions.")
+            }
             throw error.chatError
         }
     }

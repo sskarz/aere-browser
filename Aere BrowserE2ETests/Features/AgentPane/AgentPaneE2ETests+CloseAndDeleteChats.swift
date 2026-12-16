@@ -77,6 +77,18 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(AgentPaneClosedChats.contains(sessionID), "opened again, it is one of the Chats again")
         _ = await waitUntil(timeout: 3) { self.listed(controller, "Plan my trip") }
         XCTAssertTrue(listed(controller, "Plan my trip"))
+
+        // Closed again, then deleted (Undo time over): ⇧⌘T never brings a deleted chat back.
+        XCTAssertTrue(driver.sendKeyEquivalent(characters: "w", modifierFlags: .command, keyCode: 13, in: window))
+        _ = await waitUntil(timeout: 3) { panes.chat?.agentSessionID != sessionID }
+        XCTAssertEqual(controller.closedAgentChats.last?.sessionID, sessionID)
+        AgentChatRemoval.testAgentDelete = { _, _ in .deleted }
+        let key = try XCTUnwrap(AgentChatRemoval.begin(kind: .claude, sessionID: sessionID, title: "Plan my trip",
+                                                       profileID: controller.currentSpace.profileID, open: nil, in: controller))
+        AgentChatRemoval.finish(key, askAgent: false)
+        XCTAssertFalse(controller.reopenClosedAgentChat(), "a deleted chat isn't reopened")
+        XCTAssertTrue(controller.closedAgentChats.isEmpty)
+        XCTAssertEqual(AgentDeleteQueue.load().map(\.sessionID), [sessionID], "the agent is asked at the next launch")
     }
 
     func testTheStripsCrossAndCloseChatAlsoTakeAChatOutOfTheList() async throws {
@@ -110,7 +122,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(rig.launcher.deletedSessions.isEmpty)
 
         // Only the empty new chat box is left: no strip (its × only ever made another box).
-        _ = await waitUntil(timeout: 5) { panes.chat?.isNewChat == true }
+        _ = await waitUntil(timeout: 5) { panes.chat?.isNewChat == true || panes.chat == nil }
         window.layoutIfNeeded()
         XCTAssertFalse(try paneView(controller).showsChatStrip, "no strip for a lone new chat box")
     }
@@ -162,8 +174,6 @@ extension AgentPaneE2ETests {
         let deleter = try XCTUnwrap(rig.launcher.clients.first { $0.deletedSessions.contains(sessionID) })
         _ = await waitUntil(timeout: 3) { deleter.closed }
         XCTAssertTrue(deleter.closed, "the agent started for the delete was ended")
-        // ⇧⌘T never brings a deleted chat back.
-        XCTAssertFalse(controller.reopenClosedAgentChat())
     }
 
     func testAnAgentThatCantDeleteKeepsItsCopyAndTheWindowSaysSo() async throws {
