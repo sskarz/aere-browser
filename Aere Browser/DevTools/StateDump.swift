@@ -104,7 +104,8 @@ enum StateDump {
         return (try? encoder.encode(report(windows: windows, workspace: workspace))) ?? Data()
     }
 
-    /// An address without its user name, password, query values and fragment (sign-in links carry tokens there). The whole of
+    /// An address without its user name, password, query values and fragment (sign-in links carry tokens there). The path stays, so
+    /// this is for test data, not for sharing. The whole of
     /// a `data:` page would be its text.
     static func address(_ url: URL?) -> String? {
         guard let url else { return nil }

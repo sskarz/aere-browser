@@ -5556,5 +5556,5 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Symptom:** Delete a Today folder, bring it back with ⇧⌘T, archive its tabs, then press Undo in the notice: the tabs are in the sidebar and in the archive at once.
 - **Root Cause:** Bringing a folder back looked in the archive only for what was archived with it, and Today tabs aren't.
 - **Files / Symbols:** `Workspace.restoreFolder`.
-- **Fix / Mitigation:** It looks for every tab; one that was archived since stays there. Found by the first trial of the nightly run (seed 20803001682).
+- **Fix / Mitigation:** It looks for every tab; one that was archived since stays there, and a Today folder of which nothing is left to bring back doesn't come back empty. Found by the first trial of the nightly run (seed 20803001682).
 - **Verification:** `WorkspaceFoundBugsUnitTests.testATabArchivedSinceStaysInTheArchiveWhenItsDeletedFolderComesBack`.

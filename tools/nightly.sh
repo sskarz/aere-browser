@@ -1,5 +1,5 @@
 #!/bin/zsh
-# The nightly test run (1 AM, at most 30 minutes after the builds): everything that is too slow to wait for before a merge.
+# The nightly test run (1 AM, at most 30 minutes after the builds, usually 25): everything that is too slow to wait for before a merge.
 #
 #   tools/nightly.sh                 one run now, on this checkout as it is
 #   tools/nightly.sh --update        first bring this checkout to the latest main (what the schedule runs; it refuses a
@@ -13,7 +13,7 @@
 # What runs, in order, with the time each may take:
 #   1. the full E2E suite with its [nightly] tests (3 copies of the app)                    until 22 min
 #   2. random lists of tab and Space actions, new seeds every night                         4 min
-#   3. the whole unit tier, with the tests every other run leaves out                       3 min
+#   3. the whole unit tier, with the tests every other run leaves out                       2 min
 #   4. the unit tier under a sanitizer: Thread on odd days of the year, Address on even     what is left of 30 min
 # Compiling comes first and isn't counted. A part that runs over is stopped and reported as such.
 #
@@ -37,7 +37,7 @@ notify() { osascript -e "display notification \"$1 tools/nightly.sh --status sho
 # One run at a time, and nothing changes the checkout under it. The owner is a pid and when it started: a pid alone may
 # belong to something else by now.
 lock="$REPORTS/.lock"
-me() { print "$1 $(ps -o lstart= -p "$1" 2>/dev/null)"; }
+me() { print "$1 $(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)"; }
 take_lock() {
   mkdir -p "$REPORTS"
   if ! mkdir "$lock" 2>/dev/null; then
@@ -94,6 +94,8 @@ uninstall() {
 status() {
   if launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then print "scheduled: 1 AM every night"; else print "not scheduled (tools/nightly.sh --install)"; fi
   [[ -f "$REPORTS/latest.txt" ]] || { print "no report yet"; return; }
+  local days=$(( ($(date +%s) - $(stat -Lf %m "$REPORTS/latest.txt")) / 86400 ))
+  (( days )) && print "No run for $days day(s). The last one:"
   cat "$REPORTS/latest.txt"
   grep -qE '^(Tests took|DID NOT FINISH)' "$REPORTS/latest.txt" && return
   local owner; owner="$(cat "$lock/pid" 2>/dev/null)"
@@ -124,15 +126,16 @@ else
   unset AERE_NIGHTLY_UPDATED
 fi
 
-name="${AERE_NIGHTLY_NAME:-$(date +%Y-%m-%d-%H%M)}"
+name="${AERE_NIGHTLY_NAME:-$(date +%Y-%m-%d-%H%M%S)}"
 report="$REPORTS/$name.txt"
 logs="$REPORTS/$name"
 mkdir -p "$logs"
 DD="$ROOT/.nightly"   # ignored by git
 failed=() child="" finished=0 ending=0
 say() { print -r -- "$*" | tee -a "$report"; }
-# `--status` shows this run from here on, so a run that dies never hides behind last night's result.
-: >> "$report"; ln -sf "$name.txt" "$REPORTS/latest.txt"
+# `--status` shows this run from here on, so a run that dies never hides behind last night's result. A run of one part
+# only prints its report: it says nothing about the rest.
+: >> "$report"; [[ -n "$only" ]] || ln -sf "$name.txt" "$REPORTS/latest.txt"
 
 # However the run ends: what it started is stopped first, then the lock goes.
 finish() {
@@ -272,13 +275,14 @@ fi
 
 start=$SECONDS
 left() { print $(( BUDGET - (SECONDS - start) )); }
+within() { local l=$(left); (( l < 1 )) && l=1; print $(( $1 < l ? $1 : l )); }
 if [[ -n "${built[e2e]:-}" ]]; then
   part e2e $E2E_END tools/e2e.sh --slot $SLOT --no-build --nightly --workers 3; finish_part e2e $?
 fi
 if wants random && [[ -n "${built[unit]:-}" ]]; then
   # New seeds every night: a million for each day since 1970.
   AERE_FIRST_SEED=$(( $(date +%s) / 86400 * 1000000 )) AERE_STEPS=100 AERE_SECONDS=$RANDOM_SECONDS AERE_SEQUENCES=500000 \
-    part random $(( RANDOM_SECONDS + 120 )) tools/unit.sh \
+    part random $(within $(( RANDOM_SECONDS + 60 ))) tools/unit.sh \
       -only-testing:"Aere BrowserUnitTests/WorkspaceRandomUnitTests" -only-testing:"Aere BrowserUnitTests/WorkspaceRandomSecondHalfUnitTests"
   rc=$?; finish_part random $rc
   if (( rc != 0 )); then
@@ -293,10 +297,10 @@ for node in json.load(sys.stdin).get("testNodes", []): walk(node)' | tee -a "$re
   fi
 fi
 if wants unit && [[ -n "${built[unit]:-}" ]]; then
-  part unit 180 tools/unit.sh --nightly; finish_part unit $?
+  part unit $(within 120) tools/unit.sh --nightly; finish_part unit $?
 fi
 if [[ -n "${built[$sanitizer]:-}" ]]; then
-  if (( $(left) < 120 )); then
+  if (( $(left) < 60 )); then
     say "$sanitizer: not run, only $(left) s left"; failed+=($sanitizer)
   else
     # The first report ends the test host, so the test that caused it fails.
@@ -304,7 +308,7 @@ if [[ -n "${built[$sanitizer]:-}" ]]; then
   fi
 fi
 took=$(( SECONDS - start ))
-say "Tests took $(( took / 60 )) min $(( took % 60 )) s, builds $(( start / 60 )) min. $( (( ${#failed} )) && print "Look at: ${(j:, :)failed}." || print "All passed.")"
+say "Tests took $(( took / 60 )) min $(( took % 60 )) s, builds $(( start / 60 )) min. $( (( ${#failed} )) && print "Look at: ${(j:, :)failed}." || print "${only:-All} passed.")"
 finished=1
 # Result bundles grow by hundreds of MB a night: three days of them are enough next to the reports.
 for kind in e2e unit; do rm -rf "$DD"/*/Logs/$kind/*(Nm+2); done

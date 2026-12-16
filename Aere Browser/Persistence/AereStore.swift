@@ -1904,6 +1904,16 @@ nonisolated final class AereStore: @unchecked Sendable {
         }
     }
 
+    /// When this was archived; nil when it isn't in the archive.
+    func archivedDate(_ id: UUID) async -> Date? {
+        await read(nil) { db in
+            try db.rows("""
+                SELECT id, profile_id, space_id, url, title, NULL, archived_at, last_active_at, kind
+                FROM archived_tabs WHERE id = ?
+                """, [.uuid(id)], ArchivedTabRecord.init(row:)).first?.archivedAt
+        }
+    }
+
     /// Removes one archived tab and returns it with its interaction state (for restore).
     func takeArchivedTab(_ id: UUID) async -> ArchivedTabRecord? {
         await read(nil) { db in

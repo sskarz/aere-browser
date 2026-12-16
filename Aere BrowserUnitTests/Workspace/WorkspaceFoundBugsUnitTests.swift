@@ -190,7 +190,9 @@ final class WorkspaceFoundBugsUnitTests: AereUnitTestCase {
         workspace.archive(tab.id)
         workspace.archive(other.id)  // …and the emptied folder goes
         XCTAssertNil(workspace.items[folder.id])
-        _ = await workspace.restoreFolder(deleted)  // the notice's Undo, still on screen
+        let again = await workspace.restoreFolder(deleted)  // the notice's Undo, still on screen
+        XCTAssertNil(again, "An empty folder comes back")
+        XCTAssertNil(workspace.items[folder.id])
         XCTAssertNil(workspace.items[tab.id], "The tab is in the sidebar and in the archive")
         let archived = await workspace.archivedTabs(for: space.profileID)
         XCTAssertEqual(Set(archived.map(\.id)), [tab.id, other.id])

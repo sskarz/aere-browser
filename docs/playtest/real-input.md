@@ -46,7 +46,7 @@ opens a field (⌘T, ⌘L), wait for it first: `pt wait role:AXTextField --timeo
 so whatever lies on top there shows up too, as a person would see it. `--window 0` is one window only.
 
 `pt state` prints what Aere itself believes is open, as JSON: windows, Spaces, tabs, what is selected and what is loaded. Compare
-it with the screen: a difference is a bug. Private windows, notes' text and the secret parts of addresses are left out, and
+it with the screen: a difference is a bug. Private windows, notes' text, and the passwords, query values and fragments of addresses are left out, and
 only Dev builds can do it (`DevTools/StateDump.swift`).
 
 Queries match title, description, value, help, placeholder or identifier (case-insensitive substring). Narrow with
