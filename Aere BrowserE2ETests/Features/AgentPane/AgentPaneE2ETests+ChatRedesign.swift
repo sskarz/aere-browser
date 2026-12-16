@@ -83,10 +83,15 @@ extension AgentPaneE2ETests {
 
         // Copy puts the code on the pasteboard.
         let code = try XCTUnwrap(views.first { $0 is AgentPaneCodeBlockView } as? AgentPaneCodeBlockView)
-        let saved = NSPasteboard.general.string(forType: .string)
+        // A private pasteboard: tests running alongside (the password list's) watch the real clipboard.
+        let board = NSPasteboard(name: NSPasteboard.Name("aere.test.copy.\(UUID().uuidString)"))
+        AgentPaneCodeBlockView.pasteboard = board
+        defer {
+            AgentPaneCodeBlockView.pasteboard = .general
+            board.releaseGlobally()
+        }
         paneClick(code.copyButton, in: window)
-        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "let answer = 42 // the answer\nprint(\"hi\")")
-        if let saved { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(saved, forType: .string) }
+        XCTAssertEqual(board.string(forType: .string), "let answer = 42 // the answer\nprint(\"hi\")")
 
         // A link opens in a new tab.
         let text = try XCTUnwrap(views.first { $0 is AgentPaneTextBlockView } as? AgentPaneTextBlockView)

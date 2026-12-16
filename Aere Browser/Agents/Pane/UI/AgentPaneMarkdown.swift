@@ -840,9 +840,12 @@ final class AgentPaneCodeBlockView: FlippedDrawnView {
         needsDisplay = true
     }
 
+    /// Where Copy puts the code (tests use a private one, so they never race others over the real clipboard).
+    static var pasteboard: NSPasteboard = .general
+
     @objc private func copyPressed() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(code, forType: .string)
+        Self.pasteboard.clearContents()
+        Self.pasteboard.setString(code, forType: .string)
         copyButton.title = "Copied"
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in self?.copyButton.title = "Copy" }
     }
