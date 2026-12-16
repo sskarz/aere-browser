@@ -379,14 +379,15 @@ final class AgentPaneView: ScribbleDrawnView {
     enum Mode { case newChat, chat, unavailable }
     var mode: Mode = .newChat { didSet { if mode != oldValue { closeMenu(); needsLayout = true } } }
     /// (2026-12-16) `newChat` on a project's page whose coordinator is on its way: the saved chat (nil: still being read)
-    /// in the transcript, or the project's empty state, with the composer where it will be.
+    /// in the transcript, or the project's empty state, with the composer where it will be. `why`: the coordinator can't
+    /// start (said under the history; no composer).
     enum Opening: Equatable {
-        case history(ProjectChatRecord?)
+        case history(ProjectChatRecord?, why: String?)
         case empty
         static func == (a: Opening, b: Opening) -> Bool {
             switch (a, b) {
             case (.empty, .empty): true
-            case (.history(let a), .history(let b)): a?.key == b?.key && a?.updatedAt == b?.updatedAt
+            case (.history(let a, let whyA), .history(let b, let whyB)): a?.key == b?.key && a?.updatedAt == b?.updatedAt && whyA == whyB
             default: false
             }
         }
@@ -656,7 +657,8 @@ final class AgentPaneView: ScribbleDrawnView {
         let isBox = (mode == .newChat && !opensHistory) || (mode == .chat && showsEmpty)
         let isHero = onPage && isBox && page?.isCoordinator == true && (mode == .chat || opening == .empty)
         var bottom = bodyBottom
-        let showsComposer = mode == .chat || opening != nil
+        let canWrite = switch opening { case .history(_, let why): why == nil; case .empty: true; case nil: false }
+        let showsComposer = mode == .chat || canWrite
         composerCard.isHidden = !showsComposer
         let side: CGFloat = 10
         // The part of the card the panel leaves (all of it unless a narrow window's panel lies over it).

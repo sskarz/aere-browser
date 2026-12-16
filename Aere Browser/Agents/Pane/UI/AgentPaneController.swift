@@ -394,6 +394,7 @@ final class AgentPaneController {
         externalRows = [:]
         nextExternalIndex = 0
         choicesLoaded = false
+        openingRecord = nil
         resetHistory()
     }
 
@@ -666,6 +667,7 @@ final class AgentPaneController {
             guard self.isOpen, !self.isClosing, self.chat == nil, self.pendingStarts == 0,
                   AereSettings.shared.agentsEnabled, self.chats.count < Self.maxChats,
                   self.threadBoxRequested || !self.coordinatorIsElsewhere,
+                  self.threadBoxRequested || self.coordinatorBlock == nil || self.coordinatorBlock?.project != self.browser?.openProjectID,
                   let choice = AgentPaneAgentPicking.defaultChoice(self.readyChoices, last: AgentPaneLastAgent.load())
             else { return }
             self.autoStarts += 1
@@ -675,24 +677,23 @@ final class AgentPaneController {
 
     private var scheduledStarts = 0
     /// (2026-12-16) The agents, or the saved chats, are still being looked for, or a start is about to happen.
-    var isChatOnItsWay: Bool {
-        !choicesLoaded || appliedChoices != choicesGeneration || !ProjectChatStore.isLoaded || scheduledStarts > 0 || pendingStarts > 0
-    }
+    var isCoordinatorOnItsWay: Bool { !choicesLoaded || appliedChoices != choicesGeneration || scheduledStarts > 0 }
+    /// The open project's coordinator can't start (its folder is gone…), and why.
+    var coordinatorBlock: (project: UUID, why: String)?
     private var appliedChoices = 0
     /// The saved chat drawn on the project's page before its coordinator is there.
-    private var openingRecord: (key: UUID, updatedAt: Date)?
+    private var openingRecord: AgentPaneView.Opening?
 
     private func showOpeningPage(in pane: AgentPaneView) {
         pane.opening = openingPage
-        guard case .history(let record) = pane.opening else { openingRecord = nil; return }
-        if let record, let shown = openingRecord, shown == (record.key, record.updatedAt) { return }
-        openingRecord = record.map { ($0.key, $0.updatedAt) }
-        let rows = record.map { record in
-            ProjectChatStore.kinds(record.entries).enumerated().map { index, item in
-                AgentPaneEntry(id: index, kind: AgentPaneChat.settled(item.kind, chatKey: record.key), from: item.from)
-            }
+        guard case .history(let record, let why) = pane.opening else { openingRecord = nil; return }
+        guard openingRecord != pane.opening else { return }
+        openingRecord = pane.opening
+        var rows = ProjectChatStore.kinds(record?.entries ?? []).enumerated().map { index, item in
+            AgentPaneEntry(id: index, kind: AgentPaneChat.settled(item.kind), from: item.from)
         }
-        pane.transcript.reload(rows ?? [])
+        if let why { rows.append(AgentPaneEntry(id: rows.count, kind: .notice(text: why, isProblem: true))) }
+        pane.transcript.reload(rows)
     }
 
     private func refreshPhase() {
@@ -1615,8 +1616,8 @@ final class AgentPaneController {
     /// (2026-12-16, review) The coordinator started or ended in another window: a page without a chat follows.
     func followCoordinatorElsewhere() {
         guard isOpen, isDesk, chat == nil, saidElsewhere != (coordinatorIsElsewhere && !threadBoxRequested) else { return }
+        if !coordinatorIsElsewhere || threadBoxRequested, choicesLoaded { scheduleAutoStart() }
         refreshEmpty()
-        if !saidElsewhere, choicesLoaded { scheduleAutoStart() }
     }
 
     func refreshEmpty() {

@@ -491,6 +491,105 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(without.empty.noAgentLink.isHidden)
     }
 
+    /// Aere quit and opened again, as far as the project's chats go.
+    private func relaunchChats(_ panes: AgentPaneController) async {
+        panes.close(animated: false)
+        await ProjectChatStore.flush()
+        ProjectChatStore.loadNow()
+        ProjectSpaces.resetForTests()
+        panes.forgetChoicesForTests()
+    }
+
+    func testPlusOnTheProjectsPageNeverShowsTheCoordinatorsHistoryAgain() async throws {
+        _ = paneRig()
+        let (controller, window, space) = try coordinatorPageProject("plus-no-flash")
+        ProjectCoordinator.saveNow(try await paneCoordinator(controller, space.id, message: "Remember the plan"))
+        let panes = controller.agentPaneController
+        XCTAssertNotNil(ProjectChatStore.coordinatorRecord(in: space.id))
+        controller.newProjectThread()
+        let end = Date().addingTimeInterval(8)
+        while panes.chat == nil, Date() < end {
+            XCTAssertNil(try paneView(controller).opening, "a thread's box is on its way, not the coordinator")
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        XCTAssertEqual(panes.chat?.isCoordinator, false)
+
+        // Held there (a git project's copy is looked into first): still not the coordinator's history.
+        panes.holdNewChatBox()
+        panes.select(nil)
+        _ = await waitUntil(timeout: 3) { panes.choicesLoaded && !panes.isCoordinatorOnItsWay }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNil(panes.chat)
+        XCTAssertNil(try paneView(controller).opening)
+        panes.releaseNewChatBox()
+        _ = window
+    }
+
+    func testAProjectWhoseCoordinatorCantStartKeepsItsHistoryAndSaysWhy() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []
+        let (controller, window, space) = try coordinatorPageProject("cant-start")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Remember the plan")
+        let panes = controller.agentPaneController
+        let key = coordinator.projectKey
+        let folder = try XCTUnwrap(AereProjects.project(space.id)?.folders.first?.url)
+
+        // Put away and opened again while the agents are looked for: the history is drawn in the new view too.
+        await relaunchChats(panes)
+        rig.launcher.holdsChoices = true
+        controller.openProjectPage(space.id)
+        controller.setProjectSide(.tabs)
+        controller.setProjectSide(.agents)
+        window.layoutIfNeeded()
+        XCTAssertTrue(drawnTexts(try paneView(controller)).contains("Remember the plan"))
+
+        // Its folder is gone: the page says so under the history and stops trying (it used to go round and round).
+        let away = folder.deletingLastPathComponent().appendingPathComponent("away-\(UUID().uuidString)")
+        try FileManager.default.moveItem(at: folder, to: away)
+        addTeardownBlock { try? FileManager.default.removeItem(at: away) }
+        _ = await waitUntil(timeout: 3) { rig.launcher.isAskedForChoices }
+        rig.launcher.answerChoices()
+        _ = await waitUntil(timeout: 5) { panes.coordinatorBlock != nil }
+        try await Task.sleep(for: .milliseconds(200))
+        window.layoutIfNeeded()
+        let pane = try paneView(controller)
+        XCTAssertNil(panes.chat)
+        XCTAssertTrue(drawnTexts(pane).contains("Remember the plan"), drawnTexts(pane))
+        XCTAssertTrue(drawnTexts(pane).contains("folder can't be found"), drawnTexts(pane))
+        XCTAssertTrue(pane.composerCard.isHidden, "no composer that does nothing")
+        XCTAssertTrue(pane.empty.isHidden)
+        let starts = panes.autoStarts
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(panes.autoStarts, starts, "it isn't tried over and over")
+
+        // Back again, and the project pressed: the coordinator is there.
+        try FileManager.default.moveItem(at: away, to: folder)
+        controller.openProjectPage(space.id)
+        _ = await waitUntil(timeout: 8) { panes.chat?.phase == .ready }
+        XCTAssertEqual(panes.chat?.projectKey, key)
+
+        // Signed out: the reason shows under the history, and the saved chat isn't filled with failed starts.
+        await relaunchChats(panes)
+        let saved = try XCTUnwrap(ProjectChatStore.record(key)).entries.count
+        rig.launcher.signedOut = [.claude]
+        controller.openProjectPage(space.id)
+        _ = await waitUntil(timeout: 8) { if case .failed? = panes.chat?.phase { true } else { false } }
+        let failed = try XCTUnwrap(panes.chat)
+        XCTAssertTrue(failed.entries.contains { if case .notice(let text, _) = $0.kind { text.contains("isn't signed in") } else { false } })
+        XCTAssertTrue(failed.entries.contains { if case .user(let text, _) = $0.kind { text == "Remember the plan" } else { false } })
+        await relaunchChats(panes)
+        XCTAssertEqual(ProjectChatStore.record(key)?.entries.count, saved)
+
+        // No agent at all: the history stays, with where to set one up.
+        rig.launcher.choiceList = []
+        controller.openProjectPage(space.id)
+        _ = await waitUntil(timeout: 5) { panes.choicesLoaded && !panes.isCoordinatorOnItsWay }
+        window.layoutIfNeeded()
+        let last = try paneView(controller)
+        XCTAssertTrue(drawnTexts(last).contains("Remember the plan"), drawnTexts(last))
+        XCTAssertTrue(drawnTexts(last).contains("No agent is ready"), drawnTexts(last))
+    }
+
     // MARK: A thread's row
 
     /// The whole row opens its thread (its preview took the click); its chips, menu and drag stay.

@@ -188,10 +188,10 @@ enum ArtifactCards {
     }
 
     /// A card read back from disk that was still being made: the call behind it is long over.
-    static func settled(_ card: ArtifactCard, chatKey: UUID) -> ArtifactCard {
+    static func settled(_ card: ArtifactCard, chat: AgentPaneChat) -> ArtifactCard {
         guard card.state == .making else { return card }
         var card = card
-        if let made = AereArtifacts.all.values.first(where: { $0.chatKey == chatKey && $0.title == card.title }) {
+        if let made = AereArtifacts.all.values.first(where: { $0.chatKey == chat.projectKey && $0.title == card.title }) {
             (card.state, card.artifact, card.handle, card.version) = (.saved, made.id, made.handle, 1)
         } else {
             (card.state, card.note) = (.refused, interrupted)

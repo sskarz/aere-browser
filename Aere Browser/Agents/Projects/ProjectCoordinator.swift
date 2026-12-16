@@ -699,6 +699,7 @@ enum ProjectCoordinator {
 
     static func saveNow(_ chat: AgentPaneChat) {
         guard let project = chat.projectSpaceID, chat.hasBeenTalkedIn else { return }
+        if chat.hasOnlyFailedToStart, ProjectChatStore.record(chat.projectKey) != nil { return }
         let old = ProjectChatStore.record(chat.projectKey)
         var record = ProjectChatRecord(key: chat.projectKey, projectID: project, role: chat.isCoordinator ? .coordinator : .thread,
                                        kind: chat.choice.kind, sessionID: chat.agentSessionID ?? old?.sessionID,

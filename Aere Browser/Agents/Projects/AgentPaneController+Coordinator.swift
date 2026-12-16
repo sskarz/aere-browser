@@ -20,6 +20,7 @@ extension AgentPaneController {
     /// the coordinator on the first message.
     func showCoordinator(of project: AereProject) {
         threadBoxRequested = false
+        coordinatorBlock = nil
         if let live = ProjectSpaces.coordinator(in: project.id) {
             if chats.contains(where: { $0 === live }) {
                 show(live)
@@ -64,7 +65,7 @@ extension AgentPaneController {
             }
         }
         // (2026-12-16, review) An archived project is read-only: no new coordinator starts in it.
-        guard !project.isArchived else { return select(nil) }
+        guard !project.isArchived else { return giveUpOnCoordinator(of: project) }
         let kind = project.coordinator ?? AgentPaneAgentPicking.defaultChoice(readyChoices, last: AgentPaneLastAgent.load())?.kind
         if let choice = readyChoices.first(where: { $0.kind == kind }) ?? AgentPaneAgentPicking.defaultChoice(readyChoices, last: AgentPaneLastAgent.load()),
            let place = ProjectCoordinator.workplace(for: project) {
@@ -73,8 +74,19 @@ extension AgentPaneController {
             }
         } else {
             // Agents still being looked for: the box starts on its own once they are known (as the coordinator).
-            select(nil)
+            giveUpOnCoordinator(of: project)
         }
+    }
+
+    /// The coordinator can't start. With the agents known, trying again by itself would change nothing (it went round and
+    /// round, e.g. with the project's folder gone): the page says why until the project is opened again or changes.
+    private func giveUpOnCoordinator(of project: AereProject) {
+        if choicesLoaded, !readyChoices.isEmpty {
+            let why = project.isArchived ? "This project is archived, and its agent isn't set up on this Mac."
+                : "This project's folder can't be found. Connect its drive, or change the folder in Context, then click the project again."
+            coordinatorBlock = (project.id, why)
+        }
+        select(nil)
     }
 
     /// (2026-12-16) The coordinator, without bringing another window forward (one that has it on screen): then this
@@ -119,7 +131,7 @@ extension AgentPaneController {
     /// (2026-12-16) A reopened chat's saved rows, drawn with it (never an empty box, or the agent's own replay, first).
     private func showSaved(_ entries: [ProjectChatRecord.Entry], in chat: AgentPaneChat) {
         chat.restoredEntries = ProjectChatStore.kinds(entries)
-        chat.showSavedEntries()
+        chat.showSavedEntries(drawn: chat === self.chat)
         if chat === self.chat { refreshAll() }
     }
 
@@ -127,16 +139,30 @@ extension AgentPaneController {
 
     /// (2026-12-16) What the project's page shows while its coordinator isn't there yet (just after a relaunch Aere still
     /// looks for the agents, or reads the saved chats): its saved history, or the project's own empty state. Never the
-    /// general new chat box. Nil: no project's page, or nothing is on its way (no agent ready, the window is full, the
-    /// coordinator is in another window): the box says so.
+    /// general new chat box. When nothing is on its way, a saved history stays with a line that says why. Nil: no
+    /// project's page, a thread is starting, the window is full, the coordinator is in a window, or there is nothing to show.
     var openingPage: AgentPaneView.Opening? {
-        guard chat == nil, isDesk, let project = browser?.openProject, !threadBoxRequested, !coordinatorIsElsewhere,
-              AereSettings.shared.agentsEnabled, chats.count < Self.maxChats, isChatOnItsWay else { return nil }
-        guard ProjectChatStore.isLoaded else { return .history(nil) }
-        guard let record = ProjectChatStore.coordinatorRecord(in: project.id), !record.entries.isEmpty else {
-            return project.isArchived ? nil : .empty
+        guard chat == nil, isDesk, let project = browser?.openProject, !threadBoxRequested, !isStartPending,
+              ProjectSpaces.coordinator(in: project.id) == nil,
+              AereSettings.shared.agentsEnabled, chats.count < Self.maxChats else { return nil }
+        guard ProjectChatStore.isLoaded else { return .history(nil, why: nil) }
+        let block = coordinatorBlock?.project == project.id ? coordinatorBlock?.why : nil
+        let why: String?
+        if let block {
+            why = block
+        } else if isCoordinatorOnItsWay {
+            why = nil
+        } else if readyChoices.isEmpty {
+            why = "No agent is ready. Set one up in \(AgentPaneChat.settingsPlace)."
+        } else {
+            return nil
         }
-        return .history(record)
+        guard let record = ProjectChatStore.coordinatorRecord(in: project.id), !record.entries.isEmpty else {
+            if project.isArchived { return nil }
+            if let block { return .history(nil, why: block) }
+            return why == nil ? .empty : nil
+        }
+        return .history(record, why: why)
     }
 
     /// (Agent experience PR A) A chat of the open project shown on its page: the page's header replaces the pane's own,

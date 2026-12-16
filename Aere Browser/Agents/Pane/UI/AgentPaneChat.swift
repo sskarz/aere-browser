@@ -719,25 +719,43 @@ final class AgentPaneChat {
         showSavedEntries()
         guard showsSavedEntries else { return }
         showsSavedEntries = false
+        // An artifact that was being made when Aere quit: what became of it is known by now.
+        for index in entries.indices {
+            guard case .card(var card) = entries[index].kind, case .artifact(let shown) = card.kind, shown.state == .making else { continue }
+            card.kind = .artifact(ArtifactCards.settled(shown, chat: self))
+            entries[index].kind = .card(card)
+            markDirty(index)
+        }
+        scheduleFlush()
         // (Coordinator inbox) A reopened coordinator gets what was kept for it.
         if isCoordinator { ProjectInbox.coordinatorReady(self) }
     }
 
     /// (2026-12-16) The saved rows, as soon as the chat is made (its agent takes a second or more to start).
-    func showSavedEntries() {
+    /// `drawn`: the pane draws them itself, right after.
+    func showSavedEntries(drawn: Bool = false) {
         guard let restored = restoredEntries else { return }
         restoredEntries = nil
         showsSavedEntries = true
         hadSavedEntries = !restored.isEmpty
         for item in restored {
-            appendEntry(Self.settled(item.kind, chatKey: projectKey))
+            appendEntry(Self.settled(item.kind))
             entries[entries.count - 1].from = item.from
         }
-        scheduleFlush()
+        savedEntryCount = entries.count
+        if drawn { dirty.removeAll() } else { scheduleFlush() }
     }
 
+    /// (2026-12-16, review) A reopened chat whose agent never got ready, with nothing new but Aere's lines on why: its
+    /// saved chat stays as it was (each failed start added a line to it).
+    var hasOnlyFailedToStart: Bool {
+        hadSavedEntries && !hasBeenReady && entries.dropFirst(savedEntryCount).allSatisfy { if case .notice = $0.kind { true } else { false } }
+    }
+    private var savedEntryCount = 0
+    private var hasBeenReady = false
+
     /// A saved row as it stands after a relaunch.
-    static func settled(_ saved: AgentPaneEntry.Kind, chatKey: UUID) -> AgentPaneEntry.Kind {
+    static func settled(_ saved: AgentPaneEntry.Kind) -> AgentPaneEntry.Kind {
         guard case .card(var card) = saved else { return saved }
         switch card.kind {
         // (Review) A question card restored from disk stands for nothing that still waits.
@@ -747,8 +765,6 @@ final class AgentPaneChat {
         case .question(let t, let title, let request, let question, nil) where !ProjectCoordinator.isLive(card: card.id):
             card.kind = .question(thread: t, threadTitle: title, requestID: request, question: question,
                                   answer: "No longer asked (Aere restarted)")
-        case .artifact(let shown) where shown.state == .making:
-            card.kind = .artifact(ArtifactCards.settled(shown, chatKey: chatKey))
         default: return saved
         }
         return .card(card)
@@ -977,6 +993,7 @@ final class AgentPaneChat {
             AgentPaneLastAgent.save(choice.kind)
             AgentPaneSignInMemory.set(choice.kind, needsSignIn: false)
             wokenForMessage = false
+            hasBeenReady = true
             setPhase(.ready)
             // (PR 4) Couldn't be reopened: the summary is its first message (shown as Aere's).
             if let summary = summaryIfFresh {
