@@ -91,7 +91,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(AgentDeleteQueue.load().map(\.sessionID), [sessionID], "the agent is asked at the next launch")
     }
 
-    func testCloseChatOnARowAlsoTakesAChatOutOfTheList() async throws {
+    func testCloseChatOnARowTakesChatsOutOfTheList() async throws {
         let rig = paneRig()
         rig.launcher.historyByKind[.claude] = []
         let (controller, window) = try paneWindow()

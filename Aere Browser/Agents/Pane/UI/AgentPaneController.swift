@@ -322,8 +322,8 @@ final class AgentPaneController {
         focusComposer()
     }
 
-    /// The chat's tab row title: the agent's name, or "Agent" before one is picked.
-    var tabTitle: String { chat?.choice.displayName ?? "Agent" }
+    /// The chat's tab row title: (2026-12-16) the chat's name, as in the pane's header, or "Agent" before one is picked.
+    var tabTitle: String { chat.map(chatName(of:)) ?? "Agent" }
 
     /// (Project Spaces, step 1) The pane's × and ⇧⌘A: chats that were talked in stay (they keep working, and rest when
     /// idle); empty ones end. With none left this is `close`.
@@ -703,8 +703,7 @@ final class AgentPaneController {
         wasRunningChat = chat
         pane.isTurnRunning = chat?.isBusy ?? false
         refreshWorkplaceLine()
-        // (2026-12-16) The header names the chat: its name changes with its first message.
-        if let chat { pane.title = chatName(of: chat) }
+        refreshTitle()
         let name = chat?.choice.displayName ?? "the agent"
         switch chat?.phase {
         case nil where AereSettings.shared.agentsEnabled && chats.count >= Self.maxChats:
@@ -1018,7 +1017,7 @@ final class AgentPaneController {
         ProjectSpaces.changed()
     }
 
-    /// A chip in the strip was pressed: that chat shows; a resting one picks up where it left off.
+    /// A Recent row was picked: that chat shows; a resting one picks up where it left off.
     func selectChat(at index: Int) {
         guard chats.indices.contains(index) else { return }
         let picked = chats[index]
@@ -1071,6 +1070,9 @@ final class AgentPaneController {
             } else if view != nil {
                 select(nil)
             }
+        } else {
+            refreshTitle()  // (2026-12-16) "Claude Code 2" becomes "Claude Code" when the other untitled one ends
+            refreshRecent()
         }
         refreshSessions()
         ProjectSpaces.changed()
@@ -1131,6 +1133,7 @@ final class AgentPaneController {
     private func otherChatChanged(_ chat: AgentPaneChat, _ change: AgentPaneChat.Change) {
         switch change {
         case .phase, .permission:
+            refreshTitle()  // (an untitled chat's number can change when another one ends)
             if view?.showsEmpty == true || self.chat == nil { refreshRecent() }
             if chat.isRunning, statusTimer == nil, view != nil { refreshPhase() }
             // (Review) A turn in the background ended: its tabs stop saying the agent is browsing.
@@ -1139,6 +1142,14 @@ final class AgentPaneController {
             }
         case .entries, .reloaded, .plan, .options: break
         }
+    }
+
+    /// (2026-12-16) The header names the chat on screen (its first message, as in the sidebar); so does its tab row.
+    private func refreshTitle() {
+        guard let pane = view, let chat else { return }
+        pane.title = chatName(of: chat)
+        pane.headerLogo.setAccessibilityLabel(chat.choice.displayName)
+        browser?.agentChatTabTitleChanged()
     }
 
     /// (2026-12-16) The line under the chat's name: a plain chat's folder ("aere-browser"; the tooltip has the whole
@@ -1154,7 +1165,8 @@ final class AgentPaneController {
     @objc private func workplacePressed() {
         guard let folder = chat?.workplace.workingFolder else { return }
         revealedFolders += 1
-        if Self.testRevealsInFinder { NSWorkspace.shared.open(folder) }
+        // (Review) A Finder window showing what's in it; `open` would launch a folder macOS treats as a package (.app).
+        if Self.testRevealsInFinder { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: folder.path) }
     }
 
     /// Folders opened in Finder from the folder line (tests), and whether Finder really opens (off under tests).
@@ -2043,7 +2055,7 @@ final class AgentPaneController {
     // MARK: Recent (Agents redesign PR 2)
 
     /// "Recent" under the new chat box: this window's other chats with their state, then saved chats (this project's in
-    /// a project Space) whose agent is ready, newest first; five at most.
+    /// a project Space) whose agent is ready, newest first; five at most (more when more chats are open).
     private func refreshRecent() {
         guard let pane = view else { return }
         var items: [AgentPaneRecentItem] = []
@@ -2063,7 +2075,10 @@ final class AgentPaneController {
                                              target: .saved(saved)))
         }
         let name = project.flatMap { AereProjects.project($0)?.name }
-        pane.recentList.show(Array(items.prefix(5)), projectName: name)
+        // (2026-12-16, review) Every open chat of the window is listed (up to its 8), since Recent is now how the pane
+        // switches between them; saved chats fill up to five rows.
+        let openCount = items.filter { if case .open = $0.target { true } else { false } }.count
+        pane.recentList.show(Array(items.prefix(max(5, openCount))), projectName: name)
         pane.needsLayout = true
     }
 

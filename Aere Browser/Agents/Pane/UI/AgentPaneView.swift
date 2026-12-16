@@ -330,6 +330,7 @@ final class AgentPaneView: ScribbleDrawnView {
         set {
             guard newValue != titleLabel.stringValue else { return }
             titleLabel.stringValue = newValue
+            titleLabel.toolTip = newValue  // (a long name is cut short)
             needsLayout = true
             needsDisplay = true
         }
@@ -340,6 +341,7 @@ final class AgentPaneView: ScribbleDrawnView {
         set {
             guard newValue != statusLabel.stringValue else { return }
             statusLabel.stringValue = newValue
+            statusLabel.toolTip = newValue.isEmpty ? nil : newValue
             needsLayout = true
         }
     }
@@ -441,6 +443,8 @@ final class AgentPaneView: ScribbleDrawnView {
     /// (2026-12-16) The line under the name (folder and state): its top, and where the body starts under it.
     static let headerLineY: CGFloat = 40
     static let headerBottom: CGFloat = 62
+    /// Where the body starts (under the header; near the top on a project's page, which has its own header).
+    private var bodyTop: CGFloat = headerBottom
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -479,7 +483,7 @@ final class AgentPaneView: ScribbleDrawnView {
         changeInContextButton.isHidden = true
         ScribbleLabels.identify(changeInContextButton, "aere.project.empty.changeInContext", label: "Change in Context")
 
-        [projectHero, folderLineLabel, changeInContextButton, headerLogo, titleLabel, statusLabel, historyButton, placementButton, newChatButton, closeButton, workplaceButton, statusDot,
+        [projectHero, folderLineLabel, changeInContextButton, headerLogo, titleLabel, workplaceButton, statusDot, statusLabel, historyButton, placementButton, newChatButton, closeButton,
          unavailableLabel, turnOnButton, transcript, empty, recentList, plan, composerCard].forEach(addSubview)
         registerForDraggedTypes(AgentPaneAttachmentStore.pasteboardTypes)
     }
@@ -555,7 +559,7 @@ final class AgentPaneView: ScribbleDrawnView {
             // (Agents redesign PR 2) In the new chat box the composer sits high: a menu that doesn't fit above it drops
             // below it instead.
             let wanted = menu.height(forWidth: width)
-            let above = composerCard.frame.minY - Self.headerBottom - 10
+            let above = composerCard.frame.minY - bodyTop - 10
             let below = bounds.height - composerCard.frame.maxY - 10
             if wanted > above, below > above {
                 let x = min(max(8, a.minX - 4), bounds.width - width - 10)
@@ -576,7 +580,7 @@ final class AgentPaneView: ScribbleDrawnView {
             menuShield.frame = bounds
             return
         }
-        let height = min(menu.height(forWidth: width), max(80, a.minY - Self.headerBottom - 6))
+        let height = min(menu.height(forWidth: width), max(80, a.minY - bodyTop - 6))
         let x = min(max(8, a.minX - 4), bounds.width - width - 10)
         menu.frame = NSRect(x: x, y: a.minY - 6 - height, width: width, height: height)
         menuShield.frame = bounds
@@ -661,6 +665,7 @@ final class AgentPaneView: ScribbleDrawnView {
         }
         statusLabel.frame = NSRect(x: lineX, y: lineY + 1.5, width: max(0, left + pad + inner - lineX), height: 15)
         var y = onPage ? 12 : Self.headerBottom
+        bodyTop = y
         let bodyBottom = cardRect.maxY - (onPage ? 16 : 10)
         // Other agents' sessions
         for row in externalRows {
