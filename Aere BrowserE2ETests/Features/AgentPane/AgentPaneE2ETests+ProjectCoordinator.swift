@@ -216,10 +216,12 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(refused.isError)
         XCTAssertTrue(refused.text.contains("Only the project's coordinator"), refused.text)
 
-        // report: a report card in the coordinator chat, the inbox, read_reports.
+        // report: a report card in the coordinator chat, read_reports.
         let reported = await projectCall(threadMCP, "report", ["text": "README done on the main folder."])
         XCTAssertFalse(reported.isError, reported.text)
-        XCTAssertTrue(ProjectSpaces.inbox(in: space.id).contains { $0.kind == .report && $0.line == "README done on the main folder." })
+        // (2026-12-16) The coordinator chat is on screen with the report's card, so it's kept as read: not in the inbox.
+        XCTAssertEqual(ProjectSpaces.allReports(in: space.id).filter { $0.text == "README done on the main folder." }.map(\.isRead), [true])
+        XCTAssertFalse(ProjectSpaces.inbox(in: space.id).contains { $0.kind == .report })
         XCTAssertTrue(cards(coordinator).contains { if case .report(_, _, let text) = $0.kind { text == "README done on the main folder." } else { false } })
         let reports = await projectCall(mcp, "read_reports")
         XCTAssertTrue(reports.text.contains("README done on the main folder."), reports.text)
@@ -315,16 +317,25 @@ extension AgentPaneE2ETests {
         ProjectSpaces.resetForTests()
         XCTAssertEqual(ProjectChatStore.records(in: space.id).count, 2)
 
-        // The project's page reopens the same coordinator chat (session/load), with its cards.
+        // The project's page shows the same coordinator chat, with its cards. (2026-12-16) It rests: no agent starts
+        // until a message goes to it, which then reopens the same session (session/load).
+        let programs = rig.launcher.clients.count
         controller.openProjectPage(space.id)
-        _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: space.id)?.phase == .ready }
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: space.id)?.phase == .resting }
         let back = try XCTUnwrap(ProjectSpaces.coordinator(in: space.id))
         XCTAssertFalse(back === coordinator)
         XCTAssertEqual(back.projectKey, coordinatorKey)
-        XCTAssertEqual(back.agentSessionID, coordinator.agentSessionID, "reopened, not a new session")
-        XCTAssertTrue(rig.launcher.clients.last?.loaded.contains(try XCTUnwrap(coordinator.agentSessionID)) ?? false)
+        XCTAssertEqual(back.phase, .resting, "opening the page starts no agent")
+        XCTAssertEqual(rig.launcher.clients.count, programs)
+        XCTAssertEqual(ProjectSpaces.status(of: back).kind, .resting)
         XCTAssertEqual(back.entries.map(\.kind), shownBefore, "the same transcript, cards included")
         XCTAssertEqual(cards(back).count, 2)
+        XCTAssertTrue(back.send("Where were we?", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 8) { back.phase == .ready && back.entries.count > shownBefore.count + 1 }
+        XCTAssertEqual(back.agentSessionID, coordinator.agentSessionID, "reopened, not a new session")
+        XCTAssertTrue(rig.launcher.clients.last?.loaded.contains(try XCTUnwrap(coordinator.agentSessionID)) ?? false)
+        XCTAssertEqual(Array(back.entries.map(\.kind).prefix(shownBefore.count)), shownBefore)
+        XCTAssertEqual(rig.launcher.clients.last?.prompts.count, 1, "the message went once it was back")
 
         // The thread sleeps in the panel (Idle); its row reopens it with its number.
         controller.refreshProjectDesk()
@@ -334,12 +345,30 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(saved.group, .idle)
         let list = await projectCall(try projectMCP(back), "list_threads")
         XCTAssertTrue(list.text.contains("t1 · Claude Code · Tidy the CSS · asleep"), list.text)
+        // (2026-12-16) Opening it shows it, still idle: it never says "working" just to be looked at, and starts no agent.
+        let beforeOpen = rig.launcher.clients.count
         controller.openThreadsPanelRow(saved.id)
-        _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).first?.phase == .ready }
+        _ = await waitUntil(timeout: 3) { ProjectSpaces.threads(in: space.id).first != nil }
         let woken = try XCTUnwrap(ProjectSpaces.threads(in: space.id).first)
+        XCTAssertEqual(woken.phase, .resting)
+        controller.refreshProjectDesk()
+        XCTAssertEqual(panel.model.rows.first { $0.id == .live(threadKey) }?.group, .idle, "Idle, never Working")
+        let wentWorking = await waitUntil(timeout: 1) {
+            controller.refreshProjectDesk()
+            return panel.model.rows.contains { $0.group == .working }
+        }
+        XCTAssertFalse(wentWorking)
+        XCTAssertEqual(rig.launcher.clients.count, beforeOpen, "no agent program for looking")
         XCTAssertEqual(woken.projectKey, threadKey)
         XCTAssertEqual(ProjectSpaces.threadID(of: woken), "t1")
         XCTAssertTrue(woken.entries.contains { if case .user(let text, _) = $0.kind { text == "Tidy the CSS" } else { false } })
+        // A message (here the coordinator's) wakes it: its own session reopens and the message goes.
+        XCTAssertTrue(woken.deliver("Also the footer", from: "the coordinator"))
+        _ = await waitUntil(timeout: 8) { woken.phase == .ready && rig.launcher.clients.count == beforeOpen + 1
+            && rig.launcher.clients.last?.prompts.count == 1 }
+        XCTAssertEqual(rig.launcher.clients.count, beforeOpen + 1)
+        XCTAssertEqual(rig.launcher.clients.last?.loaded, [try XCTUnwrap(thread.agentSessionID)])
+        XCTAssertEqual(rig.launcher.clients.last?.prompts.count, 1)
 
         // A session the agent no longer has: the history shows, and the agent carries on from a summary.
         panes.close(animated: false)
@@ -350,6 +379,8 @@ extension AgentPaneE2ETests {
         record.sessionID = "gone-\(UUID().uuidString)"
         ProjectChatStore.save(record)
         controller.openProjectPage(space.id)
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: space.id)?.phase == .resting }
+        XCTAssertTrue(ProjectSpaces.coordinator(in: space.id)?.send("Go on", context: [], contextNames: nil) ?? false)
         _ = await waitUntil(timeout: 8) {
             ProjectSpaces.coordinator(in: space.id)?.phase == .ready
                 && ProjectSpaces.coordinator(in: space.id)?.entries.contains { $0.from == "Aere · a summary of this chat so far" } == true
@@ -363,6 +394,11 @@ extension AgentPaneE2ETests {
             XCTAssertTrue(text.contains("The person: Remember the plan"), text)
             XCTAssertTrue(text.contains("Thread t1 started"), text)
         } else { XCTFail("the summary is a message") }
+        // (Review) The message that woke it goes once the summary's turn is done.
+        let answered = await waitUntil(timeout: 8) {
+            fresh.entries.contains { if case .agent(let text) = $0.kind { text.contains("You said: Go on") } else { false } }
+        }
+        XCTAssertTrue(answered, "the person's message went after the summary")
         _ = window
     }
 

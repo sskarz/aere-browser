@@ -301,9 +301,12 @@ The chat was rebuilt from the mockups (design A, "Notebook"). What changed and w
   (`aere.agentPane.activity.<n>`). Each step (`aere.agentPane.tool.<entry>.<i>`) opens to its input, output and file
   changes as coloured diffs (ACP `diff` content; Codex `fileChange` unified diffs). `activityDetails.<n>` now carries
   its text as its accessibility value (it's a view of steps, not a label).
-- **Working mark** (`aere.agentPane.working`): under the last row while a turn runs, the logo's three loops blink in
-  turn and the red cursor glides along the line, with a handwritten phrase ("reading the page", "running a command",
-  "waiting for you") and the seconds. Core Animation only; nothing runs when hidden or under Reduce Motion.
+- **Working mark** (`aere.agentPane.working`): under the last row while a turn runs, the "ink trail": a red pen at the
+  right end bobs up and down while the wavy line it wrote slides left and fades out ("Paper Feed", 2026-12-16,
+  `InkFeedLayer`). It never restarts: the line's shape repeats exactly every 8.8 s, so one long path slid left by one
+  period wraps onto an identical frame. The threads list's working glyph and an artifact's making card use the same
+  feed without the pen. With it a handwritten phrase ("reading the page", "running a command", "waiting for you") and
+  the seconds. Core Animation only; still (line with the pen at its tip) when hidden, waiting or under Reduce Motion.
 - **Empty chat** (`aere.agentPane.empty`): the mark, "What should <agent> do?" and three suggestions
   (`aere.agentPane.suggestion.<n>`) that send with this tab.
 - **Composer card** (`AgentPaneComposer.swift`): files and context tokens above the message; under it + (`add`), the

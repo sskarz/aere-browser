@@ -5567,7 +5567,15 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The Agents side is always the desk; the remembered placement is for the Tabs side. Lesson: every test and play-test started from fresh settings, so none had the remembered placement: try a feature with the settings a long-time user has.
 - **Verification:** `AgentPaneE2ETests+CoordinatorPage.swift`.
 
-### 2221. Things could be made but not removed (2026-12-16)
+### 2221. The working ink trail showed every time it looped (2026-12-16)
+- **Area:** Agents, agent pane, threads list, artifact cards
+- **Symptom:** The working mark wrote its wavy line left to right, lifted the pen, wiped the line and jumped back to the start every 2.2 s, so the restart was plain to see (Sanskar: a working indicator should be a loop you can't tell is looping). The artifact making card did the same.
+- **Root Cause:** A loop built from `strokeEnd` / `strokeStart` keyframes on an open path has to end somewhere and start again; no easing hides that.
+- **Files / Symbols:** `InkFeedLayer` (new), `AgentPaneWorkingView`, `ArtifactTrailView`, `ProjectThreadsRowView.styleGlyph`.
+- **Fix / Mitigation:** "Paper Feed": the pen stays at the right and only moves up and down; the line slides left through a fixed fade mask. The writing is periodic (8.8 s, eight strokes with a slight drift), so sliding one long path by exactly one period lands on the same frame. Lesson: for an endless indicator, make the motion periodic and translate it, rather than replaying a one-shot animation.
+- **Verification:** `InkFeedLayerUnitTests`; mockup videos in the project's ink-trail-loop folder.
+
+### 2222. Things could be made but not removed (2026-12-16)
 - **Area:** Whole app, design process
 - **Symptom:** Reading List pages had no screen, a visit couldn't be deleted in the Library, an agent couldn't be disconnected, passwords couldn't be edited, and notes were deleted at once with no Undo. An audit of about 60 kinds of item found a gap in most of them (`docs/design/managing-things-audit.md`).
 - **Root Cause:** Each feature was reviewed and tested by itself, for what it does. Nothing listed what every item needs (find, open, rename, close, remove, undo), so nobody saw that a piece was missing, and each feature wrote its own menu, its own "press twice" and its own toast.
