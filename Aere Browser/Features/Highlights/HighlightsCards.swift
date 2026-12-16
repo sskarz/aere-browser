@@ -132,6 +132,7 @@ final class HighlightEditCard: OverlayCardView {
         noteBox.field.stringValue = record.note
         noteBox.field.delegate = self
         removeButton = .make("Remove", identifier: "aere.highlight.remove", target: self, action: #selector(removePressed))
+        removeButton.removesAtOnce = true
         doneButton = .make("Done", identifier: "aere.highlight.done", style: .primary, target: self, action: #selector(donePressed))
         ([quoteLabel, sourceLabel, noteBox, removeButton, doneButton] + swatches).forEach(addSubview)
         onSubmit = { [weak self] in self?.donePressed() }
@@ -310,7 +311,8 @@ final class HighlightsCard: OverlayCardView {
         buttons.append(.init(glyph: .pen, identifier: "aere.highlightEdit.\(id)", label: "Edit Highlight") { [weak self] in
             self?.actions.edit(record)
         })
-        buttons.append(.init(glyph: .close, identifier: "aere.highlightRemove.\(id)", label: "Remove Highlight") { [weak self] in
+        buttons.append(.init(glyph: .close, identifier: "aere.highlightRemove.\(id)", label: "Remove Highlight",
+                             removesAtOnce: true) { [weak self] in
             self?.actions.remove(record)
         })
         let row = LibraryRowView(identifier: "aere.highlightRow.\(id)", title: "“\(record.oneLine)”", detail: detail,

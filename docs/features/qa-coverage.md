@@ -695,7 +695,7 @@ Not covered: Notification Center itself (as before); a click that launches Aere;
 | Addresses card | `aere.addressesCard` (overlay `aere.addressesOverlay`) | Command Bar, Tools menu; refused in incognito; Light / Dark snapshots | new in M12f |
 | Rows | `aere.addressRow.<n>`, `aere.addressesList` | order, text stops before the buttons | new in M12f |
 | Edit | `aere.addressEdit.<n>` | editor shows saved values; Return saves | new in M12f |
-| Delete | `aere.addressDelete.<n>` | deletes at once with Undo, status "Deleted …" | new in M12f |
+| Delete | `aere.addressDelete.<n>` | deletes at once with an Undo toast (`aere.undoToast`): "Deleted the address “…”"; Undo brings back the same record | new in M12f |
 | Add Address | `aere.addressAddButton` | opens the "New address" editor | new in M12f |
 | Empty label | `aere.addressesEmptyLabel` | shown for a profile with none | new in M12f |
 | Status | `aere.addressesStatus` | Saved / Deleted / validation messages, on the buttons' row | new in M12f |

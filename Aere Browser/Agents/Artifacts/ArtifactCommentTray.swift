@@ -184,6 +184,7 @@ final class ArtifactCommentRowView: FlippedDrawnView {
         setAccessibilityRole(.button)
         removeButton.target = self
         removeButton.action = #selector(removePressed)
+        removeButton.removesAtOnce = true
         removeButton.glyphColor = .inkSecondary
         [label, removeButton].forEach(addSubview)
         refresh()

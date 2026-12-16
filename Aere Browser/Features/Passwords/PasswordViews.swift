@@ -486,6 +486,7 @@ final class PasswordExceptionRowView: NSView {
         toolTip = record.origin
         removeButton.target = self
         removeButton.action = #selector(removeClicked)
+        removeButton.removesAtOnce = true
         [hostLabel, removeButton].forEach(addSubview)
     }
 

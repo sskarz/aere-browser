@@ -302,6 +302,7 @@ final class HistoryRowView: PressableRowView {
         openButton.action = #selector(openClicked)
         deleteButton.target = self
         deleteButton.action = #selector(deleteClicked)
+        deleteButton.removesAtOnce = true
         [titleLabel, detailLabel, openButton, deleteButton].forEach(addSubview)
     }
 

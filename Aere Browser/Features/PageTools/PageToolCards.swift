@@ -62,8 +62,9 @@ final class SitePermissionsCard: OverlayCardView {
     /// What goes and what stays: see `Workspace.forgetSite` (it leaves zoom and the camera, microphone and location answers).
     @objc private func forgetClicked() {
         guard let forgettableSite else { return }
-        ItemDeleteConfirm.ask("Forget \(forgettableSite)? Its history, cookies and other website data go from this profile, so you'll be signed out there. "
-                                  + "Saved passwords, zoom, and camera, microphone and location answers stay.",
+        ItemDeleteConfirm.ask("Forget \(forgettableSite)? Its history, cookies and website data go from this profile, so you'll be signed out. "
+                                  + "Your choices for it go too: notifications, pop-ups, auto-play, dark look, HTTPS, links and cookie banners. "
+                                  + "Saved passwords, ad blocking, zoom, and camera, microphone and location answers stay.",
                               identifier: "aere.siteForgetAsk", deleteTitle: "Forget", at: forgetButton) { [weak self] in
             self?.onForget?()
         }

@@ -7,6 +7,7 @@
 //  - `BrowserWindowController.showUndoToast(_:undo:)`: "Deleted …  [Undo · 8]" at the bottom of the page card. Removing is
 //    instant; the toast offers to take it back for `ItemUndo.seconds`. Several stack, each with its own Undo.
 //    `showUndoToastAsync` is the same for an undo that has to wait for the store.
+//  - `ScribbleDrawnButton.removesAtOnce`: set it on the button that does so, or a double-click removes two rows.
 //  - `ItemDeleteConfirm`: "Delete …?  [Cancel] [Delete]" in a small popover at the item, only where Undo is impossible.
 //
 
@@ -26,6 +27,8 @@ final class ItemUndoToast: UndoToastView {
     /// Its place from the bottom (a second one within the 8 s stacks above the first).
     fileprivate(set) var row = 0
     static let rowHeight: CGFloat = 58
+    /// At most this many at once; the oldest makes room.
+    static let most = 3
     /// The item it can bring back, for an owner that has to take the toast away when the item comes back another way.
     var itemID: UUID?
 
@@ -89,8 +92,8 @@ extension BrowserWindowController {
         let toast = ItemUndoToast(identifier: identifier, undoIdentifier: undoIdentifier)
         if let link { toast.addLink(link.title, identifier: link.identifier, action: link.action) }
         var anchor = rootView.container.convert(rootView.container.cardRect, to: rootView)
-        // Deleting many quickly never stacks toasts off the top of the page card: the oldest makes room.
-        let most = max(1, Int(anchor.height / ItemUndoToast.rowHeight))
+        // Deleting many quickly never covers the page, or goes off the top of a small page card.
+        let most = min(ItemUndoToast.most, max(1, Int(anchor.height / ItemUndoToast.rowHeight)))
         undoToasts.dropLast(most - 1).forEach { $0.removeFromSuperview() }
         // (Tidy Tabs' and the other toasts with an Undo sit in the first place.)
         let taken = Set(rootView.subviews.compactMap { $0 as? UndoToastView }.map { ($0 as? ItemUndoToast)?.row ?? 0 })

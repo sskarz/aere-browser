@@ -761,6 +761,8 @@ class LibraryRowView: PressableRowView, NSDraggingSource {
         var glyph: ScribbleGlyph
         var identifier: String
         var label: String
+        /// See `ScribbleDrawnButton.removesAtOnce`.
+        var removesAtOnce = false
         var action: () -> Void
     }
 
@@ -810,6 +812,7 @@ class LibraryRowView: PressableRowView, NSDraggingSource {
             let button = ScribbleIconButton(glyph: spec.glyph, identifier: spec.identifier, label: spec.label)
             button.target = self
             button.action = #selector(buttonPressed(_:))
+            button.removesAtOnce = spec.removesAtOnce
             actions[ObjectIdentifier(button)] = spec.action
             buttons.append(button)
             addSubview(button)

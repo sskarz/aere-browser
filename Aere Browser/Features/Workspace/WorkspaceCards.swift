@@ -370,11 +370,17 @@ final class ProfilesManagerCard: OverlayCardView {
         let spaceCount: Int
         let canDelete: Bool
 
-        /// What goes and what stays: see `Workspace.deleteProfile`.
+        /// What goes and what stays: see `Workspace.deleteProfile`. It names the big things and says it isn't all of them;
+        /// chats stay in the agents' own history.
         var deleteQuestion: String {
-            let spaces = spaceCount == 0 ? "" : spaceCount == 1 ? "Space, " : "\(spaceCount) Spaces, "
-            return "Delete the profile “\(name)”? Its \(spaces)tabs, notes, Sketchbooks, history, passwords, addresses and website data go. "
-                + "Files you downloaded stay."
+            let spaces = switch spaceCount {
+            case 0: "its tabs"
+            case 1: "its Space with its tabs"
+            default: "its \(spaceCount) Spaces with their tabs"
+            }
+            return "Delete the profile “\(name)”? Everything in it goes for good, including \(spaces), notes and Sketchbooks, "
+                + "agent projects and artifacts, captures, history, passwords, extensions, web apps and website data. "
+                + "Files you downloaded, project folders and your agents' own chat history stay."
         }
     }
 

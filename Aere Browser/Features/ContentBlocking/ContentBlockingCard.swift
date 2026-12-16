@@ -538,6 +538,7 @@ private final class FilterListRowView: FlippedView {
                                             label: "Remove \(source.name)")
             button.target = self
             button.action = #selector(removeClicked)
+            button.removesAtOnce = true
             removeButton = button
             addSubview(button)
         }
