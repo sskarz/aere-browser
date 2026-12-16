@@ -332,20 +332,17 @@ final class ArtifactCardRow: AgentPaneRowView {
     }
 }
 
-/// The ink trail in a making card's box: one wavy line written again and again (Core Animation only). Still under Reduce
-/// Motion, and while it is hidden or in no window.
+/// The ink trail in a making card's box: one endless wavy line sliding through a fade, no pen (`InkFeedLayer`; it
+/// never restarts). Still under Reduce Motion, and while it is hidden or in no window.
 final class ArtifactTrailView: FlippedView {
-    private let line = CAShapeLayer()
-    var isAnimating: Bool { line.animation(forKey: "write") != nil }
+    private let feed = InkFeedLayer()
+    var isAnimating: Bool { feed.isAnimating }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.addSublayer(line)
-        line.fillColor = nil
-        line.lineWidth = 2
-        line.lineCap = .round
-        line.lineJoin = .round
+        feed.showsPen = false
+        layer?.addSublayer(feed)
         setAccessibilityElement(false)
     }
 
@@ -365,28 +362,17 @@ final class ArtifactTrailView: FlippedView {
 
     override func layout() {
         super.layout()
-        line.frame = bounds
-        line.path = ProjectThreadsRowView.trailPath(in: bounds.insetBy(dx: 3, dy: 3))
-        line.strokeColor = AereTheme.Swatch.ink.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance))
+        feed.frame = bounds
+        let box = bounds.insetBy(dx: 3, dy: 3)
+        feed.configure(geometry: .init(penX: box.maxX, midY: box.midY, amplitude: box.height * 0.38, wavelength: 15,
+                                       lineWidth: 2, fadeLeft: min(12, box.width / 3), fadeRight: min(8, box.width / 4)),
+                       ink: AereTheme.Swatch.ink.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)), penColor: nil)
         updateAnimation()
     }
 
     private func updateAnimation() {
         let run = window != nil && !isHidden && !AereTheme.reduceMotion
         guard run != isAnimating else { return }
-        line.removeAllAnimations()
-        guard run else { return }
-        let write = CAKeyframeAnimation(keyPath: "strokeEnd")
-        write.values = [0, 1, 1, 1]
-        write.keyTimes = [0, 0.6, 0.75, 1]
-        let wipe = CAKeyframeAnimation(keyPath: "strokeStart")
-        wipe.values = [0, 0, 0, 1]
-        wipe.keyTimes = [0, 0.6, 0.75, 1]
-        let group = CAAnimationGroup()
-        group.animations = [write, wipe]
-        group.duration = 2.2
-        group.repeatCount = .infinity
-        group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        line.add(group, forKey: "write")
+        if run { feed.start() } else { feed.stop() }
     }
 }
