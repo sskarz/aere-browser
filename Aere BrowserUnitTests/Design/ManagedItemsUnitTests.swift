@@ -188,6 +188,30 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
         for entry in ManagedItems.notManaged { XCTAssertFalse(entry.reason.isEmpty, "\(entry.source): no reason") }
     }
 
+    /// The items whose rows have the shared keys today: ⌫ and Return on the selected row (`ItemRowKeys`, or their own).
+    private let rowsWithKeys: Set<String> = [
+        "Keyboard shortcut",  // its recorder: Return records, ⌫ takes the keys away
+    ]
+
+    /// The items with a right-click menu on every row that shows them.
+    private let rowsWithMenu: Set<String> = [
+        "Today tab", "Pinned tab", "Favorite", "Folder", "Feed Folder", "Address", "Project", "Folder of a project",
+    ]
+
+    /// Each item has the menu and the keys, has a gap that says they are missing, or says why they make no sense for it
+    /// (`noRow`): exactly one of the three, so a new list can't go without and nobody say so.
+    func testEveryItemHasTheMenuAndTheKeysOrSaysWhyNot() {
+        let names = Set(ManagedItems.all.map(\.name))
+        for (need, have) in [(ManagedNeed.keys, rowsWithKeys), (.menu, rowsWithMenu)] {
+            for item in ManagedItems.all {
+                let answers = [have.contains(item.name), item.hasGap(need), item.noRow != nil].filter { $0 }.count
+                XCTAssertEqual(answers, 1, "\(item.name): \(need.rawValue) need one of: a place in the list above, a gap, a noRow")
+            }
+            XCTAssertEqual(have.subtracting(names), [], "Gone from ManagedItems")
+        }
+        for item in ManagedItems.all { XCTAssertNotEqual(item.noRow, "", "\(item.name): why has it no row?") }
+    }
+
     // MARK: The gaps
 
     /// The audit's first column, by part (the PR that fixes the section).
@@ -234,17 +258,18 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
     2 Space: menu, keys
     2 Profile: menu
     2 Dock web app: menu
-    2 Touch-up: find, undo
+    2 Touch-up: find, undo, menu, keys
     2 Paper Plane: close
     2 Feed Folder: keys
+    2 Agent chat shown as a tab: keys
     3 Note: menu, undo, keys
     3 Sketchbook: rename, menu, undo, keys
     3 Download: find, remove, undo, menu, keys
     3 Page in History: remove, menu, undo, keys
     3 Tab put away: remove, undo, menu, keys
     3 Capture: rename, menu, undo, keys
-    3 Reading List page: find, open, remove, undo, menu
-    3 Highlight: find
+    3 Reading List page: find, open, remove, undo, menu, keys
+    3 Highlight: find, menu, keys
     3 Feed Folder: rename, remove, undo
     3 GitHub token of a Feed Folder: find, remove
     3 AI history index: remove
@@ -252,19 +277,19 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
     4 Dock web app: keys
     4 Password: find, rename, remove, undo, menu, keys
     4 Site whose passwords are never saved: find, undo, menu, keys
-    4 Address: find, menu, keys
+    4 Address: find, keys
     4 Flight Path: find, rename, undo, menu, keys
     4 Search keyword: undo, menu, keys
-    4 Keyboard shortcut: undo
+    4 Keyboard shortcut: undo, menu
     4 Filter list: find, undo, menu, keys
     4 Extension: menu, keys
-    4 Backup: find, remove
-    4 What a site may do: find, remove
-    4 Always-translated language: find
+    4 Backup: find, remove, menu, keys
+    4 What a site may do: find, remove, menu, keys
+    4 Always-translated language: find, menu, keys
     5 Project: remove, keys
     5 Thread: close, menu, rename, remove, keys
     5 Coordinator chat: remove
-    5 Agent chat: open, rename, menu, keys
+    5 Agent chat: rename, menu, open, keys
     5 Agent chat shown as a tab: menu
     5 Report of a thread: find, remove
     5 Artifact: rename, menu, keys
@@ -272,12 +297,13 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
     5 Comment on an artifact: menu, keys
     5 Folder of a project: undo, keys
     5 What a project’s agents may do without asking: undo, menu, keys
-    5 Copy of a folder an agent worked in: find, remove
-    5 Connection to an agent: remove
+    5 Copy of a folder an agent worked in: find, remove, menu, keys
+    5 Connection to an agent: remove, menu, keys
     5 ChatGPT sign-in: undo
     5 API key: undo, menu, keys
     5 Site an agent may use: undo, menu, keys
     5 Agent that connects without asking: undo, menu, keys
+    5 Agent at work: menu, keys
     5 Activity log: undo
     """
 

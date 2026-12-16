@@ -56,10 +56,12 @@ developer terms. Say what goes: "Delete "Trip notes"? It goes to the Trash for 8
   written reason why it is not something a person manages (for example an internal cache). What the rule asks for and
   isn't there yet is a `ManagedGap` that names its row in the audit.
 - **`tools/check-managed-items.sh`** runs at the start of every `tools/unit.sh`. It fails when a stored table, a sidebar
-  row kind, a Library section or a list row type has no `ManagedItems` entry, when an entry's source is gone, and when
-  two entries claim the same one. It can't see things kept only in files, UserDefaults or the Keychain: add those by hand.
+  row kind, a Library section or a list row type has no `ManagedItems` entry, when an entry's source is gone, when
+  two entries claim the same one, and when it can't read a `CREATE TABLE`'s name. A table a migration drops for good needs
+  no entry. It can't see things kept only in files, UserDefaults or the Keychain: add those by hand.
 - **`ManagedItemsUnitTests`** checks the shared menu and keys, that each entry's removal can be undone, is confirmed with
-  a reason or loses nothing, that every gap is a row of the audit, and that the list of open gaps only shrinks.
+  a reason or loses nothing, that each entry has the right-click menu and the row keys, a gap for them or a written
+  reason why they make no sense (`noRow`), that every gap is a row of the audit, and that the list of open gaps only shrinks.
 - **`ManagedItemsE2ETests`** makes one of each thing in the sidebar in the real app and reads its real right-click menu
   against the rule, with today's problems written down exactly. Each later part adds its own items: press ⌫, check the
   Undo toast, press Undo, delete again and check the data is really gone.

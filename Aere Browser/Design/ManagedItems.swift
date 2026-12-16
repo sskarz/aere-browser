@@ -68,6 +68,8 @@ nonisolated struct ManagedItem: Sendable {
     var sources: [ManagedSource]
     /// Why `sources` is empty: kept in a file or the Keychain, or drawn with another item's row.
     var noSource: String? = nil
+    /// Why a right-click menu and ⌫ / Return make no sense for it: it is a window, or a line with one button.
+    var noRow: String? = nil
     var gaps: [ManagedGap] = []
 
     func hasGap(_ need: ManagedNeed) -> Bool { gaps.contains { $0.need == need } }

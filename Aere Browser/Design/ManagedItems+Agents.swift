@@ -51,6 +51,7 @@ nonisolated extension ManagedItems {
             removal: .undo,
             sources: [],
             noSource: "One for each project, shown as the project’s page and saved in a file.",
+            noRow: "It is the project’s page, and the project has the row.",
             gaps: [
                 .init(need: .remove, part: 5, auditRow: "Coordinator chat")
             ]
@@ -83,7 +84,8 @@ nonisolated extension ManagedItems {
             removal: .nothingLost(because: "The chat is still in Recent and History."),
             sources: [.sidebarRow("agentChat"), .row("AgentChatRowView")],
             gaps: [
-                .init(need: .menu, part: 5, auditRow: "Chat as a tab row")
+                .init(need: .menu, part: 5, auditRow: "Chat as a tab row"),
+                .init(need: .keys, part: 2, auditRow: "Sidebar rows")
             ]
         ),
         .init(
@@ -97,6 +99,7 @@ nonisolated extension ManagedItems {
             removal: .undo,
             sources: [],
             noSource: "Saved in a file beside the project’s chats.",
+            noRow: "It is a card in the coordinator’s chat.",
             gaps: [
                 .init(need: .find, part: 5, auditRow: "Inbox"),
                 .init(need: .remove, part: 5, auditRow: "Inbox")
@@ -128,6 +131,7 @@ nonisolated extension ManagedItems {
             removed: "Only with its artifact, or when there are too many.",
             removal: .confirm(because: "Nothing else has what that version said."),
             sources: [.table("artifact_versions")],
+            noRow: "It is a line in a menu.",
             gaps: [
                 .init(need: .remove, part: 5, auditRow: "Artifact versions")
             ]
@@ -191,7 +195,9 @@ nonisolated extension ManagedItems {
             noSource: "Folders in ~/.aere.",
             gaps: [
                 .init(need: .find, part: 5, auditRow: "Own copies / kept copies (`~/.aere/copies`, `~/.aere/kept`)"),
-                .init(need: .remove, part: 5, auditRow: "Own copies / kept copies (`~/.aere/copies`, `~/.aere/kept`)")
+                .init(need: .remove, part: 5, auditRow: "Own copies / kept copies (`~/.aere/copies`, `~/.aere/kept`)"),
+                .init(need: .menu, part: 5, auditRow: "Own copies / kept copies (`~/.aere/copies`, `~/.aere/kept`)"),
+                .init(need: .keys, part: 5, auditRow: "Own copies / kept copies (`~/.aere/copies`, `~/.aere/kept`)")
             ]
         ),
         .init(
@@ -206,7 +212,9 @@ nonisolated extension ManagedItems {
             sources: [],
             noSource: "An entry in the agent’s own settings, with Aere’s skills beside it.",
             gaps: [
-                .init(need: .remove, part: 5, auditRow: "Agent connections, Aere skills, MCP entry")
+                .init(need: .remove, part: 5, auditRow: "Agent connections, Aere skills, MCP entry"),
+                .init(need: .menu, part: 5, auditRow: "Agents side rows"),
+                .init(need: .keys, part: 5, auditRow: "Agents side rows")
             ]
         ),
         .init(
@@ -219,6 +227,7 @@ nonisolated extension ManagedItems {
             removed: "Sign Out, pressed twice.",
             removal: .confirm(because: "You sign in again in the browser."),
             sources: [.row("AgentAccountsSectionView.Row")],
+            noRow: "One line with one button, not a list.",
             gaps: [
                 .init(need: .undo, part: 5, auditRow: "Activity log, ChatGPT sign-out")
             ]
@@ -280,7 +289,11 @@ nonisolated extension ManagedItems {
             closed: nil,
             removed: "Stop on its line; Revoke takes back what it was allowed to do.",
             removal: .nothingLost(because: "The agent can connect again."),
-            sources: [.row("AgentsActiveSessionsSection.Row"), .row("AgentPaneExternalRow")]
+            sources: [.row("AgentsActiveSessionsSection.Row"), .row("AgentPaneExternalRow")],
+            gaps: [
+                .init(need: .menu, part: 5, auditRow: "Agents side rows"),
+                .init(need: .keys, part: 5, auditRow: "Agents side rows")
+            ]
         ),
         .init(
             name: "Activity log",
@@ -292,6 +305,7 @@ nonisolated extension ManagedItems {
             removed: "Clear all, pressed twice.",
             removal: .confirm(because: "Nothing else has what agents did."),
             sources: [.table("agent_audit")],
+            noRow: "A record: it goes as a whole, never a line at a time.",
             gaps: [
                 .init(need: .undo, part: 5, auditRow: "Activity log, ChatGPT sign-out")
             ]

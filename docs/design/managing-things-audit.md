@@ -41,7 +41,7 @@ Status: H = can't be done at all, M = possible but inconsistent, L = polish. Eac
 | Site grants, API keys, allowed clients | Three confirm styles (`S/AgentsSitesSection.swift:221`, `S/Accounts/AgentKeysSection.swift:353`, `AgentsAllowedClientsSection.swift:65`) | L | Shared confirm, right-click |
 | "New chat ⌘N" label | ⌘N opens a window (`ProjectSectionView.swift:64,114`, `ShortcutBindings.swift:207`) | M | Show the real shortcut |
 | Chat as a tab row | No right-click (`Features/Sidebar/SidebarView.swift:713-718`, `BWC:2338`) | M | Close Chat / Delete… menu (PR 2, reusing PR 155's actions) |
-| Agents side rows | No ⌫ / Return on projects, threads, chats, artifacts, comments, project folders, rules, keys, sites, allowed agents; no right-click on comments and rules | M | `ItemRowKeys` + `ItemMenu` |
+| Agents side rows | No ⌫ / Return on projects, threads, chats, artifacts, comments, project folders, rules, keys, sites, allowed agents, connected agents, agents at work; no right-click on comments, rules, connected agents, agents at work | M | `ItemRowKeys` + `ItemMenu` |
 | Activity log, ChatGPT sign-out | Their own "press twice" (`S/AgentsAuditSection.swift:76`, `S/Accounts/AgentAccountsSectionView.swift:267`) | L | Shared confirm |
 
 ## Sidebar and windows (PR 2)
@@ -54,7 +54,7 @@ Status: H = can't be done at all, M = possible but inconsistent, L = polish. Eac
 | Today / pinned tabs | No rename (only AI "Shorten Title", `TidyTitlesCommands.swift:91`); pinned delete = Unpin then Close | M | Rename Tab… (title override); pinned "Delete" archives to Tabs put away (`Workspace.swift:1620` path) |
 | Folders | Two rename UIs; rename card anchors only in `pinnedRows` (`BWC:2992`) | L | Inline rename for both |
 | Spaces | No AppCommands for new/edit/delete; the dot's menu has no Rename… and no separator before Delete Space (`BWC:2326`); no Undo (`SpaceDeleteCard` `WorkspaceCards.swift:744`, `BWC:2566`) | M | Commands in `CommandBarController.swift:402`; keep confirm |
-| Boosts | No list of all Boosts (`boosts(for:)` only used by `WebContentServices.swift:191`); delete no Undo (`BWC:2281`) | M | Boosts card listing all, edit/toggle/delete with Undo |
+| Boosts | No list of all Boosts (`boosts(for:)` only used by `WebContentServices.swift:191`); delete no Undo (`BWC:2281`); no row, so no right-click and no ⌫ / Return | M | Boosts card listing all, edit/toggle/delete with Undo |
 | Profiles, Dock web apps | Remove only inside their manager, press twice (`WorkspaceCards.swift:470`, `WebAppCards.swift:297`) | L | Shared confirm, right-click |
 | Archive Tab | Not on the ⇧⌘T stack (`WindowTabs.swift:180`) | L | Push it |
 
@@ -66,7 +66,7 @@ Status: H = can't be done at all, M = possible but inconsistent, L = polish. Eac
 | History visits (drawer) | No delete (`LibraryCard.swift:719-731`); `deleteHistory(host:)` has no UI caller (`AereStore.swift:1829`) | H | Right-click: Open, Open in New Tab, Copy Link, Delete from History, Delete All from This Site; ⌫; Undo re-inserts the `HistoryHit` |
 | History ⌘Y card | × deletes at once, no menu (`HistoryCards.swift:293`) | M | Same menu; Undo |
 | Tabs put away | No single delete; "Clear put-away tabs" runs at once (`LibraryCommands.swift:345`) | H | Restore / Delete on right-click (`workspace.deleteArchived`); Clear gets Undo |
-| Highlights | No list across pages (store only by page, `AereStore+Reading.swift:119`) | H | `AereStore.highlights(profileID:)` + Highlights place in Library |
+| Highlights | No list across pages (store only by page, `AereStore+Reading.swift:119`); the rows of the Highlights card have no right-click and no ⌫ / Return | H | `AereStore.highlights(profileID:)` + Highlights place in Library |
 | Downloads | No Move to Trash; Pause/Resume/Cancel/Retry not in menu (`LibraryCard.swift:682`); list is memory-only (`DownloadCenter.swift:69`) | H | Move to Trash (`FileManager.trashItem`, Undo = put back); full menu; persist finished downloads |
 | Notes, Sketchbooks, Captures in Library | No right-click (`LibraryViews.swift:781,847,1080,1143`); two-press × instead of Undo (`LibraryCard.swift:749,929`); Captures can't be renamed | M | Menus, Undo, Rename (capture title) |
 | Live Folders | Feed address not editable; Undo of Delete Folder gives back a plain folder (`Workspace.swift:1586-1590`); closed feed items return on refresh (`LiveFolders.swift:393,413`) | M | Edit Feed… (reuse `LiveFolderCard`), keep feed binding on Undo, remember dismissed GUIDs |
@@ -86,7 +86,7 @@ Status: H = can't be done at all, M = possible but inconsistent, L = polish. Eac
 | Shortcuts | Reset All with no confirm (`ShortcutsEditorView.swift:410`) | M | Confirm |
 | Filter-list URLs, "Never saved" sites | Removed at once (`ContentBlockingCard.swift:270`, `PasswordViews.swift:313`) | M | Undo |
 | Extensions | No right-click on manager rows; disabled extension's `chrome.storage` not wiped on remove (`ExtensionManager.swift:851-858`) (wiped since PR 1) | M | Reuse `extensionMenu(for:)` (`BWC:2068`); wipe via `controller(for:)` |
-| Backups | No Delete / Show in Finder (`BackupCards.swift`) | L | Add both |
+| Backups | No Delete / Show in Finder, no right-click, no ⌫ / Return (`BackupCards.swift`) | L | Add both |
 | Settings discoverability | Passwords, Addresses, Flight Paths, Content Blocking open only from Tools menu / Command Bar | L | Buttons via `AereSettingsExtraRows` |
-| Lists in Settings and its cards | No right-click and no ⌫ / Return on any row: passwords, "Never saved" sites, addresses, Flight Paths, search keywords, filter lists, extensions, profiles, Dock web apps | M | `ItemMenu` + `ItemRowKeys` on the row classes |
-| Always-translated languages | Can only be turned off from a page in that language (`TranslationCard.swift:98`); Settings doesn't list them | M | List in Settings with × |
+| Lists in Settings and its cards | No right-click and no ⌫ / Return on any row: passwords, "Never saved" sites, Flight Paths, search keywords, filter lists, extensions, profiles, Dock web apps, the site card's rows. Addresses have the right-click since PR 1, no keys; shortcuts have the keys (Return, ⌫ in the recorder), no right-click with Reset | M | `ItemMenu` + `ItemRowKeys` on the row classes |
+| Always-translated languages | Can only be turned off from a page in that language (`TranslationCard.swift:98`); Settings doesn't list them, so there is no right-click and no ⌫ | M | List in Settings with × |

@@ -121,7 +121,8 @@ nonisolated extension ManagedItems {
             closed: "⌘W closes the pane in front.",
             removed: "Unsplit in a pane’s right-click menu.",
             removal: .nothingLost(because: "Its tabs stay in the sidebar."),
-            sources: [.table("split_groups")]
+            sources: [.table("split_groups")],
+            noRow: "It is its tabs, which have rows of their own."
         ),
         .init(
             name: "Space",
@@ -145,8 +146,10 @@ nonisolated extension ManagedItems {
             opened: "Click one of its Spaces.",
             renamed: "Rename on the card.",
             closed: nil,
-            removed: "Delete on the card; the last profile stays.",
-            removal: .confirm(because: "Its Spaces, history, cookies and website data go for good."),
+            removed: "Delete… on the card, which asks first; the last profile stays.",
+            removal: .confirm(because: "Everything kept in it goes for good: its Spaces with their tabs, notes and Sketchbooks, history, "
+                + "passwords, addresses, website data, Reading List, highlights, Touch-ups, captures, Dock web apps, "
+                + "extensions with their data, and agent projects and artifacts."),
             sources: [.table("profiles"), .row("WorkspaceCards.Row")],
             gaps: [
                 .init(need: .menu, part: 2, auditRow: "Profiles, Dock web apps"),
@@ -160,7 +163,7 @@ nonisolated extension ManagedItems {
             opened: "Open on its card, or its Dock icon.",
             renamed: "Type in its name on the card.",
             closed: "⌘W in its window.",
-            removed: "Remove on its card.",
+            removed: "Remove… on its card, which asks first.",
             removal: .confirm(because: "Its launcher app is taken off the Mac."),
             sources: [.table("web_apps"), .row("WebAppCards.Row")],
             gaps: [
@@ -180,7 +183,9 @@ nonisolated extension ManagedItems {
             sources: [.table("boosts")],
             gaps: [
                 .init(need: .find, part: 2, auditRow: "Boosts"),
-                .init(need: .undo, part: 2, auditRow: "Boosts")
+                .init(need: .undo, part: 2, auditRow: "Boosts"),
+                .init(need: .menu, part: 2, auditRow: "Boosts"),
+                .init(need: .keys, part: 2, auditRow: "Boosts")
             ]
         ),
         .init(
@@ -194,6 +199,7 @@ nonisolated extension ManagedItems {
             removal: .nothingLost(because: "It holds one page, opened a moment ago."),
             sources: [],
             noSource: "Never stored: it lives as long as its window.",
+            noRow: "It is a window.",
             gaps: [
                 .init(need: .close, part: 2, auditRow: "Paper Plane window ⌘W")
             ]
@@ -208,7 +214,8 @@ nonisolated extension ManagedItems {
             removed: "Closing it removes it. Expand to Tab keeps it.",
             removal: .nothingLost(because: "It holds one page, opened a moment ago."),
             sources: [],
-            noSource: "Never stored: it lives as long as its card."
+            noSource: "Never stored: it lives as long as its card.",
+            noRow: "It is a card over the page."
         ),
     ]
 }

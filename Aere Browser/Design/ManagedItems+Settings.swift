@@ -14,7 +14,7 @@ nonisolated extension ManagedItems {
             opened: nil,
             renamed: nil,
             closed: nil,
-            removed: "× on its row.",
+            removed: "× on its row, which asks first.",
             removal: .touchID,
             sources: [.row("PasswordRowView")],
             gaps: [
@@ -47,15 +47,14 @@ nonisolated extension ManagedItems {
             name: "Address",
             found: "The Addresses card, from the Tools menu or the Command Bar.",
             made: "Add Address on the card.",
-            opened: "The pen on its row.",
-            renamed: "The pen on its row.",
+            opened: "The pen on its row, or Edit… on right-click.",
+            renamed: "The pen on its row, or Edit… on right-click.",
             closed: nil,
-            removed: "× on its row.",
+            removed: "× on its row, or Delete on right-click.",
             removal: .undo,
             sources: [.table("addresses"), .row("AddressRowView")],
             gaps: [
                 .init(need: .find, part: 4, auditRow: "Settings discoverability"),
-                .init(need: .menu, part: 4, auditRow: "Lists in Settings and its cards"),
                 .init(need: .keys, part: 4, auditRow: "Lists in Settings and its cards")
             ]
         ),
@@ -100,11 +99,12 @@ nonisolated extension ManagedItems {
             opened: nil,
             renamed: nil,
             closed: nil,
-            removed: "Reset on its row puts the first one back; Reset All does it for every one.",
+            removed: "⌫ while recording leaves it without keys. Reset on its row puts the first one back; Reset All does it for every one.",
             removal: .confirm(because: "Reset All forgets every shortcut that was changed."),
             sources: [.row("ShortcutRowView")],
             gaps: [
-                .init(need: .undo, part: 4, auditRow: "Shortcuts")
+                .init(need: .undo, part: 4, auditRow: "Shortcuts"),
+                .init(need: .menu, part: 4, auditRow: "Lists in Settings and its cards")
             ]
         ),
         .init(
@@ -152,7 +152,9 @@ nonisolated extension ManagedItems {
             noSource: "Files in a folder; its rows on the card are plain buttons.",
             gaps: [
                 .init(need: .find, part: 4, auditRow: "Backups"),
-                .init(need: .remove, part: 4, auditRow: "Backups")
+                .init(need: .remove, part: 4, auditRow: "Backups"),
+                .init(need: .menu, part: 4, auditRow: "Backups"),
+                .init(need: .keys, part: 4, auditRow: "Backups")
             ]
         ),
         .init(
@@ -162,12 +164,14 @@ nonisolated extension ManagedItems {
             opened: "Open the card on its site.",
             renamed: nil,
             closed: nil,
-            removed: "Reset on its row; Forget This Site takes the site’s data too.",
+            removed: "Reset on its row; Forget This Site… asks first, and takes the site’s history and data.",
             removal: .confirm(because: "The site’s history, cookies and data go for good."),
             sources: [.table("site_settings"), .row("PageToolCards.Row")],
             gaps: [
                 .init(need: .find, part: 4, auditRow: "Site permissions, site data, blocking-off sites"),
-                .init(need: .remove, part: 4, auditRow: "Forget This Site")
+                .init(need: .remove, part: 4, auditRow: "Forget This Site"),
+                .init(need: .menu, part: 4, auditRow: "Lists in Settings and its cards"),
+                .init(need: .keys, part: 4, auditRow: "Lists in Settings and its cards")
             ]
         ),
         .init(
@@ -182,7 +186,9 @@ nonisolated extension ManagedItems {
             sources: [],
             noSource: "A list in the app’s settings file.",
             gaps: [
-                .init(need: .find, part: 4, auditRow: "Always-translated languages")
+                .init(need: .find, part: 4, auditRow: "Always-translated languages"),
+                .init(need: .menu, part: 4, auditRow: "Always-translated languages"),
+                .init(need: .keys, part: 4, auditRow: "Always-translated languages")
             ]
         ),
     ]

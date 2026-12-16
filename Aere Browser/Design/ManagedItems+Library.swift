@@ -91,7 +91,8 @@ nonisolated extension ManagedItems {
                 .init(need: .open, part: 3, auditRow: "Reading List"),
                 .init(need: .remove, part: 3, auditRow: "Reading List"),
                 .init(need: .undo, part: 3, auditRow: "Reading List"),
-                .init(need: .menu, part: 3, auditRow: "Reading List")
+                .init(need: .menu, part: 3, auditRow: "Reading List"),
+                .init(need: .keys, part: 3, auditRow: "Reading List")
             ]
         ),
         .init(
@@ -101,11 +102,13 @@ nonisolated extension ManagedItems {
             opened: "Click its row on the card; the page scrolls to it.",
             renamed: "Edit on the card changes its note and colour.",
             closed: nil,
-            removed: "Remove on the card, or Remove Highlight on right-click on the page.",
+            removed: "Remove on the card, or Remove Highlight on right-click on the page. In a Paper Plane it asks first.",
             removal: .undo,
             sources: [.table("highlights")],
             gaps: [
-                .init(need: .find, part: 3, auditRow: "Highlights")
+                .init(need: .find, part: 3, auditRow: "Highlights"),
+                .init(need: .menu, part: 3, auditRow: "Highlights"),
+                .init(need: .keys, part: 3, auditRow: "Highlights")
             ]
         ),
         .init(
@@ -136,6 +139,7 @@ nonisolated extension ManagedItems {
             removal: .confirm(because: "GitHub shows a token only once."),
             sources: [],
             noSource: "Kept in the Keychain, one for each profile.",
+            noRow: "One for each profile, on the card it is typed in.",
             gaps: [
                 .init(need: .find, part: 3, auditRow: "GitHub token of a Feed Folder"),
                 .init(need: .remove, part: 3, auditRow: "GitHub token of a Feed Folder")
@@ -151,6 +155,7 @@ nonisolated extension ManagedItems {
             removed: "It goes with the history it was made from.",
             removal: .confirm(because: "It has to be made again from History."),
             sources: [.table("page_vectors")],
+            noRow: "One for each profile, behind its switch in Settings.",
             gaps: [
                 .init(need: .remove, part: 3, auditRow: "AI history index")
             ]
