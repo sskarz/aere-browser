@@ -76,6 +76,7 @@ AERE_FIRST_SEED=50000 AERE_SEQUENCES=2500 AERE_STEPS=200 \
 ```
 
 - The default is 200 sequences of 40 actions with fixed seeds, so a change is never failed by an old bug it only happened to meet. New seeds belong in a long search.
+- `AERE_SECONDS=240` stops each half of a search after that time instead of a count. `tools/nightly.sh` plays 4 minutes of new seeds every night.
 - A failure prints the rule, the seed and the shortest list of actions that still breaks it. Fix the bug, then add those few steps to `WorkspaceFoundBugsUnitTests`.
 - A new action on the model: add a `Kind`, do it in `WorkspaceRunner.perform`, and name only what it is meant to change.
 - `WorkspaceRandomChecksUnitTests` plants three bugs and expects them found, so the checks can't quietly stop working.

@@ -1661,8 +1661,9 @@ final class Workspace {
 
     /// Puts a deleted folder back where it was with everything that was in it (Undo, ⇧⌘T): tabs reopen unloaded with
     /// their back/forward lists, Easels and notes come back out of the archive. Something restored from the archive
-    /// meanwhile (or expired) stays where it is now. Nil when the folder can't come back (it's back already, or its
-    /// Space is gone; its Space may have moved to another profile).
+    /// meanwhile (or expired), or archived again, stays where it is now. Nil when the folder can't come back (it's back
+    /// already, its Space is gone, or nothing that was in a Today folder would come back with it; its Space may have moved
+    /// to another profile).
     @discardableResult
     func restoreFolder(_ deleted: DeletedFolder) async -> SidebarItem? {
         // (Review) One restore of a folder at a time: Undo and ⇧⌘T at once must not split its rows between them.
@@ -1676,12 +1677,16 @@ final class Workspace {
         // (Review) Archived again since (restored from the archive, then archived anew): that row stays in the archive.
         var archivedSince: Set<UUID> = []
         if let store {
-            for row in deleted.rows where row.archived && items[row.record.id] == nil {
-                guard let archived = await store.takeArchivedTab(row.record.id) else { continue }
-                if archived.archivedAt > deleted.deletedAt.addingTimeInterval(1) {
-                    store.archive(archived)
+            for row in deleted.rows where row.record.kind != .folder && items[row.record.id] == nil {
+                // Only looked at first: what stays in the archive is never out of it, not even for a moment.
+                guard let date = await store.archivedDate(row.record.id) else { continue }
+                // A Today tab isn't archived with its folder, so one that is in the archive went there since.
+                if !row.archived || date > deleted.deletedAt.addingTimeInterval(1) {
                     archivedSince.insert(row.record.id)
-                } else if row.record.kind == .tab {
+                    continue
+                }
+                guard let archived = await store.takeArchivedTab(row.record.id) else { continue }
+                if row.record.kind == .tab {
                     taken[row.record.id] = .tab(archived)
                 } else if row.record.kind == .easel {
                     if let stored = await store.storedEasel(row.record.id) { taken[row.record.id] = .easel(archived, stored) }
@@ -1705,6 +1710,12 @@ final class Workspace {
             giveBack(taken.keys)
             return nil
         }
+        // A Today folder goes when its last tab does, so it doesn't come back when nothing that was in it would.
+        let contents = deleted.rows.filter { $0.record.kind != .folder }
+        if first.record.section == .today, !contents.isEmpty, !contents.contains(where: { row in
+            items[row.record.id] == nil && !archivedSince.contains(row.record.id)
+                && (!row.archived || row.record.kind == .tab || taken[row.record.id] != nil)
+        }) { return nil }
         var restored: [SidebarItem] = []
         var restoredIDs: Set<UUID> = []
         for row in deleted.rows {
@@ -1734,6 +1745,8 @@ final class Workspace {
                     // snapshot, so it still comes back, unless it was archived again since.
                     guard record.kind == .tab, !archivedSince.contains(record.id) else { continue }
                 }
+            } else if archivedSince.contains(record.id) {
+                continue
             } else if let easel = row.easel {
                 easels[record.id] = easel
             } else if let note = row.note {

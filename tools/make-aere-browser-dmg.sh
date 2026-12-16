@@ -108,6 +108,10 @@ if [[ "$VERSION" != "$MARKETING" || "$BUILD" != "$BUILD_NUMBER" ]]; then
   echo "error: built app is $VERSION ($BUILD), expected $MARKETING ($BUILD_NUMBER)" >&2; exit 1
 fi
 "$ROOT/tools/check-no-coverage.sh" "$APP"
+# The state dump (DevTools/StateDump.swift) names every open tab; it belongs in Dev builds only.
+if grep -qa "aere.state-dump" "$APP/Contents/MacOS/"*; then
+  echo "error: the Dev-only state dump is in the Release app" >&2; exit 1
+fi
 if [[ ! -d "$APP/Contents/Frameworks/Sparkle.framework" ]]; then
   echo "error: Sparkle.framework is not embedded in the app" >&2; exit 1
 fi
