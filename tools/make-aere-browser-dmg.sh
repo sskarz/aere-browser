@@ -2,7 +2,9 @@
 # Builds a universal (arm64 + x86_64) Release "Aere Browser.app" (the Release identity: bundle id
 # com.sanskarthapa.Aere-Browser, never the Dev one — AERE_FLAVOR=release is passed explicitly) without the debugger
 # entitlement (get-task-allow) and packages it as dist/Aere-Browser-<version>-<build>.dmg
-# (app + /Applications link). Signs with $AERE_SIGN_IDENTITY when set, else a "Developer ID Application" identity
+# (app + /Applications link). The disk image window is laid out by dmgbuild (tools/dmg: Aere's paper background with
+# the drag arrow, the two icons centred on it), installed offline from the pinned wheels in tools/dmg/wheels into a
+# throwaway venv; nothing is installed globally. Signs with $AERE_SIGN_IDENTITY when set, else a "Developer ID Application" identity
 # when the keychain has one, else the first signing identity. Every piece of code inside the app (Sparkle's
 # XPC services / Autoupdate / Updater.app, AereAgentKit, the aere helper) is re-signed inside-out with that identity,
 # the hardened runtime and a secure timestamp, because notarization refuses Sparkle's ad-hoc signatures.
@@ -170,7 +172,6 @@ lipo -info "$HELPER"
 
 echo "==> Staging"
 ditto "$APP" "$STAGE/Aere Browser.app"
-ln -s /Applications "$STAGE/Applications"
 # Licence and third-party notices travel with the app (GPL v3 + MIT notices).
 cp "$ROOT/LICENSE" "$STAGE/LICENSE.txt"
 cp "$ROOT/THIRD_PARTY_NOTICES.md" "$STAGE/Third-Party Notices.txt"
@@ -179,8 +180,17 @@ mkdir -p dist
 DMG="dist/Aere-Browser-$VERSION-$BUILD.dmg"
 rm -f "$DMG"
 
-echo "==> Creating $DMG"
-hdiutil create -volname "Aere Browser" -srcfolder "$STAGE" -ov -format UDZO -fs APFS "$DMG" >/dev/null
+echo "==> Creating $DMG (window laid out by dmgbuild)"
+# dmgbuild writes the window's layout (.DS_Store) and background straight into the image: no Finder scripting, no
+# Automation prompt. Its venv lives in the staging folder and goes with it.
+DMG_ART="$ROOT/tools/dmg"
+DMG_VENV="$STAGE/dmgbuild-venv"
+/usr/bin/python3 -m venv "$DMG_VENV"
+"$DMG_VENV/bin/python" -m pip install --quiet --disable-pip-version-check --no-index --find-links "$DMG_ART/wheels" \
+  --require-hashes -r "$DMG_ART/requirements.txt"
+"$DMG_VENV/bin/python" -m dmgbuild -s "$DMG_ART/dmg-settings.py" -D stage="$STAGE" -D art="$DMG_ART" \
+  "Aere Browser" "$DMG" >/dev/null
+[[ -f "$DMG" ]] || { echo "error: dmgbuild made no $DMG" >&2; exit 1; }
 
 echo "==> Signing dmg with: $IDENTITY"
 codesign --force --sign "$IDENTITY" --timestamp "$DMG"

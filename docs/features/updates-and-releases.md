@@ -9,6 +9,7 @@ Version numbers, Sparkle 2 auto-update, and the owner's steps to publish a relea
 - `tools/make-aere-browser-dmg.sh` reads both and passes them as `MARKETING_VERSION=` / `CURRENT_PROJECT_VERSION=`; it then checks that the built app's Info.plist says the same. Dev / Debug builds keep the project defaults (`1.0` / `1`).
 - The script refuses to build when tracked files have uncommitted changes (`git diff --quiet HEAD`), so a build number always maps to one commit. `--allow-dirty` overrides it for local experiments (it warns; never publish such a build).
 - Output: `dist/Aere-Browser-<version>-<build>.dmg` (gitignored).
+- The dmg's window (Aere's paper background with a drag arrow, icons centred) is laid out by dmgbuild from `tools/dmg`; the app's install card (Move to Applications, "Aere is installed"): `docs/features/install-card.md`.
 - `tools/bump-version.sh <major|minor|patch|x.y.z>` edits `VERSION` only; it commits nothing.
 - Settings ▸ General shows `Version 1.0.0 (412)` (`aere.settings.versionLabel`, both flavors; Dev shows the project defaults).
 
