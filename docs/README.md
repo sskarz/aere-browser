@@ -112,6 +112,12 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [QA coverage](features/qa-coverage.md) ·
 [README media](features/readme-media.md)
 
+## Research (`research/`)
+
+[agents in the browser](research/agents-in-the-browser-2026-12-10.md) ·
+[agents plan assessment](research/agents-plan-assessment-2026-12-10.md) ·
+[Aere on Windows: is a Chromium fork feasible?](research/windows-chromium-fork-2026-12-16.md)
+
 ## Media (`media/`)
 
 The README's banner, stills and GIFs. The banner comes from `tools/make-readme-banner.py`; the stills and GIFs from the opt-in `ReadmeMediaE2ETests` and `tools/make-readme-media.sh` (see [README media](features/readme-media.md)).
