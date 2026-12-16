@@ -74,12 +74,19 @@ final class FakePaneChatClient: AgentChatClient {
 
     /// Thrown by `start()` (a signed-out agent: `.notSignedIn`).
     var startError: AgentChatError?
-    /// How long `start()` takes (a real agent's program takes a second or two to come up).
-    var startDelay: TimeInterval = 0
+    /// `start()` waits until `releaseStart()` (a real agent's program takes a second or two to come up) or `close()`.
+    var holdsStart = false
+    private var startWaiter: CheckedContinuation<Void, Never>?
+
+    func releaseStart() {
+        holdsStart = false
+        startWaiter?.resume()
+        startWaiter = nil
+    }
 
     func start() async throws -> AgentChatAgentInfo {
         guard !closed else { throw AgentChatError.closed }
-        if startDelay > 0 { try? await Task.sleep(nanoseconds: UInt64(startDelay * 1_000_000_000)) }
+        if holdsStart { await withCheckedContinuation { startWaiter = $0 } }
         guard !closed else { throw AgentChatError.closed }
         if let startError { throw startError }
         started = true
@@ -376,6 +383,7 @@ final class FakePaneChatClient: AgentChatClient {
         cancelled = true
         permissionWaiter?.resume(returning: .cancelled)
         permissionWaiter = nil
+        releaseStart()
         continuation.finish()
     }
 
@@ -403,8 +411,8 @@ final class FakePaneLauncher: AgentPaneLaunching {
                              unavailableReason: "Codex isn't installed (no `codex` on your PATH).", models: []),
     ]
     var chunkDelay: TimeInterval = 0.01
-    /// Each new client's `start()` delay.
-    var startDelay: TimeInterval = 0
+    /// Each new client's `start()` waits for its `releaseStart()`.
+    var holdsStart = false
     /// (Session history) The earlier chats each kind's clients list (none: the agent can't list or reopen).
     var historyByKind: [AgentPaneAgentKind: [AgentChatSessionSummary]] = [:]
     var replay: [String: [(user: String, agent: String)]] = [:]
@@ -480,7 +488,7 @@ final class FakePaneLauncher: AgentPaneLaunching {
         profiles.append(profileID)
         let client = FakePaneChatClient(kind: kind)
         client.chunkDelay = chunkDelay
-        client.startDelay = startDelay
+        client.holdsStart = holdsStart
         if signedOut.contains(kind) { client.startError = .notSignedIn("Not logged in. Run /login.") }
         client.offeredOptions = optionsByKind[kind] ?? []
         client.acceptsImages = imagesByKind.contains(kind)

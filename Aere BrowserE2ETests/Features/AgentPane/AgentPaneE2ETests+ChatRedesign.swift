@@ -654,8 +654,8 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready && card.modelButton.title == "Sonnet 4.5" }
         XCTAssertEqual(card.modelButton.title, "Sonnet 4.5", "Codex has its own picks")
 
-        // From now on agents take a while to start, as real ones do.
-        rig.launcher.startDelay = 1.0
+        // From now on an agent is still starting until the test lets it go on (real ones take a second or two).
+        rig.launcher.holdsStart = true
         try paneOpenMenu("agent", in: window)
         paneClick(try paneFind("aere.agentPane.agent.claude", in: window), in: window)
         let chat = try XCTUnwrap(panes.chat)
@@ -676,6 +676,7 @@ extension AgentPaneE2ETests {
         let spawned = await waitUntil(timeout: 5) { rig.launcher.clients.last?.kind == .claude }
         XCTAssertTrue(spawned, "Claude Code's agent was launched")
         let client = try XCTUnwrap(rig.launcher.clients.last)
+        client.releaseStart()
         var titles = Set<String>()
         let settled = await waitUntil(timeout: 5, pollIntervalMilliseconds: 1) {
             titles.insert("\(card.modelButton.title)|\(card.optionsButton.title)|\(card.permissionButton.title)")
