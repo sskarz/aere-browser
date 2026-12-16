@@ -483,6 +483,20 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         XCTAssertEqual(ArtifactCards.settled(ArtifactCard(state: .making, title: "Old"), chat: other).state, .refused)
     }
 
+    /// (Play-test 2026-12-16) A step list with a card under it ("Started t1") isn't the last row, so it kept reading
+    /// "Working · 2 steps" after the turn. The turn's end stops every list of the turn.
+    func testAStepListWithACardUnderItStopsWhenTheTurnEnds() {
+        let chat = makeChat()
+        chat.handle(.toolCall(step("search", "ToolSearch", status: .completed)))
+        chat.handle(.toolCall(step("start", "mcp__aere__start_thread")))
+        chat.appendCard(AgentPaneCard(id: UUID(), kind: .threadStarted(thread: UUID(), label: "t1", agent: .claude, title: "Oolong")))
+        chat.handle(.toolCallUpdate(step("start", "", status: .completed)))
+        chat.handle(.exited(0))
+        let lists = chat.entries.compactMap { if case .activity(let activity) = $0.kind { activity } else { nil } }
+        XCTAssertEqual(lists.map { $0.tools.map(\.id) }, [["search", "start"]])
+        XCTAssertFalse(lists.contains(where: \.isRunning), "the list no longer says Working")
+    }
+
     // MARK: Saved chats
 
     func testCardsAreKeptWithTheChatAndOldChatsStillOpen() throws {

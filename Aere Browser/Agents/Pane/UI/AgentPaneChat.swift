@@ -2068,7 +2068,14 @@ final class AgentPaneChat {
             switch entries[index].kind {
             case .user: return
             case .activity(var activity):
-                guard activity.tools.contains(where: { $0.status == .pending || $0.status == .inProgress }) else { continue }
+                // (Play-test 2026-12-16) The row itself stops too: one with a card under it ("Started t1") isn't the last
+                // row, so `finishActivity` never reached it and it read "Working · 2 steps" for good.
+                guard activity.isRunning
+                    || activity.tools.contains(where: { $0.status == .pending || $0.status == .inProgress }) else { continue }
+                if activity.isRunning {
+                    activity.isRunning = false
+                    if activity.thoughtStarted != nil, activity.thoughtEnded == nil { activity.thoughtEnded = Date() }
+                }
                 for tool in activity.tools.indices where activity.tools[tool].status == .pending || activity.tools[tool].status == .inProgress {
                     activity.tools[tool].status = failed ? .failed : .completed
                 }
