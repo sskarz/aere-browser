@@ -12,6 +12,7 @@
 //  The call as the agent sent it is kept: faint after a command's sentence, and in the step's details.
 //
 
+import AereAgentKit
 import Foundation
 
 /// One step as a sentence for people.
