@@ -71,10 +71,10 @@ struct AgentPaneActivity: Equatable {
     }
 
     /// The condensed line.
+    /// (Friendly steps) What the tools did in plain words: "Ran 2 commands, read a file · thought 6 s".
     var summary: String {
         var parts: [String] = []
-        let count = tools.count + droppedTools
-        if count > 0 { parts.append("Used \(count) tool\(count == 1 ? "" : "s")") }
+        if let done = AgentPaneToolText.summary(of: tools, dropped: droppedTools) { parts.append(done) }
         if let seconds = thoughtSeconds { parts.append("thought \(seconds) s") }
         if parts.isEmpty { return isRunning ? "Working…" : "Worked" }
         let failed = tools.filter { $0.status == .failed }.count
@@ -2046,6 +2046,9 @@ final class AgentPaneChat {
         var out = call
         if out.title.utf16.count > maxToolTitleCharacters { out.title = String(out.title.prefix(maxToolTitleCharacters)) }
         if out.kind.utf16.count > 40 { out.kind = String(out.kind.prefix(40)) }
+        if let summary = out.summary, summary.utf16.count > AgentChatToolCall.maxSummaryCharacters {
+            out.summary = String(summary.prefix(AgentChatToolCall.maxSummaryCharacters))
+        }
         if let detail = out.detail, detail.utf16.count > maxToolPartCharacters { out.detail = String(detail.prefix(maxToolPartCharacters)) }
         if let output = out.output, output.utf16.count > maxToolPartCharacters { out.output = String(output.prefix(maxToolPartCharacters)) }
         return out

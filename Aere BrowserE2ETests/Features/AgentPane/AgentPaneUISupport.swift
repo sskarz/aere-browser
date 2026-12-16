@@ -627,9 +627,9 @@ extension AgentPaneE2ETests {
         return menu
     }
 
-    /// The working mark's text (nil while hidden).
+    /// What the working mark says the agent does (nil while hidden).
     func paneWorkingPhrase(_ pane: AgentPaneView) -> String? {
-        pane.transcript.working.isHidden ? nil : pane.transcript.working.label.stringValue
+        pane.transcript.working.isHidden ? nil : pane.transcript.working.phrase
     }
 
     /// (Agents redesign PR 2) The pane starts a new chat by itself (the agent used last, else the first ready one).

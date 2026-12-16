@@ -306,10 +306,15 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
     public var diffs: [AgentChatDiff]
     /// (Chat redesign) Files the call touches (ACP `locations`), at most 20.
     public var paths: [String]
+    /// (Friendly steps, 2026-12-16) What the step is for in the agent's own words, when its input carries one (the
+    /// `description` a shell call gives: "Show working tree status"). One line, at most 200 characters.
+    public var summary: String?
+    public static let maxSummaryCharacters = 200
 
     public init(id: String, title: String, kind: String, status: AgentChatToolStatus, detail: String? = nil, output: String? = nil,
-                diffs: [AgentChatDiff] = [], paths: [String] = []) {
+                diffs: [AgentChatDiff] = [], paths: [String] = [], summary: String? = nil) {
         self.id = id
+        self.summary = summary
         self.title = title
         self.kind = kind
         self.status = status
