@@ -188,6 +188,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
         }
         if record.isSidebarCollapsed != isSidebarCollapsed { rootView.setSidebarCollapsed(record.isSidebarCollapsed, animated: false) }
+        showProjectPageSoon()  // (2026-12-16, review) restoring the selection above ended the wait for it
     }
     var browserWindow: BrowserWindow { window as! BrowserWindow }
 

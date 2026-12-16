@@ -320,4 +320,60 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(second.agentPaneController.chat?.projectSpaceID, space.id)
         XCTAssertFalse(second.agentPaneController.chat?.isCoordinator ?? true)
     }
+
+    /// An untouched chat box beside the page: the coordinator never takes its place there after ⌘J.
+    func testAnEmptyBoxBesideThePageNeverComesBackAsTheCoordinator() async throws {
+        let rig = paneRig()
+        let (controller, _, space) = try coordinatorPageProject("empty-box")
+        AereProjects.setOpenProject(nil, in: space.id)
+        ProjectSides.set(.tabs, for: space.id)
+        _ = try await paneOpenChat(rig, in: controller, window: try XCTUnwrap(controller.window))
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Remember the plan")
+        controller.setProjectSide(.tabs)
+        XCTAssertFalse(controller.agentPaneController.isOpen, "nothing of the person's to show there")
+        XCTAssertTrue(controller.agentPaneController.chats.contains { $0 === coordinator })
+    }
+
+    /// A second window with an empty chat box opens the project; then the first window, with the coordinator, lets it go.
+    func testASecondWindowFollowsTheCoordinator() async throws {
+        _ = paneRig()
+        let (controller, _, space) = try coordinatorPageProject("follows")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Remember the plan")
+        let panes = controller.agentPaneController
+        let second = try XCTUnwrap(app.openBrowserWindow())
+        addTeardownBlock { MainActor.assumeIsolated { second.window?.close() } }
+        if second.currentSpaceID != space.id { second.switchToSpace(space.id) }
+        second.newPlainChat()
+        let other = second.agentPaneController
+        _ = await waitUntil(timeout: 8) { other.chat?.isNewChat == true && other.chat?.phase == .ready }
+        second.openProjectPage(space.id)
+        let strayed = await waitUntil(timeout: 1.5) { !other.chats.isEmpty }
+        XCTAssertFalse(strayed, "the empty box doesn't become a thread")
+        XCTAssertTrue(try paneView(second).empty.title.stringValue.hasPrefix("The coordinator is open in another window"))
+        panes.close(animated: false)  // (as closing that window does)
+        _ = await waitUntil(timeout: 8) { other.chat?.isCoordinator == true && other.chat?.phase == .ready }
+        XCTAssertEqual(other.chat?.projectKey, coordinator.projectKey, "its chat carries on here")
+    }
+
+    /// Deleting a thread changes nothing in a window that wasn't showing it.
+    func testDeletingAThreadLeavesOtherChatsOnScreen() async throws {
+        _ = paneRig()
+        let (controller, window, space) = try coordinatorPageProject("unrelated")
+        _ = try await paneCoordinator(controller, space.id, message: "Remember the plan")
+        let panes = controller.agentPaneController
+        let choice = try XCTUnwrap(panes.readyChoices.first)
+        let thread = try XCTUnwrap(panes.startChat(choice, workplace: AgentChatWorkplace.none,
+                                                   project: AgentProjectStart(spaceID: space.id), shows: false))
+        _ = await waitUntil(timeout: 8) { thread.phase == .ready }
+        controller.newPlainChat()
+        _ = await waitUntil(timeout: 8) { panes.chat?.projectSpaceID == nil && panes.chat?.phase == .ready }
+        try await paneSend("A plain question", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let plain = try XCTUnwrap(panes.chat)
+        // Another window on this Space opened the project.
+        AereProjects.setOpenProject(space.id, in: space.id)
+        XCTAssertTrue(ProjectDeletion.beginThread(thread.projectKey, in: window))
+        ProjectDeletion.finishThread(thread.projectKey)
+        XCTAssertTrue(panes.chat === plain)
+    }
 }

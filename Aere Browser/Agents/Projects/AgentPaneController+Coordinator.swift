@@ -21,7 +21,12 @@ extension AgentPaneController {
     func showCoordinator(of project: AereProject) {
         threadBoxRequested = false
         if let live = ProjectSpaces.coordinator(in: project.id) {
-            if chats.contains(where: { $0 === live }) { show(live) } else { browser?.openProjectThread(ObjectIdentifier(live)) }
+            if chats.contains(where: { $0 === live }) {
+                show(live)
+            } else {
+                if isDesk { select(nil) }  // (2026-12-16, review) no plain chat stays here under the lit row
+                browser?.openProjectThread(ObjectIdentifier(live))
+            }
             return
         }
         // A plain or thread box on screen gives way.
@@ -43,7 +48,7 @@ extension AgentPaneController {
             if wanted == record.kind, reopenProjectChat(record, shows: true) != nil { return }
             let choice = readyChoices.first { $0.kind == wanted }
                 ?? AgentPaneAgentPicking.defaultChoice(readyChoices, last: AgentPaneLastAgent.load())
-            if let choice, let place = ProjectCoordinator.workplace(for: project) {
+            if let choice, !project.isArchived, let place = ProjectCoordinator.workplace(for: project) {
                 let summary = ProjectCoordinator.summary(of: record.entries, project: project.name, role: .coordinator)
                 let next = startChat(choice, workplace: place,
                                      project: AgentProjectStart(spaceID: project.id, isCoordinator: true,

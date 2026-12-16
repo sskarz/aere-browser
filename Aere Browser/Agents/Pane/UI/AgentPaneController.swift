@@ -251,6 +251,7 @@ final class AgentPaneController {
     /// working; its thread's row brings it back). A chat the person placed as a tab keeps its row.
     func leaveDesk() {
         guard isDesk else { return }
+        threadBoxRequested = false  // (2026-12-16, review) + was for the page being left
         if deskWasTab, let browser {
             isDesk = false
             deskWasTab = false
@@ -281,9 +282,19 @@ final class AgentPaneController {
         let before = chatBeforeDesk
         chatBeforeDesk = nil
         guard chat == nil || chat?.projectSpaceID != nil else { return }
-        if let back = chats.first(where: { $0 === before }) ?? chats.last(where: { $0.projectSpaceID == nil }), back !== chat {
-            select(back)
+        if let back = chats.first(where: { $0 === before }) ?? chats.last(where: { $0.projectSpaceID == nil }) {
+            if back !== chat { select(back) }
+        } else if chat != nil {
+            // Nothing of theirs to give back (an empty box went): no coordinator beside a web page, without its header.
+            putAway(animated: false)
         }
+    }
+
+    /// (2026-12-16, review) The chat on screen was deleted: what the sidebar has lit shows, never its last words.
+    func settleAfterDelete() {
+        guard isOpen, chat == nil, let browser, !browser.isClosingWindow else { return }
+        if isDesk { return browser.showOpenProjectOnAgentsSide() }
+        if let plain = chats.last(where: { $0.projectSpaceID == nil }) { select(plain) } else { putAway(animated: false) }
     }
 
     /// (2026-12-16, review) The open project's coordinator is in another window: this window's page never starts an agent
@@ -855,6 +866,7 @@ final class AgentPaneController {
         // (Review) The picker still shows a project's folder after a switch to an ordinary Space: go back to the
         // remembered folder first, so a chat here never works in the project without being one of its threads.
         if workplace == nil, resume == nil { leaveProjectFolderOutsideProjects() }
+        if project == nil, browser?.openProject == nil { threadBoxRequested = false }  // (2026-12-16, review) no project to be a thread of
         // (Review) Picked while "Work in" is still looking at its folder: wait for the answer, so a chat meant to have
         // its own copy never starts in the project itself. (The mode is remembered only when the person presses it.)
         if workplace == nil, resume == nil, workplacePickerIsChecking, let folder = nextWorkplace.folder {
@@ -1418,7 +1430,15 @@ final class AgentPaneController {
         refreshWorkplace()
         // (Agents redesign PR 2) A new chat box started for another Space starts again for this one (a project's thread,
         // or an ordinary chat).
-        if let chat, chat.isDisposableWhenEmpty, chat.projectSpaceID != currentProjectSpaceID { restartNewChat() }
+        if let chat, chat.isDisposableWhenEmpty, chat.projectSpaceID != currentProjectSpaceID {
+            if coordinatorIsElsewhere, !threadBoxRequested {
+                // (2026-12-16, review) Nor does it become a stray thread of a project whose coordinator is in another window.
+                closeChat(chat, ask: false, reselect: false)
+                select(nil)
+            } else {
+                restartNewChat()
+            }
+        }
     }
 
     var workplacePickerIsChecking: Bool { nextWorkplace.folder != nil && nextFolderKind == nil }
@@ -1588,12 +1608,23 @@ final class AgentPaneController {
     }
 
     /// The empty chat's suggestions show until the first message.
+    /// The page says its coordinator is in another window.
+    private var saidElsewhere = false
+
+    /// (2026-12-16, review) The coordinator started or ended in another window: a page without a chat follows.
+    func followCoordinatorElsewhere() {
+        guard isOpen, isDesk, chat == nil, saidElsewhere != (coordinatorIsElsewhere && !threadBoxRequested) else { return }
+        refreshEmpty()
+        if !saidElsewhere, choicesLoaded { scheduleAutoStart() }
+    }
+
     private func refreshEmpty() {
         guard let pane = view else { return }
         guard let chat else {
             pane.showsEmpty = false
             // (2026-12-16, review) A project's page whose coordinator is in another window says so (it starts nothing).
             let elsewhere = coordinatorIsElsewhere && !threadBoxRequested
+            saidElsewhere = elsewhere
             pane.empty.show(noAgent: !elsewhere && choicesLoaded && readyChoices.isEmpty,
                             heading: elsewhere ? "The coordinator is open in another window. Click the project to go there." : nil)
             return

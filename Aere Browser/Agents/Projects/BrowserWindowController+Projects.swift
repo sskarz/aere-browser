@@ -79,7 +79,10 @@ extension BrowserWindowController {
                     self.lookForAvailableAgents()
                 }
                 // A chat box on screen follows a project opened, changed or archived here.
-                if self.hasAgentPaneController { self.agentPaneController.projectContextChanged() }
+                if self.hasAgentPaneController {
+                    self.agentPaneController.projectContextChanged()
+                    self.agentPaneController.followCoordinatorElsewhere()
+                }
             }
         }
     }
