@@ -55,7 +55,7 @@ extension AgentPaneE2ETests {
         let activityEntry = try XCTUnwrap(chat.entries.first { if case .activity = $0.kind { true } else { false } })
         guard case .activity(let activity) = activityEntry.kind else { return XCTFail("no activity") }
         XCTAssertEqual(activity.tools.count, 3)
-        XCTAssertTrue(activity.summary.hasPrefix("Used 3 tools · thought "), activity.summary)
+        XCTAssertTrue(activity.summary.hasPrefix("Read a file, used 2 tools · thought "), activity.summary)
         let row = try XCTUnwrap(pane.transcript.activityRow(activityEntry.id))
         XCTAssertEqual(row.toggle.accessibilityValue() as? String, "collapsed")
         let toggle = try paneFind("aere.agentPane.activity.\(activityEntry.id)", in: window)
@@ -63,7 +63,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(row.toggle.accessibilityValue() as? String, "expanded")
         let details = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.activityDetails.\(activityEntry.id)", in: window))
         let detailsText = (details.accessibilityValue() as? String) ?? ""
-        XCTAssertTrue(detailsText.contains("read the page"))
+        XCTAssertTrue(detailsText.contains("Read the page"), detailsText)
         XCTAssertTrue(detailsText.contains("heading “Fixture”"), "a tool's output shows when expanded")
         XCTAssertTrue(detailsText.contains("Looking at the page."))
         XCTAssertTrue(paneTranscriptText(controller).contains("A: Done with tools."))
