@@ -101,7 +101,7 @@ extension BrowserWindowController {
         }
     }
 
-    private func showDeletedToast(_ message: String, copies: [URL], undo: @escaping () -> Bool) {
+    func showDeletedToast(_ message: String, copies: [URL], undo: @escaping () -> Bool) {
         let toast = ProjectDeletedToastView()
         if !copies.isEmpty {
             toast.addLink("Show in Finder", identifier: "aere.projectDelete.showCopies") {
@@ -151,17 +151,17 @@ final class ProjectThreadDeleteConfirm: NSObject {
     var onDelete: (() -> Void)?
     private var popover: NSPopover?
 
-    init(question: String) {
+    init(question: String, identifier: String = "aere.threadDelete") {
         view = FlippedView(frame: NSRect(x: 0, y: 0, width: 300, height: 92))
         questionLabel = ScribbleLabels.body(question, size: 13, swatch: .ink, weight: .semibold)
         questionLabel.maximumNumberOfLines = 4
         questionLabel.lineBreakMode = .byWordWrapping
         questionLabel.cell?.wraps = true
-        cancelButton = .make("Cancel", identifier: "aere.threadDelete.cancel", target: nil, action: nil)
-        deleteButton = .make("Delete", identifier: "aere.threadDelete.confirm", style: .primary, target: nil, action: nil)
+        cancelButton = .make("Cancel", identifier: "\(identifier).cancel", target: nil, action: nil)
+        deleteButton = .make("Delete", identifier: "\(identifier).confirm", style: .primary, target: nil, action: nil)
         deleteButton.faceSwatch = .accent
         super.init()
-        ScribbleLabels.identify(view, "aere.threadDelete", label: question)
+        ScribbleLabels.identify(view, identifier, label: question)
         cancelButton.target = self
         cancelButton.action = #selector(cancelPressed)
         cancelButton.keyEquivalent = "\u{1b}"

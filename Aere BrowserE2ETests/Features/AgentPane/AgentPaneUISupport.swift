@@ -93,9 +93,22 @@ final class FakePaneChatClient: AgentChatClient {
         guard !closed else { throw AgentChatError.closed }
         if let startError { throw startError }
         started = true
-        return AgentChatAgentInfo(name: "fake-\(kind.rawValue)", version: "1.0", acceptsImages: acceptsImages,
-                                  acceptsEmbeddedContext: acceptsEmbeddedContext,
-                                  canListSessions: history != nil, canLoadSessions: history != nil)
+        var info = AgentChatAgentInfo(name: "fake-\(kind.rawValue)", version: "1.0", acceptsImages: acceptsImages,
+                                      acceptsEmbeddedContext: acceptsEmbeddedContext,
+                                      canListSessions: history != nil, canLoadSessions: history != nil)
+        info.canDeleteSessions = history != nil && deletesSessions
+        return info
+    }
+
+    /// (2026-12-16) Whether it deletes its own sessions (with a history), and the ids it was asked to delete.
+    var deletesSessions = true
+    private(set) var deletedSessions: [String] = []
+
+    func deleteSession(_ id: String) async throws {
+        guard !closed else { throw AgentChatError.closed }
+        guard history != nil, deletesSessions else { throw AgentChatError.protocolError("This agent can't delete its sessions.") }
+        deletedSessions.append(id)
+        history?.removeAll { $0.id == id }
     }
 
     func newSession(_ options: AgentChatSessionOptions) async throws -> String {
@@ -421,6 +434,9 @@ final class FakePaneLauncher: AgentPaneLaunching {
     /// (Session history) The earlier chats each kind's clients list (none: the agent can't list or reopen).
     var historyByKind: [AgentPaneAgentKind: [AgentChatSessionSummary]] = [:]
     var replay: [String: [(user: String, agent: String)]] = [:]
+    /// (2026-12-16) Agents whose clients can't delete their sessions; the sessions any client was asked to delete.
+    var keepsSessionsKinds: Set<AgentPaneAgentKind> = []
+    var deletedSessions: [String] { clients.flatMap(\.deletedSessions) }
 
     /// Set: a reopened session's replay stays half-way (what the pane shows meanwhile).
     var holdsLoads = false {
@@ -515,6 +531,7 @@ final class FakePaneLauncher: AgentPaneLaunching {
         client.acceptsImages = imagesByKind.contains(kind)
         client.offeredCommands = commandsByKind[kind] ?? []
         client.history = historyByKind[kind]
+        client.deletesSessions = !keepsSessionsKinds.contains(kind)
         client.replay = replay
         client.heldLoad = { [weak self] in await self?.waitWhileLoadsAreHeld() }
         client.loadFailsAfterReplay = loadsFailAfterReplay

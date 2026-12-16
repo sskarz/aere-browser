@@ -159,8 +159,11 @@ public actor CodexAppServerClient: AgentChatClient {
         }
         // Images go as `localImage` items (the copy in the chat's folder).
         // (Session history) `thread/list` and `thread/resume` are part of every app-server this client speaks to.
-        return AgentChatAgentInfo(name: "Codex", version: version, acceptsImages: true, acceptsEmbeddedContext: false,
-                                  canListSessions: true, canLoadSessions: true)
+        var info = AgentChatAgentInfo(name: "Codex", version: version, acceptsImages: true, acceptsEmbeddedContext: false,
+                                      canListSessions: true, canLoadSessions: true)
+        // (2026-12-16) `thread/delete`: an older app-server answers "method not found", said as such by `deleteSession`.
+        info.canDeleteSessions = true
+        return info
     }
 
     public func newSession(_ options: AgentChatSessionOptions) async throws -> String {
@@ -222,6 +225,19 @@ public actor CodexAppServerClient: AgentChatClient {
                                                    updatedAt: thread["updatedAt"])
         }
         return AgentChatSessionPage(sessions: sessions, nextCursor: AgentChatSessionParsing.cursor(object["nextCursor"]))
+    }
+
+    /// (2026-12-16) `thread/delete` {threadId}: removes the thread's rollout files and metadata (missing ones count as
+    /// already deleted).
+    public func deleteSession(_ id: String) async throws {
+        guard started, !closed else { throw AgentChatError.notReady("The agent hasn't started yet.") }
+        guard !id.isEmpty else { throw AgentChatError.protocolError("No thread to delete.") }
+        do {
+            _ = try await call("thread/delete", ["threadId": id], timeout: Self.requestTimeout)
+        } catch let error as AgentRPCError {
+            if error.code == -32601 { throw AgentChatError.protocolError("This agent can't delete its sessions.") }
+            throw error.chatError
+        }
     }
 
     public nonisolated static let listPageSize = 50

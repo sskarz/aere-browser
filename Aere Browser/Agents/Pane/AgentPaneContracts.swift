@@ -138,6 +138,9 @@ enum AgentPaneServices {
         AgentPaneLastChat.clear()
         // (Agents redesign PR 2) Nor sees another test's Recent, agent used last or signed-out agents.
         AgentPaneRecentChats.clear()
+        // (2026-12-16) Nor another test's closed or deleted chats.
+        AereSettings.shared.defaults.removeObject(forKey: AgentPaneClosedChats.defaultsKey)
+        AgentChatRemoval.resetForTests()
         AereSettings.shared.defaults.removeObject(forKey: AgentPaneLastAgent.defaultsKey)
         AgentPaneSignInMemory.clear()
         AereSettings.shared.defaults.removeObject(forKey: AgentPaneController.toldAboutSwitchKey)
