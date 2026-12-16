@@ -1186,7 +1186,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         rootView.sidebar.layoutSubtreeIfNeeded()
         guard let row = rootView.sidebar.row(for: id) as? SidebarRenamableRow, !row.isHiddenOrHasHiddenAncestor else {
             if floats { rootView.floating.overlayDidDismiss() }
-            showRename("Rename", name: item.displayTitle, besides: rootView.sidebar.view(for: .item(id)) ?? rootView.sidebar) { [weak self] in
+            showRename(item.kind == .tab ? "Rename Tab" : item.kind == .folder ? "Rename Folder" : "Rename Sketchbook", name: item.displayTitle, besides: rootView.sidebar.view(for: .item(id)) ?? rootView.sidebar) { [weak self] in
                 try self?.renameItem(id, to: $0)
             }
             return
@@ -1222,7 +1222,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         switch workspace.items[id]?.kind {
         case .folder: try workspace.renameFolder(id, to: name)
         case .easel: try workspace.renameEasel(id, to: name)
-        case .tab, .note, nil: break
+        case .tab:
+            // Nothing typed gives the page's title back.
+            let name = Workspace.cleanedName(name)
+            guard name.count <= Workspace.maxNameLength else { throw WorkspaceError.nameTooLong }
+            titleCenter.setName(name.isEmpty ? nil : name, of: id)
+        case .note, nil: break
         }
     }
 

@@ -768,7 +768,9 @@ final class TabRowView: ScribbleDrawnView, SidebarRenamableRow {
     }
 
     func beginInlineRename(_ done: @escaping (String?) -> Void) {
-        rename.begin(on: self, name: tab.state.displayTitle, placeholder: "Tab name", covering: [titleLabel], done)
+        // Emptied, it shows what the tab will be called: its page's title.
+        rename.begin(on: self, name: tab.state.displayTitle, placeholder: tab.state.title.isEmpty ? "Tab name" : tab.state.title,
+                     covering: [titleLabel], done)
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {

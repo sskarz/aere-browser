@@ -25,8 +25,9 @@ import Foundation
 enum ClosedItem: Equatable {
     /// A Today tab: reopens as a new tab of that address at the top of Today, or, when it sat in a folder (`spot`),
     /// back in that folder at the same place. (Playtest 2026-12-12) `history` is the tab's WebKit interaction state
-    /// (its back / forward list, as Duplicate and the archive keep it), so Back still works after ⇧⌘T.
-    case tab(url: URL, spot: ClosedTabSpot? = nil, history: Data? = nil)
+    /// (its back / forward list, as Duplicate and the archive keep it), so Back still works after ⇧⌘T. `name`: what the person called
+    /// it (Rename Tab…).
+    case tab(url: URL, spot: ClosedTabSpot? = nil, history: Data? = nil, name: String? = nil)
     /// A Today Easel, archived when it closed: restored from the archive with its drawing, pictures and undo.
     case archivedEasel(id: UUID)
     /// A Pinned Easel closed in this window (its canvas freed; the row and the drawing stay): reopening selects it.
@@ -67,9 +68,9 @@ struct ClosedItemsStack: Equatable {
         if entries.count > Self.limit { entries.removeFirst(entries.count - Self.limit) }
         var kept = 0
         for index in entries.indices.reversed() {
-            guard case .tab(let url, let spot, .some) = entries[index].item else { continue }
+            guard case .tab(let url, let spot, .some, let name) = entries[index].item else { continue }
             kept += 1
-            if kept > Self.historyLimit { entries[index].item = .tab(url: url, spot: spot, history: nil) }
+            if kept > Self.historyLimit { entries[index].item = .tab(url: url, spot: spot, history: nil, name: name) }
         }
     }
 
@@ -86,7 +87,7 @@ struct ClosedItemsStack: Equatable {
 
     /// The web addresses of the closed tabs, oldest first.
     var tabURLs: [URL] {
-        items.compactMap { if case .tab(let url, _, _) = $0 { url } else { nil } }
+        items.compactMap { if case .tab(let url, _, _, _) = $0 { url } else { nil } }
     }
 }
 
@@ -124,9 +125,10 @@ struct DeletedItem: Equatable {
     var deletedAt = Date()
     /// Agent tabs were in it that aren't kept in `rows`: with nothing else in it, it wasn't an empty folder.
     var leftOutAgentTabs = false
+    /// What the sidebar called it (a tab's own name, not its page's title).
+    var title: String
 
     var id: UUID { rows[0].record.id }
-    var title: String { rows[0].record.title }
     var kind: SidebarItemKind { rows[0].record.kind }
     /// The tabs, Easels and notes that were in it, at any depth.
     var contentCount: Int { rows.filter { $0.record.kind != .folder }.count }

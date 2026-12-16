@@ -8,7 +8,7 @@
 //                          current Space (Pinned and Today, folders included; ≤ 400)
 //    aere.menu.tidyTitle   a tab's context menu: "Tidy Title" (hidden in private windows and when Settings ▸ AI turns the
 //                          feature off)
-//    aere.menu.restoreTitle  "Restore Original Title" while a short title is shown
+//    aere.menu.restoreTitle  "Restore Original Title" while a short title, or a name the person gave, is shown
 //    aere.tidyTitlesUndoNotice  "Shortened 7 titles" for ~10 s with
 //    aere.tidyTitlesUndo        Undo (restores exactly the overrides each tab had before the run)
 //    aere.aiNotice         when AI is off, the feature is off, or the window is private (the Command Bar entry is always
@@ -106,7 +106,7 @@ extension BrowserWindowController {
     func tidyTitle(of id: UUID) { runTidyTitles(only: id) }
 
     func restoreTitle(of id: UUID) {
-        titleCenter.set(id, to: nil)
+        if titleCenter.name(of: id) != nil { titleCenter.setName(nil, of: id) } else { titleCenter.set(id, to: nil) }
     }
 
     private struct Candidate {
@@ -127,7 +127,7 @@ extension BrowserWindowController {
         }
         var result: [Candidate] = []
         for item in items where item.kind == .tab {
-            guard let tab = workspace.tab(for: item) else { continue }
+            guard let tab = workspace.tab(for: item), titleCenter.name(of: item.id) == nil else { continue }
             let url = tab.state.url ?? item.url
             guard let scheme = url?.scheme?.lowercased(), scheme != "about" else { continue }
             // The page's own title (a sleeping tab keeps the one it was saved with): what `displayTitle` compares an override to.

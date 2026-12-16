@@ -1588,6 +1588,7 @@ final class Workspace {
     func delete(_ id: UUID) -> DeletedItem? {
         forgetPrunedTodayFolder(id)
         guard let root = items[id], root.kind != .tab || root.section != .today else { return nil }
+        let title = root.displayTitle
         var tree = folderTree(root)
         for item in tree where item.kind == .folder { liveFolders.willDelete(folder: item.id) }
         tree.removeAll { items[$0.id] == nil }  // a live folder's feed rows are gone already
@@ -1649,7 +1650,7 @@ final class Workspace {
         // (#803) The gap it leaves in its container stays.
         if root.kind != .folder, root.section == .today { pruneEmptyTodayFolders(spaceID: root.spaceID) }
         notify()
-        return rows.isEmpty ? nil : DeletedItem(rows: rows, leftOutAgentTabs: leftOutAgentTabs)
+        return rows.isEmpty ? nil : DeletedItem(rows: rows, leftOutAgentTabs: leftOutAgentTabs, title: title)
     }
 
     /// Puts a deleted folder back where it was with everything that was in it (Undo, ⇧⌘T): tabs reopen unloaded with

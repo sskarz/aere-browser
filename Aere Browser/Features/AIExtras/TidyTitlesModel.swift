@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (AI extras, Tidy Tab Titles) `TabTitleCenter`: one per Workspace (shared by its windows). It owns
-//    • the saved short titles (loaded per profile off the main actor, written debounced off the main actor),
+//    • the saved short titles and the names people gave their tabs (`setName`; loaded per profile off the main actor, written debounced off the main actor),
 //    • applying them to tab handles as tabs appear (never waking a tab: only `TabWebState.titleOverride` is set; a
 //      tab with no handle yet gets an UNLOADED one from `Workspace.tab(for:)`, which is what the sidebar does anyway),
 //    • pruning (items that are gone, a title the page has replaced, files of deleted profiles),
@@ -93,11 +93,27 @@ final class TabTitleCenter {
     /// The saved override of an item (shown or not).
     func savedOverride(of id: UUID) -> TabTitleOverride? { stored[id]?.override }
 
-    /// Sets (or, with nil, clears) the short title of a tab item: on its handle, in memory, and (debounced) on disk.
+    /// The name the person gave a tab, on screen or put away (nil: it shows its page's title).
+    func name(of id: UUID) -> String? { stored[id].flatMap { $0.override.isName ? $0.override.title : nil } }
+
+    /// Rename Tab…: `name` (cleaned already) stays whatever the page calls itself, until it is renamed again; nil gives the
+    /// page's title back. A private window's is never saved.
+    func setName(_ name: String?, of id: UUID) {
+        guard let workspace, let item = workspace.items[id], item.kind == .tab, let tab = workspace.tab(for: item) else { return }
+        let override = name.map(TabTitleOverride.name)
+        tab.state.titleOverride = override
+        guard stored[id]?.override != override else { return }
+        if let old = stored[id], old.profileID != item.profileID { markDirty(old.profileID) }
+        stored[id] = override.map { Stored(profileID: item.profileID, override: $0) }
+        markDirty(item.profileID)
+    }
+
+    /// Sets (or, with nil, clears) the short title of a tab item: on its handle, in memory, and (debounced) on disk. A name
+    /// the person gave is never touched.
     @discardableResult
     func set(_ id: UUID, to override: TabTitleOverride?) -> Bool {
         guard let workspace, !workspace.isIncognito, let item = workspace.items[id], item.kind == .tab,
-              let tab = workspace.tab(for: item) else { return false }
+              let tab = workspace.tab(for: item), name(of: id) == nil else { return false }
         if let override {
             guard !override.title.isEmpty, override.title != override.source else { return set(id, to: nil) }
             tab.state.titleOverride = override
@@ -112,10 +128,10 @@ final class TabTitleCenter {
         return true
     }
 
-    /// What a tab shows now when its override is in effect (the page's title is still the one it was made from).
+    /// Whether a tab shows its short title (the page's title is still the one it was made from) or its name.
     func isShowingOverride(_ tab: BrowserTabHandle) -> Bool {
         guard let override = tab.state.titleOverride else { return false }
-        return override.source == tab.state.title && !override.title.isEmpty
+        return override.isShown(over: tab.state.title)
     }
 
     // MARK: Sync (load, apply, prune)
@@ -128,6 +144,8 @@ final class TabTitleCenter {
             var removed = false
             for (id, entry) in stored {
                 guard let item = workspace.items[id], item.kind == .tab, let tab = workspace.tab(for: item) else {
+                    // A name waits for its tab: it may be put away, or come back with Undo (`forgetLostNames`).
+                    if entry.override.isName { continue }
                     stored[id] = nil
                     markDirty(entry.profileID)
                     removed = true
@@ -149,7 +167,7 @@ final class TabTitleCenter {
                     continue
                 }
                 // The page replaced its title for good (not mid-load, not asleep): the saved short title is obsolete.
-                if !title.isEmpty, title != entry.override.source, !tab.state.isHibernated, !tab.state.isLoading {
+                if !entry.override.isName, !title.isEmpty, title != entry.override.source, !tab.state.isHibernated, !tab.state.isLoading {
                     tab.state.titleOverride = nil
                     stored[id] = nil
                     markDirty(entry.profileID)
@@ -188,11 +206,28 @@ final class TabTitleCenter {
         for (id, entry) in entries where stored[id] == nil {
             // Another profile's tab id in this profile's file (damaged or edited): not ours to apply.
             if let item = workspace?.items[id], item.profileID != profile { continue }
-            stored[id] = Stored(profileID: profile, override: TabTitleOverride(title: entry.title, source: entry.source))
+            stored[id] = Stored(profileID: profile, override: TabTitleOverride(title: entry.title, source: entry.source,
+                                                                                 isName: entry.named == true))
         }
         sync()
+        forgetLostNames(in: profile)
         // Titles set before the file was read are written now that they can be merged with it.
         if dirtyProfiles.contains(profile) { markDirty(profile) }
+    }
+
+    /// Once per launch, as the file is read: the names of tabs that are neither in the sidebar nor put away any more (closed,
+    /// or the 30 days are over).
+    private func forgetLostNames(in profile: UUID) {
+        guard let workspace, let store = workspace.store, !workspace.items.isEmpty else { return }
+        let missing = stored.filter { $0.value.profileID == profile && $0.value.override.isName && workspace.items[$0.key] == nil }.keys
+        guard !missing.isEmpty else { return }
+        Task { [weak self] in
+            for id in missing where await store.archivedDate(id) == nil {
+                guard let self, self.workspace?.items[id] == nil, self.name(of: id) != nil else { continue }
+                self.stored[id] = nil
+                self.markDirty(profile)
+            }
+        }
     }
 
     // MARK: Saving
@@ -212,7 +247,8 @@ final class TabTitleCenter {
         for profile in dirtyProfiles where loadedProfiles.contains(profile) {
             var entries: [UUID: TabTitleFile.Entry] = [:]
             for (id, entry) in stored where entry.profileID == profile {
-                entries[id] = TabTitleFile.Entry(title: entry.override.title, source: entry.override.source)
+                entries[id] = TabTitleFile.Entry(title: entry.override.title, source: entry.override.source,
+                                                   named: entry.override.isName ? true : nil)
             }
             filesWritten += 1
             TabTitleIO.queue.async { TabTitleFile.write(root: root, profile: profile, entries: entries) }
@@ -341,7 +377,7 @@ final class TabTitleCenter {
         guard lastTitle[id] != title else { return }
         lastTitle[id] = title
         guard automaticIsOn, !title.isEmpty, !hibernated, let workspace, let item = workspace.items[id], item.kind == .tab,
-              let tab = item.tab else { return }
+              let tab = item.tab, name(of: id) == nil else { return }
         guard let scheme = (tab.state.url ?? item.url)?.scheme?.lowercased(), scheme != "about" else { return }
         let host = (tab.state.url ?? item.url)?.host()
         let afterRules = TabTitleTidier.rules(title: title, host: host)

@@ -13,13 +13,12 @@ nonisolated extension ManagedItems {
             found: "The Today list in the sidebar; the tab switcher (⌃Tab); the Command Bar.",
             made: "⌘T, a link opened in a new tab, the + menu.",
             opened: "Click its row.",
-            renamed: nil,
+            renamed: "Double-click its name, or Rename Tab… on right-click. An empty name gives the page’s title back.",
             closed: "⌘W, the × on its row, or Close Tab on right-click. ⇧⌘T opens it again.",
             removed: "Closing it removes it. Archive Tab on right-click puts it with Tabs put away.",
             removal: .nothingLost(because: "⇧⌘T opens a closed tab again, and the page is in History."),
             sources: [.sidebarRow("tab"), .row("TabRowView"), .row("TabSwitcherRowView")],
             gaps: [
-                .init(need: .rename, part: 2, auditRow: "Today / pinned tabs"),
                 .init(need: .keys, part: 2, auditRow: "Sidebar rows")
             ]
         ),
@@ -28,16 +27,13 @@ nonisolated extension ManagedItems {
             found: "The pinned list at the top of the sidebar.",
             made: "Pin Tab on right-click, or drag a tab up.",
             opened: "Click its row.",
-            renamed: nil,
+            renamed: "Double-click its name, or Rename Tab… on right-click.",
             closed: "⌘W, or Unload Tab on right-click: the page unloads and the row stays.",
-            removed: "Unpin Tab on right-click, then close it.",
+            removed: "Delete Tab on right-click; it goes with Tabs put away.",
             removal: .undo,
             sources: [],
             noSource: "The same row type and table as a Today tab, in another section.",
             gaps: [
-                .init(need: .rename, part: 2, auditRow: "Today / pinned tabs"),
-                .init(need: .remove, part: 2, auditRow: "Today / pinned tabs"),
-                .init(need: .undo, part: 2, auditRow: "Today / pinned tabs"),
                 .init(need: .keys, part: 2, auditRow: "Sidebar rows")
             ]
         ),
@@ -46,16 +42,13 @@ nonisolated extension ManagedItems {
             found: "The tiles above the pinned list.",
             made: "Add to Favorites on right-click, or drag a tab onto the tiles.",
             opened: "Click its tile.",
-            renamed: nil,
+            renamed: "Rename Tab… on right-click.",
             closed: "⌘W, or Unload Tab on right-click: the page unloads and the tile stays.",
-            removed: "Remove from Favorites on right-click, then close it.",
+            removed: "Delete Tab on right-click; it goes with Tabs put away.",
             removal: .undo,
             sources: [],
             noSource: "The same table as a Today tab, in another section; drawn as a tile.",
             gaps: [
-                .init(need: .rename, part: 2, auditRow: "Today / pinned tabs"),
-                .init(need: .remove, part: 2, auditRow: "Today / pinned tabs"),
-                .init(need: .undo, part: 2, auditRow: "Today / pinned tabs"),
                 .init(need: .keys, part: 2, auditRow: "Sidebar rows")
             ]
         ),

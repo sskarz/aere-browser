@@ -279,7 +279,11 @@ extension BrowserWindowController {
         content.captures = captures.filter { !removed.contains($0.id) }.map(LibraryCaptureEntry.init(record:))
         // History's "Tabs you put away": everything the archive holds (tabs, Sketchbooks, Notes), newest first.
         content.archived = archived.filter { !removed.contains($0.id) }.sorted { $0.archivedAt > $1.archivedAt }
-            .map { LibraryArchivedEntry(record: $0, spaceName: $0.spaceID.flatMap { names[$0] } ?? "") }
+            .map { record in
+                var record = record
+                if let name = titleCenter.name(of: record.id) { record.title = name }
+                return LibraryArchivedEntry(record: record, spaceName: record.spaceID.flatMap { names[$0] } ?? "")
+            }
     }
 
     // MARK: Deleting notes and Sketchbooks

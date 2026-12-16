@@ -28,6 +28,12 @@ itself. Files: `Features/AIExtras/` `TabTitleTidier.swift` (rules, prompt, schem
 `BrowserWindowController` (`titles` property, `beginTidyTitles` / `syncTidyTitles` / `endTidyTitles`, two menu items) and
 `AppCommand.tidyTabTitles`.
 
+**A name the person gave** (2026-12-16) uses the same file and the same place on the handle, and wins: Rename Tab… on a tab's
+right-click (or a double-click on its name) stores `{"title","source":"","named":true}`, and `TabTitleOverride.isName` shows
+over every page title, through navigation, relaunch, closing, archiving and Undo. An empty name gives the page's title back, and
+so does Restore Original Title. Tidying, on demand or automatic, leaves a named tab alone. An older Aere reads the entry as a
+short title for an empty page title, so it shows the page's own. Private windows keep a name in memory only.
+
 **Triggers.** Command Bar "Tidy Tab Titles" (`AppCommand.tidyTabTitles`; keywords "tidy tab titles", "tidy titles",
 "shorten titles", "shorten tab titles", "clean tab titles", "clean titles"; also in Tools ▸ Tidy Tab Titles…): every website
 tab of the current Space, Pinned and Today (Today folders included), ≤ 400 (`TabTitleTidier.maxTabsPerRun`). Favorites,

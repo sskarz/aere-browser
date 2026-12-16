@@ -29,11 +29,9 @@ final class ManagedItemsE2ETests: AereE2ETestCase {
 
         // A note has no Rename: its name is the first line of its text. A Today tab needs no Delete: closing removes it.
         let menus: [(name: String, target: SidebarMenuTarget, needs: Set<ItemMenuRule.Part>, problems: [String])] = [
-            ("Today tab", .item(today.id), [.rename, .close], ["has no rename"]),  // PR 2: Today / pinned tabs
-            ("Pinned tab", .item(pinned.id), [.rename, .close, .delete],
-             ["has no rename", "has no delete"]),  // PR 2: Today / pinned tabs
-            ("Favorite", .item(favorite.id), [.rename, .close, .delete],
-             ["has no rename", "has no delete"]),  // PR 2: Today / pinned tabs
+            ("Today tab", .item(today.id), [.rename, .close], []),
+            ("Pinned tab", .item(pinned.id), [.rename, .close, .delete], []),
+            ("Favorite", .item(favorite.id), [.rename, .close, .delete], []),
             ("Folder", .item(folder.id), [.rename, .delete], []),
             ("Note", .item(note.id), [.close, .delete], []),
             ("Sketchbook", .item(easel.id), [.rename, .close, .delete], []),

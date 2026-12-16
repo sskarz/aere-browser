@@ -152,10 +152,11 @@ final class WindowTabs {
         // (2026-12-12) Not an agent's tab: ⇧⌘T would reopen its page with the person's cookies.
         let reopenable = item.kind == .tab && item.section == .today && item.dataProfileID == nil
         let closed = reopenable ? closedTabPage(of: item) : nil
+        let name = TabTitleCenter.center(for: workspace).name(of: id)
         if selectedItemID == id { moveSelection(to: fallbackSelection(closing: item)) }
         workspace.closeItem(id)
         if let closed {
-            closedItems.push(.tab(url: closed.url, spot: spot, history: closed.history), profileID: item.profileID)
+            closedItems.push(.tab(url: closed.url, spot: spot, history: closed.history, name: name), profileID: item.profileID)
         }
         if item.kind != .tab {
             // A Today Easel is in the archive now (restored with its drawing); a pinned one is only freed (its row
@@ -341,11 +342,13 @@ final class WindowTabs {
     /// new kind of item (see `ClosedItem`).
     private func reopen(_ item: ClosedItem, profileID: UUID) async -> Bool {
         switch item {
-        case .tab(let url, let spot, let history):
+        case .tab(let url, let spot, let history, let name):
             // (Playtest review) The Space in front may have changed since the entry was taken: its back / forward list
             // only comes along into the profile it was closed in (as the archive's restore does).
             let history = currentSpace.profileID == profileID ? history : nil
-            show(workspace.reopenTab(url: url, at: spot, in: currentSpace, interactionState: history).id)
+            let tab = workspace.reopenTab(url: url, at: spot, in: currentSpace, interactionState: history)
+            if let name { TabTitleCenter.center(for: workspace).setName(name, of: tab.id) }
+            show(tab.id)
             return true
         case .archivedTab(let id, let spot):
             return await restoreClosed(id) { await self.workspace.restoreArchived(id, into: $0, at: spot) }

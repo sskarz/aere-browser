@@ -146,7 +146,13 @@ extension BrowserWindowController {
         if item.section == .today, workspace.store != nil, !isIncognito {
             own.append(.action(.init("Archive Tab", "aere.menu.archive") { [weak self] in self?.archiveTab(id: id) }))
         }
-        return ItemMenu(own: own, close: closeAction(for: item, called: "Tab"))
+        var menu = ItemMenu(own: own, rename: .init("Rename Tab…", "aere.menu.renameTab") { [weak self] in self?.beginRenaming(id) },
+                            close: closeAction(for: item, called: "Tab"))
+        // A Today tab has no Delete: Close takes it away, and ⇧⌘T brings it back.
+        if item.section != .today {
+            menu.delete = [.init("Delete Tab", "aere.menu.deleteTab") { [weak self] in self?.deleteItem(id) }]
+        }
+        return menu
     }
 
     private func splitEntries(_ id: UUID) -> [ItemMenu.Entry] {
