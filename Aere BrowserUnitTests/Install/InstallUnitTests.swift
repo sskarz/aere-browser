@@ -170,6 +170,29 @@ final class InstallUnitTests: AereUnitTestCase {
         }
     }
 
+    /// (Review 2026-12-16) An old disk image opened after Aere updated itself never trades the newer app for its own.
+    func testANewerAppInApplicationsIsKept() throws {
+        let fileManager = FileManager.default
+        let root = fileManager.temporaryDirectory.appendingPathComponent("aere-install-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fileManager.removeItem(at: root) }
+        func app(_ folder: String, id: String = "com.example.aere", build: String?) throws -> URL {
+            let url = root.appendingPathComponent("\(folder)/Aere Browser.app", isDirectory: true)
+            try fileManager.createDirectory(at: url.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+            var info: [String: Any] = ["CFBundleIdentifier": id]
+            if let build { info["CFBundleVersion"] = build }
+            XCTAssertTrue((info as NSDictionary).write(to: url.appendingPathComponent("Contents/Info.plist"), atomically: true))
+            return url
+        }
+        let ours = try app("image", build: "914")
+        XCTAssertTrue(InstallMover.installedIsNewer(at: try app("newer", build: "930"), than: ours))
+        XCTAssertFalse(InstallMover.installedIsNewer(at: try app("older", build: "900"), than: ours))
+        XCTAssertFalse(InstallMover.installedIsNewer(at: try app("same", build: "914"), than: ours))
+        XCTAssertFalse(InstallMover.installedIsNewer(at: try app("other", id: "com.example.other", build: "999"), than: ours),
+                       "Another app under the same name is replaced as before")
+        XCTAssertFalse(InstallMover.installedIsNewer(at: try app("nobuild", build: nil), than: ours))
+        XCTAssertFalse(InstallMover.installedIsNewer(at: root.appendingPathComponent("none/Aere Browser.app"), than: ours))
+    }
+
     func testHandOverScriptTakesItsPathsAsArguments() {
         let script = InstallMover.handOverScript
         XCTAssertTrue(script.contains("\"$1\"") && script.contains("\"$2\"") && script.contains("\"$3\""))

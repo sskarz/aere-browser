@@ -661,8 +661,8 @@ enum AgentPaneDiffText {
     }
 }
 
-/// Thinking and tools between two pieces of answer: a header ("Working · 3 steps" while it runs, "Used 3 tools ·
-/// thought 6 s" after) and, open while the agent works and folded once it's done, a dashed trail of steps.
+/// Thinking and tools between two pieces of answer: a header (the step under way while it runs, "Reading Package.swift ·
+/// 3 steps"; what the steps did after, "Ran 2 commands, read a file · thought 6 s") and, open while the agent works and folded once it's done, a dashed trail of steps.
 final class AgentPaneActivityRow: AgentPaneRowView {
     let toggle = NSButton(title: "", target: nil, action: nil)
     /// The open trail (`aere.agentPane.activityDetails.<id>`, its value = every step as text).
