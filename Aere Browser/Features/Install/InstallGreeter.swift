@@ -108,7 +108,6 @@ final class InstallGreeter {
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = false
-        window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         window.title = "Aere Browser"
         window.setAccessibilityIdentifier("aere.install.card")
@@ -138,8 +137,7 @@ final class InstallGreeter {
 
     private func move() {
         guard model.step == .offer else { return }
-        model.step = .moving
-        withAnimation(.easeInOut(duration: 1.6)) { model.progress = 0.85 }
+        model.step = .moving   // the bar starts filling when it appears
         guard !preview, case let .diskImage(volume, app) = location else {
             // A preview fills the bar and shows the result, without touching anything.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.7) { [weak self] in
@@ -225,6 +223,7 @@ struct InstallCardView: View {
                 }
             }
             .accessibilityHidden(true)
+            .gesture(WindowDragGesture())   // the card has no title bar; SwiftUI content ignores isMovableByWindowBackground
             content
                 .padding(.horizontal, 48)
                 .padding(.vertical, 40)
@@ -257,6 +256,10 @@ struct InstallCardView: View {
                 InstallProgressBar(progress: model.progress)
                     .frame(width: 260, height: 12)
                     .accessibilityIdentifier("aere.install.progress")
+                    // Not in `move()`: a bar that appears with its fill already set shows that fill, unanimated.
+                    .onAppear {
+                        withAnimation(.easeInOut(duration: 1.6)) { model.progress = max(model.progress, 0.85) }
+                    }
                 bodyText("Copying to Applications, then reopening from there.")
             }
         case .installed:
@@ -331,7 +334,7 @@ private struct InstallCelebration: View {
     @State private var words: Double = 0
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 28) {   // the burst reaches 94 pt from the ring's centre: clear of the title
             ZStack {
                 InstallBurst().stroke(AereTheme.ink, style: StrokeStyle(lineWidth: AereTheme.marker, lineCap: .round))
                     .scaleEffect(burst).opacity(burstOpacity)
