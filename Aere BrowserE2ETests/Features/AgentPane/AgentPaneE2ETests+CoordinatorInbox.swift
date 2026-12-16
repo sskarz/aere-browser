@@ -326,6 +326,8 @@ extension AgentPaneE2ETests {
         let panel = controller.projectDesk.threadsPanel
         XCTAssertEqual(panel.model.rows(in: .needsYou).map(\.id), [.live(thread.projectKey)], "what the count points to")
         XCTAssertEqual(panel.model.needsYouCount, 1, "the header's pill says the same")
+        let line = panel.model.rows(in: .needsYou).first?.line ?? ""
+        XCTAssertTrue(line.hasPrefix("Stopped"), "it says it stopped, not its last report: \(line)")
         await paneSnapshot(window, "project-count-stopped-thread-light")
     }
 

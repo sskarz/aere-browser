@@ -584,7 +584,9 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
 
     /// The ink ring's state for `row`'s question: played already (still), or to play now.
     fileprivate func ringState(for row: ProjectThreadsModel.Row) -> ProjectThreadsRowView.Ring {
-        guard row.group == .needsYou, let question = row.question else { return .none }
+        guard row.group == .needsYou else { return .none }
+        // (Play-test 2026-12-16) A thread that stopped asks no question, but needs the person: the mark, with no motion.
+        guard let question = row.question else { return .still }
         if ringsPlayed.contains(question) { return .still }
         ringsPlayed.insert(question)
         if reduceMotion() {
