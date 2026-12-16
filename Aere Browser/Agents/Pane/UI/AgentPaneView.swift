@@ -6,8 +6,8 @@
 //  Top to bottom: the header (agent name and state, chat history `aere.agentPane.history`, open as a tab / back to the
 //  side `aere.agentPane.placement`, New Chat `aere.agentPane.newChat`, close `aere.agentPane.close`), other agents'
 //  sessions (MCP / command line) as condensed rows, then the chat: the transcript, the plan, the permission card and
-//  the composer card (`AgentPaneComposerView`: files, context tokens, message, + menu, the agent / model / folder chips,
-//  options pills, Send / Stop). (Agents redesign PR 2) There is no agent chooser: before the first message the chat is
+//  the composer card (`AgentPaneComposerView`: files, context tokens, message, + menu, the agent / model / permissions / thinking
+//  chips, Send / Stop). (Agents redesign PR 2) There is no agent chooser: before the first message the chat is
 //  the new chat box — the heading (`aere.agentPane.empty`), the composer under it and "Recent" under that
 //  (`aere.agentPane.recent`); with no chat (no agent ready, or still looking) only the heading and its line show. The
 //  pane's pop-up menus (`AgentPaneMenuView`) open above their buttons. Files dropped anywhere on the chat attach to the

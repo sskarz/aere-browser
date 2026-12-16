@@ -78,9 +78,11 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(pane.composer.placeholder, "What should we work on in Aere Docs?")
         XCTAssertEqual(pane.composerCard.frame.width, 640, accuracy: 1)
         XCTAssertNotNil(driver.findView(identifier: "aere.project.empty.changeInContext", in: window))
-        // A project's chat shows no folder / own-copy chips (they are in Context).
-        XCTAssertTrue(pane.composerCard.folderButton.isHidden)
-        XCTAssertTrue(pane.composerCard.copyButton.isHidden)
+        // A project's chat shows no folder / own-copy choices (they are in Context), not even in + .
+        XCTAssertNil(driver.findView(identifier: "aere.agentPane.folderChip", in: window))
+        let add = try paneOpenMenu("add", in: window)
+        XCTAssertNil(add.row("aere.agentPane.add.folder"))
+        pane.closeMenu()
 
         // The panel: 340 pt, Threads | Context, +, search, and the empty line.
         let panel = desk.threadsPanel
