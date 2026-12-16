@@ -192,6 +192,16 @@ DMG_VENV="$STAGE/dmgbuild-venv"
   "Aere Browser" "$DMG" >/dev/null
 [[ -f "$DMG" ]] || { echo "error: dmgbuild made no $DMG" >&2; exit 1; }
 
+# The app as people get it: laying out the window must not touch what was signed (beta 33's first image did).
+echo "==> Verifying the app inside the dmg"
+DMG_MOUNT="$STAGE/mounted"
+mkdir -p "$DMG_MOUNT"
+hdiutil attach -quiet -nobrowse -readonly -mountpoint "$DMG_MOUNT" "$DMG"
+app_ok=1
+codesign --verify --deep --strict --verbose=2 "$DMG_MOUNT/Aere Browser.app" || app_ok=0
+hdiutil detach -quiet "$DMG_MOUNT" || hdiutil detach -quiet -force "$DMG_MOUNT"
+(( app_ok )) || { echo "error: the app inside $DMG fails strict signature verification" >&2; exit 1; }
+
 echo "==> Signing dmg with: $IDENTITY"
 codesign --force --sign "$IDENTITY" --timestamp "$DMG"
 codesign --verify --verbose=2 "$DMG"

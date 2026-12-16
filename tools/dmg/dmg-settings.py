@@ -17,7 +17,8 @@ format = "UDZO"
 filesystem = "APFS"
 files = [os.path.join(stage, name) for name in (app, licence, notices)]
 symlinks = {"Applications": "/Applications"}
-hide_extensions = [app]
+# No hide_extensions: it writes Finder information onto the signed app, and `codesign --verify --strict` then refuses it,
+# here and once it is copied out. Finder hides ".app" by itself.
 
 background = os.path.join(art, "background.png")
 _volume_icon = os.path.join(stage, app, "Contents", "Resources", "AppIcon.icns")
