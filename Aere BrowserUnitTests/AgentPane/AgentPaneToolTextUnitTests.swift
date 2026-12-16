@@ -103,7 +103,11 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
                        "Fetching example.com and extracting its page title")
         XCTAssertEqual(line(call("x", "execute", .failed, summary: "Fetch example.com and extract its title")),
                        "Couldn't fetch example.com and extract its title")
+        XCTAssertEqual(line(call("x", "execute", .completed, summary: "Show disk usage and open ports")),
+                       "Showed disk usage and open ports", "a word that is often a noun keeps its form after a bare and")
+        XCTAssertEqual(line(call("x", "execute", .completed, summary: "List files, and open the log")), "Listed files, and opened the log")
         // Claude Code's placeholder titles before the real one comes.
+        XCTAssertEqual(line(call("Read File", "read", .inProgress)), "Reading a file")
         XCTAssertEqual(line(call("Terminal", "execute", .inProgress)), "Running a command")
         XCTAssertNil(AgentPaneToolText.literal(for: call("Terminal", "execute", .inProgress)))
         XCTAssertEqual(line(call("Preparing file…", "edit", .inProgress)), "Editing files")

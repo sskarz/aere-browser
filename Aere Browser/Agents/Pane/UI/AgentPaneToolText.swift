@@ -50,17 +50,28 @@ enum AgentPaneToolText {
         var words = rest.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
         for i in words.indices where i > 0 {
             let before = words[i - 1].lowercased()
-            guard words[i - 1].hasSuffix(",") || before == "and" || before == "then" || before == "&" else { continue }
-            guard let verb = verbs[words[i].lowercased()] else { continue }
+            let afterComma = words[i - 1].hasSuffix(",") || (i > 1 && words[i - 2].hasSuffix(",") && (before == "and" || before == "then"))
+            guard afterComma || before == "and" || before == "then" || before == "&" else { continue }
+            let word = words[i].lowercased()
+            // (Review) After a bare "and", a word that is as often a noun or adjective ("disk usage and open ports")
+            // keeps its form; after a comma it starts a new step of the list.
+            if !afterComma, nounLike.contains(word) { continue }
+            guard let verb = verbs[word] else { continue }
             let form = status == .completed ? verb.past : verb.ing
             words[i] = words[i].first?.isUppercase == true ? capitalized(form) : form
         }
         return words.joined(separator: " ")
     }
 
+    /// Verbs that are as often nouns or adjectives.
+    static let nounLike: Set<String> = ["open", "set", "list", "test", "check", "use", "view", "watch", "count", "sort",
+                                        "change", "update", "run", "stop", "start", "build", "format", "search", "look",
+                                        "print", "push", "pull", "review", "kill", "load", "save", "fix", "copy", "stage",
+                                        "pack", "lint", "try", "wait", "move"]
+
     /// Titles some harnesses give a step before they know what it is (Claude Code's first report of a shell call or a
     /// new file); they read as the kind's own sentence until the real title comes.
-    static let placeholderTitles: Set<String> = ["terminal", "preparing file…", "preparing file...", "tool", "edit", "fetch"]
+    static let placeholderTitles: Set<String> = ["terminal", "preparing file…", "preparing file...", "read file", "tool", "edit", "fetch"]
 
     // MARK: Verbs
 

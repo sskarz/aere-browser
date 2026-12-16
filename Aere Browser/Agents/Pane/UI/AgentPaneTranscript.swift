@@ -540,7 +540,7 @@ final class AgentPaneToolStepView: FlippedDrawnView {
         }
         if let literal { add(call.kind == "execute" ? "Command" : "Step", literal) }
         // (Play-test) A shell step's input is its command again (shown above): left out.
-        let inputRepeatsCommand = call.kind == "execute" && literal != nil && (call.detail ?? "").contains("\"command\"")
+        let inputRepeatsCommand = call.kind == "execute" && literal != nil && ["\"command\"", "\"CommandLine\""].contains { (call.detail ?? "").contains($0) }
         if let detail = call.detail, !detail.isEmpty, !inputRepeatsCommand {
             add("Input", String(detail.prefix(AgentPaneActivityRow.maxPartLength * 2)))
         }
