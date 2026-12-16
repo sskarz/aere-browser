@@ -92,7 +92,8 @@ enum ItemMenuRule {
 
     static func part(of title: String) -> Part {
         if title.hasPrefix("Rename") { return .rename }
-        if title == "Close" || title.hasPrefix("Close ") { return .close }
+        // "Unload Tab" is how a pinned tab closes: its page goes, its row stays.
+        if title == "Close" || title.hasPrefix("Close ") || title.hasPrefix("Unload ") { return .close }
         if title == "Open" || title.hasPrefix("Open ") || title == "Restore" { return .open }
         if deleteWords.contains(where: title.hasPrefix), !keepsTheItem.contains(where: title.hasPrefix) { return .delete }
         return .own
