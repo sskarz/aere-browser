@@ -667,7 +667,7 @@ final class AgentPaneController {
             guard self.isOpen, !self.isClosing, self.chat == nil, self.pendingStarts == 0,
                   AereSettings.shared.agentsEnabled, self.chats.count < Self.maxChats,
                   self.threadBoxRequested || !self.coordinatorIsElsewhere,
-                  self.threadBoxRequested || self.coordinatorBlock == nil || self.coordinatorBlock?.project != self.browser?.openProjectID,
+                  self.threadBoxRequested || self.coordinatorBlock == nil || self.coordinatorBlock?.project.id != self.browser?.openProjectID,
                   let choice = AgentPaneAgentPicking.defaultChoice(self.readyChoices, last: AgentPaneLastAgent.load())
             else { return }
             self.autoStarts += 1
@@ -678,8 +678,9 @@ final class AgentPaneController {
     private var scheduledStarts = 0
     /// (2026-12-16) The agents, or the saved chats, are still being looked for, or a start is about to happen.
     var isCoordinatorOnItsWay: Bool { !choicesLoaded || appliedChoices != choicesGeneration || scheduledStarts > 0 }
-    /// The open project's coordinator can't start (its folder is gone…), and why.
-    var coordinatorBlock: (project: UUID, why: String)?
+    /// The open project's coordinator can't start (its folder is gone…), and why. With the project as it was then: when
+    /// it changes (Unarchive, another folder), it is tried again.
+    var coordinatorBlock: (project: AereProject, why: String)?
     private var appliedChoices = 0
     /// The saved chat drawn on the project's page before its coordinator is there.
     private var openingRecord: AgentPaneView.Opening?

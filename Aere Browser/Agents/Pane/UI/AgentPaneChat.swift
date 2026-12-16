@@ -574,6 +574,7 @@ final class AgentPaneChat {
         guard let index = entries.firstIndex(where: { if case .card(let card) = $0.kind { card.id == id } else { false } }),
               case .card(var card) = entries[index].kind else { return }
         change(&card)
+        changedSinceRestored = true
         entries[index].kind = .card(card)
         markDirty(index)
         scheduleFlush()
@@ -719,16 +720,20 @@ final class AgentPaneChat {
         showSavedEntries()
         guard showsSavedEntries else { return }
         showsSavedEntries = false
-        // An artifact that was being made when Aere quit: what became of it is known by now.
+        settleRestoredArtifacts()
+        scheduleFlush()
+        // (Coordinator inbox) A reopened coordinator gets what was kept for it.
+        if isCoordinator { ProjectInbox.coordinatorReady(self) }
+    }
+
+    /// An artifact that was being made when Aere quit: what became of it is known by now.
+    private func settleRestoredArtifacts() {
         for index in entries.indices {
             guard case .card(var card) = entries[index].kind, case .artifact(let shown) = card.kind, shown.state == .making else { continue }
             card.kind = .artifact(ArtifactCards.settled(shown, chat: self))
             entries[index].kind = .card(card)
             markDirty(index)
         }
-        scheduleFlush()
-        // (Coordinator inbox) A reopened coordinator gets what was kept for it.
-        if isCoordinator { ProjectInbox.coordinatorReady(self) }
     }
 
     /// (2026-12-16) The saved rows, as soon as the chat is made (its agent takes a second or more to start).
@@ -749,9 +754,11 @@ final class AgentPaneChat {
     /// (2026-12-16, review) A reopened chat whose agent never got ready, with nothing new but Aere's lines on why: its
     /// saved chat stays as it was (each failed start added a line to it).
     var hasOnlyFailedToStart: Bool {
-        hadSavedEntries && !hasBeenReady && entries.dropFirst(savedEntryCount).allSatisfy { if case .notice = $0.kind { true } else { false } }
+        hadSavedEntries && !hasBeenReady && !changedSinceRestored && entries.dropFirst(savedEntryCount).allSatisfy { if case .notice = $0.kind { true } else { false } }
     }
     private var savedEntryCount = 0
+    /// The person renamed it, or one of its restored cards was answered.
+    private var changedSinceRestored = false
     private var hasBeenReady = false
 
     /// A saved row as it stands after a relaunch.
@@ -1281,6 +1288,7 @@ final class AgentPaneChat {
         let line = AgentAttentionCaption.singleLine(newTitle, limit: 80)
         guard !line.isEmpty, line != title else { return }
         title = line
+        changedSinceRestored = true
         if projectSpaceID != nil {
             ProjectCoordinator.persist(self)
             ProjectSpaces.changed()
@@ -2460,6 +2468,7 @@ final class AgentPaneChat {
     private func fail(_ reason: String) {
         guard phase != .closed else { return }
         turnStartedAt = nil
+        if showsSavedEntries { settleRestoredArtifacts() }
         settleArtifactCards()
         dropQueuedMessages()
         setPhase(.failed(reason))

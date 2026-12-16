@@ -580,6 +580,25 @@ extension AgentPaneE2ETests {
         await relaunchChats(panes)
         XCTAssertEqual(ProjectChatStore.record(key)?.entries.count, saved)
 
+        // Archived, with the agent it ran on gone: its history and why, and Unarchive brings it back without another click.
+        let codexOnly = [AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])]
+        rig.launcher.signedOut = []
+        rig.launcher.choiceList = codexOnly
+        AereProjects.edit(space.id) { $0.isArchived = true }
+        controller.openProjectPage(space.id)
+        _ = await waitUntil(timeout: 5) { panes.coordinatorBlock != nil }
+        window.layoutIfNeeded()
+        XCTAssertNil(panes.chat)
+        let archivedPage = drawnTexts(try paneView(controller))
+        XCTAssertTrue(archivedPage.contains("This project is archived"), archivedPage)
+        AereProjects.edit(space.id) { $0.isArchived = false }
+        controller.refreshProjectDesk()
+        _ = await waitUntil(timeout: 8) { panes.chat?.phase == .ready }
+        XCTAssertEqual(panes.chat?.choice.kind, .codex, "carried on with the agent that is here")
+        XCTAssertTrue(panes.chat?.entries.contains { if case .user(let text, _) = $0.kind { text == "Remember the plan" } else { false } } ?? false)
+        if let chat = panes.chat { ProjectCoordinator.saveNow(chat) }
+        await relaunchChats(panes)
+
         // No agent at all: the history stays, with where to set one up.
         rig.launcher.choiceList = []
         controller.openProjectPage(space.id)

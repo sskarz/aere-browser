@@ -82,9 +82,10 @@ extension AgentPaneController {
     /// round, e.g. with the project's folder gone): the page says why until the project is opened again or changes.
     private func giveUpOnCoordinator(of project: AereProject) {
         if choicesLoaded, !readyChoices.isEmpty {
-            let why = project.isArchived ? "This project is archived, and its agent isn't set up on this Mac."
-                : "This project's folder can't be found. Connect its drive, or change the folder in Context, then click the project again."
-            coordinatorBlock = (project.id, why)
+            let why = ProjectCoordinator.workplace(for: project) == nil
+                ? "This project's folder can't be found. Connect its drive, or change the folder in Context, then click the project again."
+                : "This project is archived, and its coordinator can't be opened here now."
+            coordinatorBlock = (project, why)
         }
         select(nil)
     }
@@ -146,7 +147,7 @@ extension AgentPaneController {
               ProjectSpaces.coordinator(in: project.id) == nil,
               AereSettings.shared.agentsEnabled, chats.count < Self.maxChats else { return nil }
         guard ProjectChatStore.isLoaded else { return .history(nil, why: nil) }
-        let block = coordinatorBlock?.project == project.id ? coordinatorBlock?.why : nil
+        let block = coordinatorBlock?.project.id == project.id ? coordinatorBlock?.why : nil
         let why: String?
         if let block {
             why = block
@@ -184,6 +185,16 @@ extension AgentPaneController {
             case .history: pane.composer.placeholder = "Message the coordinator…"
             case .empty: pane.composer.placeholder = "What should we work on in \(project.name)?"
             case nil: break
+            }
+            if let blocked = coordinatorBlock?.project, blocked.id == project.id,
+               blocked.isArchived != project.isArchived || blocked.folders != project.folders || blocked.coordinator != project.coordinator {
+                coordinatorBlock = nil
+                // After this redraw.
+                Task { @MainActor [weak self] in
+                    guard let self, self.chat == nil, self.isDesk, !self.threadBoxRequested, !self.isStartPending,
+                          let now = self.browser?.openProject, now.id == project.id else { return }
+                    self.returnToCoordinator(of: now)
+                }
             }
             return
         }
