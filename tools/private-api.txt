@@ -26,14 +26,18 @@ _pinnedState | back and forward swipe: whether the page can still scroll sideway
 _setHiddenPageDOMTimerThrottlingAutoIncreases: | slower timers in hidden pages, checked
 hiddenPageDOMTimerThrottlingAutoIncreases | slower timers in hidden pages, set
 _setIgnoresNonWheelEvents: | artifacts: no pointer events for the page while the person comments
-_setWindowOcclusionDetectionEnabled: | test runs only: a covered window still counts as visible, checked
-windowOcclusionDetectionEnabled | test runs only: a covered window still counts as visible, set
+_setWindowOcclusionDetectionEnabled: | keep a page drawing when its window is covered (agent tabs, extension pages, test runs), checked
+windowOcclusionDetectionEnabled | keep a page drawing when its window is covered (agent tabs, extension pages, test runs), set
+_webView:contextMenuDidCreateDownload: | downloads started from a page's menu
+_webView:mouseDidMoveOverElement:withFlags:userInfo: | the link under the pointer
+_webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler: | the "leave this page?" question
 _warmInitialProcess | start WebKit's process early
 absoluteLinkURL | the link under the pointer
 
 # Content blocking (WebKit)
 _WKContentRuleListAction | count blocked requests
 blockedLoad | count blocked requests
+_webView:contentRuleListWithIdentifier:performedAction:forURL: | count blocked requests
 
 # Sound, video and Picture in Picture (WebKit, PIP.framework)
 _isPlayingAudio | which tab plays sound
@@ -51,6 +55,8 @@ presentViewControllerAsPictureInPicture: | miniplayer: only the video
 presentViewControllerAsPictureInPicture:completionHandler: | miniplayer: only the video
 dismissViewController: | miniplayer: only the video
 pipDidClose: | miniplayer: only the video
+boundsDidChangeForVideoViewContainer: | miniplayer: only the video
+superviewDidChangeForVideoViewContainer: | miniplayer: only the video
 delegate | miniplayer: only the video
 _WKUserStyleSheet | miniplayer's fallback: hide the rest of the page
 _addUserStyleSheet: | miniplayer's fallback: hide the rest of the page
@@ -63,7 +69,7 @@ _CGSDefaultConnection | miniplayer: the pointer while Aere is in the background
 CGSSetConnectionProperty | miniplayer: the pointer while Aere is in the background
 callbackURLScheme | sign-in sheets: the address an app waits for
 
-# Not API: names in addresses, files and messages that start with an underscore
+# Not private calls: names in addresses, files and messages that start with an underscore. Add one without asking.
 _ACCESS_TOKEN | environment variable ending
 _API_KEY | environment variable ending
 _API_SECRET | environment variable ending

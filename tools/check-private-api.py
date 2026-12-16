@@ -8,9 +8,12 @@ Bug class: a WebKit update renames or removes a private call and the feature beh
 nobody decided on. Adding a name is a decision: ask the owner, guard the call with `responds(to:)` and give it a
 fallback, then add the line.
 
-Looks at string literals in the app's Swift sources (comments left out): the ones handed to NSSelectorFromString,
-Selector((…)), NSClassFromString, dlsym, @_silgen_name and value / setValue(forKey:), and every other literal that starts
-with an underscore (names kept in a constant first). A name put together from pieces at run time is not seen.
+Looks at the app's Swift sources (comments left out): string literals handed to NSSelectorFromString, Selector(…),
+NSClassFromString, NSProtocolFromString, objc_getClass, sel_registerName, dlsym, @_silgen_name and value /
+setValue(forKey: or forKeyPath:), @objc(_…) names (WebKit's private delegate methods), and every other literal that is
+one word starting with one underscore, or that reads like a method name with a colon (names kept in a constant first).
+Not seen: a name put together at run time, other constants, and private strings that aren't names of calls (framework
+paths, notification and setting names).
 """
 import os
 import re
@@ -19,9 +22,12 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOURCES = ("Aere Browser", "Aere AgentKit", "aere")
 LIST = os.path.join(ROOT, "tools", "private-api.txt")
-CALL = re.compile(r'(?:NSSelectorFromString\(|Selector\(\(|NSClassFromString\(|@_silgen_name\(|\bdlsym\([^"()]*,'
-                  r'|\b(?:value|setValue)\((?:[^"\n]*,)?\s*forKey:)\s*"([^"\\\n]+)"')
+CALL = re.compile(r'(?:NSSelectorFromString\(|\bSelector\(\(?|NSClassFromString\(|NSProtocolFromString\(|objc_getClass\('
+                  r'|sel_registerName\(|@_silgen_name\(|\bdlsym\([^"()]*,'
+                  r'|\b(?:value|setValue)\((?:[^\n]*,)?\s*forKey(?:Path)?:)\s*"([^"\\\n]+)"')
 UNDERSCORE = re.compile(r'"(_[A-Za-z][A-Za-z0-9_:]*)"')
+SELECTOR = re.compile(r'"([a-z]+[A-Z][A-Za-z0-9]*:(?:[A-Za-z0-9]+:)*)"')
+DELEGATE = re.compile(r'@objc\((_[A-Za-z0-9_:]+)\)')
 
 
 def without_comments(text):
@@ -32,7 +38,7 @@ def without_comments(text):
 
 def names_in(text):
     text = without_comments(text)
-    return {m.group(1) for pattern in (CALL, UNDERSCORE) for m in pattern.finditer(text)}
+    return {m.group(1) for pattern in (CALL, UNDERSCORE, SELECTOR, DELEGATE) for m in pattern.finditer(text)}
 
 
 def found(root):
@@ -85,7 +91,8 @@ def main():
     for error in errors:
         print("error: " + error, file=sys.stderr)
     if errors:
-        print("A new private call needs the owner's yes, a responds(to:) guard and a fallback first.", file=sys.stderr)
+        print("A new private call needs the owner's yes, a responds(to:) guard and a fallback first. A name that isn't\n"
+              "a private call goes in the list's last section, with no need to ask.", file=sys.stderr)
         return 1
     print("==> Private API names: {}, all approved".format(len(uses)))
     return 0
