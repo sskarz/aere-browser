@@ -392,6 +392,11 @@ extension AgentPaneE2ETests {
             XCTAssertTrue(text.contains("The person: Remember the plan"), text)
             XCTAssertTrue(text.contains("Thread t1 started"), text)
         } else { XCTFail("the summary is a message") }
+        // (Review) The message that woke it goes once the summary's turn is done.
+        let answered = await waitUntil(timeout: 8) {
+            fresh.entries.contains { if case .agent(let text) = $0.kind { text.contains("You said: Go on") } else { false } }
+        }
+        XCTAssertTrue(answered, "the person's message went after the summary")
         _ = window
     }
 

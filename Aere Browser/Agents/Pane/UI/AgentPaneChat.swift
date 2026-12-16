@@ -503,7 +503,8 @@ final class AgentPaneChat {
         switch phase {
         case .failed, .closed: return false
         case .ready, .resting:
-            if queuedMessages.isEmpty { return send(text, context: [], contextNames: nil, from: from) }
+            // (Review) The message that woke the chat goes first: anything else waits behind it.
+            if queuedMessages.isEmpty, contentAfterWake == nil { return send(text, context: [], contextNames: nil, from: from) }
         case .idle, .starting, .waiting, .running: break
         }
         guard queuedMessages.count < Self.maxQueuedMessages else { return false }
@@ -1055,6 +1056,9 @@ final class AgentPaneChat {
                 summaryIfFresh = nil
                 if !reopened { send(summary, context: [], contextNames: nil, from: "Aere · a summary of this chat so far") }
             }
+            // (Review) The message that woke a chat that never started goes now, before anything else can (as `wake`
+            // does); after a summary's turn it goes once that ends.
+            sendContentAfterWake()
             ProjectCoordinator.persist(self)
         } catch {
             guard phase == .starting else { return }

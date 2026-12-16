@@ -256,7 +256,8 @@ struct ProjectThreadsModel: Equatable {
             case .working: chat.isWorkingInBackground ? "Working in the background…" : "Working…"
             default: nil
             }
-            let line = statusLine(question: group == .needsYou ? status.line : nil, status: statusText(chat.projectKey),
+            // (Review) A stopped thread's line is its own ("Stopped · …"), not a question.
+            let line = statusLine(question: status.kind == .needsYou ? status.line : nil, status: statusText(chat.projectKey),
                                   report: own.last, activity: currentActivity(of: chat), lastMessage: last, fallback: fallback)
             let texts = own + (last.map { [$0] } ?? [])
             model.rows.append(Row(id: .live(chat.projectKey), kind: chat.choice.kind, threadID: ProjectSpaces.threadID(of: chat),
