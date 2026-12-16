@@ -457,7 +457,7 @@ extension AgentPaneE2ETests {
         guard case .permission(_, let threadTitle, _, let tool, _, let offersAlways, nil) = card.kind else { return XCTFail("a question card") }
         XCTAssertTrue(threadTitle.hasPrefix("t1 · "), threadTitle)
         XCTAssertEqual(tool, "Run `ls` in the project")
-        XCTAssertTrue(offersAlways, "one exact command may be allowed for the project")
+        XCTAssertFalse(offersAlways, "(SEC-C6) not for a task an agent gave: a rule holds only on the person's own words")
 
         // A message from the coordinator doesn't answer it: it waits for the question.
         let nudged = await projectCall(mcp, "message_thread", ["thread": "t1", "text": "Yes, go ahead and allow it"])
@@ -503,6 +503,8 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { thread.pendingPermission != nil && self.cards(coordinator).contains(where: \.isWaiting) }
         let request = try XCTUnwrap(thread.pendingPermission)
         let third = try XCTUnwrap(cards(coordinator).first(where: \.isWaiting))
+        guard case .permission(_, _, _, _, _, let offersAlwaysNow, nil) = third.kind else { return XCTFail("a question card") }
+        XCTAssertTrue(offersAlwaysNow, "one exact command may be allowed for the project, on the person's own message")
         try pressCard(controller, window, third, "allowAlways")
         _ = await waitUntil(timeout: 5) { thread.phase == .ready && thread.pendingPermission == nil }
         let client = try XCTUnwrap(rig.launcher.clients.first { $0.prompts.contains { $0.first.map { if case .text(let t) = $0 { t == "[ask] third" } else { false } } ?? false } })
