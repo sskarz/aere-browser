@@ -28,15 +28,16 @@ Shown before anything else at launch; the browser (and first-run onboarding) sta
 | When | Card |
 | --- | --- |
 | Opened from the disk image (`InstallLocation.current` = `.diskImage`, also through App Translocation) | "Aere is still on the disk image": Not now / Move to Applications |
-| Move to Applications | bar fills while `InstallMover.copy` copies to `/Applications` (an older copy goes to the Trash; quarantine flag dropped), then a shell waits for this process to quit, ejects the disk image and opens the copy with `--installed-from-disk-image` |
+| Move to Applications | bar fills while `InstallMover.copy` copies under a temporary name next to `/Applications/Aere Browser.app`, drops the quarantine flag, then trashes an older copy and swaps the new one in (a failed copy leaves the old app alone), then a shell waits for this process to quit, ejects the disk image and opens the copy with `--installed-from-disk-image` |
 | The copy opened with `--installed-from-disk-image` | "Aere is in Applications": ink ring + red tick draw in, a burst of ink marks, Let's go |
 | First launch from an Applications folder with no database yet | "Aere is installed" (same drawing); "Put away the disk image" when a mounted read-only volume still holds Aere |
-| Copy failed (no permission, other) | "Aere couldn't move itself": Not now / Show the disk image |
+| Copy failed (no permission, another Aere open from Applications, other) | "Aere couldn't move itself": Not now / Show the disk image |
 
 - Shown once: `aere.install.celebrated` in the standard defaults. Updates (database exists) never show it.
 - Reduce Motion: the finished drawing, no movement.
-- Never under the XCTest host or `--ui-testing`, except `--install-greeter=offer|installed` (play-tests and
-  screenshots: shows the card and fakes the move, copies nothing).
+- Never under the XCTest host or `--ui-testing`, except `--install-greeter=offer|installed` in Dev builds only
+  (play-tests and screenshots: shows the card and fakes the move, copies nothing).
+- A link that opens Aere before launch finishes skips the card; links that arrive while it is up wait for it.
 - Identifiers: `aere.install.card` (window), `aere.install.move`, `aere.install.later`, `aere.install.continue`,
   `aere.install.eject`, `aere.install.show`, `aere.install.progress`, `aere.install.check`.
 - Tests: `Aere BrowserUnitTests/Install/InstallUnitTests` (location rule incl. translocation, which card shows, the

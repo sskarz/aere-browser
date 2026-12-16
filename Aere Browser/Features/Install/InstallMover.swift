@@ -17,8 +17,10 @@ nonisolated enum InstallMover {
     /// The launch argument the moved copy is opened with.
     static let installedArgument = "--installed-from-disk-image"
 
-    enum Failure: Error, Equatable {
+    enum Failure: Error, Equatable, Sendable {
         case noPermission
+        /// Another copy is running from the destination.
+        case inUse
         case copyFailed(String)
     }
 
@@ -27,18 +29,28 @@ nonisolated enum InstallMover {
         applications.appendingPathComponent(app.lastPathComponent, isDirectory: true)
     }
 
-    /// Copies `app` to `destination`. An app already there goes to the Trash (recoverable), never deleted. The copy
-    /// loses the download quarantine flag: the person already opened this signed, notarized app, so the copy should
-    /// open without asking again. Runs on the caller's thread (call it off the main thread: the app is large).
-    static func copy(_ app: URL, to destination: URL, fileManager: FileManager = .default) throws(Failure) {
+    /// Copies `app` to `destination`. The copy is made under a temporary name next to the destination first and only
+    /// then swapped in, so a failed copy never costs the app already there; that older app goes to the Trash
+    /// (recoverable), never deleted. The copy loses the download quarantine flag: the person already opened this signed,
+    /// notarized app, so the copy should open without asking again. Runs on the caller's thread (call it off the main
+    /// thread: the app is large). `isRunning` answers whether the destination is open now (ask `isRunning(at:)` on
+    /// the main thread first); `trash` is a seam for tests.
+    static func copy(_ app: URL, to destination: URL, fileManager: FileManager = .default,
+                     isRunning: (URL) -> Bool = { _ in false },
+                     trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) })
+        throws(Failure) {
         let folder = destination.deletingLastPathComponent()
         guard fileManager.isWritableFile(atPath: folder.path) else { throw .noPermission }
+        if fileManager.fileExists(atPath: destination.path), isRunning(destination) { throw .inUse }
+        let staging = folder.appendingPathComponent(".\(destination.lastPathComponent).aere-moving-\(UUID().uuidString)",
+                                                    isDirectory: true)
         do {
-            if fileManager.fileExists(atPath: destination.path) {
-                try fileManager.trashItem(at: destination, resultingItemURL: nil)
-            }
-            try fileManager.copyItem(at: app, to: destination)
+            try fileManager.copyItem(at: app, to: staging)
+            removeQuarantine(under: staging, fileManager: fileManager)
+            if fileManager.fileExists(atPath: destination.path) { try trash(destination) }
+            try fileManager.moveItem(at: staging, to: destination)
         } catch {
+            try? fileManager.removeItem(at: staging)
             let error = error as NSError
             if error.domain == NSCocoaErrorDomain,
                [NSFileWriteNoPermissionError, NSFileWriteVolumeReadOnlyError].contains(error.code) {
@@ -46,7 +58,15 @@ nonisolated enum InstallMover {
             }
             throw .copyFailed(error.localizedDescription)
         }
-        removeQuarantine(under: destination, fileManager: fileManager)
+    }
+
+    /// Whether an app is running from `url` (an older Aere already open from Applications).
+    @MainActor
+    static func isRunning(at url: URL) -> Bool {
+        let target = url.standardizedFileURL.resolvingSymlinksInPath().path
+        return NSWorkspace.shared.runningApplications.contains {
+            $0.bundleURL?.standardizedFileURL.resolvingSymlinksInPath().path == target
+        }
     }
 
     /// Drops `com.apple.quarantine` from the bundle and everything in it (symlinks themselves, not their targets).
@@ -61,7 +81,11 @@ nonisolated enum InstallMover {
     /// no path is ever spliced into shell text.
     static let handOverScript = """
     while /bin/kill -0 "$1" 2>/dev/null; do /bin/sleep 0.2; done
-    /usr/bin/hdiutil detach -quiet "$2" >/dev/null 2>&1 || /usr/sbin/diskutil eject "$2" >/dev/null 2>&1
+    for try in 1 2 3 4 5; do
+      /usr/bin/hdiutil detach -quiet "$2" >/dev/null 2>&1 && break
+      /bin/sleep 1
+      [ "$try" = 5 ] && /usr/bin/hdiutil detach -quiet -force "$2" >/dev/null 2>&1
+    done
     /usr/bin/open "$3" --args \(installedArgument)
     """
 

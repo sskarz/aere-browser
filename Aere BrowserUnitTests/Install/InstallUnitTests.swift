@@ -51,9 +51,9 @@ final class InstallUnitTests: AereUnitTestCase {
     func testWhatTheLaunchShows() {
         let image = InstallLocation.diskImage(volume: URL(fileURLWithPath: "/Volumes/A"), app: URL(fileURLWithPath: "/Volumes/A/A.app"))
         func step(_ arguments: [String] = [], xctest: Bool = false, uiTesting: Bool = false, at location: InstallLocation,
-                  databaseExisted: Bool = false, celebrated: Bool = false) -> InstallGreeterModel.Step? {
+                  databaseExisted: Bool = false, celebrated: Bool = false, dev: Bool = true) -> InstallGreeterModel.Step? {
             InstallGreeter.step(arguments: arguments, isXCTestHost: xctest, isUITesting: uiTesting, location: location,
-                                databaseExisted: databaseExisted, celebrated: celebrated)
+                                databaseExisted: databaseExisted, celebrated: celebrated, allowsPreview: dev)
         }
         XCTAssertEqual(step(at: image), .offer)
         XCTAssertEqual(step(at: image, databaseExisted: true, celebrated: true), .offer, "Every launch from the disk image offers")
@@ -63,11 +63,12 @@ final class InstallUnitTests: AereUnitTestCase {
         XCTAssertEqual(step([InstallMover.installedArgument], at: .applications, databaseExisted: true), .installed,
                        "The copy just moved from the disk image")
         XCTAssertNil(step(at: .elsewhere))
-        XCTAssertNil(step(at: image, uiTesting: true), "UI tests never see it")
+        XCTAssertNil(step(uiTesting: true, at: image), "UI tests never see it")
         XCTAssertNil(step(["--install-greeter=offer"], xctest: true, at: image), "Never under the XCTest host")
         XCTAssertEqual(step(["--install-greeter=offer"], uiTesting: true, at: .elsewhere), .offer)
         XCTAssertEqual(step(["--install-greeter=installed"], uiTesting: true, at: .elsewhere), .installed)
         XCTAssertNil(step(["--install-greeter=nonsense"], at: image))
+        XCTAssertNil(step(["--install-greeter=offer"], uiTesting: true, at: .elsewhere, dev: false), "Release builds ignore the preview")
     }
 
     func testCopyTrashesTheOldAppAndDropsQuarantine() throws {
@@ -90,10 +91,14 @@ final class InstallUnitTests: AereUnitTestCase {
         try fileManager.createDirectory(at: destination, withIntermediateDirectories: true)
         try Data("old".utf8).write(to: destination.appendingPathComponent("old"))
 
-        try InstallMover.copy(source, to: destination)
+        var trashed: [URL] = []
+        try InstallMover.copy(source, to: destination, trash: { trashed.append($0); try fileManager.removeItem(at: $0) })
+        XCTAssertEqual(trashed, [destination], "The older copy goes to the Trash (a stand-in here: no real Trash in tests)")
+        let leftovers = try fileManager.contentsOfDirectory(atPath: applications.path).filter { $0.hasPrefix(".") }
+        XCTAssertEqual(leftovers, [], "No temporary copy left behind")
 
         XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("Contents/Info.plist"), encoding: .utf8), "new")
-        XCTAssertFalse(fileManager.fileExists(atPath: destination.appendingPathComponent("old").path), "The old copy went to the Trash")
+        XCTAssertFalse(fileManager.fileExists(atPath: destination.appendingPathComponent("old").path), "The old copy is gone")
         for path in [destination.path, destination.appendingPathComponent("Contents/Info.plist").path] {
             XCTAssertEqual(getxattr(path, "com.apple.quarantine", nil, 0, 0, 0), -1, "Quarantine dropped: \(path)")
         }
@@ -114,6 +119,23 @@ final class InstallUnitTests: AereUnitTestCase {
         }
         XCTAssertThrowsError(try InstallMover.copy(source, to: InstallMover.destination(for: source, applications: locked))) {
             XCTAssertEqual($0 as? InstallMover.Failure, .noPermission)
+        }
+    }
+
+    func testAFailedCopyKeepsTheAppAlreadyThere() throws {
+        let fileManager = FileManager.default
+        let root = fileManager.temporaryDirectory.appendingPathComponent("aere-install-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fileManager.removeItem(at: root) }
+        let applications = root.appendingPathComponent("Applications", isDirectory: true)
+        let destination = applications.appendingPathComponent("Aere Browser.app", isDirectory: true)
+        try fileManager.createDirectory(at: destination, withIntermediateDirectories: true)
+        let missing = root.appendingPathComponent("gone/Aere Browser.app", isDirectory: true)
+        XCTAssertThrowsError(try InstallMover.copy(missing, to: destination, trash: { _ in XCTFail("Nothing is trashed") }))
+        XCTAssertTrue(fileManager.fileExists(atPath: destination.path))
+        XCTAssertEqual(try fileManager.contentsOfDirectory(atPath: applications.path), ["Aere Browser.app"])
+        // A copy already open from Applications is never replaced.
+        XCTAssertThrowsError(try InstallMover.copy(destination, to: destination, isRunning: { _ in true })) {
+            XCTAssertEqual($0 as? InstallMover.Failure, .inUse)
         }
     }
 

@@ -26,7 +26,7 @@ final class InstallGreeterModel {
         case offer
         case moving
         case installed
-        case failed(noPermission: Bool)
+        case failed(InstallMover.Failure)
     }
 
     var step: Step
@@ -60,10 +60,12 @@ final class InstallGreeter {
     private var continueLaunch: (() -> Void)?
 
     /// What to show at this launch, if anything.
+    /// `allowsPreview`: `--install-greeter=` is honoured in Dev builds only (like the other test hooks).
     static func step(arguments: [String], isXCTestHost: Bool, isUITesting: Bool, location: InstallLocation,
-                     databaseExisted: Bool, celebrated: Bool) -> InstallGreeterModel.Step? {
+                     databaseExisted: Bool, celebrated: Bool,
+                     allowsPreview: Bool = AereBuildIdentity.current.isDev) -> InstallGreeterModel.Step? {
         if isXCTestHost { return nil }
-        if let preview = arguments.first(where: { $0.hasPrefix(previewPrefix) })?.dropFirst(previewPrefix.count) {
+        if allowsPreview, let preview = arguments.first(where: { $0.hasPrefix(previewPrefix) })?.dropFirst(previewPrefix.count) {
             return preview == "offer" ? .offer : preview == "installed" ? .installed : nil
         }
         if isUITesting { return nil }
@@ -86,7 +88,7 @@ final class InstallGreeter {
                               location: location, databaseExisted: databaseExisted,
                               celebrated: UserDefaults.standard.bool(forKey: celebratedKey))
         else { return false }
-        let preview = arguments.contains { $0.hasPrefix(previewPrefix) }
+        let preview = AereBuildIdentity.current.isDev && arguments.contains { $0.hasPrefix(previewPrefix) }
         let greeter = InstallGreeter(step: step, location: location, preview: preview,
                                      justMoved: arguments.contains(InstallMover.installedArgument))
         greeter.continueLaunch = continueLaunch
@@ -100,9 +102,9 @@ final class InstallGreeter {
         self.preview = preview
         model = InstallGreeterModel(step: step)
         model.justMoved = justMoved
-        if step == .installed, !justMoved { model.leftoverDiskImage = Self.mountedAereDiskImage() }
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 400), styleMask: [.borderless],
-                          backing: .buffered, defer: false)
+        if step == .installed, !preview { model.leftoverDiskImage = Self.mountedAereDiskImage() }
+        window = InstallCardWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 400), styleMask: [.borderless],
+                                   backing: .buffered, defer: false)
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = false
@@ -149,13 +151,14 @@ final class InstallGreeter {
             return
         }
         let destination = InstallMover.destination(for: app)
+        let inUse = InstallMover.isRunning(at: destination)
         Task.detached(priority: .userInitiated) {
             let result: InstallMover.Failure?
-            do { try InstallMover.copy(app, to: destination); result = nil } catch { result = error }
+            do { try InstallMover.copy(app, to: destination, isRunning: { _ in inUse }); result = nil } catch { result = error }
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 if let result {
-                    self.model.step = .failed(noPermission: result == .noPermission)
+                    self.model.step = .failed(result)
                     return
                 }
                 withAnimation(.easeOut(duration: 0.25)) { self.model.progress = 1 }
@@ -193,6 +196,12 @@ final class InstallGreeter {
         }
         return nil
     }
+}
+
+/// A borderless window that still takes the keyboard (Tab, Return, VoiceOver) for the card's buttons.
+final class InstallCardWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
 }
 
 // MARK: - The card
@@ -245,13 +254,11 @@ struct InstallCardView: View {
             }
         case .installed:
             InstallCelebration(model: model)
-        case let .failed(noPermission):
+        case let .failed(failure):
             VStack(spacing: 12) {
                 appIcon
                 title("Aere couldn’t move itself")
-                bodyText(noPermission
-                     ? "This account can’t add apps to Applications. Drag Aere into Applications in the disk image window instead."
-                     : "Something got in the way. Drag Aere into Applications in the disk image window instead.")
+                bodyText(Self.failureText(failure))
                 HStack(spacing: 10) {
                     ScribbleActionButton(title: "Not now", identifier: "aere.install.later", action: model.onLater)
                     ScribbleActionButton(title: "Show the disk image", identifier: "aere.install.show", style: .primary,
@@ -260,6 +267,17 @@ struct InstallCardView: View {
                 .fixedSize()
                 .padding(.top, 6)
             }
+        }
+    }
+
+    static func failureText(_ failure: InstallMover.Failure) -> String {
+        switch failure {
+        case .noPermission:
+            "This account can’t add apps to Applications. Drag Aere into Applications in the disk image window instead."
+        case .inUse:
+            "Another copy of Aere is open from Applications. Quit it, then try again, or drag Aere into Applications yourself."
+        case .copyFailed:
+            "Something got in the way. Drag Aere into Applications in the disk image window instead."
         }
     }
 
@@ -347,8 +365,8 @@ private struct InstallCelebration: View {
     }
 
     private var message: String {
-        if model.justMoved { return "All set. The disk image was put away, and Aere keeps itself up to date." }
         if model.leftoverDiskImage != nil { return "All set. You can put the disk image away now." }
+        if model.justMoved { return "All set. The disk image was put away, and Aere keeps itself up to date." }
         return "All set. Let’s make it yours."
     }
 
@@ -366,7 +384,7 @@ private struct InstallCelebration: View {
 }
 
 /// Ten short ink marks around the ring (every third one red: `accentOnly` draws just those).
-private struct InstallBurst: Shape {
+private nonisolated struct InstallBurst: Shape {
     var accentOnly = false
 
     func path(in rect: CGRect) -> Path {

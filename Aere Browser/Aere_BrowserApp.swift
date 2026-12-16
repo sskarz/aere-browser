@@ -312,6 +312,8 @@ final class AereAppController {
     @ObservationIgnored private var pendingURLs: [URL] = []
     @ObservationIgnored private var pendingLittleArcURLs: [URL] = []
     @ObservationIgnored private var isOpeningStore = false
+    /// (Install 2026-12-16) The store is opening or open: a link that arrived before launch finished already started it.
+    var hasStartedLaunch: Bool { workspace != nil || isOpeningStore }
     @ObservationIgnored private var wantsWindowAfterLaunch = false
     /// (Sign-in Slip) The last session's windows, kept back at a launch macOS made only for an app's sign-in; restored by
     /// the first `openBrowserWindow` (the Dock icon, a link, ⌘N).
@@ -991,7 +993,8 @@ final class AereAppController {
         }
         guard let workspace else {
             if let url { pendingLittleArcURLs.append(url) }
-            if !launchOptions.isXCTestHost { launch() }
+            // (Install 2026-12-16) While the install card is up the link waits: the browser starts when it goes.
+            if !launchOptions.isXCTestHost, InstallGreeter.current == nil { launch() }
             return nil
         }
         let browser = browserWindow(for: workspace)
@@ -1500,10 +1503,9 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
         let controller = AereAppController.shared
         if !controller.launchOptions.isXCTestHost && controller.browserControllers.isEmpty {
             // (Install 2026-12-16) Opened from the disk image, or the first launch after installing: the install card
-            // comes first, and the browser starts when it goes.
-            let carded = InstallGreeter.startIfNeeded(options: controller.launchOptions) {
-                if controller.browserControllers.isEmpty { controller.launch() }
-            }
+            // comes first, and the browser starts when it goes. Not when a link that opened Aere already started it.
+            let carded = !controller.hasStartedLaunch
+                && InstallGreeter.startIfNeeded(options: controller.launchOptions) { controller.launch() }
             if !carded { controller.launch() }
         }
         #if AERE_DEV
