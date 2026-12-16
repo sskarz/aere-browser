@@ -5,7 +5,8 @@
 #   tools/unit.sh                                          the whole unit target, and the property tests in tools/props
 #   tools/unit.sh --quick                                  after every change: all but the slow classes, about 10 s of tests
 #   AERE_SEED=72 tools/unit.sh --quick                     replays one failure of the random tab and Space test (AERE_STEPS
-#                                                          as its report says); AERE_FIRST_SEED and AERE_SEQUENCES run others
+#                                                          as its report says); AERE_FIRST_SEED and AERE_SEQUENCES run others,
+#                                                          AERE_SECONDS stops after that long
 #   tools/unit.sh --nightly                                also the few tests over 5 s, left out of every other run
 #   tools/unit.sh --build-only                             compile the app and the unit tests, run nothing
 #   tools/unit.sh -only-testing:"Aere BrowserUnitTests/CommandBarCommandsUnitTests"
@@ -45,7 +46,7 @@ while (( $# )); do
     --quick) quick=1; shift ;;
     --nightly) nightly=1; shift ;;
     --build-only) build_only=1; shift ;;
-    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) args+=("$1"); shift ;;
   esac
 done
@@ -100,7 +101,7 @@ for a in "${args[@]}"; do
 done
 [[ -n "$expect_value" ]] && { echo "error: $expect_value needs a value" >&2; exit 64; }
 # The random test's settings reach the test host with xcodebuild's TEST_RUNNER_ prefix.
-for v in AERE_SEED AERE_STEPS AERE_FIRST_SEED AERE_SEQUENCES; do
+for v in AERE_SEED AERE_STEPS AERE_FIRST_SEED AERE_SEQUENCES AERE_SECONDS; do
   [[ -n "${(P)v:-}" ]] && export "TEST_RUNNER_$v=${(P)v}"
 done
 props=0
@@ -169,7 +170,7 @@ echo "    log: $log"
 started=$SECONDS
 if (( build_only )); then
   xcodebuild build-for-testing -skipPackagePluginValidation -project "Aere Browser.xcodeproj" -scheme "Aere Browser Unit" \
-    -destination "platform=macOS" -derivedDataPath "$dd" "AERE_BUNDLE_SUFFIX=.unit" > "$log" 2>&1
+    -destination "platform=macOS" -derivedDataPath "$dd" "AERE_BUNDLE_SUFFIX=.unit" "${args[@]}" > "$log" 2>&1
   rc=$?
   if (( rc == 0 && props )); then (cd tools/props && swift build --build-tests -j 2) >> "$log" 2>&1; rc=$?; fi
   rm -rf "$hosts" "$run_start"

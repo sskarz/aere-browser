@@ -4,7 +4,7 @@ import XCTest
 
 /// What a failing test leaves behind so a failure from an overnight run can be read in the morning: a picture of
 /// each visible app window and a text dump of its view tree (types, frames, hidden flags, identifiers, labels,
-/// text and the web views' addresses). `AereE2ETestCase.record(_:)` attaches these to the first issue of a failing
+/// text and the web views' addresses), and what the app itself believes is open (`StateDump`). `AereE2ETestCase.record(_:)` attaches these to the first issue of a failing
 /// test; tools/e2e.sh exports them to `<derived data>/Logs/e2e/e2e-<time>-failures/`.
 ///
 /// The picture comes from AppKit's own drawing (`cacheDisplay`), so it needs no Screen Recording permission and
@@ -39,6 +39,11 @@ enum FailureEvidence {
             }
             out.append(Item(name: "failure-\(index)-\(label)-views.txt",
                             data: Data(viewTree(of: window, testName: testName).utf8), typeIdentifier: "public.plain-text"))
+        }
+        let browsers = AereAppController.shared.orderedBrowserControllers
+        if !browsers.isEmpty {
+            out.append(Item(name: "failure-state.json", data: StateDump.json(windows: browsers, workspace: AereAppController.shared.workspace),
+                            typeIdentifier: "public.json"))
         }
         if windows.isEmpty {
             out.append(Item(name: "failure-no-window.txt",

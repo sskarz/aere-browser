@@ -11,6 +11,8 @@ xcuserdata/
 *.xccheckout
 build/
 DerivedData/
+# tools/nightly.sh: its builds
+.nightly/
 *.moved-aside
 *.pbxuser
 !default.pbxuser

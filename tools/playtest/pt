@@ -20,6 +20,8 @@
 #                                 screenshot of the screen area under all the app's windows (main window, panels,
 #                                 menus; what a person sees there), or the whole screen, or one window only; into the
 #                                 session's shots folder; prints the path
+#   pt state                      what the app believes is open (windows, Spaces, tabs, Split Views) as JSON, to compare
+#                                 with the screen (DevTools/StateDump.swift; private windows and page text left out)
 #   pt clean [--dd]               stop, wipe data, remove the session folder (and, with --dd, the build)
 #   pt <command> …                any ptool command against the running app: click, move, drag, scroll, key, type,
 #                                 find, wait, tree, text, windows, front, press, pointer, park, perm (see ptool.swift)
@@ -231,7 +233,7 @@ cmd_start() {
   (( keep )) || wipe_data
   mkdir -p "$SESSION/shots" "$SESSION/Downloads"
   local -a args
-  args=("--ui-testing-downloads-dir=$SESSION/Downloads")
+  args=("--ui-testing-downloads-dir=$SESSION/Downloads" "--state-dump=$SESSION/state.json")
   if [[ "$mode" == test ]]; then
     local sid="playtest-$KEY"
     print -r -- "$sid" > "$SESSION/storage-id"
@@ -313,6 +315,20 @@ cmd_shot() {
   tool shot "$file" ${screen:+$screen} "${win[@]}"
 }
 
+cmd_state() {
+  require_running
+  # An older build without the state dump would end on the signal.
+  grep -qa "aere.state-dump" "$(cat "$SESSION/app")/Contents/MacOS/"* || die "this build has no state dump; run: pt build"
+  rm -f "$SESSION/state.json"
+  kill -USR1 "$AERE_PLAYTEST_PID" || die "could not ask pid $AERE_PLAYTEST_PID"
+  local i
+  for i in {1..100}; do
+    [[ -f "$SESSION/state.json" ]] && { cat "$SESSION/state.json"; print; return 0; }
+    sleep 0.05
+  done
+  die "no answer in 5 s: the app is busy or stuck"
+}
+
 cmd_clean() {
   cmd_stop
   rm -rf "$SESSION"
@@ -327,10 +343,10 @@ require_running() {
   export AERE_PLAYTEST_PID="$pid" AERE_PLAYTEST_BUNDLE="$BUNDLE_ID"
 }
 
-(( $# )) || { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
+(( $# )) || { sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 cmd="$1"; shift
 case "$cmd" in
-  -h|--help|help) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h|--help|help) sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//' ;;
   build) cmd_build "$@" ;;
   start) cmd_start "$@" ;;
   stop) cmd_stop "$@" ;;
@@ -345,6 +361,7 @@ case "$cmd" in
     cmd_stop --keep && cmd_start --keep --app "$a" ${${(M)m:#test}:+--test} ${${(M)o:#1}:+--onboarding} "$@" -- "${x[@]}" ;;
   status) cmd_status ;;
   shot) cmd_shot "$@" ;;
+  state) cmd_state ;;
   clean) cmd_clean "$@" ;;
   perm|pointer|park) tool "$cmd" "$@" ;;
   *)
