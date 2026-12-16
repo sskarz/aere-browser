@@ -552,10 +552,10 @@ final class AgentPaneToolStepView: FlippedDrawnView {
         if let literal { add(call.kind == "execute" ? "Command" : "Step", literal) }
         // (Play-test) A shell step's input is its command again (shown above): left out.
         // (Security review N5, SEC-E3) Only when the input's command is exactly the one shown above: a command longer than
-        // the title's 300 characters (or an input that isn't whole JSON) keeps its Input, so no tail is ever hidden.
+        // the title's 300 characters (or an input that isn't whole JSON) keeps its Input, which says when it is cut itself.
         let inputRepeatsCommand = call.kind == "execute" && literal.map { AgentPaneToolText.inputRepeats($0, detail: call.detail) } == true
         if let detail = call.detail, !detail.isEmpty, !inputRepeatsCommand {
-            add("Input", String(detail.prefix(AgentPaneActivityRow.maxPartLength * 2)))
+            add("Input", AgentPaneToolText.shownInput(detail, limit: AgentPaneActivityRow.maxPartLength * 2))
         }
         if let output = call.output.map(AgentPaneToolText.withoutFences), !output.isEmpty {
             let lines = output.split(separator: "\n", omittingEmptySubsequences: false)

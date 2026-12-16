@@ -188,7 +188,7 @@ final class InstallUnitTests: AereUnitTestCase {
         XCTAssertFalse(InstallMover.installedIsNewer(at: try app("older", build: "900"), than: ours))
         XCTAssertFalse(InstallMover.installedIsNewer(at: try app("same", build: "914"), than: ours))
         XCTAssertFalse(InstallMover.installedIsNewer(at: try app("other", id: "com.example.other", build: "999"), than: ours),
-                       "Another app under the same name is replaced as before")
+                       "Another app is never a newer Aere (copy refuses to replace it)")
         XCTAssertFalse(InstallMover.installedIsNewer(at: try app("nobuild", build: nil), than: ours))
         XCTAssertFalse(InstallMover.installedIsNewer(at: root.appendingPathComponent("none/Aere Browser.app"), than: ours))
     }
@@ -209,7 +209,10 @@ final class InstallUnitTests: AereUnitTestCase {
         let other = try app("Applications/Slack.app", id: "com.tinyspeck.slackmacgap")
         XCTAssertEqual(InstallMover.bundleIdentifier(at: other), "com.tinyspeck.slackmacgap")
         XCTAssertThrowsError(try InstallMover.copy(source, to: other, trash: { _ in XCTFail("Another app is never trashed") })) {
-            guard case .copyFailed? = $0 as? InstallMover.Failure else { return XCTFail("\($0)") }
+            XCTAssertEqual($0 as? InstallMover.Failure, .anotherApp("Slack.app"))
+        }
+        XCTAssertThrowsError(try InstallMover.copy(source, to: other, isRunning: { _ in true })) {
+            XCTAssertEqual($0 as? InstallMover.Failure, .anotherApp("Slack.app"), "An open Slack isn't called another Aere")
         }
         XCTAssertEqual(InstallMover.bundleIdentifier(at: other), "com.tinyspeck.slackmacgap", "Left as it was")
         // An older Aere (same identifier) is still replaced.

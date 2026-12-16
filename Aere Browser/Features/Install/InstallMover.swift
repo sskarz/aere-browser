@@ -21,6 +21,8 @@ nonisolated enum InstallMover {
         case noPermission
         /// Another copy is running from the destination.
         case inUse
+        /// Another app (not an Aere) has this name in Applications.
+        case anotherApp(String)
         case copyFailed(String)
     }
 
@@ -42,12 +44,12 @@ nonisolated enum InstallMover {
         let folder = destination.deletingLastPathComponent()
         guard fileManager.isWritableFile(atPath: folder.path) else { throw .noPermission }
         if fileManager.fileExists(atPath: destination.path) {
-            if isRunning(destination) { throw .inUse }
             // (Security review N5, SEC-E1) Only an older Aere is ever replaced: a disk image whose Aere was renamed
             // ("Slack.app") must not send another app of that name to the Trash and take its place.
             if let theirs = bundleIdentifier(at: destination), theirs != bundleIdentifier(at: app) {
-                throw .copyFailed("\(destination.lastPathComponent) is another app")
+                throw .anotherApp(destination.lastPathComponent)
             }
+            if isRunning(destination) { throw .inUse }
         }
         let staging = folder.appendingPathComponent(".\(destination.lastPathComponent).aere-moving-\(UUID().uuidString)",
                                                     isDirectory: true)

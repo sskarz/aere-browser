@@ -288,6 +288,8 @@ struct InstallCardView: View {
             "This account can’t add apps to Applications. Drag Aere into Applications in the disk image window instead."
         case .inUse:
             "Another copy of Aere is open from Applications. Quit it, then try again, or drag Aere into Applications yourself."
+        case .anotherApp(let name):
+            "Applications already has a different app named “\(name)”, so Aere left it alone. Download Aere again and open that copy."
         case .copyFailed:
             "Something got in the way. Drag Aere into Applications in the disk image window instead."
         }
