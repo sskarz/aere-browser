@@ -50,6 +50,10 @@ nonisolated enum ScribbleGlyph: String {
     // (2026-12-14, Library drawer) The footer's Library button (three book spines on a shelf, the third leaning), a
     // Sketchbook (an easel with a squiggle on its board) and Captures (four corner brackets round a circle).
     case library, sketchbook, captures
+    // (2026-12-16, project page) Put back beside the chat: two arrows pointing at each other (`expand` points out).
+    case collapse
+    // ⋯, a thread's menu: three dots.
+    case more
 
     /// (2026-12-13) The Ink tap mark's stroke inside `rect`: a short wave leaving the dot, in a 24-unit grid centred
     /// on `rect` (y-down). The `.agent` glyph strokes it in ink; `agentTip(in:)` is its red ink.
@@ -309,6 +313,18 @@ nonisolated enum ScribbleGlyph: String {
             path.move(to: CGPoint(x: a.x - s * 0.8, y: a.y)); path.addLine(to: a); path.addLine(to: CGPoint(x: a.x, y: a.y + s * 0.8))
             ScribblePen.stroke(path, CGPoint(x: r.midX - 1, y: r.midY + 1), b, seed: seed &+ 1)
             path.move(to: CGPoint(x: b.x + s * 0.8, y: b.y)); path.addLine(to: b); path.addLine(to: CGPoint(x: b.x, y: b.y - s * 0.8))
+        case .collapse:
+            let s = min(r.width, r.height) * 0.26, gap = s * 0.28
+            let a = CGPoint(x: r.midX + gap, y: r.midY - gap), b = CGPoint(x: r.midX - gap, y: r.midY + gap)
+            ScribblePen.stroke(path, CGPoint(x: r.midX + s * 1.15, y: r.midY - s * 1.15), a, seed: seed)
+            path.move(to: CGPoint(x: a.x + s * 0.8, y: a.y)); path.addLine(to: a); path.addLine(to: CGPoint(x: a.x, y: a.y - s * 0.8))
+            ScribblePen.stroke(path, CGPoint(x: r.midX - s * 1.15, y: r.midY + s * 1.15), b, seed: seed &+ 1)
+            path.move(to: CGPoint(x: b.x - s * 0.8, y: b.y)); path.addLine(to: b); path.addLine(to: CGPoint(x: b.x, y: b.y + s * 0.8))
+        case .more:
+            for (n, dx) in [-1.0, 0, 1].enumerated() {
+                let c = CGPoint(x: r.midX + dx * r.width * 0.2, y: r.midY + CGFloat(ScribblePen.jitter(seed, n)) * 0.4)
+                path.addEllipse(in: CGRect(x: c.x - 0.6, y: c.y - 0.6, width: 1.2, height: 1.2))
+            }
         case .copy:
             let w = r.width * 0.38, h = r.height * 0.46
             let back = CGRect(x: r.midX - w * 0.75, y: r.midY - h * 0.7, width: w, height: h)

@@ -132,8 +132,8 @@ extension AgentPaneController {
     /// (2026-12-16) A reopened chat's saved rows, drawn with it (never an empty box, or the agent's own replay, first).
     private func showSaved(_ entries: [ProjectChatRecord.Entry], in chat: AgentPaneChat) {
         chat.restoredEntries = ProjectChatStore.kinds(entries)
-        chat.showSavedEntries(drawn: chat === self.chat)
-        if chat === self.chat { refreshAll() }
+        chat.showSavedEntries(drawn: chat === self.chat || chat === panelThread)
+        if chat === self.chat { refreshAll() } else if chat === panelThread { threadPane?.refreshAll() }
     }
 
     // MARK: The project's page
@@ -170,6 +170,7 @@ extension AgentPaneController {
     /// and the coordinator's first box is the project's empty state ("What should we work on in Aere Docs?").
     func refreshProjectPage() {
         guard let pane = view else { return }
+        if isThreadPane { return refreshThreadPage(pane) }
         // (2026-12-16) With no chat yet (it is starting, or in another window) the page has its one header all the same.
         guard isDesk, let browser, let space = browser.openProjectID, chat.map({ $0.projectSpaceID == space }) ?? true,
               let project = AereProjects.project(space) else {
@@ -223,6 +224,48 @@ extension AgentPaneController {
             guard folder.isGit else { return folder.name }
             return folder.name + (folder.mode == .ownCopy ? " · own copy per thread" : " · works in the folder")
         default: return "\(project.folders.count) folders"
+        }
+    }
+
+    // MARK: Threads in the panel (2026-12-16)
+
+    /// `chat` is a thread of the project whose page is on screen: it opens in the page's panel, never in the chat side
+    /// (that is strictly the coordinator's).
+    func belongsInPanel(_ chat: AgentPaneChat) -> Bool {
+        guard !isThreadPane, isDesk, let project = browser?.openProjectID else { return false }
+        return chat.projectSpaceID == project && !chat.isCoordinator
+    }
+
+    /// Opens `chat` in the panel (shown first if hidden). The coordinator's chat stays on the chat side, or comes back to
+    /// it. Nothing wakes: a resting thread starts again with the person's next message.
+    func showInPanel(_ chat: AgentPaneChat, focuses: Bool = true) {
+        guard belongsInPanel(chat), let browser, let project = browser.openProject else { return }
+        setPanelThread(chat)
+        // The chat side showed this thread (or another project's chat, or nothing yet): the coordinator's.
+        if self.chat.map({ $0 === chat || $0.projectSpaceID != project.id }) ?? !coordinatorIsElsewhere {
+            returnToCoordinator(of: project)
+        }
+        browser.threadOpenedInPanel()
+        if focuses { threadPane?.focusComposer() }
+        ProjectSpaces.changed()
+    }
+
+    /// Back to the panel's list.
+    func closePanelThread() {
+        guard panelThread != nil else { return }
+        setPanelThread(nil)
+        browser?.refreshProjectDesk()
+        ProjectSpaces.changed()
+    }
+
+    private func refreshThreadPage(_ pane: AgentPaneView) {
+        guard let chat, let project = AereProjects.project(chat.projectSpaceID) else { return }
+        pane.projectPage = .init(name: project.name, icon: project.icon, agent: "", isCoordinator: false, folderLine: "",
+                                 isArchived: project.isArchived)
+        if project.isArchived {
+            pane.composer.placeholder = "This project is archived. Unarchive it to carry on."
+        } else if chat.phase == .ready || chat.phase == .resting {
+            pane.composer.placeholder = "Reply in thread…"
         }
     }
 

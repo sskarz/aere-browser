@@ -76,7 +76,7 @@ final class AgentPaneController {
     func forgetChoicesForTests() { knownChoices = [] }
     /// The agents ready to chat (roster order): the detected ones, minus any that just said they aren't signed in
     /// (until Settings ▸ AI Agents is opened, or a chat with it starts).
-    var readyChoices: [AgentPaneAgentChoice] { AgentPaneAgentPicking.ready(knownChoices, signedOut: AgentPaneSignInMemory.load()) }
+    var readyChoices: [AgentPaneAgentChoice] { AgentPaneAgentPicking.ready(host?.knownChoices ?? knownChoices, signedOut: AgentPaneSignInMemory.load()) }
     /// Detection answered at least once since the pane opened (before that the box shows no "no agent" line).
     private(set) var choicesLoaded = false
     /// Chats `startChat` is still preparing (a project's folder, "Work in" looking at its folder): no second start.
@@ -109,7 +109,116 @@ final class AgentPaneController {
 
     init(browser: BrowserWindowController) {
         self.browser = browser
+        isThreadPane = false
         Self.register(self)
+    }
+
+    // MARK: The thread pane (project page like Claude Projects, 2026-12-16)
+
+    /// This controller is a window's thread pane: it shows one project thread, held by `host`'s `chats`, in the threads
+    /// panel, beside the coordinator's chat. It has a view and a composer of its own and never holds, starts or ends a
+    /// chat itself (its host does). It isn't in `all`.
+    let isThreadPane: Bool
+    private(set) weak var host: AgentPaneController?
+    /// The window pane's thread pane (made when a thread first opens in the panel).
+    private(set) var threadPane: AgentPaneController?
+    /// What was typed for a thread and not sent, kept while another thread is open.
+    private var drafts: [UUID: String] = [:]
+
+    private init(threadPaneOf host: AgentPaneController) {
+        browser = host.browser
+        self.host = host
+        isThreadPane = true
+    }
+
+    private var madeThreadPane: AgentPaneController {
+        if let threadPane { return threadPane }
+        let made = AgentPaneController(threadPaneOf: self)
+        threadPane = made
+        return made
+    }
+
+    /// The thread open in the panel (nil: the list).
+    var panelThread: AgentPaneChat? { isThreadPane ? chat : threadPane?.chat }
+
+    /// Puts `thread` (one of this pane's chats) in the thread pane; nil closes it. The coordinator's chat, its composer and
+    /// its focus are untouched, and nothing starts or wakes.
+    func setPanelThread(_ thread: AgentPaneChat?) {
+        guard !isThreadPane else { return }
+        guard let thread else {
+            threadPane?.showThread(nil)
+            return
+        }
+        guard chats.contains(where: { $0 === thread }) else { return }
+        madeThreadPane.showThread(thread)
+    }
+
+    private func showThread(_ thread: AgentPaneChat?) {
+        guard thread !== chat else { return }
+        if let old = chat, let pane = view {
+            let typed = pane.composer.string
+            drafts[old.projectKey] = typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : typed
+        }
+        chat = thread
+        view?.closeMenu()
+        view?.setPermissionCard(nil)
+        view?.transcript.setWorking(phrase: nil, seconds: nil)
+        statusTimer?.invalidate()
+        statusTimer = nil
+        guard let thread else {
+            stopObserving()
+            return
+        }
+        let pane = view ?? makeThreadView()
+        view = pane
+        choicesLoaded = true
+        startObserving()
+        pane.composer.string = drafts[thread.projectKey] ?? ""
+        pane.composer.needsDisplay = true
+        pane.composerDidChange()
+        refreshAll()
+        if thread.isOnScreen() { thread.markSeen() }
+    }
+
+    /// The pane's view as the panel's: no header of its own (the panel's thread bar is it), card paper, a thread's reading
+    /// column. Its controls have identifiers of their own ("aere.threadPane.composer"): both panes are on screen.
+    private func makeThreadView() -> AgentPaneView {
+        let pane = makeView()
+        pane.isInTab = true
+        pane.isThreadPane = true
+        func rename(_ view: NSView) {
+            if view.accessibilityIdentifier().hasPrefix("aere.agentPane") {
+                let id = "aere.threadPane" + view.accessibilityIdentifier().dropFirst("aere.agentPane".count)
+                view.setAccessibilityIdentifier(id)
+                if view.identifier?.rawValue.hasPrefix("aere.agentPane") == true { view.identifier = NSUserInterfaceItemIdentifier(id) }
+            }
+            view.subviews.forEach(rename)
+        }
+        rename(pane)
+        return pane
+    }
+
+    /// The pane's chat is in view (its window's chat side, or the panel, shows it).
+    var isChatInView: Bool {
+        guard let browser, isOpen, browser.window?.isVisible ?? false else { return false }
+        if isThreadPane { return browser.isShowingAgentChat && view.map { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor } ?? false }
+        if isDesk, browser.projectDeskStorage?.showsOnlyPanel == true { return false }
+        return !isInTab || browser.isShowingAgentChat
+    }
+
+    /// The keyboard is in this pane.
+    var hasFocus: Bool {
+        guard let view, let responder = browser?.window?.firstResponder as? NSView else { return false }
+        return responder.isDescendant(of: view)
+    }
+
+    /// Esc in the window: the pane the keyboard is in has it (so it never stops the other one's turn).
+    func escapePressed() -> Bool {
+        let covered = isDesk && browser?.projectDeskStorage?.showsOnlyPanel == true
+        if let threadPane, threadPane.chat != nil, threadPane.hasFocus || covered { return threadPane.handleEscape() }
+        if handleEscape() { return true }
+        guard let threadPane, threadPane.chat != nil, threadPane.isChatInView, !hasFocus else { return false }
+        return threadPane.handleEscape()
     }
 
     // MARK: Registry
@@ -134,7 +243,7 @@ final class AgentPaneController {
 
     // MARK: Open / close
 
-    var isOpen: Bool { view != nil && (isInTab || browser?.rootView.agentPane === view) }
+    var isOpen: Bool { view != nil && (isThreadPane ? chat != nil : isInTab || browser?.rootView.agentPane === view) }
 
     /// ⇧⌘A / View ▸ Agent Pane / the Command Bar / the sidebar footer's Agent button. A chat that is a tab is shown
     /// (or, when it is already in front, the page under it comes back).
@@ -357,6 +466,8 @@ final class AgentPaneController {
 
     /// Puts the focus in the message field (when the chat shows one).
     func focusComposer() {
+        // The chat side is hidden (a thread fills the page): the thread's.
+        if isDesk, browser?.projectDeskStorage?.showsOnlyPanel == true { return threadPane?.focusComposer() ?? () }
         guard let pane = view, pane.mode == .chat, pane.window != nil else { return }
         browserWindowFocus(pane.composer)
     }
@@ -538,7 +649,7 @@ final class AgentPaneController {
     /// (#1745) One width for every window: another window's drag or double click (the shared setting) moves this pane
     /// too (it used to change only when the pane was opened again). Not during this window's own drag.
     private func followSharedWidth() {
-        guard isOpen, let root = browser?.rootView, !root.agentPaneDivider.isDragging else { return }
+        guard isOpen, !isThreadPane, let root = browser?.rootView, !root.agentPaneDivider.isDragging else { return }
         root.agentPaneWidth = AereSettings.shared.agentPaneWidth
     }
 
@@ -559,6 +670,18 @@ final class AgentPaneController {
 
     func refreshAll() {
         guard let pane = view else { return }
+        if isThreadPane {
+            guard let chat else { return }
+            pane.mode = .chat
+            pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
+            pane.plan.show(chat.plan)
+            refreshPhase()
+            refreshEmpty()
+            showPermissionCard()
+            refreshChips()
+            refreshUsage()
+            return
+        }
         if !AereSettings.shared.agentsEnabled {
             pane.mode = .unavailable
             pane.offersTurnOn = true
@@ -758,7 +881,10 @@ final class AgentPaneController {
         let ticking = running || chats.contains { $0.isRunning }
         if ticking, statusTimer == nil {
             statusTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refreshPhase() }
+                MainActor.assumeIsolated {
+                    guard let self, !self.isThreadPane || self.view?.window != nil else { return }
+                    self.refreshPhase()
+                }
             }
         } else if !ticking {
             statusTimer?.invalidate()
@@ -944,8 +1070,8 @@ final class AgentPaneController {
         }
         chat.isOnScreen = { [weak self, weak chat] in
             guard let self, let chat else { return false }
-            return chat === self.chat && self.isOpen && (self.browser?.window?.isVisible ?? false)
-                && (!self.isInTab || (self.browser?.isShowingAgentChat ?? false))
+            if let pane = self.threadPane, pane.chat === chat { return pane.isChatInView }
+            return chat === self.chat && self.isChatInView
         }
         chats.append(chat)
         chat.onChange = { [weak self, weak chat] change in
@@ -953,7 +1079,10 @@ final class AgentPaneController {
             if chat === self.chat { self.chatChanged(change) } else { self.otherChatChanged(chat, change) }
             if case .phase = change { ProjectSpaces.changed() } else if case .permission = change { ProjectSpaces.changed() }
         }
-        if shows {
+        if shows, !isNewChatBox, belongsInPanel(chat) {
+            // A project's thread opens in its panel; the coordinator stays where it is.
+            showInPanel(chat)
+        } else if shows {
             select(chat)
             view.map { browserWindowFocus($0.composer) }
         } else {
@@ -975,6 +1104,12 @@ final class AgentPaneController {
     /// (Project Spaces, step 2) Shows `chat` in this window's pane (opening it, or its tab), waking it if it rests.
     func show(_ chat: AgentPaneChat) {
         guard chats.contains(where: { $0 === chat }) else { return }
+        // (2026-12-16) On a project's page its threads open in the panel: the chat side is strictly the coordinator's.
+        if belongsInPanel(chat) {
+            if let browser, !browser.isShowingAgentChat { browser.showAgentChatTab() }
+            return showInPanel(chat)
+        }
+        if isDesk, chat.isCoordinator { browser?.setProjectPanelExpanded(false) }
         if isInTab, let browser {
             if !browser.isShowingAgentChat { browser.showAgentChatTab() }
         } else if !isOpen {
@@ -1010,6 +1145,8 @@ final class AgentPaneController {
         if let chat, !chats.contains(where: { $0 === chat }) { return }
         let changed = chat !== self.chat
         self.chat = chat
+        // One chat, one view: what comes here leaves the panel.
+        if let chat, threadPane?.chat === chat { closePanelThread() }
         if changed {
             chipsOn = pickedSelection != nil && chat != nil ? [.selection] : []
             resetHistory()
@@ -1082,6 +1219,7 @@ final class AgentPaneController {
                 select(nil)
             }
         } else {
+            if threadPane?.chat === chat { closePanelThread() }  // back to the list
             refreshStrip()
         }
         refreshSessions()
@@ -1156,7 +1294,7 @@ final class AgentPaneController {
 
     /// The strip shows whenever the window has a chat (its × is how a chat ends; New Chat keeps it going).
     private func refreshStrip() {
-        guard let pane = view else { return }
+        guard let pane = view, !isThreadPane else { return }
         // (PR 97 review) Not on a project's page or its threads: the threads panel beside them replaces the strip.
         let inProject = chat?.projectSpaceID != nil && browser?.openProject?.id == chat?.projectSpaceID
         // (2026-12-16) Only the empty new chat box: nothing to switch to or close (its × only made another box).
@@ -1177,6 +1315,7 @@ final class AgentPaneController {
 
     /// A chat that isn't on screen changed: only its chip (and the window's clock) follow.
     private func otherChatChanged(_ chat: AgentPaneChat, _ change: AgentPaneChat.Change) {
+        if let threadPane, threadPane.chat === chat { threadPane.chatChanged(change) }
         switch change {
         case .phase, .permission:
             refreshStrip()
@@ -1404,6 +1543,7 @@ final class AgentPaneController {
     /// where the chat works. When that menu is open, it follows the folder check (a git project gains "Its own copy").
     /// While a picked folder is checked (is it a git project?), the header line says so: there is no chip to spin.
     private func refreshWorkplaceMenu() {
+        guard !isThreadPane else { return }
         let inNewBox = chat.map { $0.isNewChat && $0.entries.isEmpty && $0.projectSpaceID == nil } ?? false
         if let pane = view {
             if inNewBox, workplacePickerIsChecking, let name = nextWorkplace.folderName {
@@ -1652,6 +1792,11 @@ final class AgentPaneController {
                             heading: elsewhere ? "The coordinator is open in another window. Click the project to go there." : nil)
             return
         }
+        if isThreadPane {
+            // A thread that says nothing yet is an empty transcript, never a new chat box.
+            pane.showsEmpty = false
+            return
+        }
         let wasEmpty = pane.showsEmpty
         // (2026-12-16) A chat that starts with a message waiting (a thread continued with another agent, a hand-off) is
         // not an empty box: without this the composer jumped up under "What should we work on?" until it was sent.
@@ -1847,8 +1992,12 @@ final class AgentPaneController {
     /// The rings (the pane's and, on a project's page, its header's) and an open Inkwell menu show the chat's usage now.
     private func refreshUsage() {
         guard let pane = view else { return }
-        pane.usageButton.show(chat?.usage)
-        browser?.projectDeskStorage?.header.usageButton.show(chat?.usage)
+        if isThreadPane {
+            browser?.projectDeskStorage?.threadsPanel.threadBar.showUsage(chat?.usage)
+        } else {
+            pane.usageButton.show(chat?.usage)
+            browser?.projectDeskStorage?.header.usageButton.show(chat?.usage)
+        }
         if openMenuName == "usage" {
             if chat == nil { pane.closeMenu() } else { reopenMenu("usage") }
         }
@@ -1986,9 +2135,12 @@ final class AgentPaneController {
     /// chat continues in a new chat with it.
     func agentPicked(_ kind: AgentPaneAgentKind) {
         guard let chat, kind != chat.choice.kind,
-              let choice = readyChoices.first(where: { $0.kind == kind }) ?? knownChoices.first(where: { $0.kind == kind && $0.isAvailable })
+              let choice = readyChoices.first(where: { $0.kind == kind })
+                ?? (host?.knownChoices ?? knownChoices).first(where: { $0.kind == kind && $0.isAvailable })
         else { return }
-        if chat.isNewChat || chat.isNewCoordinatorBox {
+        if isThreadPane {
+            host?.switchAgent(of: chat, to: choice)
+        } else if chat.isNewChat || chat.isNewCoordinatorBox {
             restartNewChat(with: choice)
         } else {
             switchAgent(of: chat, to: choice)
@@ -2453,7 +2605,7 @@ final class AgentPaneController {
     // MARK: Other agents' sessions
 
     private func refreshSessions() {
-        guard let pane = view else { return }
+        guard let pane = view, !isThreadPane else { return }
         guard AereSettings.shared.agentsEnabled else {
             pane.setExternalRows([])
             return
@@ -2898,7 +3050,8 @@ enum AgentPaneFeature {
         // (Project Spaces, step 1) The pane shows the chat whose tab it is.
         if owner === browser, let chat = browser.agentPaneController.chats.first(where: { $0.openSessionID == request.sessionID }),
            chat !== browser.agentPaneController.chat {
-            browser.agentPaneController.select(chat)
+            let pane = browser.agentPaneController
+            if pane.belongsInPanel(chat) { pane.showInPanel(chat, focuses: false) } else { pane.select(chat) }
         }
         if !(AereLaunchOptions.current.isXCTestHost || AereLaunchOptions.current.isUITesting), let window = browser.window {
             window.makeKeyAndOrderFront(nil)

@@ -1106,6 +1106,10 @@ final class AgentPaneTranscriptView: NSScrollView {
     var onCardWords: ((AgentPaneCard, [String]) -> Void)?
     static let rowGap: CGFloat = 10
     static let inset: CGFloat = 14
+    /// (2026-12-16, project page like Claude Projects) Where the rows go across a scroll view wider than them: the
+    /// wheel works, and the scroller sits, in the margins too. Nil: the whole width, inset.
+    var column: Column? { didSet { if column != oldValue { needsLayout = true } } }
+    struct Column: Equatable { var x: CGFloat; var width: CGFloat }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1209,18 +1213,22 @@ final class AgentPaneTranscriptView: NSScrollView {
         return row
     }
 
-    private var rowWidth: CGFloat { max(60, contentSize.width - 2 * Self.inset) }
+    private var rowX: CGFloat { column.map { max(0, $0.x) } ?? Self.inset }
+    private var rowWidth: CGFloat {
+        guard let column else { return max(60, contentSize.width - 2 * Self.inset) }
+        return max(60, min(column.width, contentSize.width - rowX))
+    }
 
     private func place() {
-        let width = rowWidth
+        let width = rowWidth, x = rowX
         var y: CGFloat = Self.inset
         for (index, row) in rows.enumerated() {
-            let frame = NSRect(x: Self.inset, y: y, width: width, height: heights[index])
+            let frame = NSRect(x: x, y: y, width: width, height: heights[index])
             if row.frame != frame { row.frame = frame }
             y += heights[index] + Self.rowGap
         }
         if !working.isHidden {
-            let frame = NSRect(x: Self.inset, y: y, width: width, height: AgentPaneWorkingView.height)
+            let frame = NSRect(x: x, y: y, width: width, height: AgentPaneWorkingView.height)
             if working.frame != frame { working.frame = frame }
             y += AgentPaneWorkingView.height + Self.rowGap
         }
@@ -1238,7 +1246,8 @@ final class AgentPaneTranscriptView: NSScrollView {
     /// (2026-12-14) Whether the end was in view before the last change of size (a permission card or the plan coming
     /// up shrinks the transcript from below: the end stays in view, not under the card).
     private var followAfterResize: Bool?
-    private var laidOutHeight: CGFloat = 0
+    private var laidOutSize: NSSize = .zero
+    private var laidOutX: CGFloat = 0
 
     override func setFrameSize(_ newSize: NSSize) {
         let heightChanges = newSize.height != frame.height
@@ -1252,15 +1261,18 @@ final class AgentPaneTranscriptView: NSScrollView {
         let width = rowWidth
         let pending = followAfterResize
         followAfterResize = nil
-        let heightChanged = abs(contentSize.height - laidOutHeight) > 0.5
-        laidOutHeight = contentSize.height
+        let size = contentSize
+        // The same column somewhere else (the panel was dragged): the rows only move.
+        let moved = abs(size.height - laidOutSize.height) > 0.5 || abs(size.width - laidOutSize.width) > 0.5 || rowX != laidOutX
+        laidOutSize = size
+        laidOutX = rowX
         if abs(width - laidOutWidth) > 0.5 {
             laidOutWidth = width
             let follow = pending ?? isAtBottom
             heights = rows.map { $0.height(forWidth: width) }
             place()
             if follow { scrollToBottom() }
-        } else if heightChanged {
+        } else if moved {
             place()
             if pending ?? false { scrollToBottom() }
         }

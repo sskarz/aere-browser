@@ -533,7 +533,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (2026-12-12) The agent chat's row: its × closes the chat (it reopens where it left off next time).
         // (Project Spaces, step 1) Like the pane's ×: chats that were talked in go on (and rest when idle).
         if id == agentChatRowID {
-            // (2026-12-16) ⌘W on a project's page closes the project, as its header's × does.
+            // (2026-12-16) ⌘W on a project's page closes the project (its header has no ×).
             if showsProjectPage { return openProjectPage(nil) }
             agentPaneController.putAway(animated: false)
             return
@@ -856,7 +856,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (Ink Nudge) A back / forward swipe in progress ends without going anywhere.
         if historySwipe.abort() { return true }
         // (M18 Phase 5) A running Agent-pane turn stops when the pane has the focus or asks a permission question.
-        if hasAgentPaneController, agentPaneController.handleEscape() { return true }
+        if hasAgentPaneController, agentPaneController.escapePressed() { return true }
         // (M16d) A link preview card closes first.
         if linkPreviews.dismissOnEscape() { return true }
         if askCopyCardTakesEscape, dismissAskCopyCard() { return true }
@@ -3133,7 +3133,7 @@ extension BrowserWindowController: BrowserShortcutHandling {
         if case .flipProjectSide = shortcut, projectSide == nil { return false }
         // (Agent experience PR A) ⌥⌘P and ⌥⌘F mean something only on a project's page.
         if shortcut == .toggleProjectPanel || shortcut == .searchThreads, !showsProjectPage { return false }
-        // (Agent experience PR A) ⌘[ in a project's thread: back to its coordinator.
+        // (Agent experience PR A) ⌘[ with a thread open in a project's panel: back to the panel's list.
         if case .back = shortcut, projectPageBack() { return true }
         if hasNoPageSelected, shortcut.actsOnSelectedPage {
             ignoredPageRequests += 1
