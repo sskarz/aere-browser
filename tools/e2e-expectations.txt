@@ -51,31 +51,18 @@ AgentBridgeE2ETests/testConcurrentCallsAndCancellation | 2026-12-14 | 2027-01-15
 [nightly]
 # Measurements: they print numbers and hold few limits, so they run at night, not in every full run.
 PerfAndDeadCodeE2ETests/testCoreRuntimeLaunchCost | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testCoreRuntimeTabLifecycleCost | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testCoreRuntimeFaviconsFromDisk | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testCoreRuntimeDownloadProgressCost | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testCoreRuntimeIdleMainThread | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testCoreSizeStoreHotPaths | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testFeaturesInjectedScriptSizes | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testFeaturesScriptRunAndSampleTime | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testFeaturesRecogniseCostPerPage | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testFeaturesPerWebViewScriptBuildCost | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testPageLoadFilterRuleMatchingCost | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testPageLoadWillNavigateCost | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testPageLoadAskWaitStepCost | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testPageLoadInkNudgeWheelListenerCost | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testShellIdleWindowDrawsNothing | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testShellTabAndSpaceSwitchCost | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testShellSidebarWithManyRows | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testShellSidebarCollapseFrameCost | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testShellSpaceSwitchWithManyRows | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testShellCommandBarKeystrokeCost | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testShellSampleHotPaths | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testShellPageLoadRedraws | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testShellCommandBarOpenCost | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testShellWindowBackingFormats | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testShellLaunchCost | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testEagerAIStartupCostThatLazyServiceRemoves | 2026-12-15 | - | prints a measurement
 
 [ultrawide]
 

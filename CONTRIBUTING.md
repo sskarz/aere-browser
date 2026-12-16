@@ -23,7 +23,7 @@ tools/e2e.sh -only-testing:"Aere BrowserE2ETests/<FeatureClass>"
 
 **Before every merge, run `tools/e2e.sh --premerge`** (the unit tests and the E2E tests that matter most to your change, under 3 minutes after the build). When it says the change reaches the whole app, run the full suite too: `tools/unit.sh` and `tools/e2e.sh --workers 3`. The full suite also runs at night and before every release. `tools/e2e.sh --changed` picks E2E classes only; it never covers the unit tests.
 
-**Never run the `Aere BrowserUITests` target.** XCUITest puts macOS in Automation Mode and takes over your mouse and keyboard; `tools/e2e.sh` refuses it.
+**Never add XCUITest tests.** XCUITest puts macOS in Automation Mode and takes over your mouse and keyboard.
 
 Debug builds are **"Aere Browser Dev"** (own bundle id, storage and icon), so they never touch a Release install.
 

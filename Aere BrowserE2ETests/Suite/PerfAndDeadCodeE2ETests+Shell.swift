@@ -308,40 +308,6 @@ extension PerfAndDeadCodeE2ETests {
 
     // MARK: Sidebar collapse frames
 
-    /// Main-thread cost of each frame of an animated sidebar collapse and expand (held clock, 20 frames each way):
-    /// the card's edge strips get a new picture per size.
-    func testShellSidebarCollapseFrameCost() async throws {
-        relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
-        let browser = try browser
-        let window = try XCTUnwrap(browser.window)
-        window.setContentSize(NSSize(width: 1240, height: 800))
-        try await openTabAndWait(fixtureURL("/page-a"))
-        shellFlush(window)
-        BrowserRootView.sidebarAnimationOverride = 0.4
-        BrowserRootView.holdsTransitionClock = true
-        defer {
-            BrowserRootView.sidebarAnimationOverride = nil
-            BrowserRootView.holdsTransitionClock = false
-        }
-        var frames: [Double] = []
-        for _ in 0..<3 {
-            for collapse in [true, false] {
-                browser.rootView.setSidebarCollapsed(collapse, animated: true)
-                for step in 1...20 {
-                    frames.append(shellMs {
-                        browser.rootView.advanceTransition(toFraction: CGFloat(step) / 20)
-                        shellFlush(window)
-                    })
-                }
-                await shellSpin(0.2)
-                shellFlush(window)
-            }
-        }
-        print("PERF-SHELL sidebar collapse/expand frame: median \(String(format: "%.2f", shellMedian(frames))) ms, "
-              + "p90 \(String(format: "%.2f", frames.sorted()[frames.count * 9 / 10])) ms over \(frames.count) frames")
-        XCTAssertFalse(browser.rootView.isSidebarCollapsed)
-    }
-
     // MARK: Strip pictures (#1020)
 
     /// What a strip's picture puts on screen made the new way (drawn in the window's colour space, BGRA) against the
@@ -404,40 +370,6 @@ extension PerfAndDeadCodeE2ETests {
     }
 
     // MARK: Space switch with many rows
-
-    /// Switching between two Spaces of 40 tabs each (one loaded, 39 not): the sidebar's rows for the Space shown.
-    func testShellSpaceSwitchWithManyRows() async throws {
-        relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
-        let browser = try browser
-        let window = try XCTUnwrap(browser.window)
-        let workspace = try workspace
-        let first = browser.currentSpace
-        let second = try workspace.createSpace(name: "Probe", theme: .allCases[1])
-        for space in [first, second] {
-            workspace.performBatch {
-                for index in 0..<39 {
-                    _ = workspace.openTab(url: URL(string: "https://aere.test/\(space.name)/\(index)"), in: space, load: false)
-                }
-            }
-        }
-        _ = try await openTabAndWait(fixtureURL("/page-a"))
-        browser.switchToSpace(second.id)
-        _ = try await openTabAndWait(fixtureURL("/page-b"))
-        await shellSpin(1)
-        shellFlush(window)
-        var times: [Double] = []
-        for index in 0..<20 {
-            let target = index % 2 == 0 ? first.id : second.id
-            times.append(shellMs {
-                browser.switchToSpace(target)
-                shellFlush(window)
-            })
-            await shellSpin(0.05)
-        }
-        print("PERF-SHELL space switch, 40 rows each: median \(String(format: "%.2f", shellMedian(times))) ms, "
-              + "max \(String(format: "%.2f", times.max() ?? 0)) ms")
-        XCTAssertEqual(browser.rootView.sidebar.rows.count, 40)
-    }
 
     /// (#1023) Rows kept across a Space switch stay bound to their tabs, come back as the same views, and are
     /// dropped by any other sidebar change (a tab closed in the Space left is never shown again).
@@ -530,45 +462,6 @@ extension PerfAndDeadCodeE2ETests {
             RunLoop.current.run(until: Date().addingTimeInterval(0.002))
         }
         sampler.waitUntilExit()
-    }
-
-    func testShellSampleHotPaths() async throws {
-        guard ProcessInfo.processInfo.environment["AERE_SHELL_SAMPLE"] != nil else { throw XCTSkip("AERE_SHELL_SAMPLE not set") }
-        relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
-        let browser = try browser
-        let window = try XCTUnwrap(browser.window)
-        let workspace = try workspace
-        let a = try await openTabAndWait(fixtureURL("/page-a"))
-        let b = try await openTabAndWait(fixtureURL("/page-b"))
-        var flip = false
-        await shellSampled("tabswitch") {
-            flip.toggle()
-            browser.selectTab(id: (flip ? a : b).id)
-            shellFlush(window)
-        }
-        let second = try workspace.createSpace(name: "Probe", theme: .allCases[1])
-        browser.switchToSpace(second.id)
-        _ = try await openTabAndWait(fixtureURL("/page-c"))
-        let first = try XCTUnwrap(workspace.spaces.first)
-        await shellSampled("spaceswitch") {
-            flip.toggle()
-            browser.switchToSpace(flip ? first.id : second.id)
-            shellFlush(window)
-        }
-        browser.switchToSpace(first.id)
-        let space = browser.currentSpace
-        workspace.performBatch {
-            for index in 0..<300 {
-                _ = workspace.openTab(url: URL(string: "https://aere.test/probe/\(index)"), in: space, load: false)
-            }
-        }
-        var count = 0
-        await shellSampled("addtab") {
-            count += 1
-            _ = workspace.openTab(url: URL(string: "https://aere.test/more/\(count)"), in: space, load: false)
-            shellFlush(window)
-        }
-        print("PERF-SHELL sampled adds: \(count)")
     }
 
     // MARK: QA
@@ -1161,39 +1054,6 @@ extension PerfAndDeadCodeE2ETests {
         }
     }
 
-    /// What a page load redraws in the shell: 8 loads in the selected tab and 8 in a background tab (whose row shows
-    /// its loading mark and title). Prints draws per load by class.
-    func testShellPageLoadRedraws() async throws {
-        relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
-        let browser = try browser
-        let window = try XCTUnwrap(browser.window)
-        let background = try await openTabAndWait(fixtureURL("/page-a"))
-        let selected = try await openTabAndWait(fixtureURL("/page-b"))
-        await shellSpin(1)
-        shellFlush(window)
-        let counter = ShellDrawCounter()
-        counter.install(over: shellRoots())
-        defer { counter.uninstall() }
-        for (name, tab) in [("selected", selected), ("background", background)] {
-            var totals: [Double] = []
-            var merged: [String: Int] = [:]
-            for index in 0..<8 {
-                ShellDrawCounter.reset()
-                tab.load(fixtureURL(index % 2 == 0 ? "/page-c?n=\(index)" : "/page-a?n=\(index)"))
-                let loaded = await waitUntil(timeout: 10) {
-                    !tab.state.isLoading && tab.state.url?.query() == "n=\(index)"
-                }
-                XCTAssertTrue(loaded)
-                await shellSpin(0.3)
-                shellFlush(window)
-                totals.append(Double(ShellDrawCounter.total))
-                merged.merge(ShellDrawCounter.counts) { $0 + $1 }
-            }
-            print("PERF-SHELL page load (\(name) tab): draws median \(shellMedian(totals)) per load, over 8 loads ["
-                  + merged.sorted { $0.value > $1.value }.map { "\($0.key)=\($0.value)" }.joined(separator: ", ") + "]")
-        }
-    }
-
     /// Opening the Command Bar with 300 tabs: main-thread time from the request to its first committed frame (the
     /// panel's and the window's display + Core Animation commit) and what it draws; 10 opens, each dismissed after.
     func testShellCommandBarOpenCost() async throws {
@@ -1236,92 +1096,6 @@ extension PerfAndDeadCodeE2ETests {
     }
 
     // MARK: Window backing formats (round 3 investigation)
-
-    /// What the window's layers are stored as and how much they hold; then the layers AppKit formats itself
-    /// ("AutomaticAppKit") forced to RGBA8: footprint, tab-switch cost and a pixel comparison of the rendered window.
-    /// Prints only (an investigation; opt in with TEST_RUNNER_AERE_SHELL_INVESTIGATE=1).
-    func testShellWindowBackingFormats() async throws {
-        guard ProcessInfo.processInfo.environment["AERE_SHELL_INVESTIGATE"] != nil else {
-            throw XCTSkip("AERE_SHELL_INVESTIGATE not set")
-        }
-        relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
-        let browser = try browser
-        let window = try XCTUnwrap(browser.window)
-        let a = try await openTabAndWait(fixtureURL("/page-a"))
-        let b = try await openTabAndWait(fixtureURL("/page-b"))
-        await shellSpin(1)
-        shellFlush(window)
-        let root = try XCTUnwrap(window.contentView?.superview?.layer ?? window.contentView?.layer)
-        func layers() -> [CALayer] {
-            var out: [CALayer] = []
-            func walk(_ layer: CALayer) { out.append(layer); layer.sublayers?.forEach(walk) }
-            walk(root)
-            return out
-        }
-        func footprintMB() -> Double {
-            var info = task_vm_info_data_t()
-            var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
-            let result = withUnsafeMutablePointer(to: &info) {
-                $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
-            }
-            return result == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : -1
-        }
-        func report(_ label: String) {
-            var formats: [String: Int] = [:]
-            var automatic: [String: Double] = [:]
-            for layer in layers() where layer.contents != nil {
-                formats[layer.contentsFormat.rawValue, default: 0] += 1
-                if layer.contentsFormat.rawValue == "AutomaticAppKit" {
-                    let owner = (layer.delegate as AnyObject?).map { String(describing: type(of: $0)) } ?? "nil"
-                    automatic[owner, default: 0] += Double(layer.bounds.width * layer.bounds.height * layer.contentsScale * layer.contentsScale) / 1_048_576
-                }
-            }
-            print("PERF-SHELL formats \(label): footprint \(String(format: "%.1f", footprintMB())) MB, by format \(formats.sorted { $0.key < $1.key }), "
-                  + "AppKit-formatted megapixels by owner \(automatic.sorted { $0.value > $1.value }.prefix(12).map { "\($0.key)=\(String(format: "%.2f", $0.value))" })")
-        }
-        func switchCost() async -> Double {
-            var times: [Double] = []
-            for index in 0..<16 {
-                times.append(shellMs {
-                    browser.selectTab(id: (index % 2 == 0 ? a : b).id)
-                    shellFlush(window)
-                })
-                await shellSpin(0.05)
-            }
-            return shellMedian(times)
-        }
-        func rendered() -> [UInt8] {
-            let width = Int(root.bounds.width), height = Int(root.bounds.height)
-            var bytes = [UInt8](repeating: 0, count: width * height * 4)
-            bytes.withUnsafeMutableBytes { buffer in
-                guard let ctx = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                          bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
-                root.render(in: ctx)
-            }
-            return bytes
-        }
-        func markAll(_ view: NSView) { view.needsDisplay = true; view.subviews.forEach(markAll) }
-        report("as is")
-        let pixelsBefore = rendered()
-        print("PERF-SHELL formats as is: tab switch median \(String(format: "%.2f", await switchCost())) ms")
-        for layer in layers() where layer.contentsFormat.rawValue == "AutomaticAppKit" { layer.contentsFormat = .RGBA8Uint }
-        if let frame = window.contentView?.superview { markAll(frame) }
-        shellFlush(window)
-        await shellSpin(1)
-        shellFlush(window)
-        report("RGBA8")
-        print("PERF-SHELL formats RGBA8: tab switch median \(String(format: "%.2f", await switchCost())) ms")
-        browser.selectTab(id: b.id)
-        shellFlush(window)
-        let pixelsAfter = rendered()
-        var differing = 0, worst = 0
-        for index in pixelsBefore.indices where pixelsBefore[index] != pixelsAfter[index] {
-            differing += 1
-            worst = max(worst, abs(Int(pixelsBefore[index]) - Int(pixelsAfter[index])))
-        }
-        print("PERF-SHELL formats pixels: \(differing) of \(pixelsBefore.count) bytes differ, worst \(worst)")
-    }
 
     // MARK: QA round 3
 

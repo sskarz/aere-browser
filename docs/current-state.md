@@ -33,7 +33,7 @@ is open, and where the details live. It does not repeat the details: follow the 
 - **Commits:** local commits on `main`; the owner pushes.
 - **Tests never take over the owner's desktop:**
   - Run E2E only through `tools/e2e.sh [--slot N] [-only-testing:"Aere BrowserE2ETests/<Class>"]`.
-  - Never run `Aere BrowserUITests` (XCUITest takes over the mouse and keyboard).
+  - No XCUITest tests (they take over the mouse and keyboard).
   - Never launch an app on the owner's screen "to look at it". Tests write snapshots to `/tmp/aere-e2e-snapshots/`.
 - **Rounds:** each request from the owner is a round. Big rounds are split into areas with written file ownership, each built in its own worktree and slot, reviewed, then attacked by adversarial E2E tests; areas are merged one at a time, each after `tools/e2e.sh --premerge`; the full suite runs at night and before every release. Small changes are done directly.
 - **Every round ends with:**
