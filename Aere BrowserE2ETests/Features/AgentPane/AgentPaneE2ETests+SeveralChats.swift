@@ -417,7 +417,9 @@ extension AgentPaneE2ETests {
 
         // Nothing changed: closing the chat removes the copy and its branch.
         AgentPaneController.testCopyAnswer = false
-        paneClick(try paneFind("aere.agentPane.chatClose", in: window), in: window)  // an empty chat ends
+        // (2026-12-16) A lone new chat box has no × of its own in the strip: the pane's × ends it.
+        XCTAssertFalse(pane.showsChatStrip)
+        paneClick(try paneFind("aere.agentPane.close", in: window), in: window)
         let gone = await waitUntil(timeout: 10) { !FileManager.default.fileExists(atPath: copy.path) }
         XCTAssertTrue(gone, "the unused copy went")
         // The branch goes right after the folder (`git worktree remove`, then `git branch -d`): wait for it too.
@@ -427,6 +429,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(branchGone, "its branch too")
 
         // A copy with uncommitted changes is kept when the person says so.
+        XCTAssertTrue(panePressShortcut(in: window))
         try await panePickAgent(.claude, window: window)
         _ = await waitUntil(timeout: 20) { panes.chat?.phase == .ready }
         let second = try XCTUnwrap(panes.chat)

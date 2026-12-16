@@ -126,6 +126,11 @@ nonisolated final class AgentPaneDeferredClient: AgentChatClient, @unchecked Sen
         return try await client.listSessions(cursor: cursor)
     }
 
+    func deleteSession(_ id: String) async throws {
+        guard let client = current else { throw AgentChatError.notReady("The agent hasn't started yet.") }
+        try await client.deleteSession(id)
+    }
+
     func loadSession(_ id: String, cwd: String?, options: AgentChatSessionOptions) async throws -> String {
         guard let client = current else { throw AgentChatError.notReady("The agent hasn't started yet.") }
         // (Session history) An Aere chat's temporary folder that is gone is made again for the reopened session

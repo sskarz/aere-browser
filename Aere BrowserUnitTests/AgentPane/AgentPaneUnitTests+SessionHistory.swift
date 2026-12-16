@@ -41,3 +41,54 @@ extension AgentPaneUnitTests {
         XCTAssertFalse(AgentPaneChat.isMissingSession(AgentChatError.closed))
     }
 }
+
+/// (2026-12-16) "Delete Chat…": the agents delete one of their own sessions through their own API (ACP `session/delete`
+/// when advertised, Codex `thread/delete`); one without it is never asked.
+extension AgentPaneUnitTests {
+    func testAgentsDeleteTheirOwnSessionsThroughTheirOwnAPI() async throws {
+        let scratch = try makeScratch()
+        let store = scratch.folder.appendingPathComponent("sessions.json").path
+
+        // ACP, advertising sessionCapabilities.delete.
+        let (acp, _, info) = try await startFake(["--sessions", store], scratch: scratch)
+        XCTAssertTrue(info.canDeleteSessions)
+        let listed = try await acp.listSessions(cursor: nil).sessions  // (XCTUnwrap's autoclosure can't await)
+        let id = try XCTUnwrap(listed.first?.id)
+        try await acp.deleteSession(id)
+        let left = try await acp.listSessions(cursor: nil).sessions
+        XCTAssertFalse(left.contains { $0.id == id }, "it no longer lists the session")
+        try await acp.deleteSession("never-was")  // already gone: a success, as the spec says
+        await acp.close()
+
+        // ACP without the capability: never asked.
+        let (plain, _, plainInfo) = try await startFake(["--sessions", store, "--no-delete"], scratch: scratch)
+        XCTAssertFalse(plainInfo.canDeleteSessions)
+        do {
+            try await plain.deleteSession("anything")
+            XCTFail("an agent that doesn't advertise delete is never asked")
+        } catch {
+            XCTAssertEqual(error as? AgentChatError, .protocolError("This agent can't delete its sessions."))
+        }
+        await plain.close()
+
+        // Codex: thread/delete.
+        let (codex, _, codexInfo) = try await startFake(codex: true, ["--sessions", store], scratch: scratch)
+        XCTAssertTrue(codexInfo.canDeleteSessions)
+        let listedThreads = try await codex.listSessions(cursor: nil).sessions
+        let thread = try XCTUnwrap(listedThreads.first { $0.id.hasPrefix("thr-") }?.id)
+        try await codex.deleteSession(thread)
+        let threads = try await codex.listSessions(cursor: nil).sessions
+        XCTAssertFalse(threads.contains { $0.id == thread })
+        await codex.close()
+
+        // An older Codex without thread/delete: said as "can't delete".
+        let (old, _, _) = try await startFake(codex: true, ["--sessions", store, "--no-delete"], scratch: scratch)
+        do {
+            try await old.deleteSession("thr-9")
+            XCTFail("Method not found")
+        } catch {
+            XCTAssertEqual(error as? AgentChatError, .protocolError("This agent can't delete its sessions."))
+        }
+        await old.close()
+    }
+}

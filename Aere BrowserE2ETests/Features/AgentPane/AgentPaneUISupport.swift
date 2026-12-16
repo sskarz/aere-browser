@@ -56,7 +56,9 @@ final class FakePaneChatClient: AgentChatClient {
     private(set) var listCalls = 0
     /// (History fix) `listSessions` gets no answer while this is set (until the client closes).
     var listHangs = false
-    private var sessionCounter = 0
+    /// Shared by every fake: no two chats ever have the same session id, as with the real agents. (2026-12-16) Counted per
+    /// client, the new chat box had the id of the chat just closed, and the sidebar took that chat for open.
+    private static var sessionCounter = 0
 
     /// Whether it promises a `.turnEnded` marker (it never sends one; only the promise is read).
     nonisolated let sendsTurnEnded: Bool
@@ -93,9 +95,22 @@ final class FakePaneChatClient: AgentChatClient {
         guard !closed else { throw AgentChatError.closed }
         if let startError { throw startError }
         started = true
-        return AgentChatAgentInfo(name: "fake-\(kind.rawValue)", version: "1.0", acceptsImages: acceptsImages,
-                                  acceptsEmbeddedContext: acceptsEmbeddedContext,
-                                  canListSessions: history != nil, canLoadSessions: history != nil)
+        var info = AgentChatAgentInfo(name: "fake-\(kind.rawValue)", version: "1.0", acceptsImages: acceptsImages,
+                                      acceptsEmbeddedContext: acceptsEmbeddedContext,
+                                      canListSessions: history != nil, canLoadSessions: history != nil)
+        info.canDeleteSessions = history != nil && deletesSessions
+        return info
+    }
+
+    /// (2026-12-16) Whether it deletes its own sessions (with a history), and the ids it was asked to delete.
+    var deletesSessions = true
+    private(set) var deletedSessions: [String] = []
+
+    func deleteSession(_ id: String) async throws {
+        guard !closed else { throw AgentChatError.closed }
+        guard history != nil, deletesSessions else { throw AgentChatError.protocolError("This agent can't delete its sessions.") }
+        deletedSessions.append(id)
+        history?.removeAll { $0.id == id }
     }
 
     func newSession(_ options: AgentChatSessionOptions) async throws -> String {
@@ -103,8 +118,8 @@ final class FakePaneChatClient: AgentChatClient {
         sessionOptions = options
         if !offeredOptions.isEmpty { emit(.configOptions(offeredOptions)) }
         if !offeredCommands.isEmpty { emit(.commands(offeredCommands)) }
-        sessionCounter += 1
-        return history == nil ? "fake-session-1" : "fake-\(kind.rawValue)-new-\(sessionCounter)"
+        Self.sessionCounter += 1
+        return history == nil ? "fake-session-1" : "fake-\(kind.rawValue)-new-\(Self.sessionCounter)"
     }
 
     func listSessions(cursor: String?) async throws -> AgentChatSessionPage {
@@ -421,6 +436,9 @@ final class FakePaneLauncher: AgentPaneLaunching {
     /// (Session history) The earlier chats each kind's clients list (none: the agent can't list or reopen).
     var historyByKind: [AgentPaneAgentKind: [AgentChatSessionSummary]] = [:]
     var replay: [String: [(user: String, agent: String)]] = [:]
+    /// (2026-12-16) Agents whose clients can't delete their sessions; the sessions any client was asked to delete.
+    var keepsSessionsKinds: Set<AgentPaneAgentKind> = []
+    var deletedSessions: [String] { clients.flatMap(\.deletedSessions) }
 
     /// Set: a reopened session's replay stays half-way (what the pane shows meanwhile).
     var holdsLoads = false {
@@ -515,6 +533,7 @@ final class FakePaneLauncher: AgentPaneLaunching {
         client.acceptsImages = imagesByKind.contains(kind)
         client.offeredCommands = commandsByKind[kind] ?? []
         client.history = historyByKind[kind]
+        client.deletesSessions = !keepsSessionsKinds.contains(kind)
         client.replay = replay
         client.heldLoad = { [weak self] in await self?.waitWhileLoadsAreHeld() }
         client.loadFailsAfterReplay = loadsFailAfterReplay

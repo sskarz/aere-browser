@@ -610,6 +610,8 @@ final class AereAppController {
         // (Agent experience PR B) Deletes still in their 8 s Undo become final before the store closes: after the agents
         // ended (nothing writes in their copies any more), and waited for (their files go on background queues).
         ProjectDeletion.finishAll()
+        // (2026-12-16) Deleted chats still in their Undo time are forgotten now; their agents are asked at the next launch.
+        AgentChatRemoval.finishAllForQuit()
         ProjectChatStore.flushNow()
         ProjectInbox.flushNow()
         engine.downloads.prepareForTermination()
@@ -1507,6 +1509,11 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
             let carded = !controller.hasStartedLaunch
                 && InstallGreeter.startIfNeeded(options: controller.launchOptions) { controller.launch() }
             if !carded { controller.launch() }
+        }
+        // (2026-12-16) Chat deletes an agent still owes (Aere quit during the Undo, or the agent couldn't start), a little
+        // after launch so they never slow it down.
+        if !controller.launchOptions.isXCTestHost {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { AgentChatRemoval.resumeAgentDeletes() } }
         }
         #if AERE_DEV
         StateDump.listen { StateDump.json(windows: controller.orderedBrowserControllers, workspace: controller.workspace) }

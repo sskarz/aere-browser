@@ -922,6 +922,7 @@ final class AgentPaneChat {
             let info = try await client.start()
             guard phase == .starting else { return }
             agentInfo = info
+            AgentChatRemoval.noteAgent(choice.kind, deletesSessions: info.canDeleteSessions)
             let server = try launcher.mcpServer(for: handle.id)
             var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: model)
             options.additionalDirectories = workplace.realFolders
@@ -998,6 +999,8 @@ final class AgentPaneChat {
             agentSessionID = id
             keepKey(of: id)
             sessionOnDisk = reopened
+            // (2026-12-16) A closed chat opened again is one of the sidebar's Chats again.
+            if reopened { AgentPaneClosedChats.remove(id) }
             sessionCwd = await client.sessionWorkingDirectory() ?? (reopened ? resume?.cwd : workplace.workingFolder?.path)
             guard phase == .starting else { return }
             // Remembered only for an agent that can reopen it (else reopening the pane would just say it couldn't). A

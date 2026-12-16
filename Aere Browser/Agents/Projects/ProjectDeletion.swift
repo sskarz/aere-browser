@@ -457,6 +457,7 @@ enum ProjectDeletion {
     /// (Play-test) A row of the recent chats that belongs to a project or thread being deleted.
     static func isHidden(_ saved: AgentPaneLastChat) -> Bool {
         saved.spaceID.map { pending[$0] != nil } ?? false || pendingThreads.values.contains { $0.sessions.contains(saved.sessionID) }
+            || AgentChatRemoval.isPending(saved.sessionID)
     }
 
     /// The project of a thread, open or saved.

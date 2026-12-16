@@ -53,6 +53,7 @@ extension BrowserWindowController {
             self.popUpProjectMenu(menu, from: button)
         }
         section.onOpenChat = { [weak self] row in self?.openSidebarChat(row) }
+        section.chatMenu = { [weak self] row, view in self?.sidebarChatMenu(row, anchor: view) }
         section.onArchived = { [weak self] button in
             guard let self else { return }
             self.popUpProjectMenu(self.archivedProjectsMenu(), from: button)
@@ -302,6 +303,118 @@ extension BrowserWindowController {
             pane.recentPicked(AgentPaneRecentItem(kind: saved.kind, title: row.title, state: "", target: .saved(saved)))
         }
         reloadSidebar()
+    }
+
+    /// (2026-12-16) A Chats row's right-click menu: open it, close it (it leaves the list; nothing is deleted), or delete it
+    /// (from Aere, and from the agent's own history where the agent can).
+    func sidebarChatMenu(_ row: ProjectSectionModel.ChatRow, anchor: NSView?) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addAction("Open Chat", "aere.menu.chat.open") { [weak self] in self?.openSidebarChat(row) }
+        menu.addAction("Close Chat", "aere.menu.chat.close") { [weak self] in self?.closeSidebarChat(row) }
+        menu.addItem(.separator())
+        menu.addAction("Delete Chat…", "aere.menu.chat.delete") { [weak self, weak anchor] in
+            self?.deleteSidebarChat(row, anchor: anchor)
+        }
+        Self.lastProjectMenu = menu
+        return menu
+    }
+
+    /// "Close Chat" on a row: an open chat ends; either way it leaves the list (Recent, History and ⇧⌘T still have it).
+    func closeSidebarChat(_ row: ProjectSectionModel.ChatRow) {
+        switch row.id {
+        case .open(let key):
+            guard let chat = ProjectSpaces.chat(key), let owner = ProjectSpaces.controller(of: chat) else { return }
+            AgentChatRemoval.close(chat, in: owner, from: self)
+        case .recent(let saved):
+            AgentPaneClosedChats.add(saved.sessionID)
+            noteClosedAgentChat(saved)
+            ProjectSpaces.changed()
+        }
+    }
+
+    /// (Tests) Answers the delete confirm instead of showing it; the confirm shown last.
+    static var testChatDeleteAnswer: Bool?
+    static var lastChatDeleteConfirm: ProjectThreadDeleteConfirm?
+
+    /// "Delete Chat…": the in-place confirm on the row, then the row goes with 8 s to undo; then Aere forgets the chat and
+    /// its agent deletes it from its own history (AgentChatRemoval).
+    func deleteSidebarChat(_ row: ProjectSectionModel.ChatRow, anchor: NSView?) {
+        var open: AgentPaneChat?
+        let sessionID: String?
+        let profile: UUID?
+        switch row.id {
+        case .open(let key):
+            guard let chat = ProjectSpaces.chat(key) else { return }
+            open = chat
+            sessionID = chat.agentSessionID
+            profile = chat.profileID ?? currentSpace.profileID
+        case .recent(let saved):
+            sessionID = saved.sessionID
+            profile = saved.profileID
+        }
+        let kind = row.kind, title = row.title
+        let confirm = ProjectThreadDeleteConfirm(question: AgentChatRemoval.question(title: title, kind: kind),
+                                                 identifier: "aere.chatDelete")
+        Self.lastChatDeleteConfirm = confirm
+        let go = { [weak self, weak open] in
+            guard let self else { return }
+            // (Review) A chat the agent can't reopen (no saved record) can't come back: no Undo is offered for it, and it
+            // goes at once.
+            let undoable = AgentChatRemoval.canBringBack(sessionID: sessionID, kind: kind)
+            guard let key = AgentChatRemoval.begin(kind: kind, sessionID: sessionID, title: title, profileID: profile,
+                                                   open: open, in: self) else { return }
+            let shown = AgentAttentionCaption.singleLine(title, limit: 48)
+            let message = shown.isEmpty ? "Deleted the chat" : "Deleted “\(shown)”"
+            guard undoable else {
+                AgentChatRemoval.finish(key, askAgent: true)
+                self.rootView.pageNotice.show(message, kind: .saved)
+                return
+            }
+            self.showDeletedToast(message, copies: []) { AgentChatRemoval.undo(key) }
+        }
+        if let answer = Self.testChatDeleteAnswer {
+            if answer { go() }
+            return
+        }
+        confirm.onDelete = go
+        // (Review) The row may have been made again while the menu was up: the Chats section stands in.
+        let section = rootView.sidebar.projectSection
+        guard !isTesting, let place = anchor?.window != nil ? anchor : (section.window != nil ? section : nil) else { return }
+        confirm.show(relativeTo: place)
+    }
+
+    /// A chat this window closed (⇧⌘T brings it back on the Agents side).
+    func noteClosedAgentChat(_ saved: AgentPaneLastChat) {
+        closedAgentChats.removeAll { $0.sessionID == saved.sessionID }
+        closedAgentChats.append(saved)
+        if closedAgentChats.count > 20 { closedAgentChats.removeFirst(closedAgentChats.count - 20) }
+    }
+
+    /// ⇧⌘T on the Agents side: the chat this window closed last opens again where it left off. False: none (or not on
+    /// the Agents side), and ⇧⌘T reopens a tab as before.
+    func reopenClosedAgentChat() -> Bool {
+        // (Review) Only over the plain chats: a page the agent opened, or a project's page, reopens a tab as before.
+        guard projectSide == .agents, openProjectID == nil, isShowingAgentChat else { return false }
+        let profile = currentSpace.profileID
+        // Deleted since, or already open again: dropped. Another profile's chats stay for its own Spaces.
+        closedAgentChats.removeAll { saved in
+            AgentChatRemoval.wasDeleted(saved.sessionID)
+                || ProjectSpaces.allChats.contains { $0.agentSessionID == saved.sessionID && $0.phase != .closed }
+        }
+        if let index = closedAgentChats.lastIndex(where: { $0.profileID == profile }) {
+            let saved = closedAgentChats.remove(at: index)
+            AgentPaneClosedChats.remove(saved.sessionID)
+            openSidebarChat(.init(id: .recent(saved), kind: saved.kind, title: recentTitleForReopen(saved), at: saved.savedAt ?? Date(),
+                                  needsYou: false, isSelected: false))
+            return true
+        }
+        return false
+    }
+
+    private func recentTitleForReopen(_ saved: AgentPaneLastChat) -> String {
+        saved.title.map { AgentAttentionCaption.singleLine($0, limit: 80) }.flatMap { $0.isEmpty ? nil : $0 }
+            ?? AereAgent(kind: saved.kind).displayName
     }
 
     // MARK: Threads
