@@ -274,6 +274,7 @@ extension AgentPaneE2ETests {
         let chat = try XCTUnwrap(controller.agentPaneController.chat)
         try await paneSend("[diff]", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
+        chat.flush()  // the rows follow the chat a moment later: without this, about 1 run in 10 read the step half done
         window.layoutIfNeeded()
         let entry = try XCTUnwrap(chat.entries.first { if case .activity = $0.kind { true } else { false } })
         guard case .activity(let activity) = entry.kind else { return XCTFail() }
