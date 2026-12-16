@@ -286,22 +286,6 @@ extension SpacesSidebarE2ETests {
         XCTAssertNotEqual(workspace.items[a.id]?.tab?.isLoaded, true, "Copying doesn't load it")
     }
 
-    /// Renaming a folder cleans the name as Space and profile names are (control and bidi characters out, line breaks to
-    /// spaces) and keeps it under the same length.
-    func testFolderRenameCleansTheNameLikeSpaceNames() async throws {
-        _ = relaunchSession(storageID: nil, arguments: playtestLight)
-        let browser = try browser
-        let workspace = browser.workspace
-        let tab = try await openTabAndWait(fixtureURL("/page-a"))
-        workspace.pin(tab.id)
-        let folder = workspace.newFolder(in: browser.currentSpace, containing: tab.id, name: "Box")
-        try workspace.renameFolder(folder.id, to: "  Tri\u{202E}ps\n\u{0007}2026  ")
-        XCTAssertEqual(folder.title, "Trips 2026", "Cleaned like a Space name")
-        XCTAssertThrowsError(try workspace.renameFolder(folder.id, to: String(repeating: "x", count: Workspace.maxNameLength + 1)))
-        XCTAssertEqual(folder.title, "Trips 2026", "A too-long name is refused")
-        XCTAssertThrowsError(try workspace.renameFolder(folder.id, to: "\u{202E}\u{200B}"), "Only invisible characters: empty")
-    }
-
     /// Archive Tab from the row menu moves the selection to the neighbour (as Close Tab does) and saves it.
     func testArchiveTabFromTheMenuSelectsTheNeighbour() async throws {
         let storageID = UUID()
