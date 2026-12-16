@@ -282,6 +282,7 @@ extension AgentPaneUnitTests {
 
         // Paying per token: the cost shows up front.
         usage.cost = 0.18
+        usage.costCurrency = "USD"
         items = AgentInkwell.items(usage, agent: "OpenCode", details: false, offersContextCommand: false, now: now)
         XCTAssertTrue(items.contains { $0.id == "aere.agentPane.usage.cost" && $0.value == "$0.18" })
 

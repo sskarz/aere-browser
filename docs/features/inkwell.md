@@ -29,6 +29,26 @@ count shows as "Input". A cost or meter with no currency or unit shows as a bare
 A chat that wakes from rest starts a new agent process whose first reports are partial (an account, a plan), so the
 chat keeps showing what it knew (`AgentChatUsage.filled(from:)`) until the new process reports each part again.
 
+## What the agents really send (checked live, 2026-12-16)
+
+- **Claude Code** (`claude-agent-acp` 0.117.1, a Max plan): `usage_update` with `used`, `size` and, at the turn's end,
+  `cost`; `quota/status` and `quota/status_update` with the pools `plan`, one per model with its own weekly allowance,
+  and `extra_usage`; `auth/status` with `kind` "account"; the prompt answer's `usage` and `_meta.quota.model_usage`. Which
+  windows come is up to the account (this one sent weekly limits and no 5-hour one).
+- **Claude Code's `size` is the model's whole window** (1M). Its own `/context` measures against the smaller window it
+  works in (400k there), so `/context` can say 9% where the ring says 4%. ACP doesn't carry the smaller number, so Aere
+  doesn't show it.
+- **Antigravity** (`agy acp` 1.5.29): `usage_update` with `used` and `size` only, and the prompt answer's `usage`
+  (thinking counted inside the answer). No `quota`, no `auth.status`, no cost, no `/context`.
+- A turn without the model (Claude Code's `/context`) answers with all zeros: the last real reply stays in Details.
+- A chat reopened from an earlier one has no context count until its next message; the ring says "Usage" until then.
+- Codex and OpenCode aren't on the Mac mini: theirs is covered by the fake agent and their published protocols only.
+
+## In a narrow header
+
+The title comes first. A quiet status ("ready", "resting") gives way to the ring; while the agent works, its status stays
+and the ring drops its words (`AgentPaneView.usageFit`). The menu is as tall as its rows need, up to the pane's height.
+
 ## Code
 
 - `Aere AgentKit/AgentChatUsage.swift`: `AgentChatUsage` and the parsing of every message above.
