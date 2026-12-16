@@ -2,20 +2,23 @@
 import Foundation
 import XCTest
 
-/// Bug class: a window that shows the wrong thing, or nothing, after a close, a delete or ⇧⌘T. The real `WindowTabs` and
-/// `Workspace` with a fake web engine: the rules the random test can't name one by one, and the bugs it led to.
-final class WindowTabsUnitTests: AereUnitTestCase {
-    private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("window-tabs-\(UUID().uuidString)", isDirectory: true)
-    private var store: AereStore!
-    private var engine: FakeTabEngine!
-    private var workspace: Workspace!
-    private var window: FakeWindow!
-    private var home: Space { workspace.defaultSpace }
+/// One window without views on a real `Workspace` and database, with a fake web engine.
+class WindowTabsTestCase: AereUnitTestCase {
+    private let storage = FileManager.default.temporaryDirectory.appendingPathComponent("window-tabs-\(UUID().uuidString)", isDirectory: true)
+    private(set) var store: AereStore!
+    private(set) var engine: FakeTabEngine!
+    private(set) var workspace: Workspace!
+    private(set) var window: FakeWindow!
+    var home: Space { workspace.defaultSpace }
 
     override func setUp() async throws {
         try await super.setUp()
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let opened = try await AereStore.open(at: folder.appendingPathComponent("aere.sqlite"))
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
+        try await launch()
+    }
+
+    private func launch() async throws {
+        let opened = try await AereStore.open(at: storage.appendingPathComponent("aere.sqlite"))
         store = opened.0
         engine = FakeTabEngine()
         workspace = Workspace(store: opened.0, snapshot: opened.1, engine: engine, hibernationThreshold: 1800, archiveThreshold: 43200)
@@ -28,17 +31,28 @@ final class WindowTabsUnitTests: AereUnitTestCase {
         store?.close()
         AereArtifacts.resetForTests()
         UnitTestDefaults.remove([OpenedNameAddresses.defaultsKey])
-        try? FileManager.default.removeItem(at: folder)
+        try? FileManager.default.removeItem(at: storage)
         try super.tearDownWithError()
     }
 
     /// A new tab at the top of Today.
-    private func open(_ number: Int, in space: Space? = nil) -> UUID {
+    func open(_ number: Int, in space: Space? = nil) -> UUID {
         let item = workspace.openTab(url: URL(string: "https://site.example/\(number)")!, in: space ?? home, after: nil, load: true)
         engine.finishLoads()
         return item.id
     }
 
+    /// Quits and starts again from the database.
+    func relaunch() async throws {
+        workspace.shutdown()
+        store.close()
+        try await launch()
+    }
+}
+
+/// Bug class: a window that shows the wrong thing, or nothing, after a close, a delete or ⇧⌘T. The real `WindowTabs` and
+/// `Workspace` with a fake web engine: the rules the random test can't name one by one, and the bugs it led to.
+final class WindowTabsUnitTests: WindowTabsTestCase {
     // MARK: docs/bugs-and-lessons.md 2216 to 2218
 
     func testDeletingTheSpaceInFrontShowsATabOfTheNextOne() throws {
