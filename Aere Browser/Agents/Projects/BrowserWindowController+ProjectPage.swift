@@ -37,6 +37,10 @@ extension BrowserWindowController {
         }
         header.onBack = { [weak self] in _ = self?.projectPageBack() }
         header.onNeedsYou = { [weak self] in self?.needsYouPressed() }
+        header.onUsage = { [weak self] view in
+            guard let self, self.hasAgentPaneController else { return }
+            self.agentPaneController.toggleUsageMenu(from: view)
+        }
         header.onPanel = { [weak self] in self?.toggleProjectPanel() }
         header.onClose = { [weak self] in self?.openProjectPage(nil) }
         header.onRename = { [weak self] name, target in self?.renameFromHeader(name, target: target) }
@@ -169,6 +173,8 @@ extension BrowserWindowController {
         }
         desk.header.apply(.init(projectName: project.name, icon: project.icon, thread: thread, needsYou: model.needsYouCount,
                                 panelShown: desk.panelWanted))
+        // (Inkwell review) A chat that already reported its usage shows its ring as soon as the page shows it.
+        desk.header.usageButton.show(shown?.usage)
         if desk.threadsPanel.tab == .context { desk.threadsPanel.context.apply(contextModel(for: project)) }
     }
 

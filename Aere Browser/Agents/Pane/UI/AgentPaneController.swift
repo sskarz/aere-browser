@@ -453,6 +453,7 @@ final class AgentPaneController {
         pane.composer.onPasteFiles = { [weak self] board in self?.attach(from: board) ?? false }
         pane.onDropFiles = { [weak self] board in self?.attach(from: board) ?? false }
         pane.onMenuClosed = { [weak self] in self?.openMenuName = nil }
+        pane.usageButton.onPress = { [weak self] view in self?.toggleUsageMenu(from: view) }
         pane.composer.delegate = composerDelegate
         composerDelegate.onChange = { [weak self, weak pane] in
             pane?.composerDidChange()
@@ -592,6 +593,7 @@ final class AgentPaneController {
         refreshPhase()
         refreshChips()
         refreshSessions()
+        refreshUsage()
     }
 
     private func loadChoices() {
@@ -804,7 +806,7 @@ final class AgentPaneController {
     func startChat(_ choice: AgentPaneAgentChoice, model: String? = nil, resume: AgentPaneResume? = nil,
                    resumeIsLastChat: Bool = false, workplace: AgentChatWorkplace? = nil,
                    project: AgentProjectStart? = nil, firstMessage: (text: String, from: String?)? = nil,
-                   shows: Bool = true, isNewChatBox: Bool = false) -> AgentPaneChat? {
+                   shows: Bool = true, isNewChatBox: Bool = false, startsWhenWritten: Bool = false) -> AgentPaneChat? {
         // (Review) Never a coordinator or a project's thread, or a chat with messages waiting to go. (PR 2 review) A new chat
         // box nothing was written in gives way whatever its Space.
         if shows, let current = chat, (current.isDisposableWhenEmpty && current.projectSpaceID == nil) || current.isNewChat {
@@ -949,7 +951,12 @@ final class AgentPaneController {
             view.map { browserWindowFocus($0.composer) }
         }
         ProjectSpaces.changed()
-        Task { await chat.start() }
+        // (2026-12-16) A saved chat reopened only to be read: no agent until a message goes to it.
+        if startsWhenWritten, firstMessage == nil, project?.firstMessage == nil {
+            chat.restUntilWritten()
+        } else {
+            Task { await chat.start() }
+        }
         return chat
     }
 
@@ -961,7 +968,8 @@ final class AgentPaneController {
         return isOpen && !isClosing && chat == nil
     }
 
-    /// (Project Spaces, step 2) Shows `chat` in this window's pane (opening it, or its tab), waking it if it rests.
+    /// (Project Spaces, step 2) Shows `chat` in this window's pane (opening it, or its tab). (2026-12-16) A resting chat
+    /// stays resting: looking at it starts no agent (it said "working" for a moment, then idle); a message wakes it.
     func show(_ chat: AgentPaneChat) {
         guard chats.contains(where: { $0 === chat }) else { return }
         if isInTab, let browser {
@@ -971,7 +979,7 @@ final class AgentPaneController {
         }
         if chat !== self.chat { select(chat) }
         chat.markSeen()
-        if chat.phase == .resting { chat.wake() }
+        if chat.isCoordinator, chat.isOnScreen(), let space = chat.projectSpaceID { ProjectSpaces.markReportsRead(in: space, all: true) }
         focusComposer()
     }
 
@@ -994,7 +1002,7 @@ final class AgentPaneController {
     }
 
     /// (Project Spaces, step 1) Shows `chat` (nil: a new chat, started with the default agent). A resting chat stays resting until
-    /// the person picks it in the strip or sends it a message.
+    /// a message is sent to it.
     func select(_ chat: AgentPaneChat?) {
         if let chat, !chats.contains(where: { $0 === chat }) { return }
         let changed = chat !== self.chat
@@ -1011,18 +1019,19 @@ final class AgentPaneController {
         refreshAll()
         showPermissionCard()
         if let chat, isOpen { chat.markSeen() }
+        // (2026-12-16) The coordinator chat holds every report's card: on screen, they're seen (the coordinator's
+        // read_reports says so).
+        if let chat, chat.isCoordinator, chat.isOnScreen(), let space = chat.projectSpaceID { ProjectSpaces.markReportsRead(in: space, all: true) }
         // (2026-12-16) On the Agents side the sidebar's selection follows the chat on screen (a project's page is only
         // ever its own chats).
         if let chat { browser?.agentsSideFollows(chat) }
         ProjectSpaces.changed()
     }
 
-    /// A Recent row was picked: that chat shows; a resting one picks up where it left off.
+    /// A Recent row was picked: that chat shows (a resting one wakes when it's written to).
     func selectChat(at index: Int) {
         guard chats.indices.contains(index) else { return }
-        let picked = chats[index]
-        select(picked)
-        if picked.phase == .resting { picked.wake() }
+        select(chats[index])
         focusComposer()
     }
 
@@ -1140,7 +1149,7 @@ final class AgentPaneController {
             if case .phase = change, !chat.isRunning, let id = chat.openSessionID {
                 AgentSessionManager.shared.sessions[id]?.setIdle(true)
             }
-        case .entries, .reloaded, .plan, .options: break
+        case .entries, .reloaded, .plan, .options, .usage: break
         }
     }
 
@@ -1525,6 +1534,8 @@ final class AgentPaneController {
         case .plan:
             pane.plan.show(chat.plan)
             pane.needsLayout = true
+        case .usage:
+            refreshUsage()
         case .permission:
             showPermissionCard()
             refreshWorking()
@@ -1769,6 +1780,49 @@ final class AgentPaneController {
         }
     }
 
+    // MARK: Inkwell (the usage meter)
+
+    /// Details open in the Inkwell menu (kept while the window lives).
+    private var usageDetails = false
+    /// The ring the open Inkwell menu came from (the pane's, or the project page header's).
+    private weak var usageAnchor: NSView?
+
+    /// The ring was pressed: its menu opens (or closes when open).
+    func toggleUsageMenu(from anchor: NSView) {
+        if openMenuName == "usage" { view?.closeMenu(); return }
+        guard chat != nil else { return }
+        usageAnchor = anchor
+        reopenMenu("usage")
+    }
+
+    private func usageMenuItems() -> [AgentPaneMenuItem] {
+        guard let chat else { return [] }
+        return AgentInkwell.items(chat.usage, agent: chat.choice.displayName, details: usageDetails,
+                                  offersContextCommand: Self.canRunContextCommand(chat))
+    }
+
+    /// The rings (the pane's and, on a project's page, its header's) and an open Inkwell menu show the chat's usage now.
+    private func refreshUsage() {
+        guard let pane = view else { return }
+        pane.usageButton.show(chat?.usage)
+        browser?.projectDeskStorage?.header.usageButton.show(chat?.usage)
+        if openMenuName == "usage" {
+            if chat == nil { pane.closeMenu() } else { reopenMenu("usage") }
+        }
+    }
+
+    /// "See what fills the context": the agent's own `/context`, sent as a message (it shows in the chat as its answer).
+    /// Offered only while the chat can take a message, so it never waits in (or replaces) the person's draft, and it
+    /// never becomes the chat's title.
+    private func runContextCommand() {
+        guard let chat, Self.canRunContextCommand(chat) else { return }
+        _ = chat.send("/context", context: [], contextNames: nil, takesFiles: false, setsTitle: false)
+    }
+
+    private static func canRunContextCommand(_ chat: AgentPaneChat) -> Bool {
+        (chat.phase == .ready || chat.phase == .resting) && chat.commands.contains { $0.name == "context" }
+    }
+
     // MARK: Menus (add, model, options)
 
     /// The menu open now (`add`, `workIn`, `model`, `options`, …), nil when none (tests).
@@ -1798,6 +1852,7 @@ final class AgentPaneController {
         case "permissions": items = permissionMenuItems(); anchor = pane.composerCard.permissionButton
         case "commands": items = commandMenuItems(); anchor = pane.composerCard
         case "history": items = historyMenuItems(); anchor = pane.historyButton
+        case "usage": items = usageMenuItems(); anchor = usageAnchor ?? pane.usageButton
         default: items = optionsMenuItems(); anchor = pane.composerCard.optionsButton
         }
         if openMenuName == name, let menu = pane.popUpMenu {
@@ -2068,7 +2123,8 @@ final class AgentPaneController {
         }
         let ready = Set(readyChoices.map(\.kind))
         for saved in AgentPaneRecentChats.load() where saved.spaceID == project && ready.contains(saved.kind) {
-            if chats.contains(where: { $0.agentSessionID == saved.sessionID }) || ProjectDeletion.isHidden(saved) { continue }
+            // (Review) `chatHolding`: a chat opened only to read has no agent session yet, but holds this one.
+            if chatHolding(saved.sessionID) != nil || ProjectDeletion.isHidden(saved) { continue }
             let title = saved.title.map { AgentAttentionCaption.singleLine($0, limit: 80) }.flatMap { $0.isEmpty ? nil : $0 }
                 ?? AereAgent(kind: saved.kind).displayName
             items.append(AgentPaneRecentItem(kind: saved.kind, title: title, state: AgentPaneRecentItem.day(saved.savedAt),
@@ -2209,6 +2265,12 @@ final class AgentPaneController {
     private func menuPicked(_ item: AgentPaneMenuItem) {
         guard let pane = view else { return }
         switch item.id {
+        case AgentInkwell.detailsID:
+            usageDetails.toggle()
+            reopenMenu("usage")
+        case AgentInkwell.contextCommandID:
+            pane.closeMenu()
+            runContextCommand()
         case "aere.agentPane.add.files":
             pane.closeMenu()
             chooseFiles()

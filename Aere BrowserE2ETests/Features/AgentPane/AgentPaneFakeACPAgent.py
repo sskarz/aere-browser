@@ -41,6 +41,11 @@
 #   bigline writes a 9 MiB line, then a message   malformed  writes a non-JSON line, then a message
 #   exit    exits with status 3 mid-turn  anything else: "ok: <text>"
 #   askuser (ACP) an AskUserQuestion-style form elicitation; userinput (codex) request_user_input; each reports the answer
+#   inkwell (Inkwell) usage: ACP usage_update + the answer's usage and _meta.quota (+ quota/status_update with --usage);
+#           codex thread/tokenUsage/updated + account/rateLimits/updated
+#
+# (Inkwell) --usage: ACP advertises `quota` and `auth.status` and answers quota/status (a Claude plan's 5-hour and weekly
+# limits) and auth/status (a "Claude Max" account); codex answers account/rateLimits/read (a ChatGPT Plus plan).
 import json
 import os
 import subprocess
@@ -97,6 +102,7 @@ SLOW_EXIT_WRITE = arg_value("--slow-exit-write")
 CLAUDE_BACKGROUND = "--claude-background" in args
 ACCOUNT_FILE = arg_value("--account-file")
 LOGIN_MODE = arg_value("--login") or "browser"
+USAGE = "--usage" in args
 FAKE_AUTH_QUERY = ("response_type=code&client_id=app_fakeCodexClient&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"
                    "&scope=openid+profile+email+offline_access&code_challenge=fakeChallenge-123_abc&code_challenge_method=S256"
                    "&id_token_add_organizations=true&codex_cli_simplified_flow=true&state=fakeState-XYZ_789&originator=codex_cli_rs")
@@ -384,6 +390,16 @@ def claude_follow_up():
     claude_message("session_state_changed", state="idle")
 
 
+def fake_quota(five_hour):
+    soon = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3 * 3600))
+    later = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 4 * 86400))
+    return {"pools": [
+        {"poolId": "plan", "label": "Plan usage", "state": "available", "meters": [
+            {"meterId": "five_hour", "label": "5-hour limit", "usedPercent": five_hour, "window": "PT5H", "resetsAt": soon, "status": "ok"},
+            {"meterId": "seven_day", "label": "Weekly limit", "usedPercent": 12, "window": "P7D", "resetsAt": later}]},
+        {"poolId": "extra_usage", "label": "Extra usage", "description": "Extra usage is not set up", "state": "unavailable", "meters": []}]}
+
+
 def acp_prompt(msg):
     blocks = msg["params"]["prompt"]
     text = " ".join(b.get("text", "") for b in blocks if b.get("type") == "text")
@@ -392,7 +408,15 @@ def acp_prompt(msg):
     state["reply"] = []
     acp_answer(msg, text, blocks)
     record_turn(state["session"], text, "".join(state["reply"]))
-    send({"id": msg["id"], "result": {"stopReason": state.get("stop", "end_turn")}})
+    result = {"stopReason": state.get("stop", "end_turn")}
+    if "inkwell" in text:
+        result["usage"] = {"totalTokens": 90000, "inputTokens": 2000, "outputTokens": 6000, "thoughtTokens": 1500,
+                           "cachedReadTokens": 80000, "cachedWriteTokens": 2000}
+        result["_meta"] = {"quota": {"token_count": {}, "model_usage": [
+            {"model": "fake-large", "token_count": {"totalTokens": 85000, "inputTokens": 2000, "cachedInputTokens": 77000,
+                                                    "outputTokens": 6000, "reasoningOutputTokens": 0}},
+            {"model": "fake-small", "token_count": {"totalTokens": 5000}}]}}
+    send({"id": msg["id"], "result": result})
     if CLAUDE_BACKGROUND and "background" in text:
         claude_message("session_state_changed", state="idle")
         threading.Thread(target=claude_follow_up, daemon=True).start()
@@ -486,6 +510,11 @@ def acp_answer(msg, text, blocks):
         acp_message("leaving")
         sys.stdout.flush()
         os._exit(3)
+    elif "inkwell" in text:
+        acp_update({"sessionUpdate": "usage_update", "used": 84000, "size": 200000, "cost": {"amount": 3.12, "currency": "USD"}})
+        if USAGE:
+            send({"jsonrpc": "2.0", "method": "quota/status_update", "params": fake_quota(40)})
+        acp_message("counted")
     elif "stream" in text:
         for chunk in ["Hello", ", ", "world"]:
             acp_message(chunk)
@@ -623,6 +652,9 @@ def acp_main():
                     capabilities["sessionCapabilities"]["delete"] = {}
             if ADDITIONAL_DIRS:
                 capabilities.setdefault("sessionCapabilities", {})["additionalDirectories"] = {}
+            if USAGE:
+                capabilities["quota"] = {}
+                capabilities["auth"] = {"status": {}}
             result = {"protocolVersion": 1,
                       "agentCapabilities": capabilities,
                       "agentInfo": {"name": "@agentclientprotocol/claude-agent-acp" if CLAUDE_BACKGROUND else "fake-acp", "title": "Fake ACP Agent", "version": "0.1"},
@@ -684,6 +716,12 @@ def acp_main():
             acp_update({"sessionUpdate": "current_mode_update", "currentModeId": state["legacy"]["mode"]})
         elif method == "session/set_model":
             send({"id": msg["id"], "error": {"code": -32601, "message": "Method not found"}})
+        elif method == "quota/status" and USAGE:
+            state["quota_asked"] = state.get("quota_asked", 0) + 1
+            send({"id": msg["id"], "result": fake_quota(31)})
+        elif method == "auth/status" and USAGE:
+            send({"id": msg["id"], "result": {"state": "authenticated", "accounts": [
+                {"label": "Claude Max", "active": True, "email": "x@example.com", "_meta": {"claudeCode": {"kind": "account", "plan": "max"}}}]}})
         elif method == "session/list" and HISTORY:
             acp_list(msg)
         elif method == "session/load" and HISTORY:
@@ -766,6 +804,19 @@ def cx_prompt(msg):
         item = dict(item, status="completed", aggregatedOutput="total 0", exitCode=0)
         cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": item, "completedAtMs": 2})
         delta("tool done")
+    elif "inkwell" in text:
+        cx_notify("thread/tokenUsage/updated", {"threadId": "someone-else", "turnId": turn_id, "tokenUsage": {
+            "total": {"totalTokens": 1, "inputTokens": 1, "cachedInputTokens": 0, "outputTokens": 0, "reasoningOutputTokens": 0},
+            "last": {"totalTokens": 1, "inputTokens": 1, "cachedInputTokens": 0, "outputTokens": 0, "reasoningOutputTokens": 0},
+            "modelContextWindow": 1000}})
+        cx_notify("thread/tokenUsage/updated", {"threadId": thread, "turnId": turn_id, "tokenUsage": {
+            "total": {"totalTokens": 150000, "inputTokens": 140000, "cachedInputTokens": 120000, "cacheWriteInputTokens": 0,
+                      "outputTokens": 10000, "reasoningOutputTokens": 4000},
+            "last": {"totalTokens": 61000, "inputTokens": 60000, "cachedInputTokens": 50000, "outputTokens": 1000, "reasoningOutputTokens": 300},
+            "modelContextWindow": 258000}})
+        cx_notify("account/rateLimits/updated", {"rateLimits": {"limitId": "codex", "primary": {"usedPercent": 55, "windowDurationMins": 300,
+                                                                                                 "resetsAt": int(time.time()) + 3600}}})
+        delta("counted")
     elif "plan" in text:
         cx_notify("turn/plan/updated", {"threadId": thread, "turnId": turn_id, "plan": [
             {"step": "Look", "status": "completed"}, {"step": "Click", "status": "inProgress"}, {"step": "Report", "status": "pending"}]})
@@ -961,6 +1012,12 @@ def codex_main():
             thread = cx_thread(entry, "--no-turns" not in args)
             send({"id": msg["id"], "result": {"thread": thread, "model": THREAD_MODEL, "modelProvider": THREAD_PROVIDER, "cwd": state["cwd"] or "/",
                                               "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}}})
+        elif method == "account/rateLimits/read" and USAGE:
+            now = int(time.time())
+            send({"id": msg["id"], "result": {"rateLimits": {"limitId": "codex", "planType": "plus",
+                "primary": {"usedPercent": 48, "windowDurationMins": 300, "resetsAt": now + 7200},
+                "secondary": {"usedPercent": 9, "windowDurationMins": 10080, "resetsAt": now + 5 * 86400},
+                "credits": {"hasCredits": False, "unlimited": False, "balance": None}}, "rateLimitsByLimitId": None}})
         elif method == "model/list" and CODEX_MODELS:
             # Two pages (like codex's paged list); hidden models only when asked for with includeHidden.
             params = msg.get("params") or {}

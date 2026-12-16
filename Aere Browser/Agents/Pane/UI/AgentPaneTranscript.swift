@@ -900,18 +900,18 @@ final class AgentPaneActivityRow: AgentPaneRowView {
 // MARK: - Working
 
 /// The Aere working mark under the last row while a turn runs, with a handwritten phrase of what the agent is doing
-/// and the seconds so far: a red pen writes one wavy ink line and lifts, again and again (the "ink trail"; Sanskar
-/// picked it over the three blinking loops after the beta 21 demo, 2026-12-12).
+/// and the seconds so far: a red pen writes one endless wavy ink line (the "ink trail"; Sanskar picked it over the three
+/// blinking loops after the beta 21 demo, 2026-12-12). Since 2026-12-16 it never restarts: the pen stays at the right
+/// and the paper slides left through a fade (`InkFeedLayer`, "Paper Feed").
 /// Core Animation only (no main-thread timer); still under Reduce Motion; nothing runs while it's hidden.
 final class AgentPaneWorkingView: FlippedView {
-    private let trail = CAShapeLayer()
-    private let pen = CALayer()
+    private let mark = InkFeedLayer()
     let label = AgentPaneRowView.label("", font: AgentPaneWorkingView.handFont, selectable: false)
     let elapsed = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11), swatch: .inkSecondary, selectable: false)
     static let height: CGFloat = 28
     private static let markWidth: CGFloat = 64
     /// Animations running (tests: none while hidden or under Reduce Motion).
-    var isAnimating: Bool { trail.animation(forKey: "write") != nil }
+    var isAnimating: Bool { mark.isAnimating }
 
     static var handFont: NSFont {
         NSFont(name: "Noteworthy-Bold", size: 15) ?? AereTheme.nsBodyFont(size: 13, weight: .semibold)
@@ -920,9 +920,8 @@ final class AgentPaneWorkingView: FlippedView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.addSublayer(trail)
-        layer?.addSublayer(pen)
-        pen.cornerRadius = 2.5
+        layer?.addSublayer(mark)
+        layOutMark()  // (laid out before the first layout pass, so it can start as soon as it's shown)
         [label, elapsed].forEach(addSubview)
         ScribbleLabels.identify(self, "aere.agentPane.working", label: "Working")
         setAccessibilityElement(true)
@@ -1008,29 +1007,7 @@ final class AgentPaneWorkingView: FlippedView {
 
     override func layout() {
         super.layout()
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let ink = AereTheme.Swatch.ink.cgColor(dark: dark)
-        let lineY: CGFloat = 22
-        // One cursive line across the mark's width, written by a red pen.
-        let trailPath = CGMutablePath()
-        let points = (0...48).map { i -> CGPoint in
-            let t = CGFloat(i) / 48
-            let x = 3 + t * (Self.markWidth - 8)
-            let y = lineY - 7 + sin(t * .pi * 5) * 4.5 * (0.6 + 0.4 * sin(t * .pi)) - t * 2
-            return CGPoint(x: x, y: y)
-        }
-        trailPath.addLines(between: points)
-        trail.frame = bounds
-        trail.path = trailPath
-        trail.fillColor = nil
-        trail.strokeColor = ink
-        trail.lineWidth = 2
-        trail.lineCap = .round
-        trail.lineJoin = .round
-        trail.strokeEnd = 1
-        pen.backgroundColor = AereTheme.Swatch.accent.cgColor(dark: dark)
-        pen.bounds = CGRect(x: 0, y: 0, width: 5, height: 5)
-        pen.position = points.last ?? .zero
+        layOutMark()
         let labelWidth = ceil(label.attributedStringValue.size().width) + 6
         // (Play-test) Tall enough for the hand font's g, y and p tails.
         label.frame = NSRect(x: Self.markWidth + 8, y: 2, width: labelWidth, height: Self.height - 2)
@@ -1043,44 +1020,19 @@ final class AgentPaneWorkingView: FlippedView {
         updateAnimations()
     }
 
+    /// One cursive line across the mark's width, written by a red pen that stays at its right end.
+    private func layOutMark() {
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        mark.frame = CGRect(x: 0, y: 0, width: Self.markWidth, height: Self.height)
+        mark.configure(geometry: .init(penX: Self.markWidth - 7, midY: 16, amplitude: 4.6, wavelength: 23, lineWidth: 2,
+                                       fadeLeft: 24),
+                       ink: AereTheme.Swatch.ink.cgColor(dark: dark), penColor: AereTheme.Swatch.accent.cgColor(dark: dark))
+    }
+
     private func updateAnimations() {
         let run = window != nil && !isHidden && !isWaiting && !AereTheme.reduceMotion
         guard run != isAnimating else { return }
-        trail.removeAllAnimations()
-        pen.removeAllAnimations()
-        guard run else { return }
-        // Writes (0–60 %), rests (60–75 %), lifts as the ink is wiped from the start (75–100 %).
-        let duration = 2.2
-        let write = CAKeyframeAnimation(keyPath: "strokeEnd")
-        write.values = [0, 1, 1, 1]
-        write.keyTimes = [0, 0.6, 0.75, 1]
-        let wipe = CAKeyframeAnimation(keyPath: "strokeStart")
-        wipe.values = [0, 0, 0, 1]
-        wipe.keyTimes = [0, 0.6, 0.75, 1]
-        let group = CAAnimationGroup()
-        group.animations = [write, wipe]
-        group.duration = duration
-        group.repeatCount = .infinity
-        group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        trail.add(group, forKey: "write")
-        if let path = trail.path {
-            let follow = CAKeyframeAnimation(keyPath: "position")
-            follow.path = path
-            follow.calculationMode = .paced
-            follow.duration = duration * 0.6
-            let move = CAAnimationGroup()
-            move.animations = [follow]
-            move.duration = duration
-            move.repeatCount = .infinity
-            move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            pen.add(move, forKey: "pen")
-            let lift = CAKeyframeAnimation(keyPath: "opacity")
-            lift.values = [1, 1, 0, 0, 1]
-            lift.keyTimes = [0, 0.6, 0.7, 0.98, 1]
-            lift.duration = duration
-            lift.repeatCount = .infinity
-            pen.add(lift, forKey: "lift")
-        }
+        if run { mark.start() } else { mark.stop() }
     }
 }
 

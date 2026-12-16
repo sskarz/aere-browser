@@ -351,6 +351,8 @@ final class AgentPaneView: ScribbleDrawnView {
     let historyButton = ScribbleIconButton(glyph: .clock, identifier: "aere.agentPane.history", label: "Earlier chats")
     /// (2026-12-12) Opens the chat as a tab (full width), or puts it back beside the page.
     let placementButton = ScribbleIconButton(glyph: .expand, identifier: "aere.agentPane.placement", label: "Open as a Tab")
+    /// (Inkwell) How full the chat's context is; a press opens its limits and details. Hidden until the agent reports.
+    let usageButton = AgentInkwellButton(identifier: "aere.agentPane.usage")
     // Body
     let unavailableLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5), swatch: .inkSecondary, selectable: false)
     /// (2026-12-11) Under the off note: switches Agents on right here (the same switch as Settings ▸ Agents).
@@ -483,7 +485,7 @@ final class AgentPaneView: ScribbleDrawnView {
         changeInContextButton.isHidden = true
         ScribbleLabels.identify(changeInContextButton, "aere.project.empty.changeInContext", label: "Change in Context")
 
-        [projectHero, folderLineLabel, changeInContextButton, headerLogo, titleLabel, workplaceButton, statusDot, statusLabel, historyButton, placementButton, newChatButton, closeButton,
+        [projectHero, folderLineLabel, changeInContextButton, headerLogo, titleLabel, workplaceButton, statusDot, statusLabel, usageButton, historyButton, placementButton, newChatButton, closeButton,
          unavailableLabel, turnOnButton, transcript, empty, recentList, plan, composerCard].forEach(addSubview)
         registerForDraggedTypes(AgentPaneAttachmentStore.pasteboardTypes)
     }
@@ -573,7 +575,8 @@ final class AgentPaneView: ScribbleDrawnView {
         // (2026-12-12) A header button's menu (history) drops down below the header instead of rising off the top; so
         // does anything else in the top half of the pane.
         if a.maxY <= Self.headerHeight || (!a.isEmpty && a.midY < bounds.height / 2 && !anchor.isDescendant(of: composerCard)) {
-            let top = a.maxY + 6
+            // (Inkwell) A project page's header sits above the pane: its menu starts at the pane's top.
+            let top = max(8, a.maxY + 6)
             let height = min(menu.height(forWidth: width), max(80, bounds.height - top - 10))
             let x = min(max(8, a.maxX - width + 4), bounds.width - width - 10)
             menu.frame = NSRect(x: x, y: top, width: width, height: height)
@@ -613,6 +616,17 @@ final class AgentPaneView: ScribbleDrawnView {
 
     // MARK: Layout
 
+    /// (Inkwell) What gives way when the header can't hold the title, the status and the ring with its words: first a
+    /// status that says nothing is going on ("ready"), then the ring's words. A status that matters ("working · 1:24",
+    /// "waiting for you") always stays, and the title is only cut short when that isn't enough.
+    static func usageFit(room: CGFloat, title: CGFloat, status: CGFloat, statusIsQuiet: Bool, ring: CGFloat) -> (compact: Bool, showsStatus: Bool) {
+        let gap: CGFloat = 6
+        let withRing = room - gap - ring
+        if title + gap + status <= withRing { return (false, true) }
+        if statusIsQuiet { return (title > withRing, false) }
+        return (true, true)
+    }
+
     override func layout() {
         super.layout()
         let off = AereTheme.shadowOffset
@@ -642,12 +656,24 @@ final class AgentPaneView: ScribbleDrawnView {
         placementButton.frame = NSRect(x: newChatButton.frame.minX - 4 - buttonSize, y: 10, width: buttonSize, height: buttonSize)
         historyButton.isHidden = !offersHistory || onPage
         historyButton.frame = NSRect(x: placementButton.frame.minX - 4 - buttonSize, y: 10, width: buttonSize, height: buttonSize)
-        let leftmostButton = historyButton.isHidden ? placementButton.frame.minX : historyButton.frame.minX
+        var leftmostButton = historyButton.isHidden ? placementButton.frame.minX : historyButton.frame.minX
+        // (Inkwell) The ring sits left of the buttons, only in a chat (and not on a project's page: its header has one).
+        usageButton.isHidden = !usageButton.hasUsage || onPage || mode != .chat
         let logoWidth: CGFloat = headerLogo.isHidden ? 0 : 26
         headerLogo.frame = NSRect(x: left + pad, y: 12, width: 20, height: 20)
         // (2026-12-16) The name has the line to itself, up to the buttons (the state moved under it: beside it, a side
         // pane left the name two words).
         let titleX = left + pad + logoWidth
+        if !usageButton.isHidden {
+            // (2026-12-16) The state is on the line under the name now: only the name shares this line with the ring,
+            // which drops its words when the name wouldn't fit beside them.
+            let fit = Self.usageFit(room: leftmostButton - 8 - titleX, title: ceil(titleLabel.attributedStringValue.size().width) + 6,
+                                    status: 0, statusIsQuiet: false, ring: usageButton.preferredWidth)
+            usageButton.isCompact = fit.compact
+            let width = fit.compact ? AgentInkwellButton.compactWidth : usageButton.preferredWidth
+            usageButton.frame = NSRect(x: leftmostButton - 6 - width, y: 12, width: width, height: 24)
+            leftmostButton = usageButton.frame.minX
+        }
         let titleWidth = max(20, leftmostButton - 8 - titleX)
         titleLabel.frame = NSRect(x: titleX, y: 12, width: min(titleWidth, ceil(titleLabel.attributedStringValue.size().width) + 6), height: 20)
         // Under the name: the folder (a project's chats have none), "·", then the state.

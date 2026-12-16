@@ -198,8 +198,10 @@ enum ArtifactCommentSending {
         if let why = problem(chat, target.spoken) { return .kept(why: why) }
         if chat.phase != .ready {
             startWaking(id, target)
+            // (Review) A chat opened only to read starts as a reopened one does (it may run a summary's turn first).
+            let startsNow = chat.startsWhenWoken
             if chat.phase == .resting { chat.wake() }
-            if let why = await whenReady(chat, target, isReopened: isReopened) { return .kept(why: why) }
+            if let why = await whenReady(chat, target, isReopened: isReopened || startsNow) { return .kept(why: why) }
             return post(id, to: target, chat)
         }
         return post(id, to: target, chat)

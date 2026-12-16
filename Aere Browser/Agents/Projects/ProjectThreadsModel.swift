@@ -242,7 +242,8 @@ struct ProjectThreadsModel: Equatable {
             let group: Group
             var since: Date?
             switch status.kind {
-            case .needsYou: group = .needsYou; since = chat.turnStartedAt ?? chat.lastTurnEndedAt
+            // (2026-12-16) A thread that stopped needs the person too: the project's count includes it, and it shows here.
+            case .needsYou, .failed: group = .needsYou; since = chat.turnStartedAt ?? chat.lastTurnEndedAt
             case .working, .starting, .waiting: group = .working; since = chat.turnStartedAt ?? (chat.isWorkingInBackground ? chat.lastTurnEndedAt : nil)
             default: group = .idle; since = chat.lastTurnEndedAt
             }
@@ -255,8 +256,11 @@ struct ProjectThreadsModel: Equatable {
             case .working: chat.isWorkingInBackground ? "Working in the background…" : "Working…"
             default: nil
             }
-            let line = statusLine(question: group == .needsYou ? status.line : nil, status: statusText(chat.projectKey),
-                                  report: own.last, activity: currentActivity(of: chat), lastMessage: last, fallback: fallback)
+            // (Review) A stopped thread's line is its own ("Stopped · …"), not a question. (Play-test) Always: under Needs
+            // you, its last report ("Done: …") said nothing of why it's there.
+            let line = status.kind == .failed ? status.line
+                : statusLine(question: status.kind == .needsYou ? status.line : nil, status: statusText(chat.projectKey),
+                             report: own.last, activity: currentActivity(of: chat), lastMessage: last, fallback: fallback)
             let texts = own + (last.map { [$0] } ?? [])
             model.rows.append(Row(id: .live(chat.projectKey), kind: chat.choice.kind, threadID: ProjectSpaces.threadID(of: chat),
                                   name: ProjectSpaces.title(of: chat), agentName: chat.choice.displayName, line: line,

@@ -225,7 +225,8 @@ final class AgentPaneChat {
         /// A turn runs.
         case running
         /// (Project Spaces, step 1) Idle for `restAfter`: the agent's program was closed, the transcript stays. Sending a
-        /// message (or opening the chat) reopens the session from the agent's own history (`wake`).
+        /// message reopens the session from the agent's own history (`wake`). (2026-12-16) Opening the chat doesn't: it
+        /// is only looked at. A saved chat opened to be read rests from the start (`startsWhenWoken`).
         case resting
         /// The agent can't be used (couldn't start, exited, Agents off); the transcript stays.
         case failed(String)
@@ -242,6 +243,8 @@ final class AgentPaneChat {
         case permission
         /// (Chat redesign) The agent's settings (model, mode, thinking) or slash commands changed.
         case options
+        /// (Inkwell) What the agent reported about its usage changed (`usage`).
+        case usage
     }
 
     /// How long the pane waits to gather chunks before redrawing (one 60 Hz frame).
@@ -303,8 +306,12 @@ final class AgentPaneChat {
         onSettled = nil
         tell?(arrived)
     }
-    /// (Project Spaces, step 1) How long a ready chat stays idle before it rests (10 minutes; tests shorten it).
-    static var restAfter: TimeInterval = 600
+    /// (Project Spaces, step 1) How long a ready chat stays idle before it rests (10 minutes; tests shorten it). A
+    /// play-test can shorten it with the launch argument `-AereAgentRestAfter <seconds>`.
+    static var restAfter: TimeInterval = {
+        let asked = UserDefaults.standard.double(forKey: "AereAgentRestAfter")
+        return asked > 0 ? asked : 600
+    }()
     private var restTimer: Timer?
     /// The agent has the session on disk (its first prompt went, or it was reopened): only then can it rest.
     private var sessionOnDisk = false
@@ -338,6 +345,11 @@ final class AgentPaneChat {
     private(set) var configOptions: [AgentChatConfigOption] = []
     /// (Chat redesign) The agent's slash commands.
     private(set) var commands: [AgentChatCommand] = []
+    /// (Inkwell) What the agent last reported about its usage (context, cost, tokens, plan limits); empty until it does.
+    private(set) var usage = AgentChatUsage()
+    /// (Inkwell review) What the chat knew before its agent woke from rest, shown until the new process reports each part
+    /// afresh (its first reports are partial: an account, a plan).
+    private var usageBeforeWake = AgentChatUsage()
     /// (Chat redesign) Files waiting to go with the next message, and the copies of sent ones (removed on close).
     let attachments = AgentPaneAttachmentStore()
     /// A setting change in flight (its menu row shows it; a second change waits for the answer).
@@ -352,7 +364,7 @@ final class AgentPaneChat {
     /// Before the agent's first list is handled: picks are queued, the chips show last time's list.
     private var beforeFirstList: Bool {
         configOptions.isEmpty && !listNeverCame
-            && (phase == .idle || phase == .starting || (phase == .ready && !appliedRememberedOptions))
+            && (phase == .idle || phase == .starting || startsWhenWoken || (phase == .ready && !appliedRememberedOptions))
     }
     private(set) var plan: [AgentChatPlanEntry] = []
     /// The permission question on screen (the first one waiting).
@@ -491,12 +503,19 @@ final class AgentPaneChat {
         switch phase {
         case .failed, .closed: return false
         case .ready, .resting:
-            if queuedMessages.isEmpty { return send(text, context: [], contextNames: nil, from: from) }
+            // (Review) The message that woke the chat goes first: anything else waits behind it.
+            if queuedMessages.isEmpty, contentAfterWake == nil { return send(text, context: [], contextNames: nil, from: from) }
         case .idle, .starting, .waiting, .running: break
         }
         guard queuedMessages.count < Self.maxQueuedMessages else { return false }
         queuedMessages.append((text, from))
         return true
+    }
+
+    private func sendContentAfterWake() {
+        guard phase == .ready, client != nil, let content = contentAfterWake else { return }
+        contentAfterWake = nil
+        takeSlot(for: content)
     }
 
     /// The chat is ready again: the oldest kept message goes.
@@ -530,6 +549,20 @@ final class AgentPaneChat {
     /// (Project Spaces, step 1) Counters (tests).
     private(set) var restCount = 0
     private(set) var wakeCount = 0
+    /// (2026-12-16) A saved chat opened only to be read: it shows as resting with no agent program, and its agent starts
+    /// (`start`) with the first message sent to it. Opening an idle thread used to start its agent, which showed it
+    /// "working" for a moment and kept a program running for nothing.
+    private(set) var startsWhenWoken = false
+    /// `wake` asked a chat that never started to start: `start` may run from `.starting`.
+    private var startFromWake = false
+
+    /// (2026-12-16) Instead of `start`: the chat rests until a message goes to it (the person's, the coordinator's, a
+    /// comment). Only before it started.
+    func restUntilWritten() {
+        guard phase == .idle else { return }
+        startsWhenWoken = true
+        setPhase(.resting)
+    }
 
     /// A turn runs or waits for its slot (Stop shows).
     var isBusy: Bool { phase == .running || phase == .waiting }
@@ -822,7 +855,8 @@ final class AgentPaneChat {
 
     /// Opens the session and starts the agent. Fails into `.failed(reason)`, never throws.
     func start() async {
-        guard phase == .idle else { return }
+        guard phase == .idle || (startFromWake && phase == .starting) else { return }
+        startFromWake = false
         setPhase(.starting)
         // (PR 4) A project chat continued with another agent shows what was said first.
         if resume == nil {
@@ -892,6 +926,12 @@ final class AgentPaneChat {
             }
             let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: workplace.workingFolder,
                                                  profileID: profileID)
+            // A fresh start: nothing from an earlier agent stands for this one.
+            usageBeforeWake = AgentChatUsage()
+            if !usage.isEmpty {
+                usage = AgentChatUsage()
+                onChange?(.usage)
+            }
             attach(client)
             let info = try await client.start()
             guard phase == .starting else { return }
@@ -1003,6 +1043,9 @@ final class AgentPaneChat {
                 summaryIfFresh = nil
                 if !reopened { send(summary, context: [], contextNames: nil, from: "Aere · a summary of this chat so far") }
             }
+            // (Review) The message that woke a chat that never started goes now, before anything else can (as `wake`
+            // does); after a summary's turn it goes once that ends.
+            sendContentAfterWake()
             ProjectCoordinator.persist(self)
         } catch {
             guard phase == .starting else { return }
@@ -1179,8 +1222,9 @@ final class AgentPaneChat {
     /// (Agent experience PR D) `takesFiles` false: files waiting in the composer stay there. `onSettled` hears once whether
     /// the agent got the message: true at its first answer (or the turn's end), false when the turn never started or
     /// failed before any answer.
+    /// `setsTitle` false: a command Aere sends for the person (Inkwell's `/context`) never names the chat.
     func send(_ text: String, context: [AgentChatContent], contextNames: String?, from: String? = nil, takesFiles: Bool = true,
-              onSettled: ((Bool) -> Void)? = nil) -> Bool {
+              setsTitle: Bool = true, onSettled: ((Bool) -> Void)? = nil) -> Bool {
         ProjectSpaces.numberIfNeeded(self)
         guard phase == .ready && client != nil || phase == .resting else { return false }
         hasUnseenFinish = false
@@ -1190,11 +1234,11 @@ final class AgentPaneChat {
             // The agent writes the session with this first prompt: from now on it can be reopened.
             unsavedLastChat = nil
             let line = AgentAttentionCaption.singleLine(text, limit: AgentChatSessionParsing.maxTitleCharacters)
-            if !line.isEmpty { last.title = line }
+            if setsTitle, !line.isEmpty { last.title = line }
             AgentPaneLastChat.save(last)
         }
-        rememberTitle(text)
-        if title == nil {
+        if setsTitle { rememberTitle(text) }
+        if setsTitle, title == nil {
             // Code marks (`cart.py`) read as noise in a title: agents, the coordinator above all, write them a lot.
             let line = AgentAttentionCaption.singleLine(text.replacingOccurrences(of: "`", with: ""), limit: 80)
             if !line.isEmpty { title = line }
@@ -1949,6 +1993,12 @@ final class AgentPaneChat {
             turnEndsSeen += 1
         case .background(let tasks, let inTurn):
             backgroundChanged(tasks: tasks, inTurn: inTurn)
+        case .usage(let reported):
+            let next = reported.filled(from: usageBeforeWake)
+            usageBeforeWake = usageBeforeWake.dropping(whatIsIn: reported)
+            guard next != usage else { return }
+            usage = next
+            onChange?(.usage)
         case .failed(let message):
             appendEntry(.notice(text: AgentAttentionCaption.singleLine(message, limit: 300), isProblem: true))
         case .exited(let code):
@@ -2381,6 +2431,11 @@ final class AgentPaneChat {
         if phase == .ready { scheduleRest() } else { cancelRest() }
         onChange?(.phase)
         // (Project Spaces, step 3) A message kept for later goes once the chat is ready (after this change is told).
+        // (2026-12-16) The message that woke a chat that had never started goes once it's ready (after a summary's turn,
+        // when there is one). `wake` sends its own at once, and this then finds nothing.
+        if phase == .ready, contentAfterWake != nil {
+            Task { @MainActor [weak self] in self?.sendContentAfterWake() }
+        }
         if phase == .ready, !queuedMessages.isEmpty {
             Task { @MainActor [weak self] in self?.sendQueuedMessage() }
         }
@@ -2483,6 +2538,15 @@ final class AgentPaneChat {
     /// replayed transcript is dropped: the chat shows it already), with the chat's settings as they were. A message
     /// sent while it rested goes once it's back.
     func wake() {
+        // (2026-12-16) A chat that was only opened to be read starts now, as any chat does (its saved session reopened).
+        if phase == .resting, startsWhenWoken {
+            startsWhenWoken = false
+            startFromWake = true
+            wakeCount += 1
+            setPhase(.starting)
+            Task { [weak self] in await self?.start() }
+            return
+        }
         guard phase == .resting, let launcher = AgentPaneServices.launcher, let agentSessionID, let sessionID else {
             if phase == .resting, contentAfterWake != nil { failWake("Aere can't start agents in this build yet.") }
             return
@@ -2502,6 +2566,7 @@ final class AgentPaneChat {
                 let client = try launcher.makeClient(for: self.choice.kind, model: self.model,
                                                      projectFolder: self.workplace.workingFolder ?? self.keptFolder,
                                                      profileID: self.profileID)
+                self.usageBeforeWake = self.usage
                 self.attach(client)
                 let info = try await client.start()
                 guard self.phase == .starting else { return }
@@ -2558,6 +2623,8 @@ final class AgentPaneChat {
         turnStartedAt = nil
         if showsSavedEntries { settleRestoredArtifacts() }
         settleArtifactCards()
+        contentAfterWake = nil
+        startsWhenWoken = false
         dropQueuedMessages()
         setPhase(.failed(reason))
         settleMessage(arrived: false)

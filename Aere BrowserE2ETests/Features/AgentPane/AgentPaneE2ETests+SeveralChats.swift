@@ -272,15 +272,24 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(chat.wakeCount, 1)
         XCTAssertNotNil(rig.keys.issued[sessionID], "a fresh key for the same session")
 
-        // Picking a resting chat in Recent wakes it too.
+        // (2026-12-16) Picking a resting chat in Recent only shows it: no agent starts to be looked at (it said
+        // "working" for a moment, then idle again). A message wakes it.
         let rested2 = await waitUntil(timeout: 3) { chat.phase == .resting }
         XCTAssertTrue(rested2)
         paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
         _ = await waitUntil(timeout: 3) { panes.chat?.isNewChat == true && !(self.paneRecentRows(controller).isEmpty) }
         XCTAssertEqual(panes.status(of: chat).word, "resting")
         XCTAssertTrue(paneRecentRows(controller).first?.item.state.hasPrefix("Resting") == true)
+        let programs = rig.launcher.clients.count
         paneClick(try paneFind("aere.agentPane.recent.0", in: window), in: window)
-        let back = await waitUntil(timeout: 5) { chat.phase == .ready && chat.wakeCount == 2 }
+        _ = await waitUntil(timeout: 3) { panes.chat === chat }
+        XCTAssertTrue(panes.chat === chat)
+        let woke2 = await waitUntil(timeout: 1) { chat.phase != .resting }
+        XCTAssertFalse(woke2, "looking at it doesn't start it")
+        XCTAssertEqual(chat.wakeCount, 1)
+        XCTAssertEqual(rig.launcher.clients.count, programs, "no agent program started")
+        try await paneSend("and once more", controller: controller, window: window)
+        let back = await waitUntil(timeout: 5) { chat.phase == .ready && chat.wakeCount == 2 && rig.launcher.clients.count == programs + 1 }
         XCTAssertTrue(back)
     }
 
