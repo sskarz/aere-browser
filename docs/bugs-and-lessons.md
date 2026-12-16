@@ -2261,7 +2261,7 @@ Every significant bug, SDK quirk, build failure, or architectural pitfall encoun
 - **What happened (M15b QA).** A popup ran `scripting.executeScript` on four tabs (two on 127.0.0.1, one on localhost, one on [::1]). WebKit first asked for all three sites at once, then again tab by tab, each request held until the one before was answered. After "Always Allow on these sites" the user still saw three more cards, and a "Don't Allow" for 127.0.0.1 was asked again for the second 127.0.0.1 tab.
 - **Fix.**
   - `ExtensionManager` keeps answers per extension, window kind (private or not) and site pattern: Allow Once until it expires, Always / Don't Allow for `siteAccessCooldown` (after that the record's patterns decide).
-  - A request whose sites all have a fresh answer is answered without a card (`reusedSiteAccessAnswers`). Otherwise the card asks only about the sites still open, and the answer is combined with the fresh ones (earliest expiry).
+  - A request whose sites all have a fresh answer is answered without a card. Otherwise the card asks only about the sites still open, and the answer is combined with the fresh ones (earliest expiry).
 - **Lesson:** WebKit's permission prompts are not one per user action. Remember answers at the granularity the user gave them (per site), not per request.
 
 ### 351. Closing a Second Window Told Extensions Its Tabs Were Closed (QA)
