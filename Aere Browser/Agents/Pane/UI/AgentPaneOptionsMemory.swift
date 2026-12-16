@@ -1,0 +1,115 @@
+//
+//  AgentPaneOptionsMemory.swift
+//  Aere Browser
+//
+//  (Instant agent switch, owner request 2026-12-16) Switching agents in the chat box used to leave the model, permission
+//  and thinking chips empty ("Default model", nothing else) for the second or two the agent takes to start and list its
+//  settings, then they popped in. Aere still never has its own list of an agent's models or modes: it keeps the list the
+//  agent itself sent last time (per agent, in Aere's settings) and shows it straight away, with the person's remembered
+//  picks and Settings' permission default already applied, exactly as the chat will look once the agent answers. The
+//  agent's live list replaces it the moment it arrives. An agent never seen before still starts with "Default model".
+//
+
+import AereAgentKit
+import Foundation
+
+enum AgentPaneOptionsMemory {
+    static func key(_ kind: AgentPaneAgentKind) -> String { "aere.agentPane.lastOptions.\(kind.rawValue)" }
+
+    /// A bound on what is kept per agent (an agent listing hundreds of models still fits; anything past it isn't kept).
+    static let maxBytes = 64 * 1024
+
+    private struct Stored: Codable {
+        struct Choice: Codable { var value: String; var name: String; var description: String?; var group: String? }
+        var id: String
+        var name: String
+        var category: String?
+        var description: String?
+        var currentValue: String
+        var choices: [Choice]
+        var isBoolean: Bool
+    }
+
+    /// Keeps `options` as the list `kind` last sent (nothing for an empty list). `asDefaults`: its current values are the
+    /// agent's own defaults (a fresh session's first list); otherwise (a chat's picks, a reopened session) the values
+    /// kept earlier stay, so one chat's mode or model never shows as the next chat's.
+    static func remember(_ options: [AgentChatConfigOption], for kind: AgentPaneAgentKind, asDefaults: Bool = true) {
+        guard !options.isEmpty else { return }
+        var options = options
+        if !asDefaults {
+            let earlier = Dictionary(last(for: kind).map { ($0.id, $0.currentValue) }, uniquingKeysWith: { first, _ in first })
+            options = options.map { option in
+                var kept = option
+                if let value = earlier[option.id], isValid(value, for: option) { kept.currentValue = value }
+                return kept
+            }
+        }
+        let stored = options.map { option in
+            Stored(id: option.id, name: option.name, category: option.category, description: option.description,
+                   currentValue: option.currentValue,
+                   choices: option.choices.map { .init(value: $0.value, name: $0.name, description: $0.description, group: $0.group) },
+                   isBoolean: option.isBoolean)
+        }
+        guard let data = try? JSONEncoder().encode(stored), data.count <= maxBytes else { return }
+        let defaults = AereSettings.shared.defaults
+        if defaults.data(forKey: key(kind)) != data { defaults.set(data, forKey: key(kind)) }
+    }
+
+    /// Forgets every agent's list (tests).
+    static func clear() {
+        for kind in AgentPaneAgentKind.allCases { AereSettings.shared.defaults.removeObject(forKey: key(kind)) }
+    }
+
+    /// The list `kind` last sent, as it was sent.
+    static func last(for kind: AgentPaneAgentKind) -> [AgentChatConfigOption] {
+        guard let data = AereSettings.shared.defaults.data(forKey: key(kind)), data.count <= maxBytes,
+              let stored = try? JSONDecoder().decode([Stored].self, from: data) else { return [] }
+        return stored.map { s in
+            AgentChatConfigOption(id: s.id, name: s.name, category: s.category, description: s.description,
+                                  currentValue: s.currentValue,
+                                  choices: s.choices.map { .init(value: $0.value, name: $0.name, description: $0.description, group: $0.group) },
+                                  isBoolean: s.isBoolean)
+        }
+    }
+
+    /// What a new chat with `kind` will show once the agent answers: its last list with the remembered picks (model,
+    /// thinking…) and the permission mode new chats start in, then `picks` (made in this box before the agent answered).
+    static func predicted(for kind: AgentPaneAgentKind, picks: [String: String] = [:]) -> [AgentChatConfigOption] {
+        var list = last(for: kind)
+        guard !list.isEmpty else { return [] }
+        let wanted = startingPicks(for: kind, in: list).merging(picks) { _, pick in pick }
+        list = applying(wanted, to: list)
+        return list
+    }
+
+    /// The picks a new chat applies to the agent's first list: remembered model/thinking picks the agent still offers,
+    /// and Settings' permission default matched against the agent's own modes (as `AgentPaneChat` applies them).
+    static func startingPicks(for kind: AgentPaneAgentKind, in options: [AgentChatConfigOption]) -> [String: String] {
+        let permission = AgentPanePermissionDefault.option(in: options)
+        var wanted: [String: String] = [:]
+        for option in options where option.id != permission?.id {
+            guard let value = AereSettings.shared.defaults.string(forKey: AgentPaneChat.rememberedKey(kind, option.id)),
+                  value != option.currentValue, isValid(value, for: option) else { continue }
+            wanted[option.id] = value
+        }
+        if let permission, let value = AgentPanePermissionDefault.current.match(permission), value != permission.currentValue {
+            wanted[permission.id] = value
+        }
+        return wanted
+    }
+
+    static func isValid(_ value: String, for option: AgentChatConfigOption) -> Bool {
+        option.isBoolean ? (value == "true" || value == "false") : option.choices.contains { $0.value == value }
+    }
+
+    /// `options` with `values` as their current values (where the option takes them).
+    static func applying(_ values: [String: String], to options: [AgentChatConfigOption]) -> [AgentChatConfigOption] {
+        guard !values.isEmpty else { return options }
+        return options.map { option in
+            guard let value = values[option.id], isValid(value, for: option) else { return option }
+            var changed = option
+            changed.currentValue = value
+            return changed
+        }
+    }
+}

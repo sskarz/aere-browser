@@ -35,6 +35,8 @@ final class AgentPaneComposerTextView: NSTextView {
     var onPasteFiles: ((NSPasteboard) -> Bool)?
     /// ⌘U: Photos and files…
     var onAttachShortcut: (() -> Void)?
+    /// Where ⌘V reads from in tests, so they never touch the real clipboard (nil: the real one).
+    var pasteboardOverride: NSPasteboard?
     var placeholder = "" { didSet { needsDisplay = true } }
 
     override func keyDown(with event: NSEvent) {
@@ -74,11 +76,12 @@ final class AgentPaneComposerTextView: NSTextView {
     }
 
     override func paste(_ sender: Any?) {
-        let board = NSPasteboard.general
+        let board = pasteboardOverride ?? .general
         // Text wins when there is text (copying from a web page puts both text and a picture on the pasteboard).
         let hasText = board.string(forType: .string)?.isEmpty == false
         let hasFiles = Self.hasFiles(board)
         if hasFiles || !hasText, onPasteFiles?(board) == true { return }
+        if let pasteboardOverride { _ = readSelection(from: pasteboardOverride, type: .string); return }
         pasteAsPlainText(sender)
     }
 
