@@ -347,8 +347,10 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(pane.composerCard.fileChips.map(\.attachment.name), ["photo.png"])
 
         // ⌘V of a picture attaches it; ⌘V of text still pastes text.
-        let board = NSPasteboard.general
-        let savedText = board.string(forType: .string)
+        // A private pasteboard: tests running alongside (the password list's) watch the real clipboard.
+        let board = NSPasteboard(name: NSPasteboard.Name("aere.test.paste.\(UUID().uuidString)"))
+        pane.composer.pasteboardOverride = board
+        defer { board.releaseGlobally() }
         board.clearContents()
         board.setData(Self.tinyPNG(side: 16), forType: .png)
         window.makeFirstResponder(pane.composer)
@@ -360,8 +362,7 @@ extension AgentPaneE2ETests {
         pane.composer.paste(nil)
         XCTAssertEqual(pane.composer.string, "plain words")
         XCTAssertEqual(pane.composerCard.fileChips.count, 2)
-        board.clearContents()
-        if let savedText { board.setString(savedText, forType: .string) }
+        pane.composer.pasteboardOverride = nil
         pane.composer.string = ""
         window.layoutIfNeeded()
         await paneSnapshot(window, "agent-pane-composer-files-light")
