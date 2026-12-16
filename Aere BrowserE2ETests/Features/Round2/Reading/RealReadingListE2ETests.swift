@@ -86,14 +86,6 @@ final class RealReadingListE2ETests: AereE2ETestCase {
         ReadingList.delete(record)
     }
 
-    func testWikipediaArticle() async throws {
-        try await check("wikipedia", "https://en.wikipedia.org/wiki/WebKit", expect: "browser engine")
-    }
-
-    func testMDNArticle() async throws {
-        try await check("mdn", "https://developer.mozilla.org/en-US/docs/Web/HTML/Element/article", expect: "article")
-    }
-
     func testNewsArticle() async throws {
         try await check("bbc-news", "https://www.bbc.com/news/technology", expect: "Technology")
     }

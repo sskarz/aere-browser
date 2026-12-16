@@ -119,6 +119,9 @@ elif (( quick )); then
   echo "error: --quick picks the tests itself; leave out -only-testing" >&2; exit 64
 fi
 
+# Cheapest check first: the app uses no private API name that isn't on the approved list.
+"$ROOT/tools/check-private-api.py" || exit 65
+
 dd="${AERE_UNIT_DD:-/tmp/aere-dd-unit}"
 dd="${dd%/}"
 # /tmp is shared by every account: never build from derived data someone else owns or can write (audit SC-2).

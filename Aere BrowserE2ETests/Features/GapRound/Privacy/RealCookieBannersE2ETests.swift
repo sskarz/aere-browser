@@ -27,6 +27,7 @@ final class RealCookieBannersE2ETests: AereE2ETestCase {
 
     func testRealSitesAreNeverAccepted() async throws {
         let manager = try XCTUnwrap(AereAppController.shared.contentServices).cookieBanners
+        var unreached: [String] = []
         for address in Self.sites {
             let url = try XCTUnwrap(URL(string: address))
             let tab = try browser.openTab(url: url)
@@ -36,6 +37,7 @@ final class RealCookieBannersE2ETests: AereE2ETestCase {
             _ = await waitUntil(timeout: 25) { !tab.state.isLoading && tab.state.url != nil }
             if let failure = tab.state.navigationFailure {
                 print("PRIVACY-COOKIE \(url.host() ?? address): skipped (\(failure.domain) \(failure.code))")
+                unreached.append(url.host() ?? address)
                 continue
             }
             // Banners may take a while to load their platform; the handlers stop looking after about 10 s.
@@ -56,5 +58,6 @@ final class RealCookieBannersE2ETests: AereE2ETestCase {
             }
             _ = webKitTab
         }
+        if !unreached.isEmpty { throw XCTSkip("No answer from \(unreached.joined(separator: ", ")); the other sites were checked") }
     }
 }

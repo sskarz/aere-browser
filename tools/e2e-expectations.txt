@@ -15,6 +15,8 @@
 # [nightly]      skipped unless --nightly (long or heavy tests that don't need to gate every merge)
 # [premerge]     always part of tools/e2e.sh --premerge (the rest of its 3 minutes goes to the tests nearest the change);
 #                the reason names the bug class. Keep it to about 25 quick tests: every second here is one less there
+# [release]      tools/e2e.sh --release-checks: real public websites, before a release. Keep it to about 10; they skip
+#                in every other run
 # [ultrawide]    depends on the screen size (the Mac mini's 5120x1440 display); the preflight prints the display
 #                size so a failure can be read against it (informational)
 
@@ -54,31 +56,18 @@ ListenToPageE2ETests/testReaderCardListenButtonMarksTheSentenceBeingRead | 2026-
 [nightly]
 # Measurements: they print numbers and hold few limits, so they run at night, not in every full run.
 PerfAndDeadCodeE2ETests/testCoreRuntimeLaunchCost | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testCoreRuntimeTabLifecycleCost | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testCoreRuntimeFaviconsFromDisk | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testCoreRuntimeDownloadProgressCost | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testCoreRuntimeIdleMainThread | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testCoreSizeStoreHotPaths | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testFeaturesInjectedScriptSizes | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testFeaturesScriptRunAndSampleTime | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testFeaturesRecogniseCostPerPage | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testFeaturesPerWebViewScriptBuildCost | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testPageLoadFilterRuleMatchingCost | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testPageLoadWillNavigateCost | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testPageLoadAskWaitStepCost | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testPageLoadInkNudgeWheelListenerCost | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testShellIdleWindowDrawsNothing | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testShellTabAndSpaceSwitchCost | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testShellSidebarWithManyRows | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testShellSidebarCollapseFrameCost | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testShellSpaceSwitchWithManyRows | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testShellCommandBarKeystrokeCost | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testShellSampleHotPaths | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testShellPageLoadRedraws | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testShellCommandBarOpenCost | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testShellWindowBackingFormats | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testShellLaunchCost | 2026-12-15 | - | prints a measurement
-PerfAndDeadCodeE2ETests/testEagerAIStartupCostThatLazyServiceRemoves | 2026-12-15 | - | prints a measurement
 
 [ultrawide]
 
@@ -107,3 +96,15 @@ SpacesSidebarE2ETests/testReopenClosedTabKeepsBackForwardHistory | 2026-12-15 | 
 SplitViewE2ETests/testPanesDividersAndRelaunch | 2026-12-15 | - | critical flow: split view
 WindowsE2ETests/testWindowRestoreClosingAndClampedFrames | 2026-12-15 | - | critical flow: several windows
 PeekLittleArcE2ETests/testPeekOpensExpandsAndDiscards | 2026-12-15 | - | critical flow: Peek
+
+[release]
+RealSiteRenderingE2ETests/testGitHubRendersInEveryLayoutState | 2026-12-15 | - | a real page keeps fitting its pane as the window changes
+RealSiteRenderingE2ETests/testTwoRealSitesInSplitViewFillTheirPanes | 2026-12-15 | - | real pages in split view
+RealSitesE2ETests/testCommandBarSearchUsesTheEngineChosenInSettings | 2026-12-15 | - | a search engine's address changed
+RealSitesE2ETests/testWikipediaLinkBackForwardAndReload | 2026-12-15 | - | links, back and forward on a real site
+RealSitesE2ETests/testPinnedRealSitesSurviveARelaunchWithIcons | 2026-12-15 | - | real site icons after a relaunch
+RealMiniplayerE2ETests/testYouTubeVideoPlaysInTheMiniplayerAndThePlayerIsIntactAfterReturn | 2026-12-15 | - | YouTube changed its player
+RealAdblockE2ETests/testRealListsBlockOnRealAdHeavyPages | 2026-12-15 | - | the real filter lists changed
+RealCookieBannersE2ETests/testRealSitesAreNeverAccepted | 2026-12-15 | - | a consent platform changed its banner
+RealHTTPSAndLinksE2ETests/testRealSitesUpgradeFallBackAndLoseTrackingParameters | 2026-12-15 | - | secure addresses on real sites
+RealExtensionsE2ETests/testUBlockOriginLiteFromTheChromeWebStoreBlocksAnAdRequest | 2026-12-15 | - | the Chrome Web Store changed its download

@@ -32,7 +32,7 @@ from collections import Counter, defaultdict
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS_DIR = os.path.join(ROOT, "Aere BrowserE2ETests")
 EXPECTATIONS = os.path.join(ROOT, "tools", "e2e-expectations.txt")
-SECTIONS = ("solo", "flaky", "slow", "quarantined", "nightly", "ultrawide", "premerge")
+SECTIONS = ("solo", "flaky", "slow", "quarantined", "nightly", "ultrawide", "premerge", "release")
 TIMES = os.path.join(ROOT, "tools", "e2e-times.tsv")
 DEFAULT_LOG = os.path.expanduser("~/Library/Logs/Aere/e2e-flakes.tsv")
 LOG_FIELDS = ("time", "commit", "branch", "slot", "workers", "test", "outcome", "seconds", "message")
@@ -284,7 +284,7 @@ def failures_outside_tests(root):
 
 
 def test_cases(root):
-    """{id: (result, seconds, first failure message)} for every test case in a `tests` JSON."""
+    """{id: (result, seconds, first failure or skip message)} for every test case in a `tests` JSON."""
     cases = {}
 
     def walk(node, cls=None):
@@ -300,7 +300,7 @@ def test_cases(root):
             stack = list(node.get("children", []) or [])
             while stack and not message:
                 child = stack.pop(0)
-                if child.get("nodeType") == "Failure Message":
+                if child.get("nodeType") in ("Failure Message", "Skip Message"):
                     message = (child.get("name") or "").splitlines()[0] if child.get("name") else ""
                 stack.extend(child.get("children", []) or [])
             result = node.get("result", "?")
@@ -408,6 +408,9 @@ def cmd_verdict(args):
     print("==> Verdict: {} passed, {} flaky ({} new), {} failed, {} skipped{}".format(
         passed, len(flaky), len(new_flaky), len(failed), skipped,
         ", {} failure(s) outside a test".format(len(outside)) if outside else ""))
+    if args.name_skipped:
+        for ident in sorted(i for i, c in main.items() if c[0] == "Skipped"):
+            print("    SKIPPED {}  [check this one by hand] {}".format(ident, main[ident][2][:200]))
     for ident in flaky:
         if is_known(ident):
             print("    FLAKY {}  [known flaky (tools/e2e-expectations.txt)]".format(ident))
@@ -727,6 +730,7 @@ def main():
     v.add_argument("--main", nargs="+", required=True, help="result bundles of the first passes (parallel + solo)")
     v.add_argument("--retry", nargs="*", default=[], help="result bundle of the retry pass")
     v.add_argument("--no-retry", action="store_true", help="--strict: failures were not retried")
+    v.add_argument("--name-skipped", action="store_true", help="--release-checks: name each skipped test and why")
     v.add_argument("--log", default="")
     v.add_argument("--commit", default="")
     v.add_argument("--branch", default="")

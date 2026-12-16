@@ -4,7 +4,7 @@ How the project is laid out, how to build and test it, the conventions every cha
 
 ## Rules for every change
 
-1. **Tests never take over your desktop.** Run E2E tests only through `tools/e2e.sh [--slot N] [-only-testing:"Aere BrowserE2ETests/<Class>"]` (or `xcodebuild test … -only-testing:"Aere BrowserE2ETests"`). The app-hosted `Aere BrowserE2ETests` target runs behind your other windows. Never run `Aere BrowserUITests`: XCUITest puts macOS in Automation Mode and takes over the mouse and keyboard. `xcodebuild build-for-testing` is safe (it only compiles). Unit tests run through `tools/unit.sh` (no window at all).
+1. **Tests never take over your desktop.** Run E2E tests only through `tools/e2e.sh [--slot N] [-only-testing:"Aere BrowserE2ETests/<Class>"]` (or `xcodebuild test … -only-testing:"Aere BrowserE2ETests"`). The app-hosted `Aere BrowserE2ETests` target runs behind your other windows. Never add an XCUITest target: it puts macOS in Automation Mode and takes over the mouse and keyboard. `xcodebuild build-for-testing` is safe (it only compiles). Unit tests run through `tools/unit.sh` (no window at all).
 2. **Write tests with every feature or fix, in the right tier: a unit test unless the behaviour needs a real window, WebKit or real input** (Firefox's and Chromium's rule). Pure logic (parsers, rankings, rules, formatters, models fed recorded samples, clients against a child process, files in a temp folder) goes in `Aere BrowserUnitTests/<Feature>/` as a plain `XCTestCase` (`AereUnitTestCase`), run with `tools/unit.sh`; anything that needs a session, a browser window, a `WKWebView`, the fixture server or real key / mouse events goes in the feature's E2E class (see "Non-Intrusive E2E Testing Conventions" below). See `docs/features/unit-tier.md`. Before merging a change that adds or changes tests, run `tools/e2e.sh --no-build --verify` (the changed test methods 10 times in one host, then 3 times on a busy CPU) and `tools/unit.sh` (`--verify` and `--changed` cover E2E tests only): a new test that fails once in 13 is a flake on main tomorrow. A run's verdict lists FLAKY tests (failed, then passed alone) apart from FAILED ones; a NEW flaky test (not listed under `[flaky]`) fails the run with exit status 3 and is fixed, not added to `tools/e2e-expectations.txt`.
 3. **Keep the docs current:** with every feature or fix, update this file and `docs/` (`docs/architecture.md`, `docs/bugs-and-lessons.md`, `docs/features/*.md`) with concrete explanations of what changed and any bugs or lessons found.
 4. **Clean up after a run:** remove worktrees and branches you made, your slot's derived data (`/tmp/aere-dd-slotN`), snapshots, logs and leftover `/tmp/aere-uitest-<uuid>/` folders. `~/Library/WebKit/<bundle id>/WebsiteDataStore/` must be empty for every slot you used (`tools/e2e.sh` prints the count). Put the display back at 120 Hz after 60 Hz benchmarks.
@@ -144,6 +144,7 @@ browser/
 │   ├── nightly.sh                   # The 1 AM run: full E2E suite, random sequences, unit tier, one sanitizer; `--install` schedules it, `--status` shows the last report
 │   ├── install-dev.sh               # Optimized "Aere Browser Dev.app" (Release config, AERE_FLAVOR=dev) → ~/Applications (or --dest <dir>); never launches it
 │   ├── check-no-coverage.sh         # Fails if any Mach-O file in an .app has coverage counters (__llvm_prf_cnts); run by install-dev.sh and the dmg script
+│   ├── check-private-api.py         # Fails when the app uses a private API name that isn't in private-api.txt (tools/unit.sh runs it first); `--list` prints every name and its files
 │   ├── check-test-sleeps.sh         # Ratchet: fails if the test targets hold more `Task.sleep` / `usleep(` / `Thread.sleep` than test-sleep-budget.txt; prints the count and the 15 files that sleep longest; `--update` lowers the budget (never raises it)
 │   ├── test-sleep-budget.txt        # The ratchet's number (docs/features/test-sleeps.md)
 │   ├── make-aere-browser-dmg.sh     # Release build (AERE_FLAVOR=release, universal, no get-task-allow; checks the bundle id; version from VERSION, build = git commit count; refuses a dirty tree unless --allow-dirty; checks Sparkle is embedded and, with tools/check-no-coverage.sh, that no binary is coverage-instrumented) → signed dist/Aere-Browser-<version>-<build>.dmg
@@ -165,7 +166,7 @@ browser/
 │   ├── project.xcproj               # Xcode JSON format (NOT project.pbxproj); folder-synced targets
 │   ├── project.xcworkspace/contents.xcworkspacedata
 │   └── xcshareddata/xcschemes/
-│       ├── Aere Browser.xcscheme    # Shared scheme (E2ETests enabled; UITests skipped by default; no unit target)
+│       ├── Aere Browser.xcscheme    # Shared scheme (E2ETests; no unit target)
 │       └── Aere Browser Unit.xcscheme # Unit scheme for tools/unit.sh: the app + Aere BrowserUnitTests only (parallelizable)
 ├── Aere Browser/                    # Folder-synchronized app target ("Aere Browser")
 │   ├── Aere_BrowserApp.swift        # AereLaunchOptions, AereAppController, AereAppDelegate, @main App
@@ -320,9 +321,6 @@ browser/
 │   ├── Features/Round2/             # (Gap round 2) Apps/ (WebApps, SearchSuggestions, PrivateLock + QA + opt-in real-site classes), Reading/ (ListenToPage, ReadingList, Highlights + QA + opt-in Real* classes), Security/ (Popups, PrivacyReport, PasswordHealth, PasswordImport, QA + opt-in Real* classes)
 │   ├── Smoke/                       # Only the opt-in recordings (OnboardingDemoVideo, SmoothnessDemoVideo, ReadmeMedia)
 │   └── Suite/                       # Cross-feature and whole-app: Audits (shortcuts / settings / controls), CrossFeature, Scenarios, PerfAndDeadCode (2026-12-06 perf proofs; long probes behind TEST_RUNNER_AERE_PERF_LONG=1) + `PerfAndDeadCodeE2ETests+Core.swift` / `+Shell.swift` / `+Features.swift` (2026-12-08/09 overnight round probes: `PERF-METRIC` / `PERF-SHELL` / `PERF-FEATURES` lines, pins of every merged view against the base); opt-in: RealSites + RealSiteRendering (TEST_RUNNER_AERE_REAL_SITES=1), RealBrowserImport (TEST_RUNNER_AERE_REAL_IMPORT=1), RealAI, RealTidyTabsQuality, RealTidyEmbeddingSweep, RealPageAI, RealLinksAI (TEST_RUNNER_AERE_REAL_AI=1, `--real-ai`)
-└── Aere BrowserUITests/             # Compile-only XCUITest target (skipped = "YES" in scheme; NEVER run on host)
-    ├── Harness/
-    └── Smoke/
 ```
 
 ---
@@ -337,7 +335,7 @@ browser/
      xcodebuild -list -project "Aere Browser.xcodeproj"
      ```
 2. **Folder-Synchronized Targets & `"membership-exceptions"`:**
-   - `"files"` uses `"kind": "folder"` entries for `"Aere Browser"`, `"Aere BrowserE2ETests"`, `"Aere BrowserUnitTests"`, and `"Aere BrowserUITests"`.
+   - `"files"` uses `"kind": "folder"` entries for `"Aere Browser"`, `"Aere BrowserE2ETests"` and `"Aere BrowserUnitTests"`.
    - Any `.swift` or resource file placed inside one of those directories is **automatically compiled/bundled** into that target without registering file UUIDs.
    - **Critical Rule:** Non-resource metadata files inside `"Aere Browser/"` (`Aere_Browser.entitlements`, `Info.plist`) MUST remain listed in `"membership-exceptions"` -> `"exclusions"` for target `"Aere Browser"`, or Xcode will warn and copy `Info.plist` into `Contents/Resources/`.
 3. **Product Types & Host Linkage:**
@@ -345,10 +343,9 @@ browser/
    - `Aere Browser`: `"product-type": "application"`, `ENABLE_APP_SANDBOX = "NO"`, `ENABLE_HARDENED_RUNTIME = "YES"`, `GENERATE_INFOPLIST_FILE = "YES"`, `INFOPLIST_FILE = "Aere Browser/Info.plist"`, `INFOPLIST_KEY_NSPrincipalClass = "NSApplication"`, `CODE_SIGN_ENTITLEMENTS = "Aere Browser/Aere_Browser.entitlements"`.
    - `Aere BrowserE2ETests`: `"product-type": "bundle.unit-test"`, `"dependencies": ["Aere Browser"]`, `TEST_HOST = "$(BUILT_PRODUCTS_DIR)/$(AERE_APP_NAME).app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/$(AERE_APP_NAME)"` (the Debug host is `Aere Browser Dev.app`), `BUNDLE_LOADER = "$(TEST_HOST)"`, `PRODUCT_BUNDLE_IDENTIFIER = com.sanskarthapa.Aere-BrowserE2ETests$(AERE_BUNDLE_SUFFIX)`.
    - `Aere BrowserUnitTests`: the same settings as `Aere BrowserE2ETests` (`bundle.unit-test`, depends on `Aere Browser`, `TEST_HOST` / `BUNDLE_LOADER` on the app) with `PRODUCT_BUNDLE_IDENTIFIER = com.sanskarthapa.Aere-BrowserUnitTests$(AERE_BUNDLE_SUFFIX)`; it is the only testable of its own scheme, `Aere Browser Unit.xcscheme` (`parallelizable = "YES"`), and is not in `Aere Browser.xcscheme`, so `tools/e2e.sh` never compiles it and `tools/unit.sh` never compiles the E2E target. Its tests never start a session (`AereLaunchOptions.isXCTestHost` keeps the host inert).
-   - `Aere BrowserUITests`: `"product-type": "bundle.ui-testing"`, `"dependencies": ["Aere Browser"]`, `TEST_TARGET_NAME = "Aere Browser"` (marked `skipped = "YES"` in `Aere Browser.xcscheme`).
 4. **Never Commit User-Specific Xcode State:**
    - `xcuserdata/` and `*.xcuserstate` are gitignored. Never `git add -f` anything under `xcuserdata/`.
-   - Shared schemes live in `Aere Browser.xcodeproj/xcshareddata/xcschemes/`: `Aere Browser.xcscheme` (app, E2E, UITests skipped) and `Aere Browser Unit.xcscheme` (app, unit tests).
+   - Shared schemes live in `Aere Browser.xcodeproj/xcshareddata/xcschemes/`: `Aere Browser.xcscheme` (app, E2E) and `Aere Browser Unit.xcscheme` (app, unit tests).
 
 ---
 
@@ -379,6 +376,10 @@ tools/e2e.sh --slot 7 --no-build --changed      # E2E classes only: --changed ne
 tools/e2e.sh --slot 7 --no-build --verify          # gate: this branch's new / changed test methods, 10 + 3 runs
 tools/nightly.sh --status                          # what last night's run found (it runs at 1 AM; tools/nightly.sh runs it now)
 tools/e2e.sh --flake-report                        # which tests failed or flaked in the last 7 days (flake log)
+
+# Before a release, next to the full suite: the 10 release checks on real public websites ([release] in
+# tools/e2e-expectations.txt). A skipped one means its site didn't answer: check that one by hand.
+tools/e2e.sh --slot 2 --release-checks
 
 # Opt-in real-website tests (loads public sites, read-only; never part of the default offline suite)
 tools/e2e.sh --real-sites -only-testing:"Aere BrowserE2ETests/RealSiteRenderingE2ETests"
@@ -411,7 +412,7 @@ xcodebuild -project "Aere Browser.xcodeproj" \
   -derivedDataPath /tmp/aere-dd \
   build
 
-# Compile all 3 targets (App + E2ETests + compile-only UITests) without executing tests
+# Compile the app and the E2E tests without executing tests
 xcodebuild build-for-testing \
   -project "Aere Browser.xcodeproj" \
   -scheme "Aere Browser" \
@@ -486,6 +487,7 @@ tools/make-aere-browser-dmg.sh
 - **README media (opt-in):** `TEST_RUNNER_AERE_RECORD_README=1 tools/e2e.sh --slot 2 -only-testing:"Aere BrowserE2ETests/ReadmeMediaE2ETests"` (~4 min) writes `dist/readme-media/` (7 clips + `hero-light.png` / `hero-dark.png`); `tools/make-readme-media.sh` turns them into `docs/media/`. Invented sites only (`/readme/site/<slug>` on `<name>.localhost`), never real pages; see `docs/features/readme-media.md`.
 - **Smoothness demo video (opt-in):** `TEST_RUNNER_AERE_RECORD_SMOOTHNESS_DEMO=1 tools/e2e.sh --slot 2 -only-testing:"Aere BrowserE2ETests/SmoothnessDemoVideoE2ETests"` (~3 min; `TEST_RUNNER_AERE_DEMO_SECTIONS=a,c` for some sections) writes `dist/smoothness-demo.mp4` (1920×1180, 60 fps): every transition of the smoothness round at real speed and 4× slower, driven through the held clocks frame by frame. Frames are composed in process (web views as snapshots), not render-server output; see `docs/features/smoothness-demo-video.md`.
 - **Animated paths under tests (smoothness round):** transitions are instant under the XCTest host unless a hook is set: `BrowserRootView.sidebarAnimationOverride` / `holdsTransitionClock` / `advanceTransition(toFraction:)` (sidebar collapse), `SpaceSlideController.animationOverride` / `holdsClock` / `advance(toFraction:)` (Space swipe and switch), `AereMotion.durationOverride` / `holdsClock` / `advanceAll(toFraction:)` / `finishAll()` (tab switch, overlays, Peek, Command Bar, rows, find bar), `AereSettingsTabsView.transitionDuration` (Settings). Reset every static hook in `tearDownWithError` (a leaked hook breaks later classes in the full suite). `TestDriver.findView` / `findWebView` skip accessibility-hidden subtrees (fading ghosts).
+- **No new private API without a decision.** `tools/unit.sh` starts with `tools/check-private-api.py`, which fails on a private WebKit or macOS name that isn't in `tools/private-api.txt`. A new one needs the owner's yes, a `responds(to:)` guard and a fallback. Names built from pieces at run time aren't seen.
 - **No new fixed sleeps (test speed, step D).** Wait for the condition the next assertion checks (`waitUntil { … }` with a timeout, or an awaiter from `Harness/Awaiters.swift`: `expectNavigation(in:)` started before the action, `nextFrame(in:)`, `scrollEnded(in:from:)`, `waitForCookieSchedule(of:)`). A negative wait ("make sure nothing happens") is a signal that the app is done where there is one, or a test hook that shortens the app's timer (`HTTPSUpgradePolicy.setTestFallbackTimeout`, `CookieBannerManager.setTestTimeScale` via `useCookieTestSchedule(_:)`; reset it in `tearDownWithError`), else the app's own constant + at most 0.5 s, named in the code (e.g. `BackgroundTabBudget.shared.configuration.delay + 0.5`; 0.5 s where the wait also covers a page's answer that leaves no record, since a loaded machine answers late). Before replacing a sleep with a wait, check the condition can't already hold before the action took effect (a vacuous pass); if it can, wait for a change or keep the sleep with a one-line comment why. Deliberate pacing that is itself under test (idle behaviour over a real interval, perf windows, opt-in real-site and recording runs) stays, with that comment. `tools/check-test-sleeps.sh` fails when the count grows; after removing sleeps run it with `--update`. **Run `tools/check-test-sleeps.sh` before merging any change to the test targets:** nothing runs it automatically (no CI step or build phase), so the ratchet holds only if it is run by hand. See `docs/features/test-sleeps.md`.
 - **Context menus in tests:** every sidebar `NSMenuItem` has an `aere.menu.*` identifier; run one with `chooseMenuItem("aere.menu.pin", for: .item(id), in: browser)` instead of popping a real menu.
 - **Visual review without stealing focus:** `DesignSystemSmokeE2ETests`, `BrowserShellSmokeE2ETests` and the M4 smoke classes write snapshots to `/tmp/aere-e2e-snapshots/*.png`. Don't launch the app on the user's desktop to "look at it".
@@ -665,7 +667,7 @@ Target settings in `project.xcproj`:
    - Easels: created in Today (`aere.newEaselButton` on the Today header; Settings `aere.settings.showEaselButtonToggle` / `aere.sidebar.showEaselButton`, default on); × / middle click / ⌘W like sites — Pinned frees the canvas, Today archives (schema v16 `archived_tabs.kind`), and the 12 h idle sweep archives Today Easels like Today tabs (owner's decision), Restore brings back the drawing; clearing the archive deletes archived Easels. Archived tabs and Easels expire 30 days after archiving (`ArchivePolicy.retention`, swept at launch and every 3 h, `--archive-retention-seconds=N` under tests; the drawer says "expires in N days" in the last 3); ⇧⌘T reopens website tabs only (owner's decision).
    - Start page (#420): its `NSHostingView` has `safeAreaRegions = []`; under the hidden title bar it reported a top safe area and left a pale strip. The owner's "outer edge shows the other Space's colour" was real (#422, fixed on the second report): the Space bezel draws nothing itself and forwarded redraws to its `EdgeStripsView` only `if needsDisplay`, which AppKit reads back as false on such a view, so its 8 pt ring kept the Space shown at the last resize. `SpaceBezelView.repaint()` now redraws the strips directly; `EdgeStripsView.redrawRequests` lets tests check it (pixels alone pass in the test host even with the bug).
    - Mini-player / Now Playing (#432): `window.__aereMedia` play / pause / toggle go through `navigator.mediaSession.callActionHandler` first, then pause any element still playing — YouTube resumes a video paused behind its back.
-   - Real-site rendering (#430–#431): opt-in `RealSiteRenderingE2ETests` (12 public sites; fit after animated collapse, resize, sidebar resize, Split View, Space switch; pixels, fonts, images, scroll, Light/Dark; `M10-RENDER` lines), run with `tools/e2e.sh --real-sites …`; it found #430 (layout read back animated frames).
+   - Real-site rendering (#430–#431): opt-in `RealSiteRenderingE2ETests` (GitHub in every layout state, GitHub's dark look, two sites in split view since 2026-12-15; 12 public sites before; fit after animated collapse, resize, sidebar resize, Split View, Space switch; pixels, fonts, images, scroll, Light/Dark; `M10-RENDER` lines), run with `tools/e2e.sh --real-sites …`; it found #430 (layout read back animated frames).
    - Box outlines (#410–#411): `ScribblePen.roughRoundedRect` always closes inside its rect (the old closing drift was clipped on the left) and varies per seed (start, direction, overlap, tail, corner radii, side bows, second pass); cached paths.
 
 23. **Versions and auto-update (2026-12-04 — see `docs/features/updates-and-releases.md`, architecture section 27):**

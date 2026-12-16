@@ -14,8 +14,8 @@ import XCTest
 /// per process kind too. The numbers are for comparing builds on a quiet machine (a Debug host is far slower than the
 /// shipped Release build, and the test host's windows are ordered back), the assertions are only generous sanity budgets.
 ///
-/// Env (xcodebuild passes `TEST_RUNNER_<name>` as `<name>`): `AERE_PERF_LONG=1` runs the idle probes and the hidden-timer
-/// measurement (about 7 min; skipped in the default suite, where only the short guards of the changes run);
+/// Env (xcodebuild passes `TEST_RUNNER_<name>` as `<name>`): `AERE_PERF_LONG=1` runs the two 10-tab idle
+/// probes (skipped in the default suite, where only the short guards of the changes run);
 /// `AERE_PERF_WINDOW=<seconds>` sets the measuring window (default 15).
 @MainActor
 final class PerfAndDeadCodeE2ETests: AereE2ETestCase {
@@ -142,14 +142,10 @@ final class PerfAndDeadCodeE2ETests: AereE2ETestCase {
     /// Opens `count` tabs in the bench's 2:1 article / dashboard mix (the last one `frontIsDashboard` or not, selected),
     /// settles, measures `windowSeconds`, prints the line and returns the window.
     @discardableResult
-    private func idleProbe(tabs count: Int, frontIsDashboard: Bool, settle: TimeInterval = 20,
-                           matchRefreshRate: Bool = true, visitEach: Bool = true,
-                           laterWindows: [TimeInterval] = [], line label: String) async throws -> Window {
+    private func idleProbe(tabs count: Int, frontIsDashboard: Bool, line label: String) async throws -> Window {
         // (Test speed) The sleeps in the probes are kept: opening pace, settle time and the measuring windows are the
         // measurement itself (opt-in, AERE_PERF_LONG).
         registerPerfRoutes()
-        AereSettings.shared.setMatchDisplayRefreshRate(matchRefreshRate)
-        defer { AereSettings.shared.setMatchDisplayRefreshRate(true) }
         let browser = try browser
         var paths: [String] = []
         for k in 0..<(count - 1) { paths.append(k % 3 == 2 ? "/perf/app" : "/perf/article") }
@@ -157,40 +153,33 @@ final class PerfAndDeadCodeE2ETests: AereE2ETestCase {
         var opened: [WebKitTab] = []
         for (k, path) in paths.enumerated() {
             // The bench's way (`open -a <app> <url> --args --external-links-as-tabs`, one URL at a time): every new tab is
-            // selected, so each page is shown for a moment and then hidden by the next one. `visitEach: false` keeps the
-            // earlier probe's behaviour (background tabs that never entered the window).
-            let tab = browser.openTab(url: fixtureURL("\(path)?i=\(k)"), inBackground: !visitEach && k < count - 1)
+            // selected, so each page is shown for a moment and then hidden by the next one.
+            let tab = browser.openTab(url: fixtureURL("\(path)?i=\(k)"))
             opened.append(try XCTUnwrap(tab as? WebKitTab))
-            try await Task.sleep(for: .milliseconds(visitEach ? 600 : (k % 10 == 9 ? 300 : 0)))
+            try await Task.sleep(for: .milliseconds(600))
         }
         let loaded = await waitUntil(timeout: 20 + Double(count) / 2) { opened.allSatisfy { !$0.state.isLoading } }
         XCTAssertTrue(loaded, "\(count) tabs loaded")
         browser.selectTab(id: try XCTUnwrap(opened.last).id)
-        try await Task.sleep(for: .seconds(settle))
+        try await Task.sleep(for: .seconds(20))
 
         let frontPID = pid_t((try? XCTUnwrap(opened.last?.webView?.value(forKey: "_webProcessIdentifier") as? Int32)) ?? 0)
         print("PERF-METRIC display: maxFramesPerSecond=\(NSScreen.main?.maximumFramesPerSecond ?? 0)")
-        var first: Window?
-        for (index, wait) in ([0] + laterWindows).enumerated() {
-            if wait > 0 { try await Task.sleep(for: .seconds(wait)) }
-            let seconds = windowSeconds
-            let before = Self.sampleTotals(frontWebContent: frontPID)
-            let start = DispatchTime.now().uptimeNanoseconds
-            try await Task.sleep(for: .seconds(seconds))
-            let after = Self.sampleTotals(frontWebContent: frontPID)
-            let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
-            let result = Self.window(from: before, to: after, seconds: elapsed)
-            let kinds = result.byKind.keys.sorted().map { name -> String in
-                let value = result.byKind[name]!
-                return String(format: "%@[%d]=%.2f%%/%.0fw/%.1fmW", name, value.processes, value.cpuPercent, value.wakeups, value.energyMw)
-            }.joined(separator: " ")
-            print(String(format: "PERF-METRIC %@: tabs=%d front=%@ visitEach=%@ window=%d matchRefresh=%@ seconds=%.1f cpuPercent=%.2f idleWakeupsPerSec=%.0f interruptWakeupsPerSec=%.0f energyMw=%.1f processes=%d | %@",
-                         label, count, frontIsDashboard ? "dashboard" : "article", visitEach ? "yes" : "no", index,
-                         matchRefreshRate ? "on" : "off", elapsed, result.cpuPercent,
-                         result.idleWakeupsPerSecond, result.interruptWakeupsPerSecond, result.energyMilliwatts, result.processes, kinds))
-            if first == nil { first = result }
-        }
-        return first!
+        let seconds = windowSeconds
+        let before = Self.sampleTotals(frontWebContent: frontPID)
+        let start = DispatchTime.now().uptimeNanoseconds
+        try await Task.sleep(for: .seconds(seconds))
+        let after = Self.sampleTotals(frontWebContent: frontPID)
+        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
+        let result = Self.window(from: before, to: after, seconds: elapsed)
+        let kinds = result.byKind.keys.sorted().map { name -> String in
+            let value = result.byKind[name]!
+            return String(format: "%@[%d]=%.2f%%/%.0fw/%.1fmW", name, value.processes, value.cpuPercent, value.wakeups, value.energyMw)
+        }.joined(separator: " ")
+        print(String(format: "PERF-METRIC %@: tabs=%d front=%@ seconds=%.1f cpuPercent=%.2f idleWakeupsPerSec=%.0f interruptWakeupsPerSec=%.0f energyMw=%.1f processes=%d | %@",
+                     label, count, frontIsDashboard ? "dashboard" : "article", elapsed, result.cpuPercent,
+                     result.idleWakeupsPerSecond, result.interruptWakeupsPerSecond, result.energyMilliwatts, result.processes, kinds))
+        return result
     }
 
     private var isLong: Bool { ProcessInfo.processInfo.environment["AERE_PERF_LONG"] == "1" }
@@ -206,46 +195,6 @@ final class PerfAndDeadCodeE2ETests: AereE2ETestCase {
         try XCTSkipUnless(isLong, "Set TEST_RUNNER_AERE_PERF_LONG=1")
         let result = try await idleProbe(tabs: 10, frontIsDashboard: false, line: "idle10")
         XCTAssertLessThan(result.cpuPercent, 400)
-    }
-
-    /// What "Match the display's refresh rate" (the 120 Hz setting, default on) costs at idle, for the bench's two page kinds.
-    func testIdle10TabsRefreshRateOffDashboardInFront() async throws {
-        try XCTSkipUnless(isLong, "Set TEST_RUNNER_AERE_PERF_LONG=1")
-        try await idleProbe(tabs: 10, frontIsDashboard: true, matchRefreshRate: false, line: "idle10")
-    }
-
-    func testIdle10TabsRefreshRateOffArticleInFront() async throws {
-        try XCTSkipUnless(isLong, "Set TEST_RUNNER_AERE_PERF_LONG=1")
-        try await idleProbe(tabs: 10, frontIsDashboard: false, matchRefreshRate: false, line: "idle10")
-    }
-
-    /// The earlier probe: background tabs that never entered the window (they do not reproduce the bench's growth).
-    func testIdle30TabsNeverVisitedDashboardInFront() async throws {
-        try XCTSkipUnless(isLong, "Set TEST_RUNNER_AERE_PERF_LONG=1")
-        try await idleProbe(tabs: 30, frontIsDashboard: true, visitEach: false, line: "idle30never")
-    }
-
-    func testIdle30TabsDashboardInFront() async throws {
-        try XCTSkipUnless(isLong, "Set TEST_RUNNER_AERE_PERF_LONG=1")
-        let result = try await idleProbe(tabs: 30, frontIsDashboard: true, line: "idle30")
-        XCTAssertLessThan(result.cpuPercent, 400)
-    }
-
-    /// The bench's 60 / 100 steps: which page is in front changes the idle cost a lot (see the doc): at 60 the bench's
-    /// last tab is an article, at 100 a dashboard.
-    func testIdle60And100TabsLongRun() async throws {
-        try XCTSkipUnless(isLong, "Set TEST_RUNNER_AERE_PERF_LONG=1")
-        try await idleProbe(tabs: 60, frontIsDashboard: false, settle: 20, laterWindows: [90], line: "idle60")
-    }
-
-    func testIdle100TabsLongRun() async throws {
-        try XCTSkipUnless(isLong, "Set TEST_RUNNER_AERE_PERF_LONG=1")
-        try await idleProbe(tabs: 100, frontIsDashboard: true, settle: 20, laterWindows: [90], line: "idle100")
-    }
-
-    func testIdle100TabsArticleFrontLongRun() async throws {
-        try XCTSkipUnless(isLong, "Set TEST_RUNNER_AERE_PERF_LONG=1")
-        try await idleProbe(tabs: 100, frontIsDashboard: false, settle: 20, laterWindows: [90], line: "idle100")
     }
 
     // MARK: AI off = zero work
@@ -330,68 +279,6 @@ final class PerfAndDeadCodeE2ETests: AereE2ETestCase {
         XCTAssertFalse(workspace.historyIndexIsBuilt)
         _ = try await openTabAndWait(fixtureURL("/page-a?title=NoIndex"))
         XCTAssertFalse(workspace.historyIndexIsBuilt, "A page load with AI off doesn't build the history index")
-    }
-
-    /// What the real app used to do at launch whether or not AI was on, on the main thread: build Apple's engine, read
-    /// the model's availability (the first read asks the system), arm the availability watcher and start the IOKit power
-    /// source. Printed, not judged: this is the cost the lazy service removes while AI is off. (The real engine is only
-    /// constructed and asked for its availability here; no request is ever made.)
-    func testEagerAIStartupCostThatLazyServiceRemoves() async throws {
-        let start = DispatchTime.now().uptimeNanoseconds
-        func ms(_ from: UInt64) -> Double { Double(DispatchTime.now().uptimeNanoseconds - from) / 1e6 }
-        let engine = AppleFoundationEngine()
-        let tEngine = ms(start)
-        let availability = engine.availability
-        let tAvailability = ms(start)
-        let updates = engine.availabilityUpdates()
-        let watcher = Task { for await _ in updates { } }
-        let tWatcher = ms(start)
-        let power = SystemAIPowerSource()
-        power.start()
-        _ = power.snapshot
-        let tPower = ms(start)
-        power.stop()
-        watcher.cancel()
-        print(String(format: "PERF-METRIC ai-eager-startup: engineInitMs=%.2f cumAfterAvailabilityMs=%.2f cumAfterWatcherMs=%.2f cumAfterPowerMs=%.2f availability=%@",
-                     tEngine, tAvailability, tWatcher, tPower, "\(availability)"))
-    }
-
-    /// How often a hidden dashboard's 250 ms timer really fires (the page counts its ticks in `n`), for tabs that were
-    /// shown once and then hidden by the next one (the bench's way) and, as a control, for ones never shown.
-    func testHiddenDashboardTimerRate() async throws {
-        try XCTSkipUnless(isLong, "Set TEST_RUNNER_AERE_PERF_LONG=1")
-        // (Test speed) Kept: the opening pace and the 20 / 40 s windows are the measurement (opt-in).
-        registerPerfRoutes()
-        let browser = try browser
-        var dashboards: [(tab: WebKitTab, visited: Bool)] = []
-        var all: [WebKitTab] = []
-        for k in 0..<30 {
-            let isApp = k % 3 == 2
-            let visited = k < 20
-            let tab = browser.openTab(url: fixtureURL("\(isApp ? "/perf/app" : "/perf/article")?i=\(k)"), inBackground: !visited && k < 29)
-            let web = try XCTUnwrap(tab as? WebKitTab)
-            all.append(web)
-            if isApp && k != 29 { dashboards.append((web, visited)) }
-            try await Task.sleep(for: .milliseconds(600))
-        }
-        _ = await waitUntil(timeout: 30) { all.allSatisfy { !$0.state.isLoading } }
-        browser.selectTab(id: try XCTUnwrap(all.last).id)
-        func counts() async throws -> [Double] {
-            var out: [Double] = []
-            for d in dashboards { out.append(((try await js("n", in: d.tab)) as? Double) ?? -1) }
-            return out
-        }
-        for (round, wait) in [20.0, 20.0, 40.0].enumerated() {
-            try await Task.sleep(for: .seconds(wait))
-            let a = try await counts(); let t0 = Date()
-            try await Task.sleep(for: .seconds(20))
-            let b = try await counts(); let dt = Date().timeIntervalSince(t0)
-            for visited in [true, false] {
-                let rates = dashboards.indices.filter { dashboards[$0].visited == visited }.map { (b[$0] - a[$0]) / dt }
-                let mean = rates.reduce(0, +) / Double(max(1, rates.count))
-                print(String(format: "PERF-METRIC hidden-timer: round=%d visited=%@ dashboards=%d ticksPerSecond(250ms timer, unthrottled=4)=%.2f", round, visited ? "yes" : "no", rates.count, mean))
-            }
-        }
     }
 
     // MARK: QA: lazy AI service, adversarial

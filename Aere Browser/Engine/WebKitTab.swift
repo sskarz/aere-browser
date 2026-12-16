@@ -284,7 +284,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// (M13a, tests) The web view's `_WKMediaMutedState` bits (nil without a web view or the private API).
     var pageMutedState: UInt? { webView.flatMap(PageAudio.mutedState(of:)) }
 
-    /// Non-intrusive test runs only (#159). Their windows are ordered behind the user's apps on purpose, so they
+    /// Pages that must keep running while their window is covered: agents' tabs, extension pages, and non-intrusive
+    /// test runs (#159). The test runs' windows are ordered behind the user's apps on purpose, so they
     /// are usually fully occluded, and WebKit treats a page in an occluded window as hidden: `visibilityState`
     /// "hidden", DOM timers throttled to about one a second, `requestAnimationFrame` never called. Every test would
     /// then depend on what happens to be on the owner's screen. WKWebView's private `_windowOcclusionDetectionEnabled`
