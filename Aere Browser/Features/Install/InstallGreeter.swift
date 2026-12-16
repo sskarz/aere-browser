@@ -154,7 +154,12 @@ final class InstallGreeter {
         let inUse = InstallMover.isRunning(at: destination)
         Task.detached(priority: .userInitiated) {
             let result: InstallMover.Failure?
-            do { try InstallMover.copy(app, to: destination, isRunning: { _ in inUse }); result = nil } catch { result = error }
+            do throws(InstallMover.Failure) {
+                try InstallMover.copy(app, to: destination, isRunning: { _ in inUse })
+                result = nil
+            } catch {
+                result = error
+            }
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 if let result {
