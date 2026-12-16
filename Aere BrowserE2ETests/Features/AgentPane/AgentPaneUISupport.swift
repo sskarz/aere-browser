@@ -56,7 +56,9 @@ final class FakePaneChatClient: AgentChatClient {
     private(set) var listCalls = 0
     /// (History fix) `listSessions` gets no answer while this is set (until the client closes).
     var listHangs = false
-    private var sessionCounter = 0
+    /// Shared by every fake: no two chats ever have the same session id, as with the real agents. (2026-12-16) Counted per
+    /// client, the new chat box had the id of the chat just closed, and the sidebar took that chat for open.
+    private static var sessionCounter = 0
 
     /// Whether it promises a `.turnEnded` marker (it never sends one; only the promise is read).
     nonisolated let sendsTurnEnded: Bool
@@ -116,8 +118,8 @@ final class FakePaneChatClient: AgentChatClient {
         sessionOptions = options
         if !offeredOptions.isEmpty { emit(.configOptions(offeredOptions)) }
         if !offeredCommands.isEmpty { emit(.commands(offeredCommands)) }
-        sessionCounter += 1
-        return history == nil ? "fake-session-1" : "fake-\(kind.rawValue)-new-\(sessionCounter)"
+        Self.sessionCounter += 1
+        return history == nil ? "fake-session-1" : "fake-\(kind.rawValue)-new-\(Self.sessionCounter)"
     }
 
     func listSessions(cursor: String?) async throws -> AgentChatSessionPage {

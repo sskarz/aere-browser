@@ -89,6 +89,7 @@ extension AgentPaneE2ETests {
         // A second chat: the strip shows both; its × closes the one on screen.
         panes.openForNewChat(animated: false)
         let (second, secondID) = try await talkedInChat(controller, window, "Second question")
+        XCTAssertNotEqual(firstID, secondID)
         window.layoutIfNeeded()
         XCTAssertTrue(try paneView(controller).showsChatStrip)
         paneClick(try paneFind("aere.agentPane.chatClose", in: window), in: window)
@@ -185,6 +186,35 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(AgentChatRemoval.lastOutcome, .unsupported)
         XCTAssertTrue(rig.launcher.deletedSessions.isEmpty)
         XCTAssertFalse(AgentPaneRecentChats.load().contains { $0.sessionID == sessionID }, "Aere forgot it all the same")
-        XCTAssertTrue(controller.rootView.pageNotice.message.contains("keeps its own copy"), controller.rootView.pageNotice.message)
+        let notice = controller.rootView.pageNotice.message ?? ""
+        XCTAssertTrue(notice.contains("keeps its own copy"), notice)
+    }
+
+    func testQuittingInsideTheUndoTimeStillDeletesTheChat() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []
+        ProjectDeletion.undoSeconds = 60  // (the quit comes first)
+        addTeardownBlock { MainActor.assumeIsolated { ProjectDeletion.undoSeconds = 8 } }
+        let (controller, window) = try paneWindow()
+        plainAgentsSide(controller)
+        let (_, sessionID) = try await talkedInChat(controller, window, "Gone for good")
+        _ = await waitUntil(timeout: 3) { self.listed(controller, "Gone for good") }
+        BrowserWindowController.testChatDeleteAnswer = true
+        let menu = controller.sidebarChatMenu(try chatRow(controller, "Gone for good"), anchor: nil)
+        try press("aere.menu.chat.delete", in: menu)
+
+        // Aere quits: the chat is forgotten now, and no agent is started on the way out.
+        let started = rig.launcher.clients.count
+        AgentChatRemoval.finishAllForQuit()
+        XCTAssertTrue(AgentChatRemoval.pending.isEmpty)
+        XCTAssertFalse(AgentPaneRecentChats.load().contains { $0.sessionID == sessionID }, "it doesn't come back at the next launch")
+        XCTAssertEqual(AgentDeleteQueue.load().map(\.sessionID), [sessionID])
+        XCTAssertEqual(rig.launcher.clients.count, started)
+
+        // The next launch: the agent deletes its copy, once.
+        AgentChatRemoval.resumeAgentDeletes()
+        await AgentChatRemoval.waitForAgentDeletes()
+        XCTAssertEqual(rig.launcher.deletedSessions, [sessionID])
+        XCTAssertTrue(AgentDeleteQueue.load().isEmpty)
     }
 }

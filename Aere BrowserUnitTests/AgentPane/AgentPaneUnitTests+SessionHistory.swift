@@ -52,7 +52,8 @@ extension AgentPaneUnitTests {
         // ACP, advertising sessionCapabilities.delete.
         let (acp, _, info) = try await startFake(["--sessions", store], scratch: scratch)
         XCTAssertTrue(info.canDeleteSessions)
-        let id = try XCTUnwrap(try await acp.listSessions(cursor: nil).sessions.first?.id)
+        let listed = try await acp.listSessions(cursor: nil).sessions  // (XCTUnwrap's autoclosure can't await)
+        let id = try XCTUnwrap(listed.first?.id)
         try await acp.deleteSession(id)
         let left = try await acp.listSessions(cursor: nil).sessions
         XCTAssertFalse(left.contains { $0.id == id }, "it no longer lists the session")
@@ -73,7 +74,8 @@ extension AgentPaneUnitTests {
         // Codex: thread/delete.
         let (codex, _, codexInfo) = try await startFake(codex: true, ["--sessions", store], scratch: scratch)
         XCTAssertTrue(codexInfo.canDeleteSessions)
-        let thread = try XCTUnwrap(try await codex.listSessions(cursor: nil).sessions.first { $0.id.hasPrefix("thr-") }?.id)
+        let listedThreads = try await codex.listSessions(cursor: nil).sessions
+        let thread = try XCTUnwrap(listedThreads.first { $0.id.hasPrefix("thr-") }?.id)
         try await codex.deleteSession(thread)
         let threads = try await codex.listSessions(cursor: nil).sessions
         XCTAssertFalse(threads.contains { $0.id == thread })
