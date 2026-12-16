@@ -456,7 +456,8 @@ extension AgentPaneE2ETests {
             panes.chats.contains { $0 !== source && $0.projectSpaceID == project.id && $0.workplace.workbench != nil }
         }
         XCTAssertTrue(started)
-        let next = try XCTUnwrap(panes.chats.first { $0 !== source && $0.projectSpaceID == project.id })
+        // (2026-12-16) The page went back to the coordinator when the thread ended.
+        let next = try XCTUnwrap(panes.chats.first { $0 !== source && $0.projectSpaceID == project.id && !$0.isCoordinator })
         XCTAssertEqual(next.workplace.mode, .workbench, "a workbench, not the old one as a plain folder")
         XCTAssertNotEqual(next.workplace.workbench, oldBench, "a workbench of its own")
     }

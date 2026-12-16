@@ -20,6 +20,23 @@ the right panel.
 The window side lives in `BrowserWindowController+ProjectPage.swift`. It wires the header and panel, refreshes them from
 the open project, and handles ⌥⌘P / ⌥⌘F and Esc / ⌘[.
 
+### When it shows (2026-12-16)
+
+A lit project row means this page is on screen:
+
+- Pressing the row always shows the project's one coordinator chat: the live one, or the saved one with its history.
+  Reopening the last conversation is only for plain chats.
+- The page fills the window on the Agents side wherever the person keeps the agent pane elsewhere
+  (`aere.agentPane.placement`, set by the pane's "Open as a tab"). Leaving the Agents side puts the pane back there,
+  with the chat the person had in it (not the coordinator).
+- Aere opening, a new window and a switch of Space show the page when that Space has a project open
+  (`showProjectPageSoon`), unless a tab is asked for by name (⌃Tab, a notification, a search result).
+- One coordinator, one window: a second window on the same project has the page too, says "The coordinator is open in
+  another window" and starts no agent by itself (+ still starts a thread there).
+- The sidebar follows the chat on screen (`agentsSideFollows`): a plain chat closes the project. The strip of chats over a plain
+  chat never lists a project's chats.
+- A thread that ends, or is deleted, on the page gives way to the coordinator. ⌘W closes the project, as × does; ⇧⌘A goes to the Tabs side.
+
 ### Header (`aere.project.header.*`)
 
 - **Left side**: the stamp, then name ⌄ (`.menu`, opens the project menu). Double-click the name to rename it in place

@@ -359,8 +359,8 @@ Every Space has the Tabs | Agents switch (⌘J flips it). The Agents side lists:
 - CHATS: chats outside projects (open ones, then recent ones), with the agent's logo, title and how long ago.
 
 Clicking a project opens its page: the chat box (placeholder "…for <project>"; its folders are set in
-the Context tab, not in the chat box), and "Recent in <project>". Clicking the open project again goes back to plain chats. The
-project a Space has open is remembered per Space (`aere.projects.openIn`).
+the Context tab, not in the chat box). Clicking the open project again stays on its coordinator (2026-12-16: it used
+to go back to plain chats). The project a Space has open is remembered per Space (`aere.projects.openIn`).
 
 ### New project
 

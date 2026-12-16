@@ -44,11 +44,9 @@ extension BrowserWindowController {
         // (Agents redesign PR 3) The Agents side's lists.
         section.onNewChat = { [weak self] in self?.newPlainChat() }
         section.onNewProject = { [weak self] in self?.newProject() }
-        section.onOpenProject = { [weak self] id in
-            guard let self else { return }
-            // The open project's row again: back to the plain chats.
-            self.openProjectPage(self.openProjectID == id && self.showsProjectDesk ? nil : id)
-        }
+        // (2026-12-16) A project's row always opens its page (its one coordinator chat), like a project in Claude:
+        // pressing it again no longer drops back to the last plain chat ("New chat" and Chats are for those).
+        section.onOpenProject = { [weak self] id in self?.openProjectPage(id) }
         section.projectMenu = { [weak self] id in self?.projectMenu(id) }
         section.onProjectMore = { [weak self] id, button in
             guard let self, let menu = self.projectMenu(id) else { return }
@@ -64,6 +62,11 @@ extension BrowserWindowController {
                                                                  queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.isClosingWindow, !self.isIncognito else { return }
+                // (2026-12-16) The projects were read: a window that opened on a project's Agents side shows its page.
+                if !self.showedFirstProjectPage, AereProjects.isLoaded {
+                    self.showedFirstProjectPage = true
+                    self.showProjectPageSoon()
+                }
                 // (Review) Another window flipped this Space to Tabs: the chat filling this one goes too.
                 if self.hasAgentPaneController, self.agentPaneController.isDesk, !self.showsProjectDesk {
                     self.agentPaneController.leaveDesk()
@@ -76,9 +79,19 @@ extension BrowserWindowController {
                     self.lookForAvailableAgents()
                 }
                 // A chat box on screen follows a project opened, changed or archived here.
-                if self.hasAgentPaneController { self.agentPaneController.projectContextChanged() }
+                if self.hasAgentPaneController {
+                    self.agentPaneController.projectContextChanged()
+                    self.agentPaneController.followCoordinatorElsewhere()
+                }
             }
         }
+    }
+
+    /// (2026-12-16) A window opened once the projects are known: no change tells it to look.
+    func showFirstProjectPageIfKnown() {
+        guard !showedFirstProjectPage, AereProjects.isLoaded else { return }
+        showedFirstProjectPage = true
+        showProjectPageSoon()
     }
 
     func popUpProjectMenu(_ menu: NSMenu, from view: NSView) {
@@ -457,8 +470,11 @@ extension BrowserWindowController {
                     self.openAgentPaneForProject()
                 }
                 let (place, notice) = await ProjectSpaces.workplaceSaying(for: current)
-                pane.replaceEmptyNewChat()
-                if pane.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: project.id, firstMessage: first)) != nil,
+                // (2026-12-16, review) Out of sight if the person moved on: it never opens its project in another Space.
+                let isStillHere = self.currentSpace.id == space.id && self.openProjectID == project.id
+                if isStillHere { pane.replaceEmptyNewChat() }
+                if pane.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: project.id, firstMessage: first),
+                                  shows: isStillHere) != nil,
                    let notice {
                     self.rootView.pageNotice.show(notice, kind: .info)
                 }

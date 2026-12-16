@@ -43,6 +43,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// (Flip side) A thread's chat with its "Pages it opened" column, filling the page card on a project's Agents side
     /// (BrowserWindowController+ProjectSides).
     var projectDeskStorage: ProjectDeskView?
+    /// (2026-12-16) This window had its look at whether it opened on a project's page.
+    var showedFirstProjectPage = false
+    /// (2026-12-16) Which wait to show a project's page is the newest (`showProjectPageSoon`; selecting a tab ends it).
+    var projectPageRequests = 0
     /// (Flip side) The Tabs side's "Agent tabs" folder: its row's id (never a workspace item) and whether it is open.
     let agentTabsFolderRowID = UUID()
     /// The project Spaces whose "Agent tabs" folder is open in this window (each Space keeps its own).
@@ -184,6 +188,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
         }
         if record.isSidebarCollapsed != isSidebarCollapsed { rootView.setSidebarCollapsed(record.isSidebarCollapsed, animated: false) }
+        showProjectPageSoon()  // (2026-12-16, review) restoring the selection above ended the wait for it
     }
     var browserWindow: BrowserWindow { window as! BrowserWindow }
 
@@ -462,6 +467,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if wakesSelection { windowTabs.wakeSelection() }
         reloadSidebar()
         refreshSelection()
+        showFirstProjectPageIfKnown()  // (2026-12-16) a window opened on a project's Agents side
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -483,6 +489,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// Selects a tab item of this Space (Today, pinned or favorite), waking it if it is unloaded — or (M6) an
     /// Easel, whose canvas then fills the page card.
     func selectTab(id: UUID) {
+        projectPageRequests += 1  // (2026-12-16, review) a tab asked for by name is never covered by a project's page
         if id == agentChatRowID {
             if agentChatTabOpen { showAgentChatTab() }
             return
@@ -510,6 +517,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
             switchToSpace(target)
         }
+        showTabsSide(forOwnTab: itemID)  // (2026-12-16, review) as `jumpToTab` does
         selectTab(id: itemID)
         return selectedItemID == itemID
     }
@@ -522,6 +530,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (2026-12-12) The agent chat's row: its × closes the chat (it reopens where it left off next time).
         // (Project Spaces, step 1) Like the pane's ×: chats that were talked in go on (and rest when idle).
         if id == agentChatRowID {
+            // (2026-12-16) ⌘W on a project's page closes the project, as its header's × does.
+            if showsProjectPage { return openProjectPage(nil) }
             agentPaneController.putAway(animated: false)
             return
         }
@@ -1127,6 +1137,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         refreshSelection()
         scheduleNeighbourWarming()
         if hasAgentPaneController { agentPaneController.projectContextChanged() }  // (Project Spaces) "Work in" follows
+        showProjectPageSoon()
     }
 
     private func toggleFolder(_ id: UUID) {

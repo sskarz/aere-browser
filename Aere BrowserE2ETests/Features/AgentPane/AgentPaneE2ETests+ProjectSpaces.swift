@@ -59,10 +59,11 @@ extension AgentPaneE2ETests {
         let stored = await store.projects()
         XCTAssertEqual(stored.first { $0.id == space.id }?.name, "notes-site")
 
-        // Archived: the project leaves the list; the thread stays a chat of the window.
+        // Archived: the project leaves the list; the thread goes on.
         controller.archiveProject(space.id)
         _ = await waitUntil(timeout: 2) { section.model?.projects.contains { $0.id == space.id } == false }
-        XCTAssertNil(controller.openProject)
+        // (2026-12-16) Its page is what is on screen here, so it stays to read, as archived.
+        XCTAssertEqual(controller.openProject?.isArchived, true)
         XCTAssertEqual(controller.agentPaneController.chats.count, 1)
     }
 
@@ -180,7 +181,8 @@ extension AgentPaneE2ETests {
         _ = await paneWaitTurn(controller)
 
         // Work that finished while the person looked at another chat: "Ready to review" until they open it.
-        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        // (2026-12-16) On the project's page the pane's own header, with its New chat, isn't there: the page's next thread.
+        controller.newProjectThread()
         let pane = try paneView(controller)
         try await panePickAgent(.claude, window: window)
         _ = await waitUntil(timeout: 5) { panes.chats.count == 2 && panes.chat?.phase == .ready }

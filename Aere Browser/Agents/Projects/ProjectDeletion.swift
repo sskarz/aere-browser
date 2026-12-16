@@ -366,7 +366,9 @@ enum ProjectDeletion {
         let open = chats.filter { $0.phase != .closed }
         for chat in open {
             chat.isBeingDeleted = true
-            ProjectSpaces.controller(of: chat)?.closeChat(chat, ask: false, reselect: false)
+            guard let controller = ProjectSpaces.controller(of: chat) else { continue }
+            if controller.chat === chat { emptied.append(controller) }
+            controller.closeChat(chat, ask: false, reselect: false)
         }
         return open
     }
@@ -378,7 +380,7 @@ enum ProjectDeletion {
         entry.timer?.cancel()
         AereProjects.setHidden(id, false)
         NotificationCenter.default.post(name: AereArtifacts.changed, object: nil)
-        afterChange()
+        afterChange(restored: id)
         return true
     }
 
@@ -530,8 +532,20 @@ enum ProjectDeletion {
         keptRootOverride = nil
     }
 
-    private static func afterChange() {
+    /// Windows whose chat on screen was just closed by a delete.
+    private static var emptied: [AgentPaneController] = []
+
+    /// `restored`: the project an Undo brought back.
+    private static func afterChange(restored: UUID? = nil) {
         ProjectSpaces.changed()
         for controller in AgentPaneController.all { controller.browser?.refreshProjectDesk() }
+        // (2026-12-16, review) Only the windows it concerns: any other keeps the chat it shows.
+        let concerned = emptied
+        emptied = []
+        for controller in concerned { controller.settleAfterDelete() }
+        guard let restored else { return }
+        for controller in AgentPaneController.all where controller.isOpen && controller.isDesk && controller.browser?.openProjectID == restored {
+            controller.browser?.showOpenProjectOnAgentsSide()
+        }
     }
 }

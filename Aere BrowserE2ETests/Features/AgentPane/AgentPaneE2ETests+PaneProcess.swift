@@ -74,7 +74,7 @@ extension AgentPaneE2ETests {
         paneClick(try paneFind("aere.agentPane.activity.\(activity.id)", in: window), in: window)
         let details = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.activityDetails.\(activity.id)", in: window))
         let detailsText = (details.accessibilityValue() as? String) ?? ""
-        XCTAssertTrue(detailsText.contains("Read file"), detailsText)
+        XCTAssertTrue(detailsText.contains("Read a file"), detailsText)
         XCTAssertTrue(paneTranscriptText(controller).contains("A: tool done"))
 
         // A plan.
