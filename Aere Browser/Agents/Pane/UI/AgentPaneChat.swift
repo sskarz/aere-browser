@@ -1547,7 +1547,8 @@ final class AgentPaneChat {
     /// starts and hasn't listed them yet, the list it sent last time as this chat will have it (`AgentPaneOptionsMemory`).
     var shownOptions: [AgentChatConfigOption] {
         if configOptions.isEmpty {
-            guard phase == .idle || phase == .starting else { return [] }
+            // (Review) Also until the first list is handled once the chat is ready (its event can come a moment later).
+            guard phase == .idle || phase == .starting || (phase == .ready && !appliedRememberedOptions) else { return [] }
             return AgentPaneOptionsMemory.predicted(for: choice.kind, picks: pendingPicks)
         }
         return AgentPaneOptionsMemory.applying(pendingPicks, to: configOptions)
@@ -1575,12 +1576,18 @@ final class AgentPaneChat {
            let option = shownOptions.first(where: { $0.id == id }), option.currentValue != value,
            AgentPaneOptionsMemory.isValid(value, for: option) {
             pendingPicks[id] = value
-            if option.category != "mode" { AereSettings.shared.defaults.set(value, forKey: Self.rememberedKey(choice.kind, id)) }
             onChange?(.options)
             return
         }
+        // (Review) Against what the chips show: a pick still on its way (`pendingPicks`) is replaced by this one.
         guard let client, phase == .ready || phase == .running, changingOption == nil,
-              let option = configOptions.first(where: { $0.id == id }), option.currentValue != value else { return }
+              let option = shownOptions.first(where: { $0.id == id }), option.currentValue != value else { return }
+        pendingPicks[id] = nil
+        if configOptions.first(where: { $0.id == id })?.currentValue == value {
+            onChange?(.options)
+            if option.category != "mode" { AereSettings.shared.defaults.set(value, forKey: Self.rememberedKey(choice.kind, id)) }
+            return
+        }
         changingOption = id
         onChange?(.options)
         let kind = choice.kind
@@ -1590,7 +1597,7 @@ final class AgentPaneChat {
                 let updated = try await client.setConfigOption(id, value: value)
                 if !updated.isEmpty {
                     self?.configOptions = updated
-                    AgentPaneOptionsMemory.remember(updated, for: kind)
+                    AgentPaneOptionsMemory.remember(updated, for: kind, asDefaults: false)
                 }
                 // Model and thinking picks are kept per agent; the permission mode is per chat (new chats start in
                 // Settings' default).
@@ -1621,11 +1628,19 @@ final class AgentPaneChat {
         pendingPicks = Dictionary(wanted, uniquingKeysWith: { _, last in last })
         guard !wanted.isEmpty else { return }
         let kind = choice.kind
+        let modeID = AgentPanePermissionDefault.option(in: configOptions)?.id
         Task {
             for (id, value) in wanted {
+                // (Review) Replaced by a newer pick meanwhile: that one went (or goes) by itself.
+                guard self.pendingPicks[id] == value else { continue }
                 if let updated = try? await client.setConfigOption(id, value: value), !updated.isEmpty {
                     self.configOptions = updated
-                    AgentPaneOptionsMemory.remember(updated, for: kind)
+                    AgentPaneOptionsMemory.remember(updated, for: kind, asDefaults: false)
+                    // A pick made while it started is kept for this agent's next chats once the agent took it (never
+                    // the permission mode, which is per chat).
+                    if id != modeID, updated.first(where: { $0.id == id })?.currentValue == value {
+                        AereSettings.shared.defaults.set(value, forKey: Self.rememberedKey(kind, id))
+                    }
                 }
                 if self.pendingPicks[id] == value { self.pendingPicks[id] = nil }
                 self.onChange?(.options)
@@ -1839,7 +1854,9 @@ final class AgentPaneChat {
             ProjectCoordinator.permissionsChanged(self)
         case .configOptions(let list):
             configOptions = list
-            AgentPaneOptionsMemory.remember(list, for: choice.kind)
+            // (Review) The agent's own defaults come only from a fresh session's first list; later lists (a pick, a
+            // reopened session) refresh what it offers but never stand for its defaults.
+            AgentPaneOptionsMemory.remember(list, for: choice.kind, asDefaults: !appliedRememberedOptions && resume == nil && !isWaking)
             applyRememberedOptions()
             onChange?(.options)
         case .commands(let list):

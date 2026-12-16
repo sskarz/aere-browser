@@ -673,6 +673,8 @@ extension AgentPaneE2ETests {
                        ["Opus 4.5", "Sonnet 4.5 (recommended)", "Haiku 4.5"], "last time's list")
         paneClick(try paneFind("aere.agentPane.option.model.2", in: window), in: window)
         XCTAssertEqual(card.modelButton.title, "Haiku 4.5")
+        let spawned = await waitUntil(timeout: 5) { rig.launcher.clients.last?.kind == .claude }
+        XCTAssertTrue(spawned, "Claude Code's agent was launched")
         let client = try XCTUnwrap(rig.launcher.clients.last)
         var titles = Set<String>()
         let settled = await waitUntil(timeout: 5, pollIntervalMilliseconds: 1) {

@@ -61,6 +61,17 @@ final class AgentPaneOptionsMemoryUnitTests: XCTestCase {
                        ["model": "opus", "mode": "auto", "fast": "true"])
     }
 
+    func testAChatsOwnPicksNeverStandForTheAgentsDefaults() {
+        AgentPaneOptionsMemory.remember(options, for: .codex)
+        var picked = options
+        picked[1].currentValue = "auto"  // this chat's mode
+        picked[0].choices.append(.init(value: "haiku", name: "Haiku"))  // a model the agent added since
+        AgentPaneOptionsMemory.remember(picked, for: .codex, asDefaults: false)
+        let kept = AgentPaneOptionsMemory.last(for: .codex)
+        XCTAssertEqual(kept[1].currentValue, "default", "the agent's own default mode stays")
+        XCTAssertEqual(kept[0].choices.map(\.value), ["opus", "sonnet", "haiku"], "what it offers is refreshed")
+    }
+
     func testAHugeListIsntKept() {
         let many = AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "m0",
                                          choices: (0..<3000).map { .init(value: "m\($0)", name: "Model number \($0) with a long name") })
