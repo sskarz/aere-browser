@@ -71,7 +71,7 @@ struct AgentPaneChatStatus: Equatable {
             let minutes = chat.turnStartedAt.map { max(0, Int(now.timeIntervalSince($0) / 60)) } ?? 0
             return AgentPaneChatStatus(kind: .working, line: minutes < 1 ? "Working" : "Working · \(minutes) min")
         case .resting:
-            return AgentPaneChatStatus(kind: .resting, line: "Resting · opens again when you pick it")
+            return AgentPaneChatStatus(kind: .resting, line: "Resting · wakes when you write to it")
         case .failed(let why):
             return AgentPaneChatStatus(kind: .failed, line: "Stopped · " + AgentAttentionCaption.singleLine(why, limit: 60))
         case .closed:
