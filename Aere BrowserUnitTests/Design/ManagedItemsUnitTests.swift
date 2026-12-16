@@ -262,6 +262,7 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
     2 Paper Plane: close
     2 Feed Folder: keys
     2 Agent chat shown as a tab: keys
+    2 Highlight: rename
     3 Note: menu, undo, keys
     3 Sketchbook: rename, menu, undo, keys
     3 Download: find, remove, undo, menu, keys

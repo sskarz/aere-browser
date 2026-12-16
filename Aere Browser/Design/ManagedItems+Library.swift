@@ -108,7 +108,8 @@ nonisolated extension ManagedItems {
             gaps: [
                 .init(need: .find, part: 3, auditRow: "Highlights"),
                 .init(need: .menu, part: 3, auditRow: "Highlights"),
-                .init(need: .keys, part: 3, auditRow: "Highlights")
+                .init(need: .keys, part: 3, auditRow: "Highlights"),
+                .init(need: .rename, part: 2, auditRow: "Highlights in a Paper Plane")
             ]
         ),
         .init(

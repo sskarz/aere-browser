@@ -57,6 +57,7 @@ Status: H = can't be done at all, M = possible but inconsistent, L = polish. Eac
 | Boosts | No list of all Boosts (`boosts(for:)` only used by `WebContentServices.swift:191`); delete no Undo (`BWC:2281`); no row, so no right-click and no ⌫ / Return | M | Boosts card listing all, edit/toggle/delete with Undo |
 | Profiles, Dock web apps | Remove only inside their manager, press twice (`WorkspaceCards.swift:470`, `WebAppCards.swift:297`) | L | Shared confirm, right-click |
 | Archive Tab | Not on the ⇧⌘T stack (`WindowTabs.swift:180`) | L | Push it |
+| Highlights in a Paper Plane | Edit Highlight… and Show Highlights… are on the right-click menu and do nothing (`HighlightsController.decoratePageMenu`); a Dock web app's window too | M | Make them work there, or leave them out of that menu |
 
 ## Library (PR 3)
 
