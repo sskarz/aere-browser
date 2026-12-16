@@ -5582,3 +5582,19 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `ManagedItems`, `ItemMenu`, `ItemMenuRule`, `ItemRowKeys` (`Design/`); `tools/check-managed-items.sh`.
 - **Fix / Mitigation:** The rule is written down (`docs/design/managing-things.md`) and every item is in `ManagedItems` with its open gaps. `tools/unit.sh` fails on a table, sidebar row kind, Library section or list row that isn't there, and the list of open gaps can only shrink. The gaps themselves are fixed in the next parts. Lesson: when the same thing is missing in many features, write the list of what each needs and let a check compare it with the source.
 - **Verification:** `ManagedItemsUnitTests`, `ManagedItemsE2ETests.testSidebarMenusFollowTheRule`, `tools/check-managed-items.sh --self-test`.
+
+### 2223. ⌘W in a Paper Plane closed a tab of the window behind it (2026-12-16)
+- **Area:** Paper Plane, ⌘W
+- **Symptom:** With a Paper Plane in front, ⌘W did nothing to it and closed the selected tab of the main window.
+- **Root Cause:** The panel can be key but never main, and handled only Copy URL itself. ⌘W went on to the menu's Close Tab, which acts on the current browser window. File ▸ Close Window beeped, as the panel's standard close button is hidden.
+- **Files / Symbols:** `LittleArcPanel` (`handle`, `performClose`), `AereAppController.closeTabOrFrontWindow`.
+- **Fix / Mitigation:** The panel answers Close Tab and Close Window itself, as a web app's window does; the File menu, used with the mouse, closes whichever of the two is in front. Lesson: a window that is key but not main needs its own ⌘W.
+- **Verification:** `PeekLittleArcE2ETests.testCommandWClosesThePaperPlaneInFrontAndNoTab`.
+
+### 2224. Highlight commands that did nothing in a Paper Plane (2026-12-16)
+- **Area:** Highlights
+- **Symptom:** Right-click a highlight in a Paper Plane or a web app's window: Edit Highlight… and Show Highlights… are there and do nothing.
+- **Root Cause:** Both need a browser window to open their card in, and returned silently when there was none.
+- **Files / Symbols:** `HighlightsController.decoratePageMenu`.
+- **Fix / Mitigation:** They are only in the menu where they work. Lesson: a menu item that can't act isn't shown; a silent `guard … else { return }` in a menu action hides exactly this.
+- **Verification:** `HighlightsE2ETests.testPageCardNoteEaselAndLibrary`.

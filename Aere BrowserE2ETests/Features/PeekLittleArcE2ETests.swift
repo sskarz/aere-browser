@@ -26,6 +26,46 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
         try await freshScenario("LittleArcSmoke.testShortcutSpacePickerPromoteIntoAnotherSpaceCloseDiscardsAndNoWindowFallback") { try await self.littleArcSmoke_shortcutSpacePickerPromoteIntoAnotherSpaceCloseDiscardsAndNoWindowFallback() }
     }
 
+    /// ⌘W in a Paper Plane closes it and leaves the tabs of the browser window behind it alone.
+    /// Guards lesson #2223.
+    func testCommandWClosesThePaperPlaneInFrontAndNoTab() async throws {
+        let browser = try browser
+        _ = try await openTabAndWait(fixtureURL("/page-a"))
+        let selected = try await openTabAndWait(fixtureURL("/page-b"))
+        let today = browser.workspace.todayItems(in: browser.currentSpace).map(\.id)
+
+        func plane() async throws -> (LittleArcWindowController, NSWindow) {
+            let controller = try XCTUnwrap(app.openLittleArc(url: fixtureURL("/form")))
+            let loaded = await waitForLoad(of: controller.tab, title: "Fixture Form")
+            XCTAssertTrue(loaded)
+            return (controller, try panel(of: controller))
+        }
+        func assertClosed(_ plane: (LittleArcWindowController, NSWindow), _ how: String) {
+            XCTAssertFalse(plane.1.isVisible, "\(how) closes the Paper Plane")
+            XCTAssertFalse(plane.0.tab.isLoaded, how)
+            XCTAssertTrue(app.littleArcControllers.isEmpty, how)
+            XCTAssertEqual(browser.workspace.todayItems(in: browser.currentSpace).map(\.id), today, "\(how) closes no tab")
+            XCTAssertEqual(browser.selectedTabID, selected.id, how)
+        }
+
+        // With the keyboard in the page, then in the address field.
+        var open = try await plane()
+        XCTAssertTrue(open.1.makeFirstResponder(try webView(of: open.0.tab)))
+        driver.sendKeyEquivalent(characters: "w", modifierFlags: .command, keyCode: 13, in: open.1)
+        assertClosed(open, "⌘W")
+        open = try await plane()
+        XCTAssertTrue(open.1.makeFirstResponder(try textField("aere.littleArcAddressInput", in: open.1)))
+        driver.sendKeyEquivalent(characters: "w", modifierFlags: .command, keyCode: 13, in: open.1)
+        assertClosed(open, "⌘W in the address field")
+        // Close Window, and Close Tab picked from the File menu with the mouse.
+        open = try await plane()
+        driver.sendKeyEquivalent(characters: "W", modifierFlags: [.command, .shift], keyCode: 13, in: open.1)
+        assertClosed(open, "⇧⌘W")
+        open = try await plane()
+        app.closeTabOrFrontWindow(keyWindow: open.1)
+        assertClosed(open, "File ▸ Close Tab")
+    }
+
     /// Open in another profile's Space reloads with history and a banner; odd pages promote; Little Arc from incognito stays private.
     ///
     /// Merged from: LittleArcProfilesSmokeE2ETests.testOpenInAnotherProfilesSpaceReloadsThereWithHistoryAndABanner, AdversarialM15aE2ETests.testLittleArcPromotionsOfOddPagesIntoAnotherProfile, M15FollowUpsE2ETests.testLittleArcFromIncognitoIsPrivateAndOpensOnlyIntoItsIncognitoWindow.

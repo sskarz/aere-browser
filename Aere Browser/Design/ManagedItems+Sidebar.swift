@@ -194,15 +194,12 @@ nonisolated extension ManagedItems {
             made: "New Paper Plane Window, or a link from another app.",
             opened: "It opens as it is made.",
             renamed: nil,
-            closed: "The × in its window.",
+            closed: "⌘W, or the × in its window.",
             removed: "Closing it removes it. “Open in” a Space keeps it as a tab.",
             removal: .nothingLost(because: "It holds one page, opened a moment ago."),
             sources: [],
             noSource: "Never stored: it lives as long as its window.",
-            noRow: "It is a window.",
-            gaps: [
-                .init(need: .close, part: 2, auditRow: "Paper Plane window ⌘W")
-            ]
+            noRow: "It is a window."
         ),
         .init(
             name: "Fold",

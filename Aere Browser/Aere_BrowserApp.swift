@@ -1079,15 +1079,19 @@ final class AereAppController {
     }
 
     /// (Play-test 2026-12-13) File ▸ Close Tab (⌘W). With Settings in front it closes Settings; with Onboarding in
-    /// front it does nothing. Before, both closed a tab in the browser window behind them (and stayed open). Only
-    /// these two are singled out: other windows (browser, web app, Little Arc, WebKit's full-screen video) keep
-    /// their own ⌘W.
+    /// front it does nothing. Before, both closed a tab in the browser window behind them (and stayed open).
+    /// (Lesson #2223) A Paper Plane and a web app's window answer ⌘W themselves; chosen from the menu with the mouse, Close Tab
+    /// closes them here. Other windows (browser, WebKit's full-screen video) keep their own ⌘W.
     func closeTabOrFrontWindow(keyWindow: NSWindow?) {
         if let keyWindow, let settings = settingsController?.window, keyWindow === settings {
             settings.performClose(nil)
             return
         }
         if let keyWindow, let onboarding = onboarding?.window, keyWindow === onboarding { return }
+        if let keyWindow, keyWindow is LittleArcPanel || keyWindow is WebAppWindow {
+            keyWindow.performClose(nil)
+            return
+        }
         perform(.closeTab)
     }
 

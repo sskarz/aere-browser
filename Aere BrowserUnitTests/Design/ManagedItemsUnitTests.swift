@@ -259,10 +259,8 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
     2 Profile: menu
     2 Dock web app: menu
     2 Touch-up: find, undo, menu, keys
-    2 Paper Plane: close
     2 Feed Folder: keys
     2 Agent chat shown as a tab: keys
-    2 Highlight: rename
     3 Note: menu, undo, keys
     3 Sketchbook: rename, menu, undo, keys
     3 Download: find, remove, undo, menu, keys

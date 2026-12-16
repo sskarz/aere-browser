@@ -7,6 +7,7 @@ Paths: `BWC` = `Aere Browser/BrowserShell/BrowserWindowController.swift`; `P/` =
 Rows added on 2026-12-16 while writing `ManagedItems`: the Feed Folder token, the lists in Settings, always-translated
 languages, the Agents side rows, and the activity log with the ChatGPT sign-out.
 Status: H = can't be done at all, M = possible but inconsistent, L = polish. Each row names the PR that fixes it.
+"Done" = fixed; the last column then says how.
 
 ## Patterns behind most gaps
 
@@ -48,7 +49,7 @@ Status: H = can't be done at all, M = possible but inconsistent, L = polish. Eac
 
 | Item | Gap | St | Where / fix |
 | --- | --- | --- | --- |
-| Paper Plane window ⌘W | Suspected: closes the main window's tab (`LittleArcWindowController.swift:31-42`, `closeTabOrFrontWindow` `Aere_BrowserApp.swift:1083-1090`, `:388-395`); no test | H? | Confirm by play-test; close the key Paper Plane; E2E |
+| Paper Plane window ⌘W | Suspected: closes the main window's tab (`LittleArcWindowController.swift:31-42`, `closeTabOrFrontWindow` `Aere_BrowserApp.swift:1083-1090`, `:388-395`); no test | Done | It did close the main window's tab. ⌘W and ⇧⌘W now close the Paper Plane (`LittleArcPanel.handle`), File ▸ Close Tab too (`closeTabOrFrontWindow`); lesson #2223 |
 | Sidebar rows | No ⌫ / Return / double-click rename | M | `ItemRowKeys` on row classes in `SidebarComponents.swift`, `Features/Notes/NoteRowView.swift` (`GlyphItemRowView`), routed to existing menu actions |
 | Notes, Sketchbooks | Deleted at once, no confirm, no Undo (`NoteCommands.swift:111`, `BWC:2359`, :1931) | M | Soft delete + Undo toast |
 | Today / pinned tabs | No rename (only AI "Shorten Title", `TidyTitlesCommands.swift:91`); pinned delete = Unpin then Close | M | Rename Tab… (title override); pinned "Delete" archives to Tabs put away (`Workspace.swift:1620` path) |
@@ -57,7 +58,7 @@ Status: H = can't be done at all, M = possible but inconsistent, L = polish. Eac
 | Boosts | No list of all Boosts (`boosts(for:)` only used by `WebContentServices.swift:191`); delete no Undo (`BWC:2281`); no row, so no right-click and no ⌫ / Return | M | Boosts card listing all, edit/toggle/delete with Undo |
 | Profiles, Dock web apps | Remove only inside their manager, press twice (`WorkspaceCards.swift:470`, `WebAppCards.swift:297`) | L | Shared confirm, right-click |
 | Archive Tab | Not on the ⇧⌘T stack (`WindowTabs.swift:180`) | L | Push it |
-| Highlights in a Paper Plane | Edit Highlight… and Show Highlights… are on the right-click menu and do nothing (`HighlightsController.decoratePageMenu`); a Dock web app's window too | M | Make them work there, or leave them out of that menu |
+| Highlights in a Paper Plane | Edit Highlight… and Show Highlights… are on the right-click menu and do nothing (`HighlightsController.decoratePageMenu`); a Dock web app's window too | Done | Left out of that menu: the card and the list open in a browser window. Remove Highlight… stays, and asks first |
 
 ## Library (PR 3)
 

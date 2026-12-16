@@ -33,23 +33,39 @@ final class LittleArcPanel: NSPanel {
     /// (M13b) ⇧⌘C (or its custom binding) copies this window's page, before a focused web field sees the key.
     var onCopyURL: (() -> Void)?
 
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if BrowserShortcut.match(event) == .copyURL, let onCopyURL {
+    /// The shortcuts this window answers itself. (Lesson #2223) ⌘W has to be one: left to the menus, Close Tab goes to the
+    /// main window (a panel is never main) and closed a tab there, with this window in front.
+    private func handle(_ event: NSEvent) -> Bool {
+        switch BrowserShortcut.match(event) {
+        case .copyURL:
+            guard let onCopyURL else { return false }
             onCopyURL()
-            return true
+        case .closeTab, .closeWindow:
+            // (Held down, it closes this window only, not what comes to the front after it.)
+            if !event.isARepeat { performClose(nil) }
+        default:
+            return false
         }
-        return super.performKeyEquivalent(with: event)
+        return true
     }
 
-    /// (M13b QA, #235) Copy URL rebound to a ⌃ key (no ⌘) isn't a key equivalent: catch it before the focused page
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        handle(event) || super.performKeyEquivalent(with: event)
+    }
+
+    /// (M13b QA, #235) A shortcut rebound to a ⌃ key (no ⌘) isn't a key equivalent: catch it before the focused page
     /// sees it, as `BrowserWindow.sendEvent` does for browser windows.
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown, event.modifierFlags.contains(.control), !event.modifierFlags.contains(.command),
-           BrowserShortcut.match(event) == .copyURL, let onCopyURL {
-            onCopyURL()
+        if event.type == .keyDown, event.modifierFlags.contains(.control), !event.modifierFlags.contains(.command), handle(event) {
             return
         }
         super.sendEvent(event)
+    }
+
+    /// The standard close button is hidden, so the default `performClose` would only beep.
+    override func performClose(_ sender: Any?) {
+        if delegate?.windowShouldClose?(self) == false { return }
+        close()
     }
 }
 
