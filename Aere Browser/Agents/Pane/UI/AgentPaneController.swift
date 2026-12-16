@@ -1469,11 +1469,14 @@ final class AgentPaneController {
     }
 
     /// The empty chat's suggestions show until the first message.
-    private func refreshEmpty() {
+    func refreshEmpty() {
         guard let pane = view else { return }
         guard let chat else { pane.showsEmpty = false; return }
         let wasEmpty = pane.showsEmpty
-        pane.showsEmpty = chat.entries.isEmpty
+        // (2026-12-16) A chat that starts with a message waiting (a thread continued with another agent, a hand-off) is
+        // not an empty box: without this the composer jumped up under "What should we work on?" until it was sent.
+        let restoring = !(chat.restoredEntries?.isEmpty ?? true) && (chat.phase == .idle || chat.phase == .starting)
+        pane.showsEmpty = chat.entries.isEmpty && chat.queuedMessages.isEmpty && !restoring
         if pane.showsEmpty { pane.empty.show(noAgent: false) }
         // The + ▸ Folder choice and its menu are the new chat box's: they go with its first message.
         if wasEmpty != pane.showsEmpty { refreshChips() }
