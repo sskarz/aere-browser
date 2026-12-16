@@ -555,6 +555,8 @@ final class AgentPaneChat {
     private(set) var startsWhenWoken = false
     /// `wake` asked a chat that never started to start: `start` may run from `.starting`.
     private var startFromWake = false
+    /// (2026-12-16) The thread called `report` with `done`: it is resolved when this turn ends (if it ends well).
+    var resolvesWhenTurnEnds = false
 
     /// (2026-12-16) Instead of `start`: the chat rests until a message goes to it (the person's, the coordinator's, a
     /// comment). Only before it started.
@@ -1264,6 +1266,9 @@ final class AgentPaneChat {
         // (PR 97 review) What the agent gets is exactly what the bubble shows (`sentText`): no hidden text.
         let content: [AgentChatContent] = [.text(Self.sentText(text, from: from))] + files.map { $0.content() } + context
         if from == nil, let project = projectSpaceID { ProjectMessageGuard.personWrote(in: project) }
+        // (2026-12-16) Any message to a resolved thread (the person's, the coordinator's) opens it again. (A command Aere
+        // sends for the person, Inkwell's `/context`, doesn't.)
+        if setsTitle { ProjectCoordinator.reopenIfResolved(self) }
         ProjectCoordinator.persist(self)
         if phase == .resting {
             contentAfterWake = content

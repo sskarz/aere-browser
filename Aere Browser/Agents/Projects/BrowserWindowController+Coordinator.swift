@@ -23,11 +23,8 @@ extension BrowserWindowController {
             if pane.reopenProjectChat(record, shows: true) == nil {
                 rootView.pageNotice.show("\(AereAgent(kind: record.kind).displayName) isn't set up on this Mac any more, so that thread can't be reopened.",
                                          kind: .problem)
-            } else if record.resolved, var reopened = ProjectChatStore.record(record.key) {
-                // Resolved: it comes back as it was (the person asked for it again).
-                reopened.resolved = false
-                ProjectChatStore.save(reopened)
             }
+            // (2026-12-16) A resolved thread opens to be read and stays resolved: a message to it reopens it.
             refreshProjectDesk()
         }
     }

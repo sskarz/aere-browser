@@ -279,6 +279,106 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(rested, "done: it rests as usual")
     }
 
+    // MARK: Resolving (2026-12-16, "Claude Projects style")
+
+    /// A thread that reports `done` is resolved when that turn ends: its agent program ends, it is listed under Resolved
+    /// with why, and it no longer counts against the project's running threads. A message (here the coordinator's)
+    /// opens it again.
+    func testAThreadThatReportsDoneIsResolvedAndAMessageReopensIt() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []
+        let (controller, _, space) = try inboxProject("done-site")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
+        let thread = try await startPersonThread(controller, space.id, task: "[slow] Fix the footer")
+        _ = await waitUntil(timeout: 8) { thread.phase == .running }
+        let key = thread.projectKey
+        let client = try XCTUnwrap(rig.launcher.clients.last)
+        let done = await projectCall(try projectMCP(thread), "report", ["text": "The footer is fixed.", "done": true])
+        XCTAssertFalse(done.isError, done.text)
+        XCTAssertTrue(done.text.contains("resolved when this turn ends"), done.text)
+        XCTAssertNotEqual(ProjectChatStore.record(key)?.resolved, true, "not while its turn runs")
+        client.endSlowTurn()
+        let resolved = await waitUntil(timeout: 8) { ProjectChatStore.record(key)?.resolved == true }
+        XCTAssertTrue(resolved)
+        XCTAssertEqual(ProjectChatStore.record(key)?.resolvedNote, ProjectThreadResolving.markedDone)
+        let closed = await waitUntil(timeout: 5) { client.closed }
+        XCTAssertTrue(closed, "its agent program ended at once")
+        XCTAssertTrue(ProjectSpaces.activeThreads(in: space.id).isEmpty, "it no longer counts against the limit")
+        controller.refreshProjectDesk()
+        let row = try XCTUnwrap(controller.projectDesk.threadsPanel.model.rows.first { $0.id.key == key })
+        XCTAssertEqual(row.group, .resolved)
+        XCTAssertEqual(row.line, "Resolved · Marked done")
+        let list = await projectCall(try projectMCP(coordinator), "list_threads")
+        XCTAssertTrue(list.text.contains("Resolved: t1"), list.text)
+
+        // The coordinator writes to it: it opens again and gets the message.
+        let sent = await projectCall(try projectMCP(coordinator), "message_thread", ["thread": "t1", "text": "Also the header"])
+        XCTAssertFalse(sent.isError, sent.text)
+        let reopened = await waitUntil(timeout: 8) { ProjectChatStore.record(key)?.resolved == false }
+        XCTAssertTrue(reopened)
+        XCTAssertNil(ProjectChatStore.record(key)?.resolvedNote)
+        let back = try XCTUnwrap(ProjectSpaces.threads(in: space.id).first { $0.projectKey == key })
+        _ = await waitUntil(timeout: 8) { back.phase == .ready && back.entries.contains { $0.from == "the coordinator" } }
+        XCTAssertTrue(back.entries.contains { $0.from == "the coordinator" })
+    }
+
+    /// A stopped turn doesn't resolve: `done` counts only for a turn that ended well.
+    func testDoneInAStoppedTurnDoesNotResolve() async throws {
+        let rig = paneRig()
+        let (controller, _, space) = try inboxProject("done-stopped-site")
+        let thread = try await startPersonThread(controller, space.id, task: "[slow] Try it")
+        _ = await waitUntil(timeout: 8) { thread.phase == .running }
+        _ = await projectCall(try projectMCP(thread), "report", ["text": "Done, I think.", "done": true])
+        thread.cancel()
+        _ = await waitUntil(timeout: 5) { thread.phase == .ready }
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertNotEqual(ProjectChatStore.record(thread.projectKey)?.resolved, true)
+        XCTAssertFalse(thread.resolvesWhenTurnEnds)
+        XCTAssertTrue(rig.launcher.clients.last?.isAlive ?? false)
+    }
+
+    /// A thread whose pull request merged is resolved (Aere asks GitHub's CLI; here a stand-in), and one still open isn't.
+    /// A saved thread from before a relaunch counts too.
+    func testAThreadWhosePullRequestMergedIsResolved() async throws {
+        let rig = paneRig()
+        let (controller, _, space) = try inboxProject("merge-site")
+        let thread = try await startPersonThread(controller, space.id, task: "Open the PR")
+        _ = await waitUntil(timeout: 8) { thread.phase == .ready && thread.entries.count >= 2 }
+        let key = thread.projectKey
+        ProjectSpaces.addReport(from: thread, text: "Opened https://github.com/acme/app/pull/42 for review.")
+        final class Answers { var state = "OPEN"; var asked: [ProjectThreadResolving.PullQuery] = [] }
+        let answers = Answers()
+        ProjectThreadResolving.testState = { query in
+            answers.asked.append(query)
+            return [ProjectThreadResolving.PullState(number: 42, state: answers.state)]
+        }
+        await ProjectThreadResolving.checkNow()
+        XCTAssertEqual(answers.asked, [.url(try XCTUnwrap(URL(string: "https://github.com/acme/app/pull/42")))])
+        XCTAssertFalse(ProjectCoordinator.isResolved(thread), "open: not resolved")
+        XCTAssertEqual(thread.phase, .ready)
+
+        answers.state = "MERGED"
+        await ProjectThreadResolving.checkNow()
+        let resolved = await waitUntil(timeout: 5) { ProjectChatStore.record(key)?.resolved == true }
+        XCTAssertTrue(resolved)
+        XCTAssertEqual(ProjectChatStore.record(key)?.resolvedNote, "PR #42 merged")
+        let closed = await waitUntil(timeout: 5) { rig.launcher.clients.last?.closed == true }
+        XCTAssertTrue(closed)
+        // Settled: it isn't asked about again.
+        let asked = answers.asked.count
+        await ProjectThreadResolving.checkNow()
+        XCTAssertEqual(answers.asked.count, asked)
+
+        // The person reopens it from its menu: back under Idle, asleep.
+        controller.refreshProjectDesk()
+        let menu = try XCTUnwrap(controller.threadRowMenu(.saved(key)))
+        let reopen = try XCTUnwrap(menu.item(withIdentifier: "aere.menu.thread.reopen"))
+        menu.performActionForItem(at: menu.index(of: reopen))
+        XCTAssertEqual(ProjectChatStore.record(key)?.resolved, false)
+        controller.refreshProjectDesk()
+        XCTAssertEqual(controller.projectDesk.threadsPanel.model.rows.first { $0.id.key == key }?.group, .idle)
+    }
+
     /// (2026-12-16) The project row's number counts only what asks something of the person, and each thing it counts
     /// shows on the project's page. Sanskar's "home" project showed 2 with every thread idle: two unread reports, which
     /// nothing on the page pointed to. Reports and finished work aren't counted; a question or a thread that stopped is,

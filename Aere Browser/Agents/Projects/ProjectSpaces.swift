@@ -49,6 +49,8 @@ enum ProjectSpaces {
         // (PR 4) Saved coordinator chats and threads; the project skill as agents last got it, brought up to date.
         ProjectChatStore.load()
         ProjectInbox.install()
+        // (2026-12-16) Threads whose pull request merged are resolved (looked at every few minutes; never in tests).
+        if !AereBuildIdentity.isTestProcess { ProjectThreadResolving.install() }
         // (2026-12-14) Only the Release app updates skills in the real home by itself (never a Dev, /tmp or test build).
         if ProjectSkill.homeOverride != nil || AgentConnectPolicy.current.mayRepairAtLaunch {
             Task.detached(priority: .utility) {
@@ -100,6 +102,11 @@ enum ProjectSpaces {
     static func threads(in spaceID: UUID) -> [AgentPaneChat] {
         // (PR 2 review) A new chat box nobody has written in yet isn't a thread (no row, no number, not in list_threads).
         allChats.filter { $0.projectSpaceID == spaceID && !$0.isCoordinator && $0.phase != .closed && !$0.isNewChat }
+    }
+
+    /// (2026-12-16) The threads that count against the project's limit: a resolved one shown to be read doesn't.
+    static func activeThreads(in spaceID: UUID) -> [AgentPaneChat] {
+        threads(in: spaceID).filter { !ProjectCoordinator.isResolved($0) }
     }
 
     /// The project's coordinator chat, if it has one (on screen as its new chat box before the first message).
@@ -569,6 +576,7 @@ enum ProjectSpaces {
         ProjectSides.resetForTests()
         ProjectCoordinator.resetForTests()
         ProjectInbox.resetForTests()
+        ProjectThreadResolving.resetForTests()
         for key in [mutedKey, handOffToldKey] { AereSettings.shared.defaults.removeObject(forKey: key) }
     }
 }

@@ -345,9 +345,18 @@ extension BrowserWindowController {
             menu.addAction("Open in a Tab", "aere.menu.thread.openInTab") { [weak self] in self?.openThreadInTab(ref) }
             menu.addAction("Rename…", "aere.menu.thread.rename") { [weak self] in self?.renameThread(ref) }
             menu.addItem(.separator())
-            menu.addAction("Resolve", "aere.menu.thread.resolve") { [weak chat] in
-                guard let chat, let owner = ProjectSpaces.controller(of: chat) else { return }
-                owner.closeChat(chat, ask: true)
+            if ProjectCoordinator.isResolved(chat) {
+                // (2026-12-16) A resolved thread shown to be read: back among the project's threads (no agent starts
+                // until it's written to).
+                menu.addAction("Reopen", "aere.menu.thread.reopen") { [weak chat] in
+                    guard let chat else { return }
+                    ProjectCoordinator.reopenIfResolved(chat)
+                }
+            } else {
+                menu.addAction("Resolve", "aere.menu.thread.resolve") { [weak chat] in
+                    guard let chat, let owner = ProjectSpaces.controller(of: chat) else { return }
+                    owner.closeChat(chat, ask: true)
+                }
             }
         case .saved(let key):
             guard let record = ProjectChatStore.record(key) else { return nil }
@@ -357,6 +366,7 @@ extension BrowserWindowController {
             menu.addAction(record.resolved ? "Reopen" : "Resolve", record.resolved ? "aere.menu.thread.reopen" : "aere.menu.thread.resolve") {
                 guard var record = ProjectChatStore.record(key) else { return }
                 record.resolved.toggle()
+                record.resolvedNote = nil
                 ProjectChatStore.save(record)
                 ProjectSpaces.changed()
             }
