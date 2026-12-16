@@ -18,10 +18,10 @@
 # doesn't build it) with -only-testing "Aere BrowserUnitTests" or "Aere BrowserUnitTests/…" (the whole target when none
 # is given), XCTest parallel testing on, and the host app's bundle id suffixed `.unit` (its own UserDefaults domain,
 # apart from tools/e2e.sh's slots). It refuses anything naming Aere BrowserUITests or another target, a test plan or an
-# .xctestrun, and runs tools/ai-guard.sh first. One run per derived-data folder at a time (a lock in <derived data>.lock).
-# Afterwards it removes this run's hosts' /tmp/aere-uitest-<uuid>/ folders and empty
-# <bundle id>.uitest.<uuid>.plist files (recorded by the hosts, UnitHostLedger), never another run's. Prints the result
-# (total / passed / failed / skipped, from the .xcresult). Exit status is xcodebuild's, or 1 when only the property tests
+# .xctestrun, and runs tools/ai-guard.sh, check-private-api.py and check-managed-items.sh first. One run per derived-data
+# folder at a time (a lock in <derived data>.lock). Afterwards it removes this run's hosts' /tmp/aere-uitest-<uuid>/
+# folders and empty <bundle id>.uitest.<uuid>.plist files (recorded by the hosts, UnitHostLedger), never another run's.
+# Prints the result (total / passed / failed / skipped, from the .xcresult). Exit status is xcodebuild's, or 1 when only the property tests
 # failed. Those run with the whole target and with --quick, never with -only-testing or a replay.
 set -uo pipefail
 
@@ -121,6 +121,10 @@ fi
 
 # Cheapest check first: the app uses no private API name that isn't on the approved list.
 "$ROOT/tools/check-private-api.py" || exit 65
+# Every stored table, sidebar row kind, Library section and list row is written down in ManagedItems (and the check itself
+# still catches one that isn't).
+"$ROOT/tools/check-managed-items.sh" --self-test || exit 65
+"$ROOT/tools/check-managed-items.sh" || exit 65
 
 dd="${AERE_UNIT_DD:-/tmp/aere-dd-unit}"
 dd="${dd%/}"
