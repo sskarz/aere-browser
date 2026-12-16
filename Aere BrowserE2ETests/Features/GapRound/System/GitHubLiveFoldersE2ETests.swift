@@ -529,7 +529,7 @@ final class GitHubLiveFoldersE2ETests: AereE2ETestCase {
         let done = model.completedRefreshes
         model.refresh(folder.id)
         try await Task.sleep(for: .milliseconds(200))
-        workspace.deleteFolder(folder.id)
+        workspace.delete(folder.id)
         XCTAssertTrue(model.folders.isEmpty)
         let landed = await waitUntil(timeout: 5) { model.completedRefreshes > done }
         XCTAssertTrue(landed, "The cancelled fetch ended")
@@ -542,7 +542,7 @@ final class GitHubLiveFoldersE2ETests: AereE2ETestCase {
         let one = try XCTUnwrap(model.createGitHub(source, token: "github_pat_ONE", in: firstSpace))
         _ = try XCTUnwrap(model.createGitHub(source, token: "github_pat_TWO", in: secondSpace))
         XCTAssertEqual(GitHubTokens.store.token(for: first.id), "github_pat_ONE")
-        workspace.deleteFolder(one.id)
+        workspace.delete(one.id)
         XCTAssertEqual(GitHubTokens.store.token(for: first.id), "github_pat_ONE", "Deleting a folder keeps the profile's token")
         try workspace.deleteProfile(first.id)
         try workspace.deleteProfile(second.id)

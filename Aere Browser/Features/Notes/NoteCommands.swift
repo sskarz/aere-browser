@@ -108,14 +108,15 @@ extension BrowserWindowController {
         menu.addAction(item.section == .today ? "Close Note" : "Unload Note", "aere.menu.close") { [weak self] in
             self?.closeTab(id: id)
         }
-        menu.addAction("Delete Note", "aere.menu.deleteNote") { [weak self] in self?.deleteNote(id) }
+        menu.addAction("Delete Note", "aere.menu.deleteNote") { [weak self] in self?.deleteItem(id) }
         return menu
     }
 
     /// Notes matching what the Command Bar has typed (title or text), for this window's profile.
     func searchNotes(_ text: String) async -> [NoteHit] {
         guard let store = workspace.store, !isIncognito else { return [] }
-        return await store.searchNotes(profileID: currentSpace.profileID, text: text)
+        // What was deleted a moment ago is only still there for its Undo.
+        return await store.searchNotes(profileID: currentSpace.profileID, text: text).filter { !workspace.deletions.isPending($0.id) }
     }
 }
 

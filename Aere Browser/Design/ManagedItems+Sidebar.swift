@@ -20,8 +20,7 @@ nonisolated extension ManagedItems {
             sources: [.sidebarRow("tab"), .row("TabRowView"), .row("TabSwitcherRowView")],
             gaps: [
                 .init(need: .rename, part: 2, auditRow: "Today / pinned tabs"),
-                .init(need: .keys, part: 2, auditRow: "Sidebar rows"),
-                .init(need: .undo, part: 2, auditRow: "Archive Tab")
+                .init(need: .keys, part: 2, auditRow: "Sidebar rows")
             ]
         ),
         .init(
@@ -86,10 +85,8 @@ nonisolated extension ManagedItems {
             removal: .undo,
             sources: [.sidebarRow("note"), .table("notes"), .library("notes"), .row("NoteRowView"), .row("LibraryNoteCardCell")],
             gaps: [
-                .init(need: .undo, part: 2, auditRow: "Notes, Sketchbooks"),
                 .init(need: .keys, part: 2, auditRow: "Sidebar rows"),
                 .init(need: .menu, part: 3, auditRow: "Notes, Sketchbooks, Captures in Library"),
-                .init(need: .undo, part: 3, auditRow: "Notes, Sketchbooks, Captures in Library"),
                 .init(need: .keys, part: 3, auditRow: "Library rows")
             ]
         ),
@@ -104,11 +101,9 @@ nonisolated extension ManagedItems {
             removal: .undo,
             sources: [.sidebarRow("easel"), .table("easels"), .library("easels"), .row("EaselRowView"), .row("LibrarySketchTile")],
             gaps: [
-                .init(need: .undo, part: 2, auditRow: "Notes, Sketchbooks"),
                 .init(need: .keys, part: 2, auditRow: "Sidebar rows"),
                 .init(need: .rename, part: 3, auditRow: "Notes, Sketchbooks, Captures in Library"),
                 .init(need: .menu, part: 3, auditRow: "Notes, Sketchbooks, Captures in Library"),
-                .init(need: .undo, part: 3, auditRow: "Notes, Sketchbooks, Captures in Library"),
                 .init(need: .keys, part: 3, auditRow: "Library rows")
             ]
         ),

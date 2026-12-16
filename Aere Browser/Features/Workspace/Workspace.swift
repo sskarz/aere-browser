@@ -406,6 +406,8 @@ final class Workspace {
     private(set) var easelDamage: [UUID: EaselDamage] = [:]
     /// (M15b) Clip pictures as files (set by the app; nil = no picture is kept, e.g. without a store).
     var easelImages: EaselImageStore?
+    /// Notes and Sketchbooks deleted less than `ItemUndo.seconds` ago.
+    private(set) lazy var deletions = ItemDeletions(workspace: self)
     /// (M14 Capture) Every capture made in a normal window, kept for the Library (set by the app; nil in incognito).
     var captures: CaptureStore?
     /// (M15b) The picture files each Easel's document + undo referred to at the last save (prune when it changes).
@@ -856,30 +858,35 @@ final class Workspace {
     @discardableResult
     /// (Playtest 2026-12-12) `interactionState`: the closed tab's back / forward list, restored with it.
     func reopenTab(url: URL, at spot: ClosedTabSpot?, in space: Space, interactionState: Data? = nil) -> SidebarItem {
-        guard let spot, spot.spaceID == space.id, let folder = folderForReopen(spot, in: space) else {
+        guard let spot, spot.spaceID == space.id, let folder = todayFolder(spot.folderID, in: space) else {
             return openTab(url: url, in: space, interactionState: interactionState)
         }
         // Under its old id (unless that is taken again), so the spots of its neighbours closed after it still find it.
         let item = SidebarItem(id: items[spot.itemID] == nil ? spot.itemID : UUID(), profileID: space.profileID,
                                spaceID: space.id, section: .today, kind: .tab, parentID: folder.id, url: url)
         items[item.id] = item
+        putBack(item, at: spot)
+        item.interactionState = interactionState
+        return attachNewTab(to: item, url: url, in: space, interactionState: interactionState)
+    }
+
+    /// Places a row in the folder it is already a child of, between the rows that were around it.
+    private func putBack(_ item: SidebarItem, at spot: ClosedTabSpot) {
         var list = siblings(of: item).filter { $0 !== item }
         let index = spot.previousID.flatMap { id in list.firstIndex { $0.id == id }.map { $0 + 1 } }
             ?? spot.nextID.flatMap { id in list.firstIndex { $0.id == id } }
             ?? spot.index
         list.insert(item, at: min(index, list.count))
         renumber(list)
-        item.interactionState = interactionState
-        return attachNewTab(to: item, url: url, in: space, interactionState: interactionState)
     }
 
     /// The Today folder a closed tab goes back into: the folder if it is still a Today folder of `space`, else the
     /// folder removed because it emptied (`prunedTodayFolders`), put back where it was. Nil when it can't come back.
-    private func folderForReopen(_ spot: ClosedTabSpot, in space: Space) -> SidebarItem? {
-        if let folder = items[spot.folderID] {
+    private func todayFolder(_ id: UUID, in space: Space) -> SidebarItem? {
+        if let folder = items[id] {
             return folder.kind == .folder && folder.section == .today && folder.spaceID == space.id ? folder : nil
         }
-        guard var record = prunedTodayFolders.last(where: { $0.id == spot.folderID }), record.kind == .folder,
+        guard var record = prunedTodayFolders.last(where: { $0.id == id }), record.kind == .folder,
               record.section == .today, record.spaceID == space.id, record.profileID == space.profileID else { return nil }
         forgetPrunedTodayFolder(record.id)
         // A folder made since may have its name: it gets "Name 2" as a new one would.
@@ -1076,7 +1083,7 @@ final class Workspace {
         switch item.section {
         case .today:
             if item.kind == .folder {
-                deleteFolder(id)  // Closing a folder deletes it with everything in it (as Delete Folder does).
+                delete(id)  // Closing a folder deletes it with everything in it (as Delete Folder does).
                 return
             }
             if item.kind == .easel || item.kind == .note {
@@ -1094,7 +1101,7 @@ final class Workspace {
                 return
             }
             guard item.kind == .tab else {
-                deleteFolder(id)
+                delete(id)
                 return
             }
             item.tab?.close()
@@ -1277,13 +1284,6 @@ final class Workspace {
         }
     }
 
-    /// Deletes a note from the sidebar and the store for good (a Pinned note's "Delete Note").
-    func deleteNote(_ id: UUID) {
-        guard let item = items[id], item.kind == .note else { return }
-        forgetContent(id)
-        remove([item])
-    }
-
     /// Lets go of an Easel's or Note's content in memory (the store keeps, archives or cascades its own rows).
     private func forgetContent(_ id: UUID) {
         easels[id] = nil
@@ -1451,17 +1451,6 @@ final class Workspace {
         items.values.filter { $0.kind == .easel && $0.spaceID == space.id }.max { $0.lastActiveAt < $1.lastActiveAt }
     }
 
-    func deleteEasel(_ id: UUID) {
-        guard let item = items[id], item.kind == .easel else { return }
-        easels[id] = nil
-        easelDamage[id] = nil
-        store?.deleteEasel(id)
-        easelImageFiles[id] = nil
-        easelImages?.removeEasel(profileID: item.profileID, easelID: id)
-        remove([item])
-        notify()
-    }
-
     /// A pinned folder (unique name), optionally created around an existing tab.
     @discardableResult
     func newFolder(in space: Space, parentID: UUID? = nil, containing itemID: UUID? = nil, name: String? = nil) -> SidebarItem {
@@ -1547,7 +1536,7 @@ final class Workspace {
     }
 
     /// Today folders removed only because they emptied (`pruneEmptyTodayFolders`: a close, an archive, a tidy, in any
-    /// window), newest last: ⇧⌘T on a tab closed from one brings it back (`folderForReopen`). In memory only. A folder
+    /// window), newest last: ⇧⌘T on a tab closed from one brings it back (`todayFolder(_:in:)`). In memory only. A folder
     /// removed on purpose (Delete Folder, "Remove Folder, Keep Tabs") is taken out, so it stays removed.
     private var prunedTodayFolders: [SidebarItemRecord] = []
     private static let prunedTodayFoldersLimit = 50
@@ -1564,7 +1553,7 @@ final class Workspace {
         prunedTodayFolders.removeAll { $0.id == id }
     }
 
-    /// Folders whose `restoreFolder` is running (it awaits the store before it puts anything back).
+    /// Folders whose `restoreDeleted` is running (it awaits the store before it puts anything back).
     private var restoringFolders: Set<UUID> = []
 
     /// The items inside a folder, any depth, parents before children (the folder itself not included).
@@ -1573,7 +1562,7 @@ final class Workspace {
         return Array(folderTree(folder).dropFirst())
     }
 
-    /// The folder, then everything in it depth-first, in sidebar order.
+    /// The row itself, then, for a folder, everything in it depth-first, in sidebar order.
     private func folderTree(_ folder: SidebarItem) -> [SidebarItem] {
         var tree: [SidebarItem] = []
         func collect(_ item: SidebarItem) {
@@ -1586,19 +1575,23 @@ final class Workspace {
     }
 
     /// Deletes a folder and everything in it: its tabs close, folders inside go too, and an Easel or a note goes to
-    /// the archive (kept there for 30 days, `ArchivePolicy.retention`). Returns what `restoreFolder` needs to put it all
+    /// the archive (kept there for 30 days, `ArchivePolicy.retention`). Returns what `restoreDeleted` needs to put it all
     /// back (Undo, ⇧⌘T). A live folder's feed rows go for good (they come from its feed); the user's own items in or
     /// around it are kept for Undo, and a live folder comes back as a plain folder holding them.
     /// (Owner's call 2026-12-12: deleting a folder used to move its contents up a level, which left Tidy Tabs' folders'
     /// tabs behind. "Remove Folder, Keep Tabs" (`ungroupFolder`) still does that.)
+    ///
+    /// (Managing things) One pinned tab, favorite, note or Sketchbook is deleted the same way, so it comes back the same
+    /// way. A tab stays in the archive ("Tabs put away"). A note or a Sketchbook deleted by itself leaves it when its Undo is
+    /// over (`ItemDeletions`). A Today tab is closed, never deleted.
     @discardableResult
-    func deleteFolder(_ id: UUID) -> DeletedFolder? {
+    func delete(_ id: UUID) -> DeletedItem? {
         forgetPrunedTodayFolder(id)
-        guard let folder = items[id], folder.kind == .folder else { return nil }
-        var tree = folderTree(folder)
+        guard let root = items[id], root.kind != .tab || root.section != .today else { return nil }
+        var tree = folderTree(root)
         for item in tree where item.kind == .folder { liveFolders.willDelete(folder: item.id) }
         tree.removeAll { items[$0.id] == nil }  // a live folder's feed rows are gone already
-        var rows: [DeletedFolder.Row] = []
+        var rows: [DeletedItem.Row] = []
         var deleted: [UUID] = []
         var leftOutAgentTabs = false
         for item in tree {
@@ -1648,14 +1641,15 @@ final class Workspace {
             if item.kind == .tab, item.dataProfileID != nil {
                 leftOutAgentTabs = true
             } else {
-                rows.append(DeletedFolder.Row(record: record, archived: archived, easel: keptEasel, note: keptNote))
+                rows.append(DeletedItem.Row(record: record, archived: archived, easel: keptEasel, note: keptNote))
             }
             items[item.id] = nil
         }
         store?.deleteItems(deleted)
         // (#803) The gap it leaves in its container stays.
+        if root.kind != .folder, root.section == .today { pruneEmptyTodayFolders(spaceID: root.spaceID) }
         notify()
-        return rows.isEmpty ? nil : DeletedFolder(rows: rows, leftOutAgentTabs: leftOutAgentTabs)
+        return rows.isEmpty ? nil : DeletedItem(rows: rows, leftOutAgentTabs: leftOutAgentTabs)
     }
 
     /// Puts a deleted folder back where it was with everything that was in it (Undo, ⇧⌘T): tabs reopen unloaded with
@@ -1664,7 +1658,8 @@ final class Workspace {
     /// already, its Space is gone, or nothing that was in a Today folder would come back with it; its Space may have moved
     /// to another profile).
     @discardableResult
-    func restoreFolder(_ deleted: DeletedFolder) async -> SidebarItem? {
+    func restoreDeleted(_ deleted: DeletedItem) async -> SidebarItem? {
+        deletions.cancel(deleted.id)
         // (Review) One restore of a folder at a time: Undo and ⇧⌘T at once must not split its rows between them.
         guard let first = deleted.rows.first, items[first.record.id] == nil,
               restoringFolders.insert(first.record.id).inserted else { return nil }
@@ -1720,8 +1715,11 @@ final class Workspace {
         for row in deleted.rows {
             var record = row.record
             if record.id == first.record.id {
-                // Its own parent folder went meanwhile: it comes back at the top level.
-                if let parentID = record.parentID, items[parentID]?.kind != .folder { record.parentID = nil }
+                // Its own parent folder went meanwhile: a Today folder that only emptied comes back with it, else it comes
+                // back at the top level.
+                if let parentID = record.parentID, items[parentID]?.kind != .folder {
+                    record.parentID = record.spaceID.flatMap(space(_:)).flatMap { todayFolder(parentID, in: $0) }?.id
+                }
             } else {
                 guard let parentID = record.parentID, restoredIDs.contains(parentID) else {
                     giveBack([record.id])
@@ -2506,24 +2504,8 @@ final class Workspace {
     // MARK: Archive
 
     func archivedTabs(for profileID: UUID, limit: Int = 200) async -> [ArchivedTabRecord] {
-        await store?.archivedTabs(profileID: profileID, limit: limit) ?? []
-    }
-
-    /// (M14 Library) Deletes an archived Easel or Note for good (its document / text, an Easel's pictures and its archive
-    /// row). False when it is no longer archived (restored, expired or cleared meanwhile).
-    @discardableResult
-    func deleteArchived(_ id: UUID) async -> Bool {
-        guard let store, let record = await store.takeArchivedTab(id) else { return false }
-        switch record.kind {
-        case "easel":
-            store.deleteEasel(id)
-            easelImages?.removeEasel(profileID: record.profileID, easelID: id)
-        case "note":
-            store.deleteNote(id)
-        default:
-            break
-        }
-        return true
+        // What was deleted a moment ago is only still there for its Undo.
+        (await store?.archivedTabs(profileID: profileID, limit: limit) ?? []).filter { !deletions.isPending($0.id) }
     }
 
     /// Moves a Today tab or Easel into the archive (a tab's interaction state included, so a restore keeps its history;
@@ -2564,8 +2546,9 @@ final class Workspace {
     }
 
     /// Brings an archived tab or Easel back to the top of `space`'s Today list (a tab is unloaded until selected; an
-    /// Easel comes back with its saved document).
-    func restoreArchived(_ id: UUID, into space: Space) async -> SidebarItem? {
+    /// Easel comes back with its saved document). `spot`: the folder a tab sat in, when it goes back there (⇧⌘T).
+    func restoreArchived(_ id: UUID, into space: Space, at spot: ClosedTabSpot? = nil) async -> SidebarItem? {
+        deletions.cancel(id)
         guard let store, let record = await store.takeArchivedTab(id) else { return nil }
         guard self.space(space.id) != nil else { return nil }
         if record.kind == "note" { return await restoreNote(record, into: space, store: store) }
@@ -2590,7 +2573,12 @@ final class Workspace {
                                url: record.url.flatMap(URL.init(string:)), title: record.title)
         item.interactionState = record.profileID == space.profileID ? record.interactionState : nil
         items[item.id] = item
-        placeToday(item, after: nil, in: space)
+        if let spot, spot.spaceID == space.id, let folder = todayFolder(spot.folderID, in: space) {
+            item.parentID = folder.id
+            putBack(item, at: spot)
+        } else {
+            placeToday(item, after: nil, in: space)
+        }
         store.saveInteractionState(item.interactionState, for: item.id)
         notify()
         return item
@@ -2804,6 +2792,7 @@ final class Workspace {
     /// Saves the session, stops the sweeps and closes every tab.
     func shutdown() {
         guard !isShutDown else { return }
+        deletions.finishAll()
         saveSession()
         isShutDown = true
         BackgroundTabBudget.shared.unregister(self)

@@ -51,13 +51,13 @@ Status: H = can't be done at all, M = possible but inconsistent, L = polish. Eac
 | --- | --- | --- | --- |
 | Paper Plane window ⌘W | Suspected: closes the main window's tab (`LittleArcWindowController.swift:31-42`, `closeTabOrFrontWindow` `Aere_BrowserApp.swift:1083-1090`, `:388-395`); no test | Done | It did close the main window's tab. ⌘W and ⇧⌘W now close the Paper Plane (`LittleArcPanel.handle`), File ▸ Close Tab too (`closeTabOrFrontWindow`); lesson #2223 |
 | Sidebar rows | No ⌫ / Return / double-click rename | M | `ItemRowKeys` on row classes in `SidebarComponents.swift`, `Features/Notes/NoteRowView.swift` (`GlyphItemRowView`), routed to existing menu actions |
-| Notes, Sketchbooks | Deleted at once, no confirm, no Undo (`NoteCommands.swift:111`, `BWC:2359`, :1931) | M | Soft delete + Undo toast |
+| Notes, Sketchbooks | Deleted at once, no confirm, no Undo (`NoteCommands.swift:111`, `BWC:2359`, :1931) | Done | Deleted at once with Undo and ⇧⌘T, from the sidebar and the Library; final after 8 s, at window close and at quit (`ItemDeletions`) |
 | Today / pinned tabs | No rename (only AI "Shorten Title", `TidyTitlesCommands.swift:91`); pinned delete = Unpin then Close | M | Rename Tab… (title override); pinned "Delete" archives to Tabs put away (`Workspace.swift:1620` path) |
 | Folders | Two rename UIs; rename card anchors only in `pinnedRows` (`BWC:2992`) | L | Inline rename for both |
 | Spaces | No AppCommands for new/edit/delete; the dot's menu has no Rename… and no separator before Delete Space (`BWC:2326`); no Undo (`SpaceDeleteCard` `WorkspaceCards.swift:744`, `BWC:2566`) | M | Commands in `CommandBarController.swift:402`; keep confirm |
 | Boosts | No list of all Boosts (`boosts(for:)` only used by `WebContentServices.swift:191`); delete no Undo (`BWC:2281`); no row, so no right-click and no ⌫ / Return | M | Boosts card listing all, edit/toggle/delete with Undo |
 | Profiles, Dock web apps | Remove only inside their manager, press twice (`WorkspaceCards.swift:470`, `WebAppCards.swift:297`) | L | Shared confirm, right-click |
-| Archive Tab | Not on the ⇧⌘T stack (`WindowTabs.swift:180`) | L | Push it |
+| Archive Tab | Not on the ⇧⌘T stack (`WindowTabs.swift:180`) | Done | On the stack; it comes back selected, in its Today folder (`ClosedItem.archivedTab`) |
 | Highlights in a Paper Plane | Edit Highlight… and Show Highlights… are on the right-click menu and do nothing (`HighlightsController.decoratePageMenu`); a Dock web app's window too | Done | Left out of that menu: the card and the list open in a browser window. Remove Highlight… stays, and asks first |
 
 ## Library (PR 3)
@@ -67,7 +67,7 @@ Status: H = can't be done at all, M = possible but inconsistent, L = polish. Eac
 | Reading List | No screen since 12-14; `ReadingList.open/setRead/delete` have no UI caller (`ReadingList.swift:134`) | H | Reading List place in the Library rail (`LibraryModel.swift:23`), menu, ⌫, Undo; `showReadingList` command |
 | History visits (drawer) | No delete (`LibraryCard.swift:719-731`); `deleteHistory(host:)` has no UI caller (`AereStore.swift:1829`) | H | Right-click: Open, Open in New Tab, Copy Link, Delete from History, Delete All from This Site; ⌫; Undo re-inserts the `HistoryHit` |
 | History ⌘Y card | × deletes at once, no menu (`HistoryCards.swift:293`) | M | Same menu; Undo |
-| Tabs put away | No single delete; "Clear put-away tabs" runs at once (`LibraryCommands.swift:345`) | H | Restore / Delete on right-click (`workspace.deleteArchived`); Clear gets Undo |
+| Tabs put away | No single delete; "Clear put-away tabs" runs at once (`LibraryCommands.swift:345`) | H | Restore / Delete on right-click (as `deleteFromLibrary` does); Clear gets Undo |
 | Highlights | No list across pages (store only by page, `AereStore+Reading.swift:119`); the rows of the Highlights card have no right-click and no ⌫ / Return | H | `AereStore.highlights(profileID:)` + Highlights place in Library |
 | Downloads | No Move to Trash; Pause/Resume/Cancel/Retry not in menu (`LibraryCard.swift:682`); list is memory-only (`DownloadCenter.swift:69`) | H | Move to Trash (`FileManager.trashItem`, Undo = put back); full menu; persist finished downloads |
 | Notes, Sketchbooks, Captures in Library | No right-click (`LibraryViews.swift:781,847,1080,1143`); two-press × instead of Undo (`LibraryCard.swift:749,929`); Captures can't be renamed | M | Menus, Undo, Rename (capture title) |

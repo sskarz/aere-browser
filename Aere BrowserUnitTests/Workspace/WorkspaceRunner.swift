@@ -69,6 +69,8 @@ final class WorkspaceRunner {
         didSet { for id in archive.keys where oldValue[id] == nil { archivedAtStep[id] = stepCount } }
     }
     private var archivedAtStep: [UUID: Int] = [:]
+    /// Notes and Sketchbooks deleted by themselves, whose Undo isn't over: not in the archive's lists, but a crash leaves them there.
+    private var waiting: [UUID: Archived] = [:]
     private var notes: [UUID: String] = [:]
     private var drawings: [UUID: String] = [:]
 
@@ -76,14 +78,14 @@ final class WorkspaceRunner {
     struct Closed {
         enum What {
             case tab(url: URL, spot: ClosedTabSpot?, history: Data?)
-            case folder(DeletedFolder, step: Int)
-            case archived(UUID)
+            case deleted(DeletedItem, step: Int)
+            case archived(UUID, spot: ClosedTabSpot? = nil)
             case pinned(UUID, SidebarItemKind)
         }
         var what: What
         var profileID: UUID
     }
-    private var deletedFolders: [(folder: DeletedFolder, step: Int)] = []
+    private var deletedItems: [(item: DeletedItem, step: Int)] = []
     private var tidied: (record: TidyUndoRecord, order: [WorkspaceState.Container: [UUID]], step: Int)?
     private var stepCount = 0
     /// What the windows selected in this step.
@@ -113,6 +115,7 @@ final class WorkspaceRunner {
         store = opened.0
         workspace = Self.makeWorkspace(store: opened.0, snapshot: opened.1, engine: engine)
         windows = [FakeWindow(workspace: workspace)]
+        ItemUndo.seconds = 100_000  // `undoTimeIsOver` ends it, not the clock
     }
 
     private static func makeWorkspace(store: AereStore, snapshot: WorkspaceSnapshot, engine: FakeTabEngine) -> Workspace {
@@ -120,6 +123,7 @@ final class WorkspaceRunner {
     }
 
     func tearDown() {
+        ItemUndo.seconds = ItemUndo.standardSeconds
         workspace.shutdown()
         store.close()
         try? FileManager.default.removeItem(at: folder)
@@ -614,17 +618,17 @@ final class WorkspaceRunner {
                 archive[id] = entry(item)
             }
             let profileID = folder.profileID
-            guard let deleted = window.tabs.deleteFolder(folder.id) else {
+            guard let deleted = window.tabs.delete(folder.id) else {
                 throw BrokenRule(rule: "a folder can be deleted", detail: name(folder.id))
             }
             window.wakePanes()
-            deletedFolders.append((deleted, stepCount))
-            window.closed.append(Closed(what: .folder(deleted, step: stepCount), profileID: profileID))
+            deletedItems.append((deleted, stepCount))
+            window.closed.append(Closed(what: .deleted(deleted, step: stepCount), profileID: profileID))
 
         case .undoDeleteFolder:
-            guard !isFull, let (deleted, deletedStep) = deletedFolders.popLast(), let root = deleted.rows.first?.record else { return nil }
+            guard !isFull, let (deleted, deletedStep) = deletedItems.popLast(), let root = deleted.rows.first?.record else { return nil }
             note("undo deleting \(name(root.id))")
-            let restored = await workspace.restoreFolder(deleted)
+            let restored = await workspace.restoreDeleted(deleted)
             let comesBack = canRestore(deleted, before)
             try require((restored != nil) == comesBack, "a deleted folder comes back while its Space and something of it are there", name(root.id))
             guard comesBack else { return expected }
@@ -799,6 +803,7 @@ final class WorkspaceRunner {
             expected.spacesAdded = expected.spacesRemoved.count == before.spaces.count ? 1 : 0
             expected.removed = Set(before.items.values.filter { $0.profileID == id }.map(\.id))
             archive = archive.filter { $0.value.profileID != id }
+            waiting = waiting.filter { $0.value.profileID != id }
             try workspace.deleteProfile(id)
 
         // MARK: Notes and Sketchbooks
@@ -827,19 +832,37 @@ final class WorkspaceRunner {
             workspace.updateEasel(item.id, document: document)
             expected.aimed = [item.id]
 
-        case .deleteNote, .deleteSketchbook:
-            let kind: SidebarItemKind = action.kind == .deleteNote ? .note : .easel
-            guard let item = pickRow(a, where: { $0.kind == kind }) else { return nil }
-            note("delete \(place(item.id)) for good")
+        case .deleteNote, .deleteSketchbook, .deletePinnedTab:
+            let kind: SidebarItemKind = action.kind == .deleteNote ? .note : action.kind == .deleteSketchbook ? .easel : .tab
+            guard let item = pickRow(a, where: { $0.kind == kind && (kind != .tab || $0.section != .today) }), let old = before.items[item.id] else { return nil }
+            note("delete \(place(item.id))")
             expected.removed = [item.id]
-            window.tabs.leaveBeforeDeleting(item.id)
-            if kind == .note { workspace.deleteNote(item.id) } else { workspace.deleteEasel(item.id) }
+            if item.section == .today { expected.mayGo = emptyTodayFolders(before, spaceID: old.spaceID) }
+            guard let deleted = window.tabs.delete(item.id) else {
+                throw BrokenRule(rule: "a note, a sketchbook and a pinned tab can be deleted", detail: name(item.id))
+            }
+            workspace.deletions.begin(item.id, kind: kind, profileID: old.profileID, in: nil)
+            window.wakePanes()
+            if kind == .tab { archive[item.id] = entry(old) } else { waiting[item.id] = entry(old) }
+            deletedItems.append((deleted, stepCount))
+            window.closed.append(Closed(what: .deleted(deleted, step: stepCount), profileID: old.profileID))
+
+        case .undoTimeIsOver:
+            guard !waiting.isEmpty else { return nil }
+            note("the time to undo is over")
+            waiting.keys.forEach(workspace.deletions.finish)
+            waiting = [:]
 
         // MARK: The archive
         case .archive:
             guard let item = pickRow(a, where: { $0.section == .today && $0.isSelectable }), let old = before.items[item.id] else { return nil }
             note("archive \(place(item.id))")
-            if item.kind == .tab { window.tabs.archive(item.id) } else { workspace.archive(item.id) }
+            if item.kind == .tab {
+                window.closed.append(Closed(what: .archived(item.id, spot: workspace.closedTabSpot(of: item)), profileID: item.profileID))
+                window.tabs.archive(item.id)
+            } else {
+                workspace.archive(item.id)
+            }
             window.wakePanes()
             archive[item.id] = entry(old)
             expected.removed = [item.id]
@@ -884,6 +907,7 @@ final class WorkspaceRunner {
                 try require(ContinuousClock.now < deadline, "clearing the archive clears its tabs")
             }
             archive = archive.filter { $0.value.profileID != profile || (!all && $0.value.kind != "tab") }
+            if all { waiting = waiting.filter { $0.value.profileID != profile } }
 
         // MARK: Tidy Tabs
         case .tidy:
@@ -1082,8 +1106,8 @@ final class WorkspaceRunner {
             let next = window.closed.remove(at: index)
             let comesBack = switch next.what {
             case .tab: true
-            case .folder(let deleted, _): canRestore(deleted, before)
-            case .archived(let id): before.items[id] == nil && archive[id]?.profileID == space.profileID
+            case .deleted(let deleted, _): canRestore(deleted, before)
+            case .archived(let id, _): before.items[id] == nil && archive[id]?.profileID == space.profileID
             case .pinned(let id, let kind): before.items[id]?.kind == kind && isInSidebar(id, of: window, before)
             }
             if comesBack { found = next }
@@ -1115,16 +1139,22 @@ final class WorkspaceRunner {
                 }
                 try self.require(added.count == 1 || added == [id, spot?.folderID], "only its own folder comes back with a tab")
             }
-        case .folder(let deleted, let step):
+        case .deleted(let deleted, let step):
             note("reopen the deleted \(name(deleted.id))")
-            return restoring(deleted, deletedAt: step, before)
-        case .archived(let id):
+            expected = restoring(deleted, deletedAt: step, before)
+            if deleted.kind != .folder { expected.mover = window }  // it is selected
+            return expected
+        case .archived(let id, let spot):
             note("reopen the closed \(name(id))")
             archive[id] = nil
-            expected.added = 1...1
+            expected.added = spot == nil ? 1...1 : 1...2  // with its folder
             expected.mover = window
             expected.then = { [unowned self] after in
-                try self.require(after.items[id] != nil && window.selectedItemID == id, "a reopened note or sketchbook is back and selected", self.name(id))
+                try self.require(after.items[id] != nil && window.selectedItemID == id, "a reopened note, sketchbook or archived tab is back and selected", self.name(id))
+                if let spot, spot.spaceID == space.id, let folder = before.items[spot.folderID],
+                   folder.kind == .folder, folder.section == .today, folder.spaceID == space.id {
+                    try self.require(after.items[id]?.parentID == folder.id, "a reopened archived tab goes back in its folder")
+                }
             }
         case .pinned(let id, _):
             note("reopen the pinned \(place(id))")
@@ -1139,15 +1169,16 @@ final class WorkspaceRunner {
     /// The profile a closed thing belongs to now: a folder goes with its Space, a pinned note or Sketchbook is wherever its row
     /// is, the rest stays where it was closed.
     private func profile(of closed: Closed) -> UUID {
-        if case .folder(let deleted, _) = closed.what, let spaceID = deleted.rows[0].record.spaceID, let space = workspace.space(spaceID) {
+        if case .deleted(let deleted, _) = closed.what, let spaceID = deleted.rows[0].record.spaceID, let space = workspace.space(spaceID) {
             return space.profileID
         }
         if case .pinned(let id, _) = closed.what, let item = workspace.items[id] { return item.profileID }
         return closed.profileID
     }
 
-    private func canRestore(_ deleted: DeletedFolder, _ before: WorkspaceState) -> Bool {
+    private func canRestore(_ deleted: DeletedItem, _ before: WorkspaceState) -> Bool {
         let root = deleted.rows[0].record
+        if root.kind != .folder, !comesBack(deleted.rows[0], before) { return false }
         guard before.items[root.id] == nil,
               root.spaceID.map({ workspace.space($0) != nil }) ?? (workspace.profile(root.profileID) != nil) else { return false }
         let contents = deleted.rows.filter { $0.record.kind != .folder }
@@ -1155,19 +1186,21 @@ final class WorkspaceRunner {
     }
 
     /// Whether this part of a deleted folder is still there to bring back: not back already, and not put away since.
-    private func comesBack(_ row: DeletedFolder.Row, _ before: WorkspaceState) -> Bool {
-        let archived = archive[row.record.id] != nil
+    private func comesBack(_ row: DeletedItem.Row, _ before: WorkspaceState) -> Bool {
+        let archived = archive[row.record.id] != nil || waiting[row.record.id] != nil
         return before.items[row.record.id] == nil && (row.archived ? archived || row.record.kind == .tab : !archived)
     }
 
     /// What bringing a deleted folder back should change.
-    private func restoring(_ deleted: DeletedFolder, deletedAt deletedStep: Int, _ before: WorkspaceState) -> Expected {
+    private func restoring(_ deleted: DeletedItem, deletedAt deletedStep: Int, _ before: WorkspaceState) -> Expected {
         var due = deleted.rows.filter { comesBack($0, before) }.map(\.record.id)
         // Restored and archived again since: it stays in the archive, unless that was within a second of the deletion.
         due.removeAll { (archivedAtStep[$0] ?? 0) > deletedStep && archive[$0] != nil && workspace.items[$0] == nil }
-        for id in due { archive[id] = nil }
+        for id in due { (archive[id], waiting[id]) = (nil, nil) }
         var expected = Expected()
-        expected.added = due.count...due.count
+        // A note in a Today folder that went when it emptied brings that back too.
+        let folder = deleted.kind != .folder ? deleted.rows[0].record.parentID.flatMap { before.items[$0] == nil ? 1 : 0 } ?? 0 : 0
+        expected.added = due.count...(due.count + folder)
         expected.then = { [unowned self] after in
             try self.require(due.allSatisfy { after.items[$0] != nil }, "a folder comes back with everything in it",
                              "\(due.filter { after.items[$0] == nil }.map(self.name))")
@@ -1277,7 +1310,10 @@ final class WorkspaceRunner {
         let opened = try await AereStore.open(at: databaseURL)
         store = opened.0
         workspace = Self.makeWorkspace(store: opened.0, snapshot: opened.1, engine: engine)
-        (deletedFolders, tidied) = ([], nil)
+        (deletedItems, tidied) = ([], nil)
+        // A crash leaves what could still be undone in the archive; a quit ends it.
+        if forced { archive.merge(waiting) { old, _ in old } }
+        waiting = [:]
 
         let after = WorkspaceState(workspace)
         try require(after.profiles == before.profiles, "a relaunch keeps the profiles", "\(before.profiles) became \(after.profiles)")

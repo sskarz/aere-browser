@@ -340,7 +340,7 @@ extension LiveFoldersE2ETests {
 
             // Deleting the folder removes its feed rows, not the one taken out.
             let doomedIDs = try liveRows(folder.id).map(\.id)
-            workspace.deleteFolder(folder.id)
+            workspace.delete(folder.id)
             XCTAssertNil(workspace.items[folder.id])
             XCTAssertTrue(doomedIDs.allSatisfy { workspace.items[$0] == nil }, "Feed rows go with their folder")
             XCTAssertNotNil(workspace.items[kept.id])

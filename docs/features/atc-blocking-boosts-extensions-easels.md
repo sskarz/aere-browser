@@ -269,7 +269,7 @@ An Easel is a free-form board of text notes, freehand ink and web clips.
 - **In the sidebar** it is a sidebar item of kind `.easel` in a Space's Pinned section. Its row is `EaselRowView`, with id `aere.easelRow.<title>`.
 - **When selected** it replaces the page card's content: `WebViewHostContainerView.show(easel:)` hides the primary pane and the split, and `showPrimary()` restores them. Easels don't join Split View.
 - **To create one**, use `aere.newEaselButton` in the Pinned header (hidden in incognito) or the "New Easel" command. New easels are named "Easel", "Easel 2", and so on.
-- **To delete one**, use the context-menu item `aere.menu.deleteEasel`. That goes through `Workspace.deleteEasel`, and `closeItem` handles easels the same way.
+- **To delete one**, use the context-menu item `aere.menu.deleteEasel`. That goes through `Workspace.delete` (with Undo, `folder-delete.md`), and `closeItem` handles easels the same way.
 
 ### View hierarchy (all AppKit, so tests can find and drag them)
 

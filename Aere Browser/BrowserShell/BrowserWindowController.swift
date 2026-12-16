@@ -540,7 +540,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         // (M16b QA) Closing a Today folder row deletes the folder, with everything in it (as Delete Folder does).
         if let folder = workspace.items[id], folder.kind == .folder, folder.section == .today {
-            deleteFolder(id)
+            deleteItem(id)
             return
         }
         guard let item = workspace.items[id], item.kind == .tab || item.kind == .easel || item.kind == .note else { return }
@@ -604,26 +604,43 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         refreshSelection()
     }
 
-    /// Delete Folder: the folder goes with everything in it (Today tabs close; pinned tabs, Easels and notes go to the
-    /// archive, which keeps them for 30 days). A notice says what went, with Undo; ⇧⌘T ("Reopen Closed Item") brings it back too.
-    func deleteFolder(_ id: UUID) {
-        guard let folder = workspace.items[id], folder.kind == .folder else { return }
-        let inside = workspace.itemsInside(folder: id)
-        // (Review) Open Easels and notes inside save what they have first (as closing one does), in every window on this
-        // workspace: another window's editor may hold edits not yet written.
-        let windows = AereAppController.shared.browserControllers.filter { $0.workspace === workspace }
-        for window in windows.contains(where: { $0 === self }) ? windows : windows + [self] {
-            window.flushEditors(of: inside)
-        }
-        guard let deleted = windowTabs.deleteFolder(id) else { return }
+    /// Delete Folder, Delete Tab (a pinned one or a favorite), Delete Note, Delete Sketchbook: instant, with a notice that says
+    /// what went and has Undo; ⇧⌘T ("Reopen Closed Item") brings it back too. A folder goes with everything in it (its Today
+    /// tabs close; pinned tabs, Easels and notes go to the archive, which keeps them for 30 days). A pinned tab goes to the
+    /// archive as well; a note or Sketchbook deleted by itself is gone for good once Undo is (`ItemDeletions`).
+    func deleteItem(_ id: UUID) {
+        guard let item = workspace.items[id] else { return }
+        flushEditorsEverywhere(of: [item] + workspace.itemsInside(folder: id))
+        let wasSelected = selectedItemID == id
+        guard let deleted = windowTabs.delete(id) else { return }
+        workspace.deletions.begin(id, kind: item.kind, profileID: item.profileID, in: window)
+        let next = selectedItemID
         updatePageMenu()
-        let toast = showUndoToastAsync(deleted.deletedMessage, identifier: Self.folderToastIdentifier,
-                                       undoIdentifier: "aere.folderDeletedUndo") { [weak self] in
-            await self?.undoDeleteFolder(deleted) ?? true
+        let isFolder = item.kind == .folder
+        let toast = showUndoToastAsync(deleted.deletedMessage,
+                                       identifier: isFolder ? Self.folderToastIdentifier : ItemUndoToast.standardIdentifier,
+                                       undoIdentifier: isFolder ? "aere.folderDeletedUndo" : nil) { [weak self] in
+            guard let self else { return true }
+            let isBack = await self.windowTabs.undoDelete(deleted)
+            self.reloadSidebar()
+            self.libraryItemIsBack(id)
+            // It was in front, and nothing else was chosen since: it is in front again.
+            if isBack, wasSelected, self.selectedItemID == next, let item = self.workspace.items[id],
+               self.workspace.isItem(item, visibleIn: self.currentSpace) { self.selectTab(id: id) }
+            return isBack
         }
         toast.itemID = deleted.id
         reloadSidebar()
         refreshSelection()
+    }
+
+    /// (Review) Open Easels and notes save what they have first (as closing one does), in every window on this workspace:
+    /// another window's editor may hold edits not yet written.
+    private func flushEditorsEverywhere(of items: [SidebarItem]) {
+        let windows = AereAppController.shared.browserControllers.filter { $0.workspace === workspace }
+        for window in windows.contains(where: { $0 === self }) ? windows : windows + [self] {
+            window.flushEditors(of: items)
+        }
     }
 
     /// Saves and lets go of this window's Easel canvases and note editors for `items` (before they are deleted).
@@ -640,14 +657,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// The newest "Deleted “Trips” and 3 tabs" on screen.
     var folderDeletedNotice: ItemUndoToast? { undoToasts.last { $0.identifier?.rawValue == Self.folderToastIdentifier } }
     private static let folderToastIdentifier = "aere.folderDeletedNotice"
-
-    /// The notice's Undo: the folder comes back where it was, with everything that was in it. False: it can't come back
-    /// (its Space is gone, or nothing that was in it would come with it).
-    func undoDeleteFolder(_ deleted: DeletedFolder) async -> Bool {
-        let restored = await workspace.restoreFolder(deleted) != nil
-        reloadSidebar()
-        return restored || workspace.items[deleted.id] != nil  // (back another way meanwhile)
-    }
 
     /// (M15a) Another window took this tab (a sidebar drag between windows): select its neighbour here.
     func releaseSelection(of itemID: UUID) {
@@ -1929,26 +1938,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         return item.id
     }
 
-    func deleteEasel(_ id: UUID) {
-        windowTabs.leaveBeforeDeleting(id)
-        easelCanvases[id] = nil
-        workspace.deleteEasel(id)
-        windowTabs.wakeSelection()
-        reloadSidebar()
-        refreshSelection()
-    }
-
-    /// A pinned note's "Delete Note": its text is gone for good.
-    func deleteNote(_ id: UUID) {
-        guard workspace.items[id]?.kind == .note else { return }
-        noteEditors[id] = nil
-        windowTabs.leaveBeforeDeleting(id)
-        workspace.deleteNote(id)
-        windowTabs.wakeSelection()
-        reloadSidebar()
-        refreshSelection()
-    }
-
     /// Where a clip goes: the Space's most recently used Easel (a new one if none), a new Easel, or a chosen one.
     enum EaselClipTarget: Equatable { case lastUsed, newEasel, easel(UUID) }
 
@@ -2365,7 +2354,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 menu.addAction(item.section == .today ? "Close Sketchbook" : "Unload Sketchbook", "aere.menu.close") { [weak self] in
                     self?.closeTab(id: id)
                 }
-                menu.addAction("Delete Sketchbook", "aere.menu.deleteEasel") { [weak self] in self?.deleteEasel(id) }
+                menu.addAction("Delete Sketchbook", "aere.menu.deleteEasel") { [weak self] in self?.deleteItem(id) }
                 return menu
             }
             if item.kind == .note { return noteMenu(for: item, menu: menu) }
@@ -2388,7 +2377,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                         self?.workspace.ungroupFolder(id)
                     }
                 }
-                menu.addAction("Delete Folder", "aere.menu.deleteFolder") { [weak self] in self?.deleteFolder(id) }
+                menu.addAction("Delete Folder", "aere.menu.deleteFolder") { [weak self] in self?.deleteItem(id) }
                 return menu
             }
             if let group = workspace.splitGroup(containing: id), group.spaceID == currentSpaceID {
@@ -3061,6 +3050,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         ArtifactCommentsController.keepNotes(in: window)
         // (Agent experience PR C) An artifact deleted here less than 8 s ago goes for good with the window.
         if let window { ArtifactDeletion.finishAll(in: window) }
+        // (Managing things) The same for a note or a Sketchbook.
+        if let window { workspace.deletions.finishAll(in: window) }
         // (Agent experience PR B) A project or thread deleted here is deleted for good when its window closes.
         if let window { ProjectDeletion.finishAll(in: window) }
         // (M18 Phase 5) The Agent pane's chat ends with its window (process, key, session; a watched page goes back).
@@ -3401,7 +3392,7 @@ extension BrowserWindowController: WindowTabsHost {
     func windowTabs(_ tabs: WindowTabs, showReopened itemID: UUID) { selectTab(id: itemID) }
 
     /// ⇧⌘T brings a deleted folder back: there is nothing left to undo in its toast (the others stay).
-    func windowTabs(_ tabs: WindowTabs, willRestoreFolder id: UUID) {
+    func windowTabs(_ tabs: WindowTabs, willRestoreDeleted id: UUID) {
         undoToasts.filter { $0.itemID == id }.forEach { $0.removeFromSuperview() }
     }
 

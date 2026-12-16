@@ -249,20 +249,20 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
     /// Every gap that is still open. Fixed one: take it out here and in ManagedItems. A new thing with a gap doesn't go in
     /// here: it is made whole first (docs/design/managing-things.md).
     private let openGaps = """
-    2 Today tab: rename, keys, undo
+    2 Today tab: rename, keys
     2 Pinned tab: rename, remove, undo, keys
     2 Favorite: rename, remove, undo, keys
     2 Folder: rename, keys
-    2 Note: undo, keys
-    2 Sketchbook: undo, keys
+    2 Note: keys
+    2 Sketchbook: keys
     2 Space: menu, keys
     2 Profile: menu
     2 Dock web app: menu
     2 Touch-up: find, undo, menu, keys
     2 Feed Folder: keys
     2 Agent chat shown as a tab: keys
-    3 Note: menu, undo, keys
-    3 Sketchbook: rename, menu, undo, keys
+    3 Note: menu, keys
+    3 Sketchbook: rename, menu, keys
     3 Download: find, remove, undo, menu, keys
     3 Page in History: remove, menu, undo, keys
     3 Tab put away: remove, undo, menu, keys

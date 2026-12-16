@@ -240,6 +240,6 @@ final class FakeWindow: WorkspaceObserver, WindowTabsHost {
 
     func windowTabs(_ tabs: WindowTabs, willLeave itemID: UUID) {}
     func windowTabs(_ tabs: WindowTabs, showReopened itemID: UUID) { select(itemID) }
-    func windowTabs(_ tabs: WindowTabs, willRestoreFolder id: UUID) {}
+    func windowTabs(_ tabs: WindowTabs, willRestoreDeleted id: UUID) {}
     func windowTabsClosedItemsDidChange(_ tabs: WindowTabs) {}
 }

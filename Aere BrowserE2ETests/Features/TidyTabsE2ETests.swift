@@ -427,7 +427,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
             XCTAssertFalse(ws.canDrop(other.id, on: .intoFolder(folder.id, index: nil), in: space))
 
             // Deleting a folder deletes its tabs with it (FolderDeleteE2ETests covers Undo).
-            ws.deleteFolder(folder.id)
+            ws.delete(folder.id)
             XCTAssertNil(ws.items[folder.id])
             XCTAssertTrue([tabs[0], tabs[1], tabs[2]].allSatisfy { ws.items[$0.id] == nil })
         }

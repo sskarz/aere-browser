@@ -40,6 +40,8 @@ nonisolated struct WorkspaceAction: Equatable, Sendable {
         case newWindow, closeWindow, switchWindow, dragFromWindow
         // Saving
         case quitAndReopen, forceQuitAndReopen
+        // Managing things
+        case deletePinnedTab, undoTimeIsOver
 
         /// How often it comes up next to the others: things that build up tabs more, things that empty a Space less.
         var weight: Int {

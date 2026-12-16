@@ -192,7 +192,7 @@ extension EaselsE2ETests {
 
         // Deleting the Easel removes its picture folder.
         let folder = movedFile.deletingLastPathComponent()
-        browser.deleteEasel(legacyEasel.id)
+        workspace.deleteForGood(legacyEasel.id)
         try XCTUnwrap(workspace.easelImages).drain()
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path), "The Sketchbook's folder is gone")
     }

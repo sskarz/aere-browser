@@ -233,7 +233,7 @@ The text field ends above the handle's row, so the handle is always the top view
 
 **Pruning.** `Workspace.updateEasel` collects the file names that the document and its history mention. When that set changes, `EaselImageStore.prune` deletes the others. A deleted clip's picture stays until undo can no longer bring it back.
 
-**Removal.** An Easel's folder goes with the Easel (`deleteEasel`) and with its Space (`deleteSpace`). A profile's folder goes with the profile (`deleteProfile`).
+**Removal.** An Easel's folder goes with the Easel (`ItemDeletions`, once its Undo is over) and with its Space (`deleteSpace`). A profile's folder goes with the profile (`deleteProfile`).
 
 ### Pressure-sensitive ink
 

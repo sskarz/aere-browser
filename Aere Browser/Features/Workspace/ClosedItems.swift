@@ -12,8 +12,8 @@
 //  `WindowTabs.close(_:)` is the one place that pushes (⌘W, ×, the row's Close / Archive / Unload);
 //  incognito windows refuse notes, so they never push one.
 //
-//  A folder deleted with its contents (`WindowTabs.deleteFolder(_:)`) pushes `.folder`, so ⇧⌘T brings it
-//  back with everything that was in it (as the Undo button on its notice does).
+//  Whatever is deleted (`WindowTabs.delete(_:)`: a folder with its contents, a pinned tab, a favorite, a note, a Sketchbook)
+//  pushes `.deleted`, so ⇧⌘T brings it back (as the Undo button on its notice does).
 //
 //  Adding a kind: add a case, push it from the place that closes it, and handle it in
 //  `WindowTabs.reopen(_:)` (return false when it can't come back any more, so the next entry is tried).
@@ -35,8 +35,12 @@ enum ClosedItem: Equatable {
     case archivedNote(id: UUID)
     /// (M14) A Pinned note closed in this window (its editor freed; the row and the text stay): reopening selects it.
     case pinnedNote(id: UUID)
-    /// A folder deleted with everything in it: it comes back where it was, contents and all.
-    case folder(DeletedFolder)
+    /// (Managing things) A Today tab put in the archive (Archive Tab): out of it again, back in the folder it sat in (`spot`)
+    /// or at the top of Today.
+    case archivedTab(id: UUID, spot: ClosedTabSpot? = nil)
+    /// A folder (with everything in it), a pinned tab, a favorite, a note or a Sketchbook that was deleted: it comes back
+    /// where it was.
+    case deleted(DeletedItem)
 }
 
 struct ClosedItemsStack: Equatable {
@@ -101,9 +105,9 @@ struct ClosedTabSpot: Equatable {
     var nextID: UUID?
 }
 
-/// A deleted sidebar folder and everything that was in it, the folder first and parents before children, so Undo or
-/// ⇧⌘T can put it all back (`Workspace.restoreFolder`).
-struct DeletedFolder: Equatable {
+/// A deleted row of the sidebar: a folder and everything that was in it (the folder first and parents before children), or
+/// one pinned tab, favorite, note or Sketchbook. Undo or ⇧⌘T can put it all back (`Workspace.restoreDeleted`).
+struct DeletedItem: Equatable {
     struct Row: Equatable {
         /// Where the item sat, with a tab's back/forward list.
         var record: SidebarItemRecord
@@ -123,6 +127,7 @@ struct DeletedFolder: Equatable {
 
     var id: UUID { rows[0].record.id }
     var title: String { rows[0].record.title }
+    var kind: SidebarItemKind { rows[0].record.kind }
     /// The tabs, Easels and notes that were in it, at any depth.
     var contentCount: Int { rows.filter { $0.record.kind != .folder }.count }
     /// Whether everything in it was a tab (the notice can say "tabs" instead of "items").
@@ -130,9 +135,9 @@ struct DeletedFolder: Equatable {
 
     /// Plain words for what went: "Deleted “Trips”", "Deleted “Trips” and 1 tab", "Deleted “Work” and 5 items".
     var deletedMessage: String {
-        let name = title.isEmpty ? "Folder" : title
+        let name = title.isEmpty ? (kind == .folder ? "Folder" : kind == .tab ? "Tab" : kind == .note ? "Note" : "Sketchbook") : title
         let count = contentCount
-        guard count > 0 else { return "Deleted “\(name)”" }
+        guard kind == .folder, count > 0 else { return "Deleted “\(name)”" }
         let noun = holdsOnlyTabs ? (count == 1 ? "tab" : "tabs") : (count == 1 ? "item" : "items")
         return "Deleted “\(name)” and \(count) \(noun)"
     }
