@@ -423,7 +423,7 @@ final class AgentPaneController {
         pane.empty.onOpenSettings = { Self.openAgentSettings() }
         pane.recentList.onPick = { [weak self] item in self?.recentPicked(item) }
         // (Project Spaces, step 1) The chat strip, the folder line and "Work in".
-        pane.chatStrip.onSelect = { [weak self] index in self?.selectChat(at: index) }
+        pane.chatStrip.onSelect = { [weak self] index in self?.stripPicked(index) }
         pane.chatStrip.onMore = { [weak self] in self?.openChatsMenu() }
         pane.chatStrip.onClose = { [weak self] in self?.closeChatPressed() }
         pane.workplaceButton.target = self
@@ -992,8 +992,8 @@ final class AgentPaneController {
                 // (2026-12-16) A project's page goes back to its coordinator, never to another chat of the window. (An
                 // empty box making room for a thread doesn't start the coordinator in that room.)
                 if chat.isNewChat, ProjectSpaces.coordinator(in: project.id) == nil { select(nil) } else { returnToCoordinator(of: project) }
-            } else if reselect, !chats.isEmpty {
-                select(chats[min(index, chats.count - 1)])
+            } else if reselect, let next = nextChat(after: chat, at: index) {
+                select(next)
             } else if view != nil {
                 select(nil)
             }
@@ -1002,6 +1002,15 @@ final class AgentPaneController {
         }
         refreshSessions()
         ProjectSpaces.changed()
+    }
+
+    /// (2026-12-16) The chat shown once `closed` (at `index`) is gone: one of its own kind, so ending a plain chat never
+    /// brings up a project's coordinator. A project's last chat beside a page gives way to any other.
+    private func nextChat(after closed: AgentPaneChat, at index: Int) -> AgentPaneChat? {
+        let related = chats.filter { $0.projectSpaceID == closed.projectSpaceID }
+        let place = chats.prefix(index).filter { $0.projectSpaceID == closed.projectSpaceID }.count
+        if !related.isEmpty { return related[min(place, related.count - 1)] }
+        return closed.projectSpaceID == nil || chats.isEmpty ? nil : chats[min(index, chats.count - 1)]
     }
 
     /// Ends every chat of this window (the window closes, the pane closes, Agents are switched off).
@@ -1054,7 +1063,17 @@ final class AgentPaneController {
         let inProject = chat?.projectSpaceID != nil && browser?.openProject?.id == chat?.projectSpaceID
         let shows = AereSettings.shared.agentsEnabled && !chats.isEmpty && !inProject
         pane.showsChatStrip = shows
-        if shows { pane.chatStrip.show(chats.map(chipModel)) }
+        if shows { pane.chatStrip.show(stripChats.map(chipModel)) }
+    }
+
+    /// (2026-12-16) The chats listed together: a project's coordinator and threads are never among the plain chats (they
+    /// are on the project's page), nor the other way round.
+    var stripChats: [AgentPaneChat] { chats.filter { $0.projectSpaceID == chat?.projectSpaceID } }
+
+    private func stripPicked(_ index: Int) {
+        let listed = stripChats
+        guard listed.indices.contains(index), let place = chats.firstIndex(where: { $0 === listed[index] }) else { return }
+        selectChat(at: place)
     }
 
     /// A chat that isn't on screen changed: only its chip (and the window's clock) follow.
@@ -1075,8 +1094,8 @@ final class AgentPaneController {
     /// "+N more": every chat of this window with its state; picking one shows it.
     private func chatsMenuItems() -> [AgentPaneMenuItem] {
         var items: [AgentPaneMenuItem] = [.heading("Chats in this window")]
-        chatsMenuChats = chats
-        for (index, chat) in chats.enumerated() {
+        chatsMenuChats = stripChats
+        for (index, chat) in chatsMenuChats.enumerated() {
             var item = AgentPaneMenuItem(kind: .choice, id: "aere.agentPane.chats.item.\(index)", title: stripTitle(of: chat),
                                          detail: status(of: chat).line)
             item.isOn = chat === self.chat

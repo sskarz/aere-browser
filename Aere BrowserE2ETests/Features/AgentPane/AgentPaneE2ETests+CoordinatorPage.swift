@@ -107,6 +107,14 @@ extension AgentPaneE2ETests {
         XCTAssertNil(controller.openProjectID, "a plain chat: no project is lit")
         XCTAssertFalse(controller.showsProjectPage)
 
+        // The strip over a plain chat lists plain chats only, and ending it never brings the coordinator up.
+        XCTAssertEqual(panes.stripChats.map(ObjectIdentifier.init), [ObjectIdentifier(plain)])
+        XCTAssertEqual(try paneView(controller).chatStrip.chips.count, 1)
+        controller.newPlainChat()
+        _ = await waitUntil(timeout: 8) { panes.chat !== plain && panes.chat?.phase == .ready }
+        panes.endChat()
+        XCTAssertTrue(panes.chat === plain)
+
         // However a chat comes on screen, the sidebar follows it.
         panes.select(coordinator)
         assertPage(controller, window, space.id, "the coordinator picked in the pane")
