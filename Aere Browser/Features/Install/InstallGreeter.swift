@@ -243,7 +243,7 @@ struct InstallCardView: View {
                 HStack(spacing: 10) {
                     ScribbleActionButton(title: "Not now", identifier: "aere.install.later", action: model.onLater)
                     ScribbleActionButton(title: "Move to Applications", identifier: "aere.install.move", style: .primary,
-                                         action: model.onMove)
+                                         isDefault: true, action: model.onMove)
                 }
                 .fixedSize()
                 .padding(.top, 6)
@@ -267,7 +267,7 @@ struct InstallCardView: View {
                 HStack(spacing: 10) {
                     ScribbleActionButton(title: "Not now", identifier: "aere.install.later", action: model.onLater)
                     ScribbleActionButton(title: "Show the disk image", identifier: "aere.install.show", style: .primary,
-                                         action: model.onShowDiskImage)
+                                         isDefault: true, action: model.onShowDiskImage)
                 }
                 .fixedSize()
                 .padding(.top, 6)
@@ -358,7 +358,7 @@ private struct InstallCelebration: View {
                                              action: model.onEject)
                     }
                     ScribbleActionButton(title: "Let’s go", identifier: "aere.install.continue", style: .primary,
-                                         action: model.onContinue)
+                                         isDefault: true, action: model.onContinue)
                 }
                 .fixedSize()
                 .padding(.top, 6)

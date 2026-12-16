@@ -34,6 +34,8 @@ Shown before anything else at launch; the browser (and first-run onboarding) sta
 | Copy failed (no permission, another Aere open from Applications, other) | "Aere couldn't move itself": Not now / Show the disk image |
 
 - Shown once: `aere.install.celebrated` in the standard defaults. Updates (database exists) never show it.
+- Return presses the main button (Move to Applications, Let's go, Show the disk image); Tab reaches both buttons when
+  Keyboard navigation is on in System Settings, as everywhere on the Mac.
 - Reduce Motion: the finished drawing, no movement.
 - Never under the XCTest host or `--ui-testing`, except `--install-greeter=offer|installed` in Dev builds only
   (play-tests and screenshots: shows the card and fakes the move, copies nothing).
