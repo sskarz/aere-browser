@@ -685,7 +685,7 @@ final class AereAppController {
     }
 
     /// Browser windows front to back (on-screen order first, then any others).
-    private var orderedBrowserControllers: [BrowserWindowController] {
+    var orderedBrowserControllers: [BrowserWindowController] {
         let order = NSApp.orderedWindows
         return browserControllers.enumerated().sorted { a, b in
             let ia = a.element.window.flatMap { order.firstIndex(of: $0) } ?? Int.max
@@ -1500,6 +1500,9 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
         if !controller.launchOptions.isXCTestHost && controller.browserControllers.isEmpty {
             controller.launch()
         }
+        #if AERE_DEV
+        StateDump.listen { StateDump.json(windows: controller.orderedBrowserControllers, workspace: controller.workspace) }
+        #endif
         controller.enforceNonIntrusiveWindowState()
     }
 

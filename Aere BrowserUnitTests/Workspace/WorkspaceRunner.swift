@@ -626,7 +626,7 @@ final class WorkspaceRunner {
             note("undo deleting \(name(root.id))")
             let restored = await workspace.restoreFolder(deleted)
             let comesBack = canRestore(deleted, before)
-            try require((restored != nil) == comesBack, "a deleted folder comes back while its Space is there", name(root.id))
+            try require((restored != nil) == comesBack, "a deleted folder comes back while its Space and something of it are there", name(root.id))
             guard comesBack else { return expected }
             return restoring(deleted, deletedAt: deletedStep, before)
 
@@ -1148,14 +1148,21 @@ final class WorkspaceRunner {
 
     private func canRestore(_ deleted: DeletedFolder, _ before: WorkspaceState) -> Bool {
         let root = deleted.rows[0].record
-        return before.items[root.id] == nil && (root.spaceID.map { workspace.space($0) != nil } ?? (workspace.profile(root.profileID) != nil))
+        guard before.items[root.id] == nil,
+              root.spaceID.map({ workspace.space($0) != nil }) ?? (workspace.profile(root.profileID) != nil) else { return false }
+        let contents = deleted.rows.filter { $0.record.kind != .folder }
+        return root.section != .today || contents.isEmpty || contents.contains { comesBack($0, before) }
+    }
+
+    /// Whether this part of a deleted folder is still there to bring back: not back already, and not put away since.
+    private func comesBack(_ row: DeletedFolder.Row, _ before: WorkspaceState) -> Bool {
+        let archived = archive[row.record.id] != nil
+        return before.items[row.record.id] == nil && (row.archived ? archived || row.record.kind == .tab : !archived)
     }
 
     /// What bringing a deleted folder back should change.
     private func restoring(_ deleted: DeletedFolder, deletedAt deletedStep: Int, _ before: WorkspaceState) -> Expected {
-        var due = deleted.rows.filter { row in
-            before.items[row.record.id] == nil && (!row.archived || archive[row.record.id] != nil || row.record.kind == .tab)
-        }.map(\.record.id)
+        var due = deleted.rows.filter { comesBack($0, before) }.map(\.record.id)
         // Restored and archived again since: it stays in the archive, unless that was within a second of the deletion.
         due.removeAll { (archivedAtStep[$0] ?? 0) > deletedStep && archive[$0] != nil && workspace.items[$0] == nil }
         for id in due { archive[id] = nil }

@@ -179,6 +179,25 @@ final class WorkspaceFoundBugsUnitTests: AereUnitTestCase {
         XCTAssertEqual(workspace.items[tab.id]?.profileID, other.id)
     }
 
+    func testATabArchivedSinceStaysInTheArchiveWhenItsDeletedFolderComesBack() async throws {
+        try await launch()
+        let space = workspace.defaultSpace
+        let tab = open(1, in: space), other = open(2, in: space)
+        let folder = workspace.newTodayFolder(in: space, containing: tab.id, name: "Box")
+        XCTAssertTrue(workspace.drop(other.id, on: .intoFolder(folder.id, index: 1), in: space))
+        let deleted = try XCTUnwrap(workspace.deleteFolder(folder.id))
+        _ = await workspace.restoreFolder(deleted)  // ⇧⌘T
+        workspace.archive(tab.id)
+        workspace.archive(other.id)  // …and the emptied folder goes
+        XCTAssertNil(workspace.items[folder.id])
+        let again = await workspace.restoreFolder(deleted)  // the notice's Undo, still on screen
+        XCTAssertNil(again, "An empty folder comes back")
+        XCTAssertNil(workspace.items[folder.id])
+        XCTAssertNil(workspace.items[tab.id], "The tab is in the sidebar and in the archive")
+        let archived = await workspace.archivedTabs(for: space.profileID)
+        XCTAssertEqual(Set(archived.map(\.id)), [tab.id, other.id])
+    }
+
     func testAFolderComesBackAfterItsOldProfileIsDeleted() async throws {
         try await launch()
         let old = try workspace.createProfileWithSpace(name: "Old")
