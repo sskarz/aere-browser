@@ -19,6 +19,7 @@
 
 import AppKit
 import Foundation
+import QuartzCore
 
 // MARK: - Blocks
 
@@ -639,6 +640,9 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
         }
         shownBlocks = blocks
         blockTexts = texts
+        // (Smooth streaming) What was on show from `kept` on, to find the characters that are new.
+        let oldTail = fadesNewText && kept <= storage.length
+            ? (storage.string as NSString).substring(from: kept) : nil
         if kept <= storage.length {
             storage.beginEditing()
             storage.replaceCharacters(in: NSRange(location: kept, length: storage.length - kept), with: tail)
@@ -646,8 +650,99 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
         } else {
             storage.setAttributedString(AgentPaneMarkdownStyle.text(blocks))
         }
+        if let oldTail {
+            let new = tail.string as NSString
+            let old = oldTail as NSString
+            var same = 0
+            let limit = min(old.length, new.length)
+            while same < limit, old.character(at: same) == new.character(at: same) { same += 1 }
+            if kept + same < storage.length { fadeIn(from: kept + same) }
+        }
         setAccessibilityValue(storage.string)
     }
+
+    // MARK: Fade-in (2026-12-16, smooth streaming)
+
+    /// New words of a streaming answer fade in over this long instead of popping in.
+    static let fadeDuration: CFTimeInterval = 0.24
+    /// Set by the answer while it streams; off, text shows at once (and fades already running finish).
+    var fadesNewText = false
+    /// Characters still fading in, from when they appeared. Kept as temporary attributes on the layout manager, so a
+    /// fade step redraws colour only: no relayout, nothing in the text storage changes.
+    private var fades: [(range: NSRange, start: CFTimeInterval)] = []
+    private var fadeTimer: Timer?
+
+    private func fadeIn(from location: Int) {
+        guard let storage = textStorage, location < storage.length, !AereTheme.reduceMotion else { return }
+        fades.append((NSRange(location: location, length: storage.length - location), CACurrentMediaTime()))
+        // A fade only ever covers what is still fading: older ones that ended are dropped in `stepFade`.
+        if fades.count > 64 { fades.removeFirst(fades.count - 64) }  // (the oldest have all but ended)
+        stepFade()
+        guard fadeTimer == nil, !fades.isEmpty else { return }
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+            // Gone while fading: stop, or the timer would tick for nothing forever.
+            guard let self else { return timer.invalidate() }
+            MainActor.assumeIsolated { self.stepFade() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        fadeTimer = timer
+    }
+
+    private func stepFade() {
+        guard let storage = textStorage, let layout = layoutManager else { endFade(); return }
+        let now = CACurrentMediaTime()
+        let whole = NSRange(location: 0, length: storage.length)
+        var still: [(range: NSRange, start: CFTimeInterval)] = []
+        // Oldest first: where a newer fade covers the same characters (the tail was restyled), it wins.
+        for fade in fades {
+            let range = NSIntersectionRange(fade.range, whole)
+            guard range.length > 0 else { continue }
+            layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: range)
+            layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: range)
+            layout.removeTemporaryAttribute(.underlineColor, forCharacterRange: range)
+            let progress = (now - fade.start) / Self.fadeDuration
+            guard progress < 1 else { continue }
+            // Ease out: quick at first, settling at full ink.
+            let alpha = CGFloat(1 - pow(1 - max(0, progress), 2)) * 0.85 + 0.15
+            storage.enumerateAttribute(.foregroundColor, in: range) { value, sub, _ in
+                let color = (value as? NSColor) ?? NSColor.textColor
+                layout.addTemporaryAttribute(.foregroundColor, value: color.withAlphaComponent(color.alphaComponent * alpha),
+                                             forCharacterRange: sub)
+            }
+            // Inline code's shading and a link's underline fade with their words.
+            for key in [NSAttributedString.Key.backgroundColor, .underlineColor] {
+                storage.enumerateAttribute(key, in: range) { value, sub, _ in
+                    guard let color = value as? NSColor else { return }
+                    layout.addTemporaryAttribute(key, value: color.withAlphaComponent(color.alphaComponent * alpha),
+                                                 forCharacterRange: sub)
+                }
+            }
+            still.append((range, fade.start))
+        }
+        fades = still
+        if fades.isEmpty { endFade() }
+    }
+
+    private func endFade() {
+        fadeTimer?.invalidate()
+        fadeTimer = nil
+        // Everything back to full ink (also characters a dropped or moved fade left dimmed).
+        if let storage = textStorage, let layout = layoutManager, storage.length > 0 {
+            let whole = NSRange(location: 0, length: storage.length)
+            layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: whole)
+            layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: whole)
+            layout.removeTemporaryAttribute(.underlineColor, forCharacterRange: whole)
+        }
+        fades = []
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { endFade() }
+    }
+
+    /// Characters still fading in (tests).
+    var fadingCharacters: Int { fades.reduce(0) { $0 + $1.range.length } }
 
     func height(forWidth width: CGFloat) -> CGFloat {
         guard let container = textContainer, let layout = layoutManager else { return 0 }
@@ -1061,6 +1156,9 @@ final class AgentPaneMarkdownView: FlippedView {
     /// Views made so far (tests: a streamed chunk doesn't rebuild earlier blocks).
     private(set) var viewsMade = 0
 
+    /// (2026-12-16, smooth streaming) New words in text blocks fade in (the answer is streaming).
+    var fadesNewText = false
+
     func show(_ markdown: String) {
         guard markdown != source else { return }
         source = markdown
@@ -1130,7 +1228,10 @@ final class AgentPaneMarkdownView: FlippedView {
 
     private func update(_ view: NSView, with segment: Segment) {
         switch segment {
-        case .text(let blocks): (view as? AgentPaneTextBlockView)?.show(blocks: blocks)
+        case .text(let blocks):
+            let text = view as? AgentPaneTextBlockView
+            text?.fadesNewText = fadesNewText
+            text?.show(blocks: blocks)
         case .code(let language, let text): (view as? AgentPaneCodeBlockView)?.show(code: text, language: language)
         case .table(let header, let rows, let alignments):
             (view as? AgentPaneTableBlockView)?.show(header: header, rows: rows, alignments: alignments)
