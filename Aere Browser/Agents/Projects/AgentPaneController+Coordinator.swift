@@ -20,6 +20,7 @@ extension AgentPaneController {
     /// the coordinator on the first message.
     func showCoordinator(of project: AereProject) {
         threadBoxRequested = false
+        coordinatorBlock = nil
         if let live = ProjectSpaces.coordinator(in: project.id) {
             if chats.contains(where: { $0 === live }) {
                 show(live)
@@ -55,7 +56,7 @@ extension AgentPaneController {
                                                                 firstMessage: (summary, "Aere · a summary of the chat so far")))
                 // (Review) The old record goes only once the new chat is there.
                 if let next {
-                    next.restoredEntries = ProjectChatStore.kinds(record.entries)
+                    showSaved(record.entries, in: next)
                     ProjectChatStore.remove(record.key)
                 } else {
                     select(nil)  // (2026-12-16) the window is full: the project's page says so, never over another chat
@@ -64,7 +65,7 @@ extension AgentPaneController {
             }
         }
         // (2026-12-16, review) An archived project is read-only: no new coordinator starts in it.
-        guard !project.isArchived else { return select(nil) }
+        guard !project.isArchived else { return giveUpOnCoordinator(of: project) }
         let kind = project.coordinator ?? AgentPaneAgentPicking.defaultChoice(readyChoices, last: AgentPaneLastAgent.load())?.kind
         if let choice = readyChoices.first(where: { $0.kind == kind }) ?? AgentPaneAgentPicking.defaultChoice(readyChoices, last: AgentPaneLastAgent.load()),
            let place = ProjectCoordinator.workplace(for: project) {
@@ -73,8 +74,20 @@ extension AgentPaneController {
             }
         } else {
             // Agents still being looked for: the box starts on its own once they are known (as the coordinator).
-            select(nil)
+            giveUpOnCoordinator(of: project)
         }
+    }
+
+    /// The coordinator can't start. With the agents known, trying again by itself would change nothing (it went round and
+    /// round, e.g. with the project's folder gone): the page says why until the project is opened again or changes.
+    private func giveUpOnCoordinator(of project: AereProject) {
+        if choicesLoaded, !readyChoices.isEmpty {
+            let why = ProjectCoordinator.workplace(for: project) == nil
+                ? "This project's folder can't be found. Connect its drive, or change the folder in Context, then click the project again."
+                : "This project is archived, and its coordinator can't be opened here now."
+            coordinatorBlock = (project, why)
+        }
+        select(nil)
     }
 
     /// (2026-12-16) The coordinator, without bringing another window forward (one that has it on screen): then this
@@ -108,9 +121,7 @@ extension AgentPaneController {
         // Set before it starts (its start runs after this turn of the main actor).
         chat.projectKey = record.key
         chat.projectThreadNumber = record.number
-        chat.restoredEntries = ProjectChatStore.kinds(record.entries)
-        // (2026-12-16) Already on screen: not the empty box while its history is on the way.
-        if chat === self.chat { refreshEmpty() }
+        showSaved(record.entries, in: chat)
         if !record.entries.isEmpty {
             chat.summaryIfFresh = ProjectCoordinator.summary(of: record.entries, project: project.name, role: record.role)
         }
@@ -118,7 +129,42 @@ extension AgentPaneController {
         return chat
     }
 
+    /// (2026-12-16) A reopened chat's saved rows, drawn with it (never an empty box, or the agent's own replay, first).
+    private func showSaved(_ entries: [ProjectChatRecord.Entry], in chat: AgentPaneChat) {
+        chat.restoredEntries = ProjectChatStore.kinds(entries)
+        chat.showSavedEntries(drawn: chat === self.chat)
+        if chat === self.chat { refreshAll() }
+    }
+
     // MARK: The project's page
+
+    /// (2026-12-16) What the project's page shows while its coordinator isn't there yet (just after a relaunch Aere still
+    /// looks for the agents, or reads the saved chats): its saved history, or the project's own empty state. Never the
+    /// general new chat box. When nothing is on its way, a saved history stays with a line that says why. Nil: no
+    /// project's page, a thread is starting, the window is full, the coordinator is in a window, or there is nothing to show.
+    var openingPage: AgentPaneView.Opening? {
+        guard chat == nil, isDesk, let project = browser?.openProject, !threadBoxRequested, !isStartPending,
+              ProjectSpaces.coordinator(in: project.id) == nil,
+              AereSettings.shared.agentsEnabled, chats.count < Self.maxChats else { return nil }
+        guard ProjectChatStore.isLoaded else { return .history(nil, why: nil) }
+        let block = coordinatorBlock?.project.id == project.id ? coordinatorBlock?.why : nil
+        let why: String?
+        if let block {
+            why = block
+        } else if isCoordinatorOnItsWay {
+            why = nil
+        } else if readyChoices.isEmpty {
+            why = "No agent is ready. Set one up in \(AgentPaneChat.settingsPlace)."
+        } else {
+            return nil
+        }
+        guard let record = ProjectChatStore.coordinatorRecord(in: project.id), !record.entries.isEmpty else {
+            if project.isArchived { return nil }
+            if let block { return .history(nil, why: block) }
+            return why == nil ? .empty : nil
+        }
+        return .history(record, why: why)
+    }
 
     /// (Agent experience PR A) A chat of the open project shown on its page: the page's header replaces the pane's own,
     /// and the coordinator's first box is the project's empty state ("What should we work on in Aere Docs?").
@@ -134,6 +180,22 @@ extension AgentPaneController {
             pane.projectPage = .init(name: project.name, icon: project.icon,
                                      agent: project.coordinator.map { AereAgent(kind: $0).displayName } ?? "", isCoordinator: true,
                                      folderLine: Self.folderLine(of: project), isArchived: project.isArchived)
+            switch openingPage {
+            case _ where project.isArchived: pane.composer.placeholder = "This project is archived. Unarchive it to carry on."
+            case .history: pane.composer.placeholder = "Message the coordinator…"
+            case .empty: pane.composer.placeholder = "What should we work on in \(project.name)?"
+            case nil: break
+            }
+            if let blocked = coordinatorBlock?.project, blocked.id == project.id,
+               blocked.isArchived != project.isArchived || blocked.folders != project.folders || blocked.coordinator != project.coordinator {
+                coordinatorBlock = nil
+                // After this redraw.
+                Task { @MainActor [weak self] in
+                    guard let self, self.chat == nil, self.isDesk, !self.threadBoxRequested, !self.isStartPending,
+                          let now = self.browser?.openProject, now.id == project.id else { return }
+                    self.returnToCoordinator(of: now)
+                }
+            }
             return
         }
         let agent = chat.isCoordinator ? chat.choice.displayName
