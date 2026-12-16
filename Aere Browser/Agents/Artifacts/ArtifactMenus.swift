@@ -178,72 +178,7 @@ extension ArtifactMaker {
     }
 }
 
-// MARK: - Deleting
-
-/// "Delete a4 and its 3 versions?  [Cancel] [Delete]" in a small popover where the delete was asked for.
-@MainActor
-final class ArtifactDeleteConfirm: NSObject {
-    let view = FlippedView(frame: NSRect(x: 0, y: 0, width: 300, height: 92))
-    let questionLabel: NSTextField
-    let cancelButton: ScribbleNSButton
-    let deleteButton: ScribbleNSButton
-    var onDelete: (() -> Void)?
-    private var popover: NSPopover?
-
-    static func question(_ artifact: AereArtifact) -> String {
-        let count = AereArtifacts.versions(of: artifact.id).count
-        return count > 1 ? "Delete \(artifact.handle) and its \(count) versions?" : "Delete \(artifact.handle) · \(artifact.title)?"
-    }
-
-    init(question: String) {
-        questionLabel = ScribbleLabels.body(question, size: 13, swatch: .ink, weight: .semibold)
-        questionLabel.maximumNumberOfLines = 2
-        questionLabel.lineBreakMode = .byWordWrapping
-        cancelButton = .make("Cancel", identifier: "aere.artifactDelete.cancel", target: nil, action: nil)
-        deleteButton = .make("Delete", identifier: "aere.artifactDelete.confirm", style: .primary, target: nil, action: nil)
-        deleteButton.faceSwatch = .accent
-        super.init()
-        ScribbleLabels.identify(view, "aere.artifactDelete", label: question)
-        cancelButton.target = self
-        cancelButton.action = #selector(cancelPressed)
-        cancelButton.keyEquivalent = "\u{1b}"
-        deleteButton.target = self
-        deleteButton.action = #selector(deletePressed)
-        [questionLabel, cancelButton, deleteButton].forEach(view.addSubview)
-        questionLabel.frame = NSRect(x: 14, y: 12, width: 272, height: 34)
-        let height = 28 + AereTheme.compactShadowOffset
-        deleteButton.frame = NSRect(x: 300 - 14 - 80, y: 52, width: 80, height: height)
-        cancelButton.frame = NSRect(x: deleteButton.frame.minX - 8 - 80, y: 52, width: 80, height: height)
-    }
-
-    func show(relativeTo rect: NSRect, of anchor: NSView) {
-        let controller = NSViewController()
-        controller.view = view
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentViewController = controller
-        popover.contentSize = view.frame.size
-        self.popover = popover
-        popover.show(relativeTo: rect, of: anchor, preferredEdge: .maxY)
-    }
-
-    @objc private func cancelPressed() { popover?.close() }
-    @objc private func deletePressed() {
-        popover?.close()
-        onDelete?()
-    }
-
-    /// (Tests) Presses Delete.
-    func confirm() { deletePressed() }
-}
-
-/// "Deleted Pricing page" with Undo, at the bottom of the page card.
-final class ArtifactDeletedToast: UndoToastView {
-    convenience init() {
-        self.init(identifier: "aere.artifactDeletedToast", label: "Artifact deleted", undoIdentifier: "aere.artifactDeletedToast.undo",
-                  seedName: "artifactDeletedToast")
-    }
-}
+// MARK: - Updated
 
 /// "Updated to v4 by t1 · “Tighter hero”" with Undo, at the bottom of the viewer.
 final class ArtifactUpdatedToast: UndoToastView {

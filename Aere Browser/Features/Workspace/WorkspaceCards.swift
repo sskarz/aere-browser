@@ -361,14 +361,21 @@ final class ProfileSwitcherCard: OverlayCardView {
 
 // MARK: - Profiles manager
 
-/// Create, rename and delete profiles. `aere.profilesManagerSheet`. Deleting asks once more (the button
-/// turns into "Delete data?") because it removes the profile's cookies and storage from disk.
+/// Create, rename and delete profiles. `aere.profilesManagerSheet`. Deleting asks at the button, because it removes the
+/// profile's cookies and storage from disk.
 final class ProfilesManagerCard: OverlayCardView {
     struct Row {
         let id: UUID
         let name: String
         let spaceCount: Int
         let canDelete: Bool
+
+        /// What goes and what stays: see `Workspace.deleteProfile`.
+        var deleteQuestion: String {
+            let spaces = spaceCount == 0 ? "" : spaceCount == 1 ? "Space, " : "\(spaceCount) Spaces, "
+            return "Delete the profile “\(name)”? Its \(spaces)tabs, notes, Sketchbooks, history, passwords, addresses and website data go. "
+                + "Files you downloaded stay."
+        }
     }
 
     let nameBox = ScribbleFieldBox(identifier: "aere.profileNameInput", placeholder: "New profile name")
@@ -381,7 +388,6 @@ final class ProfilesManagerCard: OverlayCardView {
     private var rows: [Row] = []
     private var rowViews: [(label: NSTextField, detail: NSTextField, rename: ScribbleNSButton, delete: ScribbleNSButton?)] = []
     private var renamingID: UUID?
-    private var armedDeleteID: UUID?
 
     var onCreate: ((String) -> Void)?
     var onRename: ((UUID, String) -> Void)?
@@ -425,10 +431,9 @@ final class ProfilesManagerCard: OverlayCardView {
             rename.tag = index
             var delete: ScribbleNSButton?
             if row.canDelete {
-                let button = ScribbleNSButton.make("Delete", identifier: "aere.deleteProfileButton.\(row.name)", target: self,
+                let button = ScribbleNSButton.make("Delete…", identifier: "aere.deleteProfileButton.\(row.name)", target: self,
                                                    action: #selector(deleteClicked(_:)))
                 button.tag = index
-                button.setAccessibilityValue("")
                 delete = button
             }
             [label, detail, rename].forEach(list.addSubview)
@@ -436,7 +441,6 @@ final class ProfilesManagerCard: OverlayCardView {
             return (label, detail, rename, delete)
         }
         renamingID = nil
-        armedDeleteID = nil
         saveButton.isHidden = true
         addButton.isHidden = false
         needsLayout = true
@@ -467,19 +471,11 @@ final class ProfilesManagerCard: OverlayCardView {
     }
 
     @objc private func deleteClicked(_ sender: NSButton) {
-        guard rows.indices.contains(sender.tag), let button = rowViews[sender.tag].delete else { return }
+        guard rows.indices.contains(sender.tag) else { return }
         let row = rows[sender.tag]
-        if armedDeleteID == row.id {
-            onDelete?(row.id)
-        } else {
-            for view in rowViews {
-                view.delete?.title = "Delete"
-                view.delete?.setAccessibilityValue("")
-            }
-            armedDeleteID = row.id
-            button.title = "Delete data?"
-            button.setAccessibilityValue("armed")
-            needsLayout = true
+        ItemDeleteConfirm.ask(row.deleteQuestion, identifier: "aere.profileDeleteAsk", at: sender) { [weak self] in
+            guard let self, self.rows.contains(where: { $0.id == row.id }) else { return }
+            self.onDelete?(row.id)
         }
     }
 
@@ -739,7 +735,7 @@ final class NewProfileCard: OverlayCardView {
 
 /// (Playtest 2026-12-12) "Delete <Space>?" — Delete Space (the Space dot's menu, the Space editor) asks first when the
 /// Space holds anything, since its tabs, pinned tabs, folders, notes and Sketchbooks go with it for good; an empty Space
-/// is deleted at once. Laid out like `ExtensionRemoveCard`. `aere.spaceDeleteCard`; buttons `aere.spaceDeleteConfirm`
+/// is deleted at once. `aere.spaceDeleteCard`; buttons `aere.spaceDeleteConfirm`
 /// / `aere.spaceDeleteCancel`.
 final class SpaceDeleteCard: OverlayCardView {
     private let message: NSTextField

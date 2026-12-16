@@ -680,6 +680,25 @@ final class HighlightsE2ETests: AereE2ETestCase {
             AereMotion.finishAll()
         }
 
+        try await scenario("Remove in the card is at once; Undo puts the same record back, drawn on the page again") {
+            ItemUndo.seconds = 60  // (a slow machine must not run out of Undo here)
+            addTeardownBlock { MainActor.assumeIsolated { ItemUndo.seconds = ItemUndo.standardSeconds } }
+            browser.showHighlights(for: page)
+            let card = try XCTUnwrap(browser.highlightsCard)
+            let before = try await stored(tab)
+            (driver.findView(identifier: "aere.highlightRemove.\(a.uuidString)", in: window) as? NSButton)?.performClick(nil)
+            XCTAssertEqual(card.records.map(\.id), [b])
+            expect(await waitUntilAsync { await self.found(page) == [b.uuidString] })
+            expectEqual(try await stored(tab).map(\.id), [b])
+            let toast = try XCTUnwrap(browser.undoToasts.last)
+            XCTAssertEqual(toast.message, "Removed “every sandbar of the estuary”")
+            toast.onUndo?()
+            XCTAssertEqual(card.records.map(\.id), [a, b], "Back in its place in the open card")
+            expect(await waitUntilAsync { Set(await self.found(page)) == [a.uuidString, b.uuidString] }, "Drawn again")
+            expectEqual(try await stored(tab), before, "The same record")
+            browser.dismissOverlay()
+            AereMotion.finishAll()
+        }
     }
 
     // MARK: 7. Private windows, profiles, Easel selected
@@ -713,6 +732,11 @@ final class HighlightsE2ETests: AereE2ETestCase {
             let card = try XCTUnwrap(incognito.highlightsCard)
             XCTAssertFalse(card.sendAllButton.isEnabled, "Notes and Sketchbooks are refused in private windows")
             XCTAssertNil(incognito.sendHighlightsToNote(card.records))
+            card.actions.remove(try XCTUnwrap(card.records.first))
+            XCTAssertEqual(card.records, [])
+            incognito.undoToasts.last?.onUndo?()
+            XCTAssertEqual(card.records.map(\.id), [id], "Undo works here too")
+            expectEqual(await store?.highlightCount(profileID: privateTab.profile.id), 0, "…and still never in SQL")
             incognito.dismissOverlay()
             incognito.window?.close()
             AereMotion.finishAll()

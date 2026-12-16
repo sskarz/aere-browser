@@ -1098,8 +1098,8 @@ final class HistoryE2ETests: AereE2ETestCase {
         browser.showSiteSettings()
         let forget = try XCTUnwrap(driver.findView(identifier: "aere.siteForgetButton", in: window) as? NSButton)
         try click(forget, in: window)
-        XCTAssertEqual(forget.accessibilityValue() as? String, "armed")
-        try click(forget, in: window)
+        XCTAssertNotNil(driver.findView(identifier: "aere.sitePermissionsCard", in: window), "It asks first")
+        ItemDeleteConfirm.last?.confirm()
         let forgot = await waitUntil(timeout: 10) { !browser.isForgettingSite && self.driver.findView(identifier: "aere.sitePermissionsCard", in: window) == nil }
         XCTAssertTrue(forgot)
         let homeAfter = try await cookieNames(host: "127.0.0.1", profile: home, in: browser)
@@ -1160,18 +1160,19 @@ final class HistoryE2ETests: AereE2ETestCase {
         let recordsBefore = try await dataRecordNames(in: browser)
         XCTAssertTrue(recordsBefore.contains("127.0.0.1") && recordsBefore.contains("localhost"), "\(recordsBefore)")
 
-        // Site settings of the selected 127.0.0.1 page: Forget This Site, pressed twice (it asks once).
+        // Site settings of the selected 127.0.0.1 page: Forget This Site… asks, then forgets.
         XCTAssertEqual(browser.selectedTab?.state.url?.host(), "127.0.0.1")
         browser.showSiteSettings()
         let forget = try XCTUnwrap(driver.findView(identifier: "aere.siteForgetButton", in: window) as? ScribbleNSButton)
         XCTAssertFalse(forget.isHidden)
         saveSnapshot(window: window, "m12a-site-settings-forget-light")
         forget.performClick(nil)
-        XCTAssertEqual(forget.accessibilityValue() as? String, "armed", "The first press asks")
+        let ask = try XCTUnwrap(ItemDeleteConfirm.last)
+        XCTAssertTrue(ask.questionLabel.stringValue.hasPrefix("Forget 127.0.0.1? Its history, cookies"), ask.questionLabel.stringValue)
         XCTAssertNotNil(driver.findView(identifier: "aere.sitePermissionsCard", in: window))
         let unchanged = await store.historyCount(profileID: profileID)
-        XCTAssertEqual(unchanged, 4, "Nothing is forgotten before the second press")
-        forget.performClick(nil)
+        XCTAssertEqual(unchanged, 4, "Nothing is forgotten before Forget is pressed")
+        ask.confirm()
         XCTAssertNil(driver.findView(identifier: "aere.sitePermissionsCard", in: window), "The card closes")
         let done = await waitUntil(timeout: 10) { !browser.isForgettingSite }
         XCTAssertTrue(done)
@@ -1232,7 +1233,7 @@ final class HistoryE2ETests: AereE2ETestCase {
         let forget = try XCTUnwrap(driver.findView(identifier: "aere.siteForgetButton", in: window) as? NSButton)
         XCTAssertFalse(forget.isHidden, "Forget This Site is offered for an IP-literal host")
         forget.performClick(nil)
-        forget.performClick(nil)
+        ItemDeleteConfirm.last?.confirm()
         let done = await waitUntil(timeout: 10) { !browser.isForgettingSite }
         XCTAssertTrue(done)
 
@@ -1655,26 +1656,30 @@ final class HistoryE2ETests: AereE2ETestCase {
         let unchanged = try await waitForHistoryCount(1)
         XCTAssertTrue(unchanged, "Esc clears nothing")
 
-        // Forget This Site: armed, then Esc / outside click, then reopened → not armed any more.
+        // Forget This Site…: Esc closes the question and leaves the card; Cancel and closing the card forget nothing.
         browser.showSiteSettings()
-        var forget = try XCTUnwrap(driver.findView(identifier: "aere.siteForgetButton", in: window) as? ScribbleNSButton)
-        forget.performClick(nil)
-        XCTAssertEqual(forget.accessibilityValue() as? String, "armed")
-        let armedTitle = forget.title
+        let forget = try XCTUnwrap(driver.findView(identifier: "aere.siteForgetButton", in: window) as? ScribbleNSButton)
+        XCTAssertEqual(forget.title, "Forget This Site…")
         let card = try XCTUnwrap(driver.findView(identifier: "aere.sitePermissionsCard", in: window))
         card.layoutSubtreeIfNeeded()
-        XCTAssertLessThanOrEqual(forget.frame.maxX, card.bounds.maxX, "The armed title still fits in the card")
-        XCTAssertGreaterThanOrEqual(forget.frame.width, forget.intrinsicContentSize.width - 1, "\(armedTitle) isn't clipped")
-        escape(window)
-        XCTAssertNil(driver.findView(identifier: "aere.sitePermissionsCard", in: window))
-        browser.showSiteSettings()
-        forget = try XCTUnwrap(driver.findView(identifier: "aere.siteForgetButton", in: window) as? ScribbleNSButton)
-        XCTAssertNotEqual(forget.accessibilityValue() as? String, "armed", "Reopening starts unarmed")
-        XCTAssertEqual(forget.title, "Forget This Site")
+        XCTAssertLessThanOrEqual(forget.frame.maxX, card.bounds.maxX, "The title fits in the card")
+        XCTAssertGreaterThanOrEqual(forget.frame.width, forget.intrinsicContentSize.width - 1, "\(forget.title) isn't clipped")
         forget.performClick(nil)
+        let escaped = try XCTUnwrap(ItemDeleteConfirm.last)
         escape(window)
+        XCTAssertNotNil(driver.findView(identifier: "aere.sitePermissionsCard", in: window), "Esc closed only the question")
+        escaped.confirm()
+        forget.performClick(nil)
+        let cancelled = try XCTUnwrap(ItemDeleteConfirm.last)
+        XCTAssertFalse(cancelled === escaped)
+        cancelled.cancel()
+        forget.performClick(nil)
+        let left = try XCTUnwrap(ItemDeleteConfirm.last)
+        browser.dismissOverlay()
+        left.confirm()
+        XCTAssertNil(driver.findView(identifier: "aere.sitePermissionsCard", in: window))
         let kept = try await waitForHistoryCount(1)
-        XCTAssertTrue(kept, "Arming alone forgets nothing")
+        XCTAssertTrue(kept, "Asking alone forgets nothing")
         XCTAssertFalse(browser.isForgettingSite)
     }
 
@@ -1797,15 +1802,13 @@ final class HistoryE2ETests: AereE2ETestCase {
             XCTAssertEqual(layoutProblems(in: clear), [], "Clear card with Today and Yesterday (\(style))")
             browser.dismissOverlay()
 
-            // Site settings with the armed Forget button.
+            // Site settings with the Forget button.
             browser.showSiteSettings()
-            let forget = try XCTUnwrap(driver.findView(identifier: "aere.siteForgetButton", in: window) as? NSButton)
-            forget.performClick(nil)
             let site = try XCTUnwrap(driver.findView(identifier: "aere.sitePermissionsCard", in: window))
             site.layoutSubtreeIfNeeded()
             XCTAssertTrue(root.bounds.contains(site.convert(site.bounds, to: root)), "Site card fits (\(style))")
-            XCTAssertEqual(layoutProblems(in: site), [], "Site settings with Forget armed (\(style))")
-            saveSnapshot(window: window, "m12a-qa-forget-armed-\(style.lowercased())")
+            XCTAssertEqual(layoutProblems(in: site), [], "Site settings (\(style))")
+            saveSnapshot(window: window, "m12a-qa-forget-\(style.lowercased())")
             browser.dismissOverlay()
         }
     }

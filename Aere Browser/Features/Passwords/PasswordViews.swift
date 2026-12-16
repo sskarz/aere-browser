@@ -86,8 +86,6 @@ final class PasswordsCard: OverlayCardView {
     private(set) var exceptionRows: [PasswordExceptionRowView] = []
     /// True once the first load arrived (tests wait on it).
     private(set) var isLoaded = false
-    /// The login whose delete button is armed (the next press deletes it).
-    private(set) var armedLoginID: String?
     /// Until when copying passwords needs no new confirmation ("confirm it's you" lasts 5 minutes, and ends when
     /// the card closes: a reopened card asks again).
     var unlockedUntil: Date?
@@ -255,7 +253,6 @@ final class PasswordsCard: OverlayCardView {
     func show(logins: [SavedLogin], exceptions: [PasswordExceptionRecord]) {
         self.logins = logins
         self.exceptions = exceptions
-        if let armed = armedLoginID, !logins.contains(where: { $0.id == armed }) { armedLoginID = nil }
         isLoaded = true
         rebuild()
         refreshHealth()
@@ -267,14 +264,13 @@ final class PasswordsCard: OverlayCardView {
         statusLabel.setAccessibilityValue(text)
     }
 
-    /// The × of a row: the first press arms it, the second (on the same row) deletes.
-    func pressDelete(_ login: SavedLogin) {
-        if armedLoginID == login.id {
-            armedLoginID = nil
-            onDelete?(login)
-        } else {
-            armedLoginID = login.id
-            rebuild()
+    /// The × of a row: asks at it (a deleted password can't come back), then deletes the login if it is still saved.
+    private func askToDelete(_ login: SavedLogin, at anchor: NSView?) {
+        let what = login.username.isEmpty ? "the password for \(login.host)" : "the password for \(login.username) on \(login.host)"
+        ItemDeleteConfirm.ask("Delete \(what)? It goes from your Mac's Keychain. Your account on the site stays.",
+                              identifier: "aere.passwordDeleteAsk", at: anchor ?? self) { [weak self] in
+            guard let self, self.logins.contains(where: { $0.id == login.id }) else { return }
+            self.onDelete?(login)
         }
     }
 
@@ -291,12 +287,11 @@ final class PasswordsCard: OverlayCardView {
         shownLogins = logins.filter { matches(query, [$0.origin, $0.host, $0.username]) }
         shownExceptions = exceptions.filter { matches(query, [$0.origin, $0.host]) }
         rows = shownLogins.enumerated().map { index, login in
-            let row = PasswordRowView(index: index, login: login, isArmed: login.id == armedLoginID,
-                                      issues: healthReport.issues[login.id] ?? [])
+            let row = PasswordRowView(index: index, login: login, issues: healthReport.issues[login.id] ?? [])
             row.onChangePassword = { [weak self] in self?.changePassword(login) }
             row.onCopyUsername = { [weak self] in self?.onCopyUsername?(login) }
             row.onCopyPassword = { [weak self] in self?.onCopyPassword?(login) }
-            row.onDelete = { [weak self] in self?.pressDelete(login) }
+            row.onDelete = { [weak self, weak row] in self?.askToDelete(login, at: row?.deleteButton) }
             list.addSubview(row)
             return row
         }
@@ -386,7 +381,6 @@ final class PasswordRowView: NSView {
     let copyUsernameButton: ScribbleIconButton
     let copyPasswordButton: ScribbleIconButton
     let deleteButton: ScribbleIconButton
-    let isArmed: Bool
     /// (Security round) Compromised / reused / weak, and "Change Password" when there is any.
     let issues: [PasswordHealthIssue]
     let healthLabel: PasswordValueLabel
@@ -396,9 +390,8 @@ final class PasswordRowView: NSView {
     var onDelete: (() -> Void)?
     var onChangePassword: (() -> Void)?
 
-    init(index: Int, login: SavedLogin, isArmed: Bool, issues: [PasswordHealthIssue] = []) {
+    init(index: Int, login: SavedLogin, issues: [PasswordHealthIssue] = []) {
         self.login = login
-        self.isArmed = isArmed
         self.issues = issues
         let markers = issues.map(\.title).joined(separator: " · ")
         healthLabel = PasswordValueLabel.make(size: 11, swatch: issues.contains(.compromised) ? .accent : .warningText,
@@ -408,14 +401,12 @@ final class PasswordRowView: NSView {
         changeButton = .make("Change Password", identifier: "aere.passwordChange.\(index)", target: nil, action: nil)
         hostLabel = ScribbleLabels.body(login.host, size: 13, swatch: .ink, weight: .medium)
         let name = login.username.isEmpty ? "No user name" : login.username
-        detailLabel = ScribbleLabels.body(isArmed ? "Press × again to delete this password" : name, size: 11.5,
-                                          swatch: isArmed ? .accent : .inkSecondary)
+        detailLabel = ScribbleLabels.body(name, size: 11.5, swatch: .inkSecondary)
         copyUsernameButton = ScribbleIconButton(glyph: .copy, identifier: "aere.passwordCopyUsername.\(index)",
                                                 label: "Copy User Name")
         copyPasswordButton = ScribbleIconButton(glyph: .lock, identifier: "aere.passwordCopyPassword.\(index)",
                                                 label: "Copy Password")
-        deleteButton = ScribbleIconButton(glyph: .close, identifier: "aere.passwordDelete.\(index)",
-                                          label: isArmed ? "Delete Password (press again)" : "Delete Password")
+        deleteButton = ScribbleIconButton(glyph: .close, identifier: "aere.passwordDelete.\(index)", label: "Delete Password…")
         super.init(frame: .zero)
         ScribbleLabels.identify(self, "aere.passwordRow.\(index)", label: login.host)
         setAccessibilityElement(true)
@@ -423,8 +414,6 @@ final class PasswordRowView: NSView {
         setAccessibilityValue("\(login.username) @ \(login.origin)")
         toolTip = login.origin
         copyUsernameButton.isEnabled = !login.username.isEmpty
-        deleteButton.setAccessibilityValue(isArmed ? "armed" : "")
-        if isArmed { deleteButton.glyphColor = .accent }
         ScribbleLabels.identify(healthLabel, "aere.passwordHealth.\(index)", label: markers.isEmpty ? "No problems" : markers)
         healthLabel.setAccessibilityElement(true)
         healthLabel.reportedValue = issues.map(\.rawValue).joined(separator: ",")

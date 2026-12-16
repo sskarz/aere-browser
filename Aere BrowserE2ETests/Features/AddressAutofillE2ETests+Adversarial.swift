@@ -710,15 +710,45 @@ extension AddressAutofillE2ETests {
         let editedInStore = await waitUntilAsync { await store.storedAddresses().first?.city == "Inkford" }
         XCTAssertTrue(editedInStore)
 
-        // Delete: the first press arms, the second deletes.
-        XCTAssertTrue(driver.pressElement(identifier: "aere.addressDelete.0", in: window))
-        XCTAssertEqual(driver.findView(identifier: "aere.addressDelete.0", in: window)?.accessibilityValue() as? String, "armed")
-        XCTAssertEqual(manager.addresses(profileID: personal).count, 1, "Nothing is deleted on the first press")
-        XCTAssertTrue(driver.pressElement(identifier: "aere.addressDelete.0", in: window))
-        XCTAssertEqual(manager.addresses(profileID: personal).count, 0)
+        // (2026-12-16) Delete: at once, with Undo. Two stack, and each Undo brings back its own address, as it was.
+        ItemUndo.seconds = 60  // (a slow machine must not run out of Undo here)
+        addTeardownBlock { MainActor.assumeIsolated { ItemUndo.seconds = ItemUndo.standardSeconds } }
+        let other = try XCTUnwrap(manager.save(SavedAddress(profileID: personal, name: "Otto Inkwell", street: "2 Blot Lane", city: "Deskton")))
+        browser.showAddresses()
+        let found = await addressesCard(in: window)
+        let listed = try XCTUnwrap(found)
+        let before = await store.storedAddresses()
+        let order = manager.addresses(profileID: personal).map(\.id)
+        XCTAssertEqual(order, [other.id, edith.id])
+        for _ in 0..<2 { XCTAssertTrue(driver.pressElement(identifier: "aere.addressDelete.0", in: window)) }
+        XCTAssertEqual(manager.addresses(profileID: personal), [])
+        XCTAssertNotNil(driver.findView(identifier: "aere.addressesCard", in: window), "The card stays open")
         let gone = await waitUntilAsync { await store.storedAddresses().isEmpty }
         XCTAssertTrue(gone)
-        XCTAssertTrue(card.statusLabel.stringValue.hasPrefix("Deleted"))
+        let toasts = browser.undoToasts
+        XCTAssertEqual(toasts.map(\.message), ["Deleted the address “Otto Inkwell”", "Deleted the address “\(edited.title)”"])
+        XCTAssertFalse(toasts[0].frame.intersects(toasts[1].frame), "They stack")
+        toasts[0].onUndo?()
+        XCTAssertEqual(manager.addresses(profileID: personal).map(\.id), [other.id], "The first toast's own address, not the other")
+        XCTAssertEqual(browser.undoToasts.count, 1)
+        // (A real click on the toast doesn't reach the card's backdrop.)
+        let undo = try XCTUnwrap(driver.findView(identifier: "aere.undoToast.undo", in: window))
+        driver.clickInWindow(at: undo.convert(NSPoint(x: undo.bounds.midX, y: undo.bounds.midY), to: nil), in: window)
+        XCTAssertNotNil(driver.findView(identifier: "aere.addressesCard", in: window), "Undo leaves the card open")
+        XCTAssertEqual(manager.addresses(profileID: personal).map(\.id), order, "Back in the same order")
+        XCTAssertEqual(listed.rows.count, 2, "The open card lists them again")
+        let back = await waitUntilAsync { await store.storedAddresses() == before }
+        XCTAssertTrue(back, "The same records are in the store")
+
+        // The same from the row's right-click menu; nothing is undone, so both stay gone.
+        let menu = try XCTUnwrap(listed.rows[0].itemMenu())
+        XCTAssertEqual(ItemMenuRule.problems(in: menu, needs: [.own, .delete]), [])
+        for _ in 0..<2 {
+            let item = try XCTUnwrap(listed.rows[0].itemMenu()?.item(withIdentifier: "aere.menu.address.delete"))
+            _ = NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item)
+        }
+        let deleted = await waitUntilAsync { await store.storedAddresses().isEmpty }
+        XCTAssertTrue(deleted)
         driver.pressKey("\u{1b}", keyCode: 53, in: window)
         XCTAssertNil(driver.findView(identifier: "aere.addressesCard", in: window), "Esc closes the card")
 

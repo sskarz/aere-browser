@@ -239,6 +239,19 @@ final class HighlightsController: AerePageFeature {
         notify()
     }
 
+    /// Undo of `remove`: the same record, in its old place in the page's list, drawn again where the page is open. One made
+    /// in a private window goes back only in memory, as it was.
+    func putBack(_ record: HighlightRecord, isPrivate: Bool) {
+        guard self.record(record.id) == nil else { return }
+        let page = page(of: record)
+        if !isPrivate { (storeOverride ?? AereAppController.shared.workspace?.store)?.saveHighlight(record) }
+        if isPrivate || pages[page] != nil {
+            pages[page] = ((pages[page] ?? []) + [record]).sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
+            pushToTabs(page)
+        }
+        notify()
+    }
+
     /// Removes a highlight that may be known only from the store (its page isn't loaded).
     func removeStored(_ record: HighlightRecord) {
         if pages[page(of: record)] != nil {
@@ -504,9 +517,10 @@ final class HighlightsController: AerePageFeature {
                 guard let tab, let window = Self.window(for: tab) else { return }
                 window.showHighlightEditor(record)
             })
-            items.append(ClosureMenuItem(title: "Remove Highlight", identifier: "aere.menu.removeHighlight") { [weak self] in
+            items.append(ClosureMenuItem(title: "Remove Highlight", identifier: "aere.menu.removeHighlight") { [weak self, weak tab] in
                 guard let self, let current = self.record(id) else { return }
-                self.remove(current)
+                // (A Little Arc has no place for the Undo toast.)
+                if let tab, let window = Self.window(for: tab) { window.removeHighlight(id) } else { self.remove(current) }
             })
         }
         if let state, !(state.found.isEmpty && state.missing.isEmpty) {
