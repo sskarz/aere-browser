@@ -242,6 +242,8 @@ final class AgentPaneChat {
         case permission
         /// (Chat redesign) The agent's settings (model, mode, thinking) or slash commands changed.
         case options
+        /// (Inkwell) What the agent reported about its usage changed (`usage`).
+        case usage
     }
 
     /// How long the pane waits to gather chunks before redrawing (one 60 Hz frame).
@@ -338,6 +340,11 @@ final class AgentPaneChat {
     private(set) var configOptions: [AgentChatConfigOption] = []
     /// (Chat redesign) The agent's slash commands.
     private(set) var commands: [AgentChatCommand] = []
+    /// (Inkwell) What the agent last reported about its usage (context, cost, tokens, plan limits); empty until it does.
+    private(set) var usage = AgentChatUsage()
+    /// (Inkwell review) What the chat knew before its agent woke from rest, shown until the new process reports each part
+    /// afresh (its first reports are partial: an account, a plan).
+    private var usageBeforeWake = AgentChatUsage()
     /// (Chat redesign) Files waiting to go with the next message, and the copies of sent ones (removed on close).
     let attachments = AgentPaneAttachmentStore()
     /// A setting change in flight (its menu row shows it; a second change waits for the answer).
@@ -905,6 +912,12 @@ final class AgentPaneChat {
             }
             let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: workplace.workingFolder,
                                                  profileID: profileID)
+            // A fresh start: nothing from an earlier agent stands for this one.
+            usageBeforeWake = AgentChatUsage()
+            if !usage.isEmpty {
+                usage = AgentChatUsage()
+                onChange?(.usage)
+            }
             attach(client)
             let info = try await client.start()
             guard phase == .starting else { return }
@@ -1189,8 +1202,9 @@ final class AgentPaneChat {
     /// (Agent experience PR D) `takesFiles` false: files waiting in the composer stay there. `onSettled` hears once whether
     /// the agent got the message: true at its first answer (or the turn's end), false when the turn never started or
     /// failed before any answer.
+    /// `setsTitle` false: a command Aere sends for the person (Inkwell's `/context`) never names the chat.
     func send(_ text: String, context: [AgentChatContent], contextNames: String?, from: String? = nil, takesFiles: Bool = true,
-              onSettled: ((Bool) -> Void)? = nil) -> Bool {
+              setsTitle: Bool = true, onSettled: ((Bool) -> Void)? = nil) -> Bool {
         ProjectSpaces.numberIfNeeded(self)
         guard phase == .ready && client != nil || phase == .resting else { return false }
         hasUnseenFinish = false
@@ -1200,11 +1214,11 @@ final class AgentPaneChat {
             // The agent writes the session with this first prompt: from now on it can be reopened.
             unsavedLastChat = nil
             let line = AgentAttentionCaption.singleLine(text, limit: AgentChatSessionParsing.maxTitleCharacters)
-            if !line.isEmpty { last.title = line }
+            if setsTitle, !line.isEmpty { last.title = line }
             AgentPaneLastChat.save(last)
         }
-        rememberTitle(text)
-        if title == nil {
+        if setsTitle { rememberTitle(text) }
+        if setsTitle, title == nil {
             // Code marks (`cart.py`) read as noise in a title: agents, the coordinator above all, write them a lot.
             let line = AgentAttentionCaption.singleLine(text.replacingOccurrences(of: "`", with: ""), limit: 80)
             if !line.isEmpty { title = line }
@@ -1959,6 +1973,12 @@ final class AgentPaneChat {
             turnEndsSeen += 1
         case .background(let tasks, let inTurn):
             backgroundChanged(tasks: tasks, inTurn: inTurn)
+        case .usage(let reported):
+            let next = reported.filled(from: usageBeforeWake)
+            usageBeforeWake = usageBeforeWake.dropping(whatIsIn: reported)
+            guard next != usage else { return }
+            usage = next
+            onChange?(.usage)
         case .failed(let message):
             appendEntry(.notice(text: AgentAttentionCaption.singleLine(message, limit: 300), isProblem: true))
         case .exited(let code):
@@ -2512,6 +2532,7 @@ final class AgentPaneChat {
                 let client = try launcher.makeClient(for: self.choice.kind, model: self.model,
                                                      projectFolder: self.workplace.workingFolder ?? self.keptFolder,
                                                      profileID: self.profileID)
+                self.usageBeforeWake = self.usage
                 self.attach(client)
                 let info = try await client.start()
                 guard self.phase == .starting else { return }

@@ -55,6 +55,9 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
     let threadLogo = AgentBrandLogoView(logo: nil, size: 16)
     let threadButton = ProjectHeaderTitleButton(identifier: "aere.thread.header.menu", label: "Thread menu")
     let needsYouPill = ProjectNeedsYouPill(frame: .zero)
+    /// (Inkwell) The chat's usage ring (set by the agent pane; hidden until its agent reports usage).
+    let usageButton = AgentInkwellButton(identifier: "aere.project.header.usage")
+    var onUsage: ((NSView) -> Void)?
     let panelButton = ProjectPanelToggleButton(frame: .zero)
     let closeButton = ScribbleIconButton(glyph: .close, identifier: "aere.project.header.close", label: "Close the project")
     /// The rename field (shown while renaming in place).
@@ -83,6 +86,7 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
         backButton.onPress = { [weak self] in self?.onBack?() }
         backButton.toolTip = "Back to the coordinator (Esc)"
         needsYouPill.onPress = { [weak self] in self?.onNeedsYou?() }
+        usageButton.onPress = { [weak self] view in self?.onUsage?(view) }
         panelButton.target = self
         panelButton.action = #selector(panelPressed)
         closeButton.target = self
@@ -93,7 +97,7 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
         renameField.delegate = self
         renameField.isHidden = true
         separator.alignment = .center
-        [stamp, nameButton, backButton, separator, threadLogo, threadButton, needsYouPill, panelButton, closeButton, renameField]
+        [stamp, nameButton, backButton, separator, threadLogo, threadButton, needsYouPill, usageButton, panelButton, closeButton, renameField]
             .forEach(addSubview)
         apply(model)
     }
@@ -182,6 +186,11 @@ final class ProjectPageHeaderView: FlippedDrawnView, NSTextFieldDelegate {
         closeButton.frame = NSRect(x: bounds.width - pad - 26, y: mid - 14, width: 28, height: 28)
         panelButton.frame = NSRect(x: closeButton.frame.minX - 10 - 28, y: mid - 14, width: 28, height: 28)
         var right = panelButton.frame.minX - 12
+        if usageButton.hasUsage {
+            let w = usageButton.preferredWidth
+            usageButton.frame = NSRect(x: right - w, y: mid - 12, width: w, height: 24)
+            right = usageButton.frame.minX - 10
+        }
         if !needsYouPill.isHidden {
             let w = needsYouPill.preferredWidth
             needsYouPill.frame = NSRect(x: right - w, y: mid - 13, width: w, height: 26)
