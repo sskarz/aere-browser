@@ -44,11 +44,9 @@ extension BrowserWindowController {
         // (Agents redesign PR 3) The Agents side's lists.
         section.onNewChat = { [weak self] in self?.newPlainChat() }
         section.onNewProject = { [weak self] in self?.newProject() }
-        section.onOpenProject = { [weak self] id in
-            guard let self else { return }
-            // The open project's row again: back to the plain chats.
-            self.openProjectPage(self.openProjectID == id && self.showsProjectDesk ? nil : id)
-        }
+        // (2026-12-16) A project's row always opens its page (its one coordinator chat), like a project in Claude:
+        // pressing it again no longer drops back to the last plain chat ("New chat" and Chats are for those).
+        section.onOpenProject = { [weak self] id in self?.openProjectPage(id) }
         section.projectMenu = { [weak self] id in self?.projectMenu(id) }
         section.onProjectMore = { [weak self] id, button in
             guard let self, let menu = self.projectMenu(id) else { return }

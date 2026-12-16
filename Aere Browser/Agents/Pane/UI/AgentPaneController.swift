@@ -917,6 +917,9 @@ final class AgentPaneController {
         refreshAll()
         showPermissionCard()
         if let chat, isOpen { chat.markSeen() }
+        // (2026-12-16) On the Agents side the sidebar's selection follows the chat on screen (a project's page is only
+        // ever its own chats).
+        if let chat { browser?.agentsSideFollows(chat) }
         ProjectSpaces.changed()
     }
 

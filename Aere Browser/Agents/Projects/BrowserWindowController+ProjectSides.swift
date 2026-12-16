@@ -58,10 +58,36 @@ extension BrowserWindowController {
         } else {
             let pane = agentPaneController
             pane.openAsDesk()
-            if pane.chat == nil { pane.openForNewChat(animated: false) }
+            showOpenProjectOnAgentsSide()
         }
         reloadSidebar()
         refreshSelection()
+    }
+
+    /// (2026-12-16, "coordinator like Claude Projects") The Agents side shows what its sidebar has selected: with a project
+    /// open, that project's page (its coordinator chat, or one of its own threads already on screen), never the last plain
+    /// chat with the project's row lit; with none, the plain chats (the chat on screen, or a new chat box).
+    func showOpenProjectOnAgentsSide() {
+        guard projectSide == .agents, hasAgentPaneController else { return }
+        let pane = agentPaneController
+        if let project = openProject {
+            if pane.chat?.projectSpaceID != project.id { pane.showCoordinator(of: project) }
+        } else if pane.chat == nil {
+            pane.openForNewChat(animated: false)
+        }
+        refreshProjectDesk()
+    }
+
+    /// (2026-12-16) A chat came on screen on the Agents side: the sidebar's selection follows it. A plain chat (or another
+    /// project's thread) shown while a project is open closes that project here (or opens the other one), so the lit row
+    /// is always the page on screen, and a project's row always opens its page.
+    func agentsSideFollows(_ chat: AgentPaneChat) {
+        guard !isIncognito, projectSide == .agents, hasAgentPaneController, agentPaneController.isDesk,
+              agentPaneController.chat === chat else { return }
+        let wanted = chat.projectSpaceID.flatMap { AereProjects.project($0) }
+            .flatMap { $0.profileID == currentSpace.profileID ? $0.id : nil }
+        guard wanted != openProjectID else { return }
+        AereProjects.setOpenProject(wanted, in: currentSpace.id)
     }
 
     /// ⌘J (and View ▸ Show Tabs or Agents): the other side of the Space.
