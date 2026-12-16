@@ -461,6 +461,32 @@ extension AgentPaneE2ETests {
         XCTAssertNil(moved.dataProfileID, "dragging it to Favorites makes it the person's")
     }
 
+    /// (Security review 2026-12-16, SEC-D1) An agent tab in a Today folder (a tidy or a drag puts it there) doesn't come back
+    /// as the person's tab when the folder is deleted and brought back (⇧⌘T, Undo), and archiving one keeps nothing of it.
+    func testAnAgentTabNeverComesBackAsThePersonsFromAFolderOrTheArchive() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let session = try chatSession(controller)
+        let first = try await agentTab(session)
+        let folder = controller.workspace.newTodayFolder(in: controller.currentSpace, containing: first.id)
+        XCTAssertEqual(controller.workspace.items[first.id]?.parentID, folder.id)
+        XCTAssertNotNil(controller.workspace.items[first.id]?.dataProfileID, "still on the agent's data inside the folder")
+        controller.deleteFolder(folder.id)
+        XCTAssertNil(controller.workspace.items[first.id])
+        controller.reopenClosedTab()
+        await controller.waitForReopens()
+        XCTAssertNil(controller.workspace.items[first.id], "not brought back as the person's tab")
+        XCTAssertFalse(controller.workspace.items.values.contains { $0.url?.path == "/pane/agent" }, "nor its page")
+
+        let second = try await agentTab(session)
+        controller.archiveTab(id: second.id)
+        XCTAssertNil(controller.workspace.items[second.id], "closed")
+        let archived = await controller.workspace.archivedTabs(for: controller.currentSpace.profileID)
+        XCTAssertFalse(archived.contains { $0.id == second.id || $0.url?.contains("/pane/agent") == true },
+                       "nothing of it in the person's archive")
+    }
+
     /// (Review) A pop-up from an agent tab is an agent tab too: it closes with the chat, kept off ⇧⌘T, and the window
     /// says how many agent tabs closed.
     func testAnAgentTabsPopUpClosesWithTheChat() async throws {

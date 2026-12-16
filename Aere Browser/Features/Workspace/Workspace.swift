@@ -1601,7 +1601,12 @@ final class Workspace {
             case .folder:
                 deleted.append(item.id)
             }
-            rows.append(DeletedFolder.Row(record: record, archived: archived, easel: keptEasel, note: keptNote))
+            // (2026-12-12) An agent's tab using another profile's data (`dataProfileID`) isn't kept for Undo / ⇧⌘T: its
+            // record has no `dataProfileID`, so it would come back as the person's tab, loading the agent's page and
+            // back/forward list with the person's cookies, and be saved. It closes, as ⌘W closes it.
+            if !(item.kind == .tab && item.dataProfileID != nil) {
+                rows.append(DeletedFolder.Row(record: record, archived: archived, easel: keptEasel, note: keptNote))
+            }
             items[item.id] = nil
         }
         store?.deleteItems(deleted)
@@ -2470,6 +2475,13 @@ final class Workspace {
     func archive(_ id: UUID) {
         guard let item = items[id], item.section == .today, item.kind == .tab || item.kind == .easel || item.kind == .note,
               let store else { return }
+        // (2026-12-12) An agent's tab using another profile's data is never written (`dataProfileID`): archived, its page
+        // and back/forward list would be kept on disk under this profile and Restore would load them with the person's
+        // cookies. It closes instead (the archive sweep and the row's Archive both come here).
+        if item.kind == .tab, item.dataProfileID != nil {
+            closeItem(id)
+            return
+        }
         let record: ArchivedTabRecord
         if item.kind != .tab {
             // An Easel's document stays in `easels`, (M14) a note's text in `notes`, while archived: memory lets go of
