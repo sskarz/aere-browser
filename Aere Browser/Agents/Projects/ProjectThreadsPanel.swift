@@ -1645,6 +1645,29 @@ final class ProjectThreadChipButton: FlippedDrawnView {
     let chip: ProjectThreadsRowView.Chip
     var onPress: (() -> Void)?
     private let label = NSTextField(labelWithString: "")
+    /// (2026-12-16) The PR this chip opens, and its state when `gh` told it.
+    private var pull: AereInlineRefs.Pull?
+    private(set) var pullState: AerePullRequests.State?
+    private var stateObserver: NSObjectProtocol?
+
+    deinit {
+        MainActor.assumeIsolated {
+            if let stateObserver { NotificationCenter.default.removeObserver(stateObserver) }
+        }
+    }
+
+    private func refreshState() {
+        guard let pull, case .pullRequest(let pr) = chip else { return }
+        let info = AerePullRequests.state(of: pull)
+        let state = info?.state
+        var tip = pr.url.map { "Open \($0.absoluteString)" } ?? pr.label
+        if let state { tip = "\(pull.repo.slug)#\(pull.number) · \(state.name)" + (info?.title.map { " · \($0)" } ?? "") }
+        toolTip = tip
+        setAccessibilityValue(state.map { "\(pr.label), \($0.name)" } ?? pr.label)
+        guard state != pullState else { return }
+        pullState = state
+        needsDisplay = true
+    }
 
     init(chip: ProjectThreadsRowView.Chip) {
         self.chip = chip
@@ -1659,7 +1682,17 @@ final class ProjectThreadChipButton: FlippedDrawnView {
         setAccessibilityRole(.button)
         setAccessibilityValue(chip.label)
         switch chip {
-        case .pullRequest(let pr): toolTip = pr.url.map { "Open \($0.absoluteString)" } ?? "Copy \(pr.label)"
+        case .pullRequest(let pr):
+            toolTip = pr.url.map { "Open \($0.absoluteString)" } ?? "Copy \(pr.label)"
+            // (2026-12-16) Its real state (the person's `gh`) colours its mark, like Claude Projects' PR chips.
+            pull = pr.url.flatMap(AereInlineRefs.pull(in:))
+            if pull != nil {
+                stateObserver = NotificationCenter.default.addObserver(forName: AgentPaneInlineLinks.didChangeNotification, object: nil,
+                                                                       queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.refreshState() }
+                }
+                refreshState()
+            }
         case .branch(let branch): toolTip = "Copy \(branch)"
         case .artifacts(let count):
             toolTip = "Show its \(count == 1 ? "artifact" : "\(count) artifacts")"
@@ -1703,6 +1736,11 @@ final class ProjectThreadChipButton: FlippedDrawnView {
             ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
             ctx.setLineWidth(1.1)
             ctx.strokePath()
+            return
+        }
+        if case .pullRequest = chip, pull != nil {
+            // (2026-12-16) The PR mark, coloured by its state (grey until `gh` answers, or with no `gh`).
+            AgentPaneInlineLinks.image(.pull(pullState), side: 12).draw(in: NSRect(x: 5, y: bounds.midY - 6, width: 12, height: 12))
             return
         }
         // A small branch / pull mark.

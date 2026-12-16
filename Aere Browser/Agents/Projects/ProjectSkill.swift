@@ -70,6 +70,10 @@ nonisolated enum ProjectSkill {
 
     Do your task. When you finish, get blocked, or need a decision from the person, call `report` with one or two sentences: what you did, where (branch or files), and what's next. Use `ask_coordinator` when you're unsure what the project wants. Use `list_threads`, `read_thread` and `message_thread` only when your work depends on another thread (for example, an interface it is building).
 
+    ## Naming threads and pull requests
+
+    Aere draws these as links with their live state, which the person clicks: a thread as `[its title](thread:t3)` (a bare t3 works too), a pull request by its github.com link or as PR 157. Use them whenever you mention one.
+
     ## Things to look at
 
     For anything the person should look at (a report, a mockup, a page, a diagram, an image), make an artifact with `create_artifact`: the aere-artifacts skill says how.

@@ -1,0 +1,174 @@
+@testable import Aere_Browser
+import AppKit
+import XCTest
+
+/// (2026-12-16, thread links and PR chips like Claude Projects) Threads and pull requests an agent names in its answer
+/// are drawn as live links: only threads the project has, only PRs GitHub knows, with their real state.
+@MainActor
+final class AgentPaneInlineLinksUnitTests: AereUnitTestCase {
+    private let project = UUID()
+    private let threadKey = UUID()
+    private let repo = AereInlineRefs.Repo(owner: "acme", name: "app")
+
+    override func setUp() async throws {
+        try await super.setUp()
+        AgentPaneInlineLinks.resetForTests()
+        AerePullRequests.resetForTests()
+        AereFolderRepos.resetForTests()
+        let key = threadKey
+        AgentPaneThreadRefs.testThreads = { _ in [AgentPaneThreadRefs.Thread(key: key, id: "t3", title: "Fix export", state: .working)] }
+        AereFolderRepos.testRepo = { [repo] _ in repo }
+        AerePullRequests.testAnswer = { pull in
+            switch pull.number {
+            case 157: AerePullRequests.Info(state: .merged, title: "Ink trail", checkedAt: Date())
+            case 158: AerePullRequests.Info(state: .draft, title: "Status", checkedAt: Date())
+            default: AerePullRequests.Info(state: nil, title: nil, checkedAt: Date())  // an issue, or no such number
+            }
+        }
+    }
+
+    override func tearDown() async throws {
+        AgentPaneInlineLinks.resetForTests()
+        AerePullRequests.resetForTests()
+        AereFolderRepos.resetForTests()
+        try await super.tearDown()
+    }
+
+    private var context: AgentPaneLinkContext { AgentPaneLinkContext(projectID: project, folders: [URL(fileURLWithPath: "/tmp/app")]) }
+
+    private func drawn(_ text: NSAttributedString) -> [String] {
+        var out: [String] = []
+        text.enumerateAttribute(AgentPaneInlineLinks.drawnKey, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+            if let value = value as? String, out.last != value { out.append(value) }
+        }
+        return out
+    }
+
+    private func paragraph(_ markdown: String) -> NSAttributedString {
+        AgentPaneMarkdownStyle.text(AgentPaneMarkdownParser.parse(markdown))
+    }
+
+    // MARK: Finding references
+
+    func testScanFindsPullRequestsAndThreads() {
+        let text = "See https://github.com/acme/app/pull/157, PR 158, PR #159, #160 and t3."
+        let found = AereInlineRefs.scan(text, threads: true).map(\.found)
+        XCTAssertEqual(found, [
+            .pullLink(AereInlineRefs.Pull(repo: repo, number: 157)), .pullNumber(158), .pullNumber(159), .hashNumber(160), .thread("t3"),
+        ])
+    }
+
+    func testScanLeavesLookalikesAlone() {
+        for text in ["a t2.micro box", "abc#12", "path/t3/x", "color #fff", "issue #12-b", "pt3", "email t3@x.io", "PRO 12"] {
+            XCTAssertEqual(AereInlineRefs.scan(text, threads: true).filter {
+                if case .thread = $0.found { return true }
+                if case .pullNumber = $0.found { return true }
+                return false
+            }, [], text)
+        }
+        XCTAssertEqual(AereInlineRefs.scan("t3 and t4", threads: false), [], "no threads outside a project")
+    }
+
+    func testRemotesNameTheirRepository() {
+        for remote in ["https://github.com/acme/app.git", "git@github.com:acme/app.git", "ssh://git@github.com/acme/app",
+                       "https://token@github.com/acme/app\n"] {
+            XCTAssertEqual(AereInlineRefs.repo(fromRemote: remote), repo, remote)
+        }
+        XCTAssertNil(AereInlineRefs.repo(fromRemote: "https://gitlab.com/acme/app.git"))
+        XCTAssertNil(AereInlineRefs.repo(fromRemote: "https://github.com/acme"))
+    }
+
+    func testThreadLinkAddresses() {
+        XCTAssertEqual(AereInlineRefs.threadID(inLink: URL(string: "thread:t3")!), "t3")
+        XCTAssertEqual(AereInlineRefs.threadID(inLink: URL(string: "aere-thread:T12")!), "t12")
+        XCTAssertEqual(AereInlineRefs.threadID(inLink: URL(string: "#t3")!), "t3")
+        XCTAssertNil(AereInlineRefs.threadID(inLink: URL(string: "https://example.com/#t3")!))
+        XCTAssertNil(AereInlineRefs.threadID(inLink: URL(string: "thread:x3")!))
+    }
+
+    // MARK: Drawing
+
+    func testAThreadLinkShowsItsTitleStateAndOpensIt() throws {
+        let text = AgentPaneInlineLinks.decorate(paragraph("Started [Fix export](thread:t3) for you."), in: context)
+        XCTAssertEqual(drawn(text), ["thread:t3:working"])
+        XCTAssertTrue(text.string.contains("Fix export"))
+        let at = (text.string as NSString).range(of: "Fix export").location
+        let link = try XCTUnwrap(text.attribute(.link, at: at, effectiveRange: nil) as? URL)
+        XCTAssertEqual(AgentPaneThreadRefs.key(in: link), threadKey)
+    }
+
+    func testABareThreadIDOfThisProjectIsLinkedAndOthersAreNot() {
+        XCTAssertEqual(drawn(AgentPaneInlineLinks.decorate(paragraph("Asked t3 and t9."), in: context)), ["thread:t3:working"])
+        XCTAssertEqual(drawn(AgentPaneInlineLinks.decorate(paragraph("Run `t3` now."), in: context)), [], "never inside code")
+        let plain = AgentPaneLinkContext(projectID: nil, folders: [])
+        XCTAssertEqual(drawn(AgentPaneInlineLinks.decorate(paragraph("[Fix export](thread:t3)"), in: plain)), [], "not a project chat")
+    }
+
+    func testPullRequestsGetTheirRealState() async throws {
+        let source = paragraph("Merged in PR 157, draft https://github.com/acme/app/pull/158, issue #12, and #157.")
+        _ = AgentPaneInlineLinks.decorate(source, in: context)  // asks
+        let known = await waitUntil {
+            [157, 158, 12].allSatisfy { AerePullRequests.info(AereInlineRefs.Pull(repo: self.repo, number: $0)) != nil }
+        }
+        XCTAssertTrue(known)
+        let text = AgentPaneInlineLinks.decorate(source, in: context)
+        XCTAssertEqual(drawn(text), ["pr:157:merged", "pr:158:draft", "pr:157:merged"], "#12 is no PR: it stays as written")
+        XCTAssertTrue(text.string.contains("PR 158"), "a bare address reads PR 158")
+        XCTAssertFalse(text.string.contains("github.com"))
+        XCTAssertTrue(text.string.contains("#12"))
+        let at = (text.string as NSString).range(of: "PR 157").location
+        XCTAssertEqual(text.attribute(.link, at: at, effectiveRange: nil) as? URL, URL(string: "https://github.com/acme/app/pull/157"))
+    }
+
+    func testAHashNumberWaitsForGitHubAndNoGhLeavesAPlainLink() async {
+        AerePullRequests.testAnswer = { _ in nil }  // no gh
+        let first = AgentPaneInlineLinks.decorate(paragraph("See #157 and PR 158."), in: context)
+        XCTAssertEqual(drawn(first), ["pr:158:unknown"], "PR 158 is a link with a grey mark; #157 waits for an answer")
+    }
+
+    func testAnotherRepositorysPullRequestNamesIt() async {
+        _ = AgentPaneInlineLinks.decorate(paragraph("https://github.com/other/lib/pull/157"), in: context)
+        _ = await waitUntil { AerePullRequests.info(AereInlineRefs.Pull(repo: .init(owner: "other", name: "lib"), number: 157)) != nil }
+        let text = AgentPaneInlineLinks.decorate(paragraph("https://github.com/other/lib/pull/157"), in: context)
+        XCTAssertTrue(text.string.contains("other/lib#157"), text.string)
+    }
+
+    func testTwoRepositoriesLinkNoBareNumber() {
+        AereFolderRepos.testRepo = { url in AereInlineRefs.Repo(owner: "acme", name: url.lastPathComponent) }
+        let both = AgentPaneLinkContext(projectID: project, folders: [URL(fileURLWithPath: "/tmp/a"), URL(fileURLWithPath: "/tmp/b")])
+        XCTAssertNil(both.repo)
+        XCTAssertEqual(drawn(AgentPaneInlineLinks.decorate(paragraph("PR 158"), in: both)), [])
+    }
+
+    func testTextWithNothingToLinkIsTheSameObject() {
+        let source = paragraph("Nothing here but words.")
+        XCTAssertTrue(AgentPaneInlineLinks.decorate(source, in: context) === source)
+    }
+
+    // MARK: In the answer
+
+    func testAnAnswerDrawsItsLinksAgainWhenAStateChanges() async throws {
+        let view = AgentPaneMarkdownView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        view.linkContext = context
+        var redrawn = 0
+        view.onRedrawn = { redrawn += 1 }
+        view.show("Working on [Fix export](thread:t3).")
+        let block = try XCTUnwrap(view.blockViews.first as? AgentPaneTextBlockView)
+        XCTAssertEqual(drawn(try XCTUnwrap(block.textStorage)), ["thread:t3:working"])
+        let key = threadKey
+        AgentPaneInlineLinks.resetForTests()  // forget the threads seen (and the test's threads)
+        AgentPaneThreadRefs.testThreads = { _ in [AgentPaneThreadRefs.Thread(key: key, id: "t3", title: "Fix export", state: .resolved)] }
+        AgentPaneInlineLinks.changed()
+        let moved = await waitUntil { self.drawn(block.textStorage ?? NSAttributedString()) == ["thread:t3:resolved"] }
+        XCTAssertTrue(moved)
+        XCTAssertGreaterThan(redrawn, 0)
+    }
+
+    func testAnAnswerWithNoContextIsDrawnAsWritten() throws {
+        let view = AgentPaneMarkdownView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        view.show("See PR 157 and [Fix export](thread:t3).")
+        let block = try XCTUnwrap(view.blockViews.first as? AgentPaneTextBlockView)
+        XCTAssertEqual(drawn(try XCTUnwrap(block.textStorage)), [])
+        XCTAssertEqual(block.string, "See PR 157 and Fix export.")
+    }
+}

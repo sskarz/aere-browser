@@ -228,6 +228,18 @@ struct ProjectThreadsModel: Equatable {
         return Array(found.prefix(limit))
     }
 
+    /// (2026-12-16) "#157" with no link gets one when the thread's folders lead to one GitHub repository, so its chip
+    /// opens the PR and shows its state.
+    @MainActor
+    static func linked(_ pulls: [PullRequest], in context: AgentPaneLinkContext) -> [PullRequest] {
+        guard pulls.contains(where: { $0.url == nil }), let repo = context.repo else { return pulls }
+        return pulls.map { pr in
+            var pr = pr
+            if pr.url == nil { pr.url = AereInlineRefs.Pull(repo: repo, number: pr.number).url }
+            return pr
+        }
+    }
+
     // MARK: Building
 
     /// The panel's rows for project `projectID`: its live threads and the ones saved from before a quit.
@@ -263,9 +275,11 @@ struct ProjectThreadsModel: Equatable {
                                   since: since ?? chat.lastTurnEndedAt, group: group,
                                   question: chat.pendingPermission.map { "\(chat.projectKey.uuidString)|\($0.id)" },
                                   isSelected: chat === shown, firstTask: firstTask(of: chat), latestReport: own.last ?? "",
-                                  pullRequests: pullRequests(in: texts), branch: chat.workplace.branch))
+                                  pullRequests: linked(pullRequests(in: texts), in: AgentPaneLinkContext.of(chat)),
+                                  branch: chat.workplace.branch))
         }
         let liveKeys = Set(live.map(\.projectKey))
+        let projectContext = AgentPaneLinkContext(projectID: projectID, folders: AereProjects.project(projectID)?.folders.map(\.url) ?? [])
         for record in ProjectChatStore.records(in: projectID)
             where record.role == .thread && !liveKeys.contains(record.key) && !ProjectDeletion.isHidden(thread: record.key) {
             let own = reportsOf(record.key)
@@ -280,7 +294,8 @@ struct ProjectThreadsModel: Equatable {
                                   name: record.title ?? AereAgent(kind: record.kind).displayName,
                                   agentName: AereAgent(kind: record.kind).displayName, line: line, since: record.updatedAt,
                                   group: record.resolved ? .resolved : .idle, question: nil, isSelected: false,
-                                  firstTask: first, latestReport: own.last ?? "", pullRequests: pullRequests(in: texts), branch: branch))
+                                  firstTask: first, latestReport: own.last ?? "",
+                                  pullRequests: linked(pullRequests(in: texts), in: projectContext), branch: branch))
         }
         // (PR C) The artifacts are read once, and counted once for every row's chip.
         model.artifacts = ArtifactShelfModel.build(projectID: projectID)

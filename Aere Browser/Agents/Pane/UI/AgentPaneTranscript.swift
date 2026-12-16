@@ -297,6 +297,8 @@ final class AgentPaneAgentRow: AgentPaneRowView {
     override init(entry: AgentPaneEntry) {
         super.init(entry: entry)
         addSubview(markdown)
+        // (2026-12-16) A thread's or PR's link drawn again (its state changed) can change the answer's height.
+        markdown.onRedrawn = { [weak self] in self?.onHeightChange?() }
         apply()
     }
 
@@ -1101,6 +1103,13 @@ final class AgentPaneTranscriptView: NSScrollView {
     let working = AgentPaneWorkingView(frame: .zero)
     /// Opens a link from an answer (the controller opens it in a new tab).
     var onOpenLink: ((URL) -> Void)?
+    /// (2026-12-16) Where the shown chat works: its answers draw threads and pull requests as live links.
+    var linkContext: AgentPaneLinkContext? {
+        didSet {
+            guard linkContext != oldValue else { return }
+            for case let agent as AgentPaneAgentRow in rows { agent.markdown.linkContext = linkContext }
+        }
+    }
     /// (PR 4) A button of one of Aere's cards (the controller acts on it).
     var onCardAction: ((AgentPaneCard, String) -> Void)?
     /// (2026-12-14) A question card answered in the person's own words.
@@ -1247,6 +1256,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         (row as? AgentPaneActivityRow)?.memory = expansion
         if let agent = row as? AgentPaneAgentRow {
             agent.onOpenLink = { [weak self] url in self?.onOpenLink?(url) }
+            agent.markdown.linkContext = linkContext
         }
         document.addSubview(row, positioned: .below, relativeTo: working)
         return row

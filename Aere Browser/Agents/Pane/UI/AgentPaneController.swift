@@ -674,6 +674,7 @@ final class AgentPaneController {
         if isThreadPane {
             guard let chat else { return }
             pane.mode = .chat
+            pane.transcript.linkContext = AgentPaneLinkContext.of(chat)
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
             pane.plan.show(chat.plan)
             refreshPhase()
@@ -701,6 +702,7 @@ final class AgentPaneController {
             openingRecord = nil
             pane.titleLabel.stringValue = chat.choice.displayName
             pane.headerLogo.logo = AgentBrandLogo.forAgent(chat.choice.kind.rawValue)
+            pane.transcript.linkContext = AgentPaneLinkContext.of(chat)
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
             pane.plan.show(chat.plan)
             refreshEmpty()
@@ -1699,10 +1701,12 @@ final class AgentPaneController {
         guard let pane = view, let chat else { return }
         switch change {
         case .entries(let indexes):
+            pane.transcript.linkContext = AgentPaneLinkContext.of(chat)
             pane.transcript.apply(chat.entries, changed: indexes)
             refreshEmpty()
             refreshWorking()
         case .reloaded:
+            pane.transcript.linkContext = AgentPaneLinkContext.of(chat)
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
             refreshEmpty()
             refreshWorking()
@@ -1812,6 +1816,12 @@ final class AgentPaneController {
 
     /// A link in an answer opens in a new tab beside the chat (web and mail links only; the renderer drops the rest).
     func openLink(_ url: URL) {
+        // (2026-12-16) A thread's link in an answer opens the thread in its project's panel (as its row does).
+        if let key = AgentPaneThreadRefs.key(in: url) {
+            openedLinks += 1
+            browser?.openThreadLink(key)
+            return
+        }
         guard let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else { return }
         openedLinks += 1
         if scheme == "mailto" { NSWorkspace.shared.open(url); return }

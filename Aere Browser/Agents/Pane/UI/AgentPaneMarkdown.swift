@@ -319,6 +319,7 @@ enum AgentPaneMarkdownStyle {
             if intent.contains(.code) {
                 runFont = NSFont.monospacedSystemFont(ofSize: font.pointSize - 1.5, weight: traits.contains(.bold) ? .semibold : .regular)
                 attributes[.backgroundColor] = AereTheme.Swatch.inkFaint.nsColor.withAlphaComponent(0.35)
+                attributes[AgentPaneInlineLinks.codeKey] = true
             } else if !traits.isEmpty {
                 let descriptor = runFont.fontDescriptor.withSymbolicTraits(runFont.fontDescriptor.symbolicTraits.union(traits))
                 runFont = NSFont(descriptor: descriptor, size: runFont.pointSize) ?? runFont
@@ -332,6 +333,10 @@ enum AgentPaneMarkdownStyle {
                 attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
                 attributes[.underlineColor] = AereTheme.Swatch.accent.nsColor
                 attributes[.toolTip] = url.absoluteString
+            } else if let url = run.link, let thread = AereInlineRefs.threadID(inLink: url) {
+                // (2026-12-16) "[Fix export](thread:t3)": drawn as the thread's link when its project has a t3
+                // (`AgentPaneInlineLinks.decorate`), else as plain words.
+                attributes[AgentPaneInlineLinks.threadRefKey] = thread
             }
             attributes[.font] = runFont
             out.append(NSAttributedString(string: piece, attributes: attributes))
@@ -546,6 +551,9 @@ enum AgentPaneSyntax {
 /// Selectable, non-editable rich text; links open in a new tab (`onOpenLink`).
 final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
     var onOpenLink: ((URL) -> Void)?
+    /// (2026-12-16) Threads and pull requests in the text are drawn as live links (`AgentPaneInlineLinks`); nil: as
+    /// written.
+    var linkContext: AgentPaneLinkContext?
 
     init() {
         let storage = NSTextStorage()
@@ -581,6 +589,7 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
     func show(_ text: NSAttributedString) {
         shownBlocks = nil
         blockTexts = []
+        plainPieces = []
         guard textStorage?.isEqual(to: text) != true else { return }
         textStorage?.setAttributedString(text)
         setAccessibilityValue(text.string)
@@ -592,6 +601,7 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
         guard let storage = textStorage, location <= storage.length else { return }
         shownBlocks = nil
         blockTexts = []
+        plainPieces = []
         storage.beginEditing()
         storage.replaceCharacters(in: NSRange(location: location, length: storage.length - location), with: tail)
         storage.endEditing()
@@ -602,6 +612,41 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
     /// (`AgentPaneMarkdownStyle.piece`).
     private var shownBlocks: [AgentPaneMarkdownBlock]?
     private var blockTexts: [NSAttributedString?] = []
+    /// (2026-12-16) Each block's piece before its links were drawn (`redrawLinks` draws them again from these).
+    private var plainPieces: [NSAttributedString?] = []
+
+    private func linked(_ piece: NSAttributedString?) -> NSAttributedString? {
+        guard let piece, let linkContext else { return piece }
+        return AgentPaneInlineLinks.decorate(piece, in: linkContext)
+    }
+
+    /// (2026-12-16) Draws the links again (a thread's or a PR's state changed); true when the text changed. The text is
+    /// replaced at once, with no fade.
+    @discardableResult
+    func redrawLinks() -> Bool {
+        guard let storage = textStorage, shownBlocks != nil, linkContext != nil,
+              plainPieces.count == blockTexts.count else { return false }
+        var changed = false
+        var texts: [NSAttributedString?] = []
+        for (index, plain) in plainPieces.enumerated() {
+            let next = linked(plain)
+            if let next, let old = blockTexts[index], next.isEqual(to: old) { texts.append(old); continue }
+            if next == nil && blockTexts[index] == nil { texts.append(nil); continue }
+            changed = true
+            texts.append(next)
+        }
+        guard changed else { return false }
+        let out = NSMutableAttributedString()
+        for piece in texts {
+            guard let piece else { continue }
+            if out.length > 0 { out.append(NSAttributedString(string: "\n")) }
+            out.append(piece)
+        }
+        blockTexts = texts
+        storage.setAttributedString(out)
+        setAccessibilityValue(storage.string)
+        return true
+    }
 
     /// Shows `AgentPaneMarkdownStyle.text(blocks)`. (Perf) Only the blocks from the first one that changed are styled
     /// again and only that tail of the text storage is replaced, so a streamed chunk restyles (one Markdown parse per
@@ -619,6 +664,7 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
         // The kept blocks' length, joined as `AgentPaneMarkdownStyle.text` joins them (a "\n" before each piece that
         // follows text).
         var texts = Array(blockTexts.prefix(common))
+        var plains = Array(plainPieces.prefix(common))
         var kept = 0
         for piece in texts {
             guard let piece else { continue }
@@ -628,7 +674,9 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
         let tail = NSMutableAttributedString()
         var running = kept
         for block in blocks[common...] {
-            let piece = AgentPaneMarkdownStyle.piece(block)
+            let plain = AgentPaneMarkdownStyle.piece(block)
+            plains.append(plain)
+            let piece = linked(plain)
             texts.append(piece)
             guard let piece else { continue }
             if running > 0 {
@@ -640,6 +688,7 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
         }
         shownBlocks = blocks
         blockTexts = texts
+        plainPieces = plains
         // (Smooth streaming) What was on show from `kept` on, to find the characters that are new.
         let oldTail = fadesNewText && kept <= storage.length
             ? (storage.string as NSString).substring(from: kept) : nil
@@ -648,7 +697,13 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
             storage.replaceCharacters(in: NSRange(location: kept, length: storage.length - kept), with: tail)
             storage.endEditing()
         } else {
-            storage.setAttributedString(AgentPaneMarkdownStyle.text(blocks))
+            let whole = NSMutableAttributedString()
+            for piece in texts {
+                guard let piece else { continue }
+                if whole.length > 0 { whole.append(NSAttributedString(string: "\n")) }
+                whole.append(piece)
+            }
+            storage.setAttributedString(whole)
         }
         if let oldTail {
             let new = tail.string as NSString
@@ -753,7 +808,10 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
-        guard let url, let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else { return true }
+        guard let url, let scheme = url.scheme?.lowercased(),
+              ["http", "https", "mailto", AereInlineRefs.threadScheme].contains(scheme) else { return true }
+        // (2026-12-16) A thread's link only goes to the chat that drew it (it opens the thread in the project's panel).
+        if scheme == AereInlineRefs.threadScheme { onOpenLink?(url); return true }
         if let onOpenLink { onOpenLink(url) } else { NSWorkspace.shared.open(url) }
         return true
     }
@@ -1154,6 +1212,18 @@ final class AgentPaneMarkdownView: FlippedView {
     private var measuredWidth: CGFloat = -1
     private(set) var source = ""
     var onOpenLink: ((URL) -> Void)?
+    /// (2026-12-16) Where the answer was written: its threads and pull requests are drawn as live links. Nil: as written.
+    var linkContext: AgentPaneLinkContext? {
+        didSet {
+            guard linkContext != oldValue else { return }
+            for case let text as AgentPaneTextBlockView in views { text.linkContext = linkContext }
+            watchLinks()
+            if !source.isEmpty { redrawLinks(force: true) }
+        }
+    }
+    /// (2026-12-16) The links were drawn again and the height may have changed (the row measures itself again).
+    var onRedrawn: (() -> Void)?
+    private var linkObserver: NSObjectProtocol?
     /// Space between blocks.
     static let gap: CGFloat = 8
     /// Views made so far (tests: a streamed chunk doesn't rebuild earlier blocks).
@@ -1222,6 +1292,7 @@ final class AgentPaneMarkdownView: FlippedView {
         case .text:
             let view = AgentPaneTextBlockView()
             view.onOpenLink = { [weak self] url in self?.onOpenLink?(url) }
+            view.linkContext = linkContext
             return view
         case .code: return AgentPaneCodeBlockView(index: index)
         case .table: return AgentPaneTableBlockView(frame: .zero)
@@ -1280,6 +1351,40 @@ final class AgentPaneMarkdownView: FlippedView {
             if view.frame != frame { view.frame = frame }
             y += h + Self.gap
         }
+    }
+
+    // MARK: Live links (2026-12-16)
+
+    private func watchLinks() {
+        if linkContext == nil {
+            if let linkObserver { NotificationCenter.default.removeObserver(linkObserver) }
+            linkObserver = nil
+            return
+        }
+        guard linkObserver == nil else { return }
+        linkObserver = NotificationCenter.default.addObserver(forName: AgentPaneInlineLinks.didChangeNotification, object: nil,
+                                                              queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.redrawLinks(force: false) }
+        }
+    }
+
+    deinit {
+        MainActor.assumeIsolated {
+            if let linkObserver { NotificationCenter.default.removeObserver(linkObserver) }
+        }
+    }
+
+    /// Draws the text blocks' links again; measures again and tells the row when any changed.
+    private func redrawLinks(force: Bool) {
+        var changed = false
+        for (index, view) in views.enumerated() {
+            guard let text = view as? AgentPaneTextBlockView, text.redrawLinks() else { continue }
+            heights[index] = -1
+            changed = true
+        }
+        guard changed || force else { return }
+        needsLayout = true
+        onRedrawn?()
     }
 
     /// All the text, for accessibility and tests.
