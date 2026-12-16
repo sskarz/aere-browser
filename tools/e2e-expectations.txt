@@ -76,6 +76,7 @@ PerfAndDeadCodeE2ETests/testShellCommandBarOpenCost | 2026-12-15 | - | prints a 
 PerfAndDeadCodeE2ETests/testShellWindowBackingFormats | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testShellLaunchCost | 2026-12-15 | - | prints a measurement
 PerfAndDeadCodeE2ETests/testEagerAIStartupCostThatLazyServiceRemoves | 2026-12-15 | - | prints a measurement
+PerfAndDeadCodeE2ETests/testCloseTabCostWithManyRows | 2026-12-16 | - | prints a measurement
 
 [ultrawide]
 
