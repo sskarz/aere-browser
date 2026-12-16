@@ -10,15 +10,17 @@
 # found, opened, renamed and removed, or in `notManaged` with the reason a person doesn't manage it.
 #
 #   .table("notes")           a CREATE [VIRTUAL] TABLE [IF NOT EXISTS] in any string of the app, migrations too (a table
-#                             that a migration renames counts under its last name; TEMP tables don't count)
+#                             that a migration renames counts under its last name; TEMP tables don't count, nor does one
+#                             that is dropped later and that no INSERT, REPLACE or UPDATE in the app names)
 #   .sidebarRow("folder")     a case of `SidebarItemKind`, or of `Kind` in SidebarView.swift's `PinnedRow`
 #   .library("history")       a case of `LibrarySection`
 #   .row("AddressRowView")    a class or struct in "Aere Browser/" whose name ends in Row, RowView, Cell or Tile;
 #                             "<File name>.Row" for a plain `Row`, and "<File name>.<Type>" for a name two files use
 #
-# It also fails on an entry whose source is gone, and on a source two entries claim. Comments don't count, nor does Swift
-# code in a string. Not seen: things kept only in files, UserDefaults or the Keychain, a list whose rows are called
-# something else, and a table name put together at run time (that fails: write the name out).
+# It also fails on an entry whose source is gone, on a source two entries claim, on a CREATE TABLE whose name it can't read
+# (put together at run time: write the name out) and on a file that isn't UTF-8. Comments don't count, nor does Swift code
+# in a string. A message that says "CREATE TABLE" is taken for SQL: word it another way. Not seen: things kept only in
+# files, UserDefaults or the Keychain, and a list whose rows are called something else.
 #
 # One file for any shell: the shell part hands the rest to the system's Python.
 exec /usr/bin/python3 -I - "$(cd "$(dirname "$0")/.." && pwd)" "$@" <<'PY'
@@ -33,11 +35,14 @@ SOURCES = (APP, "Aere AgentKit", "aere")
 REGISTRY = os.path.join(APP, "Design")
 DOC = "docs/design/managing-things.md"
 
-CREATE = re.compile(r'\bCREATE\s+(?:VIRTUAL\s+)?TABLE\b(?:\s+IF\s+NOT\s+EXISTS\b)?\s*', re.I)
-TABLE_NAME = re.compile(r'(?:\w+\.)?["`\[]?(\w+)["`\]]?\s*(?:\(|USING\b|AS\b)', re.I)
+# Between two words of SQL: spaces, line breaks and comments.
+GAP = r'(?:\s|--[^\n]*(?:\n|$)|/\*.*?\*/)'
+CREATE = re.compile(r'\bCREATE{0}+(?:VIRTUAL{0}+)?TABLE\b(?:{0}+IF{0}+NOT{0}+EXISTS\b)?{0}*'.format(GAP), re.I | re.S)
+NAME = r'(?:"([^"\n]+)"|\[([^\]\n]+)\]|`([^`\n]+)`|\'([^\'\n]+)\'|(\w+))'
+TABLE_NAME = re.compile(r'(?:\w+\.)?{1}{0}*(?:\(|USING\b|AS\b)'.format(GAP, NAME), re.I | re.S)
 # A migration that rebuilds a table renames the old or the new one: only the name at the end counts.
 RENAME = re.compile(r'\bALTER\s+TABLE\s+["`\[]?(\w+)["`\]]?\s+RENAME\s+TO\s+["`\[]?(\w+)', re.I)
-DROP = re.compile(r'\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?["`\[]?(\w+)', re.I)
+DROP = re.compile(r'\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?' + NAME, re.I)
 ROW = re.compile(r'\b(?:class|struct)\s+(\w*(?:Row|RowView|Cell|Tile))\b')
 CLAIM = re.compile(r'\.(table|sidebarRow|library|row)\(\s*"([^"\\\n]+)"\s*\)')
 TOKEN = re.compile(r'//|/\*|(#*)("""|")|[()]')
@@ -72,6 +77,8 @@ def split(text):
                     strings[i:after + 1] = text[i:after + 1]
                     i = swift(after + 1, True)
                     continue
+                if text.startswith('"', after):
+                    strings[after] = '"'  # \" around a table's name
                 blank(i, after + 1)
                 i = after + 1
                 continue
@@ -122,8 +129,14 @@ class Source:
     def __init__(self, root, path):
         self.path = os.path.relpath(path, root)
         self.name = os.path.splitext(os.path.basename(path))[0]
-        with open(path, encoding="utf-8") as f:
-            self.text = f.read()
+        with open(path, "rb") as f:
+            data = f.read()
+        self.text = data.decode("utf-8", "replace").replace("\r\n", "\n")
+        try:
+            data.decode("utf-8")
+            self.unreadable = None
+        except UnicodeDecodeError as error:
+            self.unreadable = data.count(b"\n", 0, error.start) + 1
         self._split = None
         self._lines = None
 
@@ -208,36 +221,60 @@ def enum_cases(code, name, within=(0, None)):
 def found_in(files):
     """({(kind, name): [where]}, errors) of everything that needs an entry."""
     found, errors, rows = {}, [], {}
+    tables, dropped = [], {}  # [(name, where, file, dropped later there)], {name: the files that drop it}
 
     def add(kind, name, where):
         found.setdefault((kind, name), []).append(where)
 
-    def tables(source):
-        text, now, aside = source.strings, {}, set()
+    def named(m):
+        return next(g for g in m.groups() if g).strip()
+
+    def tables_of(source):
+        text, now, aside, gone = source.strings, {}, set(), set()
         steps = [(m.start(), pattern, m) for pattern in (CREATE, RENAME, DROP) for m in pattern.finditer(text)]
         for start, pattern, m in sorted(steps, key=lambda step: step[0]):
             if pattern is CREATE:
+                if source.code[start:start + len(m.group().rstrip())].strip(" \t\n+"):
+                    continue  # words of two strings that aren't joined by + (a list of keywords)
                 name = TABLE_NAME.match(text, m.end())
                 if name:
-                    now.setdefault(name.group(1), []).append(source.at(start))
-                elif re.compile(r'\\#*\(|\s*$').match(text, m.end()) or source.text[m.end():m.end() + 1] == '"':
-                    errors.append("{}: a table whose name is put together at run time; write the name out so it can be "
-                                  "checked".format(source.at(start)))
-            elif pattern is RENAME and m.group(1) in now:
-                now[m.group(2)] = now.pop(m.group(1))
-                aside.add(m.group(2))
-            elif pattern is DROP and m.group(1) in aside:
-                now.pop(m.group(1), None)
+                    now.setdefault(named(name), []).append(source.at(start))
+                    gone.discard(named(name))
+                else:
+                    errors.append("{}: can't read which table this CREATE TABLE makes. Write its name out (not put together "
+                                  "at run time); if it is a message and not SQL, word it without “CREATE TABLE”".format(
+                                      source.at(start)))
+            elif pattern is RENAME:
+                if m.group(1) in now:
+                    now[m.group(2)] = now.pop(m.group(1))
+                    aside.add(m.group(2))
+                    gone.discard(m.group(2))
+            elif named(m) in aside:
+                now.pop(named(m), None)
+            else:
+                gone.add(named(m))
+                dropped.setdefault(named(m), set()).add(source.path)
         for name, places in now.items():
-            for where in places:
-                add("table", name, where)
+            tables.extend((name, where, source.path, name in gone) for where in places)
+
+    def written(name):
+        """Something in the app still puts rows in it, so a DROP of it is a reset and not its end."""
+        puts = re.compile(r'\b(?:INTO|UPDATE(?:\s+OR\s+\w+)?)\s+(?:\w+\.)?\W{0,3}' + re.escape(name) + r'(?!\w)', re.I)
+        return any(puts.search(source.text) for source in files)
 
     for source in files:
-        if CREATE.search(source.text):
-            tables(source)
+        if source.unreadable:
+            errors.append("{}:{}: this file isn't UTF-8 text, so it can't be checked; save it as UTF-8".format(
+                source.path, source.unreadable))
+        if re.search(r'\b(?:CREATE|DROP)\b', source.text, re.I) and re.search(r'\bTABLE\b', source.text, re.I):
+            tables_of(source)
         if source.path.startswith(APP + os.sep) and ROW.search(source.text):
             for m in ROW.finditer(source.code):
                 rows.setdefault(m.group(1), []).append((source, source.at(m.start())))
+
+    for name, where, path, later in tables:
+        if not (later or dropped.get(name, set()) - {path}) or written(name):
+            add("table", name, where)
 
     for name, places in rows.items():
         alone = name != "Row" and len({s.path for s, _ in places}) == 1
@@ -296,7 +333,8 @@ def check(root):
     for key in sorted(set(found) - set(claims)):
         errors.append('{}: {} “{}” has no entry in ManagedItems. Say how a person finds, opens, renames and removes it '
                       '(`.{}("{}")` in "{}/ManagedItems*.swift"), or in `notManaged` why they don\'t'.format(
-                          found[key][0], WHAT[key[0]], key[1], key[0], key[1], REGISTRY))
+                          found[key][0], WHAT[key[0]], key[1], key[0], key[1], REGISTRY)
+                      + (". If this is a message and not SQL, word it without “CREATE TABLE”" if key[0] == "table" else ""))
     for key in sorted(set(claims) - set(found)):
         errors.append('{}: the app no longer has {} “{}”; take it out of ManagedItems (or rename it there)'.format(
             claims[key][0], WHAT[key[0]], key[1]))
@@ -313,13 +351,15 @@ GOOD = {
     "Aere Browser/Persistence/Store.swift": '''
         // CREATE TABLE in_a_comment (id TEXT)
         /* CREATE TABLE /* nested */ in_a_block (id TEXT) */
-        let words = "no table: \\(make("CREATE")) TABLE of contents"
+        let words = "no table: \\(make("CREATE")) TABLE of contents", words = ["create", "table", "echo"]
         let sql = """
             CREATE TABLE notes (id TEXT PRIMARY KEY);
             CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(body);
             ALTER TABLE notes RENAME TO notes_v1; CREATE TABLE notes (id TEXT, title TEXT); DROP TABLE notes_v1;
             CREATE TABLE notes_v3 (id TEXT); DROP TABLE notes; ALTER TABLE notes_v3 RENAME TO notes;
             CREATE TEMP TABLE scratch (id TEXT);
+            CREATE TABLE old_trips (id TEXT); INSERT INTO notes SELECT id, '' FROM old_trips;
+            CREATE TABLE old_maps (id TEXT); DROP TABLE IF EXISTS "old_trips";
             """
         nonisolated enum SidebarItemKind: String, Sendable { case tab, folder }
         ''',
@@ -346,6 +386,7 @@ GOOD = {
         final class NoteRowView: NSView {}
         private struct Row { }  // class CommentRowView
         let text = "class StringRowView"
+        let later = "DROP TABLE old_maps"
         func make(_ row: NoteRowView) {}
         ''',
     "Aere Browser/Design/ManagedItems.swift": '''
@@ -361,13 +402,31 @@ GOOD = {
 STORE, SIDEBAR, LIBRARY = list(GOOD)[:3]
 NEW = "Aere Browser/Features/New.swift"
 BAD = [  # what it is, the file, the text to add (after a marker, or at the end), the words the one error must have
-    ("a new table", STORE, None, 'let q = "CREATE TABLE trips (id TEXT)"', ["stored table “trips”", "Store.swift:13"]),
+    ("a new table", STORE, None, 'let q = "CREATE TABLE trips (id TEXT)"', ["stored table “trips”", "Store.swift:15"]),
     ("a new virtual table in another file", NEW, None, 'let q = "create virtual table if not exists maps using fts5(a)"',
      ["stored table “maps”", "New.swift:1"]),
     ("a table in a package", "Aere AgentKit/Kit.swift", None, 'let q = #"CREATE TABLE "kit" (id TEXT)"#', ["stored table “kit”"]),
     ("a table in an interpolation", NEW, None, 'let q = "a \\(run("CREATE TABLE inner_one (id TEXT)")) b"', ["“inner_one”"]),
-    ("a table name made at run time", NEW, None, 'let q = "CREATE TABLE \\(name) (id TEXT)"', ["put together at run time"]),
-    ("a table name added on", NEW, None, 'let q = "CREATE TABLE " + name', ["put together at run time"]),
+    ("a table name made at run time", NEW, None, 'let q = "CREATE TABLE \\(name) (id TEXT)"', ["can't read which table", "New.swift:1"]),
+    ("a table name added on", NEW, None, 'let q = "CREATE TABLE " + name', ["can't read which table", "New.swift:1"]),
+    ("a comment before the name", NEW, None, 'let q = """\n  CREATE TABLE -- where to?\n  trips (id TEXT)\n  """',
+     ["stored table “trips”", "New.swift:2"]),
+    ("comments between the words", NEW, None, 'let q = "CREATE /* a */ TABLE IF NOT /* b */ EXISTS trips /* c */ (id TEXT)"',
+     ["stored table “trips”"]),
+    ("words joined by +", NEW, None, 'let q = "CREATE " + "TABLE " + "trips (id TEXT)"', ["stored table “trips”"]),
+    ("a name with a space", NEW, None, 'let q = "CREATE TABLE [my trips] (id TEXT)"', ["stored table “my trips”"]),
+    ("a quoted name with a space", NEW, None, 'let q = "CREATE TABLE \\"my trips\\" (id TEXT)"', ["stored table “my trips”"]),
+    ("a CREATE TABLE with no name", NEW, None, 'let q = "CREATE TABLE 7-trips (id TEXT)"', ["can't read which table"]),
+    ("a message", NEW, None, 'let q = "CREATE TABLE failed (no disk)"', ["stored table “failed”", "word it without"]),
+    ("a message with no bracket", NEW, None, 'let q = "CREATE TABLE failed: no disk"', ["word it without"]),
+    ("a table dropped to start over", NEW, None,
+     'let q = "CREATE TABLE trips (id TEXT)", add = "INSERT OR REPLACE INTO trips VALUES (?)", reset = "DROP TABLE trips"',
+     ["stored table “trips”"]),
+    ("a table dropped and made again", NEW, None, 'let q = "DROP TABLE IF EXISTS trips; CREATE TABLE trips (id TEXT)"',
+     ["stored table “trips”"]),
+    ("an entry whose table was dropped", "Aere Browser/Design/ManagedItems+More.swift", None, '\nlet x = [.table("old_trips")]',
+     ["no longer has the stored table “old_trips”"]),
+    ("a file that isn't UTF-8", NEW, None, b'let a = 1\nlet cafe = "caf\xe9"', ["New.swift:2", "isn't UTF-8"]),
     ("a new stored sidebar kind", STORE, "case tab, folder", ", easel", ["sidebar row kind “easel”"]),
     ("a new sidebar row", SIDEBAR, "case tab(Handle), folder(name: String, isExpanded: Bool)", ", board(id: UUID)",
      ["sidebar row kind “board”", "SidebarView.swift:5"]),
@@ -394,15 +453,17 @@ def self_test():
             for path, text in dict(GOOD, **changes).items():
                 full = os.path.join(root, path)
                 os.makedirs(os.path.dirname(full), exist_ok=True)
-                with open(full, "w", encoding="utf-8") as f:
-                    f.write(text)
+                with open(full, "wb") as f:
+                    f.write(text if isinstance(text, bytes) else text.encode("utf-8"))
             return check(root)[0]
 
     for error in run({}):
         problems.append("the made-up app should pass: " + error)
     for what, path, marker, added, words in BAD:
         text = GOOD.get(path, "")
-        if marker:
+        if isinstance(added, bytes):
+            text = added
+        elif marker:
             assert text.count(marker) == 1, marker
             text = text.replace(marker, marker + added)
         else:
