@@ -114,7 +114,7 @@ final class InkFeedLayer: CALayer {
         // Writing time τ sits at x = penX + speed·τ before the slide starts: from the left edge (already written)
         // to one full period ahead (written while the paper slides by one period, hidden right of the pen).
         let first = -Double((geometry.penX + geometry.lineWidth) / speed)
-        let last = period
+        let last = Self.period
         let step = Double(0.5 / speed)
         let path = CGMutablePath()
         var t = first
