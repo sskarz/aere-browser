@@ -55,7 +55,17 @@ nonisolated struct WebsiteAnswer: Equatable, Identifiable {
 
         /// What can be chosen, in menu order. `value` nil is how a site without an answer is treated: choosing it removes the
         /// answer.
-        var choices: [(value: String?, title: String)] {
+        var choices: [(value: String?, title: String)] { Self.choiceTable[self] ?? makeChoices }
+
+        /// (Perf, n6) Every kind's `choices`, made once: each answer's `title` reads them, for every website's summary on
+        /// every keystroke in Settings ▸ Websites' search field (zoom's thirteen were formatted each time).
+        private static let choiceTable: [Kind: [(value: String?, title: String)]] =
+            Dictionary(uniqueKeysWithValues: allCases.map { ($0, $0.makeChoices) })
+
+        /// (Perf, n6) Where the kind is in `allCases` (the order a website's answers are listed in).
+        static let rank: [Kind: Int] = Dictionary(uniqueKeysWithValues: allCases.enumerated().map { ($1, $0) })
+
+        private var makeChoices: [(value: String?, title: String)] {
             switch self {
             case .notifications, .camera, .microphone, .location: [(nil, "Ask"), ("on", "Allow"), ("off", "Block")]
             case .popups: [(nil, "Block and Notify"), ("off", "Block"), ("on", "Allow")]
@@ -106,9 +116,19 @@ nonisolated struct WebsiteEntry: Equatable {
     }
 
     func matches(_ query: String) -> Bool {
-        query.split(separator: " ").allSatisfy { word in
-            site.localizedCaseInsensitiveContains(word) || summary.localizedCaseInsensitiveContains(word)
-                || answers.contains { $0.host.localizedCaseInsensitiveContains(word) }
+        // (Perf, n6) The summary and each host (a URL parse) at most once per call, not once per word, and only when
+        // the word is looked for in them.
+        var summary: String?
+        var hosts: [String] = []
+        return query.split(separator: " ").allSatisfy { word in
+            if site.localizedCaseInsensitiveContains(word) { return true }
+            if summary == nil { summary = self.summary }
+            if summary!.localizedCaseInsensitiveContains(word) { return true }
+            for (index, answer) in answers.enumerated() {
+                if index == hosts.count { hosts.append(answer.host) }
+                if hosts[index].localizedCaseInsensitiveContains(word) { return true }
+            }
+            return false
         }
     }
 
@@ -121,9 +141,9 @@ nonisolated struct WebsiteEntry: Equatable {
             guard !site.isEmpty else { continue }
             entries[site, default: WebsiteEntry(site: site)].hasData = true
         }
-        let order = WebsiteAnswer.Kind.allCases
+        let rank = WebsiteAnswer.Kind.rank
         for site in entries.keys {
-            entries[site]?.answers.sort { (order.firstIndex(of: $0.kind)!, $0.origin) < (order.firstIndex(of: $1.kind)!, $1.origin) }
+            entries[site]?.answers.sort { (rank[$0.kind]!, $0.origin) < (rank[$1.kind]!, $1.origin) }
         }
         return entries.values.sorted {
             $0.answers.isEmpty == $1.answers.isEmpty ? $0.site < $1.site : !$0.answers.isEmpty
