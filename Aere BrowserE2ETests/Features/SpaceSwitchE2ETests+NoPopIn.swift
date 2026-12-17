@@ -66,7 +66,8 @@ extension SpaceSwitchE2ETests {
             guard !view.isHidden, view.alphaValue > 0.01 else { return }
             var id = view.accessibilityIdentifier()
             if id.hasPrefix("preview.") { id.removeFirst("preview.".count) }
-            if !id.isEmpty, !view.visibleRect.isEmpty {
+            // The keyboard's focus holder is a 1 pt invisible view (not drawn).
+            if !id.isEmpty, id != "aere.sidebarKeyboard", !view.visibleRect.isEmpty {
                 let n = seen[id, default: 0]
                 seen[id] = n + 1
                 let r = view.convert(view.bounds, to: root)
@@ -230,6 +231,8 @@ extension SpaceSwitchE2ETests {
 
     /// The probe (2026-12-17): every case above in one test, so one run lists every pop-in.
     func testSpaceSwitchShowsNothingPoppingIn() async throws {
+        // Every case reports, so one run lists every pop-in (the harness stops at the first failure otherwise).
+        continueAfterFailure = true
         try await scenario("NoPopIn.aiAndGroupTabs", .slideWarming, startsSession: true) { try await scenarioNoPopInWithAIAndGroupTabs() }
         try await scenario("NoPopIn.miniPlayer", .slideWarming, startsSession: true) { try await scenarioNoPopInWithTheMiniPlayer() }
         try await scenario("NoPopIn.nonPageTargets", .slideWarming, startsSession: true) { try await scenarioNoPopInOnNonPageTargets() }
