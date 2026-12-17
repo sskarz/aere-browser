@@ -15,7 +15,7 @@
             "type" : "string"
           },
           "timeout" : {
-            "description" : "seconds, default 90",
+            "description" : "seconds, default 50",
             "type" : "number"
           }
         },
