@@ -145,15 +145,16 @@ extension BrowserWindowController {
     func returnVideoForPush(showing target: Set<UUID>) {
         guard !target.isEmpty, !isAwayFromScreen, AereSettings.shared.autoPictureInPicture,
               let active = autoPictureInPicture.miniplayer.activeOrPendingItemID, target.contains(active) else { return }
-        autoPictureInPicture.update(displayed: Set(displayedItemIDs).union(target), workspace: workspace, enabled: true)
-        videoReturnedForPush = true
+        videoPushTarget = target
+        autoPictureInPicture.update(displayed: autoPictureInPictureShown, workspace: workspace, enabled: true)
     }
 
-    /// The slide that brought a video back was cancelled: what the window shows decides again.
+    /// The slide that brought a video back was cancelled, aborted or turned to the other side: what the window shows
+    /// decides again.
     func settleVideoAfterCancelledPush() {
-        guard videoReturnedForPush else { return }
-        videoReturnedForPush = false
-        autoPictureInPicture.update(displayed: isAwayFromScreen ? [] : Set(displayedItemIDs), workspace: workspace,
+        guard !videoPushTarget.isEmpty else { return }
+        videoPushTarget = []
+        autoPictureInPicture.update(displayed: autoPictureInPictureShown, workspace: workspace,
                                     enabled: AereSettings.shared.autoPictureInPicture)
     }
 

@@ -294,10 +294,8 @@ final class WebViewHostContainerView: NSView {
     private static func makePassive(_ view: NSView) {
         for sub in view.subviews where !(sub is WKWebView) {
             let id = sub.accessibilityIdentifier()
+            // Only the accessibility id: a divider seeds its hand-drawn line from its own `identifier`.
             if !id.isEmpty, !id.hasPrefix("preview.") { sub.setAccessibilityIdentifier("preview." + id) }
-            if let raw = sub.identifier?.rawValue, !raw.isEmpty, !raw.hasPrefix("preview.") {
-                sub.identifier = NSUserInterfaceItemIdentifier("preview." + raw)
-            }
             sub.setAccessibilityElement(false)
             (sub as? NSControl)?.refusesFirstResponder = true
             makePassive(sub)

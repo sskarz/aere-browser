@@ -46,7 +46,7 @@ extension BrowserWindowController {
     func projectPageKey(for spaceID: UUID) -> ProjectPageSnapshot.Key? {
         guard let project = AereProjects.openProject(in: spaceID) else { return nil }
         var chats: [String] = []
-        for chat in ProjectSpaces.allChats where chat.projectSpaceID == spaceID {
+        for chat in ProjectSpaces.allChats where chat.projectSpaceID == project {  // a chat names its project's id
             switch chat.phase {
             case .idle, .ready, .resting, .closed, .failed: break
             default: return nil  // working: its page changes while away

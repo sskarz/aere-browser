@@ -55,8 +55,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var projectPageSnapshots: [UUID: ProjectPageSnapshot] = [:]
     /// Seconds the last picture took (tests, metric).
     var lastProjectPageSnapshotSeconds: TimeInterval = 0
-    /// (2026-12-17) A slide's claim brought the target's video back from the miniplayer (`returnVideoForPush`).
-    var videoReturnedForPush = false
+    /// (2026-12-17) What a slide's claim counts as shown besides the window's own selection: the target's tabs, when
+    /// it brought the target's video back from the miniplayer (`returnVideoForPush`). Empty otherwise.
+    var videoPushTarget: Set<UUID> = []
+    /// What auto picture in picture counts as on screen: nothing while away, else the shown tabs (plus a slide's target
+    /// whose video came back for it). Every update goes through this, so one made during the slide keeps the video.
+    var autoPictureInPictureShown: Set<UUID> {
+        isAwayFromScreen ? [] : Set(displayedItemIDs).union(videoPushTarget)
+    }
     /// The Space whose project page a slide's claim already pictured (`performSwitch` then takes none at landing).
     var projectPageCapturedAtClaim: UUID?
     /// (2026-12-16) Chats outside projects this window closed (⌘W, the strip's ×), newest last: ⇧⌘T on the Agents side
@@ -1815,7 +1821,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (2026-12-12) The agent monitor hides while the person looks at that agent's page, and comes back after.
         AgentMonitorController.shared.selectionDidChange()
         updateMediaControls()
-        autoPictureInPicture.update(displayed: isAwayFromScreen ? [] : Set(displayedItemIDs), workspace: workspace,
+        autoPictureInPicture.update(displayed: autoPictureInPictureShown, workspace: workspace,
                                     enabled: AereSettings.shared.autoPictureInPicture)
         // (2026-12-14) A pop-out that just started shows on the card (Close Miniplayer) at once.
         if autoPictureInPicture.miniplayer.activeOrPendingItemID != nil { updateMediaControls() }

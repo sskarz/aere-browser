@@ -167,6 +167,7 @@ final class SpaceSlideController: NSObject {
             return
         }
         tearDownVisuals()
+        owner?.settleVideoAfterCancelledPush()  // the other side: a video brought back for this one is out of sight
         direction = wanted
         guard let space = owner?.swipeTarget(wanted) else { return }
         buildPreview(for: space)
@@ -345,6 +346,7 @@ final class SpaceSlideController: NSObject {
         let hadPreview = preview != nil
         tearDownVisuals()
         owner?.settleVideoAfterCancelledPush()
+        owner?.projectPageCapturedAtClaim = nil
         defer { if hadPreview { schedulePreviewPreparation() } }
         progress = 0
         direction = 0
@@ -372,7 +374,7 @@ final class SpaceSlideController: NSObject {
             owner.rootView.container.suppressNextTabBlend = pageShown
             // The target covers the card and what left is back behind it before the page moves in.
             owner.rootView.container.coverCardForLanding()
-            owner.videoReturnedForPush = false  // the landing's own update decides from here
+            owner.videoPushTarget = []  // the landing's own update decides from here
             owner.performSwitch(to: id)
             // (2026-12-17) A project's page comes up now, under the picture of it that slid in.
             owner.showProjectPageNow()

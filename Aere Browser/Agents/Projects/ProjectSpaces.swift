@@ -428,9 +428,12 @@ enum ProjectSpaces {
         model.side = ProjectSides.side(of: space.id)
         model.agentKinds = availableKinds.map { kinds in AgentThreadCommand.aliases.map(\.kind).filter { kinds.contains($0) } }
         // (Review) Without creating a pane controller in every window that shows a project.
-        let shownChat = browser.isAgentPaneOpen ? browser.agentPaneController.chat : nil
-        let panelThread = browser.projectPageThread
-        let selected = browser.isShowingAgentChat ? nil : browser.selectedItemID
+        // (2026-12-17) The slide's preview of another Space that opens on its project's page: what that page shows, not
+        // this Space's chat, thread or selection.
+        let previewsPage = space.id != browser.currentSpaceID && browser.showsProjectPage(space)
+        let shownChat = previewsPage ? nil : browser.isAgentPaneOpen ? browser.agentPaneController.chat : nil
+        let panelThread = previewsPage ? nil : browser.projectPageThread
+        let selected = previewsPage ? space.selectedItemID : browser.isShowingAgentChat ? nil : browser.selectedItemID
         var waiting = 0
         // (Perf) Each project's inbox is gathered once here: the count and the Tabs side's answer card both read it.
         // (2026-12-16) Only what asks something of the person (`attention`).
