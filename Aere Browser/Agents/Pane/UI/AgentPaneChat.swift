@@ -3078,8 +3078,10 @@ final class AgentPaneChat {
     }
 
     /// (Agent experience PR D) A chat ready with `client`, without starting an agent (the unit tests have no workspace).
-    func becomeReadyForTests(_ client: any AgentChatClient) {
+    /// `info` stands in for what the agent's start would say (how it steers, for the queue tests).
+    func becomeReadyForTests(_ client: any AgentChatClient, info: AgentChatAgentInfo? = nil) {
         attach(client)
+        if let info { agentInfo = info }
         setPhase(.ready)
     }
 

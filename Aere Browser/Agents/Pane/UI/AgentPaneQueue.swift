@@ -30,6 +30,7 @@
 
 import AppKit
 import Foundation
+import AereAgentKit
 
 /// When a message written during a turn reaches the agent.
 enum AgentPaneQueueDelivery: Equatable {
@@ -291,7 +292,7 @@ final class AgentPaneQueueView: FlippedDrawnView {
     }
 
     private final class RowView: NSView {
-        let tag = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10, weight: .semibold), swatch: .inkFaint, selectable: false)
+        let badge = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10, weight: .semibold), swatch: .inkFaint, selectable: false)
         let text = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12), swatch: .inkSecondary, selectable: false)
         let sendNow = AgentPaneLinkButton(frame: .zero)
         let edit = AgentPaneLinkButton(frame: .zero)
@@ -301,7 +302,7 @@ final class AgentPaneQueueView: FlippedDrawnView {
         init(row: Row, index: Int) {
             self.row = row
             super.init(frame: .zero)
-            for field in [tag, text] {
+            for field in [badge, text] {
                 field.maximumNumberOfLines = 1
                 field.lineBreakMode = .byTruncatingTail
                 field.cell?.truncatesLastVisibleLine = true
@@ -323,7 +324,7 @@ final class AgentPaneQueueView: FlippedDrawnView {
 
         func apply(_ row: Row) {
             self.row = row
-            tag.stringValue = row.tag
+            badge.stringValue = row.tag
             let files = row.files == 0 ? "" : (row.files == 1 ? "  · 1 file" : "  · \(row.files) files")
             text.stringValue = AgentAttentionCaption.singleLine(row.text, limit: 300) + files
             text.setAccessibilityValue(row.text)
@@ -333,8 +334,8 @@ final class AgentPaneQueueView: FlippedDrawnView {
 
         override func layout() {
             super.layout()
-            let tagWidth = ceil((tag.stringValue as NSString).size(withAttributes: [.font: tag.font as Any]).width) + 6
-            tag.frame = NSRect(x: 0, y: 4, width: tagWidth, height: 15)
+            let tagWidth = ceil((badge.stringValue as NSString).size(withAttributes: [.font: badge.font as Any]).width) + 6
+            badge.frame = NSRect(x: 0, y: 4, width: tagWidth, height: 15)
             var right = bounds.width
             if row.held {
                 for button in [remove, edit, sendNow] {
