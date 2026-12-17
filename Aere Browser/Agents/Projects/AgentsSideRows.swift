@@ -2,7 +2,7 @@
 //  AgentsSideRows.swift
 //  Aere Browser
 //
-//  (Agents redesign PR 3, 2026-12-14) The rows of a Space's Agents side: "+ New chat ⌘N", a project (its stamp, name,
+//  (Agents redesign PR 3, 2026-12-14) The rows of a Space's Agents side: "+ New chat", a project (its stamp, name,
 //  a red count when a thread needs the person, and on the open one its ··· menu), a chat outside projects (its agent's
 //  logo, title, how long ago), a finished thread, "Archived · N". Notebook style, light and dark.
 //

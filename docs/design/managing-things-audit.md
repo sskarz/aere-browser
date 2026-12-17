@@ -41,7 +41,7 @@ Status: H = can't be done at all, M = possible but inconsistent, L = polish. Eac
 | Project folders, allowed-without-asking rules | No Undo (`ProjectContextView.swift:375`, :136) | M | Undo toast |
 | Own copies / kept copies (`~/.aere/copies`, `~/.aere/kept`) | Listed nowhere after the toast (`ProjectDeletion.swift:339`) | M | "Saved copies" in Settings ▸ AI Agents: Show in Finder, Remove… (confirm) |
 | Site grants, API keys, allowed clients | Three confirm styles (`S/AgentsSitesSection.swift:221`, `S/Accounts/AgentKeysSection.swift:353`, `AgentsAllowedClientsSection.swift:65`) | L | Shared confirm, right-click |
-| "New chat ⌘N" label | ⌘N opens a window (`ProjectSectionView.swift:64,114`, `ShortcutBindings.swift:207`) | M | Show the real shortcut |
+| "New chat ⌘N" label | ⌘N opens a window (`ProjectSectionView.swift:64,114`, `ShortcutBindings.swift:207`) | M | Fixed (beta 34 fixes): the hint is gone |
 | Chat as a tab row | No right-click (`Features/Sidebar/SidebarView.swift:713-718`, `BWC:2338`) | Done | Open Chat, Close Chat, Delete Chat… (`agentChatTabItemMenu`), with PR 155's question and Undo |
 | Agents side rows | No ⌫ / Return on projects, threads, chats, artifacts, comments, project folders, rules, keys, sites, allowed agents, connected agents, agents at work; no right-click on comments, rules, connected agents, agents at work | M | `ItemRowKeys` + `ItemMenu` |
 | Activity log, ChatGPT sign-out | Their own "press twice" (`S/AgentsAuditSection.swift:76`, `S/Accounts/AgentAccountsSectionView.swift:267`) | L | Shared confirm |

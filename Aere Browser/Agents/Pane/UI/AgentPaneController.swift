@@ -1155,7 +1155,7 @@ final class AgentPaneController {
         }
         let place = workplace ?? (resume != nil ? Self.workplace(forResumedFolder: resume?.cwd) : nextWorkplace)
         let chat = AgentPaneChat(choice: choice, model: model ?? choice.models.first, resume: resume,
-                                 resumeIsLastChat: resumeIsLastChat, workplace: place)
+                                 resumeIsLastChat: resumeIsLastChat, workplace: place, isProjectChat: project != nil)
         if isNewChatBox, let carried = carriedAttachments {
             // (PR 2 review) Files added to the box before it started again come along (moved, never read again).
             chat.attachments.adopt(carried)
@@ -1251,6 +1251,16 @@ final class AgentPaneController {
         guard let cwd, AgentWorkplaceMemory.isFolder(cwd) else { return .none }
         let url = URL(fileURLWithPath: cwd, isDirectory: true)
         if AgentChatResumeFolder.isAereChatFolder(url.standardizedFileURL) { return .none }
+        // (Beta 34 fix) The chat's own copy is still there (the usual case after a relaunch): it is that project's own
+        // copy again, as before the relaunch, not "a folder" named after the copy ("claude-code-7763 · in this folder"
+        // under the chat's name). No base commit is known, so closing it keeps its branch.
+        let copy = url.standardizedFileURL
+        if AgentWorktrees.isAereCopy(copy), let project = AgentWorkplaceMemory.project(ofCopy: copy) {
+            var place = AgentChatWorkplace.ownCopy(of: project)
+            place.copy = copy
+            place.branch = "aere/\(AgentWorktrees.slug(copy.lastPathComponent, fallback: "copy"))"
+            return place
+        }
         return .sameFolder(url)
     }
 

@@ -69,7 +69,6 @@ nonisolated extension ManagedItems {
             gaps: [
                 .init(need: .rename, part: 5, auditRow: "Plain chat rename"),
                 .init(need: .menu, part: 5, auditRow: "Recent chats / History menu"),
-                .init(need: .open, part: 5, auditRow: "\"New chat ⌘N\" label"),
                 .init(need: .keys, part: 5, auditRow: "Agents side rows")
             ]
         ),

@@ -272,7 +272,7 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
     5 Project: remove, keys
     5 Thread: close, menu, rename, remove, keys
     5 Coordinator chat: remove
-    5 Agent chat: rename, menu, open, keys
+    5 Agent chat: rename, menu, keys
     5 Report of a thread: find, remove
     5 Artifact: rename, menu, keys
     5 Version of an artifact: remove
