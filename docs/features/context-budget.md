@@ -10,7 +10,9 @@ alone would, beyond Aere's tools themselves, and never breaks the harness's prom
 |---|---|---|---|
 | Browser tools (`AgentMCPTools`, 21) | every request of every Aere chat | ≈ 1,800 tokens | fixed text; sorted JSON keys; one list per connection |
 | Project tools (`ProjectMCPTools`) | every request of a project chat | coordinator ≤ 1,350, thread ≤ 850 (+ ask_person ≤ 300 for agents without their own question tool) | as above; the set depends only on the chat's role |
-| Server `instructions` (+ the role) | every request (harnesses put it in the system prompt) | base ≤ 250, role ≤ 250 | fixed per connection (sent once at `initialize`) |
+| Project `memory` tool ([project-memory.md](project-memory.md)) | every request of a project chat | ≤ 300 | as above |
+| Server `instructions` (+ the role) | every request (harnesses put it in the system prompt) | base ≤ 250, role ≤ 290 (2026-12-17: + one sentence asking for `view /memories`) | fixed per connection (sent once at `initialize`) |
+| Project memory index | one `memory view /memories` call per chat (a tool result) | ≤ 25 KB index + the note list | appended, never in a prompt |
 | `aere-projects` skill description | every session of that agent on the Mac, in Aere or not | ≤ 320 characters | changes only when Aere updates |
 | `aere-projects` skill body | only when the agent opens the skill | ≈ 1,500 tokens | the agent's own skill loading |
 | Thread notes to the coordinator | one appended user turn per batch | six notes ≤ 800 tokens | appended at the end, never edits earlier text |

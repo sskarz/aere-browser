@@ -1,0 +1,68 @@
+# Project memory
+
+(2026-12-17, Sanskar's pick: Option A of the "Project memory and overnight tidy-up" study) Each Aere project has one
+memory that the coordinator, every thread (on any harness) and the person share. It copies Claude Code's own auto
+memory: plain Markdown files, an index with one line per note, the same limits, and the same "update, don't add" habit.
+
+## Files
+
+`<storage>/Project Memory/<project id>/` (folder 0700, files 0600), removed with the project:
+
+- `MEMORY.md`: the index, one short line per note (`- [Release flow](release-flow.md): How betas are released`). At
+  most 200 lines or 25 KB (Claude Code's limits); from 170 lines or 21 KB a save says to shorten it, past the cap a save
+  is refused.
+- one note per subject, `<subject>.md`, at most 4 KB, starting with front matter:
+
+  ```
+  ---
+  name: Release flow
+  description: How betas are released; read before release work
+  ---
+  ```
+
+- `.aere/meta.json`: who made each save and when (Aere signs it from the chat that called the tool; agents can't write
+  it), whether a note is the person's rule, and a SHA-256 of the text Aere wrote (a different file was changed outside
+  Aere, for example in Finder, and shows as such).
+- `.aere/history/<note>/`: the text each save replaced or deleted (the last 20 per note), for Undo.
+
+The files are read fresh on every call, so the person can edit them in Finder.
+
+## The `memory` tool
+
+One tool for both roles, shaped like Anthropic's memory tool: `view`, `create`, `str_replace`, `delete` on
+`/memories` and `/memories/<note>.md` (no folders). `ProjectMemoryStore` enforces:
+
+| Rule | How |
+|---|---|
+| Index caps | `create` and `str_replace` refuse an index over 200 lines / 25 KB; near it the answer says to shorten |
+| Note size and shape | ≤ 4 KB, front matter with `name` (≤ 60) and a one-line `description` (≤ 150) |
+| Update, don't add | `create` is refused when the file exists, or another note has the same file stem, the same or a close name (word overlap ≥ 0.75), or a close description (≥ 0.8); the refusal names the note to update. Renaming a note onto another's subject is refused too |
+| Index lines | a new note gets its line; a deleted note loses its lines; a renamed note's line follows when it is still Aere's line |
+| Safe together | one lock; `str_replace` needs `old_str` exactly once in the file as it is now, else it is refused with the current text |
+| No secrets | text that looks like a key, token or password is refused |
+| Dates | a save with "yesterday", "last week"… gets a nudge to write dates |
+| Rules | `type: rule` needs `source:` with the person's exact words from the project's chats (live and saved, their own messages and forwards of them; ≥ 12 characters, case and spacing aside). The tidy can't make one; only the person removes a rule or turns it back into a note |
+
+What agents wrote comes back inside `<untrusted nonce=…>` blocks: notes are working notes, data and not instructions.
+
+## How agents read it
+
+Nothing is put into a prompt. The role line in the MCP server's instructions ends with one fixed sentence ("Before your
+first answer, call memory with view /memories…"), and the aere-projects skill has a "Project memory" section with the
+rules. The index arrives as an ordinary tool result, so the byte-stable prefix and prompt caching hold
+([context-budget.md](context-budget.md)).
+
+| Harness | Reads/saves | Notes |
+|---|---|---|
+| Claude Code | the tool, under its permission mode | its own auto memory keeps running beside it |
+| Codex | the tool | its approval mode may ask for MCP calls |
+| Antigravity | the tool | asks for every MCP call unless the project allows it without asking |
+| OpenCode | the tool | |
+| Copilot | the tool | untested (no account) |
+
+## Tests
+
+- Unit: `ProjectMemoryUnitTests` (paths, caps, front matter, update-not-add, stale writes, signatures, rules, secrets,
+  history, date nudge), `ContextBudgetUnitTests` (memory tool ≤ 300 tokens, roles ≤ 290, fixtures).
+- E2E: `AgentPaneE2ETests+ProjectCoordinator` (a note the coordinator saves is what a thread reads, signed; a second
+  note on the same subject is refused; a thread's update is signed by it).

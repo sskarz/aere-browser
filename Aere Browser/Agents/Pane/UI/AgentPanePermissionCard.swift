@@ -286,7 +286,7 @@ enum AgentPanePermissionText {
             return Set((schema?["properties"] as? [String: Any] ?? [:]).keys)
         }
         var all: [String: Set<String>] = [:]
-        for name in ProjectMCPTools.coordinatorTools + ProjectMCPTools.threadTools + [ProjectMCPTools.askTool] {
+        for name in ProjectMCPTools.coordinatorTools + ProjectMCPTools.threadTools + [ProjectMCPTools.askTool, ProjectMemoryTool.name] {
             all[name] = keys(ProjectMCPTools.definition(name))
         }
         for name in ArtifactMCPTools.artifactTools + [ArtifactMCPTools.statusTool] {
@@ -447,6 +447,16 @@ enum AgentPanePermissionText {
         case "read_artifact":
             return "wants to read " + ((arguments["artifact"] as? String).map { AgentAttentionCaption.singleLine($0, limit: 12) } ?? "an artifact")
         case ArtifactMCPTools.statusTool: return "wants to set its status line"
+        case ProjectMemoryTool.name:
+            // (Project memory) Which note, in words.
+            let path = (arguments["path"] as? String).map { AgentAttentionCaption.singleLine($0, limit: 60) } ?? ""
+            let note = path.hasSuffix(".md") ? " " + (path.components(separatedBy: "/").last ?? path) : ""
+            switch (arguments["command"] as? String ?? "").lowercased() {
+            case "create": return "wants to save a note\(note) in the project's memory"
+            case "str_replace": return "wants to update\(note.isEmpty ? " a note" : note) in the project's memory"
+            case "delete": return "wants to remove\(note.isEmpty ? " a note" : note) from the project's memory"
+            default: return note.isEmpty ? "wants to read the project's memory" : "wants to read\(note) in the project's memory"
+            }
         case "navigate": return "wants to open a page in Aere"
         case "read", "page": return "wants to read the page in Aere"
         case "screenshot": return "wants to take a screenshot in Aere"
@@ -484,6 +494,9 @@ enum AgentPanePermissionText {
             return string("text") ?? ""
         case "ask_coordinator":
             return string("question") ?? ""
+        case ProjectMemoryTool.name:
+            // What would be saved (the new text), not the call's JSON.
+            return string("new_str") ?? string("file_text") ?? ""
         case "navigate":
             return string("url") ?? (arguments.isEmpty ? "" : readable(arguments, limit: 240))
         case "propose_threads":
