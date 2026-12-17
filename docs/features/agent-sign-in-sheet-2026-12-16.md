@@ -28,6 +28,15 @@ OpenCode's server). Only a finished sign-in clears the row's "Signed out".
 - Antigravity terms §6: third-party UI over ACP with the unmodified agy and its own Google sign-in is allowed; token
   reuse is not. Google's "Make sure that you downloaded this app from Google" page is Google's usual check for agy.
 
+## What the real agents do (checked 2026-12-16 on the Mac mini)
+
+- agy 1.5.29 also lists `agent-platform` (Gemini Enterprise). It opens no page and fails without a Google Cloud project, so
+  it is a button only when `GOOGLE_CLOUD_PROJECT` is set. agy has no `auth.status`, so "You're signed in" names no account.
+- claude-agent-acp 0.117.1 starts a chat while signed out and answers "Authentication required" only to the first message.
+  The pane then says the same as for a failed start, with the Settings link; the row stays "Signed out" until a message is
+  answered or the sheet finishes (`AgentPaneSignInMemory.messageNeedsSignIn`).
+- Both login programs work over pipes, without a terminal.
+
 ## Code and tests
 
 - `Aere AgentKit/AgentSignIn.swift` (`AgentACPSignIn`, `AgentLoginCommand`), `Aere AgentKit/OpenCodeSignIn.swift`.

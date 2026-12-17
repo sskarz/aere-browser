@@ -1045,7 +1045,7 @@ final class AgentPaneChat {
             if let why = exitedWhileStarting { throw AgentChatError.launchFailed(why) }
             // (2026-12-13) The chooser's big card and its "Signed out" line (only for a chat that really started).
             AgentPaneLastAgent.save(choice.kind)
-            AgentPaneSignInMemory.set(choice.kind, needsSignIn: false)
+            AgentPaneSignInMemory.chatStarted(choice.kind)
             wokenForMessage = false
             hasBeenReady = true
             setPhase(.ready)
@@ -1514,7 +1514,7 @@ final class AgentPaneChat {
         finishActivity()
         settleTurnTools(failed: reason != .endTurn)
         switch reason {
-        case .endTurn: break
+        case .endTurn: AgentPaneSignInMemory.set(choice.kind, needsSignIn: false)   // It answered, so it's signed in.
         case .cancelled: appendEntry(.notice(text: "Stopped.", isProblem: false))
         case .refusal: appendEntry(.notice(text: "The agent declined.", isProblem: true))
         case .maxTokens, .maxTurnRequests: appendEntry(.notice(text: "The agent hit its limit for one turn.", isProblem: true))
@@ -1537,7 +1537,15 @@ final class AgentPaneChat {
         guard phase == .running else { return }
         finishActivity()
         settleTurnTools(failed: true)
-        let text = Self.describe(error, agent: choice.displayName)
+        let text: String
+        if case .notSignedIn = error as? AgentChatError, choice.kind != .opencode {
+            // (2026-12-16) Claude Code starts signed out and says "Authentication required" only now: the same plain line
+            // and Settings link as a start that failed for it. (OpenCode's is about a key: its own words say which.)
+            AgentPaneSignInMemory.messageNeedsSignIn(choice.kind)
+            text = Self.signedOutLine(choice.displayName)
+        } else {
+            text = Self.describe(error, agent: choice.displayName)
+        }
         // The agent often reports the same error twice (an error event, then the failed turn): show it once.
         var repeated = false
         if case .notice(let last, true)? = entries.last?.kind {

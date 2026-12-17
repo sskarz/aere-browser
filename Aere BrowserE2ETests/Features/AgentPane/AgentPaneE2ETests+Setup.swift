@@ -56,6 +56,41 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panes.chats.count, 1, "the failed empty chat closed")
     }
 
+    /// (2026-12-16) Claude Code starts a chat while signed out and says "Authentication required" only when it gets a
+    /// message: the same plain line and Settings link, and Settings offers Sign in… until it answers a message (a new chat
+    /// that merely starts proves nothing).
+    func testAgentThatTurnsOutSignedOutAtTheFirstMessageSaysToSignIn() async throws {
+        let rig = paneRig()
+        rig.launcher.choiceList = [
+            AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: []),
+        ]
+        var opened = 0
+        AgentPaneController.testOpensSettings = { opened += 1 }
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        XCTAssertTrue(panePressShortcut(in: window))
+        let ready = await waitUntil(timeout: 5) { panes.chat?.phase == .ready }
+        XCTAssertTrue(ready, "\(String(describing: panes.chat?.phase))")
+        let chat = try XCTUnwrap(panes.chat)
+        chat.send("[signed-out] hello", context: [], contextNames: nil)
+        let said = await waitUntil(timeout: 5) {
+            chat.phase == .ready && self.paneTranscriptText(controller).contains("Claude Code isn't signed in. Sign in from Settings ▸ AI Agents")
+        }
+        XCTAssertTrue(said, paneTranscriptText(controller))
+        XCTAssertFalse(paneTranscriptText(controller).contains("Authentication required"))
+        XCTAssertTrue(AgentPaneSignInMemory.signedOutInSettings.contains(.claude), "Settings offers its sign-in")
+        let entry = try XCTUnwrap(chat.entries.last)
+        window.layoutIfNeeded()
+        paneClick(try paneFind("aere.agentPane.notice.\(entry.id).settings", in: window), in: window)
+        XCTAssertEqual(opened, 1)
+
+        AgentPaneSignInMemory.chatStarted(.claude)
+        XCTAssertTrue(AgentPaneSignInMemory.signedOutInSettings.contains(.claude), "a chat that only started isn't proof")
+        chat.send("hello", context: [], contextNames: nil)
+        let cleared = await waitUntil(timeout: 5) { !AgentPaneSignInMemory.signedOutInSettings.contains(.claude) }
+        XCTAssertTrue(cleared, "an answered message is")
+    }
+
     /// Finishing onboarding with agents on finishes the setup of agents already on the Mac, never installs new ones.
     func testOnboardingSetsUpAgentsAlreadyHereOnly() async throws {
         let rig = paneRig(agentsOn: false)

@@ -229,6 +229,7 @@ final class FakePaneChatClient: AgentChatClient {
         prompts.append(content)
         cancelled = false
         guard case .text(let message)? = content.first else { return .endTurn }
+        if message.contains("[signed-out]") { throw AgentChatError.notSignedIn("Authentication required") }
         if message.contains("[markdown]") {
             let text = Self.sampleMarkdown
             var index = text.startIndex
