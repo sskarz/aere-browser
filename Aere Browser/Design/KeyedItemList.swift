@@ -52,6 +52,14 @@ class KeyedItemView: ScribbleDrawnView {
         if event.clickCount == 2, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty { (onRename ?? onOpen)?() }
     }
 
+    /// Puts the row round `rect` of its list view with room for the focus line, and lets what is in it keep the list view's own
+    /// coordinates (for a list that lays its labels and buttons out itself).
+    func cover(_ rect: NSRect, outset: NSSize = NSSize(width: 8, height: 3)) {
+        frame = rect.insetBy(dx: -outset.width, dy: -outset.height)
+        setBoundsOrigin(frame.origin)
+        if list?.mark.superview === self { list?.mark.mark(self) }
+    }
+
     override func becomeFirstResponder() -> Bool {
         list?.mark.mark(self)
         // (A row of a list just made again has no place yet.)

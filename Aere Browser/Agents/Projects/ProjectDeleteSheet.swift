@@ -5,7 +5,8 @@
 //  (Agent experience PR B) The "Delete “Aere Site”?" sheet (`aere.projectDelete`, 440 pt; mockup 10-DeleteProject):
 //  the project's stamp and the question; "THIS DELETES" with exact counts and "THIS KEEPS", each line with a mark;
 //  in warning ink, the threads that are working; the copies with uncommitted changes and "Keep these copies (moved to
-//  ~/.aere/kept)" (`aere.projectDelete.keepCopies`, on); Cancel (Esc) and Delete project (red,
+//  ~/.aere/kept)" (`aere.projectDelete.keepCopies`, on); (managing things) it comes up only when Undo can't bring everything
+//  back or there are such copies; Cancel (Esc) and Delete project (red,
 //  `aere.projectDelete.confirm`). No typing of the name: the 8 s Undo makes a slip recoverable.
 //
 
@@ -84,7 +85,7 @@ final class ProjectDeleteSheetView: FlippedDrawnView {
             ScribbleLabels.identify(label, "aere.projectDelete.deletes.\(index)", label: text)
             return label
         }
-        keepLines = ProjectDeletion.Summary.keeps.enumerated().map { index, text in
+        keepLines = summary.keeps.enumerated().map { index, text in
             let label = ScribbleLabels.body(text, size: 13, swatch: .ink)
             ScribbleLabels.identify(label, "aere.projectDelete.keeps.\(index)", label: text)
             return label

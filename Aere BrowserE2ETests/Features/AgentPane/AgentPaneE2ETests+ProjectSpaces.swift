@@ -175,8 +175,6 @@ extension AgentPaneE2ETests {
         window.layoutIfNeeded()
         let projectRow = try XCTUnwrap(driver.findView(identifier: "aere.agents.project.0", in: window))
         XCTAssertEqual(projectRow.accessibilityValue() as? String, "1 need you", "(PR 97 review) the project row counts it")
-        let menu = controller.projectInboxMenu(for: space.id)
-        XCTAssertTrue(menu.items.contains { $0.title.hasPrefix("Needs you: may I") || $0.title.hasPrefix("Needs you:") })
         await paneSnapshot(window, "project-space-needs-you-light")
         asking.answerPermission(requestID: asking.pendingPermission?.id, optionID: "allow")
         _ = await paneWaitTurn(controller)
@@ -195,9 +193,7 @@ extension AgentPaneE2ETests {
         inbox = ProjectSpaces.inbox(in: space.id)
         XCTAssertEqual(inbox.map(\.kind), [.review])
         XCTAssertEqual(asking.projectSpaceID, space.id)
-        let inboxMenu = controller.projectInboxMenu(for: space.id)
-        let item = try XCTUnwrap(inboxMenu.item(withIdentifier: "aere.menu.inbox.0"))
-        inboxMenu.performActionForItem(at: inboxMenu.index(of: item))
+        controller.openProjectThread(try XCTUnwrap(inbox.first?.chat))
         _ = await waitUntil(timeout: 2) { panes.chat === asking }
         XCTAssertFalse(asking.hasUnseenFinish, "opened: no longer waiting to be looked at")
         XCTAssertTrue(ProjectSpaces.inbox(in: space.id).isEmpty)
@@ -205,8 +201,8 @@ extension AgentPaneE2ETests {
         // Muting: no system notification from its threads (the inbox still lists them).
         ProjectSpaces.setMuted(space.id, true)
         if let session = asking.openSessionID { XCTAssertTrue(AgentAttentionSignals.isMuted(session)) }
-        let muteItem = controller.projectInboxMenu(for: space.id).item(withIdentifier: "aere.menu.muteProject")
-        XCTAssertEqual(muteItem?.title, "Unmute this project")
+        let muteItem = controller.projectMenu(space.id)?.item(withIdentifier: "aere.menu.muteProject")
+        XCTAssertNotNil(muteItem)
     }
 
     /// (#1960, beta 25; PR 97 review) What needs the person shows as a count on the project's row, only while something

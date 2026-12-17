@@ -436,6 +436,9 @@ final class FakePaneLauncher: AgentPaneLaunching {
     var holdsStart = false
     /// (Session history) The earlier chats each kind's clients list (none: the agent can't list or reopen).
     var historyByKind: [AgentPaneAgentKind: [AgentChatSessionSummary]] = [:]
+    /// Claude as it is: it lists, reopens and deletes its own chats. (Without a history the fake can do none of it, so a delete
+    /// asks first, as its chat couldn't go on after Undo, and says that the agent keeps its copy.)
+    func claudeKeepsSessions() { historyByKind[.claude] = historyByKind[.claude] ?? [] }
     var replay: [String: [(user: String, agent: String)]] = [:]
     /// (2026-12-16) Agents whose clients can't delete their sessions; the sessions any client was asked to delete.
     var keepsSessionsKinds: Set<AgentPaneAgentKind> = []

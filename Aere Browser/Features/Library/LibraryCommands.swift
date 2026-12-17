@@ -594,8 +594,9 @@ extension BrowserWindowController {
             self.dismissOverlay()
             self.openArtifactTab(entry.id)
         }
-        actions.artifactMenu = { [weak self] entry in self?.artifactCardMenu(entry.id) }
-        actions.deleteArtifact = { [weak self] entry, place in self?.deleteArtifactAsking(entry.id, at: place) }
+        actions.artifactMenu = { [weak self] entry, rename in self?.artifactItemMenu(entry.id, rename: rename)?.build() }
+        actions.renameArtifact = { [weak self] entry, name in self?.renameArtifact(entry.id, to: name) }
+        actions.deleteArtifact = { [weak self] entry in self?.deleteArtifact(entry.id) }
         actions.artifactPicture = { entry in AereArtifacts.artifact(entry.id).flatMap(ArtifactLook.picture) }
         actions.captureFile = { [weak self] record in
             self?.workspace.captures?.fileURL(profileID: record.profileID, id: record.id) ?? URL(fileURLWithPath: "/dev/null")

@@ -207,6 +207,8 @@ nonisolated struct AgentConnectTargetStatus: Codable, Sendable, Hashable {
     /// The agent's program or config folder was found.
     var isInstalled: Bool
     var isConnected: Bool
+    /// Not connected, but an entry, a skill or a key of Aere's is still there (the entry was deleted by hand, say).
+    var hasLeftovers = false
 }
 
 /// Settings ▸ Agents' way to the one-click setup. Nothing is written before `apply` (called only after the user
@@ -221,4 +223,7 @@ protocol AgentConnecting: AnyObject {
     /// Whether Aere's skill (and its `aere` wrapper) is already in `target`'s skills folder. Settings ▸ Agents installs it
     /// by itself for a connected agent that lacks it, so nobody has to press "Install skill".
     func hasSkill(for target: AgentConnectTarget) async -> Bool
+    /// Takes out what Connect put in: Aere's own entry in the agent's settings, its skills and its keys. Everything else stays.
+    /// Throws when the entry couldn't go; returns what the person should know about a skill (it couldn't go, or is in the Trash).
+    func disconnect(_ target: AgentConnectTarget) async throws -> String?
 }

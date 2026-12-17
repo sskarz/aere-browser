@@ -2,7 +2,7 @@
 //  ManagedItems+Agents.swift
 //  Aere Browser
 //
-//  (Managing things) What the Agents side and Settings ▸ AI Agents hold. The gaps are part 5 of the audit.
+//  (Managing things) What the Agents side and Settings ▸ AI Agents hold. (Part 5 of the audit closed the gaps but one.)
 //
 
 nonisolated extension ManagedItems {
@@ -14,31 +14,20 @@ nonisolated extension ManagedItems {
             opened: "Click its row.",
             renamed: "Rename… on right-click.",
             closed: "The × on its page.",
-            removed: "Delete Project… on right-click or in its ··· menu, after a sheet that lists what goes.",
+            removed: "Delete Project… on right-click or in its ··· menu, or ⌫: at once, or after a sheet that lists what goes when Undo can’t bring it all back.",
             removal: .undo,
-            sources: [.table("projects"), .row("ProjectRow")],
-            gaps: [
-                .init(need: .remove, part: 5, auditRow: "Project / thread delete"),
-                .init(need: .keys, part: 5, auditRow: "Agents side rows")
-            ]
+            sources: [.table("projects"), .row("ProjectRow")]
         ),
         .init(
             name: "Thread",
             found: "Its project’s threads list, and under the project in the sidebar.",
             made: "+ in the threads list, or the coordinator starts one.",
             opened: "Click its row.",
-            renamed: "Rename… on right-click, or its name in the header.",
-            closed: "⌘[ goes back to the coordinator.",
-            removed: "Delete Thread… on right-click, and in the ⋯ of an open thread.",
+            renamed: "Rename… on right-click or Return: its name is typed over in the list or the header.",
+            closed: "⌘W, ⌘[ or Close Thread goes back to the coordinator.",
+            removed: "Delete Thread on right-click and in the ⋯ of an open thread, or ⌫.",
             removal: .undo,
-            sources: [.row("ProjectTabRowView"), .row("ProjectThreadsModel.Row"), .row("ProjectThreadsRowView")],
-            gaps: [
-                .init(need: .close, part: 5, auditRow: "Project thread ⌘W"),
-                .init(need: .menu, part: 5, auditRow: "Thread menu"),
-                .init(need: .rename, part: 5, auditRow: "Thread rename"),
-                .init(need: .remove, part: 5, auditRow: "Project / thread delete"),
-                .init(need: .keys, part: 5, auditRow: "Agents side rows")
-            ]
+            sources: [.row("ProjectTabRowView"), .row("ProjectThreadsModel.Row"), .row("ProjectThreadsRowView")]
         ),
         .init(
             name: "Coordinator chat",
@@ -47,37 +36,29 @@ nonisolated extension ManagedItems {
             opened: "Open the project.",
             renamed: nil,
             closed: "The × on the project’s page.",
-            removed: "Only with its project.",
+            removed: "Start a New Coordinator Chat in the project’s menu, or with its project.",
             removal: .undo,
             sources: [],
             noSource: "One for each project, shown as the project’s page and saved in a file.",
-            noRow: "It is the project’s page, and the project has the row.",
-            gaps: [
-                .init(need: .remove, part: 5, auditRow: "Coordinator chat")
-            ]
+            noRow: "It is the project’s page, and the project has the row."
         ),
         .init(
             name: "Agent chat",
             found: "Chats on the Agents side; Recent and History in the agent pane.",
             made: "New chat, on the Agents side or in the pane.",
             opened: "Click its row.",
-            renamed: nil,
+            renamed: "Rename Chat… on right-click, or Return.",
             closed: "⌘W, or Close Chat on right-click. ⇧⌘T opens it again.",
-            removed: "Delete Chat… on right-click on the Agents side.",
+            removed: "Delete Chat on right-click, on the Agents side and in Recent and History, or ⌫.",
             removal: .undo,
-            sources: [.row("ChatRow"), .row("AgentPaneRecentRow")],
-            gaps: [
-                .init(need: .rename, part: 5, auditRow: "Plain chat rename"),
-                .init(need: .menu, part: 5, auditRow: "Recent chats / History menu"),
-                .init(need: .keys, part: 5, auditRow: "Agents side rows")
-            ]
+            sources: [.row("ChatRow"), .row("AgentPaneRecentRow")]
         ),
         .init(
             name: "Agent chat shown as a tab",
             found: "The tab list, while the chat fills the page.",
             made: "Opening an agent chat as a page.",
             opened: "Click its row.",
-            renamed: nil,
+            renamed: "Rename Chat… on right-click.",
             closed: "⌘W, the × on its row, or Close Chat on right-click.",
             removed: "Closing it takes the row away; the chat stays in Recent. Delete Chat… on right-click deletes the chat too.",
             removal: .nothingLost(because: "The chat is still in Recent and History."),
@@ -85,36 +66,27 @@ nonisolated extension ManagedItems {
         ),
         .init(
             name: "Report of a thread",
-            found: "The coordinator’s chat. The sidebar’s inbox is hidden.",
+            found: "The coordinator’s chat.",
             made: "A thread sends one when it has something to say.",
             opened: "Click its card; its thread opens.",
             renamed: nil,
             closed: nil,
-            removed: "Only with its project.",
+            removed: "With its thread or its project; Undo brings it back.",
             removal: .undo,
             sources: [],
             noSource: "Saved in a file beside the project’s chats.",
-            noRow: "It is a card in the coordinator’s chat.",
-            gaps: [
-                .init(need: .find, part: 5, auditRow: "Inbox"),
-                .init(need: .remove, part: 5, auditRow: "Inbox")
-            ]
+            noRow: "It is a card in the coordinator’s chat."
         ),
         .init(
             name: "Artifact",
             found: "The Library under Artifacts; its card in the chat that made it.",
             made: "An agent makes it, or Duplicate on another one.",
             opened: "Click its card, or Open in Tab on right-click.",
-            renamed: "Rename in its own ··· menu.",
+            renamed: "Rename… on right-click and in its own ··· menu.",
             closed: "⌘W in its tab, or the × on the viewer.",
-            removed: "Delete artifact… on right-click, or Delete Artifact… in its ··· menu.",
+            removed: "Delete Artifact on right-click and in its ··· menu, or ⌫.",
             removal: .undo,
-            sources: [.table("artifacts"), .library("artifacts"), .row("ArtifactCardRow"), .row("ArtifactGridRowView")],
-            gaps: [
-                .init(need: .rename, part: 5, auditRow: "Artifacts"),
-                .init(need: .menu, part: 5, auditRow: "Artifacts"),
-                .init(need: .keys, part: 5, auditRow: "Agents side rows")
-            ]
+            sources: [.table("artifacts"), .library("artifacts"), .row("ArtifactCardRow"), .row("ArtifactGridRowView")]
         ),
         .init(
             name: "Version of an artifact",
@@ -138,13 +110,9 @@ nonisolated extension ManagedItems {
             opened: "Click its row or its pin.",
             renamed: nil,
             closed: nil,
-            removed: "× on its row; Clear takes them all.",
+            removed: "× on its row, Remove Comment on right-click, or ⌫; Clear takes them all.",
             removal: .undo,
-            sources: [.table("artifact_comments"), .row("ArtifactCommentRowView"), .row("ArtifactCommentTray.Row")],
-            gaps: [
-                .init(need: .menu, part: 5, auditRow: "Agents side rows"),
-                .init(need: .keys, part: 5, auditRow: "Agents side rows")
-            ]
+            sources: [.table("artifact_comments"), .row("ArtifactCommentRowView"), .row("ArtifactCommentTray.Row")]
         ),
         .init(
             name: "Folder of a project",
@@ -153,13 +121,9 @@ nonisolated extension ManagedItems {
             opened: "Show in Finder on right-click.",
             renamed: nil,
             closed: nil,
-            removed: "Remove from project on right-click or in its ··· menu. The folder itself stays.",
+            removed: "Remove from Project on right-click or in its ··· menu, or ⌫. The folder itself stays.",
             removal: .undo,
-            sources: [.row("ProjectFolderRowView")],
-            gaps: [
-                .init(need: .undo, part: 5, auditRow: "Project folders, allowed-without-asking rules"),
-                .init(need: .keys, part: 5, auditRow: "Agents side rows")
-            ]
+            sources: [.row("ProjectFolderRowView")]
         ),
         .init(
             name: "What a project’s agents may do without asking",
@@ -168,32 +132,20 @@ nonisolated extension ManagedItems {
             opened: nil,
             renamed: nil,
             closed: nil,
-            removed: "× on its row.",
+            removed: "× on its row, Remove Permission on right-click, or ⌫.",
             removal: .undo,
-            sources: [.row("ProjectAllowedRowView")],
-            gaps: [
-                .init(need: .undo, part: 5, auditRow: "Project folders, allowed-without-asking rules"),
-                .init(need: .menu, part: 5, auditRow: "Agents side rows"),
-                .init(need: .keys, part: 5, auditRow: "Agents side rows")
-            ]
+            sources: [.row("ProjectAllowedRowView")]
         ),
         .init(
             name: "Copy of a folder an agent worked in",
-            found: "Nowhere, once the message about it is gone.",
+            found: "Settings ▸ AI Agents ▸ More, “Saved copies”.",
             made: "Aere makes one for a thread, and keeps it when work in it wasn’t merged.",
-            opened: nil,
+            opened: "Show in Finder on its row, on right-click, or Return.",
             renamed: nil,
             closed: nil,
-            removed: "By hand in Finder.",
-            removal: .confirm(because: "Work in it that isn’t merged goes for good."),
-            sources: [],
-            noSource: "Folders in ~/.aere.",
-            gaps: [
-                .init(need: .find, part: 5, auditRow: "Own copies / kept copies (`~/.aere/copies`, `~/.aere/kept`)"),
-                .init(need: .remove, part: 5, auditRow: "Own copies / kept copies (`~/.aere/copies`, `~/.aere/kept`)"),
-                .init(need: .menu, part: 5, auditRow: "Own copies / kept copies (`~/.aere/copies`, `~/.aere/kept`)"),
-                .init(need: .keys, part: 5, auditRow: "Own copies / kept copies (`~/.aere/copies`, `~/.aere/kept`)")
-            ]
+            removed: "Remove… on its row, on right-click, or ⌫: it goes to the Trash.",
+            removal: .confirm(because: "Files and commits that are only in it are nowhere else."),
+            sources: [.row("AgentsCopiesSection.Row")]
         ),
         .init(
             name: "Connection to an agent",
@@ -202,15 +154,10 @@ nonisolated extension ManagedItems {
             opened: nil,
             renamed: nil,
             closed: nil,
-            removed: "Nothing in Aere takes it away.",
-            removal: .confirm(because: "It changes the agent’s own settings file."),
+            removed: "Disconnect… in its ⋯ menu, on right-click, or ⌫; Remove What Aere Added… when only part of it is left.",
+            removal: .confirm(because: "The agent’s key is thrown away and what it is doing in Aere from outside stops."),
             sources: [],
-            noSource: "An entry in the agent’s own settings, with Aere’s skills beside it.",
-            gaps: [
-                .init(need: .remove, part: 5, auditRow: "Agent connections, Aere skills, MCP entry"),
-                .init(need: .menu, part: 5, auditRow: "Agents side rows"),
-                .init(need: .keys, part: 5, auditRow: "Agents side rows")
-            ]
+            noSource: "An entry in the agent’s own settings, with Aere’s skills beside it."
         ),
         .init(
             name: "ChatGPT sign-in",
@@ -219,13 +166,10 @@ nonisolated extension ManagedItems {
             opened: nil,
             renamed: nil,
             closed: nil,
-            removed: "Sign Out, pressed twice.",
+            removed: "Sign Out…, then Sign Out.",
             removal: .confirm(because: "You sign in again in the browser."),
             sources: [.row("AgentAccountsSectionView.Row")],
-            noRow: "One line with one button, not a list.",
-            gaps: [
-                .init(need: .undo, part: 5, auditRow: "Activity log, ChatGPT sign-out")
-            ]
+            noRow: "One line with one button, not a list."
         ),
         .init(
             name: "API key",
@@ -234,14 +178,9 @@ nonisolated extension ManagedItems {
             opened: nil,
             renamed: "Change in its ⋯ menu.",
             closed: nil,
-            removed: "Remove… in its ⋯ menu, then Remove.",
+            removed: "Remove… in its ⋯ menu, on right-click, or ⌫.",
             removal: .confirm(because: "Aere can’t show the key again."),
-            sources: [.row("KeyRow"), .row("KeyRowView")],
-            gaps: [
-                .init(need: .undo, part: 5, auditRow: "Site grants, API keys, allowed clients"),
-                .init(need: .menu, part: 5, auditRow: "Site grants, API keys, allowed clients"),
-                .init(need: .keys, part: 5, auditRow: "Agents side rows")
-            ]
+            sources: [.row("KeyRow"), .row("KeyRowView")]
         ),
         .init(
             name: "Site an agent may use",
@@ -250,14 +189,9 @@ nonisolated extension ManagedItems {
             opened: nil,
             renamed: "Its level and how long it lasts, on its row.",
             closed: nil,
-            removed: "Remove on its row, pressed twice.",
+            removed: "Remove… on its row, on right-click, or ⌫.",
             removal: .confirm(because: "Agents have to ask for the site again."),
-            sources: [.table("agent_grants"), .row("AgentsSitesSection.Row")],
-            gaps: [
-                .init(need: .undo, part: 5, auditRow: "Site grants, API keys, allowed clients"),
-                .init(need: .menu, part: 5, auditRow: "Site grants, API keys, allowed clients"),
-                .init(need: .keys, part: 5, auditRow: "Agents side rows")
-            ]
+            sources: [.table("agent_grants"), .row("AgentsSitesSection.Row")]
         ),
         .init(
             name: "Agent that connects without asking",
@@ -266,14 +200,9 @@ nonisolated extension ManagedItems {
             opened: nil,
             renamed: nil,
             closed: nil,
-            removed: "Forget on its row, at once.",
+            removed: "Forget… on its row, on right-click, or ⌫.",
             removal: .confirm(because: "It has to ask again the next time."),
-            sources: [.row("AgentsAllowedClientsSection.Row")],
-            gaps: [
-                .init(need: .undo, part: 5, auditRow: "Site grants, API keys, allowed clients"),
-                .init(need: .menu, part: 5, auditRow: "Site grants, API keys, allowed clients"),
-                .init(need: .keys, part: 5, auditRow: "Agents side rows")
-            ]
+            sources: [.row("AgentsAllowedClientsSection.Row")]
         ),
         .init(
             name: "Agent at work",
@@ -282,13 +211,9 @@ nonisolated extension ManagedItems {
             opened: "Watch on its line.",
             renamed: nil,
             closed: nil,
-            removed: "Stop on its line; Revoke takes back what it was allowed to do.",
+            removed: "Stop on its line; Revoke takes back what it was allowed to do. Both on right-click, or ⌫.",
             removal: .nothingLost(because: "The agent can connect again."),
-            sources: [.row("AgentsActiveSessionsSection.Row"), .row("AgentPaneExternalRow")],
-            gaps: [
-                .init(need: .menu, part: 5, auditRow: "Agents side rows"),
-                .init(need: .keys, part: 5, auditRow: "Agents side rows")
-            ]
+            sources: [.row("AgentsActiveSessionsSection.Row"), .row("AgentPaneExternalRow")]
         ),
         .init(
             name: "Activity log",
@@ -297,13 +222,10 @@ nonisolated extension ManagedItems {
             opened: nil,
             renamed: nil,
             closed: nil,
-            removed: "Clear all, pressed twice.",
+            removed: "Clear all…, then Clear.",
             removal: .confirm(because: "Nothing else has what agents did."),
             sources: [.table("agent_audit")],
-            noRow: "A record: it goes as a whole, never a line at a time.",
-            gaps: [
-                .init(need: .undo, part: 5, auditRow: "Activity log, ChatGPT sign-out")
-            ]
+            noRow: "A record: it goes as a whole, never a line at a time."
         ),
     ]
 }

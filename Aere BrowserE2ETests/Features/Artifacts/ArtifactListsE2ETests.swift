@@ -69,7 +69,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(card.frame.size, ArtifactCardView.shelfSize)
         XCTAssertTrue(card.accessibilityLabel()?.hasPrefix("Artifact a3, Pricing page, page, version 1, by t1") ?? false, card.accessibilityLabel() ?? "")
         XCTAssertNotNil(panel.emptyView, "no threads yet: the line sits under the shelf")
-        XCTAssertEqual(controller.artifactCardMenu(pricing.id)?.items.filter { !$0.isSeparatorItem }.map(\.title), ["Open", "Open in Tab", "Delete artifact…"])
+        XCTAssertEqual(controller.artifactCardMenu(pricing.id)?.items.filter { !$0.isSeparatorItem }.map(\.title), ["Open", "Open in Tab", "Rename…", "Delete Artifact"])
         await paneSnapshot(window, "agent-experience-c-shelf-light")
         await paneSnapshot(window, "agent-experience-c-shelf-dark")
 

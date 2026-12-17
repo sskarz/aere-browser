@@ -272,7 +272,7 @@ public actor ACPClient: AgentChatClient {
         let sessions = list.prefix(AgentChatSessionParsing.maxSessionsPerPage).compactMap {
             AgentChatSessionParsing.summary(id: $0["sessionId"], title: $0["title"], cwd: $0["cwd"], updatedAt: $0["updatedAt"])
         }
-        return AgentChatSessionPage(sessions: sessions, nextCursor: AgentChatSessionParsing.cursor(object["nextCursor"]))
+        return AgentChatSessionPage(sessions: sessions, nextCursor: AgentChatSessionParsing.cursor(object["nextCursor"], after: sessions))
     }
 
     public func loadSession(_ id: String, cwd: String?, options: AgentChatSessionOptions) async throws -> String {

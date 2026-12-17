@@ -7,11 +7,11 @@
 //
 //    - Folders (`aere.context.folders`): "Folders" with "+ Add" at the right; a row per folder (`ProjectFolderRowView`:
 //      folder glyph, name, parent path, "Own copy per thread" / "Works in the folder" for git folders, `···` with Show in
-//      Finder, the own-copy choice and Remove from project; a missing folder says "Can't find this folder" and offers
+//      Finder, the own-copy choice and Remove from Project; a missing folder says "Can't find this folder" and offers
 //      Locate…). No folders: "No folders. Threads work in a scratch folder of their own." and "+ Add a folder". A folder
 //      dropped anywhere on the tab is added.
 //    - Allowed without asking (`aere.context.allowed`): the rules made with "Always allow in this project", each with ×
-//      to take it back at once (the logic is PR 97's `ProjectCoordinator`; only its home moved here from a menu item).
+//      to take it back at once, with Undo (the logic is PR 97's `ProjectCoordinator`; only its home moved here from a menu item).
 //    - About (`aere.context.about`): when it was made, its threads, and the coordinator's agent.
 //
 //  Also here: `ProjectNewThreadCard`, the small card the panel's + opens (task, agent chip, Start).
@@ -47,6 +47,8 @@ final class ProjectContextView: FlippedDrawnView {
     var onShowInFinder: ((Int) -> Void)?
     var onRevoke: ((String) -> Void)?
 
+    /// The keyboard on the folders and rules: ⌫ takes one away, Return shows a folder in Finder.
+    let keyed = KeyedItemList(markIdentifier: "aere.context.focusMark")
     private(set) var model = Model()
     private let scroll = NSScrollView()
     private let document = FlippedView()
@@ -114,29 +116,13 @@ final class ProjectContextView: FlippedDrawnView {
     func apply(_ model: Model) {
         guard model != self.model || folderRows.count != model.folders.count else { return }
         self.model = model
-        if folderRows.count != model.folders.count {
-            folderRows.forEach { $0.removeFromSuperview() }
-            folderRows = model.folders.indices.map { index in
-                let row = ProjectFolderRowView(identifier: "aere.context.folder.\(index)")
-                row.onRemove = { [weak self] in self?.onRemoveFolder?(index) }
-                row.onMode = { [weak self] mode in self?.onMode?(index, mode) }
-                row.onLocate = { [weak self] in self?.onLocate?(index) }
-                row.onShowInFinder = { [weak self] in self?.onShowInFinder?(index) }
-                foldersSection.addSubview(row)
-                return row
-            }
+        keyed.update {
+            showRows(model)
+            return folderRows + allowedRows
         }
-        for (row, folder) in zip(folderRows, model.folders) { row.apply(folder, missing: model.missing.contains(folder.path)) }
         noFolders.isHidden = !model.folders.isEmpty
         addFirstFolderButton.isHidden = !model.folders.isEmpty
         addFolderButton.isHidden = model.folders.isEmpty
-        allowedRows.forEach { $0.removeFromSuperview() }
-        allowedRows = model.allowed.map { rule in
-            let row = ProjectAllowedRowView(rule: rule)
-            row.onRevoke = { [weak self] in self?.onRevoke?(rule.kind) }
-            allowedSection.addSubview(row)
-            return row
-        }
         noAllowed.isHidden = !model.allowed.isEmpty
         aboutLabel.stringValue = model.about
         aboutLabel.setAccessibilityValue(model.about)
@@ -146,6 +132,29 @@ final class ProjectContextView: FlippedDrawnView {
         allowedSection.setAccessibilityValue("\(model.allowed.count)")
         aboutSection.setAccessibilityValue(model.about)
         needsLayout = true
+    }
+
+    private func showRows(_ model: Model) {
+        if folderRows.map(\.itemID) != model.folders.map(\.path) {
+            folderRows.forEach { $0.removeFromSuperview() }
+            folderRows = model.folders.enumerated().map { index, folder in
+                let row = ProjectFolderRowView(identifier: "aere.context.folder.\(index)", path: folder.path)
+                row.onDelete = { [weak self] in self?.onRemoveFolder?(index) }
+                row.onMode = { [weak self] mode in self?.onMode?(index, mode) }
+                row.onLocate = { [weak self] in self?.onLocate?(index) }
+                row.onShowInFinder = { [weak self] in self?.onShowInFinder?(index) }
+                foldersSection.addSubview(row)
+                return row
+            }
+        }
+        for (row, folder) in zip(folderRows, model.folders) { row.apply(folder, missing: model.missing.contains(folder.path)) }
+        allowedRows.forEach { $0.removeFromSuperview() }
+        allowedRows = model.allowed.map { rule in
+            let row = ProjectAllowedRowView(rule: rule)
+            row.onDelete = { [weak self] in self?.onRevoke?(rule.kind) }
+            allowedSection.addSubview(row)
+            return row
+        }
     }
 
     /// The empty-folders line (tests).
@@ -291,10 +300,9 @@ final class ProjectTextLinkButton: FlippedDrawnView {
 }
 
 /// One project folder (the Context tab and the New project sheet): glyph, name, parent path, how threads work in it,
-/// and `···` (Show in Finder, Own copy per thread / Work right in it, Remove from project). Missing: "Can't find this
+/// and `···` (Show in Finder, Own copy per thread / Work right in it, Remove from Project). Missing: "Can't find this
 /// folder" and Locate….
-final class ProjectFolderRowView: FlippedDrawnView {
-    var onRemove: (() -> Void)?
+final class ProjectFolderRowView: KeyedItemView {
     var onMode: ((AereProject.Folder.Mode) -> Void)?
     var onLocate: (() -> Void)?
     var onShowInFinder: (() -> Void)?
@@ -310,11 +318,12 @@ final class ProjectFolderRowView: FlippedDrawnView {
     private let baseID: String
     private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
 
-    init(identifier: String) {
+    init(identifier: String, path: String) {
         baseID = identifier
         moreButton = ScribbleIconButton(glyph: .chevronDown, identifier: identifier + ".more", label: "Folder options")
         locateButton = ProjectTextLinkButton(title: "Locate…", identifier: identifier + ".locate", size: 11.5)
-        super.init(frame: .zero)
+        super.init(itemID: path, kind: "folder")
+        itemMenu = { [weak self] in self?.rowMenu() ?? ItemMenu() }
         ScribbleLabels.identify(self, identifier, label: "Folder")
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -344,6 +353,7 @@ final class ProjectFolderRowView: FlippedDrawnView {
             modeLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
         }
         locateButton.isHidden = !missing || inSheet
+        onOpen = inSheet ? nil : { [weak self] in missing ? self?.onLocate?() : self?.onShowInFinder?() }
         setAccessibilityLabel(folder.name)
         setAccessibilityValue([pathLabel.stringValue, modeLabel.stringValue].filter { !$0.isEmpty }.joined(separator: ", "))
         toolTip = folder.path
@@ -353,34 +363,27 @@ final class ProjectFolderRowView: FlippedDrawnView {
 
     var preferredHeight: CGFloat { modeLabel.stringValue.isEmpty ? 44 : 58 }
 
-    /// The `···` menu.
-    func menu() -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
+    /// The `···` menu, and the right-click.
+    private func rowMenu() -> ItemMenu {
+        var menu = ItemMenu()
         if !inSheet {
-            menu.addAction("Show in Finder", "\(baseID).finder") { [weak self] in self?.onShowInFinder?() }
-            menu.items.last?.isEnabled = !isMissing
+            menu.own.append(.action(.init("Show in Finder", "\(baseID).finder", isEnabled: !isMissing) { [weak self] in self?.onShowInFinder?() }))
+            if isMissing { menu.own.append(.action(.init("Locate…", "\(baseID).locateItem") { [weak self] in self?.onLocate?() })) }
         }
         if folder.isGit {
-            if !inSheet { menu.addItem(.separator()) }
-            menu.addAction("Own copy per thread", "\(baseID).ownCopy") { [weak self] in self?.onMode?(.ownCopy) }
-            menu.items.last?.state = folder.mode == .ownCopy ? .on : .off
-            menu.addAction("Work right in it", "\(baseID).inPlace") { [weak self] in self?.onMode?(.inPlace) }
-            menu.items.last?.state = folder.mode == .inPlace ? .on : .off
+            menu.own += [.separator,
+                         .action(.init("Own copy per thread", "\(baseID).ownCopy", isOn: folder.mode == .ownCopy) { [weak self] in self?.onMode?(.ownCopy) }),
+                         .action(.init("Work right in it", "\(baseID).inPlace", isOn: folder.mode == .inPlace) { [weak self] in self?.onMode?(.inPlace) })]
         }
-        if !inSheet && isMissing {
-            menu.addAction("Locate…", "\(baseID).locateItem") { [weak self] in self?.onLocate?() }
-        }
-        if !menu.items.isEmpty { menu.addItem(.separator()) }
-        menu.addAction(inSheet ? "Remove" : "Remove from project", "\(baseID).remove") { [weak self] in self?.onRemove?() }
+        menu.delete = [.init(inSheet ? "Remove" : "Remove from Project", "\(baseID).remove") { [weak self] in self?.onDelete?() }]
         return menu
     }
+
+    func menu() -> NSMenu { rowMenu().build() ?? NSMenu() }
 
     @objc private func morePressed() {
         menu().popUp(positioning: nil, at: NSPoint(x: moreButton.frame.minX, y: moreButton.frame.maxY + 2), in: self)
     }
-
-    override func menu(for event: NSEvent) -> NSMenu? { menu() }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -424,16 +427,18 @@ final class ProjectFolderRowView: FlippedDrawnView {
 }
 
 /// One "without asking" rule and its ×.
-final class ProjectAllowedRowView: FlippedDrawnView {
+final class ProjectAllowedRowView: KeyedItemView {
     let rule: ProjectContextView.Allowed
-    var onRevoke: (() -> Void)?
     private let label = ScribbleLabels.body("", size: 12.5, swatch: .ink)
     let revokeButton: ScribbleIconButton
 
     init(rule: ProjectContextView.Allowed) {
         self.rule = rule
         revokeButton = ScribbleIconButton(glyph: .close, identifier: "aere.context.allowed.\(rule.kind).revoke", label: "Take back “\(rule.name)”")
-        super.init(frame: .zero)
+        super.init(itemID: rule.kind, kind: "rule")
+        itemMenu = { [weak self] in
+            ItemMenu(delete: [.init("Remove Permission", "aere.menu.allowed.revoke") { self?.onDelete?() }])
+        }
         ScribbleLabels.identify(self, "aere.context.allowed.\(rule.kind)", label: rule.name)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -448,7 +453,7 @@ final class ProjectAllowedRowView: FlippedDrawnView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    @objc private func revokePressed() { onRevoke?() }
+    @objc private func revokePressed() { onDelete?() }
 
     override func layout() {
         super.layout()

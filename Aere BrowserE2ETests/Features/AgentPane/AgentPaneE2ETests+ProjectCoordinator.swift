@@ -800,7 +800,7 @@ extension AgentPaneE2ETests {
             return note + "\nAlso check Safari."
         }
         addTeardownBlock { MainActor.assumeIsolated { BrowserWindowController.testHandOffAnswer = nil } }
-        let menu = try XCTUnwrap(controller.projectThreadMenu(ObjectIdentifier(source)))
+        let menu = try XCTUnwrap(controller.threadRowMenu(.live(source.projectKey)))
         let handTo = try XCTUnwrap(menu.item(withIdentifier: "aere.menu.handTo")?.submenu)
         let claude = try XCTUnwrap(handTo.item(withIdentifier: "aere.menu.handTo.claude"))
         handTo.performActionForItem(at: handTo.index(of: claude))
@@ -828,7 +828,7 @@ extension AgentPaneE2ETests {
             askedAgain = true
             return nil
         }
-        let again = try XCTUnwrap(controller.projectThreadMenu(ObjectIdentifier(source))?.item(withIdentifier: "aere.menu.handTo")?.submenu)
+        let again = try XCTUnwrap(controller.threadRowMenu(.live(source.projectKey))?.item(withIdentifier: "aere.menu.handTo")?.submenu)
         let pickAgain = try XCTUnwrap(again.item(withIdentifier: "aere.menu.handTo.claude"))
         again.performActionForItem(at: again.index(of: pickAgain))
         let offered = await waitUntil(timeout: 5) { askedAgain }

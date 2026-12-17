@@ -18,7 +18,8 @@
 //      `.keys.row.<svc>` (value = svc) `.keys.service.<svc>` `.keys.value.<svc>` (masked key, "Connected" or the address)
 //      `.keys.usedBy.<svc>` `.keys.status.<svc>` (value works | models:<n> | refused | notRunning | problem | checking |
 //      unchecked) `.keys.menu.<svc>` ("⋯": items `.keys.change.<svc>`, `.keys.recheck.<svc>`, `.keys.remove.<svc>`)
-//      `.keys.confirmRemove.<svc>` / `.keys.keepRemove.<svc>` (shown after Remove is chosen; Keep, or 6 s, takes it back)
+//      (Managing things) A right-click on the row shows the same menu, Return changes the key, ⌫ removes it; Remove asks
+//      with the shared question `aere.settings.agents.keys.removeAsk`
 //    the add card `aere.settings.agents.keys.card`: `.keys.cardTitle`, `.keys.cardBody`, `.keys.field` (a secure field
 //      for a key, a plain one for an address), `.keys.cardAdd` ("Check and add" / "Connect"), `.keys.cardCancel`,
 //      `.keys.cardProblem` (why it wasn't saved), `.keys.cardStatus` (value idle | checking | waiting),
@@ -55,9 +56,7 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
     private var target: AgentCredentials.Target?
     private var loadedAt: Date?
     private var generation = 0
-    /// How long an armed Remove waits for its confirmation.
-    static var confirmSeconds: TimeInterval = 6
-    private var confirming: (service: AgentKeyService, timer: Timer)?
+    private let keyed = KeyedItemList(markIdentifier: "aere.settings.agents.keys.focusMark")
 
     let noteLabel = ScribbleLabels.body("Optional. Only for agents that use them (today, OpenCode). Keys stay in your Mac's Keychain.",
                                         size: 12, swatch: .inkSecondary)
@@ -115,8 +114,8 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
         loadedAt = Date()
         let newTarget = AgentCredentials.shared.target()
         if newTarget != target {
-            // Another profile: nothing shown for the old one may stay (its checks, a Remove waiting, the card).
-            disarm()
+            // Another profile: nothing shown for the old one may stay (its checks, the question, the card).
+            ItemDeleteConfirm.withdraw(askedIn: self)
             closeCard()
             liveChecks = [:]
             keyRows = nil
@@ -158,7 +157,6 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
     override func setAgentsOn(_ on: Bool) {
         if !on {
             generation += 1   // A load still running stops at its next step.
-            disarm()
             closeCard()
         }
         super.setAgentsOn(on)
@@ -197,29 +195,26 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
         return menu
     }
 
-    fileprivate func rowMenu(_ service: AgentKeyService) -> NSMenu {
-        let menu = NSMenu()
+    /// The same menu from the ⋯ and from a right-click on the row.
+    fileprivate func rowMenu(_ service: AgentKeyService) -> ItemMenu {
+        guard agentsOn else { return ItemMenu() }
         let change: String = switch service {
         case .openrouter: "Connect again…"
         case .local: "Change address…"
         default: "Change key…"
         }
-        menu.addItem(ClosureMenuItem(title: change, identifier: "aere.settings.agents.keys.change.\(service.rawValue)") { [weak self] in
-            guard let self else { return }
-            switch service {
-            case .openrouter: self.openCard(.connectOpenRouter)
-            case .local: self.openCard(.address(self.server(of: service)), change: true)
-            default: self.openCard(.key(service, change: true))
-            }
-        })
-        menu.addItem(ClosureMenuItem(title: "Check again", identifier: "aere.settings.agents.keys.recheck.\(service.rawValue)") { [weak self] in
-            self?.recheck(service)
-        })
-        menu.addItem(.separator())
-        menu.addItem(ClosureMenuItem(title: "Remove…", identifier: "aere.settings.agents.keys.remove.\(service.rawValue)") { [weak self] in
-            self?.arm(service)
-        })
-        return menu
+        return ItemMenu(
+            own: [.action(.init(change, "aere.settings.agents.keys.change.\(service.rawValue)") { [weak self] in self?.change(service) }),
+                  .action(.init("Check again", "aere.settings.agents.keys.recheck.\(service.rawValue)") { [weak self] in self?.recheck(service) })],
+            delete: [.init("Remove…", "aere.settings.agents.keys.remove.\(service.rawValue)") { [weak self] in self?.askRemove(service) }])
+    }
+
+    fileprivate func change(_ service: AgentKeyService) {
+        switch service {
+        case .openrouter: openCard(.connectOpenRouter)
+        case .local: openCard(.address(server(of: service)), change: true)
+        default: openCard(.key(service, change: true))
+        }
     }
 
     private func server(of service: AgentKeyService) -> AgentLocalServer? {
@@ -232,7 +227,6 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
 
     private func openCard(_ kind: AgentKeyAddCard.Kind, change: Bool = false) {
         guard agentsOn, target != nil else { return }
-        disarm()
         card.task?.cancel()
         card.task = nil
         var address: String?
@@ -334,37 +328,23 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
         }
     }
 
-    private func arm(_ service: AgentKeyService) {
-        disarm()
-        let timer = Timer.scheduledTimer(withTimeInterval: Self.confirmSeconds, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.disarm() }
+    fileprivate func askRemove(_ service: AgentKeyService) {
+        guard agentsOn, let target, let row = keyRows?.first(where: { $0.service == service }), let view = rowViews[service] else { return }
+        let question = switch service {
+        case .openrouter: "Remove OpenRouter? OpenCode can’t use it until you connect it again in your browser."
+        case .local: "Remove \(row.serverTitle)? OpenCode stops using this address. Nothing changes on the server itself."
+        default: "Remove the \(service.title) key? It goes from your Mac’s Keychain, and Aere can’t show it again. OpenCode stops using it."
         }
-        confirming = (service, timer)
-        render()
-    }
-
-    private func disarm() {
-        guard let confirming else { return }
-        confirming.timer.invalidate()
-        self.confirming = nil
-        render()
-    }
-
-    fileprivate func confirmRemove(_ service: AgentKeyService) {
-        guard agentsOn, let target, confirming?.service == service else { return }
-        disarm()
-        Task { [weak self] in
-            await AgentCredentials.shared.remove(service.option, profileID: target.id)
-            // Another profile is shown now: its rows and checks are left alone.
-            guard let self, self.target == target else { return }
-            self.liveChecks[service] = nil
-            self.reload()
+        ItemDeleteConfirm.ask(question, identifier: "aere.settings.agents.keys.removeAsk", deleteTitle: "Remove", at: view.menuButton) { [weak self] in
+            // (Another profile may be in front by now: its rows aren't the one that was asked about.)
+            guard let self, self.agentsOn, self.target == target else { return }
+            Task { [weak self] in
+                await AgentCredentials.shared.remove(service.option, profileID: target.id)
+                guard let self, self.target == target else { return }
+                self.liveChecks[service] = nil
+                self.reload()
+            }
         }
-    }
-
-    fileprivate func keepRemove(_ service: AgentKeyService) {
-        guard confirming?.service == service else { return }
-        disarm()
     }
 
     // MARK: Drawing
@@ -399,19 +379,22 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
         emptyLabel.isHidden = !rows.isEmpty || keyRows == nil
         columnLabels.forEach { $0.isHidden = rows.isEmpty }
         let shown = Set(rows.map(\.service))
-        for (service, view) in rowViews where !shown.contains(service) {
-            view.removeFromSuperview()
-            rowViews[service] = nil
-        }
-        for row in rows {
-            let view = rowViews[row.service] ?? {
+        keyed.update {
+            for (service, view) in rowViews where !shown.contains(service) {
+                view.removeFromSuperview()
+                rowViews[service] = nil
+            }
+            return rows.map { row in
+                if let view = rowViews[row.service] { return view }
                 let view = KeyRowView(service: row.service, owner: self)
                 rowViews[row.service] = view
                 addSubview(view)
                 return view
-            }()
+            }
+        }
+        for row in rows {
             let (text, value) = status(of: row)
-            view.apply(row, statusText: text, statusValue: value, confirming: confirming?.service == row.service)
+            rowViews[row.service]?.apply(row, statusText: text, statusValue: value)
         }
         AgentsLayout.setControls(in: self, enabled: agentsOn)
         addPicker.button.isEnabled = agentsOn && target != nil && keyRows != nil
@@ -490,7 +473,7 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
     // MARK: A row
 
     /// One row of the table, drawn under a hand-drawn rule.
-    fileprivate final class KeyRowView: NSView {
+    fileprivate final class KeyRowView: KeyedItemView {
         static let height: CGFloat = 42
         let service: AgentKeyService
         weak var owner: AgentKeysSectionView?
@@ -499,19 +482,13 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
         let usedByLabel = ScribbleLabels.body("OpenCode", size: 12, swatch: .inkSecondary)
         let statusLabel = AgentsLayout.valueLabel("", size: 12.5, swatch: .inkSecondary, weight: .medium)
         let menuButton: ScribbleMenuButton
-        let confirmButton: ScribbleNSButton
-        let keepButton: ScribbleNSButton
-        private var confirming = false
 
         init(service: AgentKeyService, owner: AgentKeysSectionView) {
             self.service = service
             self.owner = owner
             let raw = service.rawValue
             menuButton = ScribbleMenuButton(identifier: "aere.settings.agents.keys.menu.\(raw)", title: "⋯")
-            confirmButton = ScribbleNSButton.make("Remove", identifier: "aere.settings.agents.keys.confirmRemove.\(raw)",
-                                                  style: .primary, target: nil, action: nil)
-            keepButton = ScribbleNSButton.make("Keep", identifier: "aere.settings.agents.keys.keepRemove.\(raw)", target: nil, action: nil)
-            super.init(frame: .zero)
+            super.init(itemID: raw)
             ScribbleLabels.identify(self, "aere.settings.agents.keys.row.\(raw)", label: service.title)
             setAccessibilityValue(raw)
             ScribbleLabels.identify(nameLabel, "aere.settings.agents.keys.service.\(raw)")
@@ -519,39 +496,28 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
             ScribbleLabels.identify(usedByLabel, "aere.settings.agents.keys.usedBy.\(raw)")
             AgentsLayout.expose(statusLabel, "aere.settings.agents.keys.status.\(raw)", value: "unchecked")
             menuButton.button.setAccessibilityLabel("More for \(service.title)")
-            menuButton.menuProvider = { [weak owner] in owner?.rowMenu(service) ?? NSMenu() }
-            confirmButton.target = self
-            confirmButton.action = #selector(confirmPressed)
-            keepButton.target = self
-            keepButton.action = #selector(keepPressed)
+            menuButton.menuProvider = { [weak owner] in owner?.rowMenu(service).build() ?? NSMenu() }
+            itemMenu = { [weak owner] in owner?.rowMenu(service) ?? ItemMenu() }
+            onOpen = { [weak owner] in owner?.change(service) }
+            onDelete = { [weak owner] in owner?.askRemove(service) }
             for label in [nameLabel, valueLabel, usedByLabel, statusLabel] { label.lineBreakMode = .byTruncatingTail }
-            [nameLabel, valueLabel, usedByLabel, statusLabel, menuButton, confirmButton, keepButton].forEach(addSubview)
+            [nameLabel, valueLabel, usedByLabel, statusLabel, menuButton].forEach(addSubview)
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-        override var isFlipped: Bool { true }
-
-        func apply(_ row: AgentCredentials.KeyRow, statusText: String, statusValue: String, confirming: Bool) {
-            self.confirming = confirming
+        func apply(_ row: AgentCredentials.KeyRow, statusText: String, statusValue: String) {
             nameLabel.stringValue = service == .local ? row.serverTitle : service.title
             valueLabel.stringValue = row.shown
             valueLabel.expose(value: row.shown)
             valueLabel.font = service == .local ? AereTheme.nsBodyFont(size: 12.5) : NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-            statusLabel.stringValue = confirming ? "Remove it?" : statusText
+            statusLabel.stringValue = statusText
             statusLabel.expose(value: statusValue)
             let good = statusValue == "works" || statusValue.hasPrefix("models:")
             let bad = statusValue == "refused" || statusValue == "notRunning"
             statusLabel.textColor = (good ? AereTheme.Swatch.ink : bad ? AereTheme.Swatch.accent : AereTheme.Swatch.inkSecondary).nsColor
-            menuButton.isHidden = confirming
-            confirmButton.isHidden = !confirming
-            keepButton.isHidden = !confirming
-            confirmButton.setAccessibilityLabel("Remove \(nameLabel.stringValue)")
             needsLayout = true
         }
-
-        @objc private func confirmPressed() { owner?.confirmRemove(service) }
-        @objc private func keepPressed() { owner?.keepRemove(service) }
 
         override func layout() {
             super.layout()
@@ -564,18 +530,6 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
             let menuSize = menuButton.intrinsicContentSize
             menuButton.frame = NSRect(x: bounds.width - menuSize.width, y: (h - menuSize.height) / 2, width: menuSize.width,
                                       height: menuSize.height)
-            if confirming {
-                // The two answers take the Used by / Status columns' room, right-aligned.
-                let keep = keepButton.intrinsicContentSize
-                let confirm = confirmButton.intrinsicContentSize
-                keepButton.frame = NSRect(x: bounds.width - keep.width, y: (h - keep.height) / 2, width: keep.width, height: keep.height)
-                confirmButton.frame = NSRect(x: keepButton.frame.minX - 8 - confirm.width, y: (h - confirm.height) / 2,
-                                             width: confirm.width, height: confirm.height)
-                usedByLabel.isHidden = true
-                statusLabel.frame.size.width = max(40, min(statusLabel.frame.width, confirmButton.frame.minX - 8 - statusLabel.frame.minX))
-            } else {
-                usedByLabel.isHidden = false
-            }
         }
 
         override func viewDidChangeEffectiveAppearance() {

@@ -79,7 +79,7 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     private var dragRawWidth: CGFloat?
     // (PR C) Artifacts: open one, its right-click menu, and where a filter's menu pops up.
     var onOpenArtifact: ((UUID) -> Void)?
-    var artifactMenu: ((UUID) -> NSMenu?)?
+    var artifactMenu: ((UUID, NSView) -> NSMenu?)?
     var popUpMenu: ((NSMenu, NSView) -> Void)?
     let shelf = ArtifactShelfView(frame: .zero)
     let gridHeader = ArtifactGridHeaderView()
@@ -111,6 +111,8 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     let searchBox = ProjectSearchBox(frame: .zero)
     var search: NSTextField { searchBox.field }
     let table = ProjectThreadsTableView(frame: .zero)
+    /// The keyboard on the rows and cards.
+    private(set) lazy var keyboard = ProjectThreadsKeyboard(panel: self)
     private let scroll = NSScrollView()
     let context = ProjectContextView(frame: .zero)
     let newThreadCard = ProjectNewThreadCard(frame: .zero)
@@ -196,6 +198,9 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         table.setDraggingSourceOperationMask(.copy, forLocal: false)
         ScribbleLabels.identify(table, "aere.threads.list", label: "Threads")
         scroll.documentView = table
+        addSubview(keyboard)
+        keyboard.onEscape = { [weak self] in self?.onEscape?() }
+        keyboard.onLeaveTop = { [weak self] in _ = self.map { $0.window?.makeFirstResponder($0.searchBox.field) } }
         context.isHidden = true
         newThreadCard.isHidden = true
         newThreadCard.onStart = { [weak self] kind, task in
@@ -330,6 +335,7 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         guard next != items else { return }
         items = next
         table.reloadData()
+        keyboard.rowsDidChange()
         setAccessibilityValue("\(shownRows.count) threads shown")
     }
 
@@ -390,6 +396,7 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
             escapeInSearch()
             return true
         }
+        if selector == #selector(NSResponder.moveDown(_:)) { return keyboard.focusFirst() }
         // (Play-test) Return opens the first match, so a search needs no pointer.
         if selector == #selector(NSResponder.insertNewline(_:)), !trimmedQuery.isEmpty {
             return openFirstMatch()
@@ -540,7 +547,7 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
 
     private func wireArtifacts() {
         shelf.onOpen = { [weak self] id in self?.onOpenArtifact?(id) }
-        shelf.menuProvider = { [weak self] id in self?.artifactMenu?(id) }
+        shelf.menuProvider = { [weak self] id, card in self?.artifactMenu?(id, card) }
         shelf.onAll = { [weak self] in self?.openArtifactGrid() }
         shelf.onShowAll = { [weak self] in self?.showAllArtifacts() }
         shelf.onFold = { [weak self] in
@@ -732,6 +739,7 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
             let id = thread.id
             view.onOpen = { [weak self] in self?.onOpen?(id) }
             view.menuProvider = { [weak self] in self?.rowMenu?(id) }
+            keyboard.viewWasSet(view, to: .thread(id))
             view.onChip = { [weak self] chip in
                 if case .artifacts = chip { self?.showArtifacts(of: thread) } else { self?.chipPressed(chip) }
             }
@@ -750,7 +758,8 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
         case .artifacts(let pair):
             let view = tableView.makeView(withIdentifier: ArtifactGridRowView.reuse, owner: nil) as? ArtifactGridRowView ?? ArtifactGridRowView()
             view.configure(pair, query: trimmedQuery, onOpen: { [weak self] id in self?.onOpenArtifact?(id) },
-                           menu: { [weak self] id in self?.artifactMenu?(id) })
+                           menu: { [weak self] id, card in self?.artifactMenu?(id, card) })
+            for (card, artifact) in zip(view.cards, pair) { keyboard.viewWasSet(card, to: .artifact(artifact.id)) }
             return view
         case .noArtifact:
             let view = ProjectThreadsNoMatchView()

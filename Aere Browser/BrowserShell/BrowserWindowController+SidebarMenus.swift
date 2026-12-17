@@ -19,6 +19,10 @@ extension BrowserWindowController {
     func itemMenu(for target: SidebarMenuTarget) -> ItemMenu? {
         switch target {
         case .extensionAction: return nil
+        case .project(let id): return projectItemMenu(id)
+        case .chat(let key):
+            let section = rootView.sidebar.projectSection
+            return section.chat(key).map { sidebarChatItemMenu($0, anchor: section.row(for: target)) }
         case .space(let id): return workspace.space(id).flatMap(spaceItemMenu)
         case .item(let id):
             if id == agentChatRowID { return agentChatTabItemMenu() }
@@ -32,7 +36,7 @@ extension BrowserWindowController {
         }
     }
 
-    /// What the keys and a double-click do on it: the same as its menu. Delete is the menu's last entry (for a folder, with
+    /// What the keys and a double-click do on it: the same as its menu. Open presses it, as a click does. Delete is the menu's last entry (for a folder, with
     /// the tabs in it; for a Today tab, which only closes, Close).
     func rowKeys(for target: SidebarMenuTarget) -> ItemRowKeys {
         let menu = itemMenu(for: target)

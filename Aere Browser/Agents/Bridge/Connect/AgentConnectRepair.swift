@@ -151,7 +151,7 @@ enum AgentConnectRepair {
             return (try? AgentConnectJSON.existingEntry(in: scan))?.command
         case .codex:
             guard let file = AgentConnector.file(for: target, home: home), let data = try? AgentConnectFiles.read(file),
-                  let text = String(data: data, encoding: .utf8) else { return nil }
+                  let text = AgentConnectTOML.text(of: data)?.text else { return nil }
             return AgentConnectTOML.entry(in: AgentConnectTOML.Document(text))?.command
         case .geminiCLI, .antigravity:
             guard let file = AgentConnector.file(for: target, home: home), let data = try? AgentConnectFiles.read(file),
@@ -184,12 +184,15 @@ enum AgentConnectRepair {
         for target in found.entries {
             // (Review) Agents turned off (or the launch's connector replaced) mid-way: write nothing more.
             guard shouldContinue() else { return outcome }
+            // (Review) One the person disconnected, also just now, isn't pointed back at Aere.
+            guard !AgentConnectFlow.disconnected.contains(target) else { continue }
             do {
-                if let problem = try await AgentConnectFlow.connect(target, using: connector) {
+                if let problem = try await AgentConnectFlow.connect(target, using: connector, automatically: true) {
                     outcome.problems.append("\(target.displayName): \(problem)")
                 }
                 outcome.repaired.append(target)
             } catch {
+                guard !AgentConnectFlow.disconnected.contains(target) else { continue }
                 outcome.problems.append("\(target.displayName): \(AgentConnectFlow.describe(error))")
             }
         }
@@ -197,10 +200,12 @@ enum AgentConnectRepair {
         let stillStale = found.skills.isEmpty ? [] : await staleOffMain(home: home, helper: helper, fileExists: fileExists).skills
         for target in stillStale where found.skills.contains(target) {
             guard shouldContinue() else { return outcome }
+            guard !AgentConnectFlow.disconnected.contains(target) else { continue }
             do {
                 _ = try await connector.installSkill(for: target)
                 outcome.skills.append(target)
             } catch {
+                guard !AgentConnectFlow.disconnected.contains(target) else { continue }
                 outcome.problems.append("\(target.displayName) skill: \(AgentConnectFlow.describe(error))")
             }
         }

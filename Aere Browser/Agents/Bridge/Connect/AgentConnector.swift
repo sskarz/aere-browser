@@ -186,7 +186,14 @@ final class AgentConnector: AgentConnecting {
     func targets() async -> [AgentConnectTargetStatus] {
         let home = self.home
         let helper = helperPath
-        return await Self.statuses(home: home, helper: helper, known: knownKeys())
+        let entries = AgentClientTokens.shared.entries
+        let owned = Dictionary(uniqueKeysWithValues: AgentConnectTarget.allCases.map { target in
+            (target, Set(entries.filter { $0.target == target.rawValue }.map(\.clientID)))
+        })
+        let others = Dictionary(uniqueKeysWithValues: AgentConnectTarget.allCases.map { target in
+            (target, Set(entries.filter { $0.target != target.rawValue }.map(\.clientID)))
+        })
+        return await Self.statuses(home: home, helper: helper, known: knownKeys(), owned: owned, others: others)
     }
 
     func preview(_ target: AgentConnectTarget) async throws -> AgentConnectPreview {
@@ -257,7 +264,7 @@ final class AgentConnector: AgentConnecting {
                              nextStep: "Preview again, then confirm.")
         }
         if !plan.connected, let data = plan.newData {
-            try await Self.write(data, to: plan.file, home: home)
+            try await Self.write(data, to: plan.file, home: home, expecting: plan.oldData)
             AgentClientTokens.shared.register(token: token, name: target.displayName, target: target.rawValue, via: "mcp")
             await retire(replacedToken: plan.oldToken, newToken: token, target: target, file: plan.file)
         }
@@ -306,11 +313,14 @@ final class AgentConnector: AgentConnecting {
 
     /// The registered key in the `aere` wrapper of a skill folder, or nil (no wrapper, or a key Aere doesn't know).
     private static func wrapperEntry(_ folder: URL) -> AgentClientTokens.Entry? {
+        wrapperToken(folder).flatMap { AgentClientTokens.shared.entry(forToken: $0) }
+    }
+
+    private nonisolated static func wrapperToken(_ folder: URL) -> String? {
         guard let data = try? AgentConnectFiles.read(folder.appendingPathComponent("aere")),
               let text = String(data: data, encoding: .utf8),
               let start = text.range(of: "AERE_CLIENT_TOKEN='") else { return nil }
-        let token = text[start.upperBound...].prefix { $0 != "'" }
-        return AgentClientTokens.shared.entry(forToken: String(token))
+        return String(text[start.upperBound...].prefix { $0 != "'" })
     }
 
     func installSkill(for target: AgentConnectTarget) async throws -> String {
@@ -326,6 +336,8 @@ final class AgentConnector: AgentConnecting {
     }
 
     private func installSkillNow(for target: AgentConnectTarget) async throws -> String {
+        // (Review) Disconnected while this waited its turn, or before it was asked: nothing is put back.
+        guard !AgentConnectFlow.disconnected.contains(target) else { throw AgentConnectFlow.isDisconnected(target) }
         let home = self.home
         guard let relative = Self.skillFolder(for: target) else {
             throw AgentError(code: .unsupported, message: "\(target.displayName) has no skills folder Aere can use.",
@@ -346,6 +358,189 @@ final class AgentConnector: AgentConnecting {
                                           target: target.rawValue, via: "cli")
         if let previous { AgentClientTokens.shared.revoke(clientID: previous.clientID) }
         return path
+    }
+
+    // MARK: Disconnect
+
+    /// (Managing things) The way back from Connect. The agent's other settings stay as they are (`AgentConnectRemoval`); its keys
+    /// stop working at once, so anything it is doing in Aere ends.
+    func disconnect(_ target: AgentConnectTarget) async throws -> String? {
+        try checkLastingHelper()
+        // After a Connect or a skill that is still being written, never in between.
+        let connecting = applying[target], skill = installingSkill[target]
+        let problem = OSAllocatedUnfairLock<String?>(initialState: nil)
+        let task = Task {
+            _ = try? await connecting?.value
+            _ = try? await skill?.value
+            let said = try await self.disconnectNow(target)
+            problem.withLock { $0 = said }
+        }
+        applying[target] = task
+        defer { if applying[target] == task { applying[target] = nil } }
+        try await task.value
+        return problem.withLock { $0 }
+    }
+
+    private func disconnectNow(_ target: AgentConnectTarget) async throws -> String? {
+        let home = self.home
+        let token: String?
+        if await isTheirs(target), await targets().first(where: { $0.target == target })?.hasLeftovers == true {
+            // The entry was replaced by one of the person's own: only what is left of Aere's goes.
+            token = nil
+        } else if target == .claudeCode {
+            token = try await Self.removeClaudeEntry(home: home, helper: helperPath, environment: environment)
+        } else {
+            token = try await Self.removeEntry(target, home: home, helper: helperPath)
+        }
+        previewFingerprints[target] = nil
+        // A shared folder may hold another agent's key: that one's skill stays.
+        let skills = Self.skills(of: target, home: home).filter { skill in
+            skill.name != "aere" || Self.wrapperEntry(skill.folder).map { $0.target == target.rawValue } ?? true
+        }
+        let note = await Self.removeSkills(skills, home: home)
+        for entry in AgentClientTokens.shared.entries where entry.target == target.rawValue {
+            AgentClientTokens.shared.revoke(clientID: entry.clientID)
+        }
+        if let token, let file = Self.file(for: target, home: home) { await Self.scrubBackup(of: file, token: token) }
+        return note
+    }
+
+    /// Whether the agent's `aere` entry is something else than an Aere app's helper: the person's own.
+    private func isTheirs(_ target: AgentConnectTarget) async -> Bool {
+        let home = self.home, helper = helperPath
+        return await Self.isTheirs(target, home: home, helper: helper)
+    }
+
+    @concurrent
+    private nonisolated static func isTheirs(_ target: AgentConnectTarget, home: URL, helper: String) async -> Bool {
+        let file = target == .claudeCode ? home.appendingPathComponent(".claude.json") : file(for: target, home: home)
+        guard let file, let data = try? AgentConnectFiles.read(file) else { return false }
+        // (Review) The removal itself says so: an entry without a command (a server at an address) is theirs as well.
+        do {
+            _ = try removing(target, helper: helper, from: data)
+            return false
+        } catch let failure as AgentConnectTOML.Failure {
+            // Written in a way the removal doesn't take apart, and the file nowhere names an Aere app: nothing in it is Aere's.
+            let text = String(decoding: data, as: UTF8.self)
+            return failure.reason == AgentConnectRemoval.notOurs
+                || failure.reason == AgentConnectRemoval.wontGuess && !text.contains("Helpers/aere") && !text.contains(helper)
+        } catch {
+            return (error as? AgentConnectJSON.Failure)?.reason == AgentConnectRemoval.notOurs
+        }
+    }
+
+    /// Every skill Aere puts in this agent's skills folder: browsing (Connect), projects and artifacts (a chat in Aere).
+    nonisolated static func skills(of target: AgentConnectTarget, home: URL) -> [AgentConnectRemoval.Skill] {
+        var found = skillFolder(for: target).map { [("aere", $0)] } ?? []
+        if let kind = AereAgent(target: target)?.paneKind {
+            found += ProjectSkill.relativeFolder(for: kind).map { [(ProjectSkill.folderName, $0)] } ?? []
+            found += ArtifactSkill.relativeFolder(for: kind).map { [(ArtifactSkill.folderName, $0)] } ?? []
+        }
+        return found.map { AgentConnectRemoval.Skill(name: $0.0, folder: home.appendingPathComponent($0.1, isDirectory: true)) }
+    }
+
+    /// Takes Aere's entry out of a settings file Aere edits itself. Returns the key it held.
+    @concurrent
+    private nonisolated static func removeEntry(_ target: AgentConnectTarget, home: URL, helper: String) async throws -> String? {
+        guard let file = file(for: target, home: home), let data = try AgentConnectFiles.read(file),
+              // (Antigravity leaves its file at 0 bytes: nothing in it.)
+              !data.allSatisfy({ $0 == 0x20 || $0 == 0x09 || $0 == 0x0A || $0 == 0x0D }) else { return nil }
+        let result: (data: Data, token: String?)?
+        do {
+            result = try removing(target, helper: helper, from: data)
+        } catch let failure as AgentConnectTOML.Failure {
+            throw refused(file, failure.reason)
+        } catch let failure as AgentConnectJSON.Failure {
+            throw refused(file, failure.reason)
+        } catch let error as AgentError {
+            throw error
+        } catch {
+            throw refused(file, "it isn't valid JSON")
+        }
+        guard let result else { return nil }
+        // (The agent may write its file meanwhile: its change is never lost.)
+        let newBackup = try AgentConnectFiles.write(result.data, to: file, home: home, backup: true, expecting: .bytes(data))
+        // Read again: an agent that is running may have put its old settings back.
+        func isGone() throws -> Bool {
+            let now = try AgentConnectFiles.read(file) ?? Data()
+            return try now == result.data || removing(target, helper: helper, from: now) == nil
+        }
+        guard (try? isGone()) == true else {
+            throw AgentError(code: .invalidArguments, message: "Aere took its entry out of \(file.path), but something wrote to the file again right away, "
+                             + "and the entry may be back.", nextStep: "Quit \(target.displayName) and try again.")
+        }
+        // The copy made for this edit would be the one thing left behind, with the key in it. An older one is the person's.
+        if let newBackup { try? FileManager.default.removeItem(at: newBackup) }
+        return result.token
+    }
+
+    private nonisolated static func removing(_ target: AgentConnectTarget, helper: String, from data: Data) throws -> (data: Data, token: String?)? {
+        if target == .codex { return try AgentConnectTOML.removing(helper: helper, from: data) }
+        let scan = try AgentConnectJSON.scan(data)
+        _ = try AgentConnectJSON.parse(scan)
+        return try AgentConnectJSON.removing(helper: helper, from: scan)
+    }
+
+    /// Claude Code keeps its own file: its own `claude mcp remove` takes the entry out, and Aere only reads whether it is gone.
+    @concurrent
+    private nonisolated static func removeClaudeEntry(home: URL, helper: String, environment: AgentConnectEnvironment) async throws -> String? {
+        let file = home.appendingPathComponent(".claude.json")
+        func entry() throws -> (command: String?, args: [String]?, raw: String, token: String?)? {
+            guard let data = try AgentConnectFiles.read(file) else { return nil }
+            do {
+                let scan = try AgentConnectJSON.scan(data)
+                _ = try AgentConnectJSON.parse(scan)
+                return try AgentConnectJSON.existingEntry(in: scan)
+            } catch let failure as AgentConnectJSON.Failure {
+                throw refused(file, failure.reason)
+            } catch {
+                throw refused(file, "it isn't valid JSON")
+            }
+        }
+        guard let old = try entry() else { return nil }
+        guard AgentConnectRemoval.isOurs(old.command, helper: helper) else { throw refused(file, AgentConnectRemoval.notOurs) }
+        guard let executable = environment.claudeExecutable(home), let runner = environment.claudeRunner else {
+            throw AgentError(code: .unsupported, message: "Claude Code's `claude` command wasn't found, and only it can change its settings.",
+                             nextStep: "Run `claude mcp remove --scope user aere` in Terminal.")
+        }
+        var problem: String?
+        do {
+            let removed = try runner(executable, ["mcp", "remove", "--scope", "user", "aere"], home)
+            if removed.status != 0 { problem = "`claude mcp remove` failed: \(removed.output.prefix(200))" }
+        } catch { problem = (error as? AgentError)?.message ?? error.localizedDescription }
+        // Whatever the command said (or if it never finished): the file says whether the entry is gone.
+        let left: String?
+        do { left = try entry()?.command } catch {
+            throw AgentError(code: .pageError, message: "Aere asked Claude Code to remove its entry, but can't read \(file.path) now, "
+                             + "so it doesn't know whether the entry is gone.", nextStep: "Run `claude mcp list` in Terminal to see.")
+        }
+        if AgentConnectRemoval.isOurs(left, helper: helper) {
+            throw AgentError(code: .pageError, message: "Claude Code's settings still have Aere's entry. "
+                             + (problem ?? "`claude mcp remove` said it was done."),
+                             nextStep: "Run `claude mcp remove --scope user aere` in Terminal.")
+        }
+        return old.token
+    }
+
+    /// Returns what the person should know, in whole sentences (nil: all of Aere's own files are gone).
+    @concurrent
+    private nonisolated static func removeSkills(_ skills: [AgentConnectRemoval.Skill], home: URL) async -> String? {
+        var edited: [String] = []
+        var problem: String?
+        for skill in skills {
+            do {
+                if try AgentConnectRemoval.remove(skill, home: home) { edited.append(skill.name) }
+            } catch {
+                problem = problem ?? "One of Aere’s skills is still there: \((error as? AgentError)?.message ?? error.localizedDescription)"
+            }
+        }
+        var notes: [String] = []
+        if !edited.isEmpty {
+            notes.append("\(edited.count == 1 ? "The skill \(edited[0]) was" : "The skills \(edited.joined(separator: ", ")) were") "
+                         + "changed after Aere wrote \(edited.count == 1 ? "it, so it is" : "them, so they are") in the Trash.")
+        }
+        if let problem { notes.append(problem) }
+        return notes.isEmpty ? nil : notes.joined(separator: " ")
     }
 
     // MARK: Claude Code
@@ -371,7 +566,9 @@ final class AgentConnector: AgentConnecting {
 
     @concurrent
     private nonisolated static func statuses(home: URL, helper: String,
-                                             known: [AgentConnectTarget: Set<String>]) async -> [AgentConnectTargetStatus] {
+                                             known: [AgentConnectTarget: Set<String>],
+                                             owned: [AgentConnectTarget: Set<String>],
+                                             others: [AgentConnectTarget: Set<String>]) async -> [AgentConnectTargetStatus] {
         AgentConnectTarget.allCases.map { target in
             let installed: Bool
             let connected: Bool
@@ -398,7 +595,20 @@ final class AgentConnector: AgentConnecting {
                     || AgentAntigravityRuntime.installedProgram() != nil
                 connected = fileConnected(target, home: home, helper: helper, known: known[target] ?? [])
             }
-            return AgentConnectTargetStatus(target: target, isInstalled: installed, isConnected: connected)
+            return AgentConnectTargetStatus(target: target, isInstalled: installed, isConnected: connected,
+                                            hasLeftovers: !connected && hasLeftovers(target, home: home, helper: helper, owned: owned[target] ?? [],
+                                                                                     others: others[target] ?? []))
+        }
+    }
+
+    /// Something of Aere's is in the agent's settings though it isn't connected: an entry Aere wrote, a skill or a key.
+    private nonisolated static func hasLeftovers(_ target: AgentConnectTarget, home: URL, helper: String, owned: Set<String>,
+                                                 others: Set<String>) -> Bool {
+        if !owned.isEmpty || AgentConnectRemoval.isOurs(AgentConnectRepair.entryCommand(target, home: home), helper: helper) { return true }
+        return skills(of: target, home: home).contains { skill in
+            // (A browsing skill with another agent's key is that agent's.)
+            if skill.name == "aere", let token = wrapperToken(skill.folder), others.contains(AgentClientTokens.clientID(forToken: token)) { return false }
+            return AgentConnectRemoval.exists(skill)
         }
     }
 
@@ -406,7 +616,7 @@ final class AgentConnector: AgentConnecting {
                                                   known: Set<String>) -> Bool {
         guard let file = file(for: target, home: home), let data = try? AgentConnectFiles.read(file) else { return false }
         if target == .codex {
-            guard let text = String(data: data, encoding: .utf8) else { return false }
+            guard let text = AgentConnectTOML.text(of: data)?.text else { return false }
             return AgentConnectTOML.isConnected(AgentConnectTOML.Document(text), helper: helper, knownClientIDs: known)
         }
         guard let scan = try? AgentConnectJSON.scan(data) else { return false }
@@ -429,6 +639,8 @@ final class AgentConnector: AgentConnecting {
         var connected: Bool
         var newData: Data?
         var changeText: String
+        /// What the file held when the plan was made (nil: there was none).
+        var oldData: Data? = nil
         /// The key of the `aere` entry this plan replaces (nil: none).
         var oldToken: String? = nil
     }
@@ -441,11 +653,14 @@ final class AgentConnector: AgentConnecting {
         }
         let data = try AgentConnectFiles.read(file)
         let fingerprint = AgentConnectFiles.fingerprint(data)
-        if target == .codex {
-            return try planTOML(file: file, data: data, fingerprint: fingerprint, helper: helper, token: token, known: known)
+        var plan = if target == .codex {
+            try planTOML(file: file, data: data, fingerprint: fingerprint, helper: helper, token: token, known: known)
+        } else {
+            try planJSON(file: file, data: data, fingerprint: fingerprint, helper: helper, token: token, known: known,
+                         blankIsNew: target == .antigravity)
         }
-        return try planJSON(file: file, data: data, fingerprint: fingerprint, helper: helper, token: token, known: known,
-                            blankIsNew: target == .antigravity)
+        plan.oldData = data
+        return plan
     }
 
     private nonisolated static func refused(_ file: URL, _ reason: String) -> AgentError {
@@ -521,7 +736,7 @@ final class AgentConnector: AgentConnecting {
             return Plan(file: file, fingerprint: fingerprint, connected: false, newData: Data(text.utf8),
                         changeText: "\(file.path) (new file)\n" + added.joined(separator: "\n"))
         }
-        guard let text = String(data: data, encoding: .utf8) else { throw refused(file, "it isn't UTF-8 text") }
+        guard let (mark, text) = AgentConnectTOML.text(of: data) else { throw refused(file, "it isn't UTF-8 text") }
         let document = AgentConnectTOML.Document(text)
         if AgentConnectTOML.isConnected(document, helper: helper, knownClientIDs: known) {
             return Plan(file: file, fingerprint: fingerprint, connected: true, newData: nil,
@@ -551,13 +766,13 @@ final class AgentConnector: AgentConnecting {
         } else {
             lines += added
         }
-        return Plan(file: file, fingerprint: fingerprint, connected: false, newData: Data(newText.utf8), changeText: lines.joined(separator: "\n"),
+        return Plan(file: file, fingerprint: fingerprint, connected: false, newData: mark + Data(newText.utf8), changeText: lines.joined(separator: "\n"),
                     oldToken: AgentConnectTOML.entry(in: document)?.token)
     }
 
     @concurrent
-    private nonisolated static func write(_ data: Data, to file: URL, home: URL) async throws {
-        try AgentConnectFiles.write(data, to: file, home: home, backup: true)
+    private nonisolated static func write(_ data: Data, to file: URL, home: URL, expecting old: Data?) async throws {
+        try AgentConnectFiles.write(data, to: file, home: home, backup: true, expecting: .bytes(old))
     }
 
     @concurrent

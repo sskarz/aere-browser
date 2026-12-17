@@ -4,10 +4,11 @@
 //
 //  (M18 Phase 5, acp-client) `codex app-server` (OpenAI's own JSON-RPC over stdio, lines without the `"jsonrpc"`
 //  member; the protocol was read from `codex app-server generate-json-schema`, codex-cli 0.167). One child process
-//  per chat, ephemeral thread, nothing written to `~/.codex`.
+//  per chat. Its threads are Codex's own: kept in `~/.codex` like any other (the history lists them), under the
+//  approval policy and sandbox of the person's own Codex config.
 //
-//  Flow: `initialize` + `initialized`, `account/read` (no account → `notSignedIn`) → `thread/start` {cwd, approvalPolicy
-//  "on-request", sandbox read-only (no project folder) or workspace-write (the folder), ephemeral, model?, config:
+//  Flow: `initialize` + `initialized`, `account/read` (no account → `notSignedIn`; not asked of a start only to list or
+//  delete sessions, `startForSessions`, which Codex allows signed out) → `thread/start` {cwd, model?, config:
 //  {mcp_servers:{aere:{command, args, env}}}} → `turn/start` {threadId, input:[text]} with `item/*` / `turn/*`
 //  notifications turned into `AgentChatEvent`s → `turn/completed` ends the turn. Approvals (`item/commandExecution/
 //  requestApproval`, `item/fileChange/requestApproval`, `mcpServer/elicitation/request`) become `.permissionRequest`;
@@ -123,7 +124,12 @@ public actor CodexAppServerClient: AgentChatClient {
 
     // MARK: AgentChatClient
 
-    public func start() async throws -> AgentChatAgentInfo {
+    public func start() async throws -> AgentChatAgentInfo { try await start(needsAccount: true) }
+
+    /// (2026-12-16) Signed out, Codex still lists and deletes its threads (`thread/list`, `thread/delete`): no account asked.
+    public func startForSessions() async throws -> AgentChatAgentInfo { try await start(needsAccount: false) }
+
+    private func start(needsAccount: Bool) async throws -> AgentChatAgentInfo {
         guard !closed else { throw AgentChatError.closed }  // (#1717)
         guard !started else { throw AgentChatError.protocolError("The agent was already started.") }
         started = true
@@ -157,7 +163,7 @@ public actor CodexAppServerClient: AgentChatClient {
         // No account = not signed in (the answer has `account` null / absent).
         if let account = try? await call("account/read", [:], timeout: Self.requestTimeout)?.object {
             signedInWithChatGPT = ((account["account"] as? [String: Any])?["type"] as? String) == "chatgpt"
-            if account["account"] == nil || account["account"] is NSNull {
+            if needsAccount, account["account"] == nil || account["account"] is NSNull {
                 await close()  // (#1718)
                 throw AgentChatError.notSignedIn("Codex isn't signed in. Sign in under Settings ▸ AI Agents (ChatGPT plan).")
             }
@@ -238,11 +244,12 @@ public actor CodexAppServerClient: AgentChatClient {
             return AgentChatSessionParsing.summary(id: thread["id"], title: title, cwd: thread["cwd"],
                                                    updatedAt: thread["updatedAt"])
         }
-        return AgentChatSessionPage(sessions: sessions, nextCursor: AgentChatSessionParsing.cursor(object["nextCursor"]))
+        return AgentChatSessionPage(sessions: sessions, nextCursor: AgentChatSessionParsing.cursor(object["nextCursor"], after: sessions))
     }
 
-    /// (2026-12-16) `thread/delete` {threadId}: removes the thread's rollout files and metadata (missing ones count as
-    /// already deleted).
+    /// (2026-12-16) `thread/delete` {threadId}: removes the thread's rollout files and metadata. A thread Codex no longer
+    /// has is answered with -32600 "no rollout found for thread id …", which `AgentPaneChat.isMissingSession` takes as
+    /// already deleted.
     public func deleteSession(_ id: String) async throws {
         guard started, !closed else { throw AgentChatError.notReady("The agent hasn't started yet.") }
         guard !id.isEmpty else { throw AgentChatError.protocolError("No thread to delete.") }

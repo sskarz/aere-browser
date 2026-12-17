@@ -306,7 +306,7 @@ enum ProjectSpaces {
                 }
             }
         }
-        for report in reports[spaceID] ?? [] where !report.isRead {
+        for report in reports[spaceID] ?? [] where !report.isRead && !(report.chatKey.map(ProjectDeletion.isHidden(thread:)) ?? false) {
             let live = allChats.first { $0.projectKey == report.chatKey && $0.phase != .closed }.map(ObjectIdentifier.init)
             items.append(InboxItem(kind: .report, chat: live, reportID: report.id, title: report.from, line: report.text, at: report.at))
         }
@@ -391,14 +391,27 @@ enum ProjectSpaces {
         changed()
     }
 
+    /// (Managing things) A thread was deleted for good: its reports go with it.
+    static func removeReports(ofThread key: UUID, in spaceID: UUID) {
+        guard let list = reports[spaceID], list.contains(where: { $0.chatKey == key }) else { return }
+        reports[spaceID] = list.filter { $0.chatKey != key }
+        ProjectInbox.saveSoon(spaceID)
+    }
+
     static func allReports(in spaceID: UUID) -> [Report] { reports[spaceID] ?? [] }
 
     // MARK: The sidebar's model
 
-    /// A saved chat's name: its first message, else its agent's name.
+    /// A saved chat's name: the one it was given or its first message (`AgentPaneRecentChats.retitle`), else its agent's name.
     static func recentTitle(_ saved: AgentPaneLastChat) -> String {
         saved.title.map { AgentAttentionCaption.singleLine($0, limit: 80) }.flatMap { $0.isEmpty ? nil : $0 }
             ?? AereAgent(kind: saved.kind).displayName
+    }
+
+    /// An open chat as the lists show it.
+    static func chatRow(of chat: AgentPaneChat, isSelected: Bool = false) -> ProjectSectionModel.ChatRow {
+        .init(id: .open(ObjectIdentifier(chat)), kind: chat.choice.kind, title: title(of: chat), at: chat.lastTurnEndedAt ?? Date(),
+              needsYou: status(of: chat).kind == .needsYou, isSelected: isSelected)
     }
 
     /// What one window's sidebar shows: the Tabs | Agents switch (every Space), and on the Agents side the profile's
@@ -473,10 +486,7 @@ enum ProjectSpaces {
         for chat in allChats where chat.projectSpaceID == nil && !chat.isNewChat && chat.phase != .closed {
             let profile = chat.profileID ?? controller(of: chat)?.browser?.currentSpace.profileID
             guard profile == space.profileID else { continue }
-            let status = status(of: chat)
-            chats.append(.init(id: .open(ObjectIdentifier(chat)), kind: chat.choice.kind, title: title(of: chat),
-                               at: chat.lastTurnEndedAt ?? Date(), needsYou: status.kind == .needsYou,
-                               isSelected: chat === shownChat))
+            chats.append(chatRow(of: chat, isSelected: chat === shownChat))
         }
         let openIDs = Set(allChats.compactMap(\.agentSessionID))
         let closedIDs = Set(AgentPaneClosedChats.load())
@@ -641,6 +651,16 @@ struct ProjectSectionModel: Equatable {
         var at: Date
         var needsYou: Bool
         var isSelected: Bool
+
+        /// (Managing things) The same for the same chat while it is open and once it is a saved one.
+        @MainActor var key: String {
+            switch id {
+            case .recent(let saved): return "\(saved.kind.rawValue)|\(saved.sessionID)"
+            case .open(let key):
+                let chat = ProjectSpaces.chat(key)
+                return (chat?.agentSessionID ?? chat?.resume?.id).map { "\(kind.rawValue)|\($0)" } ?? "open|\(key.hashValue)"
+            }
+        }
     }
 
     /// (PR 3) A thread of the open project that finished ("Show threads that finished").

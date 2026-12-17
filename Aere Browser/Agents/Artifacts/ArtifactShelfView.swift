@@ -27,7 +27,7 @@ final class ArtifactCardView: PressableRowView {
     private(set) var item: ArtifactListItem?
     private(set) var query = ""
     var onOpen: ((UUID) -> Void)?
-    var menuProvider: ((UUID) -> NSMenu?)?
+    var menuProvider: ((UUID, NSView) -> NSMenu?)?
     /// The red "v4" mark of a card an agent just updated.
     var tick: String? {
         didSet {
@@ -63,7 +63,7 @@ final class ArtifactCardView: PressableRowView {
     override func activate(byPointer pointer: Bool) { if let item { onOpen?(item.id) } }
     /// (Tests) Presses it.
     func performClick(_ sender: Any?) { activate(byPointer: true) }
-    override func menu(for event: NSEvent) -> NSMenu? { item.flatMap { menuProvider?($0.id) } }
+    override func menu(for event: NSEvent) -> NSMenu? { item.flatMap { menuProvider?($0.id, self) } }
 
     /// A grid card's picture, and its whole height, at `width`.
     static func gridPicture(width: CGFloat) -> CGFloat { (width * 0.57).rounded() }
@@ -212,7 +212,7 @@ final class ArtifactShelfView: FlippedDrawnView {
     private var tickTasks: [UUID: Task<Void, Never>] = [:]
 
     var onOpen: ((UUID) -> Void)?
-    var menuProvider: ((UUID) -> NSMenu?)?
+    var menuProvider: ((UUID, NSView) -> NSMenu?)?
     var onFold: (() -> Void)?
     var onAll: (() -> Void)?
     var onShowAll: (() -> Void)?
@@ -331,6 +331,17 @@ final class ArtifactShelfView: FlippedDrawnView {
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
+    /// Scrolls to the artifact's card (nil: it isn't on the shelf).
+    func reveal(_ id: UUID) -> ArtifactCardView? {
+        guard let index = state.items.firstIndex(where: { $0.id == id }) else { return nil }
+        let left = x(of: index), right = left + ArtifactCardView.shelfSize.width
+        if left - Self.padding < offset { scrollTo(left - Self.padding) } else if right + Self.padding > offset + scroll.frame.width {
+            scrollTo(right + Self.padding - scroll.frame.width)
+        }
+        tile()
+        return cards[id]
+    }
+
     /// The arrow buttons: as many whole cards as fit.
     private func page(forward: Bool) {
         let step = ArtifactCardView.shelfSize.width + Self.gap
@@ -368,7 +379,7 @@ final class ArtifactShelfView: FlippedDrawnView {
     private func makeCard(_ id: UUID) -> ArtifactCardView {
         let card = ArtifactCardView(style: .shelf)
         card.onOpen = { [weak self] id in self?.onOpen?(id) }
-        card.menuProvider = { [weak self] id in self?.menuProvider?(id) }
+        card.menuProvider = { [weak self] id, card in self?.menuProvider?(id, card) }
         cards[id] = card
         strip.addSubview(card)
         return card

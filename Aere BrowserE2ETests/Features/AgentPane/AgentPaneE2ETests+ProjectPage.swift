@@ -105,12 +105,20 @@ extension AgentPaneE2ETests {
     func testTheProjectMenuHasOnlyWhatAProjectIs() async throws {
         _ = paneRig()
         let (controller, _, space) = try pageProject("Menu site")
+        // (Review 5) Close Project shows only while the project's page does, between Rename… and Delete Project….
+        func expected(_ menu: NSMenu, line: UInt = #line) {
+            let shown = controller.showsProjectPage
+            let ids = ["aere.menu.project.open", "aere.menu.project.newCoordinator", "aere.menu.project.icon", "aere.menu.project.folders",
+                       "aere.menu.muteProject", "aere.menu.project.archive", "aere.menu.project.rename"]
+                + (shown ? ["aere.menu.project.close"] : []) + ["aere.menu.project.delete"]
+            XCTAssertEqual(menu.items.compactMap { $0.identifier?.rawValue }, ids, line: line)
+            XCTAssertEqual(ItemMenuRule.problems(in: menu, needs: shown ? [.open, .rename, .close, .delete] : [.open, .rename, .delete]), [], line: line)
+            XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
+                           ["Open Project", "Start a New Coordinator Chat", "Change Icon…", "Folders…", "Mute Notifications", "Archive", "Rename…"]
+                           + (shown ? ["Close Project"] : []) + ["Delete Project…"], line: line)
+        }
         let menu = try XCTUnwrap(controller.projectMenu(space.id))
-        let ids = menu.items.compactMap { $0.identifier?.rawValue }
-        XCTAssertEqual(ids, ["aere.menu.project.rename", "aere.menu.project.icon", "aere.menu.project.folders", "aere.menu.muteProject",
-                             "aere.menu.project.archive", "aere.menu.project.delete"])
-        XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
-                       ["Rename…", "Change Icon…", "Folders…", "Mute Notifications", "Archive", "Delete Project…"])
+        expected(menu)
         for gone in ["aere.menu.project.coordinator", "aere.menu.project.showsFinished", "aere.menu.project.allowed"] {
             XCTAssertNil(menu.item(withIdentifier: gone), gone)
         }
@@ -118,6 +126,13 @@ extension AgentPaneE2ETests {
         _ = try await paneCoordinator(controller, space.id)
         menu.performActionForItem(at: menu.index(of: try XCTUnwrap(menu.item(withIdentifier: "aere.menu.project.folders"))))
         XCTAssertEqual(controller.projectDesk.threadsPanel.tab, .context)
+        // With its page shown: Close Project, which leaves the page.
+        XCTAssertTrue(controller.showsProjectPage)
+        let shownMenu = try XCTUnwrap(controller.projectMenu(space.id))
+        expected(shownMenu)
+        try press("aere.menu.project.close", in: shownMenu)
+        XCTAssertFalse(controller.showsProjectPage)
+        expected(try XCTUnwrap(controller.projectMenu(space.id)))
     }
 
     // MARK: The panel
@@ -316,7 +331,7 @@ extension AgentPaneE2ETests {
         window.layoutIfNeeded()
         XCTAssertEqual(context.folderRows.count, 1)
         XCTAssertNotNil(driver.findView(identifier: "aere.context.folder.0", in: window))
-        XCTAssertEqual(context.folderRows[0].menu().items.last?.title, "Remove from project")
+        XCTAssertEqual(context.folderRows[0].menu().items.last?.title, "Remove from Project")
         await paneSnapshot(window, "agent-experience-a-context-light")
         await paneSnapshot(window, "agent-experience-a-context-dark")
     }

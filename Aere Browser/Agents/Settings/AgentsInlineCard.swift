@@ -54,7 +54,8 @@ enum AgentsLayout {
             else if let field = subview as? NSTextField, field.isEditable { field.isEnabled = enabled }
             setControls(in: subview, enabled: enabled)
         }
-        view.alphaValue = enabled ? 1 : 0.55
+        // (A row's labels and buttons dim themselves; the row on top of that would make them too faint to read.)
+        if !(view is KeyedItemView) { view.alphaValue = enabled ? 1 : 0.55 }
     }
 }
 

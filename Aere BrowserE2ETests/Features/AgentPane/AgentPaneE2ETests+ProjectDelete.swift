@@ -3,7 +3,8 @@ import AereAgentKit
 import AppKit
 import XCTest
 
-/// (Agent experience PR B) Deleting a project or a thread: the sheet's counts, the 8 s Undo with nothing removed meanwhile
+/// (Agent experience PR B) Deleting a project or a thread: at once, or (managing things) after the sheet or the question when
+/// Undo can't bring everything back; the sheet's counts, the 8 s Undo with nothing removed meanwhile
 /// (a crash then deletes nothing), the final delete (store, saved chats, keys, copies) at the timer, at window close and
 /// at quit, the menus and the Command Bar. design.md "Deleting a project", mockups 10 and 11.
 extension AgentPaneE2ETests {
@@ -55,12 +56,15 @@ extension AgentPaneE2ETests {
 
     func testDeletingAProjectHidesItForEightSecondsAndUndoBringsItBack() async throws {
         let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
         let (controller, window, space) = try deleteProjectRig("Delete site")
         _ = try await paneCoordinator(controller, space.id)
         let thread = try await deleteTestThread(controller, space.id, task: "Write the FAQ")
         ProjectSpaces.setMuted(space.id, true)
 
-        // The project menu ends with Delete Project…; the sheet's counts are exact.
+        // The project menu ends with Delete Project…; a thread is working, so the sheet asks, with exact counts.
+        XCTAssertTrue(thread.deliver("[slow] keep at it", from: nil))
+        await soon(4) { thread.isAtWork }
         let menu = try XCTUnwrap(controller.projectMenu(space.id))
         XCTAssertEqual(menu.items.last?.title, "Delete Project…")
         XCTAssertEqual(menu.items.last?.identifier?.rawValue, "aere.menu.project.delete")
@@ -78,7 +82,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(sheet.titleLabel.stringValue, "Delete “Delete site”?")
         XCTAssertEqual(sheet.accessibilityIdentifier(), "aere.projectDelete")
         XCTAssertEqual(sheet.deleteButton.accessibilityIdentifier(), "aere.projectDelete.confirm")
-        XCTAssertEqual(sheet.keepLines.map(\.stringValue), ProjectDeletion.Summary.keeps)
+        XCTAssertEqual(sheet.keepLines.map(\.stringValue), summary.keeps)
+        XCTAssertEqual(sheet.warningLabel?.stringValue, "1 thread is working. It'll be stopped.")
         XCTAssertNotNil(AereProjects.project(space.id), "Cancel deletes nothing")
 
         // Delete: gone from every list at once, its chats stop, nothing removed from the store or the disk.
@@ -108,6 +113,7 @@ extension AgentPaneE2ETests {
         undo.performClick(nil)
         XCTAssertNotNil(AereProjects.project(space.id))
         XCTAssertTrue(ProjectDeletion.pending.isEmpty)
+        XCTAssertTrue(rig.launcher.deletedSessions.isEmpty, "Undo leaves the agents' copies alone")
         XCTAssertNil(toast.superview)
         XCTAssertEqual(controller.openProject?.id, space.id, "its page is back")
         XCTAssertTrue(ProjectSpaces.isMuted(space.id))
@@ -120,14 +126,16 @@ extension AgentPaneE2ETests {
 
     func testADeleteBecomesFinalAfterTheUndoAndForgetsItsKeys() async throws {
         let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
         let (controller, _, space) = try deleteProjectRig("Final site")
         _ = try await paneCoordinator(controller, space.id)
         _ = try await deleteTestThread(controller, space.id, task: "Check the links")
         ProjectSpaces.setMuted(space.id, true)
         ProjectDeletion.undoSeconds = 2
-        BrowserWindowController.testDeleteAnswer = { _ in true }
+        BrowserWindowController.testDeleteAnswer = { _ in XCTFail("nothing is lost, so nothing is asked"); return nil }
         controller.deleteProject(space.id)
         await soon(4) { !ProjectDeletion.pending.isEmpty }
+        XCTAssertNil(BrowserWindowController.lastDeleteSheet)
         let toast = try XCTUnwrap(BrowserWindowController.projectDeletedToast)
         await soon(6) { ProjectDeletion.pending.isEmpty && toast.superview == nil }
         XCTAssertTrue(ProjectDeletion.pending.isEmpty)
@@ -170,7 +178,7 @@ extension AgentPaneE2ETests {
         pending?.timer?.cancel()
         ProjectDeletion.resetForTests()
         XCTAssertNotNil(AereProjects.project(space.id), "after a crash the project is back")
-        _ = rig
+        XCTAssertTrue(rig.launcher.deletedSessions.isEmpty)
     }
 
     func testClosingTheWindowOrQuittingMakesTheDeleteFinal() async throws {
@@ -199,8 +207,10 @@ extension AgentPaneE2ETests {
         _ = rig
     }
 
-    func testDeletingAThreadAsksInPlaceAndCanBeUndone() async throws {
+    /// (Managing things) At rest it goes at once, with Undo; at work it asks in place first.
+    func testDeletingAThreadAsksOnlyWhenItWorksAndCanBeUndone() async throws {
         let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
         let (controller, window, space) = try deleteProjectRig("Thread site")
         var frame = window.frame
         frame.size.width = 1_440
@@ -208,19 +218,25 @@ extension AgentPaneE2ETests {
         _ = try await paneCoordinator(controller, space.id)
         let thread = try await deleteTestThread(controller, space.id, task: "Fix the export")
         let key = thread.projectKey
+        let session = try XCTUnwrap(thread.agentSessionID)
         controller.refreshProjectDesk()
         let panel = controller.projectDesk.threadsPanel
         XCTAssertEqual(panel.shownRows.count, 1)
+        XCTAssertEqual(controller.threadRowMenu(.live(key))?.items.last?.title, "Delete Thread", "at rest it goes at once")
 
+        XCTAssertTrue(thread.deliver("[slow] keep at it", from: nil))
+        await soon(4) { thread.isAtWork }
         let menu = try XCTUnwrap(controller.threadRowMenu(.live(key)))
         XCTAssertEqual(menu.items.last?.title, "Delete Thread…")
+        XCTAssertEqual(ItemMenuRule.problems(in: menu, needs: [.open, .rename, .delete]), [])
         // Cancel in the confirm: nothing happens.
         ProjectDeletion.undoSeconds = 60
         BrowserWindowController.testThreadDeleteAnswer = false
         BrowserWindowController.lastThreadDeleteConfirm = nil
         controller.deleteThread(key, anchor: nil)
         await soon(4) { BrowserWindowController.lastThreadDeleteConfirm != nil }
-        XCTAssertEqual(BrowserWindowController.lastThreadDeleteConfirm?.questionLabel.stringValue, "Delete t1? Its chat goes; its artifacts stay.")
+        XCTAssertEqual(BrowserWindowController.lastThreadDeleteConfirm?.questionLabel.stringValue,
+                       "Delete t1? Claude Code is working on it. Undo brings the chat back, but not this work. Its artifacts stay.")
         XCTAssertTrue(ProjectDeletion.pendingThreads.isEmpty)
         XCTAssertEqual(panel.shownRows.count, 1)
 
@@ -235,17 +251,132 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(ProjectDeletion.undoThread(key))
         controller.refreshProjectDesk()
         XCTAssertEqual(panel.shownRows.map(\.id), [.saved(key)], "back, asleep")
+        XCTAssertTrue(rig.launcher.deletedSessions.isEmpty, "Undo leaves the agent's copy alone")
 
-        // Final: its saved chat goes; the project stays.
+        // Final: its saved chat goes, then the agent's own copy; the project stays. Asleep, nothing is asked.
         ProjectDeletion.undoSeconds = 0.2
+        BrowserWindowController.testThreadDeleteAnswer = false
         controller.deleteThread(key, anchor: nil)
         await soon(4) { ProjectChatStore.record(key) == nil }
+        XCTAssertNil(BrowserWindowController.lastThreadDeleteConfirm)
+        await soon(8) { rig.launcher.deletedSessions.contains(session) }
+        await AgentChatRemoval.waitForAgentDeletes()
+        XCTAssertTrue(ProjectDeletion.isHidden(session: session, kind: .claude), "never listed again, even if the agent lists it")
         XCTAssertTrue(ProjectDeletion.pendingThreads.isEmpty)
         XCTAssertNil(ProjectChatStore.record(key))
         XCTAssertNotNil(AereProjects.project(space.id))
         controller.refreshProjectDesk()
         XCTAssertTrue(panel.shownRows.isEmpty)
-        _ = rig
+    }
+
+    /// (Review 5) The fake as it is: Claude Code keeps no saved session, so Undo can't bring its memory of a chat back. A
+    /// thread at rest asks first, says so, and its toast says the agent keeps its own copy.
+    func testDeletingAThreadItsAgentCantReopenAsksAndSaysWhatStays() async throws {
+        let rig = paneRig()
+        let (controller, _, space) = try deleteProjectRig("No session site")
+        _ = try await paneCoordinator(controller, space.id)
+        let thread = try await deleteTestThread(controller, space.id, task: "Fix the export")
+        let key = thread.projectKey
+        XCTAssertFalse(thread.isAtWork, "at rest")
+        controller.refreshProjectDesk()
+        let menu = try XCTUnwrap(controller.threadRowMenu(.live(key)))
+        XCTAssertEqual(menu.items.last?.title, "Delete Thread…", "its agent can't reopen it, so it asks")
+        ProjectDeletion.undoSeconds = 60
+        BrowserWindowController.lastThreadDeleteConfirm = nil
+        BrowserWindowController.testThreadDeleteAnswer = true
+        try press("aere.menu.thread.delete", in: menu)
+        await soon(4) { ProjectDeletion.isHidden(thread: key) }
+        XCTAssertEqual(BrowserWindowController.lastThreadDeleteConfirm?.questionLabel.stringValue,
+                       "Delete t1? Claude Code has no saved session of it. Undo brings the chat back, but Claude Code starts over "
+                       + "from a summary. Its artifacts stay.")
+        XCTAssertEqual(BrowserWindowController.projectDeletedToast?.message, "Deleted t1. Claude Code keeps its own copy.")
+        XCTAssertTrue(rig.launcher.deletedSessions.isEmpty)
+    }
+
+    /// (Review 5) The same for a project: the sheet says its chat's agent has no saved session and keeps its own copies,
+    /// and so does the toast.
+    func testDeletingAProjectWhoseAgentCantReopenItsChatsAsksAndSaysWhatStays() async throws {
+        let rig = paneRig()
+        let (controller, _, space) = try deleteProjectRig("No session project")
+        _ = try await paneCoordinator(controller, space.id)
+        _ = try await deleteTestThread(controller, space.id, task: "Write the FAQ")
+        var asked: ProjectDeletion.Summary?
+        ProjectDeletion.undoSeconds = 60
+        BrowserWindowController.testDeleteAnswer = { summary in asked = summary; return true }
+        let menu = try XCTUnwrap(controller.projectMenu(space.id))
+        try press("aere.menu.project.delete", in: menu)
+        await soon(4) { AereProjects.project(space.id) == nil }
+        let summary = try XCTUnwrap(asked, "nothing works, but it asks: Undo can't bring the agent's memory back")
+        XCTAssertEqual(summary.unsaved, 1)
+        let sheet = try XCTUnwrap(BrowserWindowController.lastDeleteSheet).content
+        XCTAssertEqual(sheet.warningLabel?.stringValue, "1 chat's agent has no saved session: after Undo it starts over from a summary.")
+        XCTAssertEqual(sheet.keepLines.map(\.stringValue), ["Your folders and everything in them", "Branches the threads made (aere/…) in your repos",
+                                                            "Claude Code’s own copies of its chats"])
+        XCTAssertEqual(BrowserWindowController.projectDeletedToast?.message, "Deleted No session project. Claude Code keeps its own copy.")
+        XCTAssertTrue(rig.launcher.deletedSessions.isEmpty)
+    }
+
+    /// (Managing things) The coordinator's cards and the reports about a deleted thread go with it, and come back with Undo.
+    func testADeletedThreadsCardsAndReportsGoAndComeBack() async throws {
+        _ = paneRig()
+        let (controller, _, space) = try deleteProjectRig("Cards site")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan the site")
+        let thread = try await deleteTestThread(controller, space.id, task: "Fix the export")
+        let key = thread.projectKey
+        ProjectSpaces.addReport(from: thread, text: "The export works again.")
+        XCTAssertTrue(ProjectSpaces.reports[space.id]?.contains { $0.chatKey == key } ?? false)
+        func cards() -> Int {
+            coordinator.entries.count { if case .card(let card) = $0.kind { card.thread == key } else { false } }
+        }
+        let before = cards()
+        XCTAssertGreaterThan(before, 0, "the thread has a card in the coordinator's chat")
+        ProjectDeletion.undoSeconds = 60
+        XCTAssertTrue(ProjectDeletion.beginThread(key, in: controller.window))
+        XCTAssertEqual(cards(), 0)
+        ProjectCoordinator.saveNow(coordinator)
+        XCTAssertTrue(try XCTUnwrap(ProjectChatStore.record(coordinator.projectKey)).entries.contains { $0.card?.thread == key },
+                      "a crash now loses nothing")
+        XCTAssertTrue(ProjectDeletion.undoThread(key))
+        XCTAssertEqual(cards(), before)
+
+        XCTAssertTrue(ProjectDeletion.beginThread(key, in: controller.window))
+        ProjectDeletion.finishThread(key)
+        XCTAssertEqual(cards(), 0)
+        XCTAssertFalse(ProjectSpaces.reports[space.id]?.contains { $0.chatKey == key } ?? false)
+        ProjectCoordinator.saveNow(coordinator)
+        XCTAssertFalse(try XCTUnwrap(ProjectChatStore.record(coordinator.projectKey)).entries.contains { $0.card?.thread == key })
+    }
+
+    /// (Managing things) "Start a New Coordinator Chat": the old one goes with Undo; its threads stay.
+    func testANewCoordinatorChatReplacesTheOldOneAndUndoBringsItBack() async throws {
+        let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
+        let (controller, _, space) = try deleteProjectRig("Fresh site")
+        let fresh = try XCTUnwrap(controller.projectMenu(space.id)?.item(withIdentifier: "aere.menu.project.newCoordinator"))
+        XCTAssertFalse(fresh.isEnabled, "there is none yet: greyed, as everything a menu can't do now")
+        let old = try await paneCoordinator(controller, space.id, message: "Plan the site")
+        let thread = try await deleteTestThread(controller, space.id, task: "Fix the export")
+        let key = old.projectKey
+        let session = try XCTUnwrap(old.agentSessionID)
+        ProjectCoordinator.saveNow(old)
+        ProjectDeletion.undoSeconds = 60
+        try press("aere.menu.project.newCoordinator", in: try XCTUnwrap(controller.projectMenu(space.id)))
+        await soon(4) { ProjectDeletion.isHidden(thread: key) }
+        XCTAssertNil(ProjectChatStore.coordinatorRecord(in: space.id), "its page starts empty")
+        XCTAssertNotEqual(thread.phase, .closed, "the threads go on")
+        let undo = try XCTUnwrap(controller.undoToasts.last)
+        XCTAssertEqual(undo.message, "Deleted the old coordinator chat")
+        undo.onUndo?()
+        XCTAssertEqual(ProjectChatStore.coordinatorRecord(in: space.id)?.key, key, "Undo brings it back")
+        XCTAssertTrue(rig.launcher.deletedSessions.isEmpty)
+
+        // Written in the new one: the old one can't come back beside it, so its delete is final.
+        controller.startNewCoordinatorChat(in: space.id)
+        await soon(4) { ProjectDeletion.isHidden(thread: key) }
+        let new = try await paneCoordinator(controller, space.id, message: "Plan it again")
+        XCTAssertNotEqual(new.projectKey, key)
+        await soon(8) { ProjectChatStore.record(key) == nil && rig.launcher.deletedSessions.contains(session) }
+        XCTAssertTrue(controller.undoToasts.isEmpty)
     }
 
     /// (Review M2) The coordinator can't see, read or wake a thread whose Undo is still offered, and nothing saves it
@@ -363,6 +494,7 @@ extension AgentPaneE2ETests {
     /// listed, stays through the Undo, and moves to the kept folder when the delete is final.
     func testAWorkbenchCopyIsListedStaysThroughTheUndoAndIsKept() async throws {
         let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
         let copies = useDeleteCopiesFolder()
         let app = try makeGitProject("keep-app")
         let notes = try makePlainFolder("keep-notes")
@@ -396,10 +528,11 @@ extension AgentPaneE2ETests {
         _ = (rig, copies)
     }
 
-    /// (Review M3) A thread's uncommitted work isn't left behind unsaid: the confirm says it is kept, and it moves. With
+    /// (Review M3) A thread's uncommitted work isn't left behind unsaid: the toast says it is kept, and it moves. With
     /// nothing uncommitted the copy goes, as when any chat closes, but only once the Undo is over.
     func testDeletingAThreadKeepsItsUncommittedWork() async throws {
         let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
         _ = useDeleteCopiesFolder()
         let app = try makeGitProject("thread-app")
         let (controller, _, space) = try deleteProjectRig("Copy site", folders: [app])
@@ -411,8 +544,8 @@ extension AgentPaneE2ETests {
         BrowserWindowController.testThreadDeleteAnswer = true
         controller.deleteThread(dirty.projectKey, anchor: nil)
         await soon(8) { ProjectDeletion.isHidden(thread: dirty.projectKey) }
-        XCTAssertEqual(BrowserWindowController.lastThreadDeleteConfirm?.questionLabel.stringValue,
-                       "Delete t1? Its chat goes; its artifacts stay. Its uncommitted file is kept in ~/.aere/kept.")
+        XCTAssertNil(BrowserWindowController.lastThreadDeleteConfirm, "nothing is lost, so nothing is asked")
+        XCTAssertEqual(BrowserWindowController.projectDeletedToast?.message, "Deleted t1 · 1 copy kept")
         XCTAssertTrue(FileManager.default.fileExists(atPath: copy.path))
         ProjectDeletion.finishThread(dirty.projectKey)
         await soon(10) { !ProjectDeletion.isSettling }
@@ -425,6 +558,8 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(ProjectDeletion.beginThread(clean.projectKey, in: controller.window))
         try await Task.sleep(for: .milliseconds(600))
         XCTAssertTrue(FileManager.default.fileExists(atPath: cleanCopy.path), "nothing goes during the Undo")
+        let saved = AgentSavedCopy(url: cleanCopy, place: .working, project: "app", date: nil)
+        XCTAssertEqual(AgentSavedCopies.use(of: saved), .undo, "Settings doesn't remove it either")
         ProjectDeletion.finishThread(clean.projectKey)
         await soon(10) { !ProjectDeletion.isSettling }
         XCTAssertFalse(FileManager.default.fileExists(atPath: cleanCopy.path))
@@ -550,16 +685,163 @@ extension AgentPaneE2ETests {
         await paneSnapshot(window, "project-delete-sheet-light")
         await paneSnapshot(window, "project-delete-sheet-dark")
 
-        let confirm = ProjectThreadDeleteConfirm(question: "Delete t3? Its chat goes; its artifacts stay.")
+        let confirm = ItemDeleteConfirm(question: "Delete t3? Its artifacts stay.", identifier: "aere.threadDelete")
         window.contentView = confirm.view
         window.setContentSize(NSSize(width: 300, height: 92))
         await paneSnapshot(window, "thread-delete-confirm-light")
-        let long = ProjectThreadDeleteConfirm(question: ProjectDeletion.threadQuestion("t3", files: 4))
+        let long = ItemDeleteConfirm(question: ProjectDeletion.threadQuestion("t3", agent: "Claude Code", loss: .work, files: 4),
+                                     identifier: "aere.threadDelete")
         XCTAssertGreaterThan(long.questionLabel.frame.height, confirm.questionLabel.frame.height, "a second line has room")
         XCTAssertGreaterThan(long.deleteButton.frame.minY, long.questionLabel.frame.maxY)
         XCTAssertLessThanOrEqual(long.deleteButton.frame.maxY, long.view.frame.height)
         window.setContentSize(long.view.frame.size)
         window.contentView = long.view
         await paneSnapshot(window, "thread-delete-confirm-files-light")
+    }
+
+    // MARK: Second review
+
+    /// What runs in the background counts: a coordinator has no hold for it, and a thread's ends after `maxBackgroundWait`.
+    func testWorkInTheBackgroundAsksBeforeACoordinatorOrAnOverdueThreadGoes() async throws {
+        let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
+        let (controller, _, space) = try deleteProjectRig("Background site")
+        let limit = AgentPaneChat.maxBackgroundWait
+        defer { AgentPaneChat.maxBackgroundWait = limit }
+        AgentPaneChat.maxBackgroundWait = .milliseconds(200)
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan the site")
+        let lead = try XCTUnwrap(rig.launcher.clients.last { $0.isAlive })
+        let thread = try await deleteTestThread(controller, space.id, task: "Fix the export")
+        let client = try XCTUnwrap(rig.launcher.clients.last { $0.isAlive })
+        XCTAssertNil(ProjectDeletion.loss(ofThread: thread.projectKey))
+
+        XCTAssertTrue(thread.deliver("[slow] start the server", from: nil))
+        await soon(4) { thread.phase == .running }
+        client.emitForTests(.background(tasks: 1, inTurn: true))
+        await soon(3) { thread.backgroundTasks == 1 }
+        client.endSlowTurn()
+        await soon(8) { thread.phase == .ready }
+        client.emitForTests(.background(tasks: 1, inTurn: false))
+        await soon(4) { !thread.isWorkingInBackground }
+        XCTAssertEqual(ProjectDeletion.loss(ofThread: thread.projectKey), .work, "overdue, but it still runs")
+
+        XCTAssertNil(controller.coordinatorLoss(of: space.id))
+        lead.emitForTests(.background(tasks: 1, inTurn: false))
+        await soon(3) { coordinator.backgroundTasks == 1 }
+        XCTAssertEqual(controller.coordinatorLoss(of: space.id), .work)
+        let summary = await ProjectDeletion.summary(of: space.id)
+        XCTAssertEqual(summary?.working, 1)
+        XCTAssertEqual(summary?.coordinatorWorks, true)
+    }
+
+    /// A thread starts to work while the sheet is open: the person is asked again, with what is true now.
+    func testWorkThatStartsWhileTheSheetIsOpenIsAskedAboutAgain() async throws {
+        _ = paneRig()
+        let (controller, _, space) = try deleteProjectRig("Late site")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan the site")
+        let thread = try await deleteTestThread(controller, space.id, task: "Fix the export")
+        XCTAssertTrue(coordinator.deliver("[slow] keep at it", from: nil))
+        await soon(4) { coordinator.isAtWork }
+        var shown: [ProjectDeletion.Summary] = []
+        BrowserWindowController.testDeleteAnswer = { summary in
+            shown.append(summary)
+            guard shown.count == 1 else { return nil }
+            XCTAssertTrue(thread.deliver("[slow] one more thing", from: nil))
+            return true
+        }
+        controller.deleteProject(space.id)
+        await soon(5) { shown.count == 2 }
+        XCTAssertEqual(shown.map(\.working), [0, 1])
+        XCTAssertNil(ProjectDeletion.pending[space.id], "nothing went on the old answer")
+        XCTAssertTrue(thread.isAtWork)
+    }
+
+    /// A plain chat on the session a project's chat has: only the plain chat goes.
+    func testDeletingAPlainChatLeavesAProjectsChatOnTheSameSession() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []
+        let (controller, _, space) = try deleteProjectRig("Shared site")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan the site")
+        let session = try XCTUnwrap(coordinator.agentSessionID)
+        XCTAssertTrue(coordinator.deliver("[slow] keep at it", from: nil))
+        await soon(4) { coordinator.isAtWork }
+        XCTAssertNil(AgentChatRemoval.work(kind: .claude, sessionID: session, open: nil), "the project's work isn't the plain chat's")
+        ProjectDeletion.undoSeconds = 60
+        let key = try XCTUnwrap(AgentChatRemoval.begin(kind: .claude, sessionID: session, title: "Plan", profileID: nil, open: nil, in: controller))
+        XCTAssertNotNil(ProjectSpaces.controller(of: coordinator), "the project keeps its chat")
+        XCTAssertTrue(coordinator.isAtWork)
+        AgentChatRemoval.finish(key, askAgent: true)
+        await AgentChatRemoval.waitForAgentDeletes()
+        XCTAssertNotNil(ProjectSpaces.controller(of: coordinator))
+        XCTAssertTrue(coordinator.isAtWork)
+        XCTAssertTrue(rig.launcher.deletedSessions.isEmpty)
+        XCTAssertFalse(AgentDeletedChats.contains(session, kind: .claude))
+    }
+
+    /// News of a thread that comes during its Undo waits with it: its card, and its note for the coordinator.
+    func testNewsOfAThreadBeingDeletedWaitsForTheUndo() async throws {
+        let rig = paneRig()
+        let (controller, _, space) = try deleteProjectRig("News site")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan the site")
+        let lead = try XCTUnwrap(rig.launcher.clients.last { $0.isAlive })
+        let thread = try await deleteTestThread(controller, space.id, task: "Fix the export")
+        let key = thread.projectKey, prompts = lead.prompts.count
+        func cards() -> Int { coordinator.entries.count { if case .card(let card) = $0.kind { card.thread == key } else { false } } }
+        let before = cards()
+        ProjectDeletion.undoSeconds = 60
+        ProjectInbox.tellCoordinator(about: thread, what: "reported", text: "Done")
+        XCTAssertTrue(ProjectDeletion.beginThread(key, in: controller.window))
+        ProjectInbox.post(AgentPaneCard(kind: .ended(thread: key, from: "t1", text: "Late", how: "Finished")), in: space.id)
+        XCTAssertEqual(cards(), 0)
+        XCTAssertFalse(ProjectInbox.deliverNotes(space.id))
+        XCTAssertEqual(lead.prompts.count, prompts, "the coordinator hears nothing about it")
+        XCTAssertTrue(ProjectDeletion.undoThread(key))
+        XCTAssertEqual(cards(), before + 1, "Undo brings the late one too")
+        XCTAssertTrue(ProjectInbox.deliverNotes(space.id))
+        await soon(4) { lead.prompts.count == prompts + 1 }
+    }
+
+    /// Another agent took over the coordinator: the sessions before it go when the project does.
+    func testTheCoordinatorsEarlierSessionsGoWithTheProject() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []
+        let (controller, _, space) = try deleteProjectRig("Switched site")
+        let old = try await paneCoordinator(controller, space.id, message: "Plan the site")
+        let first = try XCTUnwrap(old.agentSessionID)
+        controller.agentPaneController.switchAgent(of: old, to: rig.launcher.choiceList[0])
+        await soon(8) { ProjectSpaces.coordinator(in: space.id).map { $0 !== old && $0.phase == .ready && $0.entries.count >= 2 } ?? false }
+        let next = try XCTUnwrap(ProjectSpaces.coordinator(in: space.id))
+        ProjectCoordinator.saveNow(next)
+        XCTAssertEqual(ProjectChatStore.record(next.projectKey)?.earlierSessions, [.init(kind: .claude, id: first)])
+        let second = try XCTUnwrap(next.agentSessionID)
+        let found = await ProjectDeletion.summary(of: space.id)
+        ProjectDeletion.undoSeconds = 60
+        XCTAssertTrue(ProjectDeletion.begin(try XCTUnwrap(found), keepCopies: true, in: controller.window))
+        ProjectDeletion.finish(space.id)
+        await AgentChatRemoval.waitForAgentDeletes()
+        XCTAssertEqual(Set(rig.launcher.deletedSessions), [first, second])
+    }
+
+    /// Undo of "Start a New Coordinator Chat" keeps what was typed and added in the new one.
+    func testUndoOfANewCoordinatorChatKeepsWhatWasTypedInIt() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []
+        let (controller, window, space) = try deleteProjectRig("Typed site")
+        let old = try await paneCoordinator(controller, space.id, message: "Plan the site")
+        let key = old.projectKey
+        ProjectCoordinator.saveNow(old)
+        ProjectDeletion.undoSeconds = 60
+        controller.startNewCoordinatorChat(in: space.id)
+        await soon(8) { ProjectSpaces.coordinator(in: space.id).map { $0.projectKey != key && $0.phase == .ready } ?? false }
+        let box = try XCTUnwrap(ProjectSpaces.coordinator(in: space.id))
+        let pane = try paneView(controller)
+        pane.composer.string = "Not sent yet"
+        _ = try box.attachments.add(data: Data("a".utf8), name: "notes.txt", mimeType: "text/plain")
+        try XCTUnwrap(controller.undoToasts.last).onUndo?()
+        await soon(8) { ProjectSpaces.coordinator(in: space.id)?.projectKey == key }
+        let back = try XCTUnwrap(ProjectSpaces.coordinator(in: space.id))
+        XCTAssertEqual(try paneView(controller).composer.string, "Not sent yet")
+        XCTAssertEqual(back.attachments.pending.map(\.name), ["notes.txt"])
+        _ = window
     }
 }

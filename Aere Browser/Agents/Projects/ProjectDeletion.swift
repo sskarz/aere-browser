@@ -5,9 +5,10 @@
 //  (Agent experience PR B) Deleting a project or a thread, with 8 s to undo (docs/design/agent-experience/design.md,
 //  "Deleting a project"; mockups 10-DeleteProject and 11-AfterDelete).
 //
-//  - "Delete Project…" (project menu, archived projects, Command Bar) opens the sheet (`ProjectDeleteSheetController`): exact
-//    counts of what goes and what stays, a warning when threads are working, and the copies with uncommitted changes
-//    with "Keep these copies" (on by default).
+//  - "Delete Project…" (project menu, archived projects, Command Bar) deletes at once, with Undo. Only when something can't
+//    come back does the sheet ask first (`Summary.asks`, `ProjectDeleteSheetController`): an agent is working, a chat has no
+//    saved session to go back to, or copies have uncommitted changes. It has exact counts of what goes and what stays, and
+//    "Keep these copies" (on by default).
 //  - Delete hides the project in memory only (`AereProjects.setHidden`): it leaves every list and page, its chats
 //    stop, and nothing is removed from the store or the disk. A toast says "Deleted <name>" with Undo for 8 s.
 //  - Undo shows it again exactly (threads that were working come back asleep). If Aere crashes meanwhile nothing was
@@ -16,8 +17,11 @@
 //    rules, inbox), the open-in / muted keys, the artifacts hook, and the threads' own copies (`settle`), which nothing
 //    touches before then: the listed ones move to `~/.aere/kept/<project>-<date>/` or are removed, as the person
 //    picked; clean ones go as when any chat closes; one that changed since the sheet is kept.
-//  - A thread: an in-place confirm ("Delete t3? Its chat goes; its artifacts stay.", and that its uncommitted files are
-//    kept) and the same 8 s Undo.
+//  - A thread: the same (`loss(ofThread:)`); its uncommitted files are always kept. The cards and reports about it leave the
+//    coordinator's chat and come back with Undo. Its artifacts stay.
+//  - "Start a New Coordinator Chat": the old one is deleted in the same way, as a thread is.
+//  - The agents' own copies of all these chats go only when the delete is final, through each agent's own API
+//    (`AgentChatRemoval.forget`); Undo leaves them alone.
 //
 
 import AereAgentKit
@@ -33,7 +37,15 @@ enum ProjectDeletion {
         var label: String
         var files: Int
         var url: URL
-        var line: String { "\(label) · \(files) \(files == 1 ? "file" : "files")" }
+        /// What was in it when it was listed: only a copy that is still just that may be removed.
+        var contents = AgentCopyContents.unknown
+        var line: String {
+            let count = "\(label) · \(contents.hasMoreFiles ? "more than " : "")\(files) \(files == 1 ? "file" : "files")"
+            // (Review) "Keep these copies" off doesn't remove it: that must not read as if it did.
+            return isAlwaysKept ? "\(count) · always kept" : count
+        }
+        /// It holds more than files (why: `AgentCopyContents.keptBecause`).
+        var isAlwaysKept: Bool { contents.isListed && contents.keptBecause != nil }
     }
 
     /// What the sheet lists.
@@ -46,11 +58,23 @@ enum ProjectDeletion {
         var copies: [Copy]
         /// (PR C) Artifacts and their size.
         var artifacts: (count: Int, bytes: Int64)?
+        /// (Managing things) The coordinator is working too; chats with no saved session; the agents that keep their copies.
+        var coordinatorWorks = false
+        var unsaved = 0
+        var keepers: Set<AgentPaneAgentKind> = []
+
+        /// Something wouldn't come back with Undo, or the person has copies to decide on.
+        var asks: Bool { working > 0 || coordinatorWorks || unsaved > 0 || !copies.isEmpty }
 
         static func == (a: Summary, b: Summary) -> Bool {
-            a.projectID == b.projectID && a.name == b.name && a.threads == b.threads && a.allowedRules == b.allowedRules
+            a.coordinatorWorks == b.coordinatorWorks && a.unsaved == b.unsaved && a.keepers == b.keepers && a.projectID == b.projectID && a.name == b.name && a.threads == b.threads && a.allowedRules == b.allowedRules
                 && a.working == b.working && a.copies == b.copies && a.artifacts?.count == b.artifacts?.count
                 && a.artifacts?.bytes == b.artifacts?.bytes
+        }
+
+        /// More is lost than `shown` said: the person is asked again.
+        func losesMore(than shown: Summary) -> Bool {
+            working > shown.working || unsaved > shown.unsaved || (coordinatorWorks && !shown.coordinatorWorks)
         }
 
         /// "This deletes:" lines.
@@ -69,15 +93,28 @@ enum ProjectDeletion {
             return lines
         }
 
-        static let keeps = ["Your folders and everything in them", "Branches the threads made (aere/…) in your repos"]
+        var keeps: [String] {
+            let names = keepers.map(AgentChatRemoval.agentName).sorted()
+            let copies = names.map { "\($0)’s own copies of its chats" }
+            return ["Your folders and everything in them", "Branches the threads made (aere/…) in your repos"] + copies
+        }
 
-        /// "2 threads are working. They'll be stopped." (nil when none is).
+        /// What Undo can't bring back: "2 threads are working. They'll be stopped." (nil: nothing.)
         var workingWarning: String? {
-            switch working {
-            case 0: nil
-            case 1: "1 thread is working. It'll be stopped."
-            default: "\(working) threads are working. They'll be stopped."
+            var lines: [String] = []
+            switch (working, coordinatorWorks) {
+            case (0, false): break
+            case (0, true): lines.append("The coordinator is working. It'll be stopped.")
+            case (1, false): lines.append("1 thread is working. It'll be stopped.")
+            case (_, false): lines.append("\(working) threads are working. They'll be stopped.")
+            case (1, true): lines.append("The coordinator and 1 thread are working. They'll be stopped.")
+            case (_, true): lines.append("The coordinator and \(working) threads are working. They'll be stopped.")
             }
+            if unsaved > 0 {
+                lines.append(unsaved == 1 ? "1 chat's agent has no saved session: after Undo it starts over from a summary."
+                             : "\(unsaved) chats' agents have no saved session: after Undo they start over from a summary.")
+            }
+            return lines.isEmpty ? nil : lines.joined(separator: " ")
         }
 
         /// "2 threads' copies have changes that aren't committed:" (nil when none has).
@@ -101,14 +138,84 @@ enum ProjectDeletion {
     /// Looks at the project's threads and their copies (git answers for each copy).
     static func summary(of projectID: UUID) async -> Summary? {
         guard let project = AereProjects.project(projectID) else { return nil }
-        let live = liveThreads(in: projectID)
-        let keys = Set(live.map(\.projectKey)).union(shownRecords(in: projectID).filter { $0.role == .thread }.map(\.key))
-        let working = live.filter { [.running, .starting, .waiting].contains($0.phase) }.count
-        let copies = await uncommitted(in: worktrees(of: project, threads: keys))
+        let copies = await uncommitted(in: worktrees(of: project, threads: threadKeys(in: projectID)))
         let artifacts = await artifactSummary(of: projectID, profileID: project.profileID)
-        return Summary(projectID: projectID, name: project.name, threads: keys.count,
-                       allowedRules: ProjectCoordinator.allowedKinds(in: projectID).count, working: working, copies: copies,
-                       artifacts: artifacts)
+        let summary = Summary(projectID: projectID, name: project.name, threads: 0,
+                              allowedRules: ProjectCoordinator.allowedKinds(in: projectID).count, working: 0, copies: copies,
+                              artifacts: artifacts)
+        return lookedAtAgain(summary)
+    }
+
+    /// `summary` with who works now: git and the person take their time, and an agent may have started meanwhile. (git
+    /// isn't asked again here: `settle` compares every copy with what was listed, and keeps one that differs.) Nil: the project
+    /// is gone.
+    static func lookedAtAgain(_ summary: Summary) -> Summary? {
+        let projectID = summary.projectID
+        guard let project = AereProjects.project(projectID) else { return nil }
+        let keys = threadKeys(in: projectID)
+        let losses = (Array(keys) + [coordinatorKey(in: projectID)].compactMap { $0 }).map { (key: $0, loss: loss(ofThread: $0)) }
+        var now = summary
+        now.name = project.name
+        now.threads = keys.count
+        now.working = losses.count { keys.contains($0.key) && $0.loss == .work }
+        now.coordinatorWorks = losses.contains { !keys.contains($0.key) && $0.loss == .work }
+        now.unsaved = losses.count { $0.loss == .session }
+        now.keepers = AgentChatRemoval.keepers(sessions(inProject: projectID).map(\.kind))
+        return now
+    }
+
+    private static func threadKeys(in projectID: UUID) -> Set<UUID> {
+        Set(liveThreads(in: projectID).map(\.projectKey)).union(shownRecords(in: projectID).filter { $0.role == .thread }.map(\.key))
+    }
+
+    // MARK: What can't come back
+
+    enum Loss: Equatable {
+        /// Its agent is at work: this turn is lost.
+        case work
+        /// Its agent has no saved session to go back to: what was said comes back, the agent's own memory of it doesn't.
+        case session
+
+        /// The person who was told of `shown` is asked again: the one isn't said by the other.
+        func isMore(than shown: Loss) -> Bool { self != shown }
+    }
+
+    /// What deleting a thread (or the coordinator's chat) loses even with Undo; nil: nothing, so nobody is asked.
+    static func loss(ofThread key: UUID) -> Loss? {
+        if let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == key && $0.phase != .closed }) {
+            if chat.isAtWork { return .work }
+            return chat.hasBeenTalkedIn && !chat.canBeReopened ? .session : nil
+        }
+        guard let record = ProjectChatStore.record(key), !record.entries.isEmpty else { return nil }
+        return record.sessionID == nil ? .session : nil
+    }
+
+    /// The project's coordinator chat, once something was said in it.
+    static func coordinatorKey(in projectID: UUID) -> UUID? {
+        if let chat = ProjectSpaces.coordinator(in: projectID), chat.phase != .closed, chat.hasBeenTalkedIn { return chat.projectKey }
+        return ProjectChatStore.coordinatorRecord(in: projectID)?.key
+    }
+
+    /// The agents' own ids of the chats with these keys (a thread, the coordinator), open or saved.
+    private static func sessions(of keys: Set<UUID>) -> Set<AgentChatRemoval.Session> {
+        var found = Set<AgentChatRemoval.Session>()
+        for chat in ProjectSpaces.allChats where keys.contains(chat.projectKey) {
+            if let id = chat.agentSessionID ?? chat.resume?.id { found.insert(.init(kind: chat.choice.kind, id: id)) }
+        }
+        for key in keys {
+            guard let record = ProjectChatStore.record(key) else { continue }
+            if let id = record.sessionID { found.insert(.init(kind: record.kind, id: id)) }
+            found.formUnion((record.earlierSessions ?? []).map { .init(kind: $0.kind, id: $0.id) })
+        }
+        for chat in ProjectSpaces.allChats where keys.contains(chat.projectKey) {
+            found.formUnion(chat.earlierSessions.map { .init(kind: $0.kind, id: $0.id) })
+        }
+        return found
+    }
+
+    private static func sessions(inProject id: UUID) -> Set<AgentChatRemoval.Session> {
+        sessions(of: Set(ProjectSpaces.allChats.filter { $0.projectSpaceID == id }.map(\.projectKey))
+            .union(ProjectChatStore.records(in: id).map(\.key)))
     }
 
     private static func liveThreads(in projectID: UUID) -> [AgentPaneChat] {
@@ -177,8 +284,9 @@ enum ProjectDeletion {
     static func uncommitted(in worktrees: [Worktree]) async -> [Copy] {
         var copies: [Copy] = []
         for worktree in worktrees {
-            guard let files = await AgentWorktrees.uncommittedFileCount(in: worktree.url), files > 0 else { continue }
-            copies.append(Copy(label: worktree.label, files: files, url: worktree.url))
+            let contents = await AgentCopyContents.check(worktree.url)
+            guard contents.isListed, contents.files > 0 else { continue }
+            copies.append(Copy(label: worktree.label, files: contents.files, url: worktree.url, contents: contents))
         }
         return copies
     }
@@ -186,8 +294,8 @@ enum ProjectDeletion {
     /// Copies waiting to be settled after a final delete.
     struct Settlement {
         var worktrees: [Worktree]
-        /// The copies the person saw listed (path: the uncommitted files shown), and whether they chose to keep them.
-        var listed: [String: Int]
+        /// The copies the person saw listed (path: what was in it then), and whether they chose to keep them.
+        var listed: [String: AgentCopyContents]
         var keep: Bool
         var name: String
         var date: Date
@@ -199,33 +307,90 @@ enum ProjectDeletion {
     /// Where kept copies went (by the path they had), for "Show in Finder".
     private(set) static var keptPlaces: [String: URL] = [:]
 
+    /// Whether a deleted project's or thread's copy at `copy` is about to be moved or removed.
+    static func isSettling(_ copy: URL) -> Bool {
+        settlements.values.flatMap(\.worktrees).contains { $0.url.standardizedFileURL.path == copy.standardizedFileURL.path }
+    }
+
+    /// Whether a project or thread whose Undo is still offered needs the copy at `copy`.
+    static func isKeptForUndo(_ copy: URL) -> Bool { copiesKeptForUndo.contains { AgentFolderUse.covers($0, copy) } }
+
+    /// The copies and workbenches of the projects and threads whose Undo is still offered, those of closed threads too.
+    static var copiesKeptForUndo: [URL] {
+        let worktrees = pending.values.flatMap(\.worktrees) + pendingThreads.values.flatMap(\.worktrees)
+        let records = ProjectChatStore.records.values.filter { pending[$0.projectID] != nil || pendingThreads[$0.key] != nil }
+        let folders = records.compactMap(\.cwd).map { URL(fileURLWithPath: $0, isDirectory: true) }.filter(AgentFolderUse.isAeres)
+        return (worktrees.map(\.url) + folders).map(\.standardizedFileURL)
+    }
+
     private static func settle(_ settlement: Settlement) {
         guard !settlement.worktrees.isEmpty else { return }
         let id = UUID()
         settlements[id] = settlement
         Task { @MainActor in
             for chat in settlement.chats { await chat.waitForAgentToEnd(within: AgentChatProcess.terminateGraceSeconds + 1) }
-            var failed: [URL] = []
+            var kept: [KeptCopy] = []
             for worktree in settlement.worktrees where settlements[id] != nil && !isUsed(worktree.url) {
                 // Looked at again now: the sheet may be a while ago.
-                guard let files = await AgentWorktrees.uncommittedFileCount(in: worktree.url), settlements[id] != nil else { continue }
-                if files == 0 {
-                    // (A copy whose chat wasn't open is left to the sweep at launch, which checks more.)
-                    if let place = worktree.workplace { _ = try? await AgentWorktrees.removeCopy(place, discardChanges: false) }
-                } else if !settlement.keep, let seen = settlement.listed[worktree.url.path], seen == files {
-                    // (R2-1) Only as the sheet showed it: one that changed since is kept, whatever the box said.
-                    remove(worktree)
-                } else if move(worktree, name: settlement.name, date: settlement.date) == nil {
-                    failed.append(worktree.url)
+                let path = worktree.url.path
+                let now = await AgentCopyContents.check(worktree.url)
+                guard settlements[id] != nil, !isUsed(worktree.url), FileManager.default.fileExists(atPath: path) else { continue }
+                let seen = settlement.listed[path]
+                if !now.isListed {
+                    kept.append(KeptCopy(url: worktree.url, because: now.keptBecause ?? "", isProblem: true))
+                } else if now.files == 0 {
+                    // (A copy whose chat wasn't open is left to the sweep at launch, which checks more; that leaves one with
+                    // anything but files where it is, so it is said now.)
+                    if let because = now.keptBecause {
+                        kept.append(KeptCopy(url: worktree.url, because: because))
+                    } else if let place = worktree.workplace {
+                        let isGone = try? await AgentWorktrees.removeCopy(place, discardChanges: false)
+                        if isGone == false { kept.append(KeptCopy(url: worktree.url, because: uncommitted)) }
+                        if isGone == nil { kept.append(KeptCopy(url: worktree.url, because: "couldn't be removed", isProblem: true)) }
+                    }
+                } else if !settlement.keep, now.isOnlyFiles, seen == now {
+                    // (R2-1) Only as the sheet showed it: one with another file, other contents or other commits since, or with
+                    // commits that would go with it (the sheet counts files), is kept, whatever the box said.
+                    settlements[id]?.listed[path] = nil  // (at a quit meanwhile it isn't moved half gone)
+                    if await !remove(worktree) { kept.append(KeptCopy(url: worktree.url, because: "couldn't be removed", isProblem: true)) }
+                } else if let place = move(worktree, name: settlement.name, date: settlement.date) {
+                    // (Listed and to be kept: the toast said so.)
+                    if !settlement.keep || seen == nil { kept.append(KeptCopy(url: place, because: now.keptBecause ?? (seen == nil ? uncommitted : "changed after you were asked"))) }
+                } else {
+                    kept.append(KeptCopy(url: worktree.url, because: "couldn't be moved", isProblem: true))
                 }
                 tidyHolder(of: worktree.url)
             }
             guard settlements.removeValue(forKey: id) != nil else { return }
-            if let first = failed.first, let browser = settlement.window?.windowController as? BrowserWindowController {
-                let what = failed.count == 1 ? "A thread's copy couldn't be moved, so it's still in" : "\(failed.count) copies couldn't be moved. The first is still in"
-                browser.rootView.pageNotice.show("\(what) \(first.path).", kind: .problem)
+            for bench in Set(settlement.worktrees.map { $0.url.deletingLastPathComponent() }) where AgentWorkbench.holds(bench) && !isUsed(bench)
+                && !AgentWorkbench.looseFiles(in: bench, besides: settlement.worktrees.map(\.url)).isEmpty {
+                kept.append(KeptCopy(url: bench, because: "has files that are nowhere else", isFolder: true))
             }
+            lastKept = kept
+            guard let line = keptLine(kept), let browser = settlement.window?.windowController as? BrowserWindowController else { return }
+            browser.rootView.pageNotice.show(line, kind: kept.contains(where: \.isProblem) ? .problem : .saved)
         }
+    }
+
+    /// A copy that stayed although the person wasn't told it would, and why.
+    struct KeptCopy: Equatable {
+        var url: URL
+        /// After "A thread's copy".
+        var because: String
+        /// Something went wrong with it.
+        var isProblem = false
+        /// It is a workbench.
+        var isFolder = false
+    }
+
+    private static let uncommitted = "has changes that aren't committed"
+    /// (Tests) What the last settled delete kept without having said so.
+    private(set) static var lastKept: [KeptCopy] = []
+
+    static func keptLine(_ kept: [KeptCopy]) -> String? {
+        guard let first = kept.first(where: \.isProblem) ?? kept.first else { return nil }
+        let one = "A thread's \(first.isFolder ? "folder" : "copy") \(first.because), so it's kept in \(first.url.path)."
+        return kept.count == 1 ? one : "\(one) \(kept.count - 1) more \(kept.count == 2 ? "is" : "are") kept too: see Settings ▸ AI Agents ▸ More ▸ Saved copies."
     }
 
     /// At quit, where git can't be waited for: the listed copies are kept (moved), even one the person chose not to keep:
@@ -238,31 +403,39 @@ enum ProjectDeletion {
         }
     }
 
-    /// The copies a sheet or a confirm showed: path to the uncommitted files it said.
-    private static func shown(_ copies: [Copy]) -> [String: Int] {
-        Dictionary(copies.map { ($0.url.path, $0.files) }, uniquingKeysWith: { first, _ in first })
+    /// The copies a sheet or a confirm showed: path to what was in it.
+    private static func shown(_ copies: [Copy]) -> [String: AgentCopyContents] {
+        Dictionary(copies.map { ($0.url.path, $0.contents) }, uniquingKeysWith: { first, _ in first })
     }
 
-    /// Whether a chat that isn't being deleted works in the copy (it was handed over with Switch agent).
+    /// Whether a chat that isn't gone for good works in the copy (it was handed over with Switch agent): one in a window, one
+    /// whose Undo is still offered, or a thread that was closed.
     private static func isUsed(_ copy: URL) -> Bool {
-        let path = copy.standardizedFileURL.path
-        func covers(_ folder: String) -> Bool { folder == path || folder.hasPrefix(path + "/") || path.hasPrefix(folder + "/") }
-        let open = ProjectSpaces.allChats.compactMap { $0.workplace.workingFolder }
-        return open.contains { AgentWorktrees.isAereCopy($0) && covers($0.standardizedFileURL.path) }
-            || ProjectChatStore.records.values.contains { record in
-                guard !isHidden(thread: record.key), let cwd = record.cwd, AgentWorktrees.isAereCopy(URL(fileURLWithPath: cwd)) else { return false }
-                return covers(URL(fileURLWithPath: cwd).standardizedFileURL.path)
-            }
+        AgentFolderUse.need(of: copy) != nil || ProjectChatStore.records.values.contains { record in
+            guard !isHidden(thread: record.key), let cwd = record.cwd else { return false }
+            let folder = URL(fileURLWithPath: cwd)
+            return AgentFolderUse.isAeres(folder) && AgentFolderUse.covers(folder, copy)
+        }
     }
 
     /// Removes the copy and git's record of it (found from the project's side; without one nothing is removed).
     @discardableResult
-    static func remove(_ worktree: Worktree) -> Bool {
+    static func remove(_ worktree: Worktree) async -> Bool {
+        // (Review) Moved out of the copies in one step first: a quit while the files go leaves no half copy that the next
+        // launch would list as one with changes. What is left is finished at the next launch (`AgentWorktrees.finishRemovals`).
         guard AgentWorktrees.isInsideCopies(worktree.url), let entry = AgentWorktrees.entry(of: worktree.url, in: worktree.projects),
-              (try? FileManager.default.removeItem(at: worktree.url)) != nil else { return false }
+              let going = AgentWorktrees.setAside(worktree.url) else { return false }
         try? FileManager.default.removeItem(at: entry)
+        if !testStopsBeforeDeleting { _ = await delete(going) }
         return true
     }
+
+    /// (Tests) A quit right after the copy was set aside: its files aren't deleted yet.
+    static var testStopsBeforeDeleting = false
+
+    /// (A copy can hold a hundred thousand files: never on the main thread.)
+    @concurrent
+    nonisolated private static func delete(_ folder: URL) async -> Bool { (try? FileManager.default.removeItem(at: folder)) != nil }
 
     /// Moves the copy to `kept/<project>-<date>/`, with git's record following it. Nil: it stays where it was.
     @discardableResult
@@ -320,10 +493,14 @@ enum ProjectDeletion {
         var projectID: UUID
         var name: String
         var keepCopies: Bool
-        /// Its threads' copies, and which of them the sheet listed (with the files it showed).
+        /// Its threads' copies, and which of them the sheet listed (with what was in them).
         var worktrees: [Worktree]
-        var listed: [String: Int]
+        var listed: [String: AgentCopyContents]
         var chats: [AgentPaneChat]
+        /// The agents' own ids of its chats, and the agents the person was told keep their copies.
+        var sessions: Set<AgentChatRemoval.Session>
+        var keepers: Set<AgentPaneAgentKind>
+        var profileID: UUID
         /// The window it was deleted in (its closing makes it final).
         weak var window: NSWindow?
         var timer: DispatchWorkItem?
@@ -337,13 +514,14 @@ enum ProjectDeletion {
         set { ItemUndo.seconds = newValue }
     }
 
-    /// The toast's words: "Deleted Aere Site · 2 copies kept".
-    static func deletedMessage(name: String, keptCopies: Int) -> String {
-        switch keptCopies {
+    /// The toast's words: "Deleted Aere Site · 2 copies kept", and which agents keep their own copy of its chats.
+    static func deletedMessage(name: String, keptCopies: Int, keepers: Set<AgentPaneAgentKind> = []) -> String {
+        let first = switch keptCopies {
         case 0: "Deleted \(name)"
         case 1: "Deleted \(name) · 1 copy kept"
         default: "Deleted \(name) · \(keptCopies) copies kept"
         }
+        return AgentChatRemoval.keepsCopyLine(keepers).map { "\(first). \($0)" } ?? first
     }
 
     /// (Tests) Where kept copies go instead of `~/.aere/kept`.
@@ -360,14 +538,15 @@ enum ProjectDeletion {
     static func begin(_ summary: Summary, keepCopies: Bool, in window: NSWindow?) -> Bool {
         let id = summary.projectID
         guard let project = AereProjects.project(id), pending[id] == nil else { return false }
-        let keys = Set(liveThreads(in: id).map(\.projectKey)).union(shownRecords(in: id).filter { $0.role == .thread }.map(\.key))
-        let worktrees = worktrees(of: project, threads: keys)
+        let worktrees = worktrees(of: project, threads: threadKeys(in: id))
+        let sessions = sessions(inProject: id)
         let chats = close(ProjectSpaces.allChats.filter { $0.projectSpaceID == id })
         AereProjects.setHidden(id, true)
         NotificationCenter.default.post(name: AereArtifacts.changed, object: nil)
         let work = DispatchWorkItem { MainActor.assumeIsolated { finish(id) } }
         pending[id] = Pending(projectID: id, name: summary.name, keepCopies: keepCopies, worktrees: worktrees,
-                              listed: shown(summary.copies), chats: chats, window: window, timer: work, startedAt: Date())
+                              listed: shown(summary.copies), chats: chats, sessions: sessions, keepers: summary.keepers,
+                              profileID: project.profileID, window: window, timer: work, startedAt: Date())
         DispatchQueue.main.asyncAfter(deadline: .now() + undoSeconds, execute: work)
         afterChange()
         return true
@@ -405,7 +584,10 @@ enum ProjectDeletion {
         for (key, thread) in pendingThreads where thread.projectID == id { finishThread(key) }
         AereArtifacts.deleteAll(inProject: id)
         AereProjects.delete(id)
+        unsentFiles.removeValue(forKey: id)?.discard()
         forgetKeys(of: id)
+        AgentChatRemoval.forget(entry.sessions, profileID: entry.profileID, askAgents: true, told: entry.keepers, after: entry.chats,
+                                window: entry.window?.windowController as? BrowserWindowController)
         settle(Settlement(worktrees: entry.worktrees, listed: entry.listed, keep: entry.keepCopies, name: entry.name,
                           date: entry.startedAt, chats: entry.chats, window: entry.window))
         afterChange()
@@ -454,10 +636,15 @@ enum ProjectDeletion {
         var projectID: UUID
         var projectName: String
         var worktrees: [Worktree]
-        var listed: [String: Int]
+        var listed: [String: AgentCopyContents]
         var chats: [AgentPaneChat]
-        /// The agent's own ids of its chat (its row among the recent chats).
-        var sessions: Set<String>
+        /// The agent's own ids of its chat.
+        var sessions: Set<AgentChatRemoval.Session>
+        var keepers: Set<AgentPaneAgentKind>
+        var profileID: UUID
+        /// "t3", as the notes for the coordinator name it. nil: it is the coordinator's own chat.
+        var label: String?
+        var isCoordinator: Bool
         var timer: DispatchWorkItem?
         weak var window: NSWindow?
         var startedAt: Date
@@ -469,8 +656,16 @@ enum ProjectDeletion {
 
     /// (Play-test) A row of the recent chats that belongs to a project or thread being deleted.
     static func isHidden(_ saved: AgentPaneLastChat) -> Bool {
-        saved.spaceID.map { pending[$0] != nil } ?? false || pendingThreads.values.contains { $0.sessions.contains(saved.sessionID) }
-            || AgentChatRemoval.isPending(saved.sessionID)
+        saved.spaceID.map { pending[$0] != nil } ?? false || isHidden(session: saved.sessionID, kind: saved.kind)
+    }
+
+    /// (Managing things) A chat that is deleted, or being deleted: alone, with its project or as a thread.
+    static func isHidden(session id: String, kind: AgentPaneAgentKind) -> Bool {
+        if AgentChatRemoval.isGone(id, kind: kind) { return true }
+        // (Review) A chat outside projects on the same session isn't deleted with the project.
+        if AgentChatRemoval.belongsToPlainChat(id, kind: kind) { return false }
+        let session = AgentChatRemoval.Session(kind: kind, id: id)
+        return pending.values.contains { $0.sessions.contains(session) } || pendingThreads.values.contains { $0.sessions.contains(session) }
     }
 
     /// The project of a thread, open or saved.
@@ -485,11 +680,19 @@ enum ProjectDeletion {
         return await uncommitted(in: worktrees(of: project, threads: [key]))
     }
 
-    /// "Delete t3? Its chat goes; its artifacts stay." and, with uncommitted files in its copy, that they are kept.
-    static func threadQuestion(_ label: String, files: Int) -> String {
-        let question = "Delete \(label)? Its chat goes; its artifacts stay."
+    /// "Delete t3? Claude Code is working on it. …": what Undo can't bring back, that its artifacts stay and, with uncommitted
+    /// files in its copy, that they are kept.
+    static func threadQuestion(_ label: String, agent: String, loss: Loss, files: Int) -> String {
+        let question = "Delete \(label)? \(lossLine(loss, agent: agent)) Its artifacts stay."
         guard files > 0 else { return question }
         return question + " Its \(files == 1 ? "uncommitted file is" : "\(files) uncommitted files are") kept in ~/.aere/kept."
+    }
+
+    static func lossLine(_ loss: Loss, agent: String) -> String {
+        switch loss {
+        case .work: "\(agent) is working on it. Undo brings the chat back, but not this work."
+        case .session: "\(agent) has no saved session of it. Undo brings the chat back, but \(agent) starts over from a summary."
+        }
     }
 
     /// Hides a thread (its chat stops, its saved chat and its copy stay until `finishThread`). False: it wasn't there.
@@ -498,12 +701,18 @@ enum ProjectDeletion {
         guard pendingThreads[key] == nil, let project = project(ofThread: key) else { return false }
         let worktrees = worktrees(of: project, threads: [key])
         let open = ProjectSpaces.allChats.filter { $0.projectKey == key }
-        let sessions = Set(open.compactMap(\.agentSessionID) + [ProjectChatStore.record(key)?.sessionID].compactMap { $0 })
+        let sessions = sessions(of: [key])
+        let record = ProjectChatStore.record(key)
+        let isCoordinator = open.first?.isCoordinator ?? (record?.role == .coordinator)
+        let number = open.first?.projectThreadNumber ?? record?.number
         let chats = close(open)
         let work = DispatchWorkItem { MainActor.assumeIsolated { finishThread(key) } }
         pendingThreads[key] = PendingThread(key: key, projectID: project.id, projectName: project.name, worktrees: worktrees,
-                                            listed: shown(copies), chats: chats, sessions: sessions, timer: work, window: window,
+                                            listed: shown(copies), chats: chats, sessions: sessions,
+                                            keepers: AgentChatRemoval.keepers(sessions.map(\.kind)), profileID: project.profileID,
+                                            label: number.map { "t\($0)" }, isCoordinator: isCoordinator, timer: work, window: window,
                                             startedAt: Date())
+        ProjectSpaces.coordinator(in: project.id)?.setCardsAside(of: key)
         DispatchQueue.main.asyncAfter(deadline: .now() + undoSeconds, execute: work)
         afterChange()
         return true
@@ -513,8 +722,40 @@ enum ProjectDeletion {
     static func undoThread(_ key: UUID) -> Bool {
         guard let entry = pendingThreads.removeValue(forKey: key) else { return false }
         entry.timer?.cancel()
-        afterChange()
+        if entry.isCoordinator {
+            // The new one's empty box makes room again. (One that was written in made the delete final: `coordinatorStarted`.)
+            // What was typed stays in the composer; files added to it wait for the old one.
+            let box = ProjectSpaces.coordinator(in: entry.projectID)
+            if let files = box?.attachments.handOverPending() {
+                unsentFiles.updateValue(files, forKey: entry.projectID)?.discard()
+            }
+            close([box].compactMap { $0 })
+            emptied = []
+        } else {
+            ProjectSpaces.coordinator(in: entry.projectID)?.endCardsAside(of: key, back: true)
+            ProjectInbox.threadCameBack(in: entry.projectID)
+        }
+        afterChange(restored: entry.isCoordinator ? entry.projectID : nil)
         return true
+    }
+
+    /// Files added to a new coordinator chat that an Undo took away, until the old one is open again.
+    private static var unsentFiles: [UUID: AgentPaneCarriedFiles] = [:]
+
+    /// The coordinator's chat is open again: it has the files that waited for it. True: there were some.
+    static func giveUnsentFiles(to chat: AgentPaneChat) -> Bool {
+        guard chat.isCoordinator, let project = chat.projectSpaceID, let files = unsentFiles.removeValue(forKey: project) else { return false }
+        chat.attachments.adopt(files)
+        return true
+    }
+
+    /// A project's coordinator chat got its first message: the one it replaced can't come back beside it, so its delete is
+    /// final and its toast goes.
+    static func coordinatorStarted(_ chat: AgentPaneChat) {
+        for (key, entry) in pendingThreads where entry.isCoordinator && entry.projectID == chat.projectSpaceID && key != chat.projectKey {
+            (entry.window?.windowController as? BrowserWindowController)?.undoToasts.filter { $0.itemID == key }.forEach { $0.removeFromSuperview() }
+            finishThread(key)
+        }
     }
 
     static func finishThread(_ key: UUID) {
@@ -523,11 +764,27 @@ enum ProjectDeletion {
         ProjectChatStore.removeThread(key)
         // (Review M2) Nothing reopens a thread that is being deleted; if one is open all the same, it ends here.
         let late = close(ProjectSpaces.allChats.filter { $0.projectKey == key })
-        let sessions = entry.sessions.union(late.compactMap(\.agentSessionID))
-        AgentPaneRecentChats.forget { sessions.contains($0.sessionID) }
+        let sessions = entry.sessions.union(late.compactMap { chat in chat.agentSessionID.map { .init(kind: chat.choice.kind, id: $0) } })
+        // (Review) A chat outside projects on the same session keeps its row, and `forget` leaves it the session.
+        AgentPaneRecentChats.forget { $0.spaceID != nil && sessions.contains(.init(kind: $0.kind, id: $0.sessionID)) }
+        if !entry.isCoordinator { forgetCards(ofThread: key, label: entry.label, in: entry.projectID) }
+        AgentChatRemoval.forget(sessions, profileID: entry.profileID, askAgents: true, told: entry.keepers, after: entry.chats + late,
+                                window: entry.window?.windowController as? BrowserWindowController)
         settle(Settlement(worktrees: entry.worktrees, listed: entry.listed, keep: true, name: entry.projectName,
                           date: entry.startedAt, chats: entry.chats + late, window: entry.window))
         afterChange()
+    }
+
+    /// What the project still says about a deleted thread: its reports, the notes and cards kept for the coordinator, and its
+    /// cards in the coordinator's chat, open or saved.
+    private static func forgetCards(ofThread key: UUID, label: String?, in projectID: UUID) {
+        ProjectSpaces.removeReports(ofThread: key, in: projectID)
+        ProjectInbox.forget(thread: key, label: label, in: projectID)
+        if let coordinator = ProjectSpaces.coordinator(in: projectID) { coordinator.endCardsAside(of: key, back: false) }
+        if var record = ProjectChatStore.coordinatorRecord(in: projectID), record.entries.contains(where: { $0.card?.thread == key }) {
+            record.entries.removeAll { $0.card?.thread == key }
+            ProjectChatStore.save(record)
+        }
     }
 
     // MARK: Tests
@@ -541,9 +798,13 @@ enum ProjectDeletion {
         pending = [:]
         pendingThreads = [:]
         settlements = [:]
+        unsentFiles.values.forEach { $0.discard() }
+        unsentFiles = [:]
         keptPlaces = [:]
+        lastKept = []
         ItemUndo.seconds = ItemUndo.standardSeconds
         keptRootOverride = nil
+        testStopsBeforeDeleting = false
     }
 
     /// Windows whose chat on screen was just closed by a delete.

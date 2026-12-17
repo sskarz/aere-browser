@@ -2936,7 +2936,6 @@ Splitting the path on "/" dropped empty parts, so an empty path became a profile
 
 - `fixtureURL("")` gives `http://127.0.0.1:port` without "/", so a hostile-HTML test built `…58627page-a` and found "no link survives". Use `fixtureURL("/")` when concatenating.
 
-
 ### 557. The tool row did not fit a narrow card (QA)
 
 - Cause: `NoteEditorView.layout` placed twelve 30 pt buttons on a fixed 32 pt pitch from the text column's left edge; with the page at its 300 pt minimum the last buttons (checklist, link, undo, redo) were cut off at the card's right edge.
@@ -3079,7 +3078,6 @@ Splitting the path on "/" dropped empty parts, so an empty path became a profile
 - `library.loadCount` is cumulative: a second open must wait for `loadCount` to pass the value from before it opened, or the test reads the first open's content.
 - Motion hooks (`AereMotion.durationOverride` / `holdsClock`) are set before `relaunchSession`, as the existing blend tests do; set afterwards, the overlay was already at full opacity.
 - An outside click is a point beside the card's own frame (`card.convert(card.bounds, to: nil)` plus a margin), not a corner of the overlay.
-
 
 ### 597. The open Library card went stale: rows acted on where an item was when the card opened, not where it is
 
@@ -5388,7 +5386,6 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   - Lesson: a test that starts a real `NSDraggingSession` in the test host waits for a mouse-up forever (it hung a run for 25 min), so test the dragging item instead.
 - **Verification:** `LibraryE2ETests/testRestoreIntoAnotherSpaceSelectsItAndHistoryFollowsTabsPutAwayWhileOpen`, `testARunningDownloadIsNotClickableAndWearsItsProgress` (a finished row is clicked while another download runs; it stays the same view), `testPlusCardArchivedTabsOpensHistoryOnTabsPutAwayAndIncognitoListsDownloadsOnly` (the private window's dot clears).
 
-
 ### 2104. A coordinator did the whole job itself instead of starting threads (2026-12-14)
 - **Area:** Agent projects (coordinator)
 - **Symptom:** In a project set to "Starts threads", Antigravity's coordinator was asked to find game nights across many stores and did every search itself; no thread was started.
@@ -5421,7 +5418,6 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `Features/AppSignIn/AppSignInWindowController.swift` (`AppSignInRootView`).
 - **Fix / Mitigation:** No default argument; both callers say `isPopup:`. Lesson: on an NSView subclass, a designated init with only defaulted parameters is shadowed by `init()`.
 - **Verification:** `AppSignInE2ETests` (all six).
-
 
 ### 2203. The header filter let "\r\n" through (2026-12-14)
 - **Area:** Swift strings
@@ -5830,3 +5826,131 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `BrowserShellE2ETests.hiddenPartials(in:)`, `DownloadCenter.isPartialFileName(_:orRest:)`.
 - **Fix / Mitigation:** The test counts both kinds again. Lesson: when a check gets stricter, look at every caller, the tests' too.
 - **Verification:** `BrowserShellE2ETests` on slot 67.
+
+### 2300. A deleted thread's reports stayed and opened nothing (2026-12-16)
+- **Area:** Projects, coordinator's chat
+- **Symptom:** Delete a thread: the coordinator's chat still shows its report cards, and a click on one does nothing.
+- **Root Cause:** Deleting a thread removed its chat only; reports, notes and cards are kept beside it, by its key.
+- **Files / Symbols:** `ProjectDeletion`, `ProjectInbox`.
+- **Fix / Mitigation:** They go with the thread and come back with Undo. Lesson: for each delete, search for the item's id in everything that is saved, not only in its own list.
+- **Verification:** `AgentPaneE2ETests.testADeletedThreadsCardsAndReportsGoAndComeBack` (reports and cards), `AgentChatRemovalUnitTests.testADeletedThreadsCardsLeaveTheCoordinatorsChatAndComeBackInPlace` (cards), `AgentChatSetAsideUnitTests.testNotesAboutAThreadBeingDeletedAreHeld` (notes).
+
+### 2301. "Everything in it is committed" was said of copies where it wasn't true (2026-12-16)
+- **Area:** Agents, saved copies
+- **Symptom:** The question before removing a saved copy could call it safe while it held ignored files, commits on no branch or a folder of new files counted as one.
+- **Root Cause:** One `git status` was read as proof. It says nothing about the rest, and a failed git looked like an empty answer.
+- **Files / Symbols:** `AgentCopyContents`, `AgentSavedCopies`.
+- **Fix / Mitigation:** Every check has to say yes before Aere says safe; one that fails gives "Aere can't tell". Git is asked again after the answer. Lesson: before a delete, "nothing is lost" is a claim to prove; not knowing is its own answer.
+- **Verification:** `AgentSavedCopiesUnitTests` (real temporary git repositories).
+
+### 2302. A message could still go from a chat that was deleted (2026-12-16)
+- **Area:** Agents, deleting a chat
+- **Symptom:** Delete a chat while its agent starts, or with a message waiting: the message went during the Undo. The chat then had a session Aere didn't know, so it came back in Recent.
+- **Root Cause:** The chat was only taken out of its window; it ran on, and "ready" sends what waits. The session id was read once, before there was one.
+- **Files / Symbols:** `AgentPaneChat.setAside` / `takeBack`, `AgentChatRemoval.Pending.sessionIDs`.
+- **Fix / Mitigation:** A set-aside chat sends and saves nothing, also after Undo, which says what wasn't sent. Ids are read from the chat when they are needed. Lesson: something kept alive for an Undo goes on by itself; list what it can still do (send, save, start, report) and hold each.
+- **Verification:** `AgentChatSetAsideUnitTests`, `AgentPaneE2ETests.testAChatDeletedWhileItStartsSendsNothingAndIsForgotten`.
+
+### 2303. Deleting a chat stopped a running command without a question (2026-12-16)
+- **Area:** Agents, projects
+- **Symptom:** A dev server or long build an agent left running ended with its chat, thread or coordinator, and nothing had asked.
+- **Root Cause:** "At work" used the hold that delays a thread's report. Only threads have one, for 15 minutes.
+- **Files / Symbols:** `AgentPaneChat.isAtWork`, `worksInBackground`.
+- **Fix / Mitigation:** It counts what the agent itself says it runs. Lesson: a state made for one purpose (when to report) isn't an answer to another question (is something running).
+- **Verification:** `AgentChatSetAsideUnitTests.testWhatRunsInTheBackgroundCountsAsWork`.
+
+### 2304. Switching Agents off started an agent (2026-12-16)
+- **Area:** Agents, deleting a chat
+- **Symptom:** Delete a chat, then switch Agents off within the 8 s: the delete became final and started the agent's program to delete its copy.
+- **Root Cause:** The end of the Undo asked the agent without looking at the switch; only the retry at launch did.
+- **Files / Symbols:** `AgentChatRemoval.forget`, `ask`, `AgentDeleteQueue`.
+- **Fix / Mitigation:** With Agents off the request waits in the queue and goes when they are on again. Lesson: work that runs later checks the switch when it runs, not when it was asked for.
+- **Verification:** `AgentChatRemovalUnitTests.testWithAgentsOffTheDeleteWaitsUntilTheyAreOn`.
+
+### 2305. Disconnect could lose a write of the agent's own, or be undone by Aere itself (2026-12-16)
+- **Area:** Agents, Disconnect
+- **Symptom:** An agent that saved its settings during the edit lost that write. The repair at launch or a new chat put Aere's entry or skills back.
+- **Root Cause:** The file was compared when it was read, not right before the rename; and the disconnect was noted after the work, where only connecting automatically looked.
+- **Files / Symbols:** `AgentConnectFiles.write(expecting:)`, `AgentConnectFlow.disconnect`, `addChatSkills`.
+- **Fix / Mitigation:** Compared again right before the rename; noted first, and read by everything that connects or adds skills. Lesson: after "remove", search for every place that adds the thing by itself.
+- **Verification:** `AgentDisconnectUnitTests`.
+
+### 2306. A deleted chat came back under Earlier chats (2026-12-16)
+- **Area:** Agent pane, History
+- **Symptom:** Delete an Antigravity chat: it leaves the sidebar, but Earlier chats still lists it, and it opens again from there.
+- **Root Cause:** Earlier chats is the agent's own list. An agent that can't delete its sessions goes on sending it.
+- **Files / Symbols:** `AgentDeletedChats`, `AgentChatRemoval.isGone`.
+- **Fix / Mitigation:** The ids of deleted chats are kept per agent (the newest 1,000) and left out of every list and ⇧⌘T, also after a relaunch; Undo drops them. Lesson: as with feeds (#2250), what someone else lists again has to be written down as removed.
+- **Verification:** `AgentChatRemovalUnitTests`.
+
+### 2307. ⌘W in a thread closed the whole project (2026-12-16)
+- **Area:** Projects, shortcuts
+- **Symptom:** Open a thread or an artifact in a project and press ⌘W: the project closes.
+- **Root Cause:** Close Tab knew only the project's page, not what was open inside it.
+- **Files / Symbols:** `BrowserWindowController.perform(.closeTab)`.
+- **Fix / Mitigation:** The artifact closes first, then the thread, then the project. Lesson: ⌘W closes what is in front, never its parent; a page that shows something inside itself has to say what is in front.
+- **Verification:** `AgentPaneE2ETests.testCommandWClosesTheArtifactThenTheThreadThenTheProject`.
+
+### 2308. A copy with a committed project inside it was called safe (2026-12-16)
+- **Area:** Agents, saved copies
+- **Symptom:** An agent runs `git init lib`, commits in it, then commits everything in its copy. Saved copies says "Everything in it is committed".
+- **Root Cause:** git records a project inside a project as a pointer (mode 160000) to one of its commits. The copy is then clean, and has no `modules` folder either.
+- **Files / Symbols:** `AgentCopyContents.check`.
+- **Fix / Mitigation:** Every entry of the index is looked at; a pointer means the copy is never called safe. (Later the same day: an empty folder at the pointer is a submodule nobody fetched, and holds nothing; before that no copy of such a project could be deleted. Lines of `git status` that start with `#`, such as `# stash 2`, are no files.) Lesson: "git status is clean" says the pointer is committed, not what it points at.
+- **Verification:** `AgentSavedCopiesUnitTests.testAProjectOfItsOwnAndAFolderWithoutGitAreNeverCalledCommitted`.
+
+### 2309. A chat came back with Undo, but its folder was gone (2026-12-16)
+- **Area:** Agents, chats that share a copy
+- **Symptom:** Two chats share a copy after Switch agent. Delete one and close the other within 8 seconds: the copy goes, and Undo brings back a chat without its folder.
+- **Root Cause:** Three places asked who uses a copy, and each looked only at chats in windows. A deleted chat is in none while its Undo shows.
+- **Files / Symbols:** `AgentFolderUse.need(of:)`, `AgentCopyEnd`, `ProjectDeletion.isUsed`.
+- **Fix / Mitigation:** One check for all of them, asked again after git or the person answered. (Later the same day: it compared whole paths, so a closed thread's workbench wasn't in use through its copies; `AgentFolderUse.covers` is the one comparison.) Lesson: once something can be in between (deleted, not gone), every "does anyone use this" has to know that state, so there must be one.
+- **Verification:** `AgentCopyEndUnitTests`; `AgentPaneE2ETests.testACopySharedWithADeletedChatStaysForItsUndo`.
+
+### 2310. Commits on no branch went with the copy when its chat ended (2026-12-16)
+- **Area:** Agents, own copies
+- **Symptom:** An agent checks out a commit by its id and commits there. When the chat ends the copy goes, and the notice says the commits are kept on the chat's branch.
+- **Root Cause:** The launch sweep refused such a copy, the end of a chat didn't. "Has commits" was counted from HEAD, and the branch was named without looking whether it had them.
+- **Files / Symbols:** `AgentWorktrees.branch(of:)`, `CopyState.isOffBranch`, `CopyState.branches`, `AgentCopyEnd.notice`.
+- **Fix / Mitigation:** Both use the same guard, and only branches that have the commits are named. (Later the same day: a branch the agent only switched to may have had them before, so the notice doesn't call them the chat's.) Lesson: when two paths remove the same thing, the careful one's check belongs in what they share.
+- **Verification:** `AgentCopyEndUnitTests.testCommitsOnNoBranchKeepTheCopy`, `testTheBranchWithTheCommitsIsNamed`.
+
+### 2311. Work that wasn't in the sheet was deleted with its project (2026-12-16)
+- **Area:** Projects, delete
+- **Symptom:** With "Keep these copies" off, a copy that changed after the sheet was shown was removed for good.
+- **Root Cause:** It was compared by the number of uncommitted files, and git lists a new folder as one. Other contents, another file in that folder or a new commit gave the same number.
+- **Files / Symbols:** `ProjectDeletion.settle`, `AgentCopyContents.mark`.
+- **Fix / Mitigation:** Every file is listed and compared with its size and time of change, together with HEAD, the branch and the index; a copy that differs is kept and a notice says where. (Later the same day: several copies stayed without a word, or with a wrong reason; each now has its own, `ProjectDeletion.KeptCopy`.) Lesson: a count is for people to read, never proof that nothing changed.
+- **Verification:** `AgentCopyEndUnitTests.testACopyThatChangedSinceTheSheetIsKept`, `testACopyThatStaysUnsaidIsSaid`.
+
+### 2312. Switching Agents off counted as the agent's last try (2026-12-16)
+- **Area:** Agents, the agent's own delete
+- **Symptom:** Agents switched off while an agent was asked to delete its copy: the request was dropped, and the copy stayed for good.
+- **Root Cause:** The switch was read once, before the agent started, and what failed because of it looked like the agent couldn't start. For a profile that is gone that was the one last try.
+- **Files / Symbols:** `AgentChatRemoval.deleteFromAgent`, `Outcome.waiting`.
+- **Fix / Mitigation:** The switch is read again after every step that takes time, and has an outcome of its own that never drops a request. (Later the same day: switched on again before the round had ended, what was left waited for the next launch; now it goes right after the round.) Lesson: what Aere stopped itself isn't an answer; keep it apart from a failure.
+- **Verification:** `AgentChatRemovalUnitTests.testSwitchedOffAtAnyStepTheRestStaysOwed`, `testWhatIsOwedWhileARoundRunsGoesRightAfterIt`.
+
+### 2313. A quit in the middle of a delete left a copy that looked like work (2026-12-16)
+- **Area:** Agents, deleting a project or thread
+- **Symptom:** Aere quit while a removed copy's files were still going. At the next launch Saved copies listed the half-deleted copy as one with changes.
+- **Root Cause:** The files were deleted in place, one by one, in the background. A half-finished delete looks the same as a copy with changes.
+- **Files / Symbols:** `ProjectDeletion.remove`, `AgentWorktrees.setAside`, `finishRemovals`, `sweepLeftoverCopies`.
+- **Fix / Mitigation:** The copy first moves to `copies/.removing` in one step (a rename), then its files go. No list shows that folder, and the next launch's sweep finishes what is in it. Only what the person chose to delete is ever put there. Lesson: a delete that can be cut short has to leave nothing that looks like something else.
+- **Verification:** `AgentPaneUnitTests.testARemovalCutShortByAQuitIsFinishedAtTheNextLaunch`.
+
+### 2314. "Its own copy" was asked about a workbench that had no copy (2026-12-16)
+- **Area:** Agents, ending a chat in a workbench
+- **Symptom:** A workbench of links only (plain folders) with a file the agent left there was asked about as "its own copy of 2 folders… delete it with everything in it". That reads as if the linked folders would go. The notice then said "the thread's copies are gone". Claude Code's own `.claude/settings.local.json` there was enough to trigger the question every time.
+- **Root Cause:** The question, its buttons and the notices were written for copies. Every file at the workbench counted as the person's.
+- **Files / Symbols:** `AgentCopyEnd.question`, `questionWords`, `notice`, `AgentWorkbench.looseFiles`, `isAgentsOwn`.
+- **Fix / Mitigation:** Without copies, the question names the files left and says the linked folders stay, and so do its title and buttons. An agent's settings folder that holds only settings files is the agent's: nobody is asked about it, and it goes with the workbench. Anything else in it is asked about. Lesson: name what would go, in the words of what is there.
+- **Verification:** `AgentCopyEndUnitTests.testAFileLeftBesideLinksOnlyIsAskedAboutAsAFile`, `testTheQuestionsTitleAndButtonsFitWhatWouldGo`, `testAnAgentsOwnSettingsAtTheWorkbenchAreNotAskedAbout`, `testALeftFolderNoticeSpeaksOfNoCopy`.
+
+### 2315. A signed-out Codex was started at every launch to delete, and never could (2026-12-16)
+- **Area:** Agents, the agent's own delete
+- **Symptom:** A chat deleted while Codex was signed out: the toast said Codex "couldn't start… Aere tries again next time it opens". Then every launch and every switch to Agents on started `codex app-server` again, and it failed again.
+- **Root Cause:** Aere's Codex client stops every start at `account/read` when no one is signed in. But Codex itself lists and deletes its threads signed out (checked against Codex 0.177.3). A failed start stayed owed with no limit.
+- **Files / Symbols:** `AgentChatClient.startForSessions`, `CodexAppServerClient.start(needsAccount:)`, `AgentPaneDeferredClient`, `AgentChatRemoval.deleteFromAgent`, `ask`, `line(for:told:)`, `AgentDeleteQueue.tried`.
+- **Fix / Mitigation:** A start made only to delete skips the account check, and a chat's start keeps it. An agent that can't start is asked at 3 launches in all, then the request is dropped and that is said once. The toast says only what is true. Lesson: check what the real program refuses before Aere refuses for it, and give every retry an end.
+- **Verification:** `AgentPaneUnitTests.testASignedOutCodexStillDeletesItsThreads`, `AgentChatRemovalUnitTests.testASignedOutAgentIsStartedOnlyToDelete`, `testAnAgentThatNeverStartsIsGivenUpAfterThreeTries`; `AgentPaneUnitTests.testAnEmptyPageEndsTheList` (OpenCode's cursor on every page).

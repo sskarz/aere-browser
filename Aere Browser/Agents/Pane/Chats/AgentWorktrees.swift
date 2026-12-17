@@ -73,6 +73,15 @@ nonisolated enum AgentWorktrees {
         var hasUncommittedChanges: Bool
         var hasCommits: Bool
         var exists: Bool
+        /// On no branch, or in the middle of a merge or rebase: commits made in it may be on no branch of the project.
+        var isOffBranch = false
+        /// The copy's own branch, when it has commits.
+        var branches: [String] = []
+        /// Another branch the copy is on now, with commits its own didn't start from: the chat's, or there before it.
+        var otherBranch: String?
+
+        /// It may hold work that would be gone with it.
+        var holdsWork: Bool { hasUncommittedChanges || isOffBranch }
     }
 
     // MARK: Where
@@ -156,17 +165,47 @@ nonisolated enum AgentWorktrees {
     }
 
     /// Runs git in `folder`; nil output when it failed (the first line of what it said goes in `error`).
-    private static func git(_ arguments: [String], in folder: URL, timeout: TimeInterval = 20) async throws -> String {
+    /// `includeErrors`: what it said on its error output too (a warning there would count as a changed file).
+    /// `limit`: how much of its answer is read (bytes, from the start).
+    static func git(_ arguments: [String], in folder: URL, timeout: TimeInterval = 20, includeErrors: Bool = true,
+                    limit: Int = 65_536) async throws -> String {
+        try await gitRun(arguments, in: folder, timeout: timeout, includeErrors: includeErrors, limit: limit).output
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The same, with what git said as it came (`output` at most `limit` bytes, `bytes` all of them).
+    static func gitRun(_ arguments: [String], in folder: URL, timeout: TimeInterval = 20, includeErrors: Bool = true,
+                       limit: Int = 65_536) async throws -> AgentDetector.RunResult {
         guard let git = await gitPath() else { throw Failure.needsDeveloperTools }
         let result = await AgentDetector.run(git, ["-C", folder.path] + arguments, environment: environment, timeout: timeout,
-                                             includeErrors: true)
+                                             includeErrors: includeErrors, limit: limit)
         guard result.status == 0 else {
             if result.timedOut { throw Failure.git("it took too long.") }
             let line = result.output.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
                 .first { !$0.isEmpty }.map(plainLine) ?? (result.launchError ?? "exit \(result.status ?? -1)")
             throw Failure.git(String(line.prefix(200)))
         }
-        return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        return result
+    }
+
+    /// Copies on their way out: one is moved here in one step, then deleted. Nothing else is ever put here, so what a quit
+    /// left here is finished at the next launch (`finishRemovals`), and no list shows it.
+    static var removingFolder: URL { root.appendingPathComponent(".removing", isDirectory: true) }
+
+    /// Moves `copy` (inside the copies folder) to `removingFolder`. Nil: it stays where it is.
+    static func setAside(_ copy: URL) -> URL? {
+        guard isInsideCopies(copy) else { return nil }
+        let fm = FileManager.default
+        try? fm.createDirectory(at: removingFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let going = removingFolder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        return (try? fm.moveItem(at: copy, to: going)) == nil ? nil : going
+    }
+
+    /// Deletes what removals cut short by a quit left in `removingFolder` (the person chose to delete each of them).
+    @concurrent
+    static func finishRemovals() async {
+        let fm = FileManager.default
+        for item in (try? fm.contentsOfDirectory(at: removingFolder, includingPropertiesForKeys: nil)) ?? [] { try? fm.removeItem(at: item) }
     }
 
     /// One line of git's output with control characters (colour codes, bidi marks) taken out.
@@ -325,17 +364,40 @@ nonisolated enum AgentWorktrees {
         }
         // Unknown means "keep it": a copy is only removed when git says it's clean.
         let status = try? await git(["status", "--porcelain", "--untracked-files=normal"], in: copy)
+        let current = await branch(of: copy)
         // Commits on the copy's own branch or wherever the copy is now (the agent may have switched branches).
         var commits = true
+        var branches: [String] = []
+        var other: String?
         if let base = workplace.baseCommit {
             let onHead = await commitCount(base: base, tip: "HEAD", in: copy)
             var onOwnBranch: Int? = 0
             if let branch = workplace.branch {
                 onOwnBranch = await commitCount(base: base, tip: "refs/heads/\(branch)", in: copy)
+                if let onOwnBranch, onOwnBranch > 0 { branches.append(branch) }
             }
+            if let onHead, onHead > 0, current != workplace.branch { other = current }
             commits = (onHead ?? 1) > 0 || (onOwnBranch ?? 1) > 0
         }
-        return CopyState(hasUncommittedChanges: status.map { !$0.isEmpty } ?? true, hasCommits: commits, exists: true)
+        return CopyState(hasUncommittedChanges: status.map { !$0.isEmpty } ?? true, hasCommits: commits, exists: true,
+                         isOffBranch: current == nil, branches: branches, otherBranch: other)
+    }
+
+    /// The branch `copy` is on, with no merge or rebase left half-done in it. Nil: commits made in it may be on no branch of
+    /// the project (or git couldn't say), so they would go with the copy.
+    static func branch(of copy: URL) async -> String? {
+        guard let branch = try? await git(["symbolic-ref", "--quiet", "--short", "HEAD"], in: copy, timeout: 10, includeErrors: false),
+              !branch.isEmpty,
+              let gitFolder = try? await git(["rev-parse", "--path-format=absolute", "--git-dir"], in: copy, timeout: 10, includeErrors: false),
+              gitFolder.hasPrefix("/"), !isHalfDone(URL(fileURLWithPath: gitFolder, isDirectory: true)) else { return nil }
+        return branch
+    }
+
+    /// Whether a merge, a rebase, a cherry-pick, a revert or a bisect isn't finished in the copy with this git folder.
+    nonisolated private static func isHalfDone(_ gitFolder: URL) -> Bool {
+        ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"].contains {
+            FileManager.default.fileExists(atPath: gitFolder.appendingPathComponent($0).path)
+        }
     }
 
     /// Commits in `base..tip` (nil: git couldn't say).
@@ -344,9 +406,9 @@ nonisolated enum AgentWorktrees {
         return Int(count)
     }
 
-    /// Removes the copy (with `discardChanges`, even with uncommitted changes) and, when it has no commits of its own,
-    /// its branch. Never touches a folder outside Aere's copies folder. Returns false when the copy was kept (it has
-    /// changes now and `discardChanges` is off).
+    /// Removes the copy (with `discardChanges`, even when it holds work: `CopyState.holdsWork`) and, when it has no commits
+    /// of its own, its branch. Never touches a folder outside Aere's copies folder. Returns false when the copy was kept (it
+    /// holds work now and `discardChanges` is off).
     @discardableResult
     static func removeCopy(_ workplace: AgentChatWorkplace, discardChanges: Bool) async throws -> Bool {
         guard workplace.mode == .ownCopy, let copy = workplace.copy, let project = workplace.folder, isAereCopy(copy) else { return false }
@@ -355,14 +417,20 @@ nonisolated enum AgentWorktrees {
         // isn't mounted), so only this copy's own entry goes, and only when its folder is gone.
         var prune = !state.exists
         if state.exists {
-            guard discardChanges || !state.hasUncommittedChanges else { return false }
+            guard discardChanges || !state.holdsWork else { return false }
             var arguments = ["worktree", "remove", copy.path]
             if discardChanges { arguments.insert("--force", at: 2) }
             do {
                 _ = try await git(arguments, in: project, timeout: 60)
             } catch {
-                // The project moved or was deleted: the copy is ours, remove it directly.
-                guard !FileManager.default.fileExists(atPath: project.path) || discardChanges else { throw error }
+                // The project moved or was deleted: the copy is ours, remove it directly. (Review) Also when git won't because of
+                // a submodule, as long as it was never fetched here and nothing else is in the copy.
+                var isEmptied = false
+                if "\(error)".contains("submodules") {
+                    let now = await AgentCopyContents.check(copy)
+                    isEmptied = now.isOnlyFiles && now.files == 0
+                }
+                guard !FileManager.default.fileExists(atPath: project.path) || discardChanges || isEmptied else { throw error }
                 try? FileManager.default.removeItem(at: copy)
                 prune = true
             }
@@ -398,12 +466,6 @@ nonisolated enum AgentWorktrees {
     }
 
     // MARK: Deleting a project (Agent experience PR B)
-
-    /// How many files in `copy` have changes nobody committed (nil: git couldn't say).
-    static func uncommittedFileCount(in copy: URL) async -> Int? {
-        guard let status = try? await git(["status", "--porcelain", "--untracked-files=normal"], in: copy) else { return nil }
-        return status.split(whereSeparator: \.isNewline).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
-    }
 
     /// A worktree has a `.git` file; a repository has a folder (and a link is neither).
     nonisolated static func isWorktreeFolder(_ folder: URL) -> Bool {
@@ -490,12 +552,13 @@ nonisolated enum AgentWorktrees {
                                     inUse: @escaping @Sendable (String) async -> Bool = { _ in false }) async -> SweepResult {
         var result = SweepResult()
         let fm = FileManager.default
+        await finishRemovals()
         guard await gitPath() != nil,
               let holders = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey]) else { return result }
         let kept = Set(keeping.map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL.path })
         // (Agents redesign PR 3) A workbench (`workbench/<project>/<thread>`) is swept like a holder of copies; its links
         // to folders go with it (only the links, never what they point at).
-        var all = holders.filter { $0.lastPathComponent != AgentWorkbench.folderName }
+        var all = holders.filter { $0.lastPathComponent != AgentWorkbench.folderName && !$0.lastPathComponent.hasPrefix(".") }
         var workbenches: [URL] = []
         for project in (try? fm.contentsOfDirectory(at: AgentWorkbench.root, includingPropertiesForKeys: nil)) ?? [] {
             workbenches += (try? fm.contentsOfDirectory(at: project, includingPropertiesForKeys: nil)) ?? []
@@ -546,12 +609,7 @@ nonisolated enum AgentWorktrees {
                 }
                 // (Review) Only a copy on its own branch, with no rebase or merge left half-done: a detached HEAD's
                 // commits would go with the copy.
-                guard let branch = try? await git(["symbolic-ref", "--quiet", "--short", "HEAD"], in: copy, timeout: 10),
-                      !branch.isEmpty,
-                      let gitDir = try? await git(["rev-parse", "--path-format=absolute", "--git-dir"], in: copy, timeout: 10),
-                      !["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD"].contains(where: {
-                          fm.fileExists(atPath: URL(fileURLWithPath: gitDir).appendingPathComponent($0).path)
-                      }) else {
+                guard let branch = await branch(of: copy) else {
                     result.kept.append(copy)
                     continue
                 }

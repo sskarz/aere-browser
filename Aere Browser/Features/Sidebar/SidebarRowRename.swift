@@ -11,10 +11,12 @@ import AppKit
 
 /// A row whose name can be typed over.
 @MainActor
-protocol SidebarRenamableRow: SidebarDraggable {
+protocol InlineRenamableRow: NSView {
     /// `done` gets the typed text, or nil for Escape.
     func beginInlineRename(_ done: @escaping (String?) -> Void)
 }
+
+typealias SidebarRenamableRow = SidebarDraggable & InlineRenamableRow
 
 @MainActor
 final class SidebarRowRename: NSObject, NSTextFieldDelegate {

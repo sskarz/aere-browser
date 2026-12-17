@@ -147,6 +147,8 @@ final class ItemDeleteConfirm: NSObject {
     private var popover: NSPopover?
     /// What the popover hangs on.
     private weak var host: NSView?
+    /// The item's view and what it was in when it was asked: the host is above all of these.
+    private let askedIn = NSHashTable<NSView>.weakObjects()
     /// When the event came that the popover closed itself on.
     private var closedByEventAt: TimeInterval?
 
@@ -216,6 +218,12 @@ final class ItemDeleteConfirm: NSObject {
         Self.last = self
         let host = Self.host(of: anchor)
         self.host = host
+        askedIn.removeAllObjects()
+        var asker: NSView? = anchor
+        while let view = asker, view !== host {
+            askedIn.add(view)
+            asker = view.superview
+        }
         guard !AereLaunchOptions.current.isXCTestHost, anchor.window != nil else { return }
         let controller = NSViewController()
         controller.view = view
@@ -280,10 +288,11 @@ final class ItemDeleteConfirm: NSObject {
         isOpen || closedAt == clickAt
     }
 
-    /// `view` leaves the window (a card closes): a question asked in it goes too, unanswered.
+    /// What `view` shows goes (a card closes, a settings section shows another profile): a question asked in it goes too,
+    /// unanswered.
     static func withdraw(askedIn view: NSView) {
-        guard let last, let host = last.host, host === view || host.isDescendant(of: view) else { return }
-        last.withdraw()
+        guard let last else { return }
+        if last.askedIn.contains(view) || last.host.map({ $0 === view || $0.isDescendant(of: view) }) == true { last.withdraw() }
     }
 
     private func withdraw() {

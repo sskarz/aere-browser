@@ -115,9 +115,7 @@ final class ArtifactViewerUnitTests: AereUnitTestCase {
 
     func testDeleteHidesThenUndoOrGone() async throws {
         let artifact = try await make()
-        XCTAssertEqual(ArtifactDeletion.question(artifact), "Delete a1 · Pricing page?")
         try await update(artifact.id, "<h1>Two</h1>")
-        XCTAssertEqual(ArtifactDeletion.question(artifact), "Delete a1 and its 2 versions?")
         let view = viewer()
         view.show(artifact.id)
         ArtifactDeletion.begin(artifact.id, in: nil)

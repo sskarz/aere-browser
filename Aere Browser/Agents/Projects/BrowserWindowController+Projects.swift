@@ -22,25 +22,13 @@ extension BrowserWindowController {
 
     func installProjectSection() {
         let section = rootView.sidebar.projectSection
-        section.onOpenThread = { [weak self] key in self?.openProjectThread(key) }
-        section.onSelectTab = { [weak self] id in self?.selectTab(id: id) }
-        section.onCloseTab = { [weak self] id in self?.requestCloseTab(id: id) }
-        section.onNewThread = { [weak self] _ in self?.newProjectThread() }
-        section.onInbox = { [weak self] button in
-            guard let self, let project = self.openProjectID else { return }
-            self.popUpProjectMenu(self.projectInboxMenu(for: project), from: button)
-        }
-        section.onFolder = { [weak self] in self?.revealProjectFolder() }
-        section.threadMenu = { [weak self] key in self?.projectThreadMenu(key) }
-        // (Flip side) The switch, the Tabs side's answer card; (Front door) the first-run card's agents.
+        // (Flip side) The switch, the Tabs side's answer card.
         section.onPickSide = { [weak self] side in self?.setProjectSide(side) }
         section.onAnswer = { [weak self] key in
             guard let self else { return }
             self.setProjectSide(.agents)
             self.openProjectThread(key)
         }
-        section.onStartAgent = { [weak self] kind in self?.startAgentThread(kind, task: "") }
-        section.onSetUpAgent = { AgentPaneController.openAgentSettings() }
         // (Agents redesign PR 3) The Agents side's lists.
         section.onNewChat = { [weak self] in self?.newPlainChat() }
         section.onNewProject = { [weak self] in self?.newProject() }
@@ -54,6 +42,7 @@ extension BrowserWindowController {
         }
         section.onOpenChat = { [weak self] row in self?.openSidebarChat(row) }
         section.chatMenu = { [weak self] row, view in self?.sidebarChatMenu(row, anchor: view) }
+        section.keys = { [weak self] target in self?.rowKeys(for: target) ?? ItemRowKeys() }
         section.onArchived = { [weak self] button in
             guard let self else { return }
             self.popUpProjectMenu(self.archivedProjectsMenu(), from: button)
@@ -161,43 +150,42 @@ extension BrowserWindowController {
         return true
     }
 
-    /// The open project's folder in Finder (several folders, or none: Folders…).
-    func revealProjectFolder() {
-        guard let project = openProject else { return }
-        guard let folder = project.singleFolder, AgentWorkplaceMemory.isFolder(folder.path) else {
-            editProject(project.id, focus: .folders)
-            return
-        }
-        if AgentPaneController.testRevealsInFinder, !isTesting { NSWorkspace.shared.activateFileViewerSelecting([folder.url]) }
-    }
-
     // MARK: The project menu (PR 3; Agent experience PR A)
 
-    /// The project menu (▾ in the page header, ··· on the sidebar row, a right-click on it): Rename…, Change icon…,
-    /// Folders…, Mute notifications, Archive. (PR A) Changing the coordinator's agent is its composer chip; what threads
-    /// may do without asking is in the Context tab.
+    /// The project menu (▾ in the page header, ··· on the sidebar row, a right-click on it). Changing the coordinator's agent
+    /// is its composer chip; what threads may do without asking is in the Context tab.
     func projectMenu(_ id: UUID) -> NSMenu? {
+        let menu = projectItemMenu(id)?.build()
+        if menu != nil { Self.lastProjectMenu = menu }
+        return menu
+    }
+
+    func projectItemMenu(_ id: UUID) -> ItemMenu? {
         guard let project = AereProjects.project(id) else { return nil }
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        menu.addAction("Rename…", "aere.menu.project.rename") { [weak self] in self?.renameProjectInPlace(id) }
-        menu.addAction("Change Icon…", "aere.menu.project.icon") { [weak self] in self?.changeProjectIcon(id) }
-        menu.addAction("Folders…", "aere.menu.project.folders") { [weak self] in self?.showProjectFolders(id) }
+        var menu = ItemMenu(open: [.init("Open Project", "aere.menu.project.open") { [weak self] in self?.openProjectPage(id) }])
+        if !project.isArchived {
+            // It asks only when something is lost for good, as every delete does.
+            let asks = coordinatorLoss(of: id) != nil
+            menu.own.append(.action(.init("Start a New Coordinator Chat" + (asks ? "…" : ""), "aere.menu.project.newCoordinator",
+                                          isEnabled: hasCoordinatorChat(in: id)) { [weak self] in self?.startNewCoordinatorChat(in: id) }))
+        }
+        menu.own.append(.action(.init("Change Icon…", "aere.menu.project.icon") { [weak self] in self?.changeProjectIcon(id) }))
+        menu.own.append(.action(.init("Folders…", "aere.menu.project.folders") { [weak self] in self?.showProjectFolders(id) }))
         let muted = ProjectSpaces.isMuted(id)
-        let mute = menu.addAction("Mute Notifications", "aere.menu.muteProject") { ProjectSpaces.setMuted(id, !muted) }
-        mute.state = muted ? .on : .off
-        menu.addItem(.separator())
+        menu.own.append(.action(.init("Mute Notifications", "aere.menu.muteProject", isOn: muted) { ProjectSpaces.setMuted(id, !muted) }))
         if project.isArchived {
-            menu.addAction("Unarchive", "aere.menu.project.unarchive") { [weak self] in
+            menu.own.append(.action(.init("Unarchive", "aere.menu.project.unarchive") { [weak self] in
                 AereProjects.edit(id) { $0.isArchived = false }
                 self?.refreshProjectDesk()
-            }
+            }))
         } else {
-            menu.addAction("Archive", "aere.menu.project.archive") { [weak self] in self?.archiveProject(id) }
+            menu.own.append(.action(.init("Archive", "aere.menu.project.archive") { [weak self] in self?.archiveProject(id) }))
         }
-        // (Agent experience PR B) Its sheet lists what goes; then 8 s to undo.
-        menu.addAction("Delete Project…", "aere.menu.project.delete") { [weak self] in self?.deleteProject(id) }
-        Self.lastProjectMenu = menu
+        menu.rename = .init("Rename…", "aere.menu.project.rename") { [weak self] in self?.renameProjectInPlace(id) }
+        if openProjectID == id, showsProjectPage {
+            menu.close = .init("Close Project", "aere.menu.project.close") { [weak self] in self?.openProjectPage(nil) }
+        }
+        menu.delete = [.init("Delete Project…", "aere.menu.project.delete") { [weak self] in self?.deleteProject(id) }]
         return menu
     }
 
@@ -279,161 +267,6 @@ extension BrowserWindowController {
         return menu
     }
 
-    // MARK: Chats outside projects (PR 3)
-
-    /// "+ New chat": a chat that belongs to no project.
-    func newPlainChat() {
-        guard projectSide != nil else {
-            agentPaneController.openForNewChat(animated: true)
-            return
-        }
-        openProjectPage(nil)
-    }
-
-    /// A row of the Agents side's "Chats": an open chat shows; a recent one reopens.
-    func openSidebarChat(_ row: ProjectSectionModel.ChatRow) {
-        if projectSide == .tabs { ProjectSides.set(.agents, for: currentSpace.id) }
-        AereProjects.setOpenProject(nil, in: currentSpace.id)
-        switch row.id {
-        case .open(let key):
-            openProjectThread(key)
-        case .recent(let saved):
-            let pane = agentPaneController
-            pane.openAsDesk()
-            pane.recentPicked(AgentPaneRecentItem(kind: saved.kind, title: row.title, state: "", target: .saved(saved)))
-        }
-        reloadSidebar()
-    }
-
-    /// (2026-12-16) A Chats row's right-click menu: open it, close it (it leaves the list; nothing is deleted), or delete it
-    /// (from Aere, and from the agent's own history where the agent can).
-    func sidebarChatMenu(_ row: ProjectSectionModel.ChatRow, anchor: NSView?) -> NSMenu {
-        let menu = ItemMenu(
-            open: [.init("Open Chat", "aere.menu.chat.open") { [weak self] in self?.openSidebarChat(row) }],
-            close: .init("Close Chat", "aere.menu.chat.close") { [weak self] in self?.closeSidebarChat(row) },
-            delete: [.init("Delete Chat…", "aere.menu.chat.delete") { [weak self, weak anchor] in
-                self?.deleteSidebarChat(row, anchor: anchor)
-            }]
-        ).build() ?? NSMenu()
-        Self.lastProjectMenu = menu
-        return menu
-    }
-
-    /// (Managing things) The right-click menu of the chat opened as a tab. Close is its ×: the chat goes on and opens where it
-    /// was next time. Delete is only there for a plain chat that was talked in: a project's threads are deleted on its page.
-    func agentChatTabItemMenu() -> ItemMenu? {
-        guard agentChatTabOpen, hasAgentPaneController else { return nil }
-        let id = agentChatRowID
-        var menu = ItemMenu(open: [.init("Open Chat", "aere.menu.chat.open") { [weak self] in self?.selectTab(id: id) }],
-                            close: .init("Close Chat", "aere.menu.chat.close") { [weak self] in self?.closeTab(id: id) })
-        if let chat = agentPaneController.chat, chat.projectSpaceID == nil, !chat.isNewChat, !chat.isDisposableWhenEmpty {
-            let row = ProjectSectionModel.ChatRow(id: .open(ObjectIdentifier(chat)), kind: chat.choice.kind, title: ProjectSpaces.title(of: chat),
-                                                  at: chat.lastTurnEndedAt ?? Date(), needsYou: false, isSelected: true)
-            menu.delete = [.init("Delete Chat…", "aere.menu.chat.delete") { [weak self] in
-                guard let self else { return }
-                self.deleteSidebarChat(row, anchor: self.rootView.sidebar.row(for: id))
-            }]
-        }
-        return menu
-    }
-
-    /// "Close Chat" on a row: an open chat ends; either way it leaves the list (Recent, History and ⇧⌘T still have it).
-    func closeSidebarChat(_ row: ProjectSectionModel.ChatRow) {
-        switch row.id {
-        case .open(let key):
-            guard let chat = ProjectSpaces.chat(key), let owner = ProjectSpaces.controller(of: chat) else { return }
-            AgentChatRemoval.close(chat, in: owner, from: self)
-        case .recent(let saved):
-            AgentPaneClosedChats.add(saved.sessionID)
-            noteClosedAgentChat(saved)
-            ProjectSpaces.changed()
-        }
-    }
-
-    /// (Tests) Answers the delete confirm instead of showing it; the confirm shown last.
-    static var testChatDeleteAnswer: Bool?
-    static var lastChatDeleteConfirm: ProjectThreadDeleteConfirm?
-
-    /// "Delete Chat…": the in-place confirm on the row, then the row goes with 8 s to undo; then Aere forgets the chat and
-    /// its agent deletes it from its own history (AgentChatRemoval).
-    func deleteSidebarChat(_ row: ProjectSectionModel.ChatRow, anchor: NSView?) {
-        var open: AgentPaneChat?
-        let sessionID: String?
-        let profile: UUID?
-        switch row.id {
-        case .open(let key):
-            guard let chat = ProjectSpaces.chat(key) else { return }
-            open = chat
-            sessionID = chat.agentSessionID
-            profile = chat.profileID ?? currentSpace.profileID
-        case .recent(let saved):
-            sessionID = saved.sessionID
-            profile = saved.profileID
-        }
-        let kind = row.kind, title = row.title
-        let confirm = ProjectThreadDeleteConfirm(question: AgentChatRemoval.question(title: title, kind: kind),
-                                                 identifier: "aere.chatDelete")
-        Self.lastChatDeleteConfirm = confirm
-        let go = { [weak self, weak open] in
-            guard let self else { return }
-            // (Review) A chat the agent can't reopen (no saved record) can't come back: no Undo is offered for it, and it
-            // goes at once.
-            let undoable = AgentChatRemoval.canBringBack(sessionID: sessionID, kind: kind)
-            guard let key = AgentChatRemoval.begin(kind: kind, sessionID: sessionID, title: title, profileID: profile,
-                                                   open: open, in: self) else { return }
-            let shown = AgentAttentionCaption.singleLine(title, limit: 48)
-            let message = shown.isEmpty ? "Deleted the chat" : "Deleted “\(shown)”"
-            guard undoable else {
-                AgentChatRemoval.finish(key, askAgent: true)
-                self.rootView.pageNotice.show(message, kind: .saved)
-                return
-            }
-            self.showDeletedToast(message, copies: []) { AgentChatRemoval.undo(key) }
-        }
-        if let answer = Self.testChatDeleteAnswer {
-            if answer { go() }
-            return
-        }
-        confirm.onDelete = go
-        // (Review) The row may have been made again while the menu was up: the Chats section stands in.
-        let section = rootView.sidebar.projectSection
-        guard !isTesting, let place = anchor?.window != nil ? anchor : (section.window != nil ? section : nil) else { return }
-        confirm.show(relativeTo: place)
-    }
-
-    /// A chat this window closed (⇧⌘T brings it back on the Agents side).
-    func noteClosedAgentChat(_ saved: AgentPaneLastChat) {
-        closedAgentChats.removeAll { $0.sessionID == saved.sessionID }
-        closedAgentChats.append(saved)
-        if closedAgentChats.count > 20 { closedAgentChats.removeFirst(closedAgentChats.count - 20) }
-    }
-
-    /// ⇧⌘T on the Agents side: the chat this window closed last opens again where it left off. False: none (or not on
-    /// the Agents side), and ⇧⌘T reopens a tab as before.
-    func reopenClosedAgentChat() -> Bool {
-        // (Review) Only over the plain chats: a page the agent opened, or a project's page, reopens a tab as before.
-        guard projectSide == .agents, openProjectID == nil, isShowingAgentChat else { return false }
-        let profile = currentSpace.profileID
-        // Deleted since, or already open again: dropped. Another profile's chats stay for its own Spaces.
-        closedAgentChats.removeAll { saved in
-            AgentChatRemoval.wasDeleted(saved.sessionID)
-                || ProjectSpaces.allChats.contains { $0.agentSessionID == saved.sessionID && $0.phase != .closed }
-        }
-        if let index = closedAgentChats.lastIndex(where: { $0.profileID == profile }) {
-            let saved = closedAgentChats.remove(at: index)
-            AgentPaneClosedChats.remove(saved.sessionID)
-            openSidebarChat(.init(id: .recent(saved), kind: saved.kind, title: recentTitleForReopen(saved), at: saved.savedAt ?? Date(),
-                                  needsYou: false, isSelected: false))
-            return true
-        }
-        return false
-    }
-
-    private func recentTitleForReopen(_ saved: AgentPaneLastChat) -> String {
-        saved.title.map { AgentAttentionCaption.singleLine($0, limit: 80) }.flatMap { $0.isEmpty ? nil : $0 }
-            ?? AereAgent(kind: saved.kind).displayName
-    }
-
     // MARK: Threads
 
     /// Shows a thread (or the Lead) in the pane of the window that holds it. (Flip side) On the project's Agents side
@@ -474,94 +307,6 @@ extension BrowserWindowController {
             _ = await ProjectSpaces.availableChoice(AgentThreadCommand.aliases.first?.kind ?? .claude)
             ProjectSpaces.changed()
         }
-    }
-
-    /// A thread's right-click menu.
-    func projectThreadMenu(_ key: ObjectIdentifier) -> NSMenu? {
-        guard let chat = ProjectSpaces.chat(key), let owner = ProjectSpaces.controller(of: chat) else { return nil }
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        menu.addAction(chat.isCoordinator ? "Open the Coordinator" : "Open Thread", "aere.menu.openThread") { [weak self] in
-            self?.openProjectThread(key)
-        }
-        if let folder = chat.workplace.workingFolder {
-            menu.addAction("Show Its Folder in Finder", "aere.menu.threadFolder") {
-                if AgentPaneController.testRevealsInFinder { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
-            }
-        }
-        if !chat.isCoordinator {
-            let handTo = NSMenu()
-            handTo.autoenablesItems = false
-            // (Play-test, beta 25) Only agents that are set up: what was last seen at once, then checked again while the
-            // menu is open (the list changes in place).
-            let fill: (Set<AgentPaneAgentKind>?) -> Void = { [weak self, weak chat, weak handTo] kinds in
-                guard let handTo else { return }
-                handTo.removeAllItems()
-                for agent in AgentThreadCommand.aliases where kinds?.contains(agent.kind) ?? true {
-                    handTo.addAction(agent.name, "aere.menu.handTo.\(agent.kind.rawValue)") { [weak self, weak chat] in
-                        guard let self, let chat else { return }
-                        self.handOff(chat, to: agent.kind)
-                    }
-                }
-                if handTo.items.isEmpty {
-                    let none = NSMenuItem(title: "No agent is ready yet. Add one in Settings ▸ AI Agents.", action: nil, keyEquivalent: "")
-                    none.isEnabled = false
-                    none.identifier = NSUserInterfaceItemIdentifier("aere.menu.handTo.none")
-                    handTo.addItem(none)
-                }
-            }
-            fill(ProjectSpaces.availableKinds)
-            menu.addSubmenu("Hand to", "aere.menu.handTo", handTo)
-            let seen = ProjectSpaces.availableKinds
-            Task { @MainActor in
-                _ = await ProjectSpaces.availableChoice(AgentThreadCommand.aliases.first?.kind ?? .claude)
-                if let now = ProjectSpaces.availableKinds, now != seen { fill(now) }
-            }
-        }
-        menu.addItem(.separator())
-        menu.addAction(chat.isCoordinator ? "End the Coordinator Chat" : "End Thread", "aere.menu.endThread") { [weak owner, weak chat] in
-            guard let owner, let chat else { return }
-            owner.closeChat(chat, ask: true)
-        }
-        Self.lastProjectMenu = menu
-        return menu
-    }
-
-    // MARK: Inbox
-
-    /// "Needs you": every thread waiting on the person, failed, finished but not looked at, and reports, newest first;
-    /// then muting.
-    func projectInboxMenu(for spaceID: UUID) -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        let items = ProjectSpaces.inbox(in: spaceID)
-        let heading = NSMenuItem(title: items.isEmpty ? "Nothing needs you right now." : "What needs you", action: nil, keyEquivalent: "")
-        heading.isEnabled = false
-        heading.identifier = NSUserInterfaceItemIdentifier("aere.menu.inbox.heading")
-        menu.addItem(heading)
-        for (index, item) in items.enumerated() {
-            let word: String = switch item.kind {
-            case .needsYou: "Needs you"
-            case .review: "Ready to review"
-            case .failed: "Stopped"
-            case .report: "Report"
-            }
-            // The row's status line starts with the same word ("Needs you · ls -la"): say it once.
-            var detail = AgentAttentionCaption.singleLine(item.line, limit: 60)
-            if detail.hasPrefix("\(word) · ") { detail.removeFirst(word.count + 3) }
-            let line = item.kind == .review || detail.isEmpty || detail == word ? item.title : "\(item.title) · \(detail)"
-            menu.addAction("\(word): \(line)", "aere.menu.inbox.\(index)") { [weak self] in
-                guard let self else { return }
-                if let report = item.reportID { ProjectSpaces.markReportsRead(in: spaceID, report: report) }
-                if let key = item.chat, ProjectSpaces.chat(key) != nil { self.openProjectThread(key) }
-            }
-        }
-        menu.addItem(.separator())
-        let muted = ProjectSpaces.isMuted(spaceID)
-        menu.addAction(muted ? "Unmute this project" : "Mute this project (no notifications)", "aere.menu.muteProject") {
-            ProjectSpaces.setMuted(spaceID, !muted)
-        }
-        return menu
     }
 
     // MARK: "@agent" from the Command Bar

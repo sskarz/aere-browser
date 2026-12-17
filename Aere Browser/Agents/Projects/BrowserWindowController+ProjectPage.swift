@@ -65,6 +65,13 @@ extension BrowserWindowController {
             return AgentThreadCommand.aliases.map(\.kind).filter { ready?.contains($0) ?? true }
         }
         panel.rowMenu = { [weak self] id in self?.threadRowMenu(id) }
+        panel.keyboard.keys = { [weak self, weak panel] target in
+            switch target {
+            case .thread(let id): self?.threadRowKeys(id) ?? ItemRowKeys()
+            case .artifact(let id): ItemRowKeys(open: { self?.openArtifact(id) }, rename: { self?.beginArtifactRename(id, at: panel?.view(for: target)) },
+                                                delete: { self?.deleteArtifact(id) })
+            }
+        }
         panel.onOpenURL = { [weak self] url in self?.openTab(url: url, inBackground: false) }
         panel.onNotice = { [weak self] text in self?.rootView.pageNotice.show(text, kind: .saved) }
         panel.onEscape = { [weak self] in
@@ -85,15 +92,12 @@ extension BrowserWindowController {
         panel.onTabChanged = { [weak self] _ in self?.refreshProjectDesk() }
         // (PR C) The Artifacts shelf and grid.
         panel.onOpenArtifact = { [weak self] id in self?.openArtifact(id) }
-        panel.artifactMenu = { [weak self] id in self?.artifactCardMenu(id) }
+        panel.artifactMenu = { [weak self] id, card in self?.artifactCardMenu(id, card: card) }
         panel.popUpMenu = { [weak self] menu, view in self?.popUpProjectMenu(menu, from: view) }
         let context = panel.context
         context.onAddFolder = { [weak self] in self?.pickProjectFolders { urls in self?.addProjectFolders(urls) } }
         context.onAddFolders = { [weak self] urls in self?.addProjectFolders(urls) }
-        context.onRemoveFolder = { [weak self] index in
-            guard let id = self?.openProjectID else { return }
-            AereProjects.edit(id) { project in if project.folders.indices.contains(index) { project.folders.remove(at: index) } }
-        }
+        context.onRemoveFolder = { [weak self] index in self?.removeProjectFolder(at: index) }
         context.onMode = { [weak self] index, mode in
             guard let id = self?.openProjectID else { return }
             AereProjects.edit(id) { project in
@@ -117,9 +121,19 @@ extension BrowserWindowController {
             if AgentPaneController.testRevealsInFinder { NSWorkspace.shared.activateFileViewerSelecting([folder.url]) }
         }
         context.onRevoke = { [weak self] kind in
-            guard let id = self?.openProjectID else { return }
+            guard let self, let id = self.openProjectID else { return }
+            let before = ProjectCoordinator.allowedKinds(in: id)
+            guard before.contains(kind) else { return }
+            self.removedRules[id, default: .init()].note(kind, in: before)
             ProjectCoordinator.revoke(kind, in: id)
-            self?.refreshProjectDesk()
+            self.refreshProjectDesk()
+            ItemUndoToast.show("Agents ask again: \(ProjectCoordinator.kindName(kind))", in: self.window, failure: "The project is gone") { [weak self] in
+                guard AereProjects.project(id) != nil else { return false }
+                let now = ProjectCoordinator.allowedKinds(in: id)
+                ProjectCoordinator.allow(kind, in: id, at: self?.removedRules[id]?.place(of: kind, in: now))
+                self?.refreshProjectDesk()
+                return true
+            }
         }
         desk.archivedStrip.onUnarchive = { [weak self] in
             guard let self, let id = self.openProjectID else { return }
@@ -438,108 +452,22 @@ extension BrowserWindowController {
         desk.header.beginRename()
     }
 
-    // MARK: A thread's menu
-
-    /// A thread row's right-click menu and the thread bar's ⋯: Open, Open in a tab, Rename, Resolve or Reopen, Delete.
-    /// `anchor`: where Delete Thread… asks (nil: at the thread's row).
-    func threadRowMenu(_ id: ProjectThreadsModel.RowID, anchor: NSView? = nil) -> NSMenu? {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        switch id {
-        case .live(let key):
-            guard let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == key && $0.phase != .closed }) else { return nil }
-            let ref = ObjectIdentifier(chat)
-            menu.addAction("Open", "aere.menu.thread.open") { [weak self] in self?.openProjectThread(ref) }
-            menu.addAction("Open in a Tab", "aere.menu.thread.openInTab") { [weak self] in self?.openThreadInTab(ref) }
-            menu.addAction("Rename…", "aere.menu.thread.rename") { [weak self] in self?.renameThread(ref) }
-            menu.addItem(.separator())
-            if ProjectCoordinator.isResolved(chat) {
-                // (2026-12-16) A resolved thread shown to be read: back among the project's threads (no agent starts
-                // until it's written to).
-                menu.addAction("Reopen", "aere.menu.thread.reopen") { [weak chat] in
-                    guard let chat else { return }
-                    ProjectCoordinator.reopenIfResolved(chat)
-                }
-            } else {
-                menu.addAction("Resolve", "aere.menu.thread.resolve") { [weak chat] in
-                    guard let chat, let owner = ProjectSpaces.controller(of: chat) else { return }
-                    owner.closeChat(chat, ask: true)
-                }
-            }
-        case .saved(let key):
-            guard let record = ProjectChatStore.record(key) else { return nil }
-            menu.addAction("Open", "aere.menu.thread.open") { [weak self] in self?.openThreadsPanelRow(id) }
-            menu.addAction("Rename…", "aere.menu.thread.rename") { [weak self] in self?.renameSavedThread(key) }
-            menu.addItem(.separator())
-            menu.addAction(record.resolved ? "Reopen" : "Resolve", record.resolved ? "aere.menu.thread.reopen" : "aere.menu.thread.resolve") {
-                guard var record = ProjectChatStore.record(key) else { return }
-                record.resolved.toggle()
-                record.resolvedNote = nil
-                ProjectChatStore.save(record)
-                ProjectSpaces.changed()
-            }
-        }
-        // (Agent experience PR B) An in-place confirm, then 8 s to undo.
-        let key: UUID = switch id { case .live(let key), .saved(let key): key }
-        menu.addAction("Delete Thread…", "aere.menu.thread.delete") { [weak self, weak anchor] in
-            self?.deleteThread(key, anchor: anchor ?? self?.projectDeskStorage?.threadsPanel.rowView(for: id))
-        }
-        Self.lastProjectMenu = menu
-        return menu
-    }
-
-    /// "Open in a Tab": the thread's chat as a tab on the Tabs side.
-    func openThreadInTab(_ key: ObjectIdentifier) {
-        guard let chat = ProjectSpaces.chat(key), let owner = ProjectSpaces.controller(of: chat), owner.browser === self else {
-            return openProjectThread(key)
-        }
-        setProjectSide(.tabs)
-        owner.show(chat)
-        owner.openAsTab()
-    }
-
-    /// Rename… on a live thread: opened in the panel, its title in place.
-    func renameThread(_ key: ObjectIdentifier) {
-        openProjectThread(key)
-        guard let desk = projectDeskStorage, projectPageThread.map(ObjectIdentifier.init) == key else { return }
-        desk.layoutSubtreeIfNeeded()
-        desk.threadsPanel.threadBar.beginRename()
-    }
-
-    /// Rename… on a thread asleep since a restart: its saved title.
-    func renameSavedThread(_ key: UUID) {
-        guard let record = ProjectChatStore.record(key) else { return }
-        if let answer = Self.testRenameAnswer {
-            if let name = answer(record.title ?? "") { saveRecordTitle(key, name) }
-            return
-        }
-        guard !isTesting, let window else { return }
-        let alert = NSAlert()
-        alert.messageText = "Rename thread"
-        let field = NSTextField(string: record.title ?? "")
-        field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Rename")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        alert.beginSheetModal(for: window) { response in
-            guard response == .alertFirstButtonReturn else { return }
-            MainActor.assumeIsolated { self.saveRecordTitle(key, field.stringValue) }
-        }
-    }
-
-    /// (Tests) What the Rename thread sheet answers (nil: Cancel).
-    static var testRenameAnswer: ((String) -> String?)?
-
-    private func saveRecordTitle(_ key: UUID, _ name: String) {
-        let line = AgentAttentionCaption.singleLine(name, limit: 80)
-        guard !line.isEmpty, var record = ProjectChatStore.record(key) else { return }
-        record.title = line
-        ProjectChatStore.save(record)
-        ProjectSpaces.changed()
-    }
-
     // MARK: Folders
+
+    /// The folder leaves the project at once, with Undo. The folder itself is never touched.
+    private func removeProjectFolder(at index: Int) {
+        guard let id = openProjectID, let folders = AereProjects.project(id)?.folders, folders.indices.contains(index) else { return }
+        let folder = folders[index]
+        removedFolders[id, default: .init()].note(folder.path, in: folders.map(\.path))
+        AereProjects.edit(id) { $0.folders.remove(at: index) }
+        ItemUndoToast.show("Removed \(folder.name) from the project", in: window, failure: "The project is gone") { [weak self] in
+            guard let now = AereProjects.project(id)?.folders else { return false }
+            guard !now.contains(where: { $0.path == folder.path }) else { return true }  // added again meanwhile
+            let place = self?.removedFolders[id]?.place(of: folder.path, in: now.map(\.path)) ?? now.count
+            AereProjects.edit(id) { $0.folders.insert(folder, at: min(place, $0.folders.count)) }
+            return true
+        }
+    }
 
     func pickProjectFolders(multiple: Bool = true, _ done: @escaping ([URL]) -> Void) {
         if let pick = Self.testPickedFolders { return done(pick()) }

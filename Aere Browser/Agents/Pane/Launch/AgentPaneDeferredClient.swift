@@ -62,7 +62,11 @@ nonisolated final class AgentPaneDeferredClient: AgentChatClient, @unchecked Sen
     /// (Project Spaces, step 1) The real client's program, once started.
     var processIdentifier: Int32? { current?.processIdentifier }
 
-    func start() async throws -> AgentChatAgentInfo {
+    func start() async throws -> AgentChatAgentInfo { try await start { try await $0.start() } }
+
+    func startForSessions() async throws -> AgentChatAgentInfo { try await start { try await $0.startForSessions() } }
+
+    private func start(_ run: (any AgentChatClient) async throws -> AgentChatAgentInfo) async throws -> AgentChatAgentInfo {
         if lock.withLock({ closedBeforeStart }) { throw AgentChatError.closed }
         let resolved: Resolved
         do {
@@ -95,7 +99,7 @@ nonisolated final class AgentPaneDeferredClient: AgentChatClient, @unchecked Sen
             }
             self?.finish(status: nil)
         }
-        return try await resolved.client.start()
+        return try await run(resolved.client)
     }
 
     func newSession(_ options: AgentChatSessionOptions) async throws -> String {

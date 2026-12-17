@@ -159,6 +159,20 @@ final class FakeAgentConnector: AgentConnecting {
         return "/tmp/fake-home/skills/\(target.rawValue)/SKILL.md"
     }
 
+    var disconnectError: Error?
+    private(set) var disconnects: [AgentConnectTarget] = []
+
+    func disconnect(_ target: AgentConnectTarget) async throws -> String? {
+        disconnects.append(target)
+        if let disconnectError { throw disconnectError }
+        skills.removeAll { $0 == target }
+        skillsPresent.remove(target)
+        statuses = statuses.map {
+            $0.target == target ? AgentConnectTargetStatus(target: $0.target, isInstalled: true, isConnected: false) : $0
+        }
+        return nil
+    }
+
     /// Agents whose skill is already there (an installed one counts too).
     var skillsPresent: Set<AgentConnectTarget> = []
 

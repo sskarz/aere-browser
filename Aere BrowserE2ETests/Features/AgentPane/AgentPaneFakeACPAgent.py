@@ -80,6 +80,8 @@ STDERR_LINE = arg_value("--stderr-line")
 SESSIONS_FILE = arg_value("--sessions")
 HISTORY = "--no-history" not in args
 PAGE_SIZE = int(arg_value("--page-size") or "100")
+# (2026-12-16) As OpenCode 2.5: session/list gives a nextCursor on every page, the last one included.
+ALWAYS_CURSOR = "--always-cursor" in args
 # --lazy-sessions: like Claude Code, a new session is written to the store only with its first prompt (one that never
 # got a message can't be loaded or listed).
 LAZY_SESSIONS = "--lazy-sessions" in args
@@ -585,7 +587,7 @@ def acp_list(msg):
             item["updatedAt"] = iso(x["updatedAt"])
         sessions.append(item)
     result = {"sessions": sessions}
-    if offset + PAGE_SIZE < len(every):
+    if offset + PAGE_SIZE < len(every) or ALWAYS_CURSOR:
         result["nextCursor"] = str(offset + PAGE_SIZE)
     send({"id": msg["id"], "result": result})
 

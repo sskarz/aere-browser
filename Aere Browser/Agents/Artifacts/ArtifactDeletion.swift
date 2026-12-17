@@ -19,12 +19,6 @@ enum ArtifactDeletion {
 
     private(set) static var pending: [UUID: Pending] = [:]
 
-    /// "Delete a4 and its 3 versions?"
-    static func question(_ artifact: AereArtifact) -> String {
-        let count = AereArtifacts.versions(of: artifact.id).count
-        return count > 1 ? "Delete \(artifact.handle) and its \(count) versions?" : "Delete \(artifact.handle) · \(artifact.title)?"
-    }
-
     static func begin(_ id: UUID, in window: NSWindow?) {
         guard AereArtifacts.artifact(id) != nil, pending[id] == nil else { return }
         AereArtifacts.hidden.insert(id)

@@ -96,8 +96,8 @@ extension AgentSettingsE2ETests {
         // (Agents redesign, PR 1) "More" is folded by default: its sections are out of the view tree until it is pressed.
         XCTAssertEqual(agentValue("aere.settings.agents.moreToggle", in: window), "hidden")
         XCTAssertEqual(agentText("aere.settings.agents.moreSummary", in: window),
-                       "Connect automatically · Running now · Activity log · Apps that connect without asking · Agents working at once")
-        for id in ["autoConnectSection", "autoConnect", "activeSessions", "allowedClients", "audit", "runLimitSection", "runLimit"] {
+                       "Connect automatically · Running now · Activity log · Apps that connect without asking · Agents working at once · Saved copies")
+        for id in ["autoConnectSection", "autoConnect", "activeSessions", "allowedClients", "audit", "runLimitSection", "runLimit", "copies"] {
             XCTAssertNil(driver.findView(identifier: "aere.settings.agents.\(id)", in: window), "\(id) is folded by default")
         }
         // Developer tools and "Agent programs on this Mac" are gone; so are "Other AI services" and the old account rows.
@@ -147,7 +147,7 @@ extension AgentSettingsE2ETests {
             "aere.settings.agents.moreToggle", "aere.settings.agents.moreSummary",
             "aere.settings.agents.autoConnectSection", "aere.settings.agents.runLimitSection",
             "aere.settings.agents.activeSessions", "aere.settings.agents.allowedClients",
-            "aere.settings.agents.audit", "aere.settings.agents.auditUnavailable",
+            "aere.settings.agents.audit", "aere.settings.agents.auditUnavailable", "aere.settings.agents.copies",
         ]
         for id in ids { XCTAssertNotNil(driver.findView(identifier: id, in: window), "Missing \(id) while agents are off") }
 
@@ -165,7 +165,7 @@ extension AgentSettingsE2ETests {
         // Section order, top to bottom.
         let page = try page(in: window)
         let order = ["connect", "keys", "permissions", "browse", "profile", "pane", "monitor", "moreToggle", "autoConnectSection",
-                     "activeSessions", "audit", "allowedClients", "runLimitSection"]
+                     "activeSessions", "audit", "allowedClients", "runLimitSection", "copies"]
             .map { "aere.settings.agents.\($0)" }
         var lastY: CGFloat = -1   // strictly increasing except where a section has no height yet
         for id in order {
@@ -180,7 +180,7 @@ extension AgentSettingsE2ETests {
         // The page's new height reaches the scroll view on the next turn of the run loop (AgentsSettingsPageView.layout).
         await pause(0.1)
         tabs.layoutSubtreeIfNeeded()
-        let last = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.runLimitSection", in: window))
+        let last = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.copies", in: window))
         XCTAssertGreaterThanOrEqual(page.frame.height, page.convert(last.bounds, from: last).maxY)
 
         // The master switch: a real press turns Agents on (sections wake up), another turns them off.
@@ -590,11 +590,22 @@ extension AgentSettingsE2ETests {
         let never = await waitUntil(timeout: 5) { source.stored.first { $0.origin == "https://a.example" }?.expiresAt == nil }
         XCTAssertTrue(never)
 
-        // Remove takes two presses.
+        // The row's menu has the same choices, in the standard order, and Remove asks.
+        let row = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.grantRow.1", in: window) as? KeyedItemView)
+        let menu = try XCTUnwrap(row.itemMenu?().build())
+        XCTAssertEqual(ItemMenuRule.problems(in: menu, needs: [.own, .delete]), [])
+        for id in ["aere.menu.agentSite.level.act", "aere.menu.agentSite.expiry.week", "aere.menu.agentSite.remove"] {
+            XCTAssertNotNil(menu.item(withIdentifier: id), id)
+        }
         press("aere.settings.agents.grantRemove.1", in: window)
-        XCTAssertEqual(agentValue("aere.settings.agents.grantRemove.1", in: window), "armed")
+        XCTAssertEqual(ItemDeleteConfirm.last?.questionLabel.stringValue,
+                       "Remove https://b.example? Agents have to ask you before they use it again.")
+        ItemDeleteConfirm.last?.cancel()
         XCTAssertTrue(source.removed.isEmpty)
-        press("aere.settings.agents.grantRemove.1", in: window)
+        // ⌫ on the row asks the same.
+        XCTAssertTrue(window.makeFirstResponder(row))
+        driver.pressKey("\u{7F}", keyCode: 51, in: window)
+        ItemDeleteConfirm.last?.confirm()
         let removed = await waitUntil(timeout: 5) { source.removed == ["https://b.example"] }
         XCTAssertTrue(removed)
         let gone = await waitUntil(timeout: 5) { !self.isShown("aere.settings.agents.grant.1", in: window) }
@@ -708,11 +719,10 @@ extension AgentSettingsE2ETests {
         XCTAssertEqual(AgentAuditExport.cell("plain"), "plain")
         XCTAssertEqual(AgentAuditExport.cell("-1"), "'-1")
 
-        // Clear takes two presses.
+        // Clear asks first.
         press("aere.settings.agents.auditClear", in: window)
-        XCTAssertEqual(agentValue("aere.settings.agents.auditClear", in: window), "armed")
         XCTAssertEqual(source.cleared, 0)
-        press("aere.settings.agents.auditClear", in: window)
+        ItemDeleteConfirm.last?.confirm()
         let cleared = await waitUntil(timeout: 5) { source.cleared == 1 }
         XCTAssertTrue(cleared)
         XCTAssertEqual(source.clearedSince.count, 1)

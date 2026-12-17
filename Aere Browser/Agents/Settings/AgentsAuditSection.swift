@@ -15,7 +15,7 @@
 //                                               (a save panel; `AgentSettingsHooks.exportDestination` under tests);
 //                                               `auditExportStatus` says where it went
 //    `aere.settings.agents.auditClear`          clears the WHOLE log (every profile; the store has no per-profile clear):
-//                                               two presses (first arms, value "armed" for 3 s)
+//                                               "Clear all…", with the shared question `aere.settings.agents.auditClearAsk`
 //
 
 import AppKit
@@ -58,7 +58,6 @@ final class AgentsAuditSection: AgentsSectionView {
     private var hasLoaded = false
     private var loadedAt: Date?
     private var generation = 0
-    private var clearTimer: Timer?
     let unavailableLabel = ScribbleLabels.body("The audit log isn't available in this build.", size: 12, swatch: .inkSecondary)
     let emptyLabel = ScribbleLabels.body("Nothing yet.", size: 12, swatch: .inkSecondary)
     let statusLabel = AgentsLayout.valueLabel()
@@ -73,7 +72,7 @@ final class AgentsAuditSection: AgentsSectionView {
     init() {
         jsonButton = ScribbleNSButton.make("Export JSONL", identifier: "aere.settings.agents.auditExportJSON", target: nil, action: nil)
         csvButton = ScribbleNSButton.make("Export CSV", identifier: "aere.settings.agents.auditExportCSV", target: nil, action: nil)
-        clearButton = ScribbleNSButton.make("Clear all", identifier: "aere.settings.agents.auditClear", target: nil, action: nil)
+        clearButton = ScribbleNSButton.make("Clear all…", identifier: "aere.settings.agents.auditClear", target: nil, action: nil)
         super.init(title: "Activity log", identifier: "aere.settings.agents.audit")
         jsonButton.target = self; jsonButton.action = #selector(exportJSON)
         csvButton.target = self; csvButton.action = #selector(exportCSV)
@@ -193,11 +192,6 @@ final class AgentsAuditSection: AgentsSectionView {
         relayout()
     }
 
-    override func setAgentsOn(_ on: Bool) {
-        if !on, clearTimer != nil { clearTimer?.invalidate(); clearTimer = nil; disarmClear() }
-        super.setAgentsOn(on)
-    }
-
     // MARK: Export and clear
 
     /// The whole log as JSON Lines, read from the store when pressed (not the filtered view).
@@ -244,33 +238,15 @@ final class AgentsAuditSection: AgentsSectionView {
     }
 
     @objc private func clearPressed() {
-        guard agentsOn, let source else { return }
-        if clearTimer != nil {
-            clearTimer?.invalidate(); clearTimer = nil
-            disarmClear()
+        guard agentsOn, source != nil else { return }
+        ItemDeleteConfirm.ask("Clear the whole activity log? What agents did until now can’t be shown again. Export it first to keep it.",
+                              identifier: "aere.settings.agents.auditClearAsk", deleteTitle: "Clear All", at: clearButton) { [weak self] in
+            guard let self, self.agentsOn, let source = self.source else { return }
             Task { [weak self] in
                 await source.clearAudit(since: nil)
                 self?.reload()
             }
-            return
         }
-        clearButton.title = "Press again to clear all"
-        clearButton.setAccessibilityValue("armed")
-        clearButton.invalidateIntrinsicContentSize()
-        clearTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.clearTimer = nil
-                self?.disarmClear()
-                self?.relayout()
-            }
-        }
-        relayout()
-    }
-
-    private func disarmClear() {
-        clearButton.title = "Clear all"
-        clearButton.setAccessibilityValue("")
-        clearButton.invalidateIntrinsicContentSize()
     }
 
     // MARK: Layout
