@@ -182,13 +182,14 @@ enum AgentPaneRecentChats {
         save(Array(list.prefix(maxKept)))
     }
 
-    /// (Beta 34 fix) The person renamed a saved chat: its record (and the last chat, when it's that one) takes the name.
+    /// (Beta 34 fix) A saved chat was renamed: its record (and the last chat, when it's that one) takes the name, in
+    /// place (renaming doesn't move it up the list or change its "when").
     @MainActor
     static func retitle(_ sessionID: String, kind: AgentPaneAgentKind, to title: String) {
+        let defaults = AereSettings.shared.defaults
         if var last = AgentPaneLastChat.load(), last.sessionID == sessionID, last.kind == kind, last.title != title {
             last.title = title
-            AgentPaneLastChat.save(last)  // (its Recent record too)
-            return
+            if let data = try? JSONEncoder().encode(last) { defaults.set(data, forKey: AgentPaneLastChat.defaultsKey) }
         }
         var list = load()
         guard let index = list.firstIndex(where: { $0.sessionID == sessionID && $0.kind == kind }), list[index].title != title else { return }
@@ -549,42 +550,45 @@ final class AgentPaneChat {
     private(set) var cancelCount = 0
     private(set) var closeCount = 0
 
+    /// `isProjectChat`: a project's coordinator or thread (its name comes with `resume`, from its own record).
     init(choice: AgentPaneAgentChoice, model: String? = nil, resume: AgentPaneResume? = nil, resumeIsLastChat: Bool = false,
-         workplace: AgentChatWorkplace = .none) {
+         workplace: AgentChatWorkplace = .none, isProjectChat: Bool = false) {
         self.choice = choice
         self.model = model
         self.resume = resume
         self.resumeIsLastChat = resume != nil && resumeIsLastChat
         self.workplace = workplace
-        self.title = Self.reopenedTitle(resume, kind: choice.kind, agentName: choice.displayName)
+        self.title = Self.reopenedTitle(resume, kind: choice.kind, agentName: choice.displayName,
+                                        isProjectChat: isProjectChat)
         AgentRunSlots.shared.chatOpened()
     }
 
-    /// (Beta 34 fix) The name a reopened chat starts with (its header, the sidebar's Chats). Aere's own record of the
-    /// session (its first message, or the person's rename) comes before the title the agent lists it under, and a title
-    /// that is only the chat's folder is no name: Claude Code names a session that ran in an own copy after the copy
-    /// ("claude-code-7763"), so after a relaunch the header showed that instead of the chat's name.
-    static func reopenedTitle(_ resume: AgentPaneResume?, kind: AgentPaneAgentKind, agentName: String) -> String? {
+    /// (Beta 34 fix) The name a reopened chat starts with (its header, the sidebar's Chats). For a plain chat, Aere's own
+    /// record of the session (its first message, or the name it was given) comes before the title the agent lists it
+    /// under. A project's chats come with their own saved name (`ProjectChatRecord`) and use only that. Either way an
+    /// own copy's name ("claude-code-7763", the title Claude Code lists a session that ran in one under) is no name.
+    static func reopenedTitle(_ resume: AgentPaneResume?, kind: AgentPaneAgentKind, agentName: String,
+                              isProjectChat: Bool = false) -> String? {
         guard let resume else { return nil }
         func usable(_ raw: String?) -> String? {
             guard let raw else { return nil }
             let line = AgentAttentionCaption.singleLine(raw, limit: 80)
-            guard !line.isEmpty, !isFolderName(line, cwd: resume.cwd, agentName: agentName) else { return nil }
+            guard !line.isEmpty, !isCopyName(line, agentName: agentName) else { return nil }
             return line
         }
+        guard !isProjectChat else { return usable(resume.title) }
         let saved = ([AgentPaneLastChat.load()].compactMap { $0 } + AgentPaneRecentChats.load())
-            .first { $0.sessionID == resume.id && $0.kind == kind }
+            .first { $0.sessionID == resume.id && $0.kind == kind && $0.spaceID == nil }
         return usable(saved?.title) ?? usable(resume.title)
     }
 
-    /// `title` is the chat's folder's name, or the name Aere gives an agent's own copy ("claude-code-7763",
-    /// `AgentWorktrees.makeCopy`), not words anyone wrote.
-    static func isFolderName(_ title: String, cwd: String?, agentName: String) -> Bool {
-        if let cwd, !cwd.isEmpty, title == URL(fileURLWithPath: cwd).lastPathComponent { return true }
+    /// `title` is the name Aere gives an agent's own copy of a folder (`AgentWorktrees.makeCopy`: "claude-code-7763"),
+    /// not words anyone wrote.
+    static func isCopyName(_ title: String, agentName: String) -> Bool {
         let base = AgentWorktrees.slug(agentName, fallback: "agent")
         guard title.hasPrefix(base + "-") else { return false }
         let tail = title.dropFirst(base.count + 1)
-        return tail.count == 4 && tail.allSatisfy(\.isHexDigit)
+        return tail.count == 4 && tail.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) }
     }
 
     /// (Project Spaces, step 1) Counters (tests).
@@ -1074,8 +1078,9 @@ final class AgentPaneChat {
             if info.canLoadSessions {
                 let cwd = await client.sessionWorkingDirectory() ?? (reopened ? resume?.cwd : nil)
                 guard phase == .starting else { return }
-                // (Beta 34 fix) The chat's own name, not the agent's listed title (`reopenedTitle`).
-                var last = AgentPaneLastChat(kind: choice.kind, sessionID: id, cwd: cwd, title: reopened ? title : nil)
+                // (Beta 34 fix) The chat's own name (`reopenedTitle`, or one given before it started), not the agent's
+                // listed title.
+                var last = AgentPaneLastChat(kind: choice.kind, sessionID: id, cwd: cwd, title: title)
                 last.spaceID = projectSpaceID
                 last.profileID = profileID
                 if reopened { AgentPaneLastChat.save(last) } else { unsavedLastChat = last }
@@ -1421,9 +1426,9 @@ final class AgentPaneChat {
         guard !line.isEmpty, line != title else { return }
         title = line
         changedSinceRestored = true
-        // (Beta 34 fix) A plain chat keeps its new name after a relaunch: its saved record (Recent, the sidebar's Chats)
-        // is renamed too.
-        if let agentSessionID { AgentPaneRecentChats.retitle(agentSessionID, kind: choice.kind, to: line) }
+        // (Beta 34 fix) Its saved record (Recent, the sidebar's Chats) takes the new name too, so it isn't lost when the
+        // chat is reopened (also while it rests, before its agent is back).
+        if let session = agentSessionID ?? resume?.id { AgentPaneRecentChats.retitle(session, kind: choice.kind, to: line) }
         if unsavedLastChat != nil { unsavedLastChat?.title = line }
         if projectSpaceID != nil {
             ProjectCoordinator.persist(self)

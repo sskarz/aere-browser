@@ -108,8 +108,10 @@ final class AereUpdateCenter {
         }
 
         /// (Beta 34 fix) `text` in at most `limit` characters, cut at a word: its first sentence when that fits, else
-        /// the words that fit and "…" (it used to cut mid-word: "…link to threads and pull requ…").
+        /// the words that fit and "…" (it used to cut mid-word: "…link to threads and pull requ…"). A sentence ends at
+        /// ". ", "! " or "? ", so "e.g. " can end one: fine for release notes.
         nonisolated static func shortened(_ text: String, limit: Int) -> String {
+            precondition(limit > 1)
             guard text.count > limit else { return text }
             // The first sentence, when it is most of the room (a short one alone would say too little).
             if let end = text.range(of: #"[.!?](\s|$)"#, options: .regularExpression) {
@@ -122,7 +124,7 @@ final class AereUpdateCenter {
                 cut = String(room[..<space])
             }
             // No dangling ":" or "," (or an "and") before the "…".
-            cut = cut.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ",;:-–—")))
+            cut = cut.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ",;:-–—.")))
             for word in [" and", " or", " with", " the", " a", " to"] where cut.lowercased().hasSuffix(word) {
                 cut = String(cut.dropLast(word.count)).trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ",;:")))
                 break

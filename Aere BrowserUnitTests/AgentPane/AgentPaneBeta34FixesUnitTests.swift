@@ -35,24 +35,23 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
         XCTAssertNil(AgentPanePermissionText.aereTool(odd))
     }
 
-    /// The arguments Aere accepts are the tools' own: every argument of every project and artifact tool counts, so a
-    /// new one can't fall behind again.
+    /// The arguments Aere accepts are the tools' own. Pinned here as written (not re-derived), so a tool that gains an
+    /// argument, or a new tool that falls back to another's definition, shows up in review.
     func testEveryAereToolArgumentIsKnown() {
-        for name in ProjectMCPTools.coordinatorTools + ProjectMCPTools.threadTools + [ProjectMCPTools.askTool] {
-            let schema = ProjectMCPTools.definition(name)["inputSchema"] as? [String: Any]
-            let keys = Set((schema?["properties"] as? [String: Any] ?? [:]).keys)
-            XCTAssertEqual(AgentPanePermissionText.aereToolArguments[name], keys, name)
-        }
-        for name in ArtifactMCPTools.artifactTools + [ArtifactMCPTools.statusTool] {
-            let schema = ArtifactMCPTools.definition(name)["inputSchema"] as? [String: Any]
-            let keys = Set((schema?["properties"] as? [String: Any] ?? [:]).keys)
-            XCTAssertFalse(keys.isEmpty, name)
-            XCTAssertEqual(AgentPanePermissionText.aereToolArguments[name], keys, name)
-        }
-        XCTAssertEqual(AgentPanePermissionText.aereToolArguments["report"], ["text", "done"])
+        let expected: [String: Set<String>] = [
+            "list_threads": [], "read_thread": ["thread", "last"], "start_thread": ["agent", "title", "task", "workplace"],
+            "message_thread": ["thread", "text"], "read_reports": ["last"], "propose_threads": ["threads"],
+            "ask_coordinator": ["question"], "report": ["text", "done"],
+            ProjectMCPTools.askTool: ["question", "options", "header", "multi_select"],
+            "create_artifact": ["title", "kind", "content", "path", "summary", "open"],
+            "update_artifact": ["artifact", "content", "path", "title", "summary", "note"],
+            "edit_artifact": ["artifact", "edits", "file", "note"], "list_artifacts": ["query", "made_by", "last"],
+            "read_artifact": ["artifact", "version", "file"], ArtifactMCPTools.statusTool: ["text"],
+        ]
+        XCTAssertEqual(AgentPanePermissionText.aereToolArguments, expected)
     }
 
-    // MARK: A plain chat's name after a relaunch
+    // MARK: A chat's name after a relaunch
 
     private func clearSavedChats() {
         addTeardownBlock { MainActor.assumeIsolated { UnitTestDefaults.remove([AgentPaneRecentChats.defaultsKey, AgentPaneLastChat.defaultsKey]) } }
@@ -60,44 +59,92 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
         AgentPaneLastChat.clear()
     }
 
-    func testAReopenedChatKeepsItsOwnNameNotItsCopysFolder() {
+    func testAReopenedChatKeepsItsOwnNameNotItsCopysName() {
         clearSavedChats()
         let copy = "/Users/x/Library/Application Support/Aere/Agent Copies/aere-browser-1a2b/claude-code-7763"
         // Claude Code lists a session that ran in an own copy under the copy's name.
         let listed = AgentPaneResume(id: "s1", cwd: copy, title: "claude-code-7763")
         XCTAssertNil(AgentPaneChat.reopenedTitle(listed, kind: .claude, agentName: "Claude Code"),
-                     "no name: the agent's name shows, not the folder")
+                     "no name: the agent's name shows, not the copy's")
         // Aere's own record of the chat (its first message) wins.
         AgentPaneLastChat.save(AgentPaneLastChat(kind: .claude, sessionID: "s1", cwd: copy, title: "Fix the export button"))
         XCTAssertEqual(AgentPaneChat.reopenedTitle(listed, kind: .claude, agentName: "Claude Code"), "Fix the export button")
         // A record of another agent's session with the same id isn't this one.
         XCTAssertNil(AgentPaneChat.reopenedTitle(listed, kind: .codex, agentName: "Codex"))
-        // A real title the agent gives stays (no record of it).
+        // A real title the agent gives stays (no record of it), even when it's the folder's name.
         XCTAssertEqual(AgentPaneChat.reopenedTitle(AgentPaneResume(id: "s2", cwd: "/tmp/site", title: "Tidy the CSS"),
                                                    kind: .claude, agentName: "Claude Code"), "Tidy the CSS")
-        // The copy's name is recognised even without a folder, and only in its exact shape.
-        XCTAssertTrue(AgentPaneChat.isFolderName("claude-code-7763", cwd: nil, agentName: "Claude Code"))
-        XCTAssertTrue(AgentPaneChat.isFolderName("antigravity-0f3a", cwd: nil, agentName: "Antigravity"))
-        XCTAssertFalse(AgentPaneChat.isFolderName("claude-code-review", cwd: nil, agentName: "Claude Code"))
-        XCTAssertFalse(AgentPaneChat.isFolderName("Fix claude-code-7763 now", cwd: nil, agentName: "Claude Code"))
-        XCTAssertTrue(AgentPaneChat.isFolderName("site", cwd: "/tmp/site", agentName: "Codex"))
+        XCTAssertEqual(AgentPaneChat.reopenedTitle(AgentPaneResume(id: "s3", cwd: "/tmp/site", title: "site"),
+                                                   kind: .claude, agentName: "Claude Code"), "site")
+        // A project's chat keeps the name its own record gives, never a Recent record's (the task's first line).
+        var threadRecord = AgentPaneLastChat(kind: .claude, sessionID: "t1", cwd: copy, title: "Fix the export button on Safari please")
+        threadRecord.spaceID = UUID()
+        AgentPaneRecentChats.record(threadRecord)
+        XCTAssertEqual(AgentPaneChat.reopenedTitle(AgentPaneResume(id: "t1", cwd: copy, title: "Export fix"), kind: .claude,
+                                                   agentName: "Claude Code", isProjectChat: true), "Export fix")
+        XCTAssertEqual(AgentPaneChat.reopenedTitle(AgentPaneResume(id: "t1", cwd: copy, title: "Export fix"), kind: .claude,
+                                                   agentName: "Claude Code"), "Export fix", "a project's record isn't a plain chat's")
+        // The copy's name only in its exact shape.
+        XCTAssertTrue(AgentPaneChat.isCopyName("claude-code-7763", agentName: "Claude Code"))
+        XCTAssertTrue(AgentPaneChat.isCopyName("antigravity-0f3a", agentName: "Antigravity"))
+        XCTAssertFalse(AgentPaneChat.isCopyName("claude-code-review", agentName: "Claude Code"))
+        XCTAssertFalse(AgentPaneChat.isCopyName("Fix claude-code-7763 now", agentName: "Claude Code"))
+        XCTAssertFalse(AgentPaneChat.isCopyName("claude-code-7763", agentName: "Codex"))
     }
 
-    func testRenamingASavedChatRenamesItsRecord() {
+    func testRenamingASavedChatRenamesItsRecordInPlace() {
         clearSavedChats()
         var older = AgentPaneLastChat(kind: .antigravity, sessionID: "a1", cwd: "/tmp/a", title: "First message")
         older.savedAt = Date(timeIntervalSince1970: 1_800_000_000)
         AgentPaneRecentChats.record(older)
         AgentPaneLastChat.save(AgentPaneLastChat(kind: .claude, sessionID: "c1", cwd: "/tmp/c", title: "Hello"))
+        let order = AgentPaneRecentChats.load().map(\.sessionID)
         AgentPaneRecentChats.retitle("a1", kind: .antigravity, to: "Launch checklist")
         XCTAssertEqual(AgentPaneRecentChats.load().first { $0.sessionID == "a1" }?.title, "Launch checklist")
+        XCTAssertEqual(AgentPaneRecentChats.load().first { $0.sessionID == "a1" }?.savedAt, older.savedAt, "its “when” stays")
+        XCTAssertEqual(AgentPaneRecentChats.load().map(\.sessionID), order, "the list's order stays")
         XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, "c1", "the last chat stays the last chat")
         AgentPaneRecentChats.retitle("c1", kind: .claude, to: "Greeting")
         XCTAssertEqual(AgentPaneLastChat.load()?.title, "Greeting")
         XCTAssertEqual(AgentPaneRecentChats.load().first { $0.sessionID == "c1" }?.title, "Greeting")
+        XCTAssertEqual(AgentPaneRecentChats.load().map(\.sessionID), order)
         // Another agent's session with the same id is left alone.
         AgentPaneRecentChats.retitle("a1", kind: .codex, to: "Wrong")
         XCTAssertEqual(AgentPaneRecentChats.load().first { $0.sessionID == "a1" }?.title, "Launch checklist")
+    }
+
+    /// A plain chat that worked in its own copy, reopened after a relaunch while the copy is still there, is that
+    /// project's own copy again: its folder line names the project ("aere-browser · own copy"), not the copy.
+    func testAReopenedChatsOwnCopyIsItsProjectsCopyAgain() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("aere-b34-\(UUID().uuidString)", isDirectory: true)
+        let project = base.appendingPathComponent("aere-browser", isDirectory: true)
+        let copies = base.appendingPathComponent("copies", isDirectory: true)
+        let copy = copies.appendingPathComponent("aere-browser-1a2b3c/claude-code-7763", isDirectory: true)
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
+        AgentWorktrees.rootOverride = copies
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                AgentWorktrees.rootOverride = nil
+                UnitTestDefaults.remove([AgentWorkplaceMemory.copyProjectsKey])
+            }
+            try? FileManager.default.removeItem(at: base)
+        }
+        AgentWorkplaceMemory.rememberCopy(copy, of: project)
+        let place = AgentPaneController.workplace(forResumedFolder: copy.path)
+        XCTAssertEqual(place.mode, .ownCopy)
+        XCTAssertEqual(place.folder, project.standardizedFileURL)
+        XCTAssertEqual(place.copy, copy.standardizedFileURL)
+        XCTAssertEqual(place.branch, "aere/claude-code-7763")
+        XCTAssertFalse(place.needsCopy, "the copy is there: nothing is made again")
+        XCTAssertNil(place.remakeCopyAt)
+        XCTAssertEqual(place.folderName, "aere-browser")
+        XCTAssertEqual(place.line, "aere-browser · own copy · aere/claude-code-7763")
+        // A copy Aere has no project for, and a person's own folder, are still just folders.
+        let other = copies.appendingPathComponent("aere-browser-1a2b3c/antigravity-0f3a", isDirectory: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        XCTAssertEqual(AgentPaneController.workplace(forResumedFolder: other.path).mode, .sameFolder)
+        XCTAssertEqual(AgentPaneController.workplace(forResumedFolder: project.path), .sameFolder(project))
     }
 
     // MARK: The update card's line
