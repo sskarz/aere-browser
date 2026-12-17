@@ -214,8 +214,11 @@ final class AgentBridgeClient {
     /// `aere script`: the session key without a Connect key (nil with one), the key, the display name, the calls not
     /// yet run, and whether the helper's input ended.
     private var scriptSession: String?
-    /// (PR 2) `browser_script`'s child helper: the MCP connection's session, from its one-time script key.
+    /// (PR 2) `browser_script`'s child helper: the MCP connection's session, from its one-time script key; (step 3) or
+    /// the chat's session for a script run under an Aere chat's agent.
     private var scriptFixedSession: (any AgentSessionHandle)?
+    /// The script is MCP's `browser_script` (its pictures aren't saved).
+    private var scriptFromMCP = false
     private var scriptClient: AgentClientTokens.Entry?
     private var scriptParent = "shell"
     private var scriptQueue: [Data] = []
@@ -304,6 +307,7 @@ final class AgentBridgeClient {
             server?.noteHello(mode: modeName, parent: parent, caller: caller, clientID: nil)
             mode = .script
             scriptFixedSession = session
+            scriptFromMCP = true
             scriptParent = callerName(parent: parent)
             connection.send(AgentBridgeWire.line(["ready": true]))
             return
@@ -406,10 +410,11 @@ final class AgentBridgeClient {
             return runNextScriptCall()
         }
         let files = (object["files"] as? [String: Any])?.compactMapValues { $0 as? String } ?? [:]
-        let client = scriptClient, session = scriptSession, name = scriptParent, fixed = scriptFixedSession
+        let client = scriptClient, session = scriptSession, name = scriptParent, fixed = scriptFixedSession, keyScript = scriptFromMCP
         cliTask = Task { @MainActor [weak self] in
             let answer = await AgentBridgeCLI.shared.run(argv: argv, files: files, parent: name, client: client,
-                                                         caller: self?.caller, scriptSession: session, fixedSession: fixed)
+                                                         caller: self?.caller, scriptSession: session, fixedSession: fixed,
+                                                         savesPictures: !keyScript)
             guard let self, case .script = self.mode else {
                 // (Review) The connection ended while this call ran (the helper was killed right after Allow): the
                 // session the call may have just opened must not outlive it.

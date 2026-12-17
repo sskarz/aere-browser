@@ -27,7 +27,7 @@ nonisolated enum AgentConnectSkill {
     /// without asking each time while the skill is in use (the skill format's own field; other agents ignore it); left
     /// out when the path would need quoting, where a prefix rule can't match it.
     static func text(commandPath: String) -> String {
-        let plain = !commandPath.contains(where: { $0 == " " || $0 == "'" || $0 == "\"" || $0 == "\\" || $0 == ")" })
+        let plain = !commandPath.isEmpty && commandPath.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._/-".contains($0)) }
         let allowed = plain ? "allowed-tools: Bash(\(commandPath):*)\n" : ""
         return """
         ---

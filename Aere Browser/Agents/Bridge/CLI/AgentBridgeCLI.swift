@@ -247,10 +247,11 @@ final class AgentBridgeCLI {
     /// `scriptSession`: the session key of an `aere script` connection without a Connect key (its calls share one
     /// session, which the connection closes with `closeSessions`); ignored when a key is known.
     /// `fixedSession` (2026-12-17, MCP's `browser_script`; the command line under an Aere chat's agent): that session,
-    /// used as it is (no consent, never closed here; `close` is refused).
+    /// used as it is (no consent, never closed here; `close` is refused). `savesPictures` false (`browser_script`): a
+    /// screenshot isn't handed back to be saved.
     func run(argv: [String], files: [String: String], parent: String, client: AgentClientTokens.Entry? = nil,
              caller: AgentBridgeCaller? = nil, scriptSession: String? = nil,
-             fixedSession: (any AgentSessionHandle)? = nil) async -> Answer {
+             fixedSession: (any AgentSessionHandle)? = nil, savesPictures: Bool = true) async -> Answer {
         let parsed: ParsedCommand
         do {
             parsed = try Self.parse(argv, files: files)
@@ -303,7 +304,7 @@ final class AgentBridgeCLI {
             for case .image(let data) in blocks { png = data }
             // (Review, PR 2) A browser_script's child runs in a folder Aere removes, and must not write files where an
             // MCP agent's harness wouldn't let it: no picture is saved, the agent is told where to get one.
-            if fixedSession != nil, png != nil {
+            if !savesPictures, png != nil {
                 png = nil
                 let note = "Screenshots aren't saved from a browser_script: use browser_act with command screenshot."
                 return Answer(output: parsed.json ? "{\"note\":\"\(note)\"}" : note, exitCode: 0)

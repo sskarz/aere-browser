@@ -32,7 +32,12 @@ enum AgentToolRoute {
     static func usesCommandLine(kind: AgentPaneAgentKind) -> Bool {
         guard commandLineKinds.contains(kind), let target = AereAgent(kind: kind).connectTarget else { return false }
         if let hasSkillOverride { return hasSkillOverride(target) }
-        return (AgentServices.shared.connectors as? AgentConnector)?.hasSkillNow(for: target) ?? false
+        guard let connector = AgentServices.shared.connectors as? AgentConnector, connector.hasSkillNow(for: target),
+              let relative = AgentConnector.skillFolder(for: target) else { return false }
+        // Only a wrapper that runs this very app's helper reaches this app (a Dev build, a copy elsewhere or a wrapper
+        // an older copy left would talk to another Aere, or to none): otherwise the chat keeps the MCP browser tools.
+        let folder = connector.home.appendingPathComponent(relative, isDirectory: true)
+        return AgentConnectRepair.wrapperCommand(folder) == connector.helperPath
     }
 
     /// The MCP instructions of a chat on the command line: no browser text (the skill has it), only what the server

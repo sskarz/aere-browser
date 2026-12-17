@@ -111,6 +111,8 @@ enum AgentConnectRepair {
     struct Stale: Equatable, Sendable {
         var entries: [AgentConnectTarget] = []
         var skills: [AgentConnectTarget] = []
+        /// (Lean agent tools) Of `skills`, those listed only for an older text (their wrapper's helper is fine).
+        var outdatedTexts: [AgentConnectTarget] = []
         var isEmpty: Bool { entries.isEmpty && skills.isEmpty }
     }
 
@@ -141,6 +143,7 @@ enum AgentConnectRepair {
                       hasOutdatedSkillText(home.appendingPathComponent(folder, isDirectory: true)) {
                 // (Lean agent tools, step 3) A skill text an older Aere wrote, unchanged since: written again in today's words.
                 result.skills.append(target)
+                result.outdatedTexts.append(target)
             }
         }
         return result
@@ -215,6 +218,11 @@ enum AgentConnectRepair {
         for target in stillStale where found.skills.contains(target) {
             guard shouldContinue() else { return outcome }
             guard !AgentConnectFlow.disconnected.contains(target) else { continue }
+            // (Review) Only a new text: never in a shared folder whose wrapper holds another agent's key (Gemini CLI's in
+            // ~/.gemini/skills), which would connect an agent the person didn't.
+            if found.outdatedTexts.contains(target), let folder = AgentConnector.skillFolder(for: target),
+               let owner = AgentConnector.wrapperEntry(home.appendingPathComponent(folder, isDirectory: true)),
+               owner.target != target.rawValue { continue }
             do {
                 _ = try await connector.installSkill(for: target)
                 outcome.skills.append(target)

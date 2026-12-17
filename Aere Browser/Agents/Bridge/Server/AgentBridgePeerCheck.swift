@@ -169,7 +169,8 @@ nonisolated struct AgentBridgeCaller: Equatable, Sendable {
 /// (2026-12-14, chat UI while agents work) The programs that used each bridge session (command line or MCP): the
 /// calling helper's parent and every process above it. An Agent pane chat's own agent that drives the browser through
 /// its `aere` skill (Antigravity does) opens a session of its own; this lets the pane tell that it is the chat's own
-/// work and not show it as "another agent" with Take over / Stop. Display only: grants, consent and safety don't use it.
+/// work and not show it as "another agent" with Take over / Stop. The latest-caller record is display only; (step 3)
+/// `chatSession(underCaller:)` uses the caller chain to give the command line under a chat's agent that chat's session.
 @MainActor
 enum AgentSessionCallers {
     /// The latest caller's process chain per session. (Review) Only the latest: a Connect key shared by the pane's agent
