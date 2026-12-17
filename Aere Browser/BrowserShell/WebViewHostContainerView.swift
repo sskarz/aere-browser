@@ -278,6 +278,10 @@ final class WebViewHostContainerView: NSView {
             restView.frame = previewPane.bounds
             restView.autoresizingMask = [.width, .height]
             previewPane.addSubview(restView)
+            // A view made ahead and never on screen (the start page's SwiftUI content) is drawn now, in the claim, so the
+            // push brings it in drawn rather than blank until a later display pass gets to it.
+            restView.layoutSubtreeIfNeeded()
+            restView.displayIfNeeded()
             spacePreviewBorrowed = restView
             spacePreviewsBorrowed += 1
         }
