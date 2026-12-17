@@ -507,6 +507,9 @@ final class AgentPaneChat {
     private var backgroundHold = BackgroundHold.none
     /// The hold a message waiting for its slot took over: back if the message leaves the line, gone once its turn runs.
     private var holdBeforeMessage = BackgroundHold.none
+    /// (Review) This turn's message came while background work was still to be told: its end tells that too, so a quiet
+    /// command's turn isn't kept from the coordinator then.
+    private var turnTookOverHold = false
     /// The hold began after a turn that reported, and the last words then: only what's new since is worth another note.
     private var wordsAtReportedHold: (reported: Bool, words: String?) = (false, nil)
     /// When the agent last sent anything, and the wait for it to go quiet (`watchAgentTurn`).
@@ -516,8 +519,6 @@ final class AgentPaneChat {
     private var backgroundTimer: Task<Void, Never>?
     /// The turn ended, but the thread still works: something it started runs on, or the agent follows up on it.
     var isWorkingInBackground: Bool { backgroundHold == .waiting }
-    /// (Review) Commands it started still run in the background, or its project still waits on them.
-    var holdsBackgroundWork: Bool { backgroundTasks > 0 || backgroundHold != .none }
     /// After the last command ended: how long the agent has to start its follow-up turn before the thread counts as done.
     static var backgroundSettle: Duration = .seconds(8)
     /// "In a turn" is the agent's word, and its end could get lost (another version of its adapter): a turn the agent
@@ -547,11 +548,24 @@ final class AgentPaneChat {
     private var textAfterWake: String?
     /// (Review) The person's files that went with `contentAfterWake`: back in the box if it can't wake.
     private var filesAfterWake: [AgentPaneAttachment] = []
-    /// (Review) The unsent notice that still has a Try again: the newest one, while the chat has failed.
-    var retryNoticeID: Int? {
-        guard hasFailed else { return nil }
-        return entries.last(where: { if case .notice(Self.unsentNotice, _) = $0.kind { true } else { false } })?.id
+    /// (Review) The unsent notice that still has a Try again: the one this chat added last, while it has failed (never a
+    /// saved row of a reopened project chat).
+    var retryNoticeID: Int? { hasFailed ? unsentNoticeID : nil }
+    private var unsentNoticeID: Int?
+    /// (Review) The agent session this chat wrote (it took a message), or the one it reopened: Try again reopens only that.
+    var writtenSessionID: String? { sessionOnDisk ? agentSessionID : nil }
+    /// (Review) The chat's own settings as its chips show them (model, mode, thinking…): Try again carries them over.
+    var shownPicks: [String: String] {
+        Dictionary(shownOptions.map { ($0.id, $0.currentValue) }, uniquingKeysWith: { _, last in last })
     }
+    /// (Review) Settings to take over before the agent lists its own (Try again): applied as the person's picks.
+    func carryPicks(_ picks: [String: String]) {
+        guard beforeFirstList, !picks.isEmpty else { return }
+        for (id, value) in picks where pendingPicks[id] == nil { pendingPicks[id] = value }
+        onChange?(.options)
+    }
+    /// (Review) What a message with only files says (the person didn't write it: never put back in the box as theirs).
+    static func filesOnlyText(_ count: Int) -> String { count == 1 ? "Take a look at this file." : "Take a look at these files." }
 
     /// The person's words that weren't sent, once: the pane puts them back in its box.
     func takeUnsentText() -> String? {
@@ -571,8 +585,9 @@ final class AgentPaneChat {
         let texts = texts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         guard !texts.isEmpty || !attachments.pending.isEmpty else { return }
         if !texts.isEmpty { unsentText = ([unsentText].compactMap { $0 } + texts).joined(separator: "\n\n") }
-        if case .notice(Self.unsentNotice, _)? = entries.last?.kind { return }
+        if case .notice(Self.unsentNotice, _)? = entries.last?.kind, let last = entries.last, last.id == unsentNoticeID { return }
         appendEntry(.notice(text: Self.unsentNotice, isProblem: true))
+        unsentNoticeID = entries.last?.id
     }
     static let maxQueuedMessages = 5
 
@@ -1617,7 +1632,8 @@ final class AgentPaneChat {
         if phase == .resting {
             contentAfterWake = content
             let persons = Self.isThePersons(from) && setsTitle
-            textAfterWake = persons ? text : nil
+            let wrote = !(files.count > 0 && text == Self.filesOnlyText(files.count))
+            textAfterWake = persons && wrote ? text : nil
             // (Review) Their files come back too if it can't wake (they stay on disk until the chat closes).
             filesAfterWake = persons ? files : []
             wake()
@@ -1678,6 +1694,7 @@ final class AgentPaneChat {
         // (Review) A `done` from a turn whose end was never told (its background work outlived it) isn't this turn's.
         resolvesWhenTurnEnds = false
         stopAskedThisTurn = false
+        turnTookOverHold = holdBeforeMessage != .none
         holdBeforeMessage = .none
         setPhase(.running)
         turnStartedAt = Date()
@@ -1905,7 +1922,7 @@ final class AgentPaneChat {
         settleMessage(arrived: reason == .endTurn || reason == .cancelled)
         // (Review) Only this turn's end, and only when it ended well, is kept from the coordinator.
         let quiet = command.map { $0.housekeeping || silent } ?? false
-        endsQuietCommandTurn = quiet && outcome == .finished
+        endsQuietCommandTurn = quiet && outcome == .finished && !turnTookOverHold
         endTurn(outcome: outcome)
     }
 

@@ -1913,7 +1913,7 @@ final class AgentPaneController {
     var oldestIdleChat: AgentPaneChat? {
         chats.filter {
             $0.projectSpaceID == nil && !$0.isBusy && $0.pendingPermission == nil && !$0.hasMessageWaiting && $0.phase != .starting
-                && $0.phase != .idle && !$0.holdsBackgroundWork && $0.attachments.pending.isEmpty
+                && $0.phase != .idle && !$0.worksInBackground && $0.attachments.pending.isEmpty
         }.min { ($0.lastTurnEndedAt ?? $0.personWroteAt ?? .distantPast) < ($1.lastTurnEndedAt ?? $1.personWroteAt ?? .distantPast) }
     }
 
@@ -1958,23 +1958,30 @@ final class AgentPaneController {
         var text = pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasFiles = !chat.attachments.pending.isEmpty
         guard !text.isEmpty || hasFiles, chat.phase == .ready || chat.phase == .resting else { return }
-        if text.isEmpty { text = chat.attachments.pending.count == 1 ? "Take a look at this file." : "Take a look at these files." }
+        if text.isEmpty { text = AgentPaneChat.filesOnlyText(chat.attachments.pending.count) }
         pane.closeMenu()
         // (2026-12-12) Only a picked selection goes with the message; the agent looks up the page, tabs and history
         // itself (MCP tools `page`, `browser`, `history`).
         let picked = chipsOn.contains(.selection) ? pickedSelection : nil
         let gathered = AgentPaneContext.gather(selection: picked, from: browser,
                                                embedded: chat.agentInfo?.acceptsEmbeddedContext ?? false)
-        guard chat.send(text, context: gathered.blocks, contextNames: gathered.names) else { return }
+        // (Review) The box is emptied before the message goes: a wake that fails inside `send` puts the words back in it
+        // (`restoreUnsentText`, from the phase change), and that must not be cleared afterwards. Refused: back as it was.
+        let typed = pane.composer.string
+        pane.composer.string = ""
+        pane.composer.needsDisplay = true
+        pane.composerDidChange()
+        guard chat.send(text, context: gathered.blocks, contextNames: gathered.names) else {
+            if pane.composer.string.isEmpty {
+                pane.composer.string = typed
+                pane.composerDidChange()
+            }
+            return
+        }
         sentMessages += 1
         if let session = chat.openSessionID {
             AgentPaneContext.audit(gathered, session: session, agentName: chat.choice.displayName)
         }
-        pane.composer.string = ""
-        pane.composer.needsDisplay = true
-        pane.composerDidChange()
-        // (Review) A wake that failed at once (inside `send`) kept the words: back in the box now that it's cleared.
-        if chat.hasFailed { restoreUnsentText() }
         chipsOn = []
         if picked != nil { pickedSelection = nil }
         refreshChips()
@@ -2475,7 +2482,9 @@ final class AgentPaneController {
         let unsent = failed.takeUnsentText()
         let words = [unsent, typed.isEmpty ? nil : typed].compactMap { $0 }.joined(separator: "\n\n")
         let choice = readyChoices.first { $0.kind == failed.choice.kind } ?? failed.choice
-        let session = failed.agentSessionID ?? failed.resume?.id
+        // (Review) Only a session the agent wrote (or one it listed and this chat reopened): one made just before the
+        // start failed isn't on disk, and reopening it would only fail again.
+        let session = failed.writtenSessionID ?? failed.resume?.id
         let resume = session.map { AgentPaneResume(id: $0, cwd: failed.sessionWorkingFolder ?? failed.resume?.cwd, title: failed.title) }
         var place: AgentChatWorkplace = .none
         if let folder = failed.workplace.workingFolder, AgentWorkplaceMemory.isFolder(folder.path),
@@ -2492,26 +2501,33 @@ final class AgentPaneController {
         let earlier = ProjectChatStore.stored(failed.entries)
         let origin = failed.threadOrigin
         let byCoordinator = failed.startedByCoordinator
+        let number = failed.projectThreadNumber
+        // (Review) Its own settings (model, Plan or ask-before-edits mode, thinking) go with it, not Settings' defaults.
+        let picks = failed.shownPicks
         // It leaves the window but its folder stays until the next chat has it (a resumed session works on in its own
         // copy: closing first could clean that copy away under it). A project chat's record is saved with its session.
         let index = chats.firstIndex { $0 === failed } ?? chats.count
         closeChat(failed, ask: false, reselect: false, setsAside: true)
         var next: AgentPaneChat?
         if let spaceID {
-            if let record = ProjectChatStore.record(key), record.sessionID != nil {
-                next = reopenProjectChat(record, shows: true)
-            } else if isCoordinator {
-                let coordinatorPlace = AereProjects.project(spaceID).flatMap { ProjectCoordinator.workplace(for: $0) } ?? place
-                next = startChat(choice, workplace: coordinatorPlace, project: AgentProjectStart(spaceID: spaceID, isCoordinator: true),
-                                 startsWhenWritten: true)
+            if var record = ProjectChatStore.record(key) {
+                // (Review) Always from its record when there is one (no session yet: a fresh one, with the same key,
+                // number and rows), so no second record of it is left behind. A session made just before the start
+                // failed isn't reopened: the one before it is (or none).
+                if failed.writtenSessionID == nil, record.sessionID == failed.agentSessionID { record.sessionID = failed.resume?.id }
+                next = reopenProjectChat(record, shows: true, model: failed.model)
+            } else {
+                // Never saved (it never took a message): the same key and number all the same.
+                let start = AgentProjectStart(spaceID: spaceID, isCoordinator: isCoordinator, startedByCoordinator: byCoordinator,
+                                              origin: isCoordinator ? nil : origin)
+                let startPlace = isCoordinator ? AereProjects.project(spaceID).flatMap { ProjectCoordinator.workplace(for: $0) } ?? place : place
+                next = startChat(choice, model: failed.model, workplace: startPlace, project: start, startsWhenWritten: true)
                 if let next {
+                    next.projectKey = key
+                    next.projectThreadNumber = number
                     next.restoredEntries = ProjectChatStore.kinds(earlier)
                     next.showSavedEntries(drawn: next === chat)
                 }
-            } else {
-                next = startChat(choice, workplace: place, project: AgentProjectStart(spaceID: spaceID, startedByCoordinator: byCoordinator,
-                                                                                  origin: origin),
-                                 startsWhenWritten: true)
             }
         } else {
             // (Play-test) It starts now, not when written: the reopened session's replay comes first, and the words go
@@ -2533,9 +2549,10 @@ final class AgentPaneController {
             return
         }
         endSetAside(failed)
+        next.carryPicks(picks)
         if let files { next.attachments.adopt(files) }
         if !words.isEmpty || !next.attachments.pending.isEmpty {
-            let text = words.isEmpty ? (next.attachments.pending.count == 1 ? "Take a look at this file." : "Take a look at these files.") : words
+            let text = words.isEmpty ? AgentPaneChat.filesOnlyText(next.attachments.pending.count) : words
             // Sent once it is ready (as the person's own message, with the files in its box).
             _ = next.deliver(text, from: nil)
         }

@@ -373,7 +373,7 @@ The audit's rule: someone used to a harness's commands uses them here the same w
 - **Housekeeping commands are the person's, not the work**: a housekeeping command (`/compact`, `/clear`, `/context`,
   `/cost`, `/model`…, `AgentPaneChat.housekeepingCommands`) or a command that showed nothing doesn't name the chat, and
   in a project thread it isn't news for the coordinator: no note, no card, no wake (`endsQuietCommandTurn`, for that
-  turn only and only when it ended well). A command with work in it ("/review the login page"), one that failed, and
+  turn only, only when it ended well, and not when it carried background work still to be told). A command with work in it ("/review the login page"), one that failed, and
   every later turn (a background job, the agent's own follow-up) report as always; a resolved thread still reopens.
 - **Who started a thread** (`ProjectThreadOrigin`, kept in the thread's record and carried through an agent switch and
   Try again): the coordinator's notes end with "(The person started this thread, not you.)", "(The person started
@@ -384,13 +384,18 @@ The audit's rule: someone used to a harness's commands uses them here the same w
   answer in time"), the person's words go back in the box, the chat says "Your message wasn't sent. It's back in the
   box below." and **Try again** (`aere.agentPane.notice.<id>.tryAgain`, main pane only, on the newest such line while
   the chat has failed) reopens the same conversation: the agent's session with its model, or a project chat from its
-  own record (its rows, who started it), and sends the words as its next message. If it can't start at all the words
-  stay in the box. Words typed meanwhile stay after the ones given back (never replaced, never held for later), files
-  sent with the message come back to the box, and a wake that fails at once (inside the send) gives the words back too.
+  own record (its rows, who started it, its key and number: never a second record), and sends the words as its next
+  message once the replay is in. The chat's own settings go with it (model, Plan or ask-before-edits mode, thinking:
+  `shownPicks` → `carryPicks`, not Settings' defaults). Only a session the agent wrote is reopened (`writtenSessionID`);
+  one made just before the start failed starts fresh. If it can't start at all the words stay in the box. Words typed meanwhile stay after the ones given back (never replaced, never held for later), files
+  sent with the message come back to the box, and a wake that fails at once (inside the send) gives the words back too
+  (the box is emptied before the send, never after). A message of only files ("Take a look at this file.") brings its
+  files back but no words, which weren't the person's. Try again shows on the line this chat added, never on a saved
+  one of a reopened project chat.
   Messages from others that were waiting are still dropped with their own line.
 - **A full window** (`maxChats`, 8): New Chat no longer shows an empty page. It says "8 chats are open. Close one to start
   another.", the status keeps "8 chats open", and a link (`aere.agentPane.closeOldest`) names the plain chat used longest
-  ago that is doing nothing (no commands running in the background, no files in its box), closes it (asking about its
+  ago that is doing nothing (nothing running or following up in the background, no files in its box), closes it (asking about its
   own copy as Close does) and starts a new chat.
 - **Permission cards**: no arguments (`{}`, `[]`, `null`) show nothing rather than code; in a file's call (`read`,
   `edit`, `delete`, `move`, `search`, never a command) a path that climbs is read against the chat's folder and the home
@@ -409,7 +414,12 @@ another OpenCode chat busy, switching the coordinator to OpenCode, two OpenCode 
 Tests: `AgentPaneAgentCommandsUnitTests` (unit), `AgentPaneE2ETests+AgentCommands.swift` (every command and the keys, a
 command that shows nothing, a failed start and Try again, a full window, a new agent in the picker) and
 `testASlashCommandInAThreadDoesNotReachTheCoordinator`, `testAThreadCommandWithWorkInItStillReachesTheCoordinator`,
-`testAThreadFromThePlanSaysSo` (`+CoordinatorInbox`). Pictures: `docs/playtest/pr-agent-commands/`.
+`testAThreadFromThePlanSaysSo`, `testAQuietCommandDoesNotSwallowWorkWaitingInTheBackground`,
+`testACoordinatorTriedAgainTwiceKeepsOneRecordAndOneTryAgain` (`+CoordinatorInbox`). Pictures:
+`docs/playtest/pr-agent-commands/`.
+
+Left for later: OpenCode's `/review the README wording` showed nothing in the play-test ("OpenCode ran /review."):
+check whether it ran a subagent or task whose output Aere doesn't show.
 
 ## Session history and resume (2026-12-12)
 

@@ -109,7 +109,8 @@ extension AgentPaneController {
     /// up here (any more), or the window is full. (2026-12-16) `shows`: the person opened it to read: it rests (no agent
     /// program) until a message goes to it. Out of sight (a message or comment on its way to it) it starts at once.
     @discardableResult
-    func reopenProjectChat(_ record: ProjectChatRecord, shows: Bool) -> AgentPaneChat? {
+    /// `model`: the model it starts on (Try again: the one the chat had; nil: the agent's first).
+    func reopenProjectChat(_ record: ProjectChatRecord, shows: Bool, model: String? = nil) -> AgentPaneChat? {
         // (Agent experience PR B) A thread being deleted (its Undo is still offered) is never woken.
         guard !ProjectDeletion.isHidden(thread: record.key),
               !ProjectSpaces.allChats.contains(where: { $0.projectKey == record.key && $0.phase != .closed }),
@@ -125,7 +126,7 @@ extension AgentPaneController {
         let resume = record.sessionID.map { AgentPaneResume(id: $0, cwd: record.cwd, title: record.title) }
         let start = AgentProjectStart(spaceID: record.projectID, isCoordinator: record.role == .coordinator,
                                       startedByCoordinator: record.startedByCoordinator, origin: record.origin)
-        guard let chat = startChat(choice, resume: resume, workplace: place, project: start, shows: shows,
+        guard let chat = startChat(choice, model: model, resume: resume, workplace: place, project: start, shows: shows,
                                    startsWhenWritten: shows) else { return nil }
         // Set before it starts (its start runs after this turn of the main actor).
         chat.projectKey = record.key

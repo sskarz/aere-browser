@@ -179,6 +179,124 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panes.chats.count, 1, "no second chat")
     }
 
+    /// (Second review) A wake that fails inside the send (here: no launcher, "can't start agents in this build") puts the
+    /// words back once, after the box was cleared for the send.
+    func testAWakeThatFailsInsideTheSendKeepsTheWords() async throws {
+        let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller)
+        let panes = controller.agentPaneController
+        try await paneSend("Look at the README", controller: controller, window: window)
+        let first = try XCTUnwrap(panes.chat)
+        _ = await waitUntil(timeout: 5) { first.phase == .ready && first.entries.count >= 2 }
+        XCTAssertTrue(first.rest())
+        let launcher = AgentPaneServices.launcher
+        AgentPaneServices.launcher = nil
+        defer { AgentPaneServices.launcher = launcher }
+        window.makeFirstResponder(pane.composer)
+        driver.typeKeys("Ship the fix", in: window)
+        driver.pressReturn(in: window)
+        XCTAssertTrue(first.hasFailed, "it failed inside the send")
+        XCTAssertEqual(pane.composer.string, "Ship the fix", "back in the box, once")
+        XCTAssertNil(first.unsentText)
+        XCTAssertEqual(first.entries.filter { if case .notice(AgentPaneChat.unsentNotice, _) = $0.kind { true } else { false } }.count, 1)
+    }
+
+    /// (Second review) A message of only files says "Take a look at this file." for the person: if it can't go, the
+    /// file comes back and the box stays empty (those words weren't theirs).
+    func testAFilesOnlyMessageThatCantGoPutsNoWordsInTheBox() async throws {
+        let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller)
+        let panes = controller.agentPaneController
+        try await paneSend("Look at the README", controller: controller, window: window)
+        let first = try XCTUnwrap(panes.chat)
+        _ = await waitUntil(timeout: 5) { first.phase == .ready && first.entries.count >= 2 }
+        XCTAssertTrue(first.rest())
+        rig.launcher.startErrorsByKind[.claude] = .timedOut("session/load")
+        _ = try first.attachments.add(data: Data("notes".utf8), name: "notes.txt", mimeType: "text/plain")
+        panes.sendFromComposer()
+        _ = await waitUntil(timeout: 5) { first.hasFailed && !first.attachments.pending.isEmpty }
+        XCTAssertEqual(first.attachments.pending.map(\.name), ["notes.txt"])
+        XCTAssertEqual(pane.composer.string, "", "no words that weren't the person's")
+        XCTAssertNotNil(first.retryNoticeID, "it still says it wasn't sent, with Try again")
+    }
+
+    /// (Second review) Try again keeps the chat's own settings: a Plan-mode chat on another model comes back in Plan mode
+    /// on that model, not Settings' defaults.
+    func testTryAgainKeepsTheChatsOwnSettings() async throws {
+        let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
+        rig.launcher.optionsByKind[.claude] = Self.modeAndModelOptions
+        rig.launcher.listsOptionsOnLoad = true
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let panes = controller.agentPaneController
+        try await paneSend("Look at the README", controller: controller, window: window)
+        let first = try XCTUnwrap(panes.chat)
+        _ = await waitUntil(timeout: 5) { first.phase == .ready && first.entries.count >= 2 && !first.configOptions.isEmpty }
+        first.setOption("mode", value: "plan")
+        _ = await waitUntil(timeout: 5) { first.configOptions.first { $0.id == "mode" }?.currentValue == "plan" }
+        first.setOption("model", value: "opus")
+        _ = await waitUntil(timeout: 5) { first.configOptions.first { $0.id == "model" }?.currentValue == "opus" }
+        XCTAssertEqual(first.shownPicks["mode"], "plan")
+        XCTAssertTrue(first.rest())
+        rig.launcher.startErrorsByKind[.claude] = .timedOut("session/load")
+        XCTAssertTrue(first.send("Ship the fix", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { first.hasFailed }
+
+        rig.launcher.startErrorsByKind = [:]
+        panes.retryFailedChat()
+        _ = await waitUntil(timeout: 8) { rig.launcher.clients.last.map { self.sentTexts($0).contains("Ship the fix") } == true }
+        let client = try XCTUnwrap(rig.launcher.clients.last)
+        let again = try XCTUnwrap(panes.chat)
+        _ = await waitUntil(timeout: 5) { again.configOptions.first { $0.id == "mode" }?.currentValue == "plan" }
+        XCTAssertEqual(again.configOptions.first { $0.id == "mode" }?.currentValue, "plan", "still in Plan mode")
+        XCTAssertEqual(again.configOptions.first { $0.id == "model" }?.currentValue, "opus", "on its model")
+        XCTAssertTrue(client.optionChanges.contains { $0.0 == "mode" && $0.1 == "plan" }, "\(client.optionChanges)")
+    }
+
+    /// (Second review) A start that failed right after the agent made its session (nothing written yet) starts fresh on
+    /// Try again: that session was never on disk.
+    func testTryAgainNeverReopensASessionTheAgentNeverWrote() async throws {
+        let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
+        rig.launcher.exitsAfterNewSessionByKind = [.claude]
+        let (controller, window) = try paneWindow()
+        XCTAssertTrue(panePressShortcut(in: window))
+        try await panePickAgent(.claude, window: window)
+        let pane = try paneView(controller)
+        let panes = controller.agentPaneController
+        _ = await waitUntil(timeout: 5) { panes.chat?.hasFailed == true }
+        let first = try XCTUnwrap(panes.chat)
+        XCTAssertNotNil(first.agentSessionID, "it had a session")
+        XCTAssertNil(first.writtenSessionID, "never written")
+
+        rig.launcher.exitsAfterNewSessionByKind = []
+        pane.composer.string = "Hello again"
+        panes.retryFailedChat()
+        _ = await waitUntil(timeout: 8) { rig.launcher.clients.last.map { self.sentTexts($0).contains("Hello again") } == true }
+        let client = try XCTUnwrap(rig.launcher.clients.last)
+        XCTAssertEqual(client.loaded, [], "a fresh session, no failed reopen")
+        XCTAssertFalse(paneTranscriptText(controller).contains("Couldn't reopen"), paneTranscriptText(controller))
+    }
+
+    /// Model and permission mode, as Claude Code's adapter lists them.
+    static let modeAndModelOptions: [AgentChatConfigOption] = [
+        AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "sonnet", choices: [
+            .init(value: "opus", name: "Opus", description: nil, group: nil),
+            .init(value: "sonnet", name: "Sonnet", description: nil, group: nil),
+        ]),
+        AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: "default", choices: [
+            .init(value: "default", name: "Default", description: nil, group: nil),
+            .init(value: "plan", name: "Plan", description: nil, group: nil),
+        ]),
+    ]
+
     /// (Review) Words typed while the agent was waking stay, after the ones that didn't go; files sent with the
     /// message come back to the box; and Try again sends both.
     func testAFailedWakeGivesBackTheWordsAndFilesWithoutLosingWhatWasTyped() async throws {
@@ -219,7 +337,8 @@ extension AgentPaneE2ETests {
                       "the file went too")
     }
 
-    /// (Review) Only the newest "Your message wasn't sent" shows Try again, and only while the chat has failed.
+    /// (Review) Only the newest "Your message wasn't sent" shows Try again, and only while the chat has failed. (Two
+    /// lines in one chat: `testACoordinatorTriedAgainTwiceKeepsOneRecordAndOneTryAgain`.)
     func testTryAgainShowsOnlyUnderTheNewestUnsentLine() async throws {
         let rig = paneRig()
         rig.launcher.claudeKeepsSessions()

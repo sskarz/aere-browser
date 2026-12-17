@@ -432,7 +432,7 @@ enum AgentPanePermissionText {
             let base = URL(fileURLWithPath: cwd, isDirectory: true)
             for match in climb.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
                 guard let range = Range(match.range, in: text) else { continue }
-                let resolved = URL(fileURLWithPath: String(text[range]), relativeTo: base).standardized.path
+                let resolved = URL(fileURLWithPath: String(text[range]), relativeTo: base).absoluteURL.standardized.path
                 text.replaceSubrange(range, with: resolved)
             }
         }

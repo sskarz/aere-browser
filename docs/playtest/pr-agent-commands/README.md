@@ -23,3 +23,8 @@ After the code review (PR 179), on the Mac mini (real agents, an isolated copy o
 - `playtest-review-thread-command-reaches-coordinator-light`: in a project with a Claude Code coordinator, `/engineering:documentation …` with words after it in Claude Code thread t2 reached the coordinator ("t2 finished another turn…"); `/compact` in OpenCode thread t1 did not, nor did OpenCode's `/review …`, which showed nothing ("OpenCode ran /review.").
 
 Found and fixed in that play-test: a retried chat that rested until written drew its replay into the retried message's bubble ("What word…?Remember the word…"); it now starts at once and the words go after the replay (`retryFailedChat`, `deliver`).
+
+After the second review (PR 179), same set-up:
+
+- `playtest-review2-plan-wake-failed-light`: a Claude Code chat switched to Plan (Settings' default is Auto), resting, whose wake failed: the words are in the box once.
+- `playtest-review2-plan-kept-after-try-again-light`: Try again reopens it still in Plan, and it answers "Crane" from before. A wake that fails inside the send can't be caused in a real build (it needs a chat with no session or no launcher); `testAWakeThatFailsInsideTheSendKeepsTheWords` covers it.
