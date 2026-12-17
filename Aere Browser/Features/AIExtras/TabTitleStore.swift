@@ -53,6 +53,16 @@ nonisolated enum TabTitleFile {
     /// Longest title or source a saved entry may hold (a page title longer than that is never matched).
     static let maxTextLength = 2000
 
+    /// What the person typed for a tab, cleaned. Page titles are long and Rename starts from one, so the limit is far above a
+    /// Space's or a folder's, and a longer name is cut, never refused.
+    static func tabName(_ typed: String) -> String {
+        var name = Workspace.cleanedName(String(Workspace.cleanedName(typed).prefix(maxNameLength)))
+        while name.utf16.count > maxTextLength { name = Workspace.cleanedName(String(name.dropLast())) }
+        return name
+    }
+
+    static let maxNameLength = 300
+
     /// A saved entry is only used when it is a one-line, bounded title (a hand-edited or damaged file can't put control or
     /// direction characters or megabytes into the sidebar).
     static func isUsable(_ entry: Entry) -> Bool {

@@ -138,7 +138,16 @@ final class TabTitleCenter {
 
     /// Called when a window opens and on every workspace change; cheap when nothing is saved.
     func sync() {
-        guard let workspace, !workspace.isIncognito else { return }
+        guard let workspace else { return }
+        if workspace.isIncognito {
+            // Only the names, in memory: an unloaded tab's new handle gets its name again.
+            for (id, entry) in stored {
+                if let item = workspace.items[id], let tab = workspace.tab(for: item), tab.state.titleOverride == nil {
+                    tab.state.titleOverride = entry.override
+                }
+            }
+            return
+        }
         loadMissingProfiles(workspace)
         if !workspace.items.isEmpty {
             var removed = false
@@ -179,6 +188,15 @@ final class TabTitleCenter {
         syncAutomatic()
     }
 
+    /// A deleted profile's names and short titles go with it, its file too.
+    func profileWasDeleted(_ profile: UUID) {
+        stored = stored.filter { $0.value.profileID != profile }
+        loadedProfiles.remove(profile)
+        dirtyProfiles.remove(profile)
+        guard let root = storageRoot else { return }
+        TabTitleIO.queue.async { TabTitleFile.remove(root: root, profile: profile) }
+    }
+
     private func loadMissingProfiles(_ workspace: Workspace) {
         guard let root = storageRoot else { return }
         let known = Set(workspace.profiles.map(\.id))
@@ -189,7 +207,7 @@ final class TabTitleCenter {
                 Task { @MainActor in self?.finishLoad(profile: profile, entries: entries) }
             }
         }
-        // Files of profiles that no longer exist go away (there is no delete-profile hook here: pruned once per launch).
+        // Files of profiles that no longer exist go away (one deleted just before a crash): once per launch.
         if !prunedFiles, !known.isEmpty {
             prunedFiles = true
             TabTitleIO.queue.async {
@@ -202,6 +220,7 @@ final class TabTitleCenter {
 
     private func finishLoad(profile: UUID, entries: [UUID: TabTitleFile.Entry]) {
         loadingProfiles.remove(profile)
+        if let workspace, workspace.profile(profile) == nil { return }  // deleted while its file was read
         loadedProfiles.insert(profile)
         for (id, entry) in entries where stored[id] == nil {
             // Another profile's tab id in this profile's file (damaged or edited): not ours to apply.

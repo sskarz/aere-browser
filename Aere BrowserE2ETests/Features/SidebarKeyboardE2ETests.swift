@@ -205,4 +205,87 @@ final class SidebarKeyboardE2ETests: AereE2ETestCase {
         browser.dismissOverlay()
         XCTAssertNotNil(workspace.space(work.id))
     }
+
+    /// ⌫ again and again empties the Space and stops there: the mark never goes on to the Space's dot by itself.
+    func testBackspaceUntilEmptyKeepsTheSpace() async throws {
+        let browser = try browser, window = try XCTUnwrap(browser.window)
+        let workspace = browser.workspace, keyboard = browser.rootView.sidebar.keyboard
+        let space = try workspace.createSpace(name: "Work", theme: .blue)
+        browser.switchToSpace(space.id)
+        workspace.newFolder(in: space, containing: nil, name: "Trips")
+        for page in ["/page-a", "/page-b"] { _ = try await openTabAndWait(fixtureURL(page)) }
+        goToSidebar(window)
+        XCTAssertTrue(keyboard.isFocused)
+        for left in [2, 1, 0] {
+            try press(backspace, in: window)
+            XCTAssertEqual(workspace.items.values.filter { $0.spaceID == space.id }.count, left)
+        }
+        XCTAssertNil(keyboard.target)
+        XCTAssertNil(driver.findView(identifier: "aere.sidebarFocusMark", in: window))
+        for _ in 0..<2 { try press(backspace, in: window) }
+        XCTAssertNotNil(workspace.space(space.id), "The Space is still there")
+        XCTAssertNil(browser.rootView.overlay, "Nor is it asked about")
+
+        // An arrow key goes to the dot; ⌫ there asks, for an empty Space too.
+        try press(down, in: window)
+        XCTAssertEqual(keyboard.target, .space(space.id))
+        try press(backspace, in: window)
+        XCTAssertNotNil(workspace.space(space.id))
+        XCTAssertTrue(browser.rootView.overlay?.card is SpaceDeleteCard)
+        browser.dismissOverlay()
+        XCTAssertFalse(keyboard.isFocused, "Nothing is in front; the sidebar doesn't keep the keyboard")
+    }
+
+    /// Esc, ⌃⌘S again and a click on its row give a Sketchbook the keyboard; with nothing in front nobody has it.
+    func testLeavingTheSidebarForASketchbookOrNothing() async throws {
+        let browser = try browser, window = try XCTUnwrap(browser.window)
+        let workspace = browser.workspace, sidebar = browser.rootView.sidebar, keyboard = sidebar.keyboard
+        let easel = workspace.newEasel(in: browser.currentSpace)
+        browser.selectTab(id: easel.id)
+        let canvas = browser.easelCanvas(for: easel.id)
+        let leave: [(String, () throws -> Void)] = [
+            ("Esc", { try self.press(self.escape, in: window) }),
+            ("⌃⌘S", { self.goToSidebar(window) }),
+            ("a click on its row", {
+                let row = try XCTUnwrap(sidebar.row(for: easel.id))
+                self.driver.clickInWindow(at: row.convert(NSPoint(x: 70, y: row.bounds.midY), to: nil), in: window, clickCount: 1)
+            }),
+        ]
+        for (how, go) in leave {
+            goToSidebar(window)
+            XCTAssertEqual(keyboard.target, .item(easel.id), how)
+            try go()
+            XCTAssertFalse(keyboard.isFocused, how)
+            XCTAssertTrue(window.firstResponder === canvas, how)
+            try press(backspace, in: window)
+            XCTAssertNotNil(workspace.items[easel.id], "⌫ after \(how) is for the drawing")
+        }
+
+        let empty = try workspace.createSpace(name: "Empty", theme: .blue)
+        browser.switchToSpace(empty.id)
+        for (how, go) in leave.prefix(2) {
+            goToSidebar(window)
+            XCTAssertTrue(keyboard.isFocused, how)
+            XCTAssertEqual(keyboard.target, .space(empty.id), "\(how): the person came here, so something is marked")
+            try go()
+            XCTAssertFalse(keyboard.isFocused, how)
+            try press(backspace, in: window)
+            XCTAssertNotNil(workspace.space(empty.id))
+            XCTAssertNil(browser.rootView.overlay, how)
+        }
+    }
+
+    /// Only Go to Sidebar lets the keyboard in. AppKit picks the next view of the Tab order by itself when a window opens or the
+    /// focused view goes (Keyboard navigation on): never this one.
+    func testAppKitNeverPicksTheSidebar() async throws {
+        let browser = try browser, window = try XCTUnwrap(browser.window)
+        _ = try await openTabAndWait(fixtureURL("/page-a"))
+        let keyboard = browser.rootView.sidebar.keyboard
+        XCTAssertFalse(keyboard.canBecomeKeyView)
+        XCTAssertFalse(keyboard.acceptsFirstResponder)
+        window.makeFirstResponder(keyboard)
+        XCTAssertFalse(keyboard.isFocused)
+        goToSidebar(window)
+        XCTAssertTrue(keyboard.isFocused)
+    }
 }

@@ -179,6 +179,7 @@ final class PageSafetyE2ETests: AereE2ETestCase {
     func testLeavePagePrompt() async throws {
         try await scenario("untouched page never asks") { try await caseUntouchedPageClosesAtOnce() }
         try await scenario("close tab: stay, then leave") { try await caseCloseTabStayThenLeave() }
+        try await scenario("delete: stay, then leave") { try await caseDeleteAsks() }
         try await scenario("reload and navigation ask") { try await caseReloadAndNavigationAsk() }
         try await scenario("quit and window close ask") { try await caseQuitAndWindowCloseAsk() }
         try await scenario("agent tab leaves") { try await caseAgentTabLeaves() }
@@ -225,6 +226,38 @@ final class PageSafetyE2ETests: AereE2ETestCase {
         let closed = await waitUntil(timeout: 5) { tab.isClosed }
         XCTAssertTrue(closed, "Leave closes the tab")
         XCTAssertEqual(tab.beforeUnloadAsks, 2)
+    }
+
+    /// Delete Tab (pinned) and Delete Folder ask the page as ⌘W does.
+    private func caseDeleteAsks() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        registerUnloadRoutes()
+        let browser = try browser, workspace = browser.workspace
+        for (item, folderID) in [("tab", nil), ("folder", workspace.newFolder(in: browser.currentSpace, containing: nil, name: "Trips").id)] as [(String, UUID?)] {
+            let opened = try await openTabAndWait(fixtureURL("/unload"))
+            let tab = try XCTUnwrap(opened as? WebKitTab)
+            workspace.pin(tab.id)
+            if let folderID { workspace.move(tab.id, to: .pinned, parentID: folderID, index: nil, in: browser.currentSpace) }
+            try await touch(tab, in: window)
+            let target = folderID ?? tab.id, menuItem = folderID == nil ? "aere.menu.deleteTab" : "aere.menu.deleteFolder"
+            try chooseMenuItem(menuItem, for: .item(target), in: browser)
+            let asked = await waitUntil(timeout: 5) { self.driver.findView(identifier: "aere.leavePagePrompt", in: window) != nil }
+            XCTAssertTrue(asked, item)
+            XCTAssertNotNil(workspace.items[target], item)
+            try realPress("aere.leavePageStayButton", in: window)
+            let stayed = await waitUntil(timeout: 3) { self.driver.findView(identifier: "aere.leavePagePrompt", in: window) == nil }
+            XCTAssertTrue(stayed, item)
+            XCTAssertNotNil(workspace.items[target], "\(item): Stay keeps it")
+            XCTAssertFalse(tab.isClosed, item)
+
+            try chooseMenuItem(menuItem, for: .item(target), in: browser)
+            let again = await waitUntil(timeout: 5) { self.driver.findView(identifier: "aere.leavePagePrompt", in: window) != nil }
+            XCTAssertTrue(again, item)
+            try realPress("aere.leavePageLeaveButton", in: window)
+            let gone = await waitUntil(timeout: 5) { workspace.items[target] == nil }
+            XCTAssertTrue(gone, "\(item): Leave deletes it")
+            XCTAssertNotNil(browser.undoToasts.last, item)
+        }
     }
 
     private func caseReloadAndNavigationAsk() async throws {

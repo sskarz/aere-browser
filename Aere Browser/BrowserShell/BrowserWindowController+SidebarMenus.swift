@@ -33,11 +33,13 @@ extension BrowserWindowController {
     }
 
     /// What the keys and a double-click do on it: the same as its menu. Delete is the menu's last entry (for a folder, with
-    /// the tabs in it; for what only closes, Close).
+    /// the tabs in it; for a Today tab, which only closes, Close).
     func rowKeys(for target: SidebarMenuTarget) -> ItemRowKeys {
         let menu = itemMenu(for: target)
+        var delete = menu?.delete.last
+        if case .item(let id) = target, workspace.items[id]?.section == .today { delete = delete ?? menu?.close }
         return ItemRowKeys(open: { [weak self] in self?.rootView.sidebar.press(target) }, rename: menu?.rename?.handler,
-                           delete: (menu?.delete.last ?? menu?.close)?.handler)
+                           delete: delete?.handler)
     }
 
     // MARK: Spaces
@@ -148,8 +150,9 @@ extension BrowserWindowController {
         }
         var menu = ItemMenu(own: own, rename: .init("Rename Tab…", "aere.menu.renameTab") { [weak self] in self?.beginRenaming(id) },
                             close: closeAction(for: item, called: "Tab"))
-        // A Today tab has no Delete: Close takes it away, and ⇧⌘T brings it back.
-        if item.section != .today {
+        // A Today tab has no Delete: Close takes it away, and ⇧⌘T brings it back. Nor has a feed's row: the feed would only
+        // bring it back.
+        if item.section != .today, !workspace.liveFolders.isLiveItem(id) {
             menu.delete = [.init("Delete Tab", "aere.menu.deleteTab") { [weak self] in self?.deleteItem(id) }]
         }
         return menu

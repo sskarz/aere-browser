@@ -215,12 +215,15 @@ final class WindowTabs {
         return deleted
     }
 
-    /// Undo: a deleted item is back where it was. When that place is gone (its Space was deleted), one that is still in the
-    /// archive comes back in the Space in front. False: it can't come back.
+    /// Undo and ⇧⌘T: a deleted item is back where it was. When that place is gone (its Space was deleted), one that is still in
+    /// the archive comes back in the Space in front, or, when that is another profile's, in the first Space of its own (a
+    /// note or Sketchbook never changes profile). False: it can't come back.
     func undoDelete(_ deleted: DeletedItem) async -> Bool {
         if await workspace.restoreDeleted(deleted) != nil || workspace.items[deleted.id] != nil { return true }
-        guard deleted.rows[0].archived else { return false }
-        return await workspace.restoreArchived(deleted.id, into: currentSpace) != nil
+        guard let row = deleted.rows.first, row.archived else { return false }
+        let own = row.record.profileID
+        let space = currentSpace.profileID == own ? currentSpace : workspace.visibleSpaces.first { $0.profileID == own } ?? currentSpace
+        return await workspace.restoreArchived(deleted.id, into: space) != nil
     }
 
     /// (M15a) Another window took this item (a sidebar drag between windows): selects its neighbour here. False when it
@@ -358,7 +361,7 @@ final class WindowTabs {
             return await restoreClosed(id) { await self.workspace.restoreArchivedNote(id, into: $0) }
         case .deleted(let deleted):
             host?.windowTabs(self, willRestoreDeleted: deleted.id)
-            guard let restored = await workspace.restoreDeleted(deleted) else { return false }
+            guard workspace.items[deleted.id] == nil, await undoDelete(deleted), let restored = workspace.items[deleted.id] else { return false }
             if restored.isSelectable, workspace.isItem(restored, visibleIn: currentSpace) { show(restored.id) }
             return true
         case .pinnedEasel(let id), .pinnedNote(let id):

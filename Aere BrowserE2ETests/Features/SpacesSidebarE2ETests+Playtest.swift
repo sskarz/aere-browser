@@ -156,13 +156,15 @@ extension SpacesSidebarE2ETests {
         XCTAssertEqual(workspace.space(trips.id)?.theme, trips.theme, "Only the name changed")
 
         try runCommand("delete space", in: browser)
-        XCTAssertNil(workspace.space(trips.id), "An empty Space goes without a question")
+        XCTAssertNotNil(workspace.space(trips.id), "An empty Space has a name, a colour and settings to lose: it asks too")
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceDeleteConfirm", in: window))
+        XCTAssertNil(workspace.space(trips.id))
         XCTAssertEqual(browser.currentSpaceID, only.id)
     }
 
-    /// Delete Space asks first when the Space holds anything (its pinned tabs, notes and Sketchbooks go with it);
-    /// Cancel keeps it, Delete removes it. An empty Space goes at once. The Space editor's Delete asks the same way.
-    func testDeleteSpaceAsksFirstWhenItHoldsItems() async throws {
+    /// Delete Space asks first (its pinned tabs, notes and Sketchbooks go with it); Cancel keeps it, Delete removes it. An empty
+    /// Space asks too. The Space editor's Delete asks the same way.
+    func testDeleteSpaceAsksFirst() async throws {
         let window = relaunchSession(storageID: nil, arguments: playtestLight)
         let browser = try browser
         let workspace = browser.workspace
@@ -196,11 +198,12 @@ extension SpacesSidebarE2ETests {
         let closed = await waitUntil { self.driver.findView(identifier: "aere.spaceDeleteCard", in: window) == nil }
         XCTAssertTrue(closed)
 
-        // An empty Space goes at once.
+        // An empty one asks as well: it can't be undone.
         let empty = try workspace.createSpace(name: "Empty", theme: .red)
         try chooseMenuItem("aere.menu.deleteSpace", for: .space(empty.id), in: browser)
-        XCTAssertNil(workspace.space(empty.id), "Nothing to lose: no question")
-        XCTAssertNil(driver.findView(identifier: "aere.spaceDeleteCard", in: window))
+        XCTAssertNotNil(workspace.space(empty.id))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceDeleteConfirm", in: window))
+        XCTAssertNil(workspace.space(empty.id))
     }
 
     /// Move to Space keeps a pinned tab pinned (at the top of the target's Pinned, top level, even from a folder); a

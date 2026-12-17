@@ -8,7 +8,7 @@
 //  A click never brings the keyboard here. Clicking a tab shows its page and the page has the keys, as it always had, so
 //  ⌫ and typing in a page, a note, a Sketchbook, the address field or a name being typed can't reach a row. The sidebar has
 //  the keys only while `SidebarKeyboard` is the window's first responder, and a mark round one row says so. It gets there by
-//  Go to Sidebar (⌃⌘S, View menu, Command Bar), or by Tab when the Mac's Keyboard navigation is on.
+//  Go to Sidebar (⌃⌘S, View menu, Command Bar) and no other way, not even by Tab.
 //
 
 import AppKit
@@ -21,6 +21,11 @@ final class SidebarKeyboard: NSView {
     /// The row, tile or dot the keys act on, and its place among the others (for when it goes).
     private(set) var target: SidebarMenuTarget?
     private var index = 0
+    /// Only `focus` lets it in: AppKit must not pick it by itself, as it picks the first view of the Tab order when a window
+    /// opens or the view with the keyboard goes (with the Mac's Keyboard navigation on). ⌫ would then be about a row.
+    private var isEntering = false
+    /// One of the row's keys is doing its work, which may take the keyboard to another page for a moment.
+    private var isActing = false
     /// Esc: the keyboard goes back to the page.
     var onLeave: (() -> Void)?
     /// The sidebar got the keyboard (true) or lost it: a hidden sidebar that came out for it stays while it has it.
@@ -40,8 +45,16 @@ final class SidebarKeyboard: NSView {
     func focus(on target: SidebarMenuTarget? = nil) {
         if isFocused { if let target { show(target) } } else {
             if let target { self.target = target }
+            isEntering = true
             window?.makeFirstResponder(self)
+            isEntering = false
         }
+    }
+
+    /// Go to Sidebar. In an empty Space the mark is on its dot: the person came here, so there is something to see.
+    func enter() {
+        focus()
+        if isFocused, target == nil, let dot = currentDot { show(dot) }
     }
 
     /// A row was pressed: with the keyboard in the sidebar the mark goes along, so ⌫ is never about another row than the one
@@ -50,17 +63,16 @@ final class SidebarKeyboard: NSView {
         if isFocused { show(.item(id)) }
     }
 
-    override var acceptsFirstResponder: Bool { !isHiddenOrHasHiddenAncestor }
-    // Tab stops here only with Keyboard navigation, as at any button; otherwise Tab goes on as before.
-    override var canBecomeKeyView: Bool { NSApp.isFullKeyboardAccessEnabled && super.canBecomeKeyView }
+    override var acceptsFirstResponder: Bool { isEntering && !isHiddenOrHasHiddenAncestor }
+    override var canBecomeKeyView: Bool { false }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func becomeFirstResponder() -> Bool {
-        let stops = stops
-        let selected = sidebar.content.selectedID.map(SidebarMenuTarget.item)
-        guard let start = [target, selected].compactMap({ $0 }).first(where: stops.contains) ?? stops.first else { return false }
+        guard isEntering else { return false }  // (`makeFirstResponder` doesn't look at `acceptsFirstResponder`)
         onFocusChange?(true)
-        show(start)
+        let selected = sidebar.content.selectedID.map(SidebarMenuTarget.item)
+        target = [target, selected].compactMap { $0 }.first(where: stops.contains) ?? (tiles + rows).first
+        if let target { show(target) }
         return true
     }
 
@@ -70,16 +82,18 @@ final class SidebarKeyboard: NSView {
         return true
     }
 
-    /// The sidebar's rows changed: the mark stays on its row, or goes to the one that took its place.
+    /// The sidebar's rows changed: the mark stays on its row, or goes to the one that took its place. It never goes from a row
+    /// to a Space's dot: after the last row there is nothing for ⌫ to act on until an arrow key picks something.
     func rowsDidChange() {
-        guard isFocused else { return }
-        let stops = stops
-        if let target, stops.contains(target) {
-            show(target, scrolls: false)
-        } else if stops.isEmpty {
-            onLeave?()
+        guard isFocused || isActing, let target else { return }
+        if stops.contains(target) { return show(target, scrolls: false) }
+        let others: [SidebarMenuTarget]
+        if case .space = target { others = dots } else { others = tiles + rows }
+        if others.isEmpty {
+            self.target = nil
+            mark.removeFromSuperview()
         } else {
-            show(stops[min(index, stops.count - 1)])
+            show(others[min(index, others.count - 1)])
         }
     }
 
@@ -92,10 +106,12 @@ final class SidebarKeyboard: NSView {
     }
     private var dots: [SidebarMenuTarget] { sidebar.spaceDots.filter { !$0.isHidden }.map { .space($0.entry.id) } }
 
+    private var currentDot: SidebarMenuTarget? { dots.first { (sidebar.view(for: $0) as? SpaceDotButton)?.isCurrent == true } ?? dots.first }
+
     private func show(_ target: SidebarMenuTarget, scrolls: Bool = true) {
         guard let view = sidebar.view(for: target) else { return }
         self.target = target
-        index = stops.firstIndex(of: target) ?? 0
+        if case .space = target { index = dots.firstIndex(of: target) ?? 0 } else { index = (tiles + rows).firstIndex(of: target) ?? 0 }
         mark.mark(view)
         if scrolls {
             view.scrollToVisible(view.bounds)
@@ -106,12 +122,25 @@ final class SidebarKeyboard: NSView {
     // MARK: Keys
 
     override func keyDown(with event: NSEvent) {
-        guard let target else { return super.keyDown(with: event) }
+        guard let target else {
+            // Nothing is marked (the last row went): an arrow picks the first row, or the Space's dot.
+            switch event.keyCode {
+            case 53: onLeave?()
+            case 125, 126: if let next = (tiles + rows).first ?? currentDot { show(next) }
+            default: super.keyDown(with: event)
+            }
+            return
+        }
         let keys = sidebar.keysProvider?(target) ?? ItemRowKeys()
         let press = keys.press(keyCode: event.keyCode, modifiers: event.modifierFlags)
-        if keys.handle(event) {
-            // What went may have put another page in front, which takes the keyboard: the next row is next, as in a list.
-            if press == .delete, !isFocused, !hasSomethingOver { focus() }
+        isActing = press == .delete
+        let isHandled = keys.handle(event)
+        isActing = false
+        if isHandled {
+            // What went may have put another page in front, which takes the keyboard: the next row is next, as in a list. (If it
+            // is still there, its page asks "Leave this page?", and the keys are for the question.)
+            if press == .delete, !isFocused, !hasSomethingOver, self.target != target { focus() }
+            if !isFocused { mark.removeFromSuperview() }
             return
         }
         guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, let next = step(event.keyCode, from: target) else {
@@ -157,7 +186,7 @@ final class SidebarKeyboard: NSView {
         switch keyCode {
         case 123, 124: return isFolder ? target : nil
         case 126: return at(rows, row - 1) ?? tiles.last
-        case 125: return at(rows, row + 1) ?? dots.first { (sidebar.view(for: $0) as? SpaceDotButton)?.isCurrent == true } ?? dots.first
+        case 125: return at(rows, row + 1) ?? currentDot
         default: return nil
         }
     }

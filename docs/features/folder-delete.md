@@ -27,6 +27,11 @@ contents up to the folder's parent, so a Tidy Tabs folder's tabs stayed behind a
   per profile like every closed item (in memory only).
 - **Remove Folder, Keep Tabs** (`aere.menu.ungroupFolder`, `Workspace.ungroupFolder`) is the old behaviour: only the
   folder goes, its contents move up in its place. Not offered on live folders.
+- A page inside with unsaved typing asks "Leave this page?" first, one after the other, as ⌘W does (2026-12-16, `deleteItem`,
+  `LeavePageGate`); Stay on any of them keeps the whole folder. Delete Tab on a pinned tab or a favorite asks the same way.
+- A feed's rows have no Delete Tab: the feed would bring them back at its next refresh.
+- Its Space is gone: Undo and ⇧⌘T put it in the Space in front, or in a Space of its own profile when another profile's is in
+  front (`WindowTabs.undoDelete`).
 - No confirmation dialog: the app has none for sidebar deletes; Undo and ⇧⌘T are the safety net.
 
 ## One pinned tab, favorite, note or Sketchbook (2026-12-16)

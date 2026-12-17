@@ -5598,3 +5598,27 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `HighlightsController.decoratePageMenu`.
 - **Fix / Mitigation:** They are only in the menu where they work. Lesson: a menu item that can't act isn't shown; a silent `guard … else { return }` in a menu action hides exactly this.
 - **Verification:** `HighlightsE2ETests.testPageCardNoteEaselAndLibrary`.
+
+### 2225. ⌫ again and again deleted the Space (2026-12-16)
+- **Area:** Sidebar keyboard
+- **Symptom:** ⌃⌘S, then ⌫ until the Space was empty: the next ⌫ deleted the Space itself, with its name, colour, blocking settings and link rules, and no Undo.
+- **Root Cause:** When the marked row went, the mark moved to whatever was now at its place in one list of tiles, rows and Space dots, so after the last row it was on a dot. An empty Space was deleted without asking.
+- **Files / Symbols:** `SidebarKeyboard.rowsDidChange`, `BrowserWindowController.confirmDeleteSpace`, `SpaceDeleteCard`.
+- **Fix / Mitigation:** The mark never goes from a row to a dot by itself; with no row left there is no mark and ⌫ does nothing. Delete Space always asks. Lesson: a key pressed again and again must never reach a bigger thing than it started on, and what has no Undo asks.
+- **Verification:** `SidebarKeyboardE2ETests.testBackspaceUntilEmptyKeepsTheSpace`.
+
+### 2226. Esc left the keyboard in the sidebar with a Sketchbook in front (2026-12-16)
+- **Area:** Sidebar keyboard, Sketchbooks
+- **Symptom:** ⌃⌘S, then Esc (or ⌃⌘S, or a click on the Sketchbook's row): the keys still went to the sidebar, and a ⌫ meant for a card deleted the Sketchbook. The same in an empty Space.
+- **Root Cause:** `focusSelectedContent` knew tabs and notes only and returned silently for everything else.
+- **Files / Symbols:** `BrowserWindowController.focusSelectedContent`.
+- **Fix / Mitigation:** A Sketchbook's canvas gets the keyboard; with nothing in front the sidebar gives it away. Lesson: "give the keyboard back" needs an answer for every kind of content, and for none.
+- **Verification:** `SidebarKeyboardE2ETests.testLeavingTheSidebarForASketchbookOrNothing`.
+
+### 2227. Delete Tab and Delete Folder dropped unsaved typing without asking (2026-12-16)
+- **Area:** Sidebar, Leave this page?
+- **Symptom:** ⌘W on a page with unsaved typing asks "Leave this page?"; Delete Tab on the same pinned tab, or Delete Folder around it, closed it at once. Undo brings the page back, not what was typed.
+- **Root Cause:** Both closed the tab in the model, past `WebKitTab.requestClose`.
+- **Files / Symbols:** `BrowserWindowController.deleteItem`, `LeavePageGate`.
+- **Fix / Mitigation:** Every page in what is deleted is asked first; one Stay keeps everything. Lesson: a new way to close a tab goes through the same question as the old ones.
+- **Verification:** `PageSafetyE2ETests.testLeavePagePrompt` ("delete: stay, then leave").

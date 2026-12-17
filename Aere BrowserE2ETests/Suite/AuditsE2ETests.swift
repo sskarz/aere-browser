@@ -774,6 +774,7 @@ final class AuditsE2ETests: AereE2ETestCase {
                        "The only Space can't be deleted")
         let temp = try workspace.createSpace(name: "Temp", theme: .red)
         try chooseMenuItem("aere.menu.deleteSpace", for: .space(temp.id), in: browser)
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceDeleteConfirm", in: window))
         XCTAssertNil(workspace.space(temp.id), "Delete Space removes it")
 
         // A pinned tab in a folder → Move to Folder ▸ Top Level, then Delete Folder.
@@ -829,6 +830,7 @@ final class AuditsE2ETests: AereE2ETestCase {
         let temp = try workspace.createSpace(name: "Temp", theme: .blue)
         browser.showSpaceEditor(editing: temp.id)
         XCTAssertTrue(driver.pressElement(identifier: "aere.spaceDeleteButton", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceDeleteConfirm", in: window))
         XCTAssertNil(workspace.space(temp.id), "The editor's Delete Space removes it")
         XCTAssertNil(driver.findView(identifier: "aere.spaceEditorPopover", in: window), "…and closes the editor")
 

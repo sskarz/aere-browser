@@ -419,15 +419,19 @@ final class ProfilesManagerCard: OverlayCardView {
         }
         [list, nameBox, errorLabel, addButton, saveButton, incognitoButton, doneButton].forEach(addSubview)
         setRows(rows)
-        list.menuForRow = { [weak self] point in self?.menu(forRow: Int(point.y / (self?.rowHeight ?? 1))) }
+        list.menuForRow = { [weak self] point in
+            guard let self, case let index = Int(point.y / self.rowHeight), self.rows.indices.contains(index) else { return nil }
+            return self.menu(for: self.rows[index])
+        }
         focus(nameBox.field)
     }
 
-    private func menu(forRow index: Int) -> NSMenu? {
-        guard rows.indices.contains(index) else { return nil }
+    /// By id: the list may be made again while the menu is open.
+    private func menu(for row: Row) -> NSMenu? {
+        let id = row.id
         return ItemMenu(
-            rename: .init("Rename…", "aere.menu.renameProfile") { [weak self] in self?.beginRename(index) },
-            delete: rows[index].canDelete ? [.init("Delete…", "aere.menu.deleteProfile") { [weak self] in self?.askDelete(index) }] : []
+            rename: .init("Rename…", "aere.menu.renameProfile") { [weak self] in self?.beginRename(id) },
+            delete: row.canDelete ? [.init("Delete…", "aere.menu.deleteProfile") { [weak self] in self?.askDelete(id) }] : []
         ).build()
     }
 
@@ -474,11 +478,10 @@ final class ProfilesManagerCard: OverlayCardView {
         onRename?(renamingID, nameBox.field.stringValue)
     }
 
-    @objc private func renameClicked(_ sender: NSButton) { beginRename(sender.tag) }
+    @objc private func renameClicked(_ sender: NSButton) { beginRename(rows[sender.tag].id) }
 
-    private func beginRename(_ index: Int) {
-        guard rows.indices.contains(index) else { return }
-        let row = rows[index]
+    private func beginRename(_ id: UUID) {
+        guard let row = rows.first(where: { $0.id == id }) else { return }
         renamingID = row.id
         nameBox.field.stringValue = row.name
         saveButton.isHidden = false
@@ -487,10 +490,10 @@ final class ProfilesManagerCard: OverlayCardView {
         focus(nameBox.field)
     }
 
-    @objc private func deleteClicked(_ sender: NSButton) { askDelete(sender.tag) }
+    @objc private func deleteClicked(_ sender: NSButton) { askDelete(rows[sender.tag].id) }
 
-    private func askDelete(_ index: Int) {
-        guard rows.indices.contains(index), let button = rowViews[index].delete else { return }
+    private func askDelete(_ id: UUID) {
+        guard let index = rows.firstIndex(where: { $0.id == id }), let button = rowViews[index].delete else { return }
         let row = rows[index]
         ItemDeleteConfirm.ask(row.deleteQuestion, identifier: "aere.profileDeleteAsk", at: button) { [weak self] in
             guard let self, self.rows.contains(where: { $0.id == row.id }) else { return }
@@ -762,9 +765,10 @@ final class SpaceDeleteCard: OverlayCardView {
     private(set) var cancelButton: ScribbleNSButton!
     var onDelete: (() -> Void)?
 
-    init(name: String) {
-        message = ScribbleLabels.body("“\(name)” and everything in it (its tabs, pinned tabs, folders, notes and "
-                                      + "Sketchbooks) will be deleted. This can’t be undone.", size: 12.5)
+    init(name: String, isEmpty: Bool) {
+        message = ScribbleLabels.body(isEmpty ? "“\(name)” is empty. It goes with its colour and settings. This can’t be undone."
+                                          : "“\(name)” and everything in it (its tabs, pinned tabs, folders, notes and "
+                                              + "Sketchbooks) will be deleted. This can’t be undone.", size: 12.5)
         message.maximumNumberOfLines = 4
         message.lineBreakMode = .byWordWrapping
         super.init(identifier: "aere.spaceDeleteCard", title: "Delete Space?")

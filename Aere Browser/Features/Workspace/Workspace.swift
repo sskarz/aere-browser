@@ -2304,6 +2304,7 @@ final class Workspace {
         notifications?.profileWasDeleted(id)
         profiles.removeAll { $0 === profile }
         store?.deleteProfile(id)
+        TabTitleCenter.center(for: self).profileWasDeleted(id)  // the names people gave its tabs
         GitHubTokens.store.setToken(nil, for: id)  // (2026-12-10) a GitHub Live Folder token never outlives its profile
         if !isIncognito { AgentProfileHooks.profileWasDeleted?(id) }  // (M18) its agent credentials (Agents/Settings)
         if let last = lastSpaceID, space(last) == nil, let first = spaces.first { setLastSpace(first.id) }
@@ -2551,7 +2552,10 @@ final class Workspace {
     func restoreArchived(_ id: UUID, into space: Space, at spot: ClosedTabSpot? = nil) async -> SidebarItem? {
         deletions.cancel(id)
         guard let store, let record = await store.takeArchivedTab(id) else { return nil }
-        guard self.space(space.id) != nil else { return nil }
+        guard self.space(space.id) != nil else {
+            store.archive(record)
+            return nil
+        }
         if record.kind == "note" { return await restoreNote(record, into: space, store: store) }
         if record.kind == "easel" {
             // An Easel's pictures are filed per profile: it only comes back under the profile it was archived in.

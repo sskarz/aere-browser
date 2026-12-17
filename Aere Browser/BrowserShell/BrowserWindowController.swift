@@ -611,7 +611,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// what went and has Undo; ⇧⌘T ("Reopen Closed Item") brings it back too. A folder goes with everything in it (its Today
     /// tabs close; pinned tabs, Easels and notes go to the archive, which keeps them for 30 days). A pinned tab goes to the
     /// archive as well; a note or Sketchbook deleted by itself is gone for good once Undo is (`ItemDeletions`).
+    ///
+    /// A page with a `beforeunload` handler is asked first ("Leave this page?"), as ⌘W does; in a folder each one in turn. The
+    /// first Stay keeps everything.
     func deleteItem(_ id: UUID) {
+        guard let item = workspace.items[id] else { return }
+        let tabs = LeavePageGate.tabsThatMayAsk(([item] + workspace.itemsInside(folder: id)).compactMap { $0.tab as? WebKitTab })
+        LeavePageGate.ask(tabs.map { tab in (tab, { [weak self] in _ = self?.reveal(itemID: tab.id) }) }) { [weak self] mayGo in
+            if mayGo { self?.deleteNow(id) }
+        }
+    }
+
+    private func deleteNow(_ id: UUID) {
         guard let item = workspace.items[id] else { return }
         flushEditorsEverywhere(of: [item] + workspace.itemsInside(folder: id))
         let wasSelected = selectedItemID == id
@@ -630,6 +641,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             // It was in front, and nothing else was chosen since: it is in front again.
             if isBack, wasSelected, self.selectedItemID == next, let item = self.workspace.items[id],
                self.workspace.isItem(item, visibleIn: self.currentSpace) { self.selectTab(id: id) }
+            if !isBack, await self.workspace.store?.archivedDate(id) != nil {
+                // No Space of its profile is left to put it in.
+                self.rootView.pageNotice.show("“\(deleted.title)” is kept in Tabs put away.", kind: .info)
+                return true
+            }
             return isBack
         }
         toast.itemID = deleted.id
@@ -1233,7 +1249,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         guard !keyboard.isFocused else { return focusSelectedContent() }
         if rootView.floatsSidebar { rootView.floating.holdForOverlay() }
         rootView.layoutSubtreeIfNeeded()
-        keyboard.focus()
+        keyboard.enter()
     }
 
     /// A hidden sidebar stays out while it has the keyboard, or while a name is typed or a card is open after that.
@@ -1253,8 +1269,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .easel: try workspace.renameEasel(id, to: name)
         case .tab:
             // Nothing typed gives the page's title back.
-            let name = Workspace.cleanedName(name)
-            guard name.count <= Workspace.maxNameLength else { throw WorkspaceError.nameTooLong }
+            let name = TabTitleFile.tabName(name)
             titleCenter.setName(name.isEmpty ? nil : name, of: id)
         case .note, nil: break
         }
@@ -1718,10 +1733,23 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if let note = selectedNoteID, let window {
             let editor = noteEditor(for: note)
             if editor.window === window { window.makeFirstResponder(editor.textView) }
+            else if rootView.sidebar.keyboard.isFocused { window.makeFirstResponder(nil) }
             return
         }
-        guard let window, let content = selectedTab?.contentView, content.window === window else { return }
-        window.makeFirstResponder(content)
+        guard let window else { return }
+        if let easel = selectedEaselID {
+            let canvas = easelCanvas(for: easel)
+            if canvas.window === window {
+                // (A text card being typed in keeps the keyboard.)
+                if (window.firstResponder as? NSView)?.isDescendant(of: canvas) != true { window.makeFirstResponder(canvas) }
+                return
+            }
+        } else if let content = selectedTab?.contentView, content.window === window {
+            window.makeFirstResponder(content)
+            return
+        }
+        // Nothing in front that takes it: the sidebar's rows don't keep it, or the next ⌫ would be about one.
+        if rootView.sidebar.keyboard.isFocused { window.makeFirstResponder(nil) }
     }
 
     // MARK: Command Bar
@@ -2355,8 +2383,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             finish()
             if let boost = library.boost(origin: origin, profileID: profileID) { self?.deleteTouchUp(boost) }
         }
-        card.onShowAll = { [weak self] in self?.showTouchUps() }
+        // What was typed is never dropped on the way to the list or to the page.
+        let saveEdits = { [weak card] in
+            let saved = library.boost(origin: origin, profileID: profileID)
+            guard let card, card.cssBox.text != saved?.css ?? "" || card.jsBox.text != saved?.js ?? "" else { return }
+            library.save(origin: origin, profileID: profileID, css: card.cssBox.text, js: card.jsBox.text, isEnabled: card.enabledToggle.isOn)
+        }
+        card.onShowAll = { [weak self] in
+            saveEdits()
+            self?.showTouchUps(focusing: library.boost(origin: origin, profileID: profileID)?.id)
+        }
         card.onZap = { [weak self, weak tab] in
+            saveEdits()
             self?.dismissOverlay()
             guard let tab else { return }
             services.pickElement(in: tab) { selector in
@@ -2505,20 +2543,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         presentCard(card, besides: spaceAnchor(spaceID))
     }
 
-    /// (Playtest 2026-12-12) Delete Space: a Space that holds anything (tabs, pinned tabs, folders, notes, Sketchbooks)
-    /// is deleted only after `SpaceDeleteCard`'s Delete; an empty one goes at once.
+    /// Delete Space always asks (`SpaceDeleteCard`), an empty one too: it can't be undone, and its name, colour, blocking
+    /// settings and link rules go with it.
     func confirmDeleteSpace(_ id: UUID) {
         guard !isIncognito, let space = workspace.space(id) else { return }
         guard workspace.visibleSpaces.count > 1 else {
             rootView.pageNotice.show("“\(space.name)” is the only Space, so it stays.", kind: .info)
             return
         }
-        guard workspace.items.values.contains(where: { $0.spaceID == id }) else {
-            try? workspace.deleteSpace(id)
-            return
-        }
         commandBar.dismiss()
-        let card = SpaceDeleteCard(name: space.name)
+        let card = SpaceDeleteCard(name: space.name, isEmpty: !workspace.items.values.contains { $0.spaceID == id })
         card.onDelete = { [weak self] in
             guard let self else { return }
             try? self.workspace.deleteSpace(id)

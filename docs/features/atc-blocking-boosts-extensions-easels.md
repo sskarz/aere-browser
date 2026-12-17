@@ -167,7 +167,7 @@ A Boost is per-origin CSS and JS for one profile. It is edited in `BoostsCard` (
 
 To open it, use the command "Touch Up This Site" or the same entry in the page's right-click menu (people read "Touch-up", the code says Boost). Not in private windows or on pages without a web origin.
 
-**All of them** (2026-12-16): `TouchUpsCard` (`aere.touchUps`) lists the profile's Touch-ups by site, with on/off, Edit…, Delete, the same on right-click, and keys on the marked row (arrows, Return edits, Space on/off, ⌫ deletes). Open it with "Manage Touch-ups" (Command Bar, Tools menu) or "All Touch-ups…" on a site's card. Delete removes the row from `boosts` and the style from open pages at once; Undo (8 s) writes the same record back, unless the site has a new one by then.
+**All of them** (2026-12-16): `TouchUpsCard` (`aere.touchUps`) lists the profile's Touch-ups by site, with on/off, Edit…, Delete, the same on right-click, and keys on the marked row (arrows, Return edits, Space on/off, ⌫ deletes). Open it with "Manage Touch-ups" (Command Bar, Tools menu) or "All Touch-ups…" on a site's card (what was typed there and not saved is saved first; Zap saves it too). Delete removes the row from `boosts` and the style from open pages at once; Undo (8 s) writes the same record back, unless the site has a new one by then.
 
 ### Content worlds
 

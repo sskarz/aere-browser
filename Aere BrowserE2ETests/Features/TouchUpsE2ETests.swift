@@ -106,10 +106,17 @@ final class TouchUpsE2ETests: AereE2ETestCase {
         browser.run(.boosts)
         XCTAssertTrue(driver.pressElement(identifier: "aere.boostsAllButton", in: window))
         let card = try XCTUnwrap(browser.rootView.overlay?.card as? TouchUpsCard)
-        XCTAssertTrue(card.rows.isEmpty)
+        XCTAssertTrue(card.rows.isEmpty, "Nothing typed: nothing made")
         XCTAssertEqual(driver.findView(identifier: "aere.touchUps.empty", in: window)?.isHidden, false)
         XCTAssertTrue(driver.pressElement(identifier: "aere.touchUps.done", in: window))
         XCTAssertNil(browser.rootView.overlay)
+
+        // What was typed and not saved yet is kept on the way to the list.
+        browser.run(.boosts)
+        let editor = try XCTUnwrap(browser.rootView.overlay?.card as? BoostsCard)
+        editor.cssBox.text = "h1 { color: red; }"
+        XCTAssertTrue(driver.pressElement(identifier: "aere.boostsAllButton", in: window))
+        XCTAssertEqual((browser.rootView.overlay?.card as? TouchUpsCard)?.rows.map(\.record.css), ["h1 { color: red; }"])
     }
 
     /// Deleted and not undone: gone from the store, also after a relaunch.

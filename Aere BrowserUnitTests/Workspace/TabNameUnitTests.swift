@@ -81,4 +81,14 @@ final class TabNameUnitTests: WindowTabsTestCase {
         try Data(old.utf8).write(to: TabTitleFile.url(root: root, profile: profile))
         XCTAssertEqual(TabTitleFile.read(root: root, profile: profile), [profile: .init(title: "Alpha", source: "Alpha - Site")])
     }
+
+    func testALongNameIsCutNeverRefused() {
+        XCTAssertEqual(TabTitleFile.tabName("  Mail\n "), Workspace.cleanedName("  Mail\n "))
+        for typed in [String(repeating: "word ", count: 200), String(repeating: "👨‍👩‍👧", count: 400)] {
+            let name = TabTitleFile.tabName(typed)
+            XCTAssertGreaterThan(name.count, 150)
+            XCTAssertTrue(typed.hasPrefix(name))
+            XCTAssertTrue(TabTitleFile.isUsable(.init(title: name, source: "", named: true)), "It comes back from the file")
+        }
+    }
 }

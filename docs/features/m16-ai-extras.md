@@ -32,7 +32,8 @@ itself. Files: `Features/AIExtras/` `TabTitleTidier.swift` (rules, prompt, schem
 right-click (or a double-click on its name) stores `{"title","source":"","named":true}`, and `TabTitleOverride.isName` shows
 over every page title, through navigation, relaunch, closing, archiving and Undo. An empty name gives the page's title back, and
 so does Restore Original Title. Tidying, on demand or automatic, leaves a named tab alone. An older Aere reads the entry as a
-short title for an empty page title, so it shows the page's own. Private windows keep a name in memory only.
+short title for an empty page title, so it shows the page's own. Private windows keep a name in memory only
+(it survives Unload there too). A name can have 300 characters; a longer one is cut, never refused (`TabTitleFile.tabName`).
 
 **Triggers.** Command Bar "Tidy Tab Titles" (`AppCommand.tidyTabTitles`; keywords "tidy tab titles", "tidy titles",
 "shorten titles", "shorten tab titles", "clean tab titles", "clean titles"; also in Tools ▸ Tidy Tab Titles…): every website
@@ -97,7 +98,8 @@ the queue. On-demand runs stay available on a low battery.
 **Persistence (no schema change).** `<storage root>/TabTitles/<profile uuid>.json` per profile (`{"version":1,"titles":
 {"<item uuid>":{"title","source"}}}`); folder 0700, file 0600, written atomically by a serial utility queue 0.4 s after the
 last change, read off the main actor when a window opens (`TabTitleCenter.sync` is called from window init and every
-`workspaceDidChange`), ≤ 4 MB / 5,000 entries, unreadable / wrong-shape files read as empty, an empty set removes the file.
+`workspaceDidChange`), ≤ 4 MB / 5,000 entries, unreadable / wrong-shape files read as empty, an empty set removes the file,
+and deleting a profile removes its file (`TabTitleCenter.profileWasDeleted`).
 Applied to handles as tabs appear (an unloaded handle is created the same way the sidebar does; nothing is woken: after a
 relaunch a sleeping tab shows its short title with its web view not loaded and no request to the server). Pruned: items that
 no longer exist, a title the page replaced for good (not while loading or asleep), and — once per launch — files of profiles

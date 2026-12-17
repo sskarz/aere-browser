@@ -45,7 +45,8 @@ final class TabNamesE2ETests: AereE2ETestCase {
         XCTAssertEqual(try field(in: window).stringValue, pageTitle)
         saveSnapshot(window: window, "rename-tab")
         try type("Recipes", in: window)
-        XCTAssertEqual(label(tab.id, in: browser), "Recipes")
+        let renamed = await waitUntil { self.label(tab.id, in: browser) == "Recipes" }
+        XCTAssertTrue(renamed)
         let page = try XCTUnwrap(tab.contentView)
         let pageHasKeys = await waitUntil { (window.firstResponder as? NSView)?.isDescendant(of: page) == true }
         XCTAssertTrue(pageHasKeys, "The keyboard is back in the page")
@@ -77,8 +78,9 @@ final class TabNamesE2ETests: AereE2ETestCase {
         // An empty name gives the page's title back.
         try chooseMenuItem("aere.menu.renameTab", for: .item(tab.id), in: browser)
         try type("", in: window)
-        XCTAssertNotEqual(label(tab.id, in: browser), "Recipes")
         XCTAssertNil(browser.titleCenter.name(of: tab.id))
+        let isPlain = await waitUntil { self.label(tab.id, in: browser) != "Recipes" }
+        XCTAssertTrue(isPlain)
     }
 
     func testAFavoriteIsRenamedInACardAndDeletedWithUndo() async throws {
@@ -117,8 +119,35 @@ final class TabNamesE2ETests: AereE2ETestCase {
         }())
         controller.titleCenter.setName("Surprise party", of: item.id)
         XCTAssertEqual(item.displayTitle, "Surprise party")
+        // Unloaded, a pinned one gets a new page object: it is still called that.
+        controller.workspace.pin(item.id)
+        controller.closeTab(id: item.id)
+        XCTAssertEqual(item.displayTitle, "Surprise party")
+        XCTAssertEqual(label(item.id, in: controller), "Surprise party")
         controller.titleCenter.flush()
         XCTAssertEqual(controller.titleCenter.filesWritten, 0)
         controller.window?.close()
+    }
+
+    /// A long page title, edited: all of it is kept. A deleted profile takes its names along at once.
+    func testALongNameIsKeptAndGoesWithItsProfile() async throws {
+        relaunchSession(storageID: UUID(), arguments: light)
+        let browser = try browser, window = try XCTUnwrap(browser.window), workspace = browser.workspace
+        let (profile, space) = try workspace.createProfileWithSpace(name: "Work")
+        browser.switchToSpace(space.id)
+        let tab = try await openTabAndWait(fixtureURL("/page-a"))
+        let long = String(repeating: "Quarterly report ", count: 8) + "end"
+        try chooseMenuItem("aere.menu.renameTab", for: .item(tab.id), in: browser)
+        try type(long, in: window)
+        XCTAssertEqual(browser.titleCenter.name(of: tab.id), long)
+        browser.titleCenter.flush()
+        let root = try XCTUnwrap(browser.titleCenter.storageRoot)
+        XCTAssertEqual(TabTitleFile.read(root: root, profile: profile.id)[tab.id]?.title, long)
+
+        browser.switchToSpace(workspace.defaultSpace.id)
+        try workspace.deleteProfile(profile.id)
+        browser.titleCenter.flush()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: TabTitleFile.url(root: root, profile: profile.id).path))
+        XCTAssertNil(browser.titleCenter.name(of: tab.id))
     }
 }

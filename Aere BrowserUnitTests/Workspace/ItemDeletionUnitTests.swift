@@ -168,6 +168,35 @@ final class ItemDeletionUnitTests: WindowTabsTestCase {
         XCTAssertEqual(workspace.items[tab]?.spaceID, home.id)
     }
 
+    /// ⇧⌘T does what Undo does when the Space is gone.
+    func testReopenAfterTheSpaceWentUsesTheSpaceInFront() async throws {
+        let space = try workspace.createSpace(name: "Second", theme: SpaceTheme.allCases[0], profileID: home.profileID)
+        window.switchToSpace(space.id)
+        let easel = workspace.newEasel(in: space).id
+        _ = try delete(easel)
+        window.switchToSpace(home.id)
+        try workspace.deleteSpace(space.id)
+        window.tabs.reopenClosed()
+        await window.tabs.waitForReopens()
+        XCTAssertEqual(workspace.items[easel]?.spaceID, home.id)
+        XCTAssertEqual(window.selectedItemID, easel)
+    }
+
+    /// Another profile is in front: it goes to a Space of its own, never into the other one.
+    func testUndoAfterTheSpaceWentStaysInItsProfile() async throws {
+        let (profile, work) = try workspace.createProfileWithSpace(name: "Work")
+        let side = try workspace.createSpace(name: "Side", theme: SpaceTheme.allCases[0], profileID: profile.id)
+        window.switchToSpace(side.id)
+        let easel = workspace.newEasel(in: side).id
+        let deleted = try delete(easel)
+        window.switchToSpace(home.id)
+        try workspace.deleteSpace(side.id)
+        let isBack = await window.tabs.undoDelete(deleted)
+        XCTAssertTrue(isBack)
+        XCTAssertEqual(workspace.items[easel]?.spaceID, work.id)
+        XCTAssertEqual(workspace.items[easel]?.profileID, profile.id)
+    }
+
     // MARK: Archive Tab on the ⇧⌘T stack
 
     func testReopenBringsBackAnArchivedTabInItsFolder() async throws {
