@@ -350,7 +350,7 @@ final class AgentSignInSheetController: NSObject {
             for await update in updates {
                 guard let self, self.command === command, case .waiting(var waiting) = self.stage else { return }
                 switch update {
-                case .address(let url): waiting.address = url
+                case .address(let url): if Self.isOpenable(url) { waiting.address = url }
                 case .code(let code): waiting.code = code
                 case .reply(let words): waiting.hint = words
                 }
@@ -388,7 +388,7 @@ final class AgentSignInSheetController: NSObject {
 
     /// Codex gave its sign-in address: open it, and offer it again in the sheet.
     private func openCodexPage(_ url: URL) {
-        guard case .waiting(var waiting) = stage else { return }
+        guard case .waiting(var waiting) = stage, Self.isOpenable(url) else { return }
         Self.open(url)
         waiting.address = url
         stage = .waiting(waiting)
@@ -405,7 +405,8 @@ final class AgentSignInSheetController: NSObject {
                 Self.open(attempt.url)
                 self.stage = .waiting(Waiting(text: "Sign in on the page in your browser, then come back.",
                                               hint: attempt.instructions.isEmpty ? nil : attempt.instructions,
-                                              code: AgentLoginCommand.code(in: attempt.instructions), address: attempt.url,
+                                              code: AgentLoginCommand.code(in: attempt.instructions),
+                                              address: Self.isOpenable(attempt.url) ? attempt.url : nil,
                                               acceptsPaste: attempt.mode == .code || attempt.acceptsPaste))
                 let deadline = Date().addingTimeInterval(AgentACPSignIn.signInTimeout)
                 while !Task.isCancelled, Date() < deadline {
@@ -473,9 +474,19 @@ final class AgentSignInSheetController: NSObject {
         Self.open(address)
     }
 
+    /// (Nightly security SEC-F1) Whether Aere may open `url` as a sign-in page: https, or plain http only on this Mac
+    /// (a login program's own local page, 127.0.0.1 / localhost / ::1). A sign-in address comes from what an agent or
+    /// its login program printed: a plain-http page on another host would send the sign-in in the clear, and any other
+    /// scheme (file:, javascript:, an app's own) is never opened from here.
+    static func isOpenable(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(), !host.isEmpty else { return false }
+        if scheme == "https" { return true }
+        return scheme == "http" && ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host)
+    }
+
     /// Opens a sign-in address in the person's default browser (only in the real app; tests record it).
     static func open(_ url: URL) {
-        guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return }
+        guard isOpenable(url) else { return }
         guard AgentCredentials.isRealApp else {
             openedURLs.append(url)
             return

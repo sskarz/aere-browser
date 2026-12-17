@@ -366,4 +366,18 @@ final class AgentSignInUnitTests: AereUnitTestCase {
         XCTAssertEqual(AgentSignInSheetController.title(for: cloud, kind: .antigravity), "Gemini Enterprise Agent Platform",
                        "a note inside the sentence isn't part of the button")
     }
+
+    /// (Nightly security SEC-F1) Only an https sign-in page is opened (plain http only on this Mac): an address a login
+    /// program printed never opens a page in the clear on another host, a file or another app.
+    func testOnlyHTTPSSignInPagesOpen() {
+        let open = { (text: String) in AgentSignInSheetController.isOpenable(URL(string: text)!) }
+        XCTAssertTrue(open("https://claude.ai/oauth/authorize?code=true"))
+        XCTAssertTrue(open("http://127.0.0.1:1455/auth"))
+        XCTAssertTrue(open("http://localhost:1455/auth"))
+        XCTAssertFalse(open("http://login.example.test/oauth"), "plain http on another host")
+        XCTAssertFalse(open("file:///etc/passwd"))
+        XCTAssertFalse(open("javascript:alert(1)"))
+        XCTAssertFalse(open("x-agent-login://callback?code=1"))
+        XCTAssertFalse(open("https:///no-host"))
+    }
 }
