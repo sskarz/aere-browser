@@ -81,6 +81,8 @@ final class SpaceSlideController: NSObject {
     private var canvasSize = CGSize.zero
 
     private(set) var preview: SidebarView?
+    /// The selection the preview shows (its chrome follows that item's page).
+    private var previewSelection: UUID?
     private var previewClip: NSView?
     private var sidebarOverlay: SpaceLookOverlayView?
     private var bezelOverlay: SpaceLookOverlayView?
@@ -260,6 +262,13 @@ final class SpaceSlideController: NSObject {
             let toward = (target - progress) >= 0 ? velocity : -velocity
             duration = Self.settleDuration(remaining: remaining, velocityToward: toward)
         }
+        // (2026-12-17) Fingers may have held the preview a while (the page became Reader-ready, a video paused): its
+        // chrome is brought up to date before it lands. Only what differs changes.
+        if commits, let owner, let root, let preview, let id = targetSpaceID, let space = owner.workspace.space(id) {
+            preview.applyChrome(owner.sidebarChrome(for: space, selected: previewSelection), updateCardLike: root.sidebar.updateCard)
+            Self.hideFromAccessibility(preview.extensionsToolbar)
+            preview.layoutSubtreeIfNeeded()
+        }
         let clampedDuration = max(0.05, duration)
         lastAnimationDuration = clampedDuration
         generation += 1
@@ -404,7 +413,10 @@ final class SpaceSlideController: NSObject {
         // (2026-12-17) The chrome the real sidebar will show there (the Group Tabs mark, the mini-player, the pill's glyphs,
         // the extension buttons…), laid out while the preview is still hidden: nothing pops in when the slide lands. Put on
         // here, not in the stock: a hidden stock would keep the mini-player's clock running for nothing.
+        previewSelection = inputs.selected
         made.ghost.applyChrome(owner.sidebarChrome(for: space, selected: inputs.selected), updateCardLike: root.sidebar.updateCard)
+        // (#481) Extension buttons made just now carry the real ids: hidden like the rest of the preview.
+        Self.hideFromAccessibility(made.ghost.extensionsToolbar)
         made.ghost.layoutSubtreeIfNeeded()
         lap(&breakdown.chrome)
 
@@ -442,7 +454,8 @@ final class SpaceSlideController: NSObject {
         var content = owner.sidebarContent(for: space)
         let selected = space.selectedItemID.flatMap { id in
             owner.workspace.items[id].flatMap { $0.isSelectable && owner.workspace.isItem($0, visibleIn: space) ? id : nil }
-        } ?? owner.workspace.todayItems(in: space).first?.id
+        } ?? owner.workspace.todayTree(in: space).first { $0.item.isSelectable }?.item.id  // as `WindowTabs.firstSelection`
+            ?? owner.workspace.todayItems(in: space).first?.id
         content.selectedID = selected
         content = Self.visiblePart(of: content, height: sidebar.bounds.height)
         let selectedTab = selected.flatMap { owner.workspace.items[$0] }.flatMap { owner.workspace.tab(for: $0) }
@@ -533,8 +546,10 @@ final class SpaceSlideController: NSObject {
         func walk(_ view: NSView) {
             for sub in view.subviews {
                 let id = sub.accessibilityIdentifier()
-                if !id.isEmpty { sub.setAccessibilityIdentifier("preview." + id) }
-                if let raw = sub.identifier?.rawValue, !raw.isEmpty { sub.identifier = NSUserInterfaceItemIdentifier("preview." + raw) }
+                if !id.isEmpty, !id.hasPrefix("preview.") { sub.setAccessibilityIdentifier("preview." + id) }
+                if let raw = sub.identifier?.rawValue, !raw.isEmpty, !raw.hasPrefix("preview.") {
+                    sub.identifier = NSUserInterfaceItemIdentifier("preview." + raw)
+                }
                 sub.setAccessibilityElement(false)
                 walk(sub)
             }

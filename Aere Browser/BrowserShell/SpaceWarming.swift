@@ -112,8 +112,8 @@ extension BrowserWindowController {
 
     /// (2026-12-17) The view `space` shows in the card at rest when that isn't a page: its selected Sketchbook's canvas,
     /// its selected note's editor, or (nothing to select) the start page. nil for a page, a Split View, a project's
-    /// Agents side, or a view this window hasn't made yet (`creating` makes a Sketchbook's or a note's, as selecting it
-    /// would; the start page is always made, once per window).
+    /// Agents side, or a view this window hasn't made yet (`creating` makes it, as selecting it would: neighbour warming
+    /// does, so the slide's claim never builds one).
     /// (2026-12-17) `space` opens on its Agents side with a project open: switching there shows the project's page.
     func showsProjectPage(_ space: Space) -> Bool {
         guard !isIncognito, AereSettings.shared.agentsEnabled, ProjectSides.side(of: space.id) == .agents,
@@ -137,6 +137,6 @@ extension BrowserWindowController {
             }
         }
         guard workspace.todayItems(in: space).isEmpty else { return nil }
-        return rootView.container.startPageForPush()
+        return rootView.container.startPageForPush(creating: creating)
     }
 }

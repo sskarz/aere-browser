@@ -19,7 +19,10 @@ extension BrowserWindowController {
         var chrome = SidebarChrome()
         let settings = AereSettings.shared
         let item = selected.flatMap { workspace.items[$0] }
+        // A project Space opening on its Agents side shows the project's page: its selected tab's tools go.
+        let projectPage = showsProjectPage(space)
         let tab = item.flatMap { workspace.tab(for: $0) }
+        let pageTab = projectPage ? nil : tab
         let onPaper = item?.kind == .easel || item?.kind == .note
         let locked = privateLock.isLocked
 
@@ -30,11 +33,11 @@ extension BrowserWindowController {
         // The pill's glyphs follow the page that will be in front.
         let hasPage = tab != nil && !onPaper
         chrome.summariseOffered = !isIncognito && settings.aiFeatureEnabled(.summarise) && hasPage
-        chrome.readerAvailable = tab?.state.isReaderAvailable ?? false
-        chrome.siteSettingsEnabled = Workspace.origin(of: tab?.state.url) != nil
-        chrome.translateOffered = (tab.map { translation?.offersTranslation($0) ?? false } ?? false) && item?.kind != .easel
-        chrome.translatePhase = tab?.state.translation.phase ?? .original
-        let developerURL = locked || onPaper ? nil : tab?.state.url
+        chrome.readerAvailable = pageTab?.state.isReaderAvailable ?? false
+        chrome.siteSettingsEnabled = Workspace.origin(of: pageTab?.state.url) != nil
+        chrome.translateOffered = (pageTab.map { translation?.offersTranslation($0) ?? false } ?? false) && item?.kind != .easel
+        chrome.translatePhase = pageTab?.state.translation.phase ?? .original
+        let developerURL = locked || onPaper || projectPage ? nil : tab?.state.url
         chrome.developerPage = DevMode.isActive(url: developerURL, profileID: space.profileID, isIncognito: isIncognito)
         chrome.developerURL = developerURL
 
@@ -59,7 +62,9 @@ extension BrowserWindowController {
         }
         chrome.media = mediaCard(displayed: displayed, poppingOut: popping)
 
-        chrome.agentPaneOpen = rootView.sidebar.agentButton.isPaneOpen
+        // Leaving a project's Agents side puts its desk away: the pane stays lit only if it was open beside the page.
+        let leavesDesk = hasAgentPaneController && agentPaneController.isDesk && space.id != currentSpaceID
+        chrome.agentPaneOpen = leavesDesk ? agentPaneController.returnsBesideWhenLeavingDesk : rootView.sidebar.agentButton.isPaneOpen
         return chrome
     }
 }

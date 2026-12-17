@@ -273,9 +273,10 @@ final class WebViewHostContainerView: NSView {
     /// Pushes that brought a borrowed view in (tests).
     private(set) var spacePreviewsBorrowed = 0
 
-    /// The start page, built now if it never was (the push borrows it for an empty Space); nil while the card shows it.
-    func startPageForPush() -> NSView? {
-        let page = primaryPane.makePlaceholderIfNeeded()
+    /// The start page for the push to an empty Space; nil while the card shows it. `creating`: build it if it never was
+    /// (neighbour warming does, for an empty Space beside this one; a window that never goes near one never builds it).
+    func startPageForPush(creating: Bool) -> NSView? {
+        let page = creating ? primaryPane.makePlaceholderIfNeeded() : primaryPane.placeholder
         return page?.superview == nil ? page : nil
     }
 
