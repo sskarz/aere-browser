@@ -108,8 +108,7 @@ nonisolated extension ManagedItems {
             gaps: [
                 .init(need: .find, part: 3, auditRow: "Highlights"),
                 .init(need: .menu, part: 3, auditRow: "Highlights"),
-                .init(need: .keys, part: 3, auditRow: "Highlights"),
-                .init(need: .rename, part: 2, auditRow: "Highlights in a Paper Plane")
+                .init(need: .keys, part: 3, auditRow: "Highlights")
             ]
         ),
         .init(
@@ -125,8 +124,7 @@ nonisolated extension ManagedItems {
             gaps: [
                 .init(need: .rename, part: 3, auditRow: "Live Folders"),
                 .init(need: .remove, part: 3, auditRow: "Live Folders"),
-                .init(need: .undo, part: 3, auditRow: "Live Folders"),
-                .init(need: .keys, part: 2, auditRow: "Sidebar rows")
+                .init(need: .undo, part: 3, auditRow: "Live Folders")
             ]
         ),
         .init(

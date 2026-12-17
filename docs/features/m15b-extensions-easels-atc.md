@@ -184,7 +184,7 @@ The steps:
 
 ### Rename
 
-- The row's context menu has "Rename Easel…" (`aere.menu.renameEasel`), which opens the shared `RenameCard` (`aere.renameCard`, `aere.renameInput`, `aere.renameSaveButton`).
+- The row's context menu has "Rename Sketchbook…" (`aere.menu.renameEasel`): the name is typed over in the row (`SidebarRowRename`, `aere.sidebarRenameField`), as a double-click on it does.
 - `Workspace.renameEasel(_:to:)`:
   - makes the name one line (`PageText.singleLine`), trims it, caps it at 120 characters and refuses an empty name (the card shows the error);
   - updates the sidebar item and the `easels` record.
@@ -233,7 +233,7 @@ The text field ends above the handle's row, so the handle is always the top view
 
 **Pruning.** `Workspace.updateEasel` collects the file names that the document and its history mention. When that set changes, `EaselImageStore.prune` deletes the others. A deleted clip's picture stays until undo can no longer bring it back.
 
-**Removal.** An Easel's folder goes with the Easel (`deleteEasel`) and with its Space (`deleteSpace`). A profile's folder goes with the profile (`deleteProfile`).
+**Removal.** An Easel's folder goes with the Easel (`ItemDeletions`, once its Undo is over) and with its Space (`deleteSpace`). A profile's folder goes with the profile (`deleteProfile`).
 
 ### Pressure-sensitive ink
 

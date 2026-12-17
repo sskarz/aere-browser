@@ -449,6 +449,21 @@ final class WebAppsE2ETests: AereE2ETestCase {
             XCTAssertEqual(center.apps(of: work.id).map(\.id), [workApp.id])
         }
 
+        try await scenario("the row's right-click menu") {
+            let name = try textField("aere.webApps.name.\(app.id.uuidString)", in: window)
+            XCTAssertTrue(window.makeFirstResponder(nil))
+            let icon = try XCTUnwrap(driver.findView(identifier: "aere.webApps.iconImage.\(app.id.uuidString)", in: window))
+            let menu = try rightClickMenu(on: icon)
+            XCTAssertEqual(ItemMenuRule.problems(in: menu, needs: [.open, .rename, .delete]), [])
+            try press("aere.menu.renameWebApp", in: menu)
+            _ = await waitUntil { name.currentEditor() != nil }
+            XCTAssertNotNil(name.currentEditor(), "Rename… puts the cursor in its name, and it stays there")
+            try press("aere.menu.removeWebApp", in: menu)
+            XCTAssertTrue(ItemDeleteConfirm.last?.questionLabel.stringValue.hasPrefix("Remove “") ?? false)
+            ItemDeleteConfirm.last?.cancel()
+            XCTAssertNotNil(center.app(app.id))
+        }
+
         try await scenario("rename with Return: window strip and launcher follow") {
             let field = try textField("aere.webApps.name.\(app.id.uuidString)", in: window)
             driver.typeText("Team Mail", into: field)

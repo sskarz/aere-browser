@@ -42,11 +42,6 @@ extension AgentPaneE2ETests {
         try XCTUnwrap(controller.rootView.sidebar.projectSection.model?.chats.first { $0.title == title }, "no row \(title)")
     }
 
-    private func press(_ identifier: String, in menu: NSMenu) throws {
-        let index = menu.items.firstIndex { $0.identifier?.rawValue == identifier }
-        menu.performActionForItem(at: try XCTUnwrap(index, "no \(identifier) in \(menu.items.map(\.title))"))
-    }
-
     func testCommandWClosesAPlainChatOutOfTheListAndShiftCommandTBringsItBack() async throws {
         let rig = paneRig()
         rig.launcher.historyByKind[.claude] = []
@@ -175,6 +170,50 @@ extension AgentPaneE2ETests {
         let deleter = try XCTUnwrap(rig.launcher.clients.first { $0.deletedSessions.contains(sessionID) })
         _ = await waitUntil(timeout: 3) { deleter.closed }
         XCTAssertTrue(deleter.closed, "the agent started for the delete was ended")
+    }
+
+    /// (Managing things) The chat opened as a tab has the same menu on its row in the tab list.
+    func testTheChatTabsRowClosesAndDeletesOnRightClick() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []
+        ProjectDeletion.undoSeconds = 30
+        addTeardownBlock { MainActor.assumeIsolated { ProjectDeletion.undoSeconds = 8 } }
+        let (controller, window) = try paneWindow()
+        _ = try await openTabAndWait(fixtureURL("/pane/page"))
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let panes = controller.agentPaneController
+        paneClick(try paneFind("aere.agentPane.placement", in: window), in: window)
+        _ = await waitUntil(timeout: 3) { self.driver.findView(identifier: "aere.agentChatRow", in: window) != nil }
+
+        // Nothing said yet: there is nothing to delete.
+        var menu = try rightClickMenu(on: try paneFind("aere.agentChatRow", in: window))
+        XCTAssertEqual(menu.items.map(\.title), ["Open Chat", "", "Close Chat"])
+        try await paneSend("Plan my trip", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let chat = try XCTUnwrap(panes.chat)
+
+        menu = try rightClickMenu(on: try paneFind("aere.agentChatRow", in: window))
+        XCTAssertEqual(menu.items.map(\.title), ["Open Chat", "", "Close Chat", "Delete Chat…"])
+        XCTAssertEqual(ItemMenuRule.problems(in: menu, needs: [.open, .close, .delete]), [])
+        try press("aere.menu.chat.close", in: menu)
+        XCTAssertNil(driver.findView(identifier: "aere.agentChatRow", in: window), "the row is gone")
+        XCTAssertTrue(AgentPaneRecentChats.load().contains { $0.sessionID == chat.agentSessionID }, "the chat isn't")
+
+        // Opened again and deleted: gone at once, with Undo.
+        XCTAssertTrue(panePressShortcut(in: window))
+        _ = await waitUntil(timeout: 5) { controller.isShowingAgentChat && panes.chat?.agentSessionID == chat.agentSessionID }
+        let shown = try XCTUnwrap(panes.chat)
+        _ = await waitUntil(timeout: 5) { shown.phase == .ready }
+        BrowserWindowController.testChatDeleteAnswer = true
+        menu = try rightClickMenu(on: try paneFind("aere.agentChatRow", in: window))
+        try press("aere.menu.chat.delete", in: menu)
+        XCTAssertEqual(shown.phase, .closed, "the chat stops at once")
+        XCTAssertEqual(AgentChatRemoval.pending.count, 1, "deleted for good after the Undo time")
+        let undo = try XCTUnwrap(driver.findView(identifier: "aere.projectDelete.undo", in: window) as? NSButton)
+        undo.performClick(nil)
+        XCTAssertTrue(AgentChatRemoval.pending.isEmpty)
+        XCTAssertTrue(AgentPaneRecentChats.load().contains { $0.sessionID == chat.agentSessionID }, "Undo keeps it")
+        XCTAssertTrue(rig.launcher.deletedSessions.isEmpty)
     }
 
     func testAnAgentThatCantDeleteKeepsItsCopyAndTheWindowSaysSo() async throws {

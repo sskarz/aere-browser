@@ -991,7 +991,7 @@ extension PerfAndDeadCodeE2ETests {
         let restoredNote = await workspace.restoreArchivedNote(note.id, into: space)
         XCTAssertNotNil(restoredNote)
         // Pinned ones are never archived by closing; a deleted note's memory goes too.
-        workspace.deleteNote(note.id)
+        workspace.deleteForGood(note.id)
         XCTAssertNil(workspace.items[note.id])
         XCTAssertEqual(workspace.noteDocument(note.id).isEmpty, true)
     }

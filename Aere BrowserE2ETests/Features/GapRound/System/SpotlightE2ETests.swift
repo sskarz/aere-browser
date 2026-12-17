@@ -94,7 +94,7 @@ final class SpotlightE2ETests: AereE2ETestCase {
             XCTAssertTrue(sink.deletedIdentifiers.contains(id))
             workspace.removeFromFavorites(favorite.id, to: space)
             XCTAssertEqual(sink.items.values.filter { $0.kind == .favorite }.count, 0)
-            workspace.deleteNote(noteID)
+            workspace.deleteForGood(noteID)
             XCTAssertTrue(sink.titles(of: .note).isEmpty)
         }
 

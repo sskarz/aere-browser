@@ -530,7 +530,7 @@ extension LiveFoldersE2ETests {
             let asked = await waitUntil { self.fixtureServer.requestCount(matchingPath: "/slow.xml") == 1 }
             XCTAssertTrue(asked)
             let deleted = Date()
-            workspace.deleteFolder(folder.id)
+            workspace.delete(folder.id)
             let finished = await waitUntil(timeout: 3) { workspace.liveFolders.completedRefreshes > before }
             XCTAssertTrue(finished, "The cancelled fetch ends at once, not when the server answers (\(Date().timeIntervalSince(deleted)) s)")
             try await Task.sleep(for: .seconds(1))

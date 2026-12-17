@@ -78,6 +78,15 @@ struct ItemMenu {
     }
 }
 
+/// A list whose rows are only labels and buttons side by side (the Profiles and Web Apps cards): a right-click anywhere on
+/// one asks for that row's menu.
+final class ItemListView: FlippedView {
+    /// The menu of the row at a point of this view.
+    var menuForRow: ((NSPoint) -> NSMenu?)?
+
+    override func menu(for event: NSEvent) -> NSMenu? { menuForRow?(convert(event.locationInWindow, from: nil)) }
+}
+
 /// What the rule asks of a right-click menu, read from the menu itself (so it holds for menus built without `ItemMenu`).
 @MainActor
 enum ItemMenuRule {

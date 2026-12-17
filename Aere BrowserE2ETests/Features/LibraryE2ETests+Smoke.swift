@@ -315,6 +315,19 @@ extension LibraryE2ETests {
             let gone = await waitUntilAsync { await workspace.archivedTabs(for: profileID).allSatisfy { $0.id != archivedNote } }
             XCTAssertTrue(gone, "An archived Note is deleted from the archive")
             XCTAssertEqual(tabCount(.notes, in: window), 0)
+
+            // Undo, newest first: the archived note is listed again, then the live one is back in the sidebar.
+            for (id, title) in [(archivedNote, "Archived Note"), (note, "Doomed Note")] {
+                let toast = try XCTUnwrap(browser.undoToasts.last { $0.itemID == id }, title)
+                XCTAssertEqual(toast.message, "Deleted “\(title)”")
+                toast.onUndo?()
+                let listed = await waitUntil { self.row(.notes, id, in: window) != nil }
+                XCTAssertTrue(listed, "\(title) is in the drawer again")
+            }
+            XCTAssertEqual(workspace.items[note]?.section, .today)
+            XCTAssertNil(workspace.items[archivedNote], "It stays where it was: put away")
+            let kept = await waitUntilAsync { await workspace.archivedTabs(for: profileID).map(\.id) == [archivedNote] }
+            XCTAssertTrue(kept)
         }
 
     }

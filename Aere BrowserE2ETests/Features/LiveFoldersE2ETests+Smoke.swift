@@ -321,6 +321,9 @@ extension LiveFoldersE2ETests {
             XCTAssertTrue(filled)
             let rows = try liveRows(folder.id)
             let kept = rows[1]
+            // The feed would only bring a deleted row back: no Delete, and ⌫ does nothing on it.
+            XCTAssertFalse(menuIdentifiers(for: .item(kept.id), in: browser).contains("aere.menu.deleteTab"))
+            XCTAssertNil(browser.rowKeys(for: .item(kept.id)).delete)
 
             // Drag one out to the top level of Pinned: an ordinary pinned tab, no dot, never touched by refreshes.
             XCTAssertTrue(workspace.drop(kept.id, on: .section(.pinned, index: nil), in: browser.currentSpace))
@@ -340,7 +343,7 @@ extension LiveFoldersE2ETests {
 
             // Deleting the folder removes its feed rows, not the one taken out.
             let doomedIDs = try liveRows(folder.id).map(\.id)
-            workspace.deleteFolder(folder.id)
+            workspace.delete(folder.id)
             XCTAssertNil(workspace.items[folder.id])
             XCTAssertTrue(doomedIDs.allSatisfy { workspace.items[$0] == nil }, "Feed rows go with their folder")
             XCTAssertNotNil(workspace.items[kept.id])

@@ -179,6 +179,13 @@ final class PageSafetyE2ETests: AereE2ETestCase {
     func testLeavePagePrompt() async throws {
         try await scenario("untouched page never asks") { try await caseUntouchedPageClosesAtOnce() }
         try await scenario("close tab: stay, then leave") { try await caseCloseTabStayThenLeave() }
+        try await scenario("delete: stay, then leave") { try await caseDeleteAsks() }
+        try await scenario("changed while a delete asks") { try await caseChangedWhileDeleteAsks() }
+        try await scenario("folder: leave, then stay") { try await caseFolderLeaveThenStay() }
+        try await scenario("folder: put in, asked again") { try await caseFolderChangesWhileDeleteAsks() }
+        try await scenario("folder: two slow pages nobody touched") { try await caseSlowUntouchedPagesGo() }
+        try await scenario("window closed while a delete asks") { try await caseWindowClosesWhileDeleteAsks() }
+        try await scenario("delete from the keyboard, with ⌘W, archive") { try await caseOtherWaysToDeleteAsk() }
         try await scenario("reload and navigation ask") { try await caseReloadAndNavigationAsk() }
         try await scenario("quit and window close ask") { try await caseQuitAndWindowCloseAsk() }
         try await scenario("agent tab leaves") { try await caseAgentTabLeaves() }
@@ -225,6 +232,271 @@ final class PageSafetyE2ETests: AereE2ETestCase {
         let closed = await waitUntil(timeout: 5) { tab.isClosed }
         XCTAssertTrue(closed, "Leave closes the tab")
         XCTAssertEqual(tab.beforeUnloadAsks, 2)
+    }
+
+    /// Delete Tab (pinned) and Delete Folder ask the page as ⌘W does.
+    private func caseDeleteAsks() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        registerUnloadRoutes()
+        let browser = try browser, workspace = browser.workspace
+        for (item, folderID) in [("tab", nil), ("folder", workspace.newFolder(in: browser.currentSpace, containing: nil, name: "Trips").id)] as [(String, UUID?)] {
+            let opened = try await openTabAndWait(fixtureURL("/unload"))
+            let tab = try XCTUnwrap(opened as? WebKitTab)
+            workspace.pin(tab.id)
+            if let folderID { workspace.move(tab.id, to: .pinned, parentID: folderID, index: nil, in: browser.currentSpace) }
+            try await touch(tab, in: window)
+            let target = folderID ?? tab.id, menuItem = folderID == nil ? "aere.menu.deleteTab" : "aere.menu.deleteFolder"
+            try chooseMenuItem(menuItem, for: .item(target), in: browser)
+            let asked = await waitUntil(timeout: 5) { self.driver.findView(identifier: "aere.leavePagePrompt", in: window) != nil }
+            XCTAssertTrue(asked, item)
+            XCTAssertNotNil(workspace.items[target], item)
+            try realPress("aere.leavePageStayButton", in: window)
+            let stayed = await waitUntil(timeout: 3) { self.driver.findView(identifier: "aere.leavePagePrompt", in: window) == nil }
+            XCTAssertTrue(stayed, item)
+            XCTAssertNotNil(workspace.items[target], "\(item): Stay keeps it")
+            XCTAssertFalse(tab.isClosed, item)
+
+            try chooseMenuItem(menuItem, for: .item(target), in: browser)
+            let again = await waitUntil(timeout: 5) { self.driver.findView(identifier: "aere.leavePagePrompt", in: window) != nil }
+            XCTAssertTrue(again, item)
+            try realPress("aere.leavePageLeaveButton", in: window)
+            let gone = await waitUntil(timeout: 5) { workspace.items[target] == nil }
+            XCTAssertTrue(gone, "\(item): Leave deletes it")
+            XCTAssertNotNil(browser.undoToasts.last, item)
+        }
+    }
+
+    /// A pinned tab of the page that asks, typed in.
+    private func askingPinnedTab(in window: NSWindow) async throws -> WebKitTab {
+        let opened = try await openTabAndWait(fixtureURL("/unload"))
+        let tab = try XCTUnwrap(opened as? WebKitTab)
+        try browser.workspace.pin(tab.id)
+        try await touch(tab, in: window)
+        return tab
+    }
+
+    private func waitForLeaveQuestion(_ isUp: Bool = true, in window: NSWindow, _ what: String) async {
+        let done = await waitUntil(timeout: 5) { (self.driver.findView(identifier: "aere.leavePagePrompt", in: window) != nil) == isUp }
+        XCTAssertTrue(done, what)
+    }
+
+    /// Moved to another profile (its page closes) or unpinned while Delete asks: nothing is deleted.
+    private func caseChangedWhileDeleteAsks() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        registerUnloadRoutes()
+        let browser = try browser, workspace = browser.workspace
+        let (profile, work) = try workspace.createProfileWithSpace(name: "Work")
+        let moved = try await askingPinnedTab(in: window)
+        try chooseMenuItem("aere.menu.deleteTab", for: .item(moved.id), in: browser)
+        await waitForLeaveQuestion(in: window, "moved")
+        workspace.moveToSpace(moved.id, spaceID: work.id)
+        XCTAssertTrue(moved.isClosed, "It is another profile's page now")
+        await waitForLeaveQuestion(false, in: window, "moved")
+        XCTAssertEqual(workspace.items[moved.id]?.spaceID, work.id)
+        XCTAssertEqual(workspace.items[moved.id]?.profileID, profile.id)
+        XCTAssertEqual(workspace.items[moved.id]?.section, .pinned)
+        XCTAssertTrue(browser.undoToasts.isEmpty)
+
+        let unpinned = try await askingPinnedTab(in: window)
+        try chooseMenuItem("aere.menu.deleteTab", for: .item(unpinned.id), in: browser)
+        await waitForLeaveQuestion(in: window, "unpinned")
+        workspace.unpin(unpinned.id)
+        try realPress("aere.leavePageLeaveButton", in: window)
+        await waitForLeaveQuestion(false, in: window, "unpinned")
+        XCTAssertEqual(workspace.items[unpinned.id]?.section, .today)
+        XCTAssertFalse(unpinned.isClosed)
+        XCTAssertEqual(browser.selectedItemID, unpinned.id)
+        XCTAssertTrue(browser.undoToasts.isEmpty)
+
+        // Its page crashes under the question: nobody said Leave, nor Stay.
+        let crashed = try await askingPinnedTab(in: window)
+        try chooseMenuItem("aere.menu.deleteTab", for: .item(crashed.id), in: browser)
+        await waitForLeaveQuestion(in: window, "crashed")
+        try await crash(crashed)
+        let told = await waitUntil(timeout: 5) { browser.rootView.pageNotice.message?.hasSuffix("changed, so it was kept.") == true }
+        XCTAssertTrue(told)
+        XCTAssertEqual(workspace.items[crashed.id]?.section, .pinned)
+    }
+
+    /// Two pages with typing in one folder: both are asked, and one Stay keeps all of it.
+    private func caseFolderLeaveThenStay() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        registerUnloadRoutes()
+        let browser = try browser, workspace = browser.workspace
+        let folder = workspace.newFolder(in: browser.currentSpace, containing: nil, name: "Trips")
+        var tabs: [WebKitTab] = []
+        for _ in 0..<2 {
+            let tab = try await askingPinnedTab(in: window)
+            workspace.move(tab.id, to: .pinned, parentID: folder.id, index: nil, in: browser.currentSpace)
+            tabs.append(tab)
+        }
+        func asks() -> Int { tabs.reduce(0) { $0 + $1.beforeUnloadAsks } }
+        for answer in ["aere.leavePageStayButton", "aere.leavePageLeaveButton"] {
+            let before = asks()
+            try chooseMenuItem("aere.menu.deleteFolder", for: .item(folder.id), in: browser)
+            await waitForLeaveQuestion(in: window, "first")
+            XCTAssertEqual(asks(), before + 1, "One after the other")
+            try realPress("aere.leavePageLeaveButton", in: window)
+            let second = await waitUntil(timeout: 5) {
+                asks() == before + 2 && self.driver.findView(identifier: "aere.leavePagePrompt", in: window) != nil
+            }
+            XCTAssertTrue(second)
+            XCTAssertNotNil(workspace.items[folder.id])
+            try realPress(answer, in: window)
+            await waitForLeaveQuestion(false, in: window, "second")
+            if answer == "aere.leavePageStayButton" {
+                XCTAssertNotNil(workspace.items[folder.id])
+                XCTAssertEqual(tabs.map { workspace.items[$0.id]?.parentID }, [folder.id, folder.id])
+                XCTAssertEqual(tabs.map(\.isClosed), [false, false])
+            } else {
+                let gone = await waitUntil(timeout: 5) { workspace.items[folder.id] == nil }
+                XCTAssertTrue(gone)
+            }
+        }
+    }
+
+    /// Something put in the folder while it asks keeps all of it, and says so. A page that asks once more after its Leave is
+    /// asked again before anything goes.
+    private func caseFolderChangesWhileDeleteAsks() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        registerUnloadRoutes()
+        let browser = try browser, workspace = browser.workspace
+        let folder = workspace.newFolder(in: browser.currentSpace, containing: nil, name: "Trips")
+        func putIn(_ tab: WebKitTab) {
+            workspace.move(tab.id, to: .pinned, parentID: folder.id, index: nil, in: browser.currentSpace)
+        }
+        let first = try await askingPinnedTab(in: window), second = try await askingPinnedTab(in: window)
+        putIn(first)
+        try chooseMenuItem("aere.menu.deleteFolder", for: .item(folder.id), in: browser)
+        await waitForLeaveQuestion(in: window, "put in")
+        putIn(second)
+        try realPress("aere.leavePageLeaveButton", in: window)
+        let told = await waitUntil(timeout: 5) { browser.rootView.pageNotice.message == "“Trips” changed, so it was kept." }
+        XCTAssertTrue(told)
+        XCTAssertEqual(workspace.itemsInside(folder: folder.id).count, 2)
+        XCTAssertTrue(browser.undoToasts.isEmpty)
+
+        try chooseMenuItem("aere.menu.deleteFolder", for: .item(folder.id), in: browser)
+        await waitForLeaveQuestion(in: window, "first")
+        let inOrder = workspace.itemsInside(folder: folder.id).compactMap { $0.tab as? WebKitTab }
+        let early = try XCTUnwrap(inOrder.first), late = try XCTUnwrap(inOrder.last)
+        let earlyAsks = early.beforeUnloadAsks, lateAsks = late.beforeUnloadAsks
+        try realPress("aere.leavePageLeaveButton", in: window)
+        let lateIsUp = await waitUntil(timeout: 5) { late.beforeUnloadAsks == lateAsks + 1 }
+        XCTAssertTrue(lateIsUp)
+        early.reload()
+        let earlyIsUp = await waitUntil(timeout: 5) { early.beforeUnloadAsks == earlyAsks + 1 }
+        XCTAssertTrue(earlyIsUp)
+        await waitForLeaveQuestion(in: window, "second")
+        try realPress("aere.leavePageLeaveButton", in: window)
+        let backToEarly = await waitUntil(timeout: 5) { browser.selectedItemID == early.id }
+        XCTAssertTrue(backToEarly, "The first page's question is open: it is answered before anything goes")
+        await waitForLeaveQuestion(in: window, "first again")
+        XCTAssertNotNil(workspace.items[folder.id])
+        try realPress("aere.leavePageStayButton", in: window)
+        await waitForLeaveQuestion(false, in: window, "first again")
+        XCTAssertEqual(workspace.itemsInside(folder: folder.id).count, 2)
+        XCTAssertFalse(early.isClosed || late.isClosed)
+    }
+
+    /// Two pages that answer just after WebKit stopped waiting for them, in which nobody typed: both answers come late and
+    /// unseen. The folder goes after one round, however late they are.
+    private func caseSlowUntouchedPagesGo() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        fixtureServer.registerRoute("/slow-unload") { _ in
+            .html("""
+            <!doctype html><title>Slow</title><script>
+            addEventListener('beforeunload', e => {
+                const end = performance.now() + Number(new URLSearchParams(location.search).get('ms'));
+                while (performance.now() < end) {}
+                e.preventDefault(); e.returnValue = 'x';
+            });
+            </script>
+            """)
+        }
+        let browser = try browser, workspace = browser.workspace
+        for late in [40, 60, 75, 90, 120, 200] {
+            let folder = workspace.newFolder(in: browser.currentSpace, containing: nil, name: "Trips")
+            var tabs: [WebKitTab] = []
+            for _ in 0..<2 {
+                let opened = try await openTabAndWait(fixtureURL("/slow-unload?ms=\(late)"))
+                let tab = try XCTUnwrap(opened as? WebKitTab)
+                workspace.pin(tab.id)
+                workspace.move(tab.id, to: .pinned, parentID: folder.id, index: nil, in: browser.currentSpace)
+                tabs.append(tab)
+            }
+            try chooseMenuItem("aere.menu.deleteFolder", for: .item(folder.id), in: browser)
+            let gone = await waitUntil(timeout: 8) { workspace.items[folder.id] == nil }
+            XCTAssertTrue(gone, "\(late) ms")
+            XCTAssertEqual(tabs.map(\.closeRequestsAsked), [1, 1], "\(late) ms")
+            XCTAssertEqual(tabs.map(\.leaveQuestionsShown), [0, 0], "\(late) ms")
+            XCTAssertNil(driver.findView(identifier: "aere.leavePagePrompt", in: window))
+        }
+    }
+
+    /// The window that asks is closed, another one shows the same tabs: the question comes down and nothing is deleted.
+    private func caseWindowClosesWhileDeleteAsks() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        registerUnloadRoutes()
+        let browser = try browser, workspace = browser.workspace
+        let tab = try await askingPinnedTab(in: window)
+        let other = try XCTUnwrap(AereAppController.shared.openBrowserWindow())
+        addTeardownBlock { MainActor.assumeIsolated { other.window?.close() } }
+        XCTAssertTrue(other.workspace === workspace)
+        try chooseMenuItem("aere.menu.deleteTab", for: .item(tab.id), in: browser)
+        let asks = await waitUntil(timeout: 5) { tab.state.pendingPrompt?.kind == .beforeUnload }
+        XCTAssertTrue(asks)
+        window.performClose(nil)
+        let closed = await waitUntil(timeout: 5) { !window.isVisible }
+        XCTAssertTrue(closed)
+        XCTAssertNil(tab.state.pendingPrompt)
+        XCTAssertNotNil(workspace.items[tab.id])
+        XCTAssertFalse(tab.isClosed)
+        XCTAssertTrue(other.undoToasts.isEmpty)
+    }
+
+    private func caseOtherWaysToDeleteAsk() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        registerUnloadRoutes()
+        let browser = try browser, workspace = browser.workspace
+        // ⌫ on its row: the keys are the question's while it is up, not the sidebar's.
+        let marked = try await askingPinnedTab(in: window)
+        XCTAssertTrue(driver.sendKeyEquivalent(characters: "s", modifierFlags: [.control, .command], keyCode: 1, in: window))
+        let keyboard = browser.rootView.sidebar.keyboard
+        XCTAssertEqual(keyboard.target, .item(marked.id))
+        let backspace = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: "\u{7F}", charactersIgnoringModifiers: "\u{7F}",
+            isARepeat: false, keyCode: 51))
+        window.sendEvent(backspace)
+        await waitForLeaveQuestion(in: window, "⌫")
+        XCTAssertFalse(keyboard.isFocused)
+        XCTAssertNotNil(workspace.items[marked.id])
+        driver.pressReturn(in: window)
+        let gone = await waitUntil(timeout: 5) { workspace.items[marked.id] == nil }
+        XCTAssertTrue(gone, "Return = Leave")
+
+        // ⌘W asks, and Delete joins its question: Leave is the answer to both, though ⌘W closes the page first.
+        let joined = try await askingPinnedTab(in: window)
+        driver.sendKeyEquivalent(characters: "w", modifierFlags: .command, keyCode: 13, in: window)
+        await waitForLeaveQuestion(in: window, "⌘W")
+        try chooseMenuItem("aere.menu.deleteTab", for: .item(joined.id), in: browser)
+        XCTAssertEqual(joined.beforeUnloadAsks, 1)
+        try realPress("aere.leavePageLeaveButton", in: window)
+        let bothDone = await waitUntil(timeout: 5) { workspace.items[joined.id] == nil }
+        XCTAssertTrue(bothDone)
+
+        // Archive Tab asks too.
+        let archived = try await askingPinnedTab(in: window)
+        workspace.unpin(archived.id)
+        for answer in ["aere.leavePageStayButton", "aere.leavePageLeaveButton"] {
+            try chooseMenuItem("aere.menu.archive", for: .item(archived.id), in: browser)
+            await waitForLeaveQuestion(in: window, "Archive Tab")
+            try realPress(answer, in: window)
+            await waitForLeaveQuestion(false, in: window, "Archive Tab")
+            let done = await waitUntil(timeout: 5) { (workspace.items[archived.id] == nil) == (answer == "aere.leavePageLeaveButton") }
+            XCTAssertTrue(done, answer)
+        }
     }
 
     private func caseReloadAndNavigationAsk() async throws {

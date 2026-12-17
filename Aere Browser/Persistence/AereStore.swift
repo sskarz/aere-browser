@@ -1926,6 +1926,18 @@ nonisolated final class AereStore: @unchecked Sendable {
         }
     }
 
+    /// Ends an archived note or Sketchbook for good: its archive row and its text or drawing. Nothing happens when it isn't in
+    /// the archive (it was brought back meanwhile).
+    func deleteArchivedItem(_ id: UUID) {
+        write("deleteArchivedItem") { db in
+            try db.transaction {
+                try db.run("DELETE FROM notes WHERE id IN (SELECT id FROM archived_tabs WHERE id = ? AND kind = 'note')", [.uuid(id)])
+                try db.run("DELETE FROM easels WHERE id IN (SELECT id FROM archived_tabs WHERE id = ? AND kind = 'easel')", [.uuid(id)])
+                try db.run("DELETE FROM archived_tabs WHERE id = ?", [.uuid(id)])
+            }
+        }
+    }
+
     /// Deletes every archived row older than `cutoff` and, for archived Easels, their `easels` documents (only rows of
     /// `kind = 'easel'`: an Easel still in the sidebar has no archive row). Returns the expired Easels so the caller
     /// can remove their picture folders.

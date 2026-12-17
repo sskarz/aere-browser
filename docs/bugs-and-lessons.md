@@ -5582,3 +5582,59 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `ManagedItems`, `ItemMenu`, `ItemMenuRule`, `ItemRowKeys` (`Design/`); `tools/check-managed-items.sh`.
 - **Fix / Mitigation:** The rule is written down (`docs/design/managing-things.md`) and every item is in `ManagedItems` with its open gaps. `tools/unit.sh` fails on a table, sidebar row kind, Library section or list row that isn't there, and the list of open gaps can only shrink. The gaps themselves are fixed in the next parts. Lesson: when the same thing is missing in many features, write the list of what each needs and let a check compare it with the source.
 - **Verification:** `ManagedItemsUnitTests`, `ManagedItemsE2ETests.testSidebarMenusFollowTheRule`, `tools/check-managed-items.sh --self-test`.
+
+### 2223. ⌘W in a Paper Plane closed a tab of the window behind it (2026-12-16)
+- **Area:** Paper Plane, ⌘W
+- **Symptom:** With a Paper Plane in front, ⌘W did nothing to it and closed the selected tab of the main window.
+- **Root Cause:** The panel can be key but never main, and handled only Copy URL itself. ⌘W went on to the menu's Close Tab, which acts on the current browser window. File ▸ Close Window beeped, as the panel's standard close button is hidden.
+- **Files / Symbols:** `LittleArcPanel` (`handle`, `performClose`), `AereAppController.closeTabOrFrontWindow`.
+- **Fix / Mitigation:** The panel answers Close Tab and Close Window itself, as a web app's window does; the File menu, used with the mouse, closes whichever of the two is in front. Lesson: a window that is key but not main needs its own ⌘W.
+- **Verification:** `PeekLittleArcE2ETests.testCommandWClosesThePaperPlaneInFrontAndNoTab`.
+
+### 2224. Highlight commands that did nothing in a Paper Plane (2026-12-16)
+- **Area:** Highlights
+- **Symptom:** Right-click a highlight in a Paper Plane or a web app's window: Edit Highlight… and Show Highlights… are there and do nothing.
+- **Root Cause:** Both need a browser window to open their card in, and returned silently when there was none.
+- **Files / Symbols:** `HighlightsController.decoratePageMenu`.
+- **Fix / Mitigation:** They are only in the menu where they work. Lesson: a menu item that can't act isn't shown; a silent `guard … else { return }` in a menu action hides exactly this.
+- **Verification:** `HighlightsE2ETests.testPageCardNoteEaselAndLibrary`.
+
+### 2225. ⌫ again and again deleted the Space (2026-12-16)
+- **Area:** Sidebar keyboard
+- **Symptom:** ⌃⌘S, then ⌫ until the Space was empty: the next ⌫ deleted the Space itself, with its name, colour, blocking settings and link rules, and no Undo.
+- **Root Cause:** When the marked row went, the mark moved to whatever was now at its place in one list of tiles, rows and Space dots, so after the last row it was on a dot. An empty Space was deleted without asking.
+- **Files / Symbols:** `SidebarKeyboard.rowsDidChange`, `BrowserWindowController.confirmDeleteSpace`, `SpaceDeleteCard`.
+- **Fix / Mitigation:** The mark never goes from a row to a dot by itself; with no row left there is no mark and ⌫ does nothing. Delete Space always asks. Lesson: a key pressed again and again must never reach a bigger thing than it started on, and what has no Undo asks.
+- **Verification:** `SidebarKeyboardE2ETests.testBackspaceUntilEmptyKeepsTheSpace`.
+
+### 2226. Esc left the keyboard in the sidebar with a Sketchbook in front (2026-12-16)
+- **Area:** Sidebar keyboard, Sketchbooks
+- **Symptom:** ⌃⌘S, then Esc (or ⌃⌘S, or a click on the Sketchbook's row): the keys still went to the sidebar, and a ⌫ meant for a card deleted the Sketchbook. The same in an empty Space.
+- **Root Cause:** `focusSelectedContent` knew tabs and notes only and returned silently for everything else.
+- **Files / Symbols:** `BrowserWindowController.focusSelectedContent`.
+- **Fix / Mitigation:** A Sketchbook's canvas gets the keyboard; with nothing in front the sidebar gives it away. Lesson: "give the keyboard back" needs an answer for every kind of content, and for none.
+- **Verification:** `SidebarKeyboardE2ETests.testLeavingTheSidebarForASketchbookOrNothing`.
+
+### 2227. Delete Tab and Delete Folder dropped unsaved typing without asking (2026-12-16)
+- **Area:** Sidebar, Leave this page?
+- **Symptom:** ⌘W on a page with unsaved typing asks "Leave this page?"; Delete Tab on the same pinned tab, or Delete Folder around it, closed it at once. Undo brings the page back, not what was typed.
+- **Root Cause:** Both closed the tab in the model, past `WebKitTab.requestClose`.
+- **Files / Symbols:** `BrowserWindowController.deleteItem`, `LeavePageGate`.
+- **Fix / Mitigation:** Every page in what is deleted is asked first; one Stay keeps everything. Lesson: a new way to close a tab goes through the same question as the old ones.
+- **Verification:** `PageSafetyE2ETests.testLeavePagePrompt` ("delete: stay, then leave").
+
+### 2228. A Delete that was asking went ahead when its page closed some other way (2026-12-16)
+- **Area:** Sidebar, Leave this page?
+- **Symptom:** Delete on a pinned tab asked "Leave this page?"; moving the tab to a Space of another profile while it asked deleted it in the middle of the move. (Found in review, never released.)
+- **Root Cause:** A close request answered "may go" both for Leave and for a tab closed some other way. That is right for a quit, which only waits for pages to be gone, and wrong for a Delete.
+- **Files / Symbols:** `LeaveAnswer`, `LeavePageGate.askToDelete`, `BrowserWindowController.askThenDelete`.
+- **Fix / Mitigation:** The answer says which of the two it was, and Delete looks again at what it is about before it deletes. Lesson: "the question went away" is not a yes.
+- **Verification:** `PageSafetyE2ETests.testLeavePagePrompt` ("changed while a delete asks", "folder: leave, then stay").
+
+### 2229. Deleting a folder of slow pages never ended (2026-12-16)
+- **Area:** Sidebar, Leave this page?
+- **Symptom:** Delete Folder with two pages whose `beforeunload` handlers take about 60 ms, nobody having typed in them: nothing on screen, and the folder stayed. (Found in review, never released.)
+- **Root Cause:** A page that asked again after its Leave is asked once more, and "asked again" counted every question WebKit put, also those Aere answers unseen. A handler that finishes just after its page was let go counted as one, so the two pages kept each other going.
+- **Files / Symbols:** `WebKitTab.leaveQuestionsShown`, `BrowserWindowController.askThenDelete`.
+- **Fix / Mitigation:** Only questions that came on screen count. Lesson: a loop that repeats "until nothing changed" must look at what the person can see or do, never at a counter the loop itself moves.
+- **Verification:** `PageSafetyE2ETests.testLeavePagePrompt` ("folder: two slow pages nobody touched").

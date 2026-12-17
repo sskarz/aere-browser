@@ -164,7 +164,7 @@ final class SpacesSidebarE2ETests: AereE2ETestCase {
         XCTAssertEqual(browser.selectedTabID, b.id)
         XCTAssertEqual(tile.accessibilityValue() as? String, "selected")
 
-        // New Folder with C → folder in Pinned holding C (one level deep); rename through the card.
+        // New Folder with C → folder in Pinned holding C (one level deep); rename in its row.
         try chooseMenuItem("aere.menu.newFolder", for: .item(c.id), in: browser)
         let folderItem = try XCTUnwrap(workspace.items.values.first { $0.kind == .folder })
         XCTAssertEqual(try item(c.id).parentID, folderItem.id)
@@ -172,9 +172,9 @@ final class SpacesSidebarE2ETests: AereE2ETestCase {
         XCTAssertEqual(driver.findView(identifier: "aere.folderRow.Folder", in: window)?.accessibilityValue() as? String,
                        "expanded")
         try chooseMenuItem("aere.menu.renameFolder", for: .item(folderItem.id), in: browser)
-        XCTAssertNotNil(driver.findView(identifier: "aere.renameCard", in: window))
-        driver.typeText("Reading", into: try textField("aere.renameInput", in: window))
-        XCTAssertTrue(driver.pressElement(identifier: "aere.renameSaveButton", in: window))
+        let newName = try textField(SidebarRowRename.fieldIdentifier, in: window)
+        driver.typeText("Reading", into: newName)
+        XCTAssertTrue(driver.performTextCommand(#selector(NSResponder.insertNewline(_:)), in: newName))
         XCTAssertEqual(folderItem.title, "Reading")
         XCTAssertNotNil(driver.findView(identifier: "aere.folderRow.Reading", in: window))
 

@@ -79,14 +79,10 @@ nonisolated extension ManagedItems {
             made: "Opening an agent chat as a page.",
             opened: "Click its row.",
             renamed: nil,
-            closed: "⌘W, or the × on its row.",
-            removed: "Closing it takes the row away; the chat stays in Recent.",
+            closed: "⌘W, the × on its row, or Close Chat on right-click.",
+            removed: "Closing it takes the row away; the chat stays in Recent. Delete Chat… on right-click deletes the chat too.",
             removal: .nothingLost(because: "The chat is still in Recent and History."),
-            sources: [.sidebarRow("agentChat"), .row("AgentChatRowView")],
-            gaps: [
-                .init(need: .menu, part: 5, auditRow: "Chat as a tab row"),
-                .init(need: .keys, part: 2, auditRow: "Sidebar rows")
-            ]
+            sources: [.sidebarRow("agentChat"), .row("AgentChatRowView")]
         ),
         .init(
             name: "Report of a thread",

@@ -30,6 +30,48 @@ extension NotesE2ETests {
         return (id, try XCTUnwrap(driver.findView(identifier: "aere.easelCanvas", in: window) as? EaselCanvasView))
     }
 
+    /// Delete Note with an edit not saved yet: Undo, and then ⇧⌘T, give back the note with every word. Once the time is over
+    /// nothing of it is left, and neither of them can bring it back.
+    func testDeletedNoteComesBackWithUndoAndIsGoneAfterIt() async throws {
+        let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let workspace = browser.workspace
+        let tab = try await openTabAndWait(fixtureURL("/page-a"))
+        let id = try newNote(typing: "Pack the charger", in: browser, window: window)
+        driver.typeKeys(" and socks", in: window)
+        try chooseMenuItem("aere.menu.deleteNote", for: .item(id), in: browser)
+        XCTAssertNil(workspace.items[id])
+        XCTAssertEqual(browser.selectedItemID, tab.id)
+        XCTAssertEqual(browser.undoToasts.map(\.message), ["Deleted “Pack the charger and socks”"])
+        let found = await browser.searchNotes("charger")
+        XCTAssertTrue(found.isEmpty, "Search doesn't find what was deleted")
+
+        XCTAssertTrue(driver.pressElement(identifier: "aere.undoToast.undo", in: window))
+        let undone = await waitUntil { browser.selectedNoteID == id }
+        XCTAssertTrue(undone, "It was in front, so it is again")
+        XCTAssertEqual(workspace.noteDocument(id).plainText, "Pack the charger and socks")
+        XCTAssertEqual(workspace.todayItems(in: browser.currentSpace).map(\.id), [id, tab.id], "in its old place")
+
+        try chooseMenuItem("aere.menu.deleteNote", for: .item(id), in: browser)
+        key("t", [.command, .shift], in: window)
+        await browser.waitForReopens()
+        XCTAssertEqual(browser.selectedNoteID, id)
+        XCTAssertTrue(browser.undoToasts.isEmpty, "Its notice went")
+
+        try chooseMenuItem("aere.menu.deleteNote", for: .item(id), in: browser)
+        let toast = try XCTUnwrap(browser.undoToasts.last)
+        workspace.deletions.finish(id)
+        let store = try XCTUnwrap(app.store)
+        let gone = await waitUntilAsync { await store.storedNotes().isEmpty }
+        XCTAssertTrue(gone)
+        toast.onUndo?()
+        let told = await waitUntil { browser.rootView.pageNotice.message == "Already deleted" }
+        XCTAssertTrue(told)
+        key("t", [.command, .shift], in: window)
+        await browser.waitForReopens()
+        XCTAssertNil(workspace.items[id])
+    }
+
     /// [testCommandWOnANotePushesExactlyOneEntry] 
     /// [testMixedSequenceComesBackInCloseOrder] 
     /// [testANoteDeletedFromTheArchiveIsSkipped] 

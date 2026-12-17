@@ -737,6 +737,9 @@ final class HighlightsE2ETests: AereE2ETestCase {
                 try choosePageMenuItem("aere.menu.removeHighlight", for: planePage, in: browser)
                 return try XCTUnwrap(ItemDeleteConfirm.last)
             }
+            // (Lesson #2224) Its card and its list open in a browser window, so neither is offered here; they were, and did nothing.
+            let planeMenu = try pageMenu(for: planePage, in: browser)
+            for id in ["aere.menu.editHighlight", "aere.menu.showHighlights"] { XCTAssertNil(planeMenu.item(withIdentifier: id), id) }
             let ask = try choose()
             XCTAssertEqual(ask.questionLabel.stringValue, "Remove the highlight “every sandbar of the estuary”? It can't be brought back.")
             ask.cancel()

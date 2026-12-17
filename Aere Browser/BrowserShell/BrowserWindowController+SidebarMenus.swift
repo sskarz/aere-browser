@@ -1,0 +1,242 @@
+//
+//  BrowserWindowController+SidebarMenus.swift
+//  Aere Browser
+//
+//  The right-click menu of everything in the sidebar: a tab, a pinned tab, a favorite, a folder, a note, a Sketchbook, the
+//  agent chat's row, a Space's dot. (Managing things) Each is an `ItemMenu`, so they all have the same order.
+//
+
+import AppKit
+
+extension BrowserWindowController {
+    /// The context menu for a sidebar row, tile, folder or Space dot. Items carry `aere.menu.*` identifiers.
+    func menu(for target: SidebarMenuTarget) -> NSMenu? {
+        if case .extensionAction(let id) = target { return extensionMenu(for: id) }
+        return itemMenu(for: target)?.build()
+    }
+
+    /// What can be done with it, before it is a menu. nil: nothing.
+    func itemMenu(for target: SidebarMenuTarget) -> ItemMenu? {
+        switch target {
+        case .extensionAction: return nil
+        case .space(let id): return workspace.space(id).flatMap(spaceItemMenu)
+        case .item(let id):
+            if id == agentChatRowID { return agentChatTabItemMenu() }
+            guard let item = workspace.items[id] else { return nil }
+            return switch item.kind {
+            case .tab: tabItemMenu(item)
+            case .easel: easelItemMenu(item)
+            case .note: noteItemMenu(item)
+            case .folder: folderItemMenu(item)
+            }
+        }
+    }
+
+    /// What the keys and a double-click do on it: the same as its menu. Delete is the menu's last entry (for a folder, with
+    /// the tabs in it; for a Today tab, which only closes, Close).
+    func rowKeys(for target: SidebarMenuTarget) -> ItemRowKeys {
+        let menu = itemMenu(for: target)
+        var delete = menu?.delete.last
+        if case .item(let id) = target, workspace.items[id]?.section == .today { delete = delete ?? menu?.close }
+        return ItemRowKeys(open: { [weak self] in self?.rootView.sidebar.press(target) }, rename: menu?.rename?.handler,
+                           delete: delete?.handler)
+    }
+
+    // MARK: Spaces
+
+    private func spaceItemMenu(_ space: Space) -> ItemMenu? {
+        guard !isIncognito else { return nil }
+        let id = space.id
+        var menu = ItemMenu()
+        menu.own = [
+            .action(.init("Edit Space…", "aere.menu.editSpace") { [weak self] in self?.showSpaceEditor(editing: id) }),
+            .action(.init("Change Icon…", "aere.menu.editSpaceIcon") { [weak self] in self?.showSpaceEditor(editing: id) }),
+            .action(.init("Edit Theme Colour…", "aere.menu.editSpaceColor") { [weak self] in self?.showSpaceColorPicker(for: id) }),
+            .action(.init("Share Space…", "aere.menu.shareSpace") { [weak self] in self?.showShareSpace(spaceID: id) }),
+        ]
+        menu.rename = .init("Rename Space…", "aere.menu.renameSpace") { [weak self] in self?.showRenameSpace(id) }
+        if workspace.visibleSpaces.count > 1 {
+            menu.delete = [.init("Delete Space…", "aere.menu.deleteSpace") { [weak self] in self?.confirmDeleteSpace(id) }]
+        }
+        return menu
+    }
+
+    // MARK: Sketchbooks and notes
+
+    /// Pin and archive, or unpin: a note and a Sketchbook have the same ones as a tab (the same ids, so the same tests and
+    /// habits work).
+    private func placeEntries(for item: SidebarItem, called kind: String) -> [ItemMenu.Entry] {
+        let id = item.id
+        guard item.section == .today else {
+            return [.action(.init("Unpin \(kind)", "aere.menu.unpin") { [weak self] in
+                guard let self else { return }
+                self.workspace.unpin(id, to: self.currentSpace)
+            })]
+        }
+        var entries: [ItemMenu.Entry] = [.action(.init("Pin \(kind)", "aere.menu.pin") { [weak self] in self?.workspace.pin(id) })]
+        if workspace.store != nil, !isIncognito {
+            entries.append(.action(.init("Archive \(kind)", "aere.menu.archive") { [weak self] in self?.closeTab(id: id) }))
+        }
+        return entries
+    }
+
+    private func closeAction(for item: SidebarItem, called kind: String) -> ItemMenu.Action {
+        let id = item.id
+        return .init(item.section == .today ? "Close \(kind)" : "Unload \(kind)", "aere.menu.close") { [weak self] in
+            self?.requestCloseTab(id: id)
+        }
+    }
+
+    private func easelItemMenu(_ item: SidebarItem) -> ItemMenu {
+        let id = item.id
+        return ItemMenu(own: placeEntries(for: item, called: "Sketchbook"),
+                        rename: .init("Rename Sketchbook…", "aere.menu.renameEasel") { [weak self] in self?.beginRenaming(id) },
+                        close: closeAction(for: item, called: "Sketchbook"),
+                        delete: [.init("Delete Sketchbook", "aere.menu.deleteEasel") { [weak self] in self?.deleteItem(id) }])
+    }
+
+    /// No Rename: a note's name is the first line of its text.
+    private func noteItemMenu(_ item: SidebarItem) -> ItemMenu {
+        let id = item.id
+        return ItemMenu(own: placeEntries(for: item, called: "Note"),
+                        close: closeAction(for: item, called: "Note"),
+                        delete: [.init("Delete Note", "aere.menu.deleteNote") { [weak self] in self?.deleteItem(id) }])
+    }
+
+    // MARK: Folders
+
+    /// (Tidy Tabs) A Today folder has no folders inside and no feed.
+    private func folderItemMenu(_ item: SidebarItem) -> ItemMenu {
+        let id = item.id
+        let isPinned = item.section != .today, isLive = workspace.liveFolders.isLiveFolder(id)
+        var menu = ItemMenu()
+        if isPinned { menu.own = liveFolderMenuEntries(id) }
+        if !isIncognito, !isLive {
+            menu.own.append(.action(.init("Share Folder…", "aere.menu.shareFolder") { [weak self] in self?.showShareFolder(folderID: id) }))
+        }
+        if isPinned, !isLive {
+            menu.own.append(.action(.init("New Folder Inside", "aere.menu.newSubfolder") { [weak self] in
+                self?.newFolderNamingIt(parentID: id)
+            }))
+        }
+        menu.rename = .init("Rename Folder…", "aere.menu.renameFolder") { [weak self] in self?.beginRenaming(id) }
+        if !isLive {
+            menu.delete.append(.init("Remove Folder, Keep Tabs", "aere.menu.ungroupFolder") { [weak self] in
+                self?.workspace.ungroupFolder(id)
+            })
+        }
+        menu.delete.append(.init("Delete Folder", "aere.menu.deleteFolder") { [weak self] in self?.deleteItem(id) })
+        return menu
+    }
+
+    // MARK: Tabs
+
+    private func tabItemMenu(_ item: SidebarItem) -> ItemMenu {
+        let id = item.id
+        var own: [ItemMenu.Entry] = splitEntries(id)
+        own += tabSoundAndHomeEntries(for: item)
+        own += tidyTitleEntries(for: item)
+        own.append(.action(.init("Duplicate Tab", "aere.menu.duplicateTab") { [weak self] in self?.duplicateTab(id: id) }))
+        // (Playtest 2026-12-12) The same copy as ⇧⌘C (Edit ▸ Copy URL), for this row's tab.
+        own.append(.action(.init("Copy URL", "aere.menu.copyURL") { [weak self] in self?.copyURL(ofItem: id) }))
+        own += webAppMenuEntries(for: item)  // (Apps 2026-12-10) web apps
+        // (2026-12-09) Clip to Easel moved here (and to the page's menu) from the address pill.
+        if !isIncognito, Workspace.origin(of: item.tab?.state.url ?? item.url) != nil {
+            own.append(.submenu(title: "Add to Sketchbook", identifier: "aere.menu.addToEasel", addToEaselSubmenu(itemID: id)))
+        }
+        own += tabPlaceEntries(for: item)
+        if item.section == .today, workspace.store != nil, !isIncognito {
+            own.append(.action(.init("Archive Tab", "aere.menu.archive") { [weak self] in self?.archiveTab(id: id) }))
+        }
+        var menu = ItemMenu(own: own, rename: .init("Rename Tab…", "aere.menu.renameTab") { [weak self] in self?.beginRenaming(id) },
+                            close: closeAction(for: item, called: "Tab"))
+        // A Today tab has no Delete: Close takes it away, and ⇧⌘T brings it back. Nor has a feed's row: the feed would only
+        // bring it back.
+        if item.section != .today, !workspace.liveFolders.isLiveItem(id) {
+            menu.delete = [.init("Delete Tab", "aere.menu.deleteTab") { [weak self] in self?.deleteItem(id) }]
+        }
+        return menu
+    }
+
+    private func splitEntries(_ id: UUID) -> [ItemMenu.Entry] {
+        if let group = workspace.splitGroup(containing: id), group.spaceID == currentSpaceID {
+            var entries: [ItemMenu.Entry] = [.action(.init("Remove from Split View", "aere.menu.removeFromSplit") { [weak self] in
+                self?.workspace.removeFromSplit(id)
+            })]
+            if !isIncognito {
+                entries.append(.action(.init("Share Split View…", "aere.menu.shareSplit") { [weak self] in
+                    self?.showShareSplit(groupID: group.id)
+                }))
+            }
+            return entries + [.separator]
+        }
+        guard let selectedItemID, selectedItemID != id, workspace.items[selectedItemID]?.kind == .tab else { return [] }
+        let full = (currentSplitGroup?.itemIDs.count ?? 1) >= SplitGroup.maxPanes
+        return [.action(.init("Add to Split View", "aere.menu.addToSplit", isEnabled: !full) { [weak self] in _ = self?.addToSplit(id) }),
+                .separator]
+    }
+
+    /// Pinned, favorite, in a folder, in another Space.
+    private func tabPlaceEntries(for item: SidebarItem) -> [ItemMenu.Entry] {
+        let id = item.id, section = item.section
+        if section == .favorite {
+            return [.action(.init("Remove from Favorites", "aere.menu.removeFromFavorites") { [weak self] in
+                guard let self else { return }
+                self.workspace.removeFromFavorites(id, to: self.currentSpace)
+            })]
+        }
+        let isToday = section == .today
+        var entries: [ItemMenu.Entry] = []
+        if isToday {
+            entries.append(.action(.init("Pin Tab", "aere.menu.pin") { [weak self] in self?.workspace.pin(id) }))
+        } else {
+            entries.append(.action(.init("Unpin Tab", "aere.menu.unpin") { [weak self] in
+                guard let self else { return }
+                self.workspace.unpin(id, to: self.currentSpace)
+            }))
+        }
+        entries.append(.action(.init("Add to Favorites", "aere.menu.addToFavorites") { [weak self] in self?.workspace.addToFavorites(id) }))
+        entries.append(.action(.init("New Folder with Tab", "aere.menu.newFolder") { [weak self] in self?.newFolderNamingIt(containing: id) }))
+        if isToday {
+            // (Tidy Tabs) Folders in Today: a new one around this tab, and a list to move it between them.
+            entries.append(.action(.init("New Folder in Today with Tab", "aere.menu.newTodayFolder") { [weak self] in
+                guard let self else { return }
+                let folder = self.workspace.newTodayFolder(in: self.currentSpace, containing: id)
+                self.beginRenaming(folder.id)
+            }))
+        }
+        let folders = isToday ? workspace.todayFolders(in: currentSpace).filter { $0.id != item.parentID }
+            : workspace.pinnedTree(in: currentSpace, visibleOnly: false).map(\.item)
+                .filter { $0.kind == .folder && $0.id != item.parentID }
+        if !folders.isEmpty || item.parentID != nil {
+            let prefix = isToday ? "aere.menu.moveToTodayFolder" : "aere.menu.moveToFolder"
+            let move: (UUID?, Int?) -> Void = { [weak self] parentID, index in
+                guard let self else { return }
+                self.workspace.move(id, to: section, parentID: parentID, index: index, in: self.currentSpace)
+            }
+            let submenu = NSMenu()
+            if item.parentID != nil {
+                // A Today tab goes back to the top of Today.
+                submenu.addAction("Top Level", "\(prefix).top") { move(nil, isToday ? 0 : nil) }
+            }
+            for folder in folders {
+                submenu.addAction(folder.title, "\(prefix).\(folder.title)") { move(folder.id, nil) }
+            }
+            entries.append(.submenu(title: "Move to Folder", identifier: prefix, submenu))
+        }
+        let others = workspace.visibleSpaces.filter { $0.id != currentSpaceID }
+        if !others.isEmpty {
+            let submenu = NSMenu()
+            for space in others {
+                submenu.addAction(space.name, "aere.menu.moveToSpace.\(space.name)") { [weak self] in
+                    // (2026-12-14, owner's ask) The window follows the tab to its new Space, the tab selected.
+                    guard let self else { return }
+                    self.workspace.moveToSpace(id, spaceID: space.id)
+                    if self.workspace.items[id]?.spaceID == space.id { self.jumpToTab(id: id) }
+                }
+            }
+            entries.append(.submenu(title: "Move to Space", identifier: "aere.menu.moveToSpace", submenu))
+        }
+        return entries
+    }
+}

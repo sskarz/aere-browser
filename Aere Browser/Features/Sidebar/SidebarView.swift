@@ -112,6 +112,8 @@ final class SidebarView: FlippedDrawnView {
     var onFavoriteHover: ((FavoriteTileView?) -> Void)?
     /// Context menus for rows, tiles and Space dots.
     var menuProvider: ((SidebarMenuTarget) -> NSMenu?)?
+    /// What a double-click and the keys do on a row (`SidebarKeyboard`).
+    var keysProvider: ((SidebarMenuTarget) -> ItemRowKeys)?
 
     /// Height reserved at the top for the window header row.
     /// (Shell memory) Only a change lays the sidebar out: the root view sets it on every one of its layout passes (a tab
@@ -122,6 +124,8 @@ final class SidebarView: FlippedDrawnView {
     /// (2026-12-10) Developer mode: the port and the quick actions under the pill (hidden on other pages).
     let devModeBar = DevModeBarView()
     let favoritesGrid = FavoritesGridView()
+    /// (Managing things) Holds the keyboard while the keys act on a row.
+    private(set) lazy var keyboard = SidebarKeyboard(sidebar: self)
     /// (M6) One button per enabled extension of the window's profile; hidden when there are none.
     let extensionsToolbar = ExtensionsToolbarView()
     /// (Project Spaces, step 2) A project's threads, inbox and coordinator, above Pinned.
@@ -323,6 +327,7 @@ final class SidebarView: FlippedDrawnView {
         [addressPill, devModeBar, readerModeButton, sitePermissionsButton, translateButton, aiButton, extensionsToolbar, favoritesGrid, scrollView, incognitoTag,
          libraryButton, agentButton, spaceSwitcher, newSpaceButton, mediaControls, updateCard]
             .forEach(addSubview)
+        addSubview(keyboard)
         mediaControls.isHidden = true
         addSubview(dropIndicator)
         projectDropHint.isHidden = true
@@ -591,6 +596,7 @@ final class SidebarView: FlippedDrawnView {
         needsLayout = true
         layoutSubtreeIfNeeded()
         if sameSpace { blendRows(from: before) }
+        keyboard.rowsDidChange()
         animateStaples(from: staplesBefore, gone: goneStaples, animated: sameSpace)
         let selectedEasel = (pinnedRows + todayRows).first {
             ($0 as? GlyphItemRowView)?.isSelected == true
@@ -623,6 +629,7 @@ final class SidebarView: FlippedDrawnView {
         row.onGoHome = { [weak self] in self?.onGoHome?(id) }
         row.onToggleMute = { [weak self] in self?.onToggleMute?(id) }
         row.menuProvider = { [weak self] in self?.menuProvider?(.item(id)) }
+        row.keysProvider = { [weak self] in self?.keysProvider?(.item(id)) ?? ItemRowKeys() }
         return row
     }
 
@@ -631,6 +638,7 @@ final class SidebarView: FlippedDrawnView {
         row.onToggle = { [weak self] in self?.onToggleFolder?(id) }
         // (Review) The Tabs side's "Agent tabs" folder isn't a workspace folder: no rename / delete menu.
         row.menuProvider = { [weak self, weak row] in row?.isVirtual == true ? nil : self?.menuProvider?(.item(id)) }
+        row.keysProvider = { [weak self] in self?.keysProvider?(.item(id)) ?? ItemRowKeys() }
         return row
     }
 
@@ -678,6 +686,7 @@ final class SidebarView: FlippedDrawnView {
         row.onSelect = { [weak self] in self?.onSelectTab?(id) }
         row.onClose = { [weak self] in self?.onCloseTab?(id) }
         row.menuProvider = { [weak self] in self?.menuProvider?(.item(id)) }
+        row.keysProvider = { [weak self] in self?.keysProvider?(.item(id)) ?? ItemRowKeys() }
         return row
     }
 
@@ -686,16 +695,36 @@ final class SidebarView: FlippedDrawnView {
         row.onSelect = { [weak self] in self?.onSelectTab?(id) }
         row.onClose = { [weak self] in self?.onCloseTab?(id) }
         row.menuProvider = { [weak self] in self?.menuProvider?(.item(id)) }
+        row.keysProvider = { [weak self] in self?.keysProvider?(.item(id)) ?? ItemRowKeys() }
         return row
     }
 
     /// (2026-12-12) The agent chat's row (the chat opened as a tab): a click shows it, × closes the chat (opening the pane again goes back to it).
     private func makeAgentChatRow(_ id: UUID) -> AgentChatRowView {
         let row = AgentChatRowView(itemID: id)
+        row.menuProvider = { [weak self] in self?.menuProvider?(.item(id)) }
+        row.keysProvider = { [weak self] in self?.keysProvider?(.item(id)) ?? ItemRowKeys() }
         row.onSelect = { [weak self] in self?.onSelectTab?(id) }
         row.onClose = { [weak self] in self?.onCloseTab?(id) }
         return row
     }
+
+    /// The row of an item in the lists (nil: in a closed folder, or a favorite, which is a tile).
+    func row(for id: UUID) -> SidebarDraggable? {
+        (pinnedRows + todayRows).lazy.compactMap { $0 as? SidebarDraggable }.first { $0.dragItemID == id }
+    }
+
+    /// The view that stands for it: a row, a favorite's tile, a Space's dot.
+    func view(for target: SidebarMenuTarget) -> NSView? {
+        switch target {
+        case .item(let id): row(for: id) ?? favoritesGrid.tiles.first { $0.dragItemID == id }
+        case .space(let id): spaceDots.first { $0.entry.id == id }
+        case .extensionAction: nil
+        }
+    }
+
+    /// As a click on it.
+    func press(_ target: SidebarMenuTarget) { _ = view(for: target)?.accessibilityPerformPress() }
 
     /// (M14) A note's row follows its first line while it is typed (no rebuild of the list).
     func setNoteTitle(_ name: String, for id: UUID) {

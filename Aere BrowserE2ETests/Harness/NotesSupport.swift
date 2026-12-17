@@ -53,3 +53,12 @@ extension AereE2ETestCase {
         }
     }
 }
+
+extension Workspace {
+    /// Deletes a note or a Sketchbook with its Undo time over at once.
+    func deleteForGood(_ id: UUID) {
+        guard let item = items[id], delete(id) != nil else { return }
+        deletions.begin(id, kind: item.kind, profileID: item.profileID, in: nil)
+        deletions.finish(id)
+    }
+}

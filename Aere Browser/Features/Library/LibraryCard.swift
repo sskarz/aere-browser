@@ -302,6 +302,12 @@ final class LibraryCard: OverlayCardView {
         }
     }
 
+    /// Undo: it may be listed again (the owner reads the lists again).
+    func putBack(id: UUID) {
+        guard removedIDs.remove(id) != nil else { return }
+        setNotice("")
+    }
+
     @objc private func closePressed() { onCancel?() }
 
     // MARK: Content

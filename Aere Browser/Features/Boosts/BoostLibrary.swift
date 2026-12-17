@@ -58,11 +58,21 @@ final class BoostLibrary {
         store(record)
     }
 
-    func delete(_ id: UUID) {
-        guard let record = boosts.first(where: { $0.id == id }) else { return }
+    /// Deletes it at once, store and open pages too; what it answers is all `restore` needs.
+    @discardableResult
+    func delete(_ id: UUID) -> BoostRecord? {
+        guard let record = boosts.first(where: { $0.id == id }) else { return nil }
         boosts.removeAll { $0.id == id }
         store?.deleteBoost(id)
         onChange?(.deleted(record))
+        return record
+    }
+
+    /// Undo of a delete. False when the site has a new one since: that one stays.
+    func restore(_ record: BoostRecord) -> Bool {
+        guard boost(origin: record.origin, profileID: record.profileID) == nil else { return false }
+        store(record)
+        return true
     }
 
     /// Zap: hides `selector` for good by appending a `display: none` rule to the origin's CSS.
@@ -71,7 +81,7 @@ final class BoostLibrary {
         let existing = boost(origin: origin, profileID: profileID)
         let rule = "\(selector) { display: none !important; }"
         let css = [existing?.css ?? "", rule].filter { !$0.isEmpty }.joined(separator: "\n")
-        return save(origin: origin, profileID: profileID, css: css, js: existing?.js ?? "", isEnabled: true)
+        return save(origin: origin, profileID: profileID, css: css, js: existing?.js ?? "", isEnabled: existing?.isEnabled ?? true)
     }
 
     func profileWasDeleted(_ id: UUID) {

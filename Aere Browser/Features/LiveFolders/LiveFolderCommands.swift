@@ -84,16 +84,17 @@ extension BrowserWindowController {
     }
 
     /// Context menu entries of a Live Folder (above Rename / Delete).
-    func addLiveFolderMenuItems(to menu: NSMenu, folderID id: UUID) {
-        guard let status = workspace.liveFolders.status(for: id) else { return }
-        menu.addAction("Refresh", "aere.menu.liveFolderRefresh") { [weak self] in self?.workspace.liveFolders.refresh(id) }
-        menu.item(withIdentifier: "aere.menu.liveFolderRefresh")?.isEnabled = !status.isRefreshing
-        menu.addAction("Mark All Read", "aere.menu.liveFolderMarkAllRead") { [weak self] in
-            self?.workspace.liveFolders.markAllRead(in: id)
-        }
-        menu.item(withIdentifier: "aere.menu.liveFolderMarkAllRead")?.isEnabled = status.unread > 0
-        menu.addAction(status.summary, "aere.menu.liveFolderStatus") {}
-        menu.item(withIdentifier: "aere.menu.liveFolderStatus")?.isEnabled = false
-        menu.addItem(.separator())
+    func liveFolderMenuEntries(_ id: UUID) -> [ItemMenu.Entry] {
+        guard let status = workspace.liveFolders.status(for: id) else { return [] }
+        return [
+            .action(.init("Refresh", "aere.menu.liveFolderRefresh", isEnabled: !status.isRefreshing) { [weak self] in
+                self?.workspace.liveFolders.refresh(id)
+            }),
+            .action(.init("Mark All Read", "aere.menu.liveFolderMarkAllRead", isEnabled: status.unread > 0) { [weak self] in
+                self?.workspace.liveFolders.markAllRead(in: id)
+            }),
+            .action(.init(status.summary, "aere.menu.liveFolderStatus", isEnabled: false) {}),
+            .separator,
+        ]
     }
 }
