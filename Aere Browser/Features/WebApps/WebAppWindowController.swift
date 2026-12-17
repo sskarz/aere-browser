@@ -429,19 +429,10 @@ final class WebAppTitleStripView: ScribbleDrawnView {
         return AereTheme.Swatch.make(value)
     }
 
-    /// WCAG relative luminance of an sRGB colour.
-    static func luminance(_ color: NSColor) -> CGFloat {
-        guard let c = color.usingColorSpace(.sRGB) else { return 1 }
-        func channel(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
-        return 0.2126 * channel(c.redComponent) + 0.7152 * channel(c.greenComponent) + 0.0722 * channel(c.blueComponent)
-    }
-
-    static func contrast(_ a: CGFloat, _ b: CGFloat) -> CGFloat { (max(a, b) + 0.05) / (min(a, b) + 0.05) }
-
-    /// White text on `fill` when it contrasts more than ink.
+    /// White text on `fill` when it contrasts more than ink (WCAG contrast, `SpaceRGB`).
     static func prefersLightText(on fill: NSColor) -> Bool {
-        let l = luminance(fill)
-        let ink = luminance(AereTheme.Swatch.make(AereTheme.Swatch.ink.light))
-        return contrast(l, 1) > contrast(l, ink)
+        guard let c = fill.usingColorSpace(.sRGB) else { return false }
+        let color = SpaceRGB(r: Double(c.redComponent), g: Double(c.greenComponent), b: Double(c.blueComponent))
+        return color.contrast(with: SpaceRGB(r: 1, g: 1, b: 1)) > color.contrast(with: SpaceColor.lightInk)
     }
 }
