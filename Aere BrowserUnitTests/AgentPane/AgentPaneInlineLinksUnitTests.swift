@@ -109,7 +109,7 @@ final class AgentPaneInlineLinksUnitTests: AereUnitTestCase {
         let at = (text.string as NSString).range(of: "Fix export").location
         XCTAssertEqual((text.string as NSString).substring(with: NSRange(location: at - 2, length: 2)), "\u{FFFC}\u{202F}",
                        "a no-break space: the mark never ends a line alone")
-        XCTAssertNil(text.attribute(.underlineStyle, at: at - 1, effectiveRange: nil))
+        XCTAssertEqual(text.attribute(.underlineStyle, at: at - 1, effectiveRange: nil) as? Int, 0)
         XCTAssertNotNil(text.attribute(.link, at: at - 1, effectiveRange: nil), "the gap still opens the link")
         XCTAssertEqual(text.attribute(.underlineStyle, at: at, effectiveRange: nil) as? Int, NSUnderlineStyle.single.rawValue)
     }

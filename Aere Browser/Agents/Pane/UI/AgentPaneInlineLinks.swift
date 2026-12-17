@@ -685,8 +685,9 @@ enum AgentPaneInlineLinks {
     /// Between a mark and its words: a narrow no-break space (a mark never ends a line without its words), no underline.
     private static func gap(_ attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
         var plain = attributes
-        plain[.underlineStyle] = nil
-        plain[.underlineColor] = nil
+        // Zero and clear, not absent: the text view underlines a link that says nothing about it.
+        plain[.underlineStyle] = 0
+        plain[.underlineColor] = NSColor.clear
         return NSAttributedString(string: "\u{202F}", attributes: plain)
     }
 
