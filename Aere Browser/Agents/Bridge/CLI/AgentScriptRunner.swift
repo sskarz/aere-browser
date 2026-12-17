@@ -7,7 +7,7 @@
 //  its time limit, no private WebKit calls), but in the calling MCP connection's session. The child gets a one-time
 //  script key (`AgentScriptKeys`) in its environment and the code on stdin (never in its argv, which other programs can
 //  read); the bridge lets that key in only in script mode and only from a helper whose parent is Aere itself, and the
-//  key is dropped when the call ends.
+//  key is spent by its one connection (and dropped when the call ends in any case).
 //
 
 import Darwin
@@ -53,8 +53,9 @@ enum AgentScriptRunner {
         var exitCode: Int32
     }
 
-    /// Characters of the child's stdout / stderr kept (the helper caps its own output at 20,000).
-    nonisolated static let maxOutput = 64 * 1024
+    /// Bytes of the child's stdout / stderr kept (the helper caps its own output at 20,000 characters; this is a
+    /// backstop, and a cut says so).
+    nonisolated static let maxOutput = 256 * 1024
 
     /// Runs `code` with the session's rights; the result is the helper's own stdout, stderr and exit code.
     static func run(code: String, timeout: Double, session: any AgentSessionHandle) async -> Outcome {
@@ -80,7 +81,8 @@ enum AgentScriptRunner {
         process.standardOutput = output
         process.standardError = errors
         let exited = AgentScriptExit()
-        process.terminationHandler = { exited.finish($0.terminationStatus) }
+        // A child killed by a signal (the backstop, or the call cancelled) reads as -1: "stopped".
+        process.terminationHandler = { exited.finish($0.terminationReason == .uncaughtSignal ? -1 : $0.terminationStatus) }
         do {
             try process.run()
         } catch {
@@ -108,21 +110,28 @@ enum AgentScriptRunner {
         }
         backstop.cancel()
         let (outData, errData) = await (out, err)
-        return Outcome(output: String(decoding: outData, as: UTF8.self), errors: String(decoding: errData, as: UTF8.self),
-                       exitCode: status)
+        func text(_ data: (Data, Bool)) -> String {
+            String(decoding: data.0, as: UTF8.self) + (data.1 ? "\n… cut: the script printed too much." : "")
+        }
+        if status == -1 {
+            return Outcome(output: text(outData), errors: "Aere stopped the script (its time limit, or the call was cancelled).", exitCode: 1)
+        }
+        return Outcome(output: text(outData), errors: text(errData), exitCode: status)
     }
 
     /// Reads to the end on a thread of its own (blocking reads stay off Swift's cooperative threads); keeps the first
     /// `maxOutput` bytes and drains the rest so the child never blocks on a full pipe.
-    nonisolated private static func read(_ handle: FileHandle) async -> Data {
+    nonisolated private static func read(_ handle: FileHandle) async -> (Data, Bool) {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 var data = Data()
+                var cut = false
                 while true {
                     guard let chunk = try? handle.read(upToCount: 64 * 1024), !chunk.isEmpty else { break }
+                    if data.count + chunk.count > maxOutput { cut = true }
                     if data.count < maxOutput { data.append(chunk.prefix(maxOutput - data.count)) }
                 }
-                continuation.resume(returning: data)
+                continuation.resume(returning: (data, cut))
             }
         }
     }

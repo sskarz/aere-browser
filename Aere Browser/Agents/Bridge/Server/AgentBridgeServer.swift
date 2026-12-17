@@ -299,6 +299,8 @@ final class AgentBridgeClient {
                   let session = AgentScriptKeys.shared.session(forKey: token) else {
                 return refuse("notAllowed", "This script key isn't valid here.", nil)
             }
+            // (Review) One connection per key: the child connects once, so the key is spent now.
+            if let token { AgentScriptKeys.shared.revoke(token) }
             server?.noteHello(mode: modeName, parent: parent, caller: caller, clientID: nil)
             mode = .script
             scriptFixedSession = session

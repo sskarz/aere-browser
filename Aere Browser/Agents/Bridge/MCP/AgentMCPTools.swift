@@ -28,8 +28,9 @@ nonisolated enum AgentMCPTools {
     static let actTool = "browser_act"
     /// What `tools/list` offers (the 21 above answer `tools/call` too, unlisted).
     static let listedNames = [scriptTool, actTool]
-    /// `browser_script`'s time limit, seconds (the helper's own default and maximum).
-    static let scriptTimeout: Double = 90
+    /// `browser_script`'s time limit, seconds: under Codex's default 60 s MCP tool timeout (the helper's own default,
+    /// from a shell, is 90).
+    static let scriptTimeout: Double = 50
     static let maxScriptTimeout: Double = 600
 
     /// The two listed browser tools.
@@ -42,7 +43,7 @@ nonisolated enum AgentMCPTools {
                     + "aere.fill({ref: value}), aere.find(words), aere.wait(\"text\", \"Done\"), … Calls return text and "
                     + "throw on failure. Only what you print() or return comes back, so filter page text in the script.",
                 "inputSchema": ["type": "object",
-                                "properties": ["code": string, "timeout": ["type": "number", "description": "seconds, default 90"]] as [String: Any],
+                                "properties": ["code": string, "timeout": ["type": "number", "description": "seconds, default 50"]] as [String: Any],
                                 "required": ["code"]] as [String: Any],
                 "annotations": ["readOnlyHint": false, "destructiveHint": true, "openWorldHint": true],
             ],
