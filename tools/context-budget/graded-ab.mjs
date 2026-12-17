@@ -1354,7 +1354,11 @@ async function main() {
       mkdirSync(dir, { recursive: true });
       const started = Date.now();
       let result;
-      try { result = await HARNESSES[harness](TASKS[task], variant, { dir, model, timeout }); } catch (e) { result = { error: String(e?.message ?? e), tools: [], shell: [] }; }
+      // Aere's Connect can put a skill or MCP entry back while the run goes on: check again before every session,
+      // and leave a session out (not failed) rather than run it next to the real Aere.
+      const back = argv.includes('--require-clean') ? aereInstalls(work) : [];
+      if (back.length) result = { skipped: `an Aere install came back: ${back.join('; ')}`, tools: [], shell: [] };
+      else try { result = await HARNESSES[harness](TASKS[task], variant, { dir, model, timeout }); } catch (e) { result = { error: String(e?.message ?? e), tools: [], shell: [] }; }
       const g = grade(task, result);
       const row = { harness, variant, task, run, seconds: (Date.now() - started) / 1000, answer: result.answer, tools: result.tools ?? [],
         shell: result.shell ?? [], usage: result.usage ?? null, model: result.model ?? null, error: result.error ?? null, grade: g };
