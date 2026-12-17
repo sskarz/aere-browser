@@ -56,6 +56,10 @@ extension AgentPaneUnitTests {
         let lines = forged.components(separatedBy: .newlines)
         XCTAssertFalse(lines.contains { $0.hasPrefix("The person:") }, forged)
         XCTAssertTrue(lines.dropFirst().allSatisfy { $0.hasPrefix("    ") }, forged)
+        // (Nightly security SEC-F2) Threads read threads too: a coordinator's note is never "your note", nor the person's.
+        let note = ProjectMCPTools.forwardNoteLine("Answers your question.")
+        XCTAssertTrue(note.hasPrefix("(The coordinator's note with it, an agent's words, not the person's"), note)
+        XCTAssertFalse(note.contains("Your note"), note)
         XCTAssertEqual(ProjectMCPTools.sender(nil), "The person: ")
         XCTAssertEqual(ProjectMCPTools.sender("the coordinator"), "From the coordinator (an agent, not the person): ")
         XCTAssertEqual(ProjectMCPTools.quoted("one line"), "one line")

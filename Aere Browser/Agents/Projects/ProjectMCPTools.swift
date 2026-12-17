@@ -616,6 +616,12 @@ enum ProjectMCPTools {
         return AgentPaneChat.isAgentSource(from) ? "From \(from) (an agent, not the person): " : "From \(from): "
     }
 
+    /// (Nightly security SEC-F2) The coordinator's note with a forwarded message, as read_thread shows it. Coordinator and
+    /// threads both read it, so it says whose words they are rather than "your note".
+    static func forwardNoteLine(_ note: String) -> String {
+        "(The coordinator's note with it, an agent's words, not the person's; the person didn't see it: " + note + ")"
+    }
+
     /// (Nightly SEC-C2) A message's text with every line after the first indented, so no text in it can start a line
     /// of its own (a forged "The person: …").
     static func quoted(_ text: String) -> String {
@@ -632,7 +638,7 @@ enum ProjectMCPTools {
             }
             let count = min(maxReadEntries, max(1, (arguments["last"] as? NSNumber)?.intValue ?? 10))
             let lines = record.entries.filter { $0.type != "card" }.suffix(count).map { entry -> String in
-                let line = entry.type == "user" ? sender(entry.from) + quoted(entry.text)
+                let line = entry.type == "user" ? sender(entry.from) + quoted(entry.text) + (entry.note.map { "\n    " + forwardNoteLine(quoted($0)) } ?? "")
                     : entry.type == "agent" ? "\(AereAgent(kind: record.kind).displayName): " + quoted(entry.text) : "(\(quoted(entry.text)))"
                 return line.count > maxEntryCharacters ? String(line.prefix(maxEntryCharacters)) + " …(shortened)" : line
             }
@@ -653,7 +659,8 @@ enum ProjectMCPTools {
             case .user(let message, _):
                 line = sender(entry.from) + quoted(message)
                 // (2026-12-17) The coordinator's own note with a forward: its words, never the person's.
-                if let note = entry.note { line += "\n    (Your note with it, which only its agent saw: " + quoted(note) + ")" }
+                // (Nightly security SEC-F2) Threads call read_thread too: the note is named by who wrote it, not "your".
+                if let note = entry.note { line += "\n    " + forwardNoteLine(quoted(note)) }
             case .agent(let message): line = "\(thread.choice.displayName): " + quoted(message)
             case .activity(let activity): line = "(\(quoted(activity.summary)))"
             case .notice(let message, _): line = "Aere: " + quoted(message)
