@@ -610,10 +610,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         // Its page goes as with ⌘W, so it is asked as ⌘W does.
         guard let tab = item.tab as? WebKitTab, !LeavePageGate.tabsThatMayAsk([tab]).isEmpty else { return archiveNow() }
-        tabsAskedToDelete = [WeakTab(tab: tab)]
+        tabsAskedToDelete.append(WeakTab(tab: tab))
         LeavePageGate.askToDelete([(tab, { [weak self] in _ = self?.reveal(itemID: id) })],
                                   while: { [weak self] in self?.isClosingWindow == false }) { [weak self] answer in
-            self?.tabsAskedToDelete = []
+            self?.tabsAskedToDelete.removeAll { $0.tab == nil || $0.tab === tab }
             if answer == .leave { archiveNow() }
         }
     }
@@ -637,10 +637,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         guard canDelete(item), place(of: item) == asking, before.isSuperset(of: contents(of: id)) else { return sayItWasKept(id) }
         let tabs = LeavePageGate.tabsThatMayAsk(([item] + workspace.itemsInside(folder: id)).compactMap { $0.tab as? WebKitTab })
         guard let tab = tabs.first(where: { tab in asked.last { $0.tab === tab }?.isSettled != true }) else { return deleteNow(id) }
-        tabsAskedToDelete = [WeakTab(tab: tab)]
+        tabsAskedToDelete.append(WeakTab(tab: tab))
         LeavePageGate.askToDelete([(tab, { [weak self] in _ = self?.reveal(itemID: tab.id) })],
                                   while: { [weak self] in self?.isClosingWindow == false }) { [weak self] answer in
-            self?.tabsAskedToDelete = []
+            self?.tabsAskedToDelete.removeAll { $0.tab == nil || $0.tab === tab }
             switch answer {
             case .leave: self?.askThenDelete(id, at: asking, holding: before, asked: asked + [AskedTab(tab: tab)])
             case .gone: self?.sayItWasKept(id)
@@ -649,19 +649,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
     }
 
-    /// A page that may go, as it was when it said so. It is asked again when it put up another question since (one that hung
-    /// wakes up) or the person typed in it.
+    /// A page that may go, as it was when it said so. It is asked again when another question of its came on screen since (one
+    /// that hung wakes up) or the person typed in it. (Questions nobody saw don't count: two slow pages would go on forever.)
     private struct AskedTab {
         let tab: WebKitTab
-        let asks: Int
+        let questions: Int
         let at = ProcessInfo.processInfo.systemUptime
 
         init(tab: WebKitTab) {
             self.tab = tab
-            asks = tab.beforeUnloadAsks
+            questions = tab.leaveQuestionsShown
         }
 
-        var isSettled: Bool { tab.beforeUnloadAsks == asks && ((tab.webView as? AereWebView)?.lastUserInputAt ?? 0) <= at }
+        var isSettled: Bool { tab.leaveQuestionsShown == questions && ((tab.webView as? AereWebView)?.lastUserInputAt ?? 0) <= at }
     }
 
     /// What a folder holds, without a feed's rows: those come and go by themselves.
@@ -683,7 +683,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     private func place(of item: SidebarItem) -> [AnyHashable] { [item.section, item.spaceID, item.profileID] }
 
     private struct WeakTab { weak var tab: WebKitTab? }
-    /// The page a Delete or Archive Tab of this window is asking.
+    /// The pages a Delete or Archive Tab of this window is asking.
     private var tabsAskedToDelete: [WeakTab] = []
 
     private func deleteNow(_ id: UUID) {
@@ -2455,8 +2455,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 self?.dismissOverlay()
             }
         }
-        card.onSave = { css, js, enabled in
-            library.save(origin: origin, profileID: profileID, css: css, js: js, isEnabled: enabled)
+        // Only what was changed here: the Touch-up may have been changed or deleted elsewhere while the card was open.
+        let save = { [weak card] (evenUntouched: Bool) in
+            guard let card else { return }
+            let typedCSS = card.cssBox.text != opened?.css ?? "", typedJS = card.jsBox.text != opened?.js ?? ""
+            let isOn = card.enabledToggle.isOn, flipped = isOn != opened?.isEnabled ?? true
+            guard evenUntouched || typedCSS || typedJS else { return }
+            let now = library.boost(origin: origin, profileID: profileID)
+            let css = typedCSS ? card.cssBox.text : now?.css ?? "", js = typedJS ? card.jsBox.text : now?.js ?? ""
+            guard now != nil || !css.isEmpty || !js.isEmpty else { return }
+            library.save(origin: origin, profileID: profileID, css: css, js: js, isEnabled: flipped ? isOn : now?.isEnabled ?? isOn)
+        }
+        card.onSave = { _, _, _ in
+            save(true)
             finish()
         }
         card.onToggle = { enabled in
@@ -2467,21 +2478,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             if let boost = library.boost(origin: origin, profileID: profileID) { self?.deleteTouchUp(boost) }
         }
         // What was typed is never dropped on the way to the list or to the page.
-        let saveEdits = { [weak card] in
-            guard let card else { return }
-            // Only what was typed here: the Touch-up may have been changed or deleted elsewhere while the card was open.
-            let typedCSS = card.cssBox.text != opened?.css ?? "", typedJS = card.jsBox.text != opened?.js ?? ""
-            guard typedCSS || typedJS else { return }
-            let now = library.boost(origin: origin, profileID: profileID)
-            library.save(origin: origin, profileID: profileID, css: typedCSS ? card.cssBox.text : now?.css ?? "",
-                         js: typedJS ? card.jsBox.text : now?.js ?? "", isEnabled: now?.isEnabled ?? card.enabledToggle.isOn)
-        }
         card.onShowAll = { [weak self] in
-            saveEdits()
+            save(false)
             self?.showTouchUps(focusing: library.boost(origin: origin, profileID: profileID)?.id)
         }
         card.onZap = { [weak self, weak tab] in
-            saveEdits()
+            save(false)
             self?.dismissOverlay()
             guard let tab else { return }
             services.pickElement(in: tab) { selector in

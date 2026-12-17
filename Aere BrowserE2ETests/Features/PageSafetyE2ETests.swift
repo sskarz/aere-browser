@@ -183,6 +183,7 @@ final class PageSafetyE2ETests: AereE2ETestCase {
         try await scenario("changed while a delete asks") { try await caseChangedWhileDeleteAsks() }
         try await scenario("folder: leave, then stay") { try await caseFolderLeaveThenStay() }
         try await scenario("folder: put in, asked again") { try await caseFolderChangesWhileDeleteAsks() }
+        try await scenario("folder: two slow pages nobody touched") { try await caseSlowUntouchedPagesGo() }
         try await scenario("window closed while a delete asks") { try await caseWindowClosesWhileDeleteAsks() }
         try await scenario("delete from the keyboard, with ⌘W, archive") { try await caseOtherWaysToDeleteAsk() }
         try await scenario("reload and navigation ask") { try await caseReloadAndNavigationAsk() }
@@ -306,6 +307,15 @@ final class PageSafetyE2ETests: AereE2ETestCase {
         XCTAssertFalse(unpinned.isClosed)
         XCTAssertEqual(browser.selectedItemID, unpinned.id)
         XCTAssertTrue(browser.undoToasts.isEmpty)
+
+        // Its page crashes under the question: nobody said Leave, nor Stay.
+        let crashed = try await askingPinnedTab(in: window)
+        try chooseMenuItem("aere.menu.deleteTab", for: .item(crashed.id), in: browser)
+        await waitForLeaveQuestion(in: window, "crashed")
+        try await crash(crashed)
+        let told = await waitUntil(timeout: 5) { browser.rootView.pageNotice.message?.hasSuffix("changed, so it was kept.") == true }
+        XCTAssertTrue(told)
+        XCTAssertEqual(workspace.items[crashed.id]?.section, .pinned)
     }
 
     /// Two pages with typing in one folder: both are asked, and one Stay keeps all of it.
@@ -387,6 +397,41 @@ final class PageSafetyE2ETests: AereE2ETestCase {
         await waitForLeaveQuestion(false, in: window, "first again")
         XCTAssertEqual(workspace.itemsInside(folder: folder.id).count, 2)
         XCTAssertFalse(early.isClosed || late.isClosed)
+    }
+
+    /// Two pages that answer just after WebKit stopped waiting for them, in which nobody typed: both answers come late and
+    /// unseen. The folder goes after one round, however late they are.
+    private func caseSlowUntouchedPagesGo() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        fixtureServer.registerRoute("/slow-unload") { _ in
+            .html("""
+            <!doctype html><title>Slow</title><script>
+            addEventListener('beforeunload', e => {
+                const end = performance.now() + Number(new URLSearchParams(location.search).get('ms'));
+                while (performance.now() < end) {}
+                e.preventDefault(); e.returnValue = 'x';
+            });
+            </script>
+            """)
+        }
+        let browser = try browser, workspace = browser.workspace
+        for late in [40, 60, 75, 90, 120, 200] {
+            let folder = workspace.newFolder(in: browser.currentSpace, containing: nil, name: "Trips")
+            var tabs: [WebKitTab] = []
+            for _ in 0..<2 {
+                let opened = try await openTabAndWait(fixtureURL("/slow-unload?ms=\(late)"))
+                let tab = try XCTUnwrap(opened as? WebKitTab)
+                workspace.pin(tab.id)
+                workspace.move(tab.id, to: .pinned, parentID: folder.id, index: nil, in: browser.currentSpace)
+                tabs.append(tab)
+            }
+            try chooseMenuItem("aere.menu.deleteFolder", for: .item(folder.id), in: browser)
+            let gone = await waitUntil(timeout: 8) { workspace.items[folder.id] == nil }
+            XCTAssertTrue(gone, "\(late) ms")
+            XCTAssertEqual(tabs.map(\.closeRequestsAsked), [1, 1], "\(late) ms")
+            XCTAssertEqual(tabs.map(\.leaveQuestionsShown), [0, 0], "\(late) ms")
+            XCTAssertNil(driver.findView(identifier: "aere.leavePagePrompt", in: window))
+        }
     }
 
     /// The window that asks is closed, another one shows the same tabs: the question comes down and nothing is deleted.

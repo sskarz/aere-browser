@@ -140,6 +140,22 @@ final class TouchUpsE2ETests: AereE2ETestCase {
         XCTAssertEqual(saved?.css, "h1 { color: blue; }")
         XCTAssertEqual(saved?.js, "")
 
+        // Save merges the same way: switched off elsewhere stays off, unless the switch was pressed in this card.
+        for flips in [false, true] {
+            library.save(origin: record.origin, profileID: record.profileID, css: "h1 { color: red; }", js: "")
+            browser.dismissOverlay()
+            browser.run(.boosts)
+            let card = try XCTUnwrap(browser.rootView.overlay?.card as? BoostsCard)
+            card.cssBox.text = "h1 { color: green; }"
+            library.save(origin: record.origin, profileID: record.profileID, css: "h1 { color: red; }", js: "let new = 1", isEnabled: flips)
+            if flips { XCTAssertTrue(driver.pressElement(identifier: "aere.boostsToggle", in: window)) }
+            XCTAssertTrue(driver.pressElement(identifier: "aere.boostsSaveButton", in: window))
+            let merged = library.boost(origin: record.origin, profileID: record.profileID)
+            XCTAssertEqual(merged?.css, "h1 { color: green; }")
+            XCTAssertEqual(merged?.js, "let new = 1")
+            XCTAssertEqual(merged?.isEnabled, false)
+        }
+
         // Zap leaves a Touch-up that is off, off.
         library.save(origin: record.origin, profileID: record.profileID, css: "h1 { color: red; }", js: "", isEnabled: false)
         XCTAssertFalse(library.addZapRule("#ad", origin: record.origin, profileID: record.profileID).isEnabled)

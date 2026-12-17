@@ -151,7 +151,11 @@ extension WebKitTab {
 
     /// Whoever asked for this tab to close is gone: its "Leave this page?" comes down, and the tab stays.
     func withdrawCloseQuestion() {
-        guard pendingCloseRequest != nil, state.pendingPrompt?.kind == .beforeUnload else { return }
+        guard let request = pendingCloseRequest, state.pendingPrompt?.kind == .beforeUnload else { return }
+        // As Stay: a quit that waits for the same answer must not take the page along.
+        pendingCloseRequest = nil
+        awaitingTryClose = false
+        request.finish(.stay)
         cancelPendingPrompt()
     }
 
@@ -190,20 +194,22 @@ extension WebKitTab {
                            message: "Changes you made may not be saved.") { [weak self] leave, _ in
             guard let self else { return completionHandler(leave) }
             self.finishPrompt(prompt)
+            // Without the person's answer (the tab closed, its page crashed) it isn't Stay.
+            let answer: LeaveAnswer = leave ? .leave : self.isClosed || !prompt.wasAnswered ? .gone : .stay
             if let request, self.pendingCloseRequest === request {
                 self.pendingCloseRequest = nil
                 // No more `webViewDidClose` after Stay; after Leave it still comes and is swallowed (`awaitingTryClose`).
                 if !leave { self.awaitingTryClose = false }
-                request.finish(leave ? .leave : self.isClosed ? .gone : .stay)
+                request.finish(answer)
             }
             // (Decisions 2026-12-13) A quit that joined this question (reload / navigation) goes on after Leave, or when
             // the question went without the person's answer (the tab closed, its page crashed); only Stay cancels it.
             let waiters = self.leaveAnswerWaiters
             self.leaveAnswerWaiters = []
-            let answer: LeaveAnswer = leave ? .leave : self.isClosed || !prompt.wasAnswered ? .gone : .stay
             for waiter in waiters { waiter(answer) }
             completionHandler(leave)
         }
+        leaveQuestionsShown += 1
         present(prompt)
     }
 }

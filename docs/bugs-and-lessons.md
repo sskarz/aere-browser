@@ -5630,3 +5630,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `LeaveAnswer`, `LeavePageGate.askToDelete`, `BrowserWindowController.askThenDelete`.
 - **Fix / Mitigation:** The answer says which of the two it was, and Delete looks again at what it is about before it deletes. Lesson: "the question went away" is not a yes.
 - **Verification:** `PageSafetyE2ETests.testLeavePagePrompt` ("changed while a delete asks", "folder: leave, then stay").
+
+### 2229. Deleting a folder of slow pages never ended (2026-12-16)
+- **Area:** Sidebar, Leave this page?
+- **Symptom:** Delete Folder with two pages whose `beforeunload` handlers take about 60 ms, nobody having typed in them: nothing on screen, and the folder stayed. (Found in review, never released.)
+- **Root Cause:** A page that asked again after its Leave is asked once more, and "asked again" counted every question WebKit put, also those Aere answers unseen. A handler that finishes just after its page was let go counted as one, so the two pages kept each other going.
+- **Files / Symbols:** `WebKitTab.leaveQuestionsShown`, `BrowserWindowController.askThenDelete`.
+- **Fix / Mitigation:** Only questions that came on screen count. Lesson: a loop that repeats "until nothing changed" must look at what the person can see or do, never at a counter the loop itself moves.
+- **Verification:** `PageSafetyE2ETests.testLeavePagePrompt` ("folder: two slow pages nobody touched").
