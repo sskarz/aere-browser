@@ -233,7 +233,7 @@ nonisolated enum ProjectMemoryStore {
             .contentModificationDate
         let signed = meta.flatMap { $0.digest == digest(text) ? $0 : nil }
         return Note(file: name, name: front?.name ?? String(name.dropLast(3)), description: front?.description ?? "",
-                    isRule: signed?.isRule ?? false, bytes: text.utf8.count, by: signed?.by,
+                    isRule: meta?.isRule ?? false, bytes: text.utf8.count, by: signed?.by,
                     at: signed?.at ?? modified ?? Date.distantPast)
     }
 
@@ -286,6 +286,12 @@ nonisolated enum ProjectMemoryStore {
     static let frontMatterExample = "---\nname: Release flow\ndescription: How betas are released; read before release work\n---"
 
     /// The line the index gets for a note.
+    /// (Review) Whether an index line is the one that links `file` (its first link; a description can't count).
+    static func indexLine(_ line: String, links file: String) -> Bool {
+        guard line.hasPrefix("- ["), let link = line.range(of: "](") else { return false }
+        return line[link.upperBound...].hasPrefix(file + ")")
+    }
+
     static func indexLine(file: String, front: FrontMatter) -> String {
         // (Review) Brackets in a name can't make the line point at another note.
         let name = front.name.replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")")
@@ -484,7 +490,7 @@ nonisolated enum ProjectMemoryStore {
             // The index gets the note's line (unless it already names the file).
             let index = read(indexName, in: root) ?? "# Project memory\n"
             var newIndex: String?
-            if !index.contains("(\(name))") {
+            if !index.components(separatedBy: "\n").contains(where: { indexLine($0, links: name) }) {
                 let joined = (index.isEmpty || index.hasSuffix("\n") ? index : index + "\n") + indexLine(file: name, front: front) + "\n"
                 if let problem = indexProblem(joined) {
                     return .failure(ProjectMemoryRefusal("MEMORY.md is full, so the note wasn't saved. " + problem))
@@ -536,6 +542,16 @@ nonisolated enum ProjectMemoryStore {
             var meta = Self.meta(in: root)
             if file == indexName {
                 if let problem = indexProblem(text) { return .failure(ProjectMemoryRefusal(problem)) }
+                // (Review) A rule's line stays in the index: only the person changes or removes a rule.
+                if !by.isPerson {
+                    let before = current.components(separatedBy: "\n"), after = text.components(separatedBy: "\n")
+                    for (ruleFile, entry) in meta.files where entry.isRule
+                        && before.contains(where: { indexLine($0, links: ruleFile) })
+                        && !after.contains(where: { indexLine($0, links: ruleFile) }) {
+                        return .failure(ProjectMemoryRefusal("That edit drops the index line of /memories/\(ruleFile), the "
+                                                             + "person's rule: only the person changes or removes a rule."))
+                    }
+                }
                 do {
                     try keepVersion(of: file, text: current, by: meta.files[file]?.by, in: root, now: now)
                     try write(text, to: file, in: root)
@@ -567,7 +583,15 @@ nonisolated enum ProjectMemoryStore {
             do {
                 try keepVersion(of: file, text: current, by: signed?.by, in: root, now: now)
                 try write(text, to: file, in: root)
-                if let newIndex { try write(newIndex, to: indexName, in: root) }
+                if let newIndex {
+                    do {
+                        try write(newIndex, to: indexName, in: root)
+                    } catch {
+                        // (Review) Nothing saved means nothing saved: the note goes back as it was.
+                        try? write(current, to: file, in: root)
+                        throw error
+                    }
+                }
             } catch { return .failure(writeRefusal(error)) }
             sign(file, text: text, by: by, isRule: front.isRule && (by.isPerson || isPersonQuote(front.source, personTexts: personTexts)),
                  meta: &meta, now: now)
@@ -594,7 +618,7 @@ nonisolated enum ProjectMemoryStore {
             var newIndex: String?
             if let index = read(indexName, in: root) {
                 let lines = index.components(separatedBy: "\n")
-                let kept = lines.filter { !$0.contains("](\(file))") }
+                let kept = lines.filter { !indexLine($0, links: file) }
                 if kept.count != lines.count { newIndex = kept.joined(separator: "\n") }
             }
             // (Review) The index first, then the note: a failure part way leaves both as they were.
@@ -634,7 +658,8 @@ nonisolated enum ProjectMemoryStore {
                 return .failure(ProjectMemoryRefusal(problem))
             }
             let signed = current.flatMap { text in meta.files[file].flatMap { $0.digest == digest(text) ? $0 : nil } }
-            let isRule = file != indexName && (asRule ?? signed?.isRule ?? false)
+            // (Review) A rule edited in Finder is still the person's rule.
+            let isRule = file != indexName && (asRule ?? meta.files[file]?.isRule ?? false)
             do {
                 if let current { try keepVersion(of: file, text: current, by: signed?.by, in: root, now: now) }
                 try write(text, to: file, in: root)
@@ -713,7 +738,8 @@ nonisolated enum ProjectMemoryStore {
         // (Review) Always after the newest kept copy, so two saves in one millisecond still come back in order.
         var at = now
         let kept = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).compactMap(version)
-        if let latest = kept.map(\.at).max(), latest >= at { at = latest.addingTimeInterval(0.0015) }
+        // Stamps keep milliseconds, so anything within one of the newest would share (or overwrite) its file name.
+        if let latest = kept.map(\.at).max(), at < latest.addingTimeInterval(0.001) { at = latest.addingTimeInterval(0.0015) }
         let url = folder.appendingPathComponent("\(stampFormatter.string(from: at))~\(who).md")
         try Data(text.utf8).write(to: url, options: .atomic)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)

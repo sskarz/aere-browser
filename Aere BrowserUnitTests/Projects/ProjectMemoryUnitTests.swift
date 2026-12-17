@@ -147,8 +147,22 @@ final class ProjectMemoryUnitTests: AereUnitTestCase {
         XCTAssertTrue(refusal(ProjectMemoryStore.replace("review.md", old: "type: rule\n", new: "", by: coordinator, in: root))
             .contains("only the person changes it"))
         XCTAssertTrue(refusal(ProjectMemoryStore.delete("review.md", by: coordinator, in: root)).contains("only the person"))
+        XCTAssertEqual(ProjectMemoryStore.note("review.md", in: root)?.note.isRule, true)
+        // (Review) Nor drop the rule's index line.
+        let line = ProjectMemoryStore.indexLine(file: "review.md", front: try XCTUnwrap(ProjectMemoryStore.frontMatter(rule)))
+        XCTAssertTrue(refusal(ProjectMemoryStore.replace("MEMORY.md", old: line + "\n", new: "", by: coordinator, in: root))
+            .contains("the person's rule"))
         _ = try ProjectMemoryStore.delete("review.md", by: .person, in: root).get()
         XCTAssertNil(ProjectMemoryStore.read("review.md", in: root))
+    }
+
+    func testAnIndexLineIsMatchedByItsOwnLinkOnly() throws {
+        _ = try create("a.md", note("Alpha", "Goes with [b](b.md) too")).get()
+        _ = try create("b.md", note("Beta", "The second note")).get()
+        _ = try ProjectMemoryStore.delete("b.md", by: coordinator, in: root).get()
+        let index = try XCTUnwrap(ProjectMemoryStore.read("MEMORY.md", in: root))
+        XCTAssertTrue(index.contains("](a.md)"), index)
+        XCTAssertFalse(index.contains("](b.md): The second note"), index)
     }
 
     func testASecretCantBeBuiltOverTwoSaves() throws {
