@@ -166,9 +166,9 @@ nonisolated public enum AgentACPSignIn {
                 if let meta {
                     // The older form names the whole command. It must be a program file (never a shell line); the agent
                     // already runs with the person's full trust, so the program it names for its own sign-in is its own.
-                    guard let args = stringArray(meta["args"] ?? [String]()), let command = meta["command"] as? String,
-                          command.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: command) else { continue }
-                    kind = .command(executable: URL(fileURLWithPath: command), arguments: args)
+                    guard let args = stringArray(meta["args"] ?? [String]()), let named = meta["command"] as? String,
+                          let command = program(named, launch: launch) else { continue }
+                    kind = .command(executable: command, arguments: args)
                 } else {
                     kind = .agent
                 }
@@ -192,6 +192,17 @@ nonisolated public enum AgentACPSignIn {
         let email = (chosen["email"] as? String).map(AgentChatText.line).flatMap { $0.isEmpty ? nil : String($0.prefix(120)) }
         if label.isEmpty { return email.map { AgentSignInAccount(label: $0, email: nil) } }
         return AgentSignInAccount(label: String(label.prefix(80)), email: email == label ? nil : email)
+    }
+
+    /// The program an older `terminal-auth` names: an absolute path to a program file, or the bare name of the agent's own
+    /// program (`copilot`), which is the program its chats run. Anything else (a shell line, another name) is refused.
+    static func program(_ named: String, launch: AgentChatLaunch) -> URL? {
+        if named.hasPrefix("/") {
+            return FileManager.default.isExecutableFile(atPath: named) ? URL(fileURLWithPath: named) : nil
+        }
+        guard !named.isEmpty, !named.contains("/"), named == launch.executable.lastPathComponent,
+              FileManager.default.isExecutableFile(atPath: launch.executable.path) else { return nil }
+        return launch.executable
     }
 
     /// Text arguments only, at most 32, each a short line without NUL (a list with anything else is refused whole).
@@ -232,12 +243,15 @@ actor AgentSignInConnection {
     private let channel = AgentRPCChannel(sendsVersionMember: true)
     private var consumer: Task<Void, Never>?
     private var started = false
+    /// Closed (a cancel can arrive before `start`): nothing starts after that.
+    private var closed = false
 
     init(launch: AgentChatLaunch) {
         self.launch = launch
     }
 
     func start() throws {
+        if closed { throw AgentSignInError.cancelled }
         guard !started else { return }
         started = true
         try channel.start(launch)
@@ -301,6 +315,7 @@ actor AgentSignInConnection {
     }
 
     func close() async {
+        closed = true
         channel.failAll(AgentChatError.closed)
         await channel.close()
         consumer?.cancel()
@@ -344,8 +359,9 @@ nonisolated public final class AgentLoginCommand: @unchecked Sendable {
     }
 
     deinit {
+        let (pump, watch) = lock.withLock { (self.pump, stderrWatch) }
         pump?.cancel()
-        stderrWatch?.cancel()
+        watch?.cancel()
         continuation.finish()
     }
 
@@ -353,7 +369,7 @@ nonisolated public final class AgentLoginCommand: @unchecked Sendable {
     public func start() throws {
         try process.start(launch)
         let items = process.items
-        pump = Task.detached { [weak self] in
+        let pump = Task.detached { [weak self] in
             for await item in items {
                 guard let self else { return }
                 switch item {
@@ -364,12 +380,16 @@ nonisolated public final class AgentLoginCommand: @unchecked Sendable {
             }
         }
         // Some programs print the address on stderr: look there too, a few times a second, while it runs.
-        stderrWatch = Task.detached { [weak self] in
+        let watch = Task.detached { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(300))
                 guard let self, !self.process.hasExited else { return }
                 for line in self.process.stderrTail.split(separator: "\n").suffix(20) { self.read(String(line), keepLine: false) }
             }
+        }
+        lock.withLock {
+            self.pump = pump
+            stderrWatch = watch
         }
     }
 
@@ -428,7 +448,7 @@ nonisolated public final class AgentLoginCommand: @unchecked Sendable {
     }
 
     private func exited(_ status: Int32?) {
-        stderrWatch?.cancel()
+        lock.withLock { stderrWatch }?.cancel()
         let waiters: [CheckedContinuation<Int32?, Never>] = lock.withLock {
             exitStatus = .some(status)
             defer { exitWaiters.removeAll() }

@@ -219,6 +219,12 @@ class Handler(BaseHTTPRequestHandler):
                     ATTEMPTS[attempt] = {"integration": integration, "polls": 0, "status": "pending",
                                          "method": body.get("methodID"), "answer": body.get("answer")}
                 oc_log("BODY " + json.dumps(body, sort_keys=True))
+                if integration == "redirects":
+                    self.send_response(302)
+                    self.send_header("Location", "/api/credential")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 if integration == "code-plan":
                     return self.reply(200, {"attemptID": attempt, "url": "https://fake.example.test/device",
                                             "instructions": "Enter code WXYZ-9876 on the page", "mode": "code", "time": {}})

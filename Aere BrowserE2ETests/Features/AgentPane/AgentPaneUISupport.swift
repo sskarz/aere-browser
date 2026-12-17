@@ -582,7 +582,7 @@ struct PaneRig {
 }
 
 enum AgentPaneUIFixtures {
-    static let pageHTML = """
+    nonisolated static let pageHTML = """
     <!doctype html><html><head><meta charset="utf-8"><title>Pane Fixture</title></head><body>
     <h1>Pane Fixture</h1><p id="para">The quick brown fox reads the agent pane fixture.</p>
     <form><label>Password <input id="pw" type="password" autocomplete="current-password"></label>
@@ -592,7 +592,7 @@ enum AgentPaneUIFixtures {
     </body></html>
     """
 
-    static let agentPageHTML = """
+    nonisolated static let agentPageHTML = """
     <!doctype html><html><head><meta charset="utf-8"><title>Agent Work</title><style>
     html,body{margin:0;height:100%;background:#1E60E0}</style></head><body>
     <span id="load-token"></span>

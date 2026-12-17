@@ -79,6 +79,7 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
     private let session: URLSession
     private let lock = NSLock()
     private var base: URL?
+    private var closed = false
     private var drain: Task<Void, Never>?
 
     /// `program` is OpenCode (the copy the chat would run), with `environment` (the person's, as for the chat).
@@ -97,7 +98,8 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
         configuration.connectionProxyDictionary = [:]   // 127.0.0.1 only: never through a proxy
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
-        session = URLSession(configuration: configuration)
+        // Never follow a redirect: it could carry the request (and its password) away from 127.0.0.1.
+        session = URLSession(configuration: configuration, delegate: OpenCodeNoRedirects(), delegateQueue: nil)
     }
 
     deinit { session.invalidateAndCancel() }
@@ -134,12 +136,20 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
             await close()
             throw OpenCodeSignInError.couldNotStart("OpenCode didn't start its sign-in service.")
         }
-        lock.withLock { base = found }
         // The rest of what it prints is read and dropped (a full pipe would stall it).
-        drain = Task.detached { for await _ in items {} }
+        let drain = Task.detached { for await _ in items {} }
+        lock.withLock {
+            base = found
+            self.drain = drain
+        }
     }
 
+    /// Ends the server. Requests after this are refused here (never sent on the ended session).
     public func close() async {
+        let drain: Task<Void, Never>? = lock.withLock {
+            closed = true
+            return self.drain
+        }
         session.invalidateAndCancel()
         await process.close()
         drain?.cancel()
@@ -197,7 +207,8 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
     /// One request; the answer's `data` member (or nil for 204). Never sent anywhere but the server's 127.0.0.1 port.
     private func send(_ method: String, _ segments: [String], body: [String: Any]? = nil) async throws -> Any? {
         guard segments.first == "api", segments.count >= 2, segments[1] == "integration", segments.allSatisfy(Self.isSafeSegment),
-              let base = lock.withLock({ base }) else {
+              let base = lock.withLock({ closed ? nil : base }) else {
+            if lock.withLock({ closed }) { throw AgentSignInError.cancelled }
             throw OpenCodeSignInError.badResponse("Aere refused an unexpected request.")
         }
         var url = base
@@ -227,7 +238,7 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
         guard (200..<300).contains(status) else {
             // A route this OpenCode doesn't have (its web app answers 404 or HTML) = too old for this sign-in.
             if status == 404 || status == 405 || object == nil { throw OpenCodeSignInError.unsupported }
-            let message = ((object as? [String: Any])?["message"] as? String).map(AgentChatText.line) ?? "HTTP \(status)"
+            let message = ((object as? [String: Any])?["message"] as? String).map(AgentChatText.line) ?? "OpenCode answered with error \(status)."
             throw OpenCodeSignInError.badResponse(String(message.prefix(200)))
         }
         guard let wrapper = object as? [String: Any] else { throw OpenCodeSignInError.unsupported }
@@ -294,5 +305,14 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
         case "expired"?: return .expired
         default: return .pending
         }
+    }
+}
+
+/// Refuses every redirect (the sign-in service is only ever asked on 127.0.0.1).
+nonisolated private final class OpenCodeNoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        // The completion-handler form on purpose: Swift 6.4.4 crashes compiling the `async` one here.
+        completionHandler(nil)
     }
 }
