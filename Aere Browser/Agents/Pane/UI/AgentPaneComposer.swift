@@ -68,7 +68,7 @@ final class AgentPaneComposerTextView: NSTextView {
         if modifiers == .control, letter == "x" { return .leader }
         if modifiers == .control, letter == "q" { return .controlQ }
         if modifiers == .control, letter == "u" { return .controlU }
-        if modifiers == .option, event.keyCode == 46 { return .optionM }
+        if modifiers == .option, letter == "m" { return .optionM }
         if event.keyCode == 126, modifiers == .option { return .optionUp }
         if event.keyCode == 126, modifiers.isEmpty, caretOnFirstLine { return .upOnFirstLine }
         return nil

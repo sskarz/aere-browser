@@ -36,6 +36,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(queued)
         XCTAssertEqual(pane.composer.string, "")
         window.layoutIfNeeded()
+        XCTAssertTrue(try paneFind("aere.agentPane.send", in: window).isHidden, "an empty box: only Stop")
         XCTAssertFalse(pane.queueView.isHidden)
         XCTAssertEqual(pane.queueView.rows.map(\.text), ["next please"])
         XCTAssertEqual(pane.queueView.rows.map(\.tag), ["Queued"])

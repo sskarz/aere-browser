@@ -663,9 +663,9 @@ final class AgentPaneController {
         pane.composer.onSubmit = { [weak self] in self?.sendFromComposer() }
         // (2026-12-17) Writing while the agent works: each harness's own keys, and the queued rows' buttons.
         pane.composer.onQueueKey = { [weak self] key in self?.queueKeyPressed(key) ?? false }
-        pane.queueView.onSendNow = { [weak self] _ in self?.chat?.sendQueuedNow() }
+        pane.queueView.onSendNow = { [weak self] id in self?.chat?.sendQueuedNow(id) }
         pane.queueView.onEdit = { [weak self] id in
-            self?.chat?.editQueued(id)
+            if self?.chat?.editQueued(id) == false { NSSound.beep() }
         }
         pane.queueView.onRemove = { [weak self] id in self?.chat?.removeQueued(id) }
         pane.composer.onLeaveDown = { [weak pane] in
@@ -1881,7 +1881,9 @@ final class AgentPaneController {
         let typed = pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
         // Take back: ↑ on the first line (Claude Code, Antigravity, Copilot), ⌥↑ (Codex), ⌃U (OpenCode).
         if key == style.takeBackKey, !chat.personQueue.held.isEmpty {
-            return chat.takeBackQueued() > 0
+            if chat.takeBackQueued() > 0 { return true }
+            NSSound.beep()  // the box can't hold their files
+            return true
         }
         // Send what is queued now (Claude Code's ⌃Return): the draft is queued behind them first.
         if key == style.sendNowKey, chat.isBusy || !chat.personQueue.isEmpty {
@@ -1889,7 +1891,8 @@ final class AgentPaneController {
             chat.sendQueuedNow()
             return true
         }
-        guard chat.acceptsQueuedMessage else { return false }
+        // (Review) The other-way keys only while the agent works: before it, Tab, ⌥M (µ) and ⌃Q do their usual job.
+        guard chat.acceptsQueuedMessage, chat.isBusy else { return false }
         if key == .leader { return style.otherWayKeys.contains(.leaderReturn) }
         guard style.otherWayKeys.contains(key), !typed.isEmpty || !chat.attachments.pending.isEmpty else { return false }
         sendFromComposer(key)
@@ -2031,6 +2034,7 @@ final class AgentPaneController {
             pane.composer.string = ""
             pane.composer.needsDisplay = true
             pane.composerDidChange()
+            refreshSendWhileRunning()
             chipsOn = []
             if picked != nil { pickedSelection = nil }
             refreshChips()
@@ -2052,6 +2056,8 @@ final class AgentPaneController {
         pane.composer.string = ""
         pane.composer.needsDisplay = true
         pane.composerDidChange()
+        // (Review) The box is empty again: Send leaves Stop's side (a programmatic clear doesn't tell the delegate).
+        refreshSendWhileRunning()
         chipsOn = []
         if picked != nil { pickedSelection = nil }
         refreshChips()

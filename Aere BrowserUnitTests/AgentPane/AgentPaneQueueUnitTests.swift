@@ -17,6 +17,9 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         private var sent: [String] = []
         private var steered: [String] = []
         private var steerAnswer: AgentChatSteerOutcome = .joinedTurn
+        private var heldSteers: [CheckedContinuation<AgentChatSteerOutcome, Never>] = []
+        /// Steers get no answer until `answerHeldSteers` (a slow agent).
+        var holdsSteers = false
         let sendsTurnEnded = false
 
         init() { (events, feed) = AsyncStream.makeStream() }
@@ -27,10 +30,16 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
             return try await withCheckedThrowingContinuation { next in lock.withLock { sent.append(text); turn = next } }
         }
         func steer(_ content: [AgentChatContent]) async -> AgentChatSteerOutcome {
-            lock.withLock {
+            let answer: AgentChatSteerOutcome? = lock.withLock {
                 steered.append(Self.text(content))
-                return steerAnswer
+                return holdsSteers ? nil : steerAnswer
             }
+            if let answer { return answer }
+            return await withCheckedContinuation { next in lock.withLock { heldSteers.append(next) } }
+        }
+        func answerHeldSteers(_ outcome: AgentChatSteerOutcome) {
+            let waiting = lock.withLock { defer { heldSteers = [] }; return heldSteers }
+            waiting.forEach { $0.resume(returning: outcome) }
         }
         func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {}
         func cancel() async { end(.success(.cancelled)) }
@@ -179,9 +188,8 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         let chat = await runningChat(.codex, steering: .codexTurnSteer, agent: agent)
         XCTAssertTrue(chat.acceptsQueuedMessage)
         XCTAssertTrue(chat.queue("Use the other file", delivery: .intoTurn))
-        let steered = await until { agent.steers == ["Use the other file"] }
-        XCTAssertTrue(steered)
-        XCTAssertEqual(chat.personQueue.handedOver.count, 1, "on its way, not yet read")
+        let steered = await until { agent.steers == ["Use the other file"] && chat.personQueue.handedOver.count == 1 }
+        XCTAssertTrue(steered, "handed over, not yet read")
         XCTAssertEqual(userTexts(chat), ["First"])
 
         agent.say(.steerRead)
@@ -205,7 +213,7 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertEqual(chat.personQueue.held.count, 1)
 
         agent.say(.toolCall(tool(.inProgress)))
-        let steered = await until { agent.steers == ["Also check the tests"] }
+        let steered = await until { agent.steers == ["Also check the tests"] && chat.personQueue.handedOver.count == 1 }
         XCTAssertTrue(steered)
         agent.say(.toolCallUpdate(tool(.completed)))
         agent.say(.messageChunk("Checking the tests too."))
@@ -245,6 +253,45 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         await settle()
         XCTAssertEqual(agent.prompts, ["First"])
         XCTAssertEqual(userTexts(chat), ["First", "Early steer"])
+    }
+
+    /// (Review) A steer still unanswered when the turn ends is neither shown as read nor lost: once the agent says no turn
+    /// ran, it goes as the next message.
+    func testASteerOnItsWayWhenTheTurnEndsGoesNext() async {
+        let agent = FakeAgent()
+        agent.holdsSteers = true
+        let chat = await runningChat(.codex, steering: .codexTurnSteer, agent: agent)
+        XCTAssertTrue(chat.queue("On its way", delivery: .intoTurn))
+        let asked = await until { agent.steers.count == 1 }
+        XCTAssertTrue(asked)
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        await settle()
+        XCTAssertEqual(userTexts(chat), ["First"], "not shown as read")
+        XCTAssertEqual(chat.personQueue.steering.count, 1)
+        XCTAssertEqual(agent.prompts, ["First"])
+        agent.answerHeldSteers(.noTurnRunning)
+        let sent = await until { agent.prompts == ["First", "On its way"] }
+        XCTAssertTrue(sent)
+    }
+
+    /// (Review) Deleted with a message queued, then Undo: it comes back into the box, said once.
+    func testUndoPutsTheQueueBackIntoTheBox() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.claude, steering: .steeringRequest, agent: agent)
+        chat.queue("Keep me", delivery: .afterTurn)
+        chat.setAside()
+        let stopped = await until { chat.phase == .ready }
+        XCTAssertTrue(stopped)
+        await settle()
+        XCTAssertEqual(agent.prompts, ["First"])
+        chat.takeBack()
+        XCTAssertEqual(chat.takeDraftToRestore()?.text, "Keep me")
+        XCTAssertTrue(chat.personQueue.isEmpty)
+        XCTAssertTrue(notices(chat).contains("Your queued message wasn't sent: the chat was deleted and brought back. It's back in the box."))
+        await settle()
+        XCTAssertEqual(agent.prompts, ["First"])
     }
 
     /// The agent refused the steer: the message waits for the turn's end instead, nothing lost.

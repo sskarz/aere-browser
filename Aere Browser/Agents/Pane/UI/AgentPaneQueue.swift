@@ -166,6 +166,8 @@ struct AgentPaneQueuedMessage: Equatable, Identifiable {
     enum State: Equatable {
         /// Aere holds it: it can still be taken back, edited or removed.
         case held
+        /// (Review) On its way to the agent: the steer hasn't been answered yet. Never sent again, nor read, until it is.
+        case steering
         /// Handed to the agent for this turn (steered); it hasn't read it yet. It can't be taken back any more.
         case handedOver
     }
@@ -193,6 +195,31 @@ struct AgentPaneMessageQueue: Equatable {
     var count: Int { items.count }
     var held: [AgentPaneQueuedMessage] { items.filter { $0.state == .held } }
     var handedOver: [AgentPaneQueuedMessage] { items.filter { $0.state == .handedOver } }
+    var steering: [AgentPaneQueuedMessage] { items.filter { $0.state == .steering } }
+    func contains(_ id: Int) -> Bool { items.contains { $0.id == id } }
+
+    /// On its way to the agent (a steer was asked for; no answer yet).
+    mutating func markSteering(_ ids: [Int]) {
+        for index in items.indices where ids.contains(items[index].id) { items[index].state = .steering }
+    }
+
+    /// The held messages that go as the next message (in order); what is on its way or handed over stays.
+    mutating func takeHeldForSending() -> [AgentPaneQueuedMessage] {
+        let taken = held
+        items.removeAll { $0.state == .held }
+        return taken
+    }
+
+    /// The messages take back would take (every held one, or the last), without taking them.
+    func peekTakeBack(all: Bool) -> [AgentPaneQueuedMessage] {
+        all ? held : (items.last { $0.state == .held }).map { [$0] } ?? []
+    }
+
+    /// Moves a held message to the front (its row's Send now, for harnesses that send one per turn).
+    mutating func moveToFront(_ id: Int) {
+        guard let index = items.firstIndex(where: { $0.id == id && $0.state == .held }) else { return }
+        items.insert(items.remove(at: index), at: 0)
+    }
 
     /// Adds a message; nil when the queue is full.
     @discardableResult
@@ -430,7 +457,7 @@ final class AgentPaneQueueView: FlippedDrawnView {
         queue.items.map { item in
             let tag: String
             switch item.state {
-            case .handedOver:
+            case .handedOver, .steering:
                 tag = "Sent · \(agentName) reads it next"
             case .held:
                 tag = item.delivery == .intoTurn && canSteer ? style.intoTurnWord : (item.delivery == .intoTurn ? "After this turn" : style.afterTurnWord)

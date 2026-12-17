@@ -474,7 +474,7 @@ public actor CodexAppServerClient: AgentChatClient {
         guard activeTurn == nil else { throw AgentChatError.notReady("It's still answering. Wait for it to finish, or press Stop.") }
         let turn = Turn()
         activeTurn = turn
-        steersWaiting = 0
+        steersWaiting = []
         defer { activeTurn = nil }
         var params: [String: Any] = [
             "threadId": threadID,
@@ -563,22 +563,34 @@ public actor CodexAppServerClient: AgentChatClient {
             waited += 1
         }
         guard let turnID = turn.id, turn.finished == nil, activeTurn === turn else { return .noTurnRunning }
+        // (Review) Waited for by its words: its `userMessage` item may come before `turn/steer` answers, and the turn's
+        // own input is a `userMessage` too.
+        let input = Self.input(content)
+        let words = input.first?["text"] as? String ?? ""
+        steersWaiting.append(words)
         do {
-            _ = try await call("turn/steer", ["threadId": threadID, "expectedTurnId": turnID, "input": Self.input(content)],
+            _ = try await call("turn/steer", ["threadId": threadID, "expectedTurnId": turnID, "input": input],
                                timeout: Self.requestTimeout)
-            steersWaiting += 1
             return .joinedTurn
         } catch let error as AgentRPCError {
+            if let index = steersWaiting.firstIndex(of: words) { steersWaiting.remove(at: index) }
             // The turn ended meanwhile (or another one runs): no turn to join.
             if activeTurn !== turn || turn.finished != nil { return .noTurnRunning }
             return .refused(AgentChatText.line(error.message))
         } catch {
+            if let index = steersWaiting.firstIndex(of: words) { steersWaiting.remove(at: index) }
             return activeTurn !== turn || turn.finished != nil ? .noTurnRunning : .refused(nil)
         }
     }
 
-    /// Steers sent and not yet seen as `userMessage` items in the turn.
-    private var steersWaiting = 0
+    /// The words of steers sent and not yet seen as `userMessage` items in the turn.
+    private var steersWaiting: [String] = []
+
+    /// A `userMessage` item's text (codex `content: [{type: "text", text}]`).
+    nonisolated static func userMessageText(_ item: [String: Any]) -> String? {
+        guard let content = item["content"] as? [[String: Any]] else { return nil }
+        return content.first { $0["type"] as? String == "text" }?["text"] as? String
+    }
 
     public func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {
         if var run = questionRuns.removeValue(forKey: requestID) {
@@ -705,9 +717,10 @@ public actor CodexAppServerClient: AgentChatClient {
         case "item/started":
             if let item = params["item"] as? [String: Any], let call = tool(from: item, finished: false) {
                 continuation.yield(.toolCall(call))
-            } else if let item = params["item"] as? [String: Any], item["type"] as? String == "userMessage", steersWaiting > 0 {
+            } else if let item = params["item"] as? [String: Any], item["type"] as? String == "userMessage", !steersWaiting.isEmpty,
+                      let words = Self.userMessageText(item), let index = steersWaiting.firstIndex(of: words) {
                 // (Queueing) A steered message became part of the turn.
-                steersWaiting -= 1
+                steersWaiting.remove(at: index)
                 continuation.yield(.steerRead)
             }
         case "item/completed":

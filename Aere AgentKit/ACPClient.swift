@@ -418,11 +418,16 @@ public actor ACPClient: AgentChatClient {
             // answer came because the agent took it in; the turn goes on under its prompt, whose answer ends it.
             while !followUps.isEmpty {
                 let next = followUps.removeFirst()
+                // (Review) Stopped: what the agent hadn't taken in yet is refused ("the running prompt is being
+                // cancelled"); it isn't marked read, so the pane sends it again or puts it back.
+                if cancelAsked {
+                    answer = AgentJSON(["stopReason": "cancelled"])
+                    break
+                }
                 continuation.yield(.steerRead)
                 do {
                     answer = try await next.value
                 } catch is AgentRPCError where cancelAsked {
-                    // Refused because the turn was being stopped ("the running prompt is being cancelled").
                     answer = AgentJSON(["stopReason": "cancelled"])
                 }
             }
@@ -461,10 +466,8 @@ public actor ACPClient: AgentChatClient {
         if info.steering == .promptDuringTurn {
             let params: [String: Any] = ["sessionId": sessionID, "prompt": blocks]
             let sending = AgentJSON(params)
-            followUps.append(Task { [weak self] in
-                guard let self else { return nil }
-                return try await self.followUp(sending)
-            })
+            // (Review) Strongly held, so the task runs on this actor and the prompts go out in the order steered.
+            followUps.append(Task { try await self.followUp(sending) })
             return .joinedTurn
         }
         do {

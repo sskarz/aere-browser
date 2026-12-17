@@ -600,6 +600,10 @@ final class AgentPaneChat {
     private var stepEndedSinceHandOver = false
     /// Steers answered "no turn" while the turn still showed as running (its prompt not yet at the agent), this turn.
     private var steerRetries = 0
+    /// Counts turns, so an answer to a steer is matched to the turn it was meant for.
+    private var queueTurn = 0
+    /// `.steerRead`s that came before their steer's answer, this turn.
+    private var readsBeforeAnswer = 0
     // Counters (tests).
     private(set) var steersSent = 0
     private(set) var steersRefused = 0
@@ -650,42 +654,70 @@ final class AgentPaneChat {
     /// still be taken back while the agent only writes), as Claude Code's own queue does.
     private func handOverQueued() {
         guard phase == .running, canSteer, !stopAskedThisTurn, !sendsQueueAfterStop, let client else { return }
+        // (Review) One batch at a time, so the agent gets them in the order they were written.
+        guard personQueue.steering.isEmpty else { return }
         let waiting = personQueue.heldForTheTurn
         guard !waiting.isEmpty else { return }
         if queueStyle.waitsForAStep, !hasOpenStep { return }
-        personQueue.markHandedOver(waiting.map(\.id))
+        personQueue.markSteering(waiting.map(\.id))
         stepEndedSinceHandOver = false
         onChange?(.queue)
+        let turn = queueTurn
         Task { [weak self] in
             for message in waiting {
+                guard let self else { return }
+                guard self.personQueue.contains(message.id) else { continue }
+                // The turn it was meant for ended or is stopping: it goes as the next message instead.
+                guard self.queueTurn == turn, self.phase == .running, !self.stopAskedThisTurn else {
+                    self.steerAnswered(message.id, .noTurnRunning, turn: turn)
+                    continue
+                }
                 let content = [AgentChatContent.text(message.text)] + message.files.map { $0.content() } + message.context
                 let outcome = await client.steer(content)
-                guard let self else { return }
-                switch outcome {
-                case .joinedTurn:
-                    self.steersSent += 1
-                case .noTurnRunning:
-                    self.personQueue.markHeld([message.id])
-                    self.onChange?(.queue)
-                    if self.phase == .ready, !self.holdQueueForNextMessage { self.sendPersonQueue() }
-                    // The turn shows as running before its prompt reached the agent (the chat waits for its picks,
-                    // up to a few seconds): try again shortly; a turn that really ended sends it as the next message.
-                    else if self.phase == .running, self.steerRetries < 25 {
-                        self.steerRetries += 1
-                        Task { @MainActor [weak self] in
-                            try? await Task.sleep(nanoseconds: 300_000_000)
-                            self?.handOverQueued()
-                        }
-                    }
-                case .refused:
-                    // This turn can't take it (or the agent can't steer): after the turn, said on its row.
-                    self.steersRefused += 1
-                    self.personQueue.markHeld([message.id])
-                    self.personQueue.setDelivery(.afterTurn, for: [message.id])
-                    self.onChange?(.queue)
-                    if self.phase == .ready, !self.holdQueueForNextMessage { self.sendPersonQueue() }
+                self.steerAnswered(message.id, outcome, turn: turn)
+            }
+        }
+    }
+
+    /// The agent answered a steer. Only now does the message count as handed over (review: a steer still on its way
+    /// when the turn ended was shown as read and lost when the agent then said no turn ran).
+    private func steerAnswered(_ id: Int, _ outcome: AgentChatSteerOutcome, turn: Int) {
+        // Taken away meanwhile (Codex's Esc put it back into the box, the chat ended).
+        guard personQueue.contains(id) else { return }
+        switch outcome {
+        case .joinedTurn:
+            steersSent += 1
+            personQueue.markHandedOver([id])
+            // The turn it joined is over already: the agent had it in that turn. Or it said it read it already.
+            if queueTurn != turn || phase != .running {
+                markHandedOverRead()
+            } else if readsBeforeAnswer > 0 {
+                readsBeforeAnswer -= 1
+                markHandedOverRead(onlyOldest: true)
+            }
+        case .noTurnRunning:
+            personQueue.markHeld([id])
+            // The turn shows as running before its prompt reached the agent (the chat waits for its picks, up to a
+            // few seconds): try again shortly. A turn that really ended sends it as the next message.
+            if phase == .running, queueTurn == turn, steerRetries < 25 {
+                steerRetries += 1
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    self?.handOverQueued()
                 }
             }
+        case .refused:
+            // This turn can't take it (or the agent can't steer): after the turn, said on its row.
+            steersRefused += 1
+            personQueue.markHeld([id])
+            personQueue.setDelivery(.afterTurn, for: [id])
+        }
+        onChange?(.queue)
+        guard personQueue.steering.isEmpty else { return }
+        if phase == .ready, !holdQueueForNextMessage {
+            sendPersonQueue()
+        } else if outcome == .joinedTurn {
+            handOverQueued()  // what was written while this batch was on its way
         }
     }
 
@@ -712,11 +744,20 @@ final class AgentPaneChat {
     /// agent already has stay. Returns how many came back.
     @discardableResult
     func takeBackQueued(all: Bool? = nil) -> Int {
-        let taken = personQueue.takeBack(all: all ?? queueStyle.takeBackTakesAll)
+        let takesAll = all ?? queueStyle.takeBackTakesAll
+        // (Review) The box holds 10 files: a take back that would go over leaves them queued (said by a beep).
+        guard fitsInTheBox(personQueue.peekTakeBack(all: takesAll)) else { return 0 }
+        let taken = personQueue.takeBack(all: takesAll)
         guard !taken.isEmpty else { return 0 }
         restoreToBox(taken)
         onChange?(.queue)
         return taken.count
+    }
+
+    /// The files of `messages` fit in the box beside what waits there.
+    private func fitsInTheBox(_ messages: [AgentPaneQueuedMessage]) -> Bool {
+        let files = messages.reduce(0) { $0 + $1.files.count }
+        return files == 0 || attachments.pending.count + (draftToRestore?.files.count ?? 0) + files <= AgentPaneAttachmentStore.maxFiles
     }
 
     /// `taken` goes back into the box (after what already waits to go there); the pane puts it before what is typed.
@@ -728,10 +769,13 @@ final class AgentPaneChat {
     }
 
     /// Takes one queued message back into the box (its row's Edit).
-    func editQueued(_ id: Int) {
-        guard let message = personQueue.remove(id) else { return }
+    @discardableResult
+    func editQueued(_ id: Int) -> Bool {
+        guard let message = personQueue.items.first(where: { $0.id == id }), fitsInTheBox([message]),
+              personQueue.remove(id) != nil else { return false }
         restoreToBox([message])
         onChange?(.queue)
+        return true
     }
 
     /// Removes one queued message before it went (its row's ×).
@@ -743,11 +787,17 @@ final class AgentPaneChat {
 
     /// ⌃Return (Claude Code) / a row's Send now: what is queued goes now. A turn that runs stops first; the messages
     /// (and what the agent hadn't read) go right after, whatever the harness does after a plain Esc.
-    func sendQueuedNow() {
+    func sendQueuedNow(_ id: Int? = nil) {
         guard !personQueue.isEmpty else { return }
         holdQueueForNextMessage = false
+        // A row's Send now: that one goes first (Codex, OpenCode and Copilot send one per turn).
+        if let id { personQueue.moveToFront(id) }
         switch phase {
-        case .running, .waiting:
+        case .waiting:
+            // (Review) The message before them waits for a free slot: stopping would drop it. They go right after it.
+            personQueue.setDelivery(.afterTurn, for: personQueue.held.map(\.id))
+            onChange?(.queue)
+        case .running:
             sendsQueueAfterStop = true
             cancel()
         case .ready, .resting:
@@ -761,9 +811,10 @@ final class AgentPaneChat {
     /// turn: Codex, OpenCode, Copilot). Messages the agent had but never read go too (a stop dropped them).
     private func sendPersonQueue() {
         guard !holdsMessages, !isSetAside, phase == .ready && client != nil || phase == .resting else { return }
-        guard !personQueue.isEmpty else { return }
+        // (Review) A steer still on its way goes first once answered (`steerAnswered` sends what is held then).
+        guard !personQueue.held.isEmpty, personQueue.steering.isEmpty else { return }
         holdQueueForNextMessage = false
-        let all = personQueue.takeAll()
+        let all = personQueue.takeHeldForSending()
         let going = queueStyle.sendsQueuedTogether ? all : [all[0]]
         for rest in all.dropFirst(going.count).reversed() { personQueue.putFront(rest) }
         let text = going.map(\.text).joined(separator: "\n\n")
@@ -806,7 +857,9 @@ final class AgentPaneChat {
     /// the box.
     private func returnQueueToBox(saying why: String?) {
         guard !personQueue.isEmpty else { return }
-        let taken = personQueue.takeAll()
+        var taken = personQueue.takeAll()
+        // (Review) The chat's file copies are deleted with its agent: only the words go back.
+        for index in taken.indices { taken[index].files = [] }
         restoreToBox(taken)
         let what = taken.count == 1 ? "Your queued message wasn't sent" : "Your \(taken.count) queued messages weren't sent"
         appendEntry(.notice(text: "\(what)\(why.map { ": \($0)" } ?? ""). \(taken.count == 1 ? "It's" : "They're") back in the box.", isProblem: false))
@@ -818,7 +871,7 @@ final class AgentPaneChat {
     private func queueSawStep(_ call: AgentChatToolCall) {
         guard phase == .running, !personQueue.isEmpty else { return }
         if call.status == .completed || call.status == .failed {
-            if agentInfo?.steering == .steeringRequest, personQueue.handedOver.contains(where: { $0.handedOverAt != nil }) {
+            if agentInfo?.steering == .steeringRequest, !personQueue.handedOver.isEmpty || !personQueue.steering.isEmpty {
                 stepEndedSinceHandOver = true
             }
         } else if stepEndedSinceHandOver {
@@ -888,8 +941,18 @@ final class AgentPaneChat {
         case .ready, .resting, .failed, .closed: break
         }
         holdsMessages = false
+        // (Review) What the person queued goes back into the box, said once.
+        if !personQueue.isEmpty {
+            let mine = personQueue.takeAll()
+            restoreToBox(mine)
+            let what = mine.count == 1 ? "Your queued message wasn't sent" : "Your \(mine.count) queued messages weren't sent"
+            appendEntry(.notice(text: "\(what): the chat was deleted and brought back. \(mine.count == 1 ? "It's" : "They're") back in the box.",
+                                isProblem: false))
+            onChange?(.queue)
+        }
         let queued = queuedMessages
         let count = queued.count + (contentAfterWake == nil ? 0 : 1)
+        guard count > 0 else { return settleMessage(arrived: false) }
         queuedMessages = []
         contentAfterWake = nil
         // The one that woke the chat is in the transcript already.
@@ -1896,6 +1959,10 @@ final class AgentPaneChat {
         queueStyle = AgentPaneQueueStyle.of(choice.kind)
         stepEndedSinceHandOver = false
         steerRetries = 0
+        queueTurn += 1
+        readsBeforeAnswer = 0
+        // (Review) A new turn: a hold left by an earlier failed turn ends (else what is queued now would sit there).
+        holdQueueForNextMessage = false
         // (Review) A `done` from a turn whose end was never told (its background work outlived it) isn't this turn's.
         resolvesWhenTurnEnds = false
         stopAskedThisTurn = false
@@ -2522,8 +2589,9 @@ final class AgentPaneChat {
             historyLoadedSeen = true
             endReplay()
         case .steerRead:
-            // (Queueing) The agent says it took a steered message in (codex `userMessage`, a merged ACP prompt).
-            markHandedOverRead(onlyOldest: true)
+            // (Queueing) The agent says it took a steered message in (codex `userMessage`, a merged ACP prompt). It can
+            // say so before its answer to the steer arrives: then that answer marks it read.
+            if personQueue.handedOver.isEmpty, !personQueue.steering.isEmpty { readsBeforeAnswer += 1 } else { markHandedOverRead(onlyOldest: true) }
         case .thoughtChunk(let text):
             chunkCount += 1
             let replaying = isReplayingHistory
@@ -3302,6 +3370,8 @@ final class AgentPaneChat {
         contentAfterWake = nil
         forgetQueuedForwards()
         queuedMessages = []
+        // (Review) The person's queue ends with the chat (a closed chat can't send; ⌘W asks first while work waits).
+        personQueue = AgentPaneMessageQueue()
         releaseSlot()
         revealAll()
         endStreamingReply()
