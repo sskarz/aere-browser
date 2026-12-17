@@ -139,15 +139,26 @@ class UndoToastView: NSView {
 
 extension BrowserWindowController {
     /// An AI-unavailable notice (`aere.aiNotice`) centred near the bottom of `anchor`, or a page notice when the failure has none.
-    func presentAINotice(for failure: AIFailure, fallback: String, anchor: NSRect) {
+    /// It replaces an earlier one, has a ×, and goes by itself after `AINoticeView.toastSeconds`. (2026-12-17: it had no
+    /// way to go except running the feature again, so "The model is still downloading" stayed on the page for good.)
+    /// When the model gets ready while it shows (`modelNotReady`, `appleIntelligenceOff`), it goes and `readyMessage` says so.
+    func presentAINotice(for failure: AIFailure, fallback: String, anchor: NSRect, readyMessage: String? = nil) {
+        rootView.subviews.compactMap { $0 as? AINoticeView }.forEach { $0.dismiss() }
         guard let notice = AINoticeView(failure: failure) else {
             rootView.pageNotice.show(fallback, kind: .problem)
             return
         }
+        notice.showsCloseButton = true
         let width = min(340, max(220, anchor.width - 40))
         let height = notice.height(forWidth: width)
         notice.frame = NSRect(x: anchor.midX - width / 2, y: anchor.maxY - height - 16, width: width, height: height)
         notice.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin]
         rootView.addSubview(notice)
+        notice.dismiss(after: AINoticeView.toastSeconds)
+        if let readyMessage {
+            notice.watchUntilReady(AereAppController.shared.aiService) { [weak self] in
+                self?.rootView.pageNotice.show(readyMessage, kind: .saved)
+            }
+        }
     }
 }

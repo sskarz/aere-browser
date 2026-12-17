@@ -191,6 +191,16 @@ final class AIService {
 
     var powerSnapshot: AIPowerSnapshot { power.snapshot }
 
+    /// (2026-12-17) Reads the model's availability again before saying no. The watcher's events can come late or not at
+    /// all (after a macOS update re-downloads the model), and a stale "still downloading" must never outlive the download.
+    private func refreshAvailability() {
+        guard let builtEngine else { return }
+        let live = builtEngine.availability
+        guard live != engineAvailability else { return }
+        engineAvailability = live
+        statusMayHaveChanged()
+    }
+
     private func statusMayHaveChanged() {
         NotificationCenter.default.post(name: Self.statusDidChangeNotification, object: self)
     }
@@ -203,6 +213,7 @@ final class AIService {
         guard settings.aiEnabled else { return .unavailable(.turnedOff) }
         guard settings.aiFeatureSwitch(feature) else { return .unavailable(.featureOff) }
         activate()
+        refreshAvailability()
         if case .unavailable(let reason) = engineAvailability { return .unavailable(reason) }
         if let language, !language.isEmpty, !engine.supports(language: language) { return .unsupportedLanguage(language) }
         if let why = AIPolicy.powerRestriction(for: kind ?? feature.kind, power.snapshot) {

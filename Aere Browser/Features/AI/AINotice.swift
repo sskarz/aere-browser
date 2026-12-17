@@ -8,6 +8,8 @@
 //                             `AIService.code(failure)` for other failures)
 //    `aere.aiNotice.action`   "Turn On…" (opens Settings ▸ AI) or "Open Apple Intelligence Settings…" (recorded, not
 //                             opened, under tests); absent when nothing the user can do would help
+//    `aere.aiNotice.close`    the × of a notice shown as a toast (`presentAINotice`), which also goes by itself after
+//                             `AINoticeView.toastSeconds` (2026-12-17: it used to stay until the next run)
 //  Embed it:  `let notice = AINoticeView(failure: failure)`; add it as a subview; size with
 //  `notice.height(forWidth:)`. `AINotice.content(for:)` gives the same words for features that draw their own card.
 //
@@ -72,8 +74,14 @@ final class AINoticeView: NSView {
     private let titleLabel = ScribbleLabels.title("", size: 15)
     private let messageLabel = ScribbleLabels.body("", size: 12, swatch: .inkSecondary)
     private(set) var actionButton: ScribbleNSButton?
+    /// The × of a toast (`showsCloseButton`); nil inside cards, which close with their card.
+    private(set) var closeButton: ScribbleIconButton?
     /// Replaces the default action (`AIService.performNoticeAction`).
     var onAction: (() -> Void)?
+    /// How long a toast stays (test hook). Long enough to read it and reach its button.
+    static var toastSeconds: TimeInterval = 10
+    private var hideWork: DispatchWorkItem?
+    private var statusObserver: NSObjectProtocol?
 
     convenience init?(failure: AIFailure) {
         guard let content = AINotice.content(for: failure) else { return nil }
@@ -111,11 +119,82 @@ final class AINoticeView: NSView {
 
     override var isFlipped: Bool { true }
 
+    // MARK: Toast
+
+    /// Adds the × (`aere.aiNotice.close`) a floating notice needs; set before sizing it (the title makes room for it).
+    var showsCloseButton: Bool {
+        get { closeButton != nil }
+        set {
+            guard newValue != showsCloseButton else { return }
+            if newValue {
+                let button = ScribbleIconButton(glyph: .close, identifier: "aere.aiNotice.close", label: "Dismiss")
+                button.target = self
+                button.action = #selector(closePressed)
+                button.toolTip = "Dismiss"
+                closeButton = button
+                addSubview(button)
+            } else {
+                closeButton?.removeFromSuperview()
+                closeButton = nil
+            }
+            needsLayout = true
+        }
+    }
+
+    /// True while the notice will hide by itself (test hook).
+    var isDismissScheduled: Bool { hideWork.map { !$0.isCancelled } ?? false }
+
+    /// Hides the notice after `seconds`, replacing a pending timer.
+    func dismiss(after seconds: TimeInterval) {
+        hideWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.dismiss() }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    /// Runs `ready` and goes away as soon as `service` can run again (the model finished downloading, Apple Intelligence
+    /// was switched on). Only for the reasons that clear by themselves or in System Settings.
+    func watchUntilReady(_ service: AIService, ready: @escaping () -> Void) {
+        guard let reason, reason == .modelNotReady || reason == .appleIntelligenceOff else { return }
+        if let statusObserver { NotificationCenter.default.removeObserver(statusObserver) }
+        statusObserver = NotificationCenter.default.addObserver(forName: AIService.statusDidChangeNotification, object: service,
+                                                                queue: .main) { [weak self, weak service] _ in
+            MainActor.assumeIsolated {
+                guard let self, let service, self.superview != nil, service.modelAvailability == .available else { return }
+                self.dismiss()
+                ready()
+            }
+        }
+    }
+
+    @objc private func closePressed() { dismiss() }
+
+    /// Removes the notice now (its timer and watcher go with it).
+    func dismiss() {
+        hideWork?.cancel()
+        removeFromSuperview()
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        guard superview == nil else { return }
+        hideWork?.cancel()
+        if let statusObserver { NotificationCenter.default.removeObserver(statusObserver) }
+        statusObserver = nil
+    }
+
     private static let pad: CGFloat = 16
+    /// The × beside the title.
+    private static let closeSide: CGFloat = 22
+
+    /// The title's width: the text column, less the × when there is one.
+    private func titleWidth(_ textWidth: CGFloat) -> CGFloat {
+        closeButton == nil ? textWidth : textWidth - Self.closeSide - 4
+    }
 
     func height(forWidth width: CGFloat) -> CGFloat {
         let textWidth = width - 2 * Self.pad - AereTheme.shadowOffset
-        titleLabel.preferredMaxLayoutWidth = textWidth
+        titleLabel.preferredMaxLayoutWidth = titleWidth(textWidth)
         messageLabel.preferredMaxLayoutWidth = textWidth
         var height = Self.pad + titleLabel.fittingSize.height + 6 + messageLabel.fittingSize.height + Self.pad
         if actionButton != nil { height += 34 + 10 }
@@ -131,11 +210,13 @@ final class AINoticeView: NSView {
     override func layout() {
         super.layout()
         let width = bounds.width - 2 * Self.pad - AereTheme.shadowOffset
-        titleLabel.preferredMaxLayoutWidth = width
+        titleLabel.preferredMaxLayoutWidth = titleWidth(width)
         messageLabel.preferredMaxLayoutWidth = width
         var y = Self.pad
         let titleHeight = titleLabel.fittingSize.height
-        titleLabel.frame = NSRect(x: Self.pad, y: y, width: width, height: titleHeight)
+        titleLabel.frame = NSRect(x: Self.pad, y: y, width: titleWidth(width), height: titleHeight)
+        closeButton?.frame = NSRect(x: Self.pad + width - Self.closeSide + 4, y: Self.pad - 3,
+                                    width: Self.closeSide, height: Self.closeSide)
         y += titleHeight + 6
         let messageHeight = messageLabel.fittingSize.height
         messageLabel.frame = NSRect(x: Self.pad, y: y, width: width, height: messageHeight)

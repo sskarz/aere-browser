@@ -11,7 +11,7 @@
 //    aere.tidyTabsCancel   the × that stops it (so do Esc and pressing the broom's key again)
 //    aere.tidyUndoNotice   "Tidied 9 tabs into 3 folders" for ~10 s, with
 //    aere.tidyUndo         Undo (also Edit ▸ Undo / ⌘Z through the window's undo manager)
-//    aere.aiNotice         when AI can't run (off, no Apple Intelligence, private window, …)
+//    aere.aiNotice         when AI can't run (off, no Apple Intelligence, private window, …); × or ~10 s hides it
 //
 //  The run: candidates (Today tabs only) → plan (model, off the main actor) → check nothing moved meanwhile → apply (one
 //  Workspace change, exact rollback when it fails) → undo notice. Anything that goes wrong leaves the sidebar as it was.
@@ -301,7 +301,8 @@ extension BrowserWindowController {
     }
 
     private func showAINotice(_ failure: AIFailure) {
-        presentAINotice(for: failure, fallback: "Group Tabs isn't available right now.", anchor: cardRectInRoot())
+        presentAINotice(for: failure, fallback: "Group Tabs isn't available right now.", anchor: cardRectInRoot(),
+                        readyMessage: "Apple Intelligence is ready. Group Tabs works now.")
     }
 }
 
