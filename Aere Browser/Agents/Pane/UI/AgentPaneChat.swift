@@ -574,6 +574,9 @@ final class AgentPaneChat {
             guard let raw else { return nil }
             let line = AgentAttentionCaption.singleLine(raw, limit: 80)
             guard !line.isEmpty, !isCopyName(line, agentName: agentName) else { return nil }
+            // Two agents can share a copy (switching agents with changes not committed): it has the first one's name.
+            if let cwd = resume.cwd, line == URL(fileURLWithPath: cwd).lastPathComponent,
+               AereAgent.allCases.contains(where: { isCopyName(line, agentName: $0.displayName) }) { return nil }
             return line
         }
         guard !isProjectChat else { return usable(resume.title) }
