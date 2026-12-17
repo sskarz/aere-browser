@@ -279,9 +279,9 @@ enum AgentPanePermissionText {
     /// Aere's own project tools and the arguments each takes (`ProjectMCPTools.definition`).
     static let aereToolArguments: [String: Set<String>] = [
         ProjectMCPTools.askTool: ["question", "options", "header", "multi_select"],
-        "start_thread": ["agent", "title", "task", "workplace"],
+        "start_thread": ["agent", "title", "task", "workplace", "pass_on"],
         "propose_threads": ["threads"],
-        "message_thread": ["thread", "text"],
+        "message_thread": ["thread", "text", "pass_on"],
         "read_thread": ["thread", "last"],
         "list_threads": [],
         "read_reports": ["last"],

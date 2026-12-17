@@ -19,7 +19,7 @@ extension AgentPaneE2ETests {
         window.setFrame(frame, display: true)
         AereProjects.edit(space.id) { $0.coordinator = agent }
         let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
-        let started = await projectCall(try projectMCP(coordinator), "start_thread", ["agent": agent.rawValue, "task": "Fix the footer"])
+        let started = await projectCall(try projectMCP(coordinator), "start_thread", ["pass_on": "none", "agent": agent.rawValue, "task": "Fix the footer"])
         XCTAssertFalse(started.isError, started.text)
         _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).first?.phase == .ready && coordinator.phase == .ready }
         let thread = try XCTUnwrap(ProjectSpaces.threads(in: space.id).first)
@@ -384,7 +384,7 @@ extension AgentPaneE2ETests {
         _ = paneRig()
         let (controller, _, space, coordinator, thread) = try await pageWithThread("full-window")
         let panes = controller.agentPaneController, mcp = try projectMCP(coordinator)
-        let second = await projectCall(mcp, "start_thread", ["agent": "claude", "task": "Another"])
+        let second = await projectCall(mcp, "start_thread", ["pass_on": "none", "agent": "claude", "task": "Another"])
         XCTAssertFalse(second.isError, second.text)
         _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).filter { $0.phase == .ready }.count == 2 }
         let other = try XCTUnwrap(ProjectSpaces.threads(in: space.id).first { $0 !== thread })

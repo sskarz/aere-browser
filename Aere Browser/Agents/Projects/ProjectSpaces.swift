@@ -562,6 +562,7 @@ enum ProjectSpaces {
     // MARK: Tests
 
     static func resetForTests() {
+        ProjectForwards.resetForTests()
         reports = [:]
         kinds = [:]
         availableKinds = nil
@@ -583,6 +584,8 @@ struct AgentProjectStart {
     var startedByCoordinator = false
     /// Sent as soon as the agent is ready ("From the coordinator" when `from` says so).
     var firstMessage: (text: String, from: String?)? = nil
+    /// (2026-12-17) The first message is the person's own, forwarded by the coordinator: its note and files.
+    var firstForward: AgentPaneForward? = nil
 }
 
 /// What a project Space's sidebar section draws.

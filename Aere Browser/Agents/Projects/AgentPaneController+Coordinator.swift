@@ -309,7 +309,7 @@ extension AgentPaneController {
             browser?.openProjectThread(ObjectIdentifier(thread))
         }
         switch card.kind {
-        case .threadStarted(let thread, _, _, _), .asked(let thread, _, _):
+        case .threadStarted(let thread, _, _, _), .asked(let thread, _, _), .forwarded(let thread, _):
             openThread(thread)
         case .report(let thread, _, _), .ended(let thread, _, _, _):
             openThread(thread)

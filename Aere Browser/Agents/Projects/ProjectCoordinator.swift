@@ -41,6 +41,8 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
         case threadStarted(thread: UUID, label: String, agent: AgentPaneAgentKind, title: String)
         /// (2026-12-16) The coordinator wrote to a thread (message_thread): a quiet line in its own chat, never sent on.
         case asked(thread: UUID, name: String, text: String)
+        /// (2026-12-17) The coordinator forwarded the person's own message to a thread: "Forwarded your message to t3 · …".
+        case forwarded(thread: UUID, name: String)
         /// (2026-12-16) In a thread's own chat: it reported, at this time. A quiet line, never sent on.
         case reportedBack(at: Date)
         /// A thread's report.
@@ -439,12 +441,26 @@ enum ProjectCoordinator {
 
     /// (PR 97 review) Whether "Always allow in this project" would hold for `request` once its rule is saved: the
     /// card offers it only then.
-    static func wouldHold(_ request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> Bool {
+    /// `whoeverWroteLast`: as if the person had written last (why a card has no Always allow).
+    static func wouldHold(_ request: AgentChatPermissionRequest, in chat: AgentPaneChat, whoeverWroteLast: Bool = false) -> Bool {
         guard let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request, in: chat),
               request.options.contains(where: { $0.kind == "allow_once" }) else { return false }
-        guard chat.latestMessageIsThePersons else { return false }
+        guard whoeverWroteLast || chat.latestMessageIsThePersons else { return false }
         if rule.hasPrefix("execute:") { return true }
         return touchesOnlyProjectFiles(request.toolCall, chat: chat, project: project)
+    }
+
+    /// (2026-12-17) Why a thread's waiting permission card offers no "Always allow in this project" when it would if the
+    /// person had written last (another agent's message came after theirs); nil otherwise.
+    static func alwaysWithheld(thread key: UUID, requestID: String) -> String? {
+        guard let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == key && $0.phase != .closed }),
+              !chat.latestMessageIsThePersons,
+              let request = chat.permissionQueue.first(where: { $0.id == requestID }), request.question == nil,
+              wouldHold(request, in: chat, whoeverWroteLast: true) else { return nil }
+        let last = chat.entries.last { if case .user = $0.kind { true } else { false } }
+        return last?.from == "the coordinator"
+            ? "Asked after a message from the coordinator, not you, so there's no Always allow."
+            : "Asked after a message that wasn't yours, so there's no Always allow."
     }
 
     /// The input fields that name the files a read, search or edit works on.
@@ -780,6 +796,8 @@ enum ProjectCoordinator {
                 line = "(Aere told you about some thread updates here; read_thread has them.)"
             case "user" where entry.from == AgentPaneChat.aereAnswerSource:
                 line = AgentAttentionCaption.singleLine("(Aere passed on the person's pick on your question card: \(entry.text))", limit: 300)
+            case "user" where entry.from == AgentPaneChat.forwardedSource:
+                line = AgentAttentionCaption.singleLine("The person (forwarded by the coordinator): " + entry.text, limit: 600)
             case "user":
                 // (Nightly SEC-C3) Another agent's message keeps the label its bubble has.
                 let who = entry.from.map { AgentPaneChat.isAgentSource($0) ? "From \($0) (an agent, not the person): " : "From \($0): " }

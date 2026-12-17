@@ -76,7 +76,11 @@ final class AgentPaneUserRow: AgentPaneRowView {
         // (Aere's thread updates are a quiet line: `ProjectNoteLineRow`.)
         text.stringValue = AgentPaneChat.sentText(message, from: entry.from)
         // (Project Spaces, step 3) Who sent it, under the bubble, when the bubble doesn't already start with it.
-        let fromLine = AgentPaneChat.isAgentSource(entry.from) ? nil : entry.from.map { "From \($0)" }
+        // (2026-12-17) The person's own message forwarded by the coordinator: "Forwarded by the coordinator · also in t5".
+        let fromLine: String? = isForwarded
+            ? (["Forwarded by the coordinator"] + (entry.alsoIn.isEmpty ? [] : ["also in " + entry.alsoIn.joined(separator: ", ")]))
+                .joined(separator: " · ")
+            : AgentPaneChat.isAgentSource(entry.from) ? nil : entry.from.map { "From \($0)" }
         context.stringValue = [fromLine, names.map { "with \($0)" }].compactMap { $0 }.joined(separator: " · ")
         context.isHidden = context.stringValue.isEmpty
         context.setAccessibilityIdentifier(entry.from == nil ? nil : "aere.agentPane.messageFrom.\(entry.id)")
@@ -89,12 +93,16 @@ final class AgentPaneUserRow: AgentPaneRowView {
             }
         }
         // (PR 97 review) A message from another agent (or Aere) isn't the person's: its own look and label.
-        ScribbleLabels.identify(self, "aere.agentPane.message.\(entry.id)", label: entry.from.map { "From \($0)" } ?? message)
+        ScribbleLabels.identify(self, "aere.agentPane.message.\(entry.id)",
+                                label: isForwarded ? message : entry.from.map { "From \($0)" } ?? message)
         setAccessibilityValue(text.stringValue)
     }
 
+    /// (2026-12-17) The person's own words, forwarded by the coordinator: drawn as theirs.
+    var isForwarded: Bool { entry.from == AgentPaneChat.forwardedSource }
+
     /// Sent by another agent (the coordinator, a thread) or by Aere, not typed by the person: drawn on the left, flat.
-    var isFromAgent: Bool { entry.from != nil }
+    var isFromAgent: Bool { entry.from != nil && !isForwarded }
 
     private func textWidth(_ width: CGFloat) -> CGFloat {
         let maxText = width * Self.maxBubbleFraction - 2 * Self.pad - AereTheme.compactShadowOffset
@@ -152,6 +160,58 @@ final class AgentPaneUserRow: AgentPaneRowView {
                                      radius: 13, offset: isFromAgent ? 0 : AereTheme.compactShadowOffset,
                                      face: isFromAgent ? .paper : .card, lineWidth: AereTheme.line * (isFromAgent ? 0.7 : 0.9),
                                      wobble: 0.5, anchored: true)
+    }
+}
+
+/// (2026-12-17, forwarded messages, like Claude Projects) A message another agent sent this chat (the coordinator's
+/// brief or note, a thread's question): the agent got it, the chat doesn't show it. Only a thread's first message, when
+/// the coordinator started it with nothing of the person's, leaves one quiet line: "Started by the coordinator".
+/// Identifier `aere.agentPane.relay.<entry id>` (only while it shows its line).
+final class AgentPaneRelayRow: AgentPaneRowView {
+    private let text = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: false)
+    /// The chat's first message: the line shows.
+    var isStart = false {
+        didSet { if isStart != oldValue { apply() } }
+    }
+
+    override init(entry: AgentPaneEntry) {
+        super.init(entry: entry)
+        text.alignment = .center
+        text.maximumNumberOfLines = 1
+        text.lineBreakMode = .byTruncatingTail
+        addSubview(text)
+        apply()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func update(_ entry: AgentPaneEntry) { super.update(entry); apply() }
+
+    /// What the line says (nil: nothing shows).
+    var line: String? {
+        guard isStart else { return nil }
+        return entry.from == "the coordinator's plan" ? "Started from the coordinator's plan" : "Started by the coordinator"
+    }
+
+    private func apply() {
+        text.stringValue = line ?? ""
+        isHidden = line == nil
+        setAccessibilityElement(line != nil)
+        if let line {
+            ScribbleLabels.identify(self, "aere.agentPane.relay.\(entry.id)", label: line)
+            setAccessibilityValue(line)
+        } else {
+            setAccessibilityIdentifier(nil)
+        }
+        // (The transcript measures it again where it sets `isStart`.)
+        needsLayout = true
+    }
+
+    override func height(forWidth width: CGFloat) -> CGFloat { line == nil ? 0 : 22 }
+
+    override func layout() {
+        super.layout()
+        text.frame = NSRect(x: 0, y: 3, width: bounds.width, height: 16)
     }
 }
 
@@ -1122,8 +1182,10 @@ final class AgentPaneTranscriptView: NSScrollView {
         // opened tool step above had scrolled the bottom out of view.
         let sentNow = changed.contains { index in
             guard index >= rows.count, index < entries.count, case .user = entries[index].kind else { return false }
-            return entries[index].from != AgentPaneChat.aereNoteSource  // (nobody sent that one: it doesn't move the view)
+            // (Nobody sent Aere's note, and another agent's message isn't shown: they don't move the view.)
+            return entries[index].from != AgentPaneChat.aereNoteSource && !AgentPaneChat.isHiddenRelay(entries[index])
         }
+        let firstMessage = entries.firstIndex { if case .user = $0.kind { true } else { false } }
         let known = rows.count
         var notesChanged = false
         let follow = isAtBottom || rows.isEmpty || sentNow
@@ -1137,10 +1199,16 @@ final class AgentPaneTranscriptView: NSScrollView {
                 rows[index].removeFromSuperview()
                 rows[index] = makeRow(entry)
             } else {
-                while rows.count < index { rows.append(makeRow(entries[rows.count])); heights.append(0) }
+                while rows.count < index {
+                    let row = makeRow(entries[rows.count])
+                    (row as? AgentPaneRelayRow)?.isStart = rows.count == firstMessage
+                    rows.append(row)
+                    heights.append(row.height(forWidth: width))
+                }
                 rows.append(makeRow(entry))
                 heights.append(0)
             }
+            (rows[index] as? AgentPaneRelayRow)?.isStart = index == firstMessage
             heights[index] = rows[index].height(forWidth: width)
             measuredRows += 1
         }
@@ -1172,6 +1240,7 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     private static func sameRow(_ a: AgentPaneEntry, _ b: AgentPaneEntry) -> Bool {
         sameKind(a.kind, b.kind) && ProjectNoteLine.isNote(a) == ProjectNoteLine.isNote(b)
+            && AgentPaneChat.isHiddenRelay(a) == AgentPaneChat.isHiddenRelay(b)
     }
 
     private static func sameKind(_ a: AgentPaneEntry.Kind, _ b: AgentPaneEntry.Kind) -> Bool {
@@ -1191,6 +1260,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             let note = ProjectNoteLineRow(entry: entry)
             note.onOpen = { [weak self] card in self?.onCardAction?(card, "open") }
             row = note
+        case _ where AgentPaneChat.isHiddenRelay(entry): row = AgentPaneRelayRow(entry: entry)
         case .user: row = AgentPaneUserRow(entry: entry)
         case .agent: row = AgentPaneAgentRow(entry: entry, linkContext: linkContext)
         case .activity: row = AgentPaneActivityRow(entry: entry)
@@ -1234,7 +1304,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             let frame = NSRect(x: x, y: y, width: width, height: heights[index])
             if row.frame != frame { row.frame = frame }
             // A note that is part of a line above takes no room.
-            if heights[index] == 0, row is ProjectNoteLineRow { continue }
+            if heights[index] == 0, row is ProjectNoteLineRow || row is AgentPaneRelayRow { continue }
             y += heights[index] + Self.rowGap
         }
         if !working.isHidden {
