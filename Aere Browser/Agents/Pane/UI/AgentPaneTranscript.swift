@@ -294,11 +294,17 @@ final class AgentPaneAgentRow: AgentPaneRowView {
         set { markdown.onOpenLink = newValue }
     }
 
-    override init(entry: AgentPaneEntry) {
+    init(entry: AgentPaneEntry, linkContext: AgentPaneLinkContext? = nil) {
         super.init(entry: entry)
         addSubview(markdown)
+        // (2026-12-16) Set before the first drawing (the answer is styled once). A thread's or PR's link drawn again
+        // (its state changed) can change the answer's height.
+        markdown.linkContext = linkContext
+        markdown.onRedrawn = { [weak self] in self?.onHeightChange?() }
         apply()
     }
+
+    override convenience init(entry: AgentPaneEntry) { self.init(entry: entry, linkContext: nil) }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
@@ -315,6 +321,7 @@ final class AgentPaneAgentRow: AgentPaneRowView {
         // A row made for an answer already well under way (the chat was opened again mid-answer) shows what is
         // there at once; only what comes after fades.
         markdown.fadesNewText = (entry.isStreaming || wasStreaming) && (hasShown || value.utf16.count < 400)
+        markdown.isStreaming = entry.isStreaming
         markdown.show(entry.isStreaming ? AgentPaneStreamingMarkdown.settled(value) : value)
         wasStreaming = entry.isStreaming
         hasShown = true
@@ -1053,6 +1060,16 @@ final class AgentPaneTranscriptView: NSScrollView {
     let working = AgentPaneWorkingView(frame: .zero)
     /// Opens a link from an answer (the controller opens it in a new tab).
     var onOpenLink: ((URL) -> Void)?
+    /// (2026-12-16) Where the shown chat works: its answers draw threads and pull requests as live links. Set it with
+    /// `setLinkContext` (before a reload, the rows about to go aren't drawn again).
+    private(set) var linkContext: AgentPaneLinkContext?
+
+    func setLinkContext(_ context: AgentPaneLinkContext?, updatingRows: Bool) {
+        guard context != linkContext else { return }
+        linkContext = context
+        guard updatingRows else { return }
+        for case let agent as AgentPaneAgentRow in rows { agent.markdown.linkContext = context }
+    }
     /// (PR 4) A button of one of Aere's cards (the controller acts on it).
     var onCardAction: ((AgentPaneCard, String) -> Void)?
     /// (2026-12-14) A question card answered in the person's own words.
@@ -1175,7 +1192,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             note.onOpen = { [weak self] card in self?.onCardAction?(card, "open") }
             row = note
         case .user: row = AgentPaneUserRow(entry: entry)
-        case .agent: row = AgentPaneAgentRow(entry: entry)
+        case .agent: row = AgentPaneAgentRow(entry: entry, linkContext: linkContext)
         case .activity: row = AgentPaneActivityRow(entry: entry)
         case .notice: row = AgentPaneNoticeRow(entry: entry)
         case .card(let shown) where Self.isArtifact(shown):
