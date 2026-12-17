@@ -365,9 +365,12 @@ enum AgentPanePermissionText {
 
     /// How many `aere.` calls a script makes ("a 4-step script").
     static func scriptSteps(_ code: String) -> Int {
-        guard let regex = try? NSRegularExpression(pattern: #"\baere\.[A-Za-z]+\s*\("#) else { return 0 }
+        guard let regex = scriptStepPattern else { return 0 }
         return regex.numberOfMatches(in: code, range: NSRange(code.startIndex..., in: code))
     }
+
+    /// (Perf) Compiled once, like `aereTitlePattern`.
+    private nonisolated static let scriptStepPattern = try? NSRegularExpression(pattern: #"\baere\.[A-Za-z]+\s*\("#)
 
     /// `text` as one JSON object, nothing before or after it.
     static func strictJSONObject(_ text: String) -> [String: Any]? {
@@ -536,7 +539,8 @@ enum AgentPanePermissionText {
             // The script itself, its first lines (it is what will run).
             let code = (arguments["code"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let lines = code.components(separatedBy: "\n")
-            let shown = lines.prefix(8).map { String($0.prefix(160)) }.joined(separator: "\n")
+            // (Review) A cut line says so: what follows the cut could be the part that matters.
+            let shown = lines.prefix(8).map { $0.count > 160 ? String($0.prefix(160)) + "…" : $0 }.joined(separator: "\n")
             return lines.count > 8 ? shown + "\n…" : shown
         case "propose_threads":
             let titles = (arguments["threads"] as? [[String: Any]] ?? []).compactMap { ($0["title"] as? String) ?? ($0["task"] as? String) }

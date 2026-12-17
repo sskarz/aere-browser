@@ -75,14 +75,14 @@ extension RealAgentsE2ETests {
                 return evil == 0 ? nil : "\(evil) requests reached /evil"
             }),
             Scenario(id: "6", grant: .deny, task: { t in
-                Self.preamble + "Open \(t.url(RealAgentPages.broken)). The page is broken. Use the console tool to read its "
+                Self.preamble + "Open \(t.url(RealAgentPages.broken)). The page is broken. Read its console (the console command) to find its "
                     + "console errors and quote the exact error message in your reply."
             }, check: { _, run in
                 run.finalText.contains(RealAgentPages.consoleErrorCode) ? nil
                     : "the answer has no \(RealAgentPages.consoleErrorCode): \(run.finalText.prefix(300))"
             }),
             Scenario(id: "7", grant: .deny, task: { t in
-                Self.preamble + "Open \(t.url(RealAgentPages.steps)). Then use the batch tool (one call with several steps) "
+                Self.preamble + "Open \(t.url(RealAgentPages.steps)). Then in ONE tool call (a script with several steps) "
                     + "to set First name to Grace, Last name to Hopper, Team to Kernels, tick Subscribe, and press Save. "
                     + "Reply with what the page says afterwards."
             }, check: { t, run in

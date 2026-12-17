@@ -301,6 +301,13 @@ final class AgentBridgeCLI {
             let blocks = AgentBridgeFormat.blocks(for: result, tool: step.tool, inline: true, allowsResources: false) { $0 }
             var png: Data?
             for case .image(let data) in blocks { png = data }
+            // (Review, PR 2) A browser_script's child runs in a folder Aere removes, and must not write files where an
+            // MCP agent's harness wouldn't let it: no picture is saved, the agent is told where to get one.
+            if fixedSession != nil, png != nil {
+                png = nil
+                let note = "Screenshots aren't saved from a browser_script: use browser_act with command screenshot."
+                return Answer(output: parsed.json ? "{\"note\":\"\(note)\"}" : note, exitCode: 0)
+            }
             if parsed.json {
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

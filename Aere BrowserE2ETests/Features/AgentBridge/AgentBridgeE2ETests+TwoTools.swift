@@ -77,6 +77,13 @@ extension AgentBridgeE2ETests {
         XCTAssertEqual(AgentScriptKeys.shared.count, 0, "the one-time key is gone with the call")
         XCTAssertEqual(AgentBridgeServer.shared.hellos.last?.mode, "script")
 
+        // No picture is saved from a script (its folder is removed, and an agent mustn't write files through Aere).
+        let target = tempHome.appendingPathComponent("from-script.png").path
+        let shot = try required(await client.call(AgentMCPTools.scriptTool, ["code": "return aere.screenshot({out: \(String(reflecting: target))})"]))
+        XCTAssertFalse(shot.isToolError, shot.resultText)
+        XCTAssertTrue(shot.resultText.contains("Screenshots aren't saved from a browser_script"), shot.resultText)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target))
+
         // A failure is an isError result with the script's line; close is refused inside a script.
         fake.failNext["click"] = AgentError(code: .staleRef, message: "b7 is from an older page.", nextStep: "Read again.")
         let failed = try required(await client.call(AgentMCPTools.scriptTool, ["code": "print('before');\naere.click('b7')"]))
