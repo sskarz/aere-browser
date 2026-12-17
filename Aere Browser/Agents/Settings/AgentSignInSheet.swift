@@ -40,9 +40,10 @@ nonisolated enum AgentSignInRoute: Sendable {
 
 @MainActor
 final class AgentSignInSheetController: NSObject {
-    /// The sheet that is open (at most one), for tests and so a second press doesn't stack another.
-    private(set) static weak var current: AgentSignInSheetController?
-    /// (Tests) Addresses the sheet asked to open; in tests nothing is opened in a real browser.
+    /// The sheet that is open (at most one). Strong: nothing else keeps the controller alive while its sheet shows (the
+    /// panel holds only the view, whose callbacks are weak); `finish` lets it go.
+    private(set) static var current: AgentSignInSheetController?
+    /// (Tests) Addresses the sheet asked to open; in tests nothing is opened in a real browser. Not kept in the real app.
     private(set) static var openedURLs: [URL] = []
     static func resetForTests() { openedURLs = [] }
 
@@ -87,12 +88,22 @@ final class AgentSignInSheetController: NSObject {
     private var route: AgentSignInRoute?
     private var choices: [Choice] = []
     private var task: Task<Void, Never>?
+    /// A pasted code on its way to OpenCode (ended with the rest by `stop`).
+    private var codeTask: Task<Void, Never>?
+    /// The agent finished signing in (Cancel while Aere still asks who it is still counts as signed in).
+    private var didSignIn = false
+    private var parentCloseObserver: NSObjectProtocol?
     private var command: AgentLoginCommand?
     private var openCode: OpenCodeSignInServer?
     private var openCodeAttempt: OpenCodeSignInAttempt?
     /// Whether the agent can say who is signed in (ACP `auth.status`).
     private var reportsAccount = false
-    private(set) var stage: Stage = .asking("") { didSet { view.show(stage, agent: agentName, kind: kind) } }
+    private(set) var stage: Stage = .asking("") {
+        didSet {
+            if case .done = stage { didSignIn = true }
+            view.show(stage, agent: agentName, kind: kind)
+        }
+    }
 
     init(kind: AgentPaneAgentKind) {
         self.kind = kind
@@ -131,6 +142,11 @@ final class AgentSignInSheetController: NSObject {
         panel.appearance = window.effectiveAppearance
         self.panel = panel
         Self.current = self
+        // Settings closed under the sheet: end the sign-in and everything it started.
+        parentCloseObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window,
+                                                                     queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.finish(signedIn: self?.didSignIn ?? false) }
+        }
         view.onResize = { [weak self] in self?.fitPanel() }
         load()
         window.beginSheet(panel)
@@ -148,6 +164,7 @@ final class AgentSignInSheetController: NSObject {
     func load() {
         stop()
         choices = []
+        didSignIn = false
         stage = .asking("Asking \(agentName) how it signs in…")
         task = Task { [weak self] in
             guard let self else { return }
@@ -198,6 +215,7 @@ final class AgentSignInSheetController: NSObject {
                 choices = picks.map { .openCode($0.choice, signedIn: $0.signedIn) }
                 stage = .choose(intro: Self.intro(kind), titles: picks.map { $0.title })
             } catch OpenCodeSignInError.unsupported {
+                guard !Task.isCancelled else { return }
                 stage = .failed("This OpenCode is too old to sign in from Aere. Update OpenCode, then try again.")
             } catch {
                 guard !Task.isCancelled else { return }
@@ -309,7 +327,7 @@ final class AgentSignInSheetController: NSObject {
         let updates = command.updates
         let watcher = Task { [weak self] in
             for await update in updates {
-                guard let self, case .waiting(var waiting) = self.stage else { return }
+                guard let self, self.command === command, case .waiting(var waiting) = self.stage else { return }
                 switch update {
                 case .address(let url): waiting.address = url
                 case .code(let code): waiting.code = code
@@ -335,8 +353,13 @@ final class AgentSignInSheetController: NSObject {
         stage = .waiting(Waiting(text: "Finish signing in with ChatGPT in your browser."))
         task = Task { [weak self] in
             do {
-                let account = try await CodexAccount.signInWithChatGPT(launch: launch, openURL: { url in
-                    await MainActor.run { AgentSignInSheetController.open(url) }
+                let account = try await CodexAccount.signInWithChatGPT(launch: launch, openURL: { [weak self] url in
+                    await MainActor.run {
+                        AgentSignInSheetController.open(url)
+                        guard let self, case .waiting(var waiting) = self.stage else { return }
+                        waiting.address = url
+                        self.stage = .waiting(waiting)
+                    }
                 })
                 guard let self, !Task.isCancelled else { return }
                 if case .chatGPT(let email, _) = account { self.stage = .done(account: email) } else { self.stage = .done(account: nil) }
@@ -394,11 +417,13 @@ final class AgentSignInSheetController: NSObject {
             return
         }
         if let server = openCode, let attempt = openCodeAttempt {
-            Task { [weak self] in
+            codeTask?.cancel()
+            codeTask = Task { [weak self] in
                 do {
                     try await server.complete(attempt, code: text)
                 } catch {
-                    self?.failed(error)
+                    guard let self, self.openCodeAttempt?.attemptID == attempt.attemptID else { return }
+                    self.failed(error)
                 }
             }
         }
@@ -412,13 +437,16 @@ final class AgentSignInSheetController: NSObject {
     /// Opens a sign-in address in the person's default browser (only in the real app; tests record it).
     static func open(_ url: URL) {
         guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return }
-        openedURLs.append(url)
-        guard AgentCredentials.isRealApp else { return }
+        guard AgentCredentials.isRealApp else {
+            openedURLs.append(url)
+            return
+        }
         NSWorkspace.shared.open(url)
     }
 
     private func signedIn(launch: AgentChatLaunch) async {
         guard !Task.isCancelled else { return }
+        didSignIn = true
         stage = .asking("Checking with \(agentName)…")
         let account = reportsAccount ? await AgentACPSignIn.account(launch: launch) : nil
         guard !Task.isCancelled else { return }
@@ -441,7 +469,7 @@ final class AgentSignInSheetController: NSObject {
     // MARK: Closing
 
     private func cancelPressed() {
-        if case .done = stage { finish(signedIn: true) } else { finish(signedIn: false) }
+        if case .done = stage { finish(signedIn: true) } else { finish(signedIn: didSignIn) }
     }
 
     /// Stops what the sheet started (the agent's sign-in, its login program, OpenCode's service unless `keepOpenCode`).
@@ -452,20 +480,29 @@ final class AgentSignInSheetController: NSObject {
             self.command = nil
             Task { await command.cancel() }
         }
+        codeTask?.cancel()
+        codeTask = nil
         if let server = openCode {
-            if let attempt = openCodeAttempt {
-                openCodeAttempt = nil
-                Task { await server.cancel(attempt) }
-            }
-            if !keepOpenCode {
-                openCode = nil
-                Task { await server.close() }
+            let attempt = openCodeAttempt
+            openCodeAttempt = nil
+            let closing = !keepOpenCode
+            if closing { openCode = nil }
+            // In order: the attempt is deleted before the server ends (a request after `close` is refused, never sent).
+            if attempt != nil || closing {
+                Task {
+                    if let attempt { await server.cancel(attempt) }
+                    if closing { await server.close() }
+                }
             }
         }
     }
 
     func finish(signedIn: Bool) {
         stop()
+        if let parentCloseObserver {
+            NotificationCenter.default.removeObserver(parentCloseObserver)
+            self.parentCloseObserver = nil
+        }
         if let panel, let parent = panel.sheetParent { parent.endSheet(panel) }
         panel?.orderOut(nil)
         panel = nil

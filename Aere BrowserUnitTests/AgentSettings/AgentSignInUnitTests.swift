@@ -171,9 +171,17 @@ final class AgentSignInUnitTests: AereUnitTestCase {
     func testOfferRefusesWhatItCannotRun() {
         let launch = AgentChatLaunch(protocolKind: .acp, executable: URL(fileURLWithPath: "/opt/agent"), arguments: ["acp"],
                                      environment: [:], workingDirectory: nil)
+        // A bare name is only the agent's own program (`copilot` for Copilot's `copilot --acp`), and only when it exists.
+        let own = AgentChatLaunch(protocolKind: .acp, executable: URL(fileURLWithPath: "/usr/bin/true"), arguments: ["--acp"],
+                                  environment: [:], workingDirectory: nil)
+        let copilotStyle: [[String: Any]] = [["id": "copilot-login", "name": "Log in",
+                                             "_meta": ["terminal-auth": ["command": "true", "args": ["login"]] as [String: Any]]]]
+        XCTAssertEqual(AgentACPSignIn.offer(initializeResult: ["authMethods": copilotStyle], launch: own).methods.first?.kind,
+                       .command(executable: URL(fileURLWithPath: "/usr/bin/true"), arguments: ["login"]))
         func meta(_ command: String, _ args: [Any]) -> [String: Any] { ["terminal-auth": ["command": command, "args": args] as [String: Any]] }
         var raw: [[String: Any]] = [
             ["id": "relative", "name": "Relative", "_meta": meta("copilot", ["login"])],
+            ["id": "own", "name": "Its own program by name", "_meta": meta("true", ["login"])],
             ["id": "not-a-program", "name": "Nope", "_meta": meta("/nonexistent/copilot", ["login"])],
             ["id": "shell", "name": "Shell", "_meta": meta("/bin/sh", ["-c", 42])],
             ["id": "bad-args", "type": "terminal", "args": ["--login", ["nested"]] as [Any]],
@@ -193,7 +201,7 @@ final class AgentSignInUnitTests: AereUnitTestCase {
         XCTAssertEqual(offer.methods.first?.kind, .command(executable: URL(fileURLWithPath: "/opt/agent"), arguments: ["acp", "--login"]),
                        "env of a terminal method is never applied (the launch keeps its own)")
         XCTAssertEqual(offer.methods[1].kind, .command(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["login"]))
-        XCTAssertEqual(offer.methods.count, 2 + 9, "20 entries read at most")
+        XCTAssertEqual(offer.methods.count, 2 + 8, "20 entries read at most")
         XCTAssertFalse(offer.canSignOut, "logout must be an object")
         XCTAssertFalse(offer.reportsAccount)
 
