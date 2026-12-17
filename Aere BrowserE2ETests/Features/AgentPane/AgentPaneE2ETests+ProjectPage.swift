@@ -455,7 +455,7 @@ extension AgentPaneE2ETests {
         controller.refreshProjectDesk()
         window.layoutIfNeeded()
         let context = controller.projectDesk.threadsPanel.context
-        XCTAssertEqual(context.tidyLine?.hasPrefix("Tidied in the background after a day and 5 chats"), true, context.tidyLine ?? "none")
+        XCTAssertEqual(context.tidyLine?.hasPrefix("Tidies itself in the background after a day and 5 chats"), true, context.tidyLine ?? "none")
         XCTAssertFalse(context.tidyNowButton.isHidden)
         XCTAssertTrue(context.undoTidyButton.isHidden)
 

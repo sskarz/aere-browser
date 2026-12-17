@@ -175,9 +175,9 @@ enum ProjectMemoryTidy {
         return status
     }
 
-    /// "Tidied in the background after a day and 5 chats (2 so far)."
+    /// "Tidies itself in the background after a day and 5 chats (2 so far)." (Not "Tidied": it hasn't been yet.)
     private static func introLine(chats: Int) -> String {
-        "Tidied in the background after \(trigger) (\(min(chats, minimumChats)) so far)."
+        "Tidies itself in the background after \(trigger) (\(min(chats, minimumChats)) so far)."
     }
 
     private static func nextLine(chats: Int) -> String {
@@ -185,7 +185,9 @@ enum ProjectMemoryTidy {
     }
 
     private static var trigger: String {
-        let hours = minimumHours == 24 ? "a day" : minimumHours == 1 ? "an hour" : "\(Int(minimumHours)) hours"
+        let minutes = max(1, Int((minimumHours * 60).rounded()))
+        let hours = minimumHours == 24 ? "a day" : minimumHours == 1 ? "an hour"
+            : minimumHours < 1 ? (minutes == 1 ? "a minute" : "\(minutes) minutes") : "\(Int(minimumHours)) hours"
         return "\(hours) and \(minimumChats == 1 ? "1 chat" : "\(minimumChats) chats")"
     }
 
