@@ -152,6 +152,7 @@ final class AIService {
             if options.aiUsesRealEngine { return AppleFoundationEngine() }
             let fake = FakeAIEngine()
             FakeTidyResponder.install(on: fake)  // (M16b) the fake's Tidy Tabs answers
+            // `--ai-model-ready-after=N` (play-tests): counted from when the engine is built (launch, under --ui-testing).
             if let seconds = options.aiModelReadyAfter {
                 fake.availability = .unavailable(.modelNotReady)
                 DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { fake.availability = .available }
@@ -198,7 +199,7 @@ final class AIService {
     /// (2026-12-17) Reads the model's availability again before saying no. The watcher's events can come late or not at
     /// all (after a macOS update re-downloads the model), and a stale "still downloading" must never outlive the download.
     private func refreshAvailability() {
-        guard let builtEngine else { return }
+        guard !isShutDown, let builtEngine else { return }
         let live = builtEngine.availability
         guard live != engineAvailability else { return }
         engineAvailability = live

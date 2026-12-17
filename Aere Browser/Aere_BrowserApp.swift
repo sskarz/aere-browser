@@ -237,7 +237,8 @@ struct AereLaunchOptions: Sendable {
                 || ((environment["AERE_REAL_AI"] ?? ProcessInfo.processInfo.environment["AERE_REAL_AI"]) == "1"
                     && arguments.contains("--ai-engine=apple")),
             aiPower: SimulatedAIPowerSource.snapshot(arguments: arguments),
-            aiModelReadyAfter: isUITesting ? value(forPrefix: "--ai-model-ready-after=", in: arguments).flatMap(TimeInterval.init) : nil
+            aiModelReadyAfter: isUITesting ? value(forPrefix: "--ai-model-ready-after=", in: arguments).flatMap(TimeInterval.init)
+                .flatMap { $0 > 0 && $0.isFinite ? $0 : nil } : nil
         )
     }
 

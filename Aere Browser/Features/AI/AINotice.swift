@@ -81,7 +81,6 @@ final class AINoticeView: NSView {
     /// How long a toast stays (test hook). Long enough to read it and reach its button.
     static var toastSeconds: TimeInterval = 10
     private var hideWork: DispatchWorkItem?
-    private var statusObserver: NSObjectProtocol?
 
     convenience init?(failure: AIFailure) {
         guard let content = AINotice.content(for: failure) else { return nil }
@@ -144,32 +143,26 @@ final class AINoticeView: NSView {
     /// True while the notice will hide by itself (test hook).
     var isDismissScheduled: Bool { hideWork.map { !$0.isCancelled } ?? false }
 
-    /// Hides the notice after `seconds`, replacing a pending timer.
+    /// Hides the notice after `seconds`, replacing a pending timer. While the pointer rests on it (on its way to "Turn
+    /// On…"), it waits a little longer.
     func dismiss(after seconds: TimeInterval) {
         hideWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.dismiss() }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if self.isPointerInside { self.dismiss(after: 2) } else { self.dismiss() }
+        }
         hideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
-    /// Runs `ready` and goes away as soon as `service` can run again (the model finished downloading, Apple Intelligence
-    /// was switched on). Only for the reasons that clear by themselves or in System Settings.
-    func watchUntilReady(_ service: AIService, ready: @escaping () -> Void) {
-        guard let reason, reason == .modelNotReady || reason == .appleIntelligenceOff else { return }
-        if let statusObserver { NotificationCenter.default.removeObserver(statusObserver) }
-        statusObserver = NotificationCenter.default.addObserver(forName: AIService.statusDidChangeNotification, object: service,
-                                                                queue: .main) { [weak self, weak service] _ in
-            MainActor.assumeIsolated {
-                guard let self, let service, self.superview != nil, service.modelAvailability == .available else { return }
-                self.dismiss()
-                ready()
-            }
-        }
+    private var isPointerInside: Bool {
+        guard let window, window.isVisible else { return false }
+        return bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
     }
 
     @objc private func closePressed() { dismiss() }
 
-    /// Removes the notice now (its timer and watcher go with it).
+    /// Removes the notice now (its timer goes with it).
     func dismiss() {
         hideWork?.cancel()
         removeFromSuperview()
@@ -177,10 +170,7 @@ final class AINoticeView: NSView {
 
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        guard superview == nil else { return }
-        hideWork?.cancel()
-        if let statusObserver { NotificationCenter.default.removeObserver(statusObserver) }
-        statusObserver = nil
+        if superview == nil { hideWork?.cancel() }
     }
 
     private static let pad: CGFloat = 16
