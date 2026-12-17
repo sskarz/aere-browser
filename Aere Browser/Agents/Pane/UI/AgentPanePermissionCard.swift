@@ -37,7 +37,8 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
     private(set) var buttons: [(option: AgentChatPermissionRequest.Option, button: ScribbleNSButton)] = []
     private var cardRect: NSRect = .zero
 
-    init(request: AgentChatPermissionRequest, agentName: String) {
+    /// `cwd`: the chat's working folder, which a file's relative path ("../notes.md") is read against.
+    init(request: AgentChatPermissionRequest, agentName: String, cwd: String? = nil) {
         self.request = request
         super.init(frame: .zero)
         if let question = request.question {
@@ -45,7 +46,7 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
             return
         }
         // (2026-12-14) Aere's own tools (ask_person, start_thread…) and JSON arguments read as words, not raw JSON.
-        let shown = AgentPanePermissionText.present(request.toolCall, agentName: agentName)
+        let shown = AgentPanePermissionText.present(request.toolCall, agentName: agentName, cwd: cwd)
         let title = shown.title
         ScribbleLabels.identify(self, "aere.agentPane.permissionCard", label: title)
         setAccessibilityValue(title)
@@ -386,7 +387,7 @@ enum AgentPanePermissionText {
         return (tool, arguments)
     }
 
-    static func present(_ call: AgentChatToolCall, agentName: String) -> Shown {
+    static func present(_ call: AgentChatToolCall, agentName: String, cwd: String? = nil) -> Shown {
         let rawTitle = call.title.trimmingCharacters(in: .whitespacesAndNewlines)
         // Some agents put the arguments in the title ("ask_person({…})").
         let arguments = jsonObject(in: call.detail ?? "") ?? jsonObject(in: rawTitle)
@@ -400,8 +401,9 @@ enum AgentPanePermissionText {
         // and dropping the JSON in it hid whatever came after (`echo {"a":1}; curl … | sh` read "echo"). A longer
         // title is cut here and whole in the card's tooltip.
         // (PR agent commands) A file's path reads as people know it ("~/Documents/notes.md"), not as Antigravity writes
-        // it from its own folder ("../../../../../../../Users/…"); the raw title stays in the tooltip.
-        let what = AgentAttentionCaption.singleLine(readablePaths(rawTitle), limit: 120)
+        // it from its own folder ("../../../../../../../Users/…"); the raw title stays in the tooltip. (Review) Only a
+        // file's call: a command's title is the command that runs, word for word.
+        let what = AgentAttentionCaption.singleLine(isFileCall(call) ? readablePaths(rawTitle, cwd: cwd) : rawTitle, limit: 120)
         let title = "\(agentName) asks: \(what.isEmpty ? "may it go on?" : what)"
         if let arguments, !arguments.isEmpty, jsonObject(in: call.detail ?? "") != nil {
             return Shown(title: title, detail: readable(arguments, limit: 240), isProse: false)
@@ -414,16 +416,30 @@ enum AgentPanePermissionText {
         return Shown(title: title, detail: AgentAttentionCaption.singleLine(detail, limit: 240), isProse: false)
     }
 
-    /// (PR agent commands) Paths in a title as people read them: "../../../Users/me/x" (a path that climbs to the top of
-    /// the disk) is "/Users/me/x", and the home folder is "~".
-    static func readablePaths(_ text: String) -> String {
-        // Only a path that starts with the climb (not "a/../Users", which stays as it is).
-        var text = text.replacingOccurrences(of: #"(^|[\s"'(\[`])(?:\.\./)+(Users|Volumes|Applications|private|tmp|opt)/"#,
-                                             with: "$1/$2/", options: .regularExpression)
+    /// (Review) A call about files (ACP `read`, `edit`, `delete`, `move`, `search`): its title names paths, not a command.
+    static func isFileCall(_ call: AgentChatToolCall) -> Bool {
+        ["read", "edit", "delete", "move", "search"].contains(call.kind.lowercased())
+    }
+
+    /// (PR agent commands) Paths in a file call's title as people read them. (Review) A path that climbs ("../../x") is
+    /// read against the chat's folder `cwd` (left as it is without one), and the home folder is "~" only where a path
+    /// starts with it ("/Volumes/b/Users/me/x" stays).
+    static func readablePaths(_ text: String, cwd: String? = nil) -> String {
+        let edge = #"(?<=^|[\s"'(\[`])"#
+        var text = text
+        if let cwd, cwd.hasPrefix("/"),
+           let climb = try? NSRegularExpression(pattern: edge + #"(?:\.\./)+[^\s"'`)\],;:]*"#) {
+            let base = URL(fileURLWithPath: cwd, isDirectory: true)
+            for match in climb.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
+                guard let range = Range(match.range, in: text) else { continue }
+                let resolved = URL(fileURLWithPath: String(text[range]), relativeTo: base).standardized.path
+                text.replaceSubrange(range, with: resolved)
+            }
+        }
         let home = NSHomeDirectory()
-        if !home.isEmpty, home != "/" {
-            text = text.replacingOccurrences(of: home + "/", with: "~/")
-            if text.hasSuffix(home) { text = String(text.dropLast(home.count)) + "~" }
+        if !home.isEmpty, home != "/",
+           let atHome = try? NSRegularExpression(pattern: edge + NSRegularExpression.escapedPattern(for: home) + #"(?=/|$|[\s"'`)\],;:])"#) {
+            text = atHome.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "~")
         }
         return text
     }

@@ -1150,6 +1150,20 @@ final class AgentPaneTranscriptView: NSScrollView {
     var onCardAction: ((AgentPaneCard, String) -> Void)?
     /// (PR agent commands) Try again under "Your message wasn't sent" (nil: the link doesn't show).
     var onTryAgain: (() -> Void)?
+    /// (Review) The one notice that shows Try again: the chat's newest unsent notice while it has failed (nil: none).
+    var tryAgainNoticeID: Int? {
+        didSet {
+            guard oldValue != tryAgainNoticeID else { return }
+            for case let notice as AgentPaneNoticeRow in rows { setTryAgain(notice) }
+        }
+    }
+
+    private func setTryAgain(_ notice: AgentPaneNoticeRow) {
+        let shows = onTryAgain != nil && notice.entry.id == tryAgainNoticeID
+        guard shows != (notice.onTryAgain != nil) else { return }
+        notice.onTryAgain = shows ? { [weak self] in self?.onTryAgain?() } : nil
+        notice.onHeightChange?()
+    }
     /// (2026-12-14) A question card answered in the person's own words.
     var onCardWords: ((AgentPaneCard, [String]) -> Void)?
     /// (2026-12-16) Notes between the coordinator and its threads that came just now, with the row whose line has them.
@@ -1296,7 +1310,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         case .activity: row = AgentPaneActivityRow(entry: entry)
         case .notice:
             let notice = AgentPaneNoticeRow(entry: entry)
-            if onTryAgain != nil { notice.onTryAgain = { [weak self] in self?.onTryAgain?() } }
+            setTryAgain(notice)
             row = notice
         case .card(let shown) where Self.isArtifact(shown):
             let card = ArtifactCardRow(entry: entry)

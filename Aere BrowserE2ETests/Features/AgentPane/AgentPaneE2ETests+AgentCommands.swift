@@ -110,7 +110,7 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { panes.chat?.commands.count == 1 }
 
         try await paneSend("/compact", controller: controller, window: window)
-        _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready && panes.chat?.lastTurnWasCommand == true }
+        _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready && panes.chat?.lastEndedTurnWasQuietCommand == true }
         _ = await waitUntil(timeout: 3) { self.paneTranscriptText(controller).contains("ran /compact") }
         XCTAssertTrue(paneTranscriptText(controller).contains("Claude Code ran /compact. Context: 12k of 200k tokens."),
                       paneTranscriptText(controller))
@@ -121,13 +121,14 @@ extension AgentPaneE2ETests {
         try await paneSend("Hello", controller: controller, window: window)
         _ = await waitUntil(timeout: 5) { self.sentTexts(client).count == 2 && panes.chat?.phase == .ready }
         XCTAssertEqual(paneTranscriptText(controller).components(separatedBy: "ran /").count, 2, "one line, for the command only")
-        XCTAssertEqual(panes.chat?.lastTurnWasCommand, false)
+        XCTAssertEqual(panes.chat?.lastEndedTurnWasQuietCommand, false, "only that turn was the command's")
     }
 
     // MARK: A start that fails
 
     /// The audit's OpenCode coordinator: the agent didn't answer in time and the message was gone. Now the words go back
-    /// in the box, the chat says so, and Try again starts the agent again with them as its first message.
+    /// in the box, the chat says so, and Try again starts the agent again with them. (Review) It is the same
+    /// conversation: its session reopens, with its model, and the words go as its next message.
     func testAStartThatFailsKeepsTheMessageAndTryAgainSendsIt() async throws {
         let rig = paneRig()
         rig.launcher.claudeKeepsSessions()
@@ -138,6 +139,7 @@ extension AgentPaneE2ETests {
         try await paneSend("Look at the README", controller: controller, window: window)
         let first = try XCTUnwrap(panes.chat)
         _ = await waitUntil(timeout: 5) { first.phase == .ready && first.entries.count >= 2 }
+        let session = try XCTUnwrap(first.agentSessionID)
         XCTAssertTrue(first.rest(), "the chat rests (its agent's program closes)")
 
         // Its agent doesn't answer when it wakes.
@@ -157,15 +159,96 @@ extension AgentPaneE2ETests {
         await paneSnapshot(window, "agent-pane-start-failed-light")
         await paneSnapshot(window, "agent-pane-start-failed-dark")
 
-        // The agent answers again: Try again starts it with the words as its first message.
+        // The agent answers again: Try again reopens the conversation (its replay first) and sends the words after it.
         rig.launcher.startErrorsByKind = [:]
+        rig.launcher.replay[session] = [("Look at the README", "It says hello.")]
         paneClick(retry, in: window)
         XCTAssertEqual(panes.retries, 1)
         _ = await waitUntil(timeout: 8) { rig.launcher.clients.last.map { self.sentTexts($0).contains("Ship the fix") } == true }
         let client = try XCTUnwrap(rig.launcher.clients.last)
         XCTAssertEqual(sentTexts(client), ["Ship the fix"])
-        XCTAssertFalse(panes.chat === first, "a new chat")
+        let again = try XCTUnwrap(panes.chat)
+        XCTAssertFalse(again === first, "the failed chat made way")
+        XCTAssertEqual(client.loaded, [session], "the same conversation reopened")
+        XCTAssertEqual(again.agentSessionID, session)
+        XCTAssertEqual(again.model, first.model)
+        _ = await waitUntil(timeout: 5) { again.phase == .ready && !again.isBusy }
+        let asked = again.entries.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } }
+        XCTAssertEqual(asked.last, "Ship the fix", "the words are their own message, after the replay: \(asked)")
         XCTAssertEqual(pane.composer.string, "", "the box is empty again")
+        XCTAssertEqual(panes.chats.count, 1, "no second chat")
+    }
+
+    /// (Review) Words typed while the agent was waking stay, after the ones that didn't go; files sent with the
+    /// message come back to the box; and Try again sends both.
+    func testAFailedWakeGivesBackTheWordsAndFilesWithoutLosingWhatWasTyped() async throws {
+        let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller)
+        let panes = controller.agentPaneController
+        try await paneSend("Look at the README", controller: controller, window: window)
+        let first = try XCTUnwrap(panes.chat)
+        _ = await waitUntil(timeout: 5) { first.phase == .ready && first.entries.count >= 2 }
+        XCTAssertTrue(first.rest())
+
+        rig.launcher.startErrorsByKind[.claude] = .timedOut("session/load")
+        rig.launcher.holdsStart = true
+        _ = try first.attachments.add(data: Data("notes".utf8), name: "notes.txt", mimeType: "text/plain")
+        window.makeFirstResponder(pane.composer)
+        driver.typeKeys("Ship the fix", in: window)
+        driver.pressReturn(in: window)
+        _ = await waitUntil(timeout: 5) { pane.composer.string.isEmpty && rig.launcher.clients.count >= 2 }
+        XCTAssertTrue(first.attachments.pending.isEmpty, "the file went with the message")
+        // The person writes on while the agent wakes; then it doesn't answer.
+        driver.typeKeys("and the tests", in: window)
+        rig.launcher.clients.last?.releaseStart()
+        rig.launcher.holdsStart = false
+        _ = await waitUntil(timeout: 5) { first.hasFailed && pane.composer.string.contains("Ship the fix") }
+        XCTAssertEqual(pane.composer.string, "Ship the fix\n\nand the tests", "nothing typed is lost")
+        XCTAssertEqual(first.attachments.pending.map(\.name), ["notes.txt"], "the file is back in the box")
+        XCTAssertNil(first.unsentText)
+
+        rig.launcher.startErrorsByKind = [:]
+        panes.retryFailedChat()
+        _ = await waitUntil(timeout: 8) { rig.launcher.clients.last.map { !self.sentTexts($0).isEmpty } == true }
+        let client = try XCTUnwrap(rig.launcher.clients.last)
+        XCTAssertEqual(sentTexts(client), ["Ship the fix\n\nand the tests"])
+        XCTAssertTrue(client.prompts.last?.contains { if case .attachment(let file) = $0 { file.name == "notes.txt" } else { false } } == true,
+                      "the file went too")
+    }
+
+    /// (Review) Only the newest "Your message wasn't sent" shows Try again, and only while the chat has failed.
+    func testTryAgainShowsOnlyUnderTheNewestUnsentLine() async throws {
+        let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let panes = controller.agentPaneController
+        try await paneSend("Look at the README", controller: controller, window: window)
+        let first = try XCTUnwrap(panes.chat)
+        _ = await waitUntil(timeout: 5) { first.phase == .ready && first.entries.count >= 2 }
+        XCTAssertTrue(first.rest())
+        rig.launcher.startErrorsByKind[.claude] = .timedOut("session/load")
+        XCTAssertTrue(first.send("Ship the fix", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { first.hasFailed }
+        let notices = first.entries.filter { if case .notice(AgentPaneChat.unsentNotice, _) = $0.kind { true } else { false } }
+        XCTAssertEqual(notices.count, 1)
+        XCTAssertEqual(first.retryNoticeID, notices.last?.id)
+        window.layoutIfNeeded()
+        let link = try paneFind("aere.agentPane.notice.\(notices[0].id).tryAgain", in: window)
+        XCTAssertFalse(link.isHiddenOrHasHiddenAncestor)
+
+        // Try again works: the old line stays in the conversation, without its link.
+        rig.launcher.startErrorsByKind = [:]
+        panes.retryFailedChat()
+        _ = await waitUntil(timeout: 8) { panes.chat !== first && panes.chat?.phase == .ready }
+        let again = try XCTUnwrap(panes.chat)
+        XCTAssertNil(again.retryNoticeID, "not failed: no Try again")
+        window.layoutIfNeeded()
+        let old = driver.findView(identifier: "aere.agentPane.notice.\(notices[0].id).tryAgain", in: window)
+        XCTAssertTrue(old == nil || old!.isHiddenOrHasHiddenAncestor, "an old line has no link")
     }
 
     // MARK: A full window
@@ -205,6 +288,12 @@ extension AgentPaneE2ETests {
         await paneSnapshot(window, "agent-pane-full-window-light")
         await paneSnapshot(window, "agent-pane-full-window-dark")
 
+        // (Review) A chat with files waiting in its box isn't the one that closes.
+        let file = try oldest.attachments.add(data: Data("a".utf8), name: "a.txt", mimeType: "text/plain")
+        XCTAssertTrue(panes.oldestIdleChat === second, "the oldest has a file waiting")
+        oldest.attachments.remove(file.id)
+        XCTAssertTrue(panes.oldestIdleChat === oldest)
+
         paneClick(link, in: window)
         XCTAssertEqual(panes.closedForRoom, 1)
         _ = await waitUntil(timeout: 5) { panes.chat?.isNewChat == true }
@@ -217,6 +306,11 @@ extension AgentPaneE2ETests {
 
     func testAnAgentInstalledWhileAereRunsShowsInThePicker() async throws {
         let rig = paneRig()
+        // (Review) Aere coming to the front while the test sets up can't use up the wait between looks.
+        let interval = AgentPaneController.agentRecheckInterval
+        AgentPaneController.agentRecheckInterval = 0
+        AgentPaneController.resetAgentRecheck()
+        defer { AgentPaneController.agentRecheckInterval = interval }
         rig.launcher.choiceList = [
             AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: []),
             AgentPaneLauncher.installChoice(.opencode, "OpenCode"),

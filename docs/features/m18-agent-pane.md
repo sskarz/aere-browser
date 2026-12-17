@@ -370,26 +370,37 @@ The audit's rule: someone used to a harness's commands uses them here the same w
   context size (both captured 2026-12-17). The chat then says "OpenCode ran /compact." and, when the agent reported it,
   "Context: 41k → 12k of 1M tokens." (`AgentPaneChat.commandRanLine`). A command is "/name" for a name the agent
   listed, or a lone "/word" (`commandName`); paths ("/usr/bin is…") aren't.
-- **Commands are the person's, not the work**: a command doesn't name the chat or reopen a resolved thread, and a
-  command typed in a project thread isn't news for the coordinator: no note, no card, no wake (`lastTurnWasCommand`,
-  `ProjectInbox.turnEnded`).
-- **Who started a thread**: the coordinator's notes end with "(The person started this thread, not you.)" for a thread
-  the person made, and `list_threads` says "started by the person" or "started by the coordinator", so the coordinator
-  no longer says it didn't start a thread it was told about (or claims one it didn't).
+- **Housekeeping commands are the person's, not the work**: a housekeeping command (`/compact`, `/clear`, `/context`,
+  `/cost`, `/model`…, `AgentPaneChat.housekeepingCommands`) or a command that showed nothing doesn't name the chat, and
+  in a project thread it isn't news for the coordinator: no note, no card, no wake (`endsQuietCommandTurn`, for that
+  turn only and only when it ended well). A command with work in it ("/review the login page"), one that failed, and
+  every later turn (a background job, the agent's own follow-up) report as always; a resolved thread still reopens.
+- **Who started a thread** (`ProjectThreadOrigin`, kept in the thread's record and carried through an agent switch and
+  Try again): the coordinator's notes end with "(The person started this thread, not you.)", "(The person started
+  this thread from your plan.)" or "(The person handed this thread over from another one, not you.)", and
+  `list_threads` says "started by the coordinator", "by the person", "by the person from your plan" or "handed over by
+  the person", so the coordinator no longer says it didn't start a thread it was told about (or claims one it didn't).
 - **A start that fails keeps the message**: when an agent can't start or wake (the audit's OpenCode coordinator: "didn't
   answer in time"), the person's words go back in the box, the chat says "Your message wasn't sent. It's back in the
-  box below." and **Try again** (`aere.agentPane.notice.<id>.tryAgain`, main pane only) starts the same agent where the
-  chat worked (a coordinator stays its project's coordinator, with its chat so far) with the words as its first message.
+  box below." and **Try again** (`aere.agentPane.notice.<id>.tryAgain`, main pane only, on the newest such line while
+  the chat has failed) reopens the same conversation: the agent's session with its model, or a project chat from its
+  own record (its rows, who started it), and sends the words as its next message. If it can't start at all the words
+  stay in the box. Words typed meanwhile stay after the ones given back (never replaced, never held for later), files
+  sent with the message come back to the box, and a wake that fails at once (inside the send) gives the words back too.
   Messages from others that were waiting are still dropped with their own line.
 - **A full window** (`maxChats`, 8): New Chat no longer shows an empty page. It says "8 chats are open. Close one to start
   another.", the status keeps "8 chats open", and a link (`aere.agentPane.closeOldest`) names the plain chat used longest
-  ago that is doing nothing, closes it (asking about its own copy as Close does) and starts a new chat.
-- **Permission cards**: no arguments (`{}`, `[]`, `null`) show nothing rather than code; a file path reads from the home
-  folder ("~/Documents/…") instead of Antigravity's "../../../../Users/…" (the raw title stays in the tooltip); a button
-  too long for the card wraps (`ScribbleNSButton.fittingSize`) instead of being cut off.
+  ago that is doing nothing (no commands running in the background, no files in its box), closes it (asking about its
+  own copy as Close does) and starts a new chat.
+- **Permission cards**: no arguments (`{}`, `[]`, `null`) show nothing rather than code; in a file's call (`read`,
+  `edit`, `delete`, `move`, `search`, never a command) a path that climbs is read against the chat's folder and the home
+  folder shows as "~" where a path starts with it ("~/Documents/…" instead of Antigravity's "../../../../Users/…"; the
+  raw title stays in the tooltip); a button too long for the card wraps (`ScribbleNSButton.fittingSize`) instead of
+  being cut off.
 - **A new agent without a relaunch**: when the picker opens or Aere comes to the front, the agents not on this Mac are
   looked for again by their program files on the login PATH (`hasNewAgentPrograms`, no shell); only when one is there
-  does detection run again, and the open picker updates.
+  does detection run again, and the open picker updates. Only with Agents on and the pane open, one look at a time for
+  all windows, at most every 2 s (`agentRecheckInterval`, 0 in tests).
 
 Not changed: the OpenCode coordinator's timeout didn't happen again on 609e7441 in five tries (new and folder projects,
 another OpenCode chat busy, switching the coordinator to OpenCode, two OpenCode chats in one folder; every
@@ -397,7 +408,8 @@ another OpenCode chat busy, switching the coordinator to OpenCode, two OpenCode 
 
 Tests: `AgentPaneAgentCommandsUnitTests` (unit), `AgentPaneE2ETests+AgentCommands.swift` (every command and the keys, a
 command that shows nothing, a failed start and Try again, a full window, a new agent in the picker) and
-`testASlashCommandInAThreadDoesNotReachTheCoordinator` (`+CoordinatorInbox`). Pictures: `docs/playtest/pr-agent-commands/`.
+`testASlashCommandInAThreadDoesNotReachTheCoordinator`, `testAThreadCommandWithWorkInItStillReachesTheCoordinator`,
+`testAThreadFromThePlanSaysSo` (`+CoordinatorInbox`). Pictures: `docs/playtest/pr-agent-commands/`.
 
 ## Session history and resume (2026-12-12)
 

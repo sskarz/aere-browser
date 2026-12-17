@@ -41,6 +41,16 @@ final class AgentPaneAgentCommandsUnitTests: AereUnitTestCase {
                        "Claude Code ran /clear.", "no change, nothing to say about it")
     }
 
+    /// (Review) Only commands that look after the chat itself are kept from the coordinator; one with work in it isn't.
+    func testHousekeepingCommandsAreTheChatsOwnBusiness() {
+        for name in ["compact", "Clear", "context", "cost", "model", "mcp"] {
+            XCTAssertTrue(AgentPaneChat.isHousekeepingCommand(name), name)
+        }
+        for name in ["review", "fix-issue", "init", "pr-comments", "goal"] {
+            XCTAssertFalse(AgentPaneChat.isHousekeepingCommand(name), "\(name) is work")
+        }
+    }
+
     func testTheMessageThatWasntSentIsThePersonsOrTheirHandOff() {
         XCTAssertTrue(AgentPaneChat.isThePersons(nil))
         XCTAssertTrue(AgentPaneChat.isThePersons("your chat with Claude Code"), "a hand-off note the person read and sent")
@@ -63,15 +73,31 @@ final class AgentPaneAgentCommandsUnitTests: AereUnitTestCase {
 
     func testAFilePathReadsFromTheHomeFolder() {
         let home = NSHomeDirectory()
+        let project = home + "/Documents/aere-proj"
+        // Antigravity writes paths from its own folder: read against the chat's folder, they are the real file.
         let climb = "File ../../../../../../.." + home + "/Documents/aere-proj/notes.md"
-        XCTAssertEqual(AgentPanePermissionText.readablePaths(climb), "File ~/Documents/aere-proj/notes.md")
+        XCTAssertEqual(AgentPanePermissionText.readablePaths(climb, cwd: project), "File ~/Documents/aere-proj/notes.md")
         XCTAssertEqual(AgentPanePermissionText.readablePaths("Edit " + home + "/x.md"), "Edit ~/x.md")
-        XCTAssertEqual(AgentPanePermissionText.readablePaths("Read ../../tmp/a.txt"), "Read /tmp/a.txt")
-        XCTAssertEqual(AgentPanePermissionText.readablePaths("Read src/../Users/x"), "Read src/../Users/x", "a climb in the middle stays")
-        XCTAssertEqual(AgentPanePermissionText.readablePaths("Run ls"), "Run ls")
+        // (Review) A climb that doesn't reach the top of the disk is read against the folder, not as if it did.
+        XCTAssertEqual(AgentPanePermissionText.readablePaths("Read ../../tmp/a.txt", cwd: project + "/sub"), "Read ~/Documents/tmp/a.txt")
+        XCTAssertEqual(AgentPanePermissionText.readablePaths("Read ../../tmp/a.txt"), "Read ../../tmp/a.txt", "no folder: left as it is")
+        XCTAssertEqual(AgentPanePermissionText.readablePaths("Read src/../Users/x", cwd: project), "Read src/../Users/x", "a climb in the middle stays")
+        // (Review) The home folder only where a path starts with it.
+        XCTAssertEqual(AgentPanePermissionText.readablePaths("Read /Volumes/b" + home + "/x"), "Read /Volumes/b" + home + "/x")
+        XCTAssertEqual(AgentPanePermissionText.readablePaths("Read " + home + "other/x"), "Read " + home + "other/x", "a longer name isn't home")
+        XCTAssertEqual(AgentPanePermissionText.readablePaths("Read \"" + home + "\""), "Read \"~\"")
         let call = AgentChatToolCall(id: "f", title: climb, kind: "edit", status: .pending, detail: nil)
-        XCTAssertEqual(AgentPanePermissionText.present(call, agentName: "Antigravity").title,
+        XCTAssertEqual(AgentPanePermissionText.present(call, agentName: "Antigravity", cwd: project).title,
                        "Antigravity asks: File ~/Documents/aere-proj/notes.md")
+    }
+
+    /// (Review) A command's title is what runs: the card shows it word for word, paths and all.
+    func testACommandsTitleIsNeverRewritten() {
+        let home = NSHomeDirectory()
+        let title = "cat ../../secrets.txt > " + home + "/out.txt"
+        let call = AgentChatToolCall(id: "x", title: title, kind: "execute", status: .pending, detail: nil)
+        XCTAssertEqual(AgentPanePermissionText.present(call, agentName: "Antigravity", cwd: home + "/proj").title,
+                       "Antigravity asks: " + AgentAttentionCaption.singleLine(title, limit: 120))
     }
 
     func testALongButtonWrapsInsteadOfBeingCutOff() {
@@ -86,12 +112,29 @@ final class AgentPaneAgentCommandsUnitTests: AereUnitTestCase {
 
     // MARK: The coordinator's notes
 
-    func testANoteSaysWhenThePersonStartedTheThread() {
-        let mine = ProjectInbox.noteLine(thread: "t1 · Fix it", agent: "OpenCode", what: "reported", waits: false, outcome: "Done.",
-                                         startedByPerson: true)
-        XCTAssertEqual(mine, "- t1 · Fix it (OpenCode) reported. Outcome: Done. (The person started this thread, not you.)")
-        let its = ProjectInbox.noteLine(thread: "t2 · Check", agent: "OpenCode", what: "reported", waits: false, outcome: "Done.")
-        XCTAssertFalse(its.contains("The person started"))
+    func testANoteSaysWhoStartedTheThread() {
+        func line(_ origin: ProjectThreadOrigin) -> String {
+            ProjectInbox.noteLine(thread: "t1 · Fix it", agent: "OpenCode", what: "reported", waits: false, outcome: "Done.", origin: origin)
+        }
+        XCTAssertEqual(line(.person), "- t1 · Fix it (OpenCode) reported. Outcome: Done. (The person started this thread, not you.)")
+        XCTAssertEqual(line(.plan), "- t1 · Fix it (OpenCode) reported. Outcome: Done. (The person started this thread from your plan.)")
+        XCTAssertTrue(line(.handOff).hasSuffix("(The person handed this thread over from another one, not you.)"))
+        XCTAssertEqual(line(.coordinator), "- t1 · Fix it (OpenCode) reported. Outcome: Done.")
+        XCTAssertEqual(ProjectThreadOrigin.plan.listLabel, "started by the person from your plan")
+    }
+
+    /// (Review) Records saved before the origin was kept still read (the old flag says who started it).
+    func testAnOldRecordWithoutAnOriginStillReads() throws {
+        let record = ProjectChatRecord(key: UUID(), projectID: UUID(), role: .thread, kind: .claude, sessionID: "s", cwd: nil,
+                                       title: "t", number: 1, startedByCoordinator: true, resolved: false, updatedAt: Date())
+        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as! [String: Any]
+        json.removeValue(forKey: "origin")
+        let read = try JSONDecoder().decode(ProjectChatRecord.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertNil(read.origin)
+        XCTAssertTrue(read.startedByCoordinator)
+        var withOrigin = record
+        withOrigin.origin = .plan
+        XCTAssertEqual(try JSONDecoder().decode(ProjectChatRecord.self, from: JSONEncoder().encode(withOrigin)).origin, .plan)
     }
 
     // MARK: The "/" menu

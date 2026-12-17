@@ -124,7 +124,7 @@ extension AgentPaneController {
         }
         let resume = record.sessionID.map { AgentPaneResume(id: $0, cwd: record.cwd, title: record.title) }
         let start = AgentProjectStart(spaceID: record.projectID, isCoordinator: record.role == .coordinator,
-                                      startedByCoordinator: record.startedByCoordinator)
+                                      startedByCoordinator: record.startedByCoordinator, origin: record.origin)
         guard let chat = startChat(choice, resume: resume, workplace: place, project: start, shows: shows,
                                    startsWhenWritten: shows) else { return nil }
         // Set before it starts (its start runs after this turn of the main actor).
