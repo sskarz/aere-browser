@@ -50,8 +50,8 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
 
     private struct Boom: Error {}
 
-    override func setUp() {
-        super.setUp()
+    override func setUpWithError() throws {
+        try super.setUpWithError()
         AgentPaneQueueSettings.antigravityOverride = false
         addTeardownBlock { AgentPaneQueueSettings.antigravityOverride = nil }
     }
