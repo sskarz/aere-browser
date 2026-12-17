@@ -4,10 +4,10 @@ import AppKit
 import Foundation
 import XCTest
 
-/// (2026-12-16, "deleting and closing agent chats") A chat outside projects on the Agents side: ⌘W (and the strip's ×,
+/// (2026-12-16, "deleting and closing agent chats") A chat outside projects on the Agents side: ⌘W (and its row's
 /// "Close Chat") closes it out of the sidebar's Chats without deleting anything, ⇧⌘T brings it back; "Delete Chat…" on
 /// its row takes it out with 8 s to undo, then the agent deletes it from its own history (or the window says it can't).
-/// And the strip never offers a × on a lone empty new chat box (its × only made another box, "Antigravity 2").
+/// (2026-12-16, simpler chat header) The pane has no chat strip, so no × that only made another box ("Antigravity 2").
 extension AgentPaneE2ETests {
     /// The current Space on its Agents side with no project open, put back when the test ends.
     private func plainAgentsSide(_ controller: BrowserWindowController) {
@@ -91,20 +91,20 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(AgentDeleteQueue.load().map(\.sessionID), [sessionID], "the agent is asked at the next launch")
     }
 
-    func testTheStripsCrossAndCloseChatAlsoTakeAChatOutOfTheList() async throws {
+    func testCloseChatOnARowTakesChatsOutOfTheList() async throws {
         let rig = paneRig()
         rig.launcher.historyByKind[.claude] = []
         let (controller, window) = try paneWindow()
         plainAgentsSide(controller)
         let (first, firstID) = try await talkedInChat(controller, window, "First question")
         let panes = controller.agentPaneController
-        // A second chat: the strip shows both; its × closes the one on screen.
+        // A second chat: both are under Chats; "Close Chat" on the row of the one on screen closes it.
         panes.openForNewChat(animated: false)
         let (second, secondID) = try await talkedInChat(controller, window, "Second question")
         XCTAssertNotEqual(firstID, secondID)
-        window.layoutIfNeeded()
-        XCTAssertTrue(try paneView(controller).showsChatStrip)
-        paneClick(try paneFind("aere.agentPane.chatClose", in: window), in: window)
+        _ = await waitUntil(timeout: 3) { self.listed(controller, "Second question") && self.listed(controller, "First question") }
+        XCTAssertEqual(try paneView(controller).titleLabel.stringValue, "Second question", "the header names the chat on screen")
+        try press("aere.menu.chat.close", in: controller.sidebarChatMenu(try chatRow(controller, "Second question"), anchor: nil))
         _ = await waitUntil(timeout: 3) { second.phase == .closed }
         XCTAssertEqual(second.phase, .closed)
         XCTAssertTrue(AgentPaneClosedChats.contains(secondID))
@@ -121,10 +121,11 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(listed(controller, "First question"))
         XCTAssertTrue(rig.launcher.deletedSessions.isEmpty)
 
-        // Only the empty new chat box is left: no strip (its × only ever made another box).
+        // Only the empty new chat box is left, with nothing to close in the pane (no chat strip, no × of a chat).
         _ = await waitUntil(timeout: 5) { panes.chat?.isNewChat == true || panes.chat == nil }
         window.layoutIfNeeded()
-        XCTAssertFalse(try paneView(controller).showsChatStrip, "no strip for a lone new chat box")
+        XCTAssertNil(driver.findView(identifier: "aere.agentPane.chatClose", in: window))
+        XCTAssertNil(driver.findView(identifier: "aere.agentPane.chats", in: window))
     }
 
     func testDeleteChatRemovesItWithUndoThenTheAgentDeletesItsOwnCopy() async throws {

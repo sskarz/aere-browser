@@ -167,38 +167,3 @@ final class AgentRunSlots {
         AereSettings.shared.defaults.removeObject(forKey: Self.limitKey)
     }
 }
-
-/// (Project Spaces, step 1) How much memory a chat's agent uses: the agent program and everything it started in its
-/// process group (the pane starts each agent in its own group), from `proc_pid_rusage`'s physical footprint.
-nonisolated enum AgentProcessMemory {
-    static func footprint(ofGroup pid: Int32) -> UInt64? {
-        guard pid > 0 else { return nil }
-        let pgid = getpgid(pid)
-        guard pgid > 0 else { return nil }
-        var pids = [pid_t](repeating: 0, count: 512)
-        let bytes = proc_listpids(UInt32(PROC_PGRP_ONLY), UInt32(pgid), &pids, Int32(pids.count * MemoryLayout<pid_t>.size))
-        let count = max(0, Int(bytes) / MemoryLayout<pid_t>.size)
-        var members = Array(pids.prefix(count)).filter { $0 > 0 }
-        if !members.contains(pid) { members.append(pid) }
-        var total: UInt64 = 0
-        var any = false
-        for member in members {
-            var info = rusage_info_v4()
-            let ok = withUnsafeMutablePointer(to: &info) { pointer in
-                pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(member, RUSAGE_INFO_V4, $0) }
-            }
-            if ok == 0 {
-                total += info.ri_phys_footprint
-                any = true
-            }
-        }
-        return any ? total : nil
-    }
-
-    /// "180 MB", "1.2 GB".
-    static func text(_ bytes: UInt64) -> String {
-        let megabytes = Double(bytes) / 1_048_576
-        if megabytes < 1000 { return "\(Int(megabytes.rounded())) MB" }
-        return String(format: "%.1f GB", megabytes / 1024)
-    }
-}

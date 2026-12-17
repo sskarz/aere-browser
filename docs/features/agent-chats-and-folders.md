@@ -11,13 +11,13 @@ names in code; plain-language settings; anything missing is set up for the perso
 
 ## What people see
 
-- **Chat strip** under the pane's header (`AgentPaneChatStrip`): one chip per chat in this window, with the agent's
-  logo, the chat's name (its first message), and a mark: a red dot while it works, a red `!` when it needs you, `…`
-  while its message waits for a slot, `z` while it rests, `×` when it stopped. The chat on screen is drawn as a card
-  with its own × (ends that chat). Chips that don't fit fold into "+N more", which opens "Chats in this window"
-  with each chat's state ("Working · 6 min", "Needs you · Run npm test", "Waiting for a free slot (2nd in line)",
-  "Resting · opens again when you pick it").
-- **New Chat** opens the picker for another chat; the chat on screen goes on in the strip (an empty chat that isn't
+- *(2026-12-16: the chat strip is gone; Sanskar: the sidebar's Chats already lists the chats.)* The pane's header
+  names the chat on screen (its first message, as in the sidebar) after the agent's logo. You switch chats in the
+  sidebar's Chats (or the new chat box's Recent, which lists the open ones with their state: "Working · 6 min",
+  "Needs you · Run npm test", "Waiting for a free slot (2nd in line)", "Resting · opens again when you pick it") and
+  close one with ⌘W on the Agents side or the row's right-click ▸ Close Chat. *(Before: a strip of chips under the
+  header, one per chat, with "+N more" and a × on the chat on screen.)*
+- **New Chat** opens the picker for another chat; the chat on screen goes on (an empty chat that isn't
   doing anything ends, as before). A window holds 8 chats at most.
 - *(Superseded by Agents redesign PR 2: the "Work in" card is gone; the same choices are in + ▸ Folder (2026-12-16: no
   longer composer chips), see [agents-redesign.md](agents-redesign.md#pr-2-agent-chip).)* **Work in** at the top of the picker (`AgentPaneWorkplacePicker`): a folder button (recent folders, "Choose a
@@ -25,8 +25,10 @@ names in code; plain-language settings; anything missing is set up for the perso
   folder: the chat works in it. Without Apple's developer tools (no git), a git project can only be worked in
   directly, and the picker offers Apple's own installer (`xcode-select --install`, no password). The last folder and
   choice are remembered (`aere.agentPane.workFolder`, `.workMode`, `.recentFolders`: paths only).
-- **The folder line** under the strip ("aere-browser · own copy · aere/claude-code-3f2a"); a click shows the folder in
-  Finder.
+- **The folder line** under the chat's name: a folder icon and the folder's name ("aere-browser"), then the chat's
+  state ("ready", "working · 1:24"). A click opens the folder in Finder; its tooltip has the whole line ("aere-browser ·
+  own copy · aere/claude-code-3f2a"). A project's chats show no folder (the project's settings say where they work); a
+  chat without a folder shows only its state.
 - **The pane's ×, ⇧⌘A and the chat tab's ×** put the pane away: chats that were talked in go on (and rest when idle);
   empty ones end. Closing the window, switching Agents off, or `close(animated:)` ends every chat.
 - **Settings ▸ AI Agents ▸ Agent chat pane ▸ "Agents working at once"**: Automatic (by this Mac's memory) or 1–8.
@@ -42,7 +44,7 @@ names in code; plain-language settings; anything missing is set up for the perso
   (`~/.aere-dev/` for Dev builds). Outside the project, and without spaces in the path (Application Support has one,
   which trips some build tools). Git is Homebrew's when present, else Apple's once `xcode-select -p` finds the tools,
   run with `GIT_TERMINAL_PROMPT=0`. When a chat ends: nothing changed → the copy and its branch go; commits only →
-  the copy goes, the branch stays (a notice names it); uncommitted changes → the chat strip's × asks "Keep this chat's
+  the copy goes, the branch stays (a notice names it); uncommitted changes → closing the chat asks "Keep this chat's
   copy?" (Keep / Delete), every other end keeps it and says where. Only folders under the copies folder are ever
   removed. The copy is checked only after the agent's program has ended (at most ~3 s), so a tool still writing as it
   closes can't change it after it was found clean. Which project each copy was made of is remembered
@@ -69,12 +71,11 @@ names in code; plain-language settings; anything missing is set up for the perso
 - **Resting** (`AgentPaneChat.rest()` / `wake()`): a ready chat idle for 10 minutes (`restAfter`) closes its agent's
   program and MCP key; its transcript, browser session and agent tabs stay. Only agents that reopen sessions
   (`canLoadSessions`), and only once the session is on the agent's disk (Claude Code and Codex write it with the first
-  prompt; until then the chat stays running). A message, or picking the chat in the strip, starts the program again
+  prompt; until then the chat stays running). A message, or picking the chat in the sidebar, starts the program again
   and reopens the session with ACP `session/load` / codex `thread/resume`; the replayed transcript is dropped (the chat
   shows it already) and the chat's own picks (model, mode…) are set again. Events of a closed client are never
   handled (a client generation number).
-- Memory per chat: the chip's tooltip shows "Uses about 180 MB" (the agent program's process group, from
-  `proc_pid_rusage`'s physical footprint; the pane starts each agent in its own group, so builds it runs count).
+- *(2026-12-16: gone with the chat strip.)* Memory per chat was shown in the chip's tooltip ("Uses about 180 MB").
 
 ## Fitting steps 2 and 3
 
@@ -85,11 +86,11 @@ names in code; plain-language settings; anything missing is set up for the perso
 
 ## Tests
 
-`AgentPaneE2ETests+SeveralChats.swift`: several chats side by side (strip, switching, a background chat working,
-the chat ×, the 8-chat cap), "+N more", the pane's × keeping talked-in chats, the run limit (waiting, starting when a
+`AgentPaneE2ETests+SeveralChats.swift`: several chats side by side (the header naming the chat on screen, switching
+from Recent, a background chat working, closing one, the 8-chat cap), the pane's × keeping talked-in chats, the run limit (waiting, starting when a
 slot frees, Stop on a waiting message, memory pressure), the automatic limit and Settings row, resting and waking (no
-rest before the first message, the transcript not replayed twice, a fresh key for the same session, waking from the
-strip), Work in a plain folder (menu, remembered, recent, gone folders), its own copy on a real git project
+rest before the first message, the transcript not replayed twice, a fresh key for the same session, waking from
+Recent), Work in a plain folder (menu, remembered, recent, gone folders; the folder line under the name), its own copy on a real git project
 (worktree, branch, removal when unused, kept with changes, commits kept on the branch), and no git (Apple's installer
 offered). `AgentPaneE2ETests+Playtest.swift`: a removed copy reopened in its copy (`--strict-cwd` fake), quitting
 ending the agent's process group, plain timeout wording, closing waiting for the agent (`--slow-exit-write`), the

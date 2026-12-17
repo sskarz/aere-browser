@@ -663,6 +663,29 @@ extension AgentPaneE2ETests {
         driver.clickInWindow(at: view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil), in: window)
     }
 
+    /// (2026-12-16) Shows `chat` in the pane, as its row in the sidebar's Chats (or in Recent) does.
+    func paneShowChat(_ controller: BrowserWindowController, _ chat: AgentPaneChat) {
+        controller.agentPaneController.select(chat)
+    }
+
+    /// The new chat box's Recent rows.
+    func paneRecentRows(_ controller: BrowserWindowController) -> [AgentPaneRecentRow] {
+        controller.agentPaneController.view?.recentList.rows ?? []
+    }
+
+    /// (2026-12-16) Ends the chat on screen as the sidebar's right-click ▸ Close Chat does (the pane has no × of its own
+    /// for a chat since the chat strip went): a plain chat that was talked in leaves the sidebar's Chats; an empty new
+    /// chat box, or a project's chat, ends.
+    func paneCloseChat(_ controller: BrowserWindowController) {
+        let panes = controller.agentPaneController
+        guard let chat = panes.chat else { return }
+        if chat.projectSpaceID == nil, !chat.isNewChat {
+            AgentChatRemoval.close(chat, in: panes, from: controller)
+        } else {
+            panes.closeChat(chat, ask: true)
+        }
+    }
+
     func paneFind(_ id: String, in window: NSWindow) throws -> NSView {
         // (Chat redesign) The page context toggles live in the + menu: opened by a real click when asked for.
         if id.hasPrefix("aere.agentPane.chip."), driver.findView(identifier: id, in: window) == nil,
