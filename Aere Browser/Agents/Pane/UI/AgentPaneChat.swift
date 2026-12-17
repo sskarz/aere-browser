@@ -550,6 +550,15 @@ final class AgentPaneChat {
     private(set) var cancelCount = 0
     private(set) var closeCount = 0
 
+    /// The name this chat was reopened with (`reopenedTitle`).
+    private let reopenedName: String?
+
+    /// The earlier session couldn't be reopened and a new one starts: a plain chat drops the earlier chat's name (its
+    /// first message names it). One the person gave it meanwhile stays, and a project's chat is still the same chat.
+    private func dropReopenedName() {
+        if projectSpaceID == nil, title == reopenedName { title = nil }
+    }
+
     /// `isProjectChat`: a project's coordinator or thread (its name comes with `resume`, from its own record).
     init(choice: AgentPaneAgentChoice, model: String? = nil, resume: AgentPaneResume? = nil, resumeIsLastChat: Bool = false,
          workplace: AgentChatWorkplace = .none, isProjectChat: Bool = false) {
@@ -558,8 +567,10 @@ final class AgentPaneChat {
         self.resume = resume
         self.resumeIsLastChat = resume != nil && resumeIsLastChat
         self.workplace = workplace
-        self.title = Self.reopenedTitle(resume, kind: choice.kind, agentName: choice.displayName,
-                                        isProjectChat: isProjectChat)
+        let reopenedName = Self.reopenedTitle(resume, kind: choice.kind, agentName: choice.displayName,
+                                              isProjectChat: isProjectChat)
+        self.reopenedName = reopenedName
+        self.title = reopenedName
         AgentRunSlots.shared.chatOpened()
     }
 
@@ -1041,11 +1052,13 @@ final class AgentPaneChat {
                         // The saved last chat is gone (e.g. the agent never wrote it, or it was deleted): forget it and
                         // start fresh without a word, like opening the pane for the first time.
                         forgetLastChat(resume.id)
+                        dropReopenedName()
                         dropReplayedEntries()
                         droppedStaleReplay = true
                     } else {
                         // (Agents redesign PR 2) Reopened from Recent but gone: said once, and gone from Recent too.
                         if Self.isMissingSession(error) { forgetLastChat(resume.id) }
+                        dropReopenedName()
                         appendEntry(.notice(text: "Couldn't reopen that chat: \(Self.reopenReason(error, agent: choice.displayName)). This is a new one.",
                                             isProblem: true))
                     }
@@ -1059,6 +1072,7 @@ final class AgentPaneChat {
                     appendEntry(.notice(text: "\(choice.displayName) can't reopen its earlier chats, so it carries on in a new session, starting from a summary.",
                                         isProblem: false))
                 } else if let resume {
+                    dropReopenedName()
                     if resumeIsLastChat {
                         forgetLastChat(resume.id)
                     } else {
