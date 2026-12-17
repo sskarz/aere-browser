@@ -457,7 +457,7 @@ final class AgentSignInSheetController: NSObject {
             codeTask?.cancel()
             codeTask = Task { [weak self] in
                 let sent = await Task.detached { command.send(code: text) }.value
-                guard !sent, let self, self.command === command, case .waiting = self.stage else { return }
+                guard !sent, !Task.isCancelled, let self, self.command === command, case .waiting = self.stage else { return }
                 self.stage = .failed("\(self.agentName)'s sign-in stopped before the code arrived. Try again.")
             }
             return

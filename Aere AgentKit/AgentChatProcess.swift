@@ -300,7 +300,7 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
     public func send(line: Data) -> Bool {
         // (Nightly review) A copy of the descriptor taken under the lock: callers may write off the main actor while
         // `close()` or the child's exit closes `stdinFD`, and the number could then be reused by another file.
-        let fd = lock.withLock { stdinFD >= 0 ? dup(stdinFD) : -1 }
+        let fd = lock.withLock { stdinFD >= 0 ? fcntl(stdinFD, F_DUPFD_CLOEXEC, 0) : -1 }   // close-on-exec: a child started meanwhile never inherits the pipe
         guard fd >= 0 else { return false }
         defer { Darwin.close(fd) }
         _ = fcntl(fd, F_SETNOSIGPIPE, 1)
