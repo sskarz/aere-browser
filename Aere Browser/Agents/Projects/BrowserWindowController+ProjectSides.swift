@@ -20,10 +20,13 @@ extension BrowserWindowController {
 
     /// (PR 3) The project the current Space's Agents side has open (nil: none, or it was removed). (Agent experience PR A)
     /// An archived one stays open, readable, with "Archived · Unarchive" and its composer off.
-    var openProject: AereProject? {
+    var openProject: AereProject? { openProject(in: currentSpace) }
+
+    /// (2026-12-17) The project `space`'s Agents side has open (the next Space's sidebar preview asks for its own).
+    func openProject(in space: Space) -> AereProject? {
         guard !isIncognito, AereSettings.shared.agentsEnabled,
-              let project = AereProjects.project(AereProjects.openProject(in: currentSpace.id)),
-              project.profileID == currentSpace.profileID else { return nil }
+              let project = AereProjects.project(AereProjects.openProject(in: space.id)),
+              project.profileID == space.profileID else { return nil }
         return project
     }
 

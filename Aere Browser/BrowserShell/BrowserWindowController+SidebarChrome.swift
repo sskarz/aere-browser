@@ -64,7 +64,9 @@ extension BrowserWindowController {
 
         // Leaving a project's Agents side puts its desk away: the pane stays lit only if it was open beside the page.
         let leavesDesk = hasAgentPaneController && agentPaneController.isDesk && space.id != currentSpaceID
-        chrome.agentPaneOpen = leavesDesk ? agentPaneController.returnsBesideWhenLeavingDesk : rootView.sidebar.agentButton.isPaneOpen
+        // (2026-12-17) Arriving at a project's page opens the desk: the pane is lit.
+        chrome.agentPaneOpen = space.id != currentSpaceID && showsProjectPage(space) ? true
+            : leavesDesk ? agentPaneController.returnsBesideWhenLeavingDesk : rootView.sidebar.agentButton.isPaneOpen
         return chrome
     }
 }

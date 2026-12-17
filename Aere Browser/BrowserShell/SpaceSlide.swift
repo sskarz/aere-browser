@@ -463,6 +463,9 @@ final class SpaceSlideController: NSObject {
         } ?? owner.workspace.todayTree(in: space).first { $0.item.isSelectable }?.item.id  // as `WindowTabs.firstSelection`
             ?? owner.workspace.todayItems(in: space).first?.id
         content.selectedID = selected
+        // (2026-12-17, no pop-in) The target's Split View marks its panes' rows (as `reloadSidebar` does).
+        content.splitIDs = selected.flatMap { owner.workspace.splitGroup(containing: $0) }
+            .flatMap { $0.spaceID == space.id ? Set($0.itemIDs) : nil } ?? []
         content = Self.visiblePart(of: content, height: sidebar.bounds.height)
         let selectedTab = selected.flatMap { owner.workspace.items[$0] }.flatMap { owner.workspace.tab(for: $0) }
         let key = PreviewKey(

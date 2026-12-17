@@ -421,7 +421,8 @@ enum ProjectSpaces {
     static func sectionModel(for space: Space, in browser: BrowserWindowController) -> ProjectSectionModel? {
         // (Play-test) With Agents switched off nothing agent-related shows.
         guard !browser.isIncognito, AereSettings.shared.agentsEnabled else { return nil }
-        let open = browser.openProject
+        // (2026-12-17, no pop-in) `space`'s own open project: the slide's preview of another Space lights its row too.
+        let open = browser.openProject(in: space)
         var model = ProjectSectionModel(spaceID: open?.id, name: open?.name ?? "", folderLine: open?.folderLine ?? "",
                                         folderMissing: open.map { $0.folders.contains { ProjectFolderPresence.isMissing($0.path) } } ?? false)
         model.side = ProjectSides.side(of: space.id)

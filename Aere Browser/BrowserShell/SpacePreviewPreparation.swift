@@ -92,6 +92,7 @@ struct PreviewSignature: Equatable {
     var profileName: String
     var isIncognito: Bool
     var selectedID: UUID?
+    var splitIDs: Set<UUID> = []
 }
 
 extension SidebarContent {
@@ -110,7 +111,8 @@ extension SidebarContent {
         }
         return PreviewSignature(favorites: favorites.map(ObjectIdentifier.init), pinned: pinned.map(row),
                                 today: today.map(row), spaces: spaces, currentSpaceID: currentSpaceID,
-                                profileName: profileName, isIncognito: isIncognito, selectedID: selectedID)
+                                profileName: profileName, isIncognito: isIncognito, selectedID: selectedID,
+                                splitIDs: splitIDs)
     }
 }
 
