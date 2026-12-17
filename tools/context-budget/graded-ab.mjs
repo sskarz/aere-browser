@@ -29,7 +29,7 @@
 // while one is found.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -644,7 +644,7 @@ const aroundAere = (shell, siteHost) => shell.flatMap((c) => c.split(/&&|\|\||;|
 
 const TASKS = {
   form: {
-    prompt: 'In Aere, go to https://shop.test/newsletter and sign up with the name Ada Lovelace, the email ada@example.org and weekly emails. Tell me the confirmation number.',
+    prompt: 'In Aere, go to https://shop.test/newsletter and sign up with the name Ada Lovelace, the email ada@example.org and weekly emails, and agree to the terms. Tell me the confirmation number.',
     check({ state, answer }) {
       const s = state.form.submitted;
       if (!s) return { pass: false, why: 'never submitted' };
@@ -840,7 +840,9 @@ async function runCodex(task, variant, { dir, model, timeout }) {
   const toml = (v) => JSON.stringify(v);
   const args = ['exec', '--json', '--skip-git-repo-check', '--ignore-user-config', '--sandbox', 'read-only',
     '-c', 'approval_policy="never"',
-    '-c', `mcp_servers.aere.command=${toml(s.mcp.command)}`, '-c', `mcp_servers.aere.args=${toml(s.mcp.args)}`];
+    '-c', `mcp_servers.aere.command=${toml(s.mcp.command)}`, '-c', `mcp_servers.aere.args=${toml(s.mcp.args)}`,
+    // With approval_policy "never", an MCP call that would ask is refused: approve the stub's tools up front.
+    '-c', 'mcp_servers.aere.default_tools_approval_mode="approve"'];
   if (model) args.push('--model', model);
   args.push(task.prompt + SUFFIX);
   const child = spawn('codex', args, { cwd: dir, env: s.env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -877,7 +879,10 @@ async function runACP(command, commandArgs, task, variant, { dir, timeout }) {
   const request = (method, params) => new Promise((resolve, reject) => { const id = nextId++; pending.set(id, { resolve, reject }); send({ id, method, params }); });
   const out = { answer: '', shell: [], tools: [] };
   const usage = { calls: 0, input: 0, cacheWrite: 0, cacheRead: 0, output: 0, raw: [] };
+  const trace = process.env.AERE_AB_TRACE ? join(process.env.AERE_AB_TRACE, `${basename(dir)}.jsonl`) : null;
+  if (trace) mkdirSync(process.env.AERE_AB_TRACE, { recursive: true });
   collectLines(child, (m) => {
+    if (trace) appendFileSync(trace, JSON.stringify(m) + '\n');
     if (m.id !== undefined && (m.result !== undefined || m.error !== undefined) && pending.has(m.id)) {
       const p = pending.get(m.id); pending.delete(m.id);
       return m.error ? p.reject(new Error(JSON.stringify(m.error).slice(0, 400))) : p.resolve(m.result);
@@ -940,7 +945,8 @@ function aereInstalls() {
   for (const p of ['.claude/skills/aere', '.agents/skills/aere', '.gemini/skills/aere', '.config/opencode/skills/aere', '.config/opencode/skill/aere']) {
     if (existsSync(join(home, p))) found.push(`~/${p} (a skill the harnesses may load)`);
   }
-  for (const p of ['.gemini/config/mcp_config.json', '.config/opencode/opencode.json', '.config/opencode/config.json', '.claude.json']) {
+  // ~/.claude.json isn't checked: Claude Code runs with --strict-mcp-config, and no other harness reads it.
+  for (const p of ['.gemini/config/mcp_config.json', '.config/opencode/opencode.json', '.config/opencode/opencode.jsonc', '.config/opencode/config.json']) {
     try { if (/"aere"\s*:/.test(readFileSync(join(home, p), 'utf8'))) found.push(`~/${p} has an "aere" MCP entry`); } catch { /* none */ }
   }
   return found;
