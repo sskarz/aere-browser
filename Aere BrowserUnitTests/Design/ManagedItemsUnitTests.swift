@@ -193,13 +193,16 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
         // In the sidebar they act on the row with the mark (`SidebarKeyboard`).
         "Today tab", "Pinned tab", "Favorite", "Folder", "Feed Folder", "Space", "Agent chat shown as a tab",
         "Touch-up",
+        // In the Library they act on the entry with the mark (`LibraryListKeyboard`).
+        "Note", "Sketchbook", "Download", "Page in History", "Tab put away", "Capture", "Reading List page", "Highlight",
         "Keyboard shortcut",  // its recorder: Return records, ⌫ takes the keys away
     ]
 
     /// The items with a right-click menu on every row that shows them.
     private let rowsWithMenu: Set<String> = [
         "Today tab", "Pinned tab", "Favorite", "Folder", "Feed Folder", "Address", "Project", "Folder of a project", "Space",
-        "Profile", "Dock web app", "Agent chat shown as a tab", "Touch-up",
+        "Profile", "Dock web app", "Agent chat shown as a tab", "Touch-up", "Note", "Sketchbook", "Download", "Page in History",
+        "Tab put away", "Capture", "Reading List page", "Highlight",
     ]
 
     /// Each item has the menu and the keys, has a gap that says they are missing, or says why they make no sense for it
@@ -253,17 +256,6 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
     /// Every gap that is still open. Fixed one: take it out here and in ManagedItems. A new thing with a gap doesn't go in
     /// here: it is made whole first (docs/design/managing-things.md).
     private let openGaps = """
-    3 Note: menu, keys
-    3 Sketchbook: rename, menu, keys
-    3 Download: find, remove, undo, menu, keys
-    3 Page in History: remove, menu, undo, keys
-    3 Tab put away: remove, undo, menu, keys
-    3 Capture: rename, menu, undo, keys
-    3 Reading List page: find, open, remove, undo, menu, keys
-    3 Highlight: find, menu, keys
-    3 Feed Folder: rename, remove, undo
-    3 GitHub token of a Feed Folder: find, remove
-    3 AI history index: remove
     4 Profile: keys
     4 Dock web app: keys
     4 Password: find, rename, remove, undo, menu, keys

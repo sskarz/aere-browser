@@ -3,13 +3,13 @@
 //  Aere Browser
 //
 //  (M14 Library; 2026-12-14 the drawer) What the Library drawer lists, as plain values: one entry type per section
-//  (downloads, tabs put away, visited pages, Sketchbooks, Notes, captures), the search that filters every section at
-//  once, the formats rows use, and the Easel preview the Sketchbooks section draws. Nothing here reads a store or a view:
+//  (downloads, tabs put away, visited pages, the Reading List, highlights, Sketchbooks, Notes, captures), the search that
+//  filters every section at once, the formats rows use, and the Easel preview the Sketchbooks section draws. Nothing here reads a store or a view:
 //  `LibraryCommands.swift` gathers the entries (the live ones at once, the stored ones when the store answers) and
 //  `LibraryCard.swift` shows them.
 //
 //  Search: the text is split into words; an entry matches when every word is found in its search key (title, detail,
-//  host, Space name; case and diacritics ignored). The same text filters all six sections, and each rail item
+//  host, Space name; case and diacritics ignored). The same text filters every section, and each rail item
 //  carries its own number of matches, so typing "invoice" tells you which sections have one.
 //
 
@@ -18,10 +18,10 @@ import Foundation
 
 /// The Library drawer's sections, top to bottom in its icon rail. The raw value is the stored id
 /// (`aere.library.section` default) and the accessibility id suffix (`aere.library.section.<rawValue>`).
-/// (2026-12-14, owner: "too many options") Five sections: Reading List, Highlights and Spaces left the Library (their
-/// stores are untouched: Highlights have their own card, Spaces the footer); archived tabs moved into History.
+/// (2026-12-14, owner: "too many options") Archived tabs are part of History, Spaces are in the footer. (Managing things)
+/// The Reading List and the highlights of every page are back: nothing else showed them.
 nonisolated enum LibrarySection: String, CaseIterable, Sendable {
-    case downloads, history, notes, easels, captures
+    case downloads, history, readingList, highlights, notes, easels, captures
     /// (Agent experience PR C) What agents made, by project.
     case artifacts
 
@@ -29,6 +29,8 @@ nonisolated enum LibrarySection: String, CaseIterable, Sendable {
         switch self {
         case .downloads: "Downloads"
         case .history: "History"
+        case .readingList: "Reading List"
+        case .highlights: "Highlights"
         case .notes: "Notes"
         case .easels: "Sketchbooks"
         case .captures: "Captures"
@@ -41,6 +43,8 @@ nonisolated enum LibrarySection: String, CaseIterable, Sendable {
         switch self {
         case .downloads: "Files you saved from the web"
         case .history: "Pages you visited and tabs you put away"
+        case .readingList: "Pages you keep to read later"
+        case .highlights: "Words you marked, from every page"
         case .notes: "Everything you jotted down"
         case .easels: "Your boards of ink, clips and notes"
         case .captures: "Parts of pages you kept as pictures"
@@ -53,6 +57,8 @@ nonisolated enum LibrarySection: String, CaseIterable, Sendable {
         switch self {
         case .downloads: .download
         case .history: .clock
+        case .readingList: .glasses
+        case .highlights: .marker
         case .notes: .note
         case .easels: .sketchbook
         case .captures: .captures
@@ -65,6 +71,8 @@ nonisolated enum LibrarySection: String, CaseIterable, Sendable {
         switch self {
         case .downloads: "Nothing downloaded yet. Files you download show up here."
         case .history: "No history yet. Pages you visit and tabs you put away show up here."
+        case .readingList: "Nothing to read yet. Right-click a page and choose Add to Reading List."
+        case .highlights: "No highlights yet. Select text on a page, then right-click ▸ Highlight."
         case .easels: "No Sketchbooks yet."
         case .notes: "No notes yet."
         case .captures: "No captures yet. Capture part of any page."
@@ -78,7 +86,7 @@ nonisolated enum LibrarySection: String, CaseIterable, Sendable {
         case .notes: "New Note"
         case .easels: "New Sketchbook"
         case .captures: "New Capture"
-        case .downloads, .history, .artifacts: nil
+        case .downloads, .history, .readingList, .highlights, .artifacts: nil
         }
     }
 }
@@ -281,12 +289,41 @@ struct LibraryArtifactEntry: Identifiable, Equatable {
 /// (2026-12-14) A page from the profile's history.
 struct LibraryVisitEntry: Identifiable {
     let hit: HistoryHit
+    /// Whose History it is in.
+    let profileID: UUID
     let key: String
     var id: String { hit.url.absoluteString }
 
-    init(hit: HistoryHit) {
+    init(hit: HistoryHit, profileID: UUID) {
         self.hit = hit
+        self.profileID = profileID
         key = LibrarySearch.fold("\(hit.title) \(hit.url.host() ?? "") \(hit.url.absoluteString)")
+    }
+}
+
+/// (Managing things) A page kept to read later.
+struct LibraryReadingEntry: Identifiable {
+    let record: ReadingListRecord
+    let key: String
+    var id: UUID { record.id }
+    var host: String { record.pageURL?.host() ?? "" }
+    var title: String { record.title.isEmpty ? (host.isEmpty ? record.url : host) : record.title }
+
+    init(record: ReadingListRecord) {
+        self.record = record
+        key = LibrarySearch.fold("\(record.title) \(record.url) \(record.excerpt)")
+    }
+}
+
+/// (Managing things) A highlight, from whichever page it is on.
+struct LibraryHighlightEntry: Identifiable {
+    let record: HighlightRecord
+    let key: String
+    var id: UUID { record.id }
+
+    init(record: HighlightRecord) {
+        self.record = record
+        key = LibrarySearch.fold("\(record.text) \(record.note) \(record.pageTitle) \(record.host)")
     }
 }
 
@@ -296,6 +333,9 @@ struct LibraryContent {
     /// History: the archive (newest first) and the visited pages (newest first).
     var archived: [LibraryArchivedEntry] = []
     var visits: [LibraryVisitEntry] = []
+    /// The newest first.
+    var readings: [LibraryReadingEntry] = []
+    var highlights: [LibraryHighlightEntry] = []
     var easels: [LibraryEaselEntry] = []
     var notes: [LibraryNoteEntry] = []
     var captures: [LibraryCaptureEntry] = []
@@ -305,6 +345,8 @@ struct LibraryContent {
         switch section {
         case .downloads: downloads.count
         case .history: archived.count + visits.count
+        case .readingList: readings.count
+        case .highlights: highlights.count
         case .easels: easels.count
         case .notes: notes.count
         case .captures: captures.count
@@ -319,6 +361,8 @@ struct LibraryContent {
         result.downloads = downloads.filter { LibrarySearch.matches(key: $0.key, words: words) }
         result.archived = archived.filter { LibrarySearch.matches(key: $0.key, words: words) }
         result.visits = visits.filter { LibrarySearch.matches(key: $0.key, words: words) }
+        result.readings = readings.filter { LibrarySearch.matches(key: $0.key, words: words) }
+        result.highlights = highlights.filter { LibrarySearch.matches(key: $0.key, words: words) }
         result.easels = easels.filter { LibrarySearch.matches(key: $0.key, words: words) }
         result.notes = notes.filter { LibrarySearch.matches(key: $0.key, words: words) }
         result.captures = captures.filter { LibrarySearch.matches(key: $0.key, words: words) }

@@ -89,7 +89,7 @@ paused rows in the Downloads card and Library. Safety rules at restore:
 - private windows' paused downloads are never saved (they go with the window, and at quit).
 
 At quit (`prepareForTermination`) the kept bytes of failed downloads are deleted (only Try Again in that session could use
-them; the Downloads list itself is memory only).
+them). The finished ones stay on the list since 2026-12-16 (`Finished Downloads.json`, `library-drawer-2026-12-14.md`).
 
 Why not "turn into Try Again" after a relaunch: resume data is what Safari keeps for the same purpose, it carries no more
 than the profile's own data store already keeps on disk, and losing a large half-finished download on every quit is the

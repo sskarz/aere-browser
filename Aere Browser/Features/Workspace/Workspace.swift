@@ -368,6 +368,18 @@ final class Workspace {
     /// Whether `historyIndex` exists yet (tests: it is never built while AI history search is off).
     var historyIndexIsBuilt: Bool { historyIndexMade }
 
+    /// Settings ▸ On-Device AI ▸ Delete History Index… (every profile's; History itself stays).
+    func deleteHistoryIndex() {
+        for taken in takenPages.allObjects {
+            taken.clear { page in
+                var page = page
+                page.vector = nil
+                return page
+            }
+        }
+        if historyIndexMade { historyIndex?.deleteAll() } else { store?.deletePageVectors() }
+    }
+
     /// (M16d QA) A tab that is no longer shown (another tab selected, closed) ends its page-text dwell wait: the page has to
     /// stay on screen for the whole dwell time, not just be on screen when the wait ends.
     func reconcileHistoryDwells() {
@@ -408,6 +420,8 @@ final class Workspace {
     var easelImages: EaselImageStore?
     /// Notes and Sketchbooks deleted less than `ItemUndo.seconds` ago.
     private(set) lazy var deletions = ItemDeletions(workspace: self)
+    /// Deleted from History, with the Undo still offered.
+    private let takenPages = NSHashTable<TakenPages>.weakObjects()
     /// (M14 Capture) Every capture made in a normal window, kept for the Library (set by the app; nil in incognito).
     var captures: CaptureStore?
     /// (M15b) The picture files each Easel's document + undo referred to at the last save (prune when it changes).
@@ -506,6 +520,7 @@ final class Workspace {
         }
         for record in snapshot.notes where items[record.id]?.kind == .note { noteStored[record.id] = record }
         liveFolders = LiveFolderModel(workspace: self, folders: snapshot.liveFolders, items: snapshot.liveFolderItems,
+                                      meta: snapshot.meta,
                                       refreshInterval: liveFolderRefreshInterval, fetchTimeout: liveFolderFetchTimeout)
         startSweeps()
         liveFolders.scheduleLaunchCatchUp()
@@ -1425,10 +1440,12 @@ final class Workspace {
 
     /// (M15b) Renames an Easel (its sidebar row, canvas title and stored record).
     func renameEasel(_ id: UUID, to name: String) throws {
-        guard let item = items[id], item.kind == .easel else { throw WorkspaceError.notFound }
         let trimmed = PageText.singleLine(name).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw WorkspaceError.emptyName }
         let title = String(trimmed.prefix(120))
+        // (Managing things) The Library lists the ones put away too.
+        guard let item = items[id] else { store?.renameArchivedEasel(id, title: title); return }
+        guard item.kind == .easel else { throw WorkspaceError.notFound }
         guard title != item.title else { return }
         item.title = title
         save([item])
@@ -1578,8 +1595,7 @@ final class Workspace {
 
     /// Deletes a folder and everything in it: its tabs close, folders inside go too, and an Easel or a note goes to
     /// the archive (kept there for 30 days, `ArchivePolicy.retention`). Returns what `restoreDeleted` needs to put it all
-    /// back (Undo, ⇧⌘T). A live folder's feed rows go for good (they come from its feed); the user's own items in or
-    /// around it are kept for Undo, and a live folder comes back as a plain folder holding them.
+    /// back (Undo, ⇧⌘T). A live folder comes back with its feed, the feed's rows and the user's own items in it.
     /// (Owner's call 2026-12-12: deleting a folder used to move its contents up a level, which left Tidy Tabs' folders'
     /// tabs behind. "Remove Folder, Keep Tabs" (`ungroupFolder`) still does that.)
     ///
@@ -1592,6 +1608,7 @@ final class Workspace {
         guard let root = items[id], root.kind != .tab || root.section != .today else { return nil }
         let title = root.displayTitle
         var tree = folderTree(root)
+        let feeds = tree.filter { $0.kind == .folder }.compactMap { liveFolders.backup(of: $0.id) }
         for item in tree where item.kind == .folder { liveFolders.willDelete(folder: item.id) }
         tree.removeAll { items[$0.id] == nil }  // a live folder's feed rows are gone already
         var rows: [DeletedItem.Row] = []
@@ -1652,7 +1669,7 @@ final class Workspace {
         // (#803) The gap it leaves in its container stays.
         if root.kind != .folder, root.section == .today { pruneEmptyTodayFolders(spaceID: root.spaceID) }
         notify()
-        return rows.isEmpty ? nil : DeletedItem(rows: rows, leftOutAgentTabs: leftOutAgentTabs, title: title)
+        return rows.isEmpty ? nil : DeletedItem(rows: rows, leftOutAgentTabs: leftOutAgentTabs, title: title, feeds: feeds)
     }
 
     /// Puts a deleted folder back where it was with everything that was in it (Undo, ⇧⌘T): tabs reopen unloaded with
@@ -1770,6 +1787,7 @@ final class Workspace {
         for item in restored where item.kind == .tab && item.interactionState != nil {
             store?.saveInteractionState(item.interactionState, for: item.id)
         }
+        for feed in deleted.feeds where restoredIDs.contains(feed.folderID) { liveFolders.putBack(feed) }
         notify()
         return root
     }
@@ -2425,18 +2443,46 @@ final class Workspace {
     @discardableResult
     func deleteHistory(profileID: UUID, urls: [URL]) async -> Int {
         guard !isIncognito, let store else { return 0 }
+        forgetTakenPages(of: profileID) { urls.contains($0.hit.url) }
         return await store.deleteHistory(profileID: profileID, urls: urls)
+    }
+
+    /// Deletes pages, with an Undo (`putBack`) for as long as the answer is kept.
+    func takeHistory(profileID: UUID, _ pages: AereStore.HistoryPages) -> TakenPages {
+        let store = isIncognito ? nil : store
+        let taken = TakenPages(profileID: profileID) { await store?.takeHistory(profileID: profileID, pages) ?? [] }
+        takenPages.add(taken)
+        return taken
+    }
+
+    /// Undo, of what wasn't cleared since. False: nothing is left, or the profile went.
+    func putBack(_ taken: TakenPages) async -> Bool {
+        await taken.arrive()
+        // (From here in one go: what is cleared next finds them in the database.)
+        let pages = taken.giveBack()
+        guard !pages.isEmpty, profile(taken.profileID) != nil else { return false }
+        store?.restoreHistory(profileID: taken.profileID, pages)
+        return true
+    }
+
+    /// Clearing beats Undo. Called before the store clears: an Undo pressed while it does finds nothing either.
+    private func forgetTakenPages(of profileID: UUID, where isCleared: @escaping (AereStore.TakenHistory) -> Bool) {
+        for taken in takenPages.allObjects where taken.profileID == profileID {
+            taken.clear { isCleared($0) ? nil : $0 }
+        }
     }
 
     @discardableResult
     func deleteHistory(profileID: UUID, host: String) async -> Int {
         guard !isIncognito, let store else { return 0 }
+        forgetTakenPages(of: profileID) { AereStore.host(of: $0.hit.url, isWithin: host) }
         return await store.deleteHistory(profileID: profileID, host: host)
     }
 
     @discardableResult
     func deleteHistory(profileID: UUID, since: Date?) async -> Int {
         guard !isIncognito, let store else { return 0 }
+        forgetTakenPages(of: profileID) { page in since.map { page.hit.lastVisitAt >= $0 } ?? true }
         return await store.deleteHistory(profileID: profileID, since: since)
     }
 
@@ -2448,6 +2494,7 @@ final class Workspace {
         if history {
             await deleteHistory(profileID: profileID, since: since)
             OpenedNameAddresses.clear(profileID: profileID, since: since)  // (Decisions 2026-12-13)
+            engine.downloads.forgetFinished(profileID: profileID, since: since)
         }
         // (M12e) Notification permissions are site data: they go with cookies (answers given in the range).
         if siteData { clearNotificationDecisions(profileID: profileID, since: since) }
@@ -2472,6 +2519,9 @@ final class Workspace {
         let site = Self.site(ofHost: host)
         guard !site.isEmpty else { return }
         await deleteHistory(profileID: profileID, host: site)
+        engine.downloads.forgetFinished(profileID: profileID) { item in
+            item.sourceURL.map { AereStore.host(of: $0, isWithin: site) } ?? false
+        }
         // (M12e) The site's notification permissions too.
         forgetNotificationDecisions(profileID: profileID, site: site)
         await engine.forgetWebsiteData(for: profile.tabProfile, site: site)

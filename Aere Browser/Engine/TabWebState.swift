@@ -110,6 +110,8 @@ final class TabPrompt: Identifiable {
     let message: String
     /// True when the user answered (a button), false when the prompt was cancelled by navigation/closing.
     private(set) var wasAnswered = false
+    /// True when it went because its page did (it crashed): not the person's answer, and not another question in its place.
+    private(set) var wentWithItsPage = false
     private var completion: ((_ accepted: Bool, _ text: String?) -> Void)?
 
     init(kind: Kind, title: String, message: String, completion: @escaping (_ accepted: Bool, _ text: String?) -> Void) {
@@ -129,8 +131,8 @@ final class TabPrompt: Identifiable {
         resolve(accepted: false, answered: true)
     }
 
-    func resolve(accepted: Bool, text: String? = nil, answered: Bool = false) {
-        if completion != nil { wasAnswered = answered }
+    func resolve(accepted: Bool, text: String? = nil, answered: Bool = false, withItsPage: Bool = false) {
+        if completion != nil { (wasAnswered, wentWithItsPage) = (answered, withItsPage) }
         let completion = completion
         self.completion = nil
         completion?(accepted, text)

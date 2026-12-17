@@ -47,11 +47,9 @@ extension LibraryE2ETests {
         let face = card.convert(card.bounds, to: nil)
         XCTAssertEqual(face.minX, LibraryCard.inset, accuracy: 1, "8 pt from the window's left edge")
         XCTAssertEqual(face.width, LibraryCard.width, accuracy: 1)
-        XCTAssertNil(driver.findView(identifier: "aere.library.section.readingList", in: window))
-        XCTAssertNil(driver.findView(identifier: "aere.library.section.highlights", in: window))
         XCTAssertNil(driver.findView(identifier: "aere.library.section.spaces", in: window))
         XCTAssertNotNil(driver.findView(identifier: "aere.library.close", in: window))
-        XCTAssertEqual(card.railTabs.map(\.section), [.downloads, .history, .notes, .easels, .captures, .artifacts])
+        XCTAssertEqual(card.railTabs.map(\.section), [.downloads, .history, .readingList, .highlights, .notes, .easels, .captures, .artifacts])
 
         // Every section from the rail: its title, subtitle and search placeholder follow.
         for section in LibrarySection.allCases {
@@ -161,10 +159,10 @@ extension LibraryE2ETests {
         XCTAssertTrue(driver.pressElement(identifier: "aere.libraryRevealButton.downloads.\(item.id.uuidString)", in: window))
         XCTAssertEqual(downloads.revealedURLs.last?.lastPathComponent, "aere-sample.txt")
 
-        // Right-click: Open, Show in Finder, Copy Download Link, Remove from List.
-        let menu = card.downloadMenu(item)
+        // Right-click. The file leaves only by the command that says so.
+        let menu = try XCTUnwrap(card.downloadMenu(item))
         XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
-                       ["Open", "Show in Finder", "Copy Download Link", "Remove from List"])
+                       ["Open", "Show in Finder", "Copy Download Link", "Move to Trash", "Remove from List"])
         XCTAssertTrue(menu.items.filter { !$0.isSeparatorItem }.allSatisfy(\.isEnabled))
         XCTAssertNotNil(row.menu(for: NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0,
                                                          windowNumber: window.windowNumber, context: nil, eventNumber: 0,

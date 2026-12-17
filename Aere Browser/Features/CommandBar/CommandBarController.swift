@@ -476,6 +476,9 @@ enum AppCommand: String, CaseIterable, Equatable {
     /// while something downloads: each is a command too (and in the + menu).
     case showDownloads
     case showArchivedTabs
+    /// (Managing things) Places in the Library, as Downloads is.
+    case showReadingList
+    case showAllHighlights
     case switchProfile
     /// (2026-12-10) A copy of the selected tab with its back / forward history, right after it.
     case duplicateTab
@@ -570,7 +573,7 @@ enum AppCommand: String, CaseIterable, Equatable {
         switch self {
         case .passwords: return "Saved Passwords…"
         case .showLibrary: return "Library"
-        case .showDownloads, .showArchivedTabs: return title  // (2026-12-13) open a card, like Library
+        case .showDownloads, .showArchivedTabs, .showReadingList, .showAllHighlights: return title  // (2026-12-13) open a card, like Library
         case .tidyTabs: return title
         case .tidyTabTitles: return title
         case .duplicateTab, .developerMode, .darkAppearance: return title
@@ -632,6 +635,8 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .goToSidebar: "Go to Sidebar"
         case .showDownloads: "Downloads"
         case .showArchivedTabs: "Archived Tabs"
+        case .showReadingList: "Reading List"
+        case .showAllHighlights: "All Highlights"
         case .switchProfile: "Switch Profile"
         case .duplicateTab: "Duplicate Tab"
         case .shareSpace: "Share Space"
@@ -728,6 +733,9 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .newProfile: ["new profile", "add profile", "create profile", "separate profile"]
         case .showDownloads: ["downloads", "show downloads", "downloaded files", "download list", "my downloads"]
         case .showArchivedTabs: ["archived tabs", "archive", "show archive", "closed tabs", "old tabs", "tab archive"]
+        // (No alias that starts with "page": that word is a search, or the name of an open tab.)
+        case .showReadingList: ["reading list", "show reading list", "my reading list", "saved pages"]
+        case .showAllHighlights: ["all highlights", "my highlights", "show all highlights", "highlighted text"]
         case .switchProfile: ["switch profile", "change profile", "profiles", "profile", "other profile", "manage profiles"]
         case .duplicateTab: ["duplicate tab", "duplicate", "copy tab", "clone tab", "duplicate this tab"]
         case .shareSpace: ["share space", "share this space", "export space", "export this space", "share tabs", "send space"]
@@ -751,8 +759,8 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .checkPasswords: ["check passwords", "password check", "compromised passwords", "breached passwords",
                                "reused passwords", "weak passwords"]
         case .listenToPage: ["listen to page", "listen", "read aloud", "read page aloud", "text to speech", "speak page"]
-        case .addToReadingList: ["add to reading list", "reading list", "read later", "save for later"]
-        case .showHighlights: ["show highlights", "highlights", "my highlights"]
+        case .addToReadingList: ["add to reading list", "read later", "save for later"]
+        case .showHighlights: ["show highlights", "highlights"]
         case .highlightSelection: ["highlight selection", "highlight text", "mark text"]
         // (2026-12-13) No bare everyday word that also starts searches ("find", "zoom", "console", "inspector"); and the
         // page tools never match as "alias + more words" or by a single unfinished word (see `rank`), so "zoom",

@@ -123,6 +123,14 @@ extension AereStore {
         }
     }
 
+    /// Every highlight of a profile, newest first (the Library).
+    func highlights(profileID: UUID) async -> [HighlightRecord] {
+        await read([]) { db in
+            try db.rows("SELECT \(Self.highlightColumns) FROM highlights WHERE profile_id = ? ORDER BY created_at DESC, id",
+                        [.uuid(profileID)], Self.highlightRecord)
+        }
+    }
+
     /// Inserts or replaces one highlight (a new one, a colour or a note change).
     func saveHighlight(_ record: HighlightRecord) {
         write("saveHighlight") { db in
@@ -134,6 +142,13 @@ extension AereStore {
                 """, [.uuid(record.id), .uuid(record.profileID), .text(record.pageKey), .text(record.url),
                       .text(record.pageTitle), .text(record.text), .text(record.prefix), .text(record.suffix),
                       .text(record.color.rawValue), .text(record.note), .date(record.createdAt)])
+        }
+    }
+
+    /// A new colour or note, only while it is there.
+    func updateHighlight(id: UUID, color: HighlightColor, note: String) {
+        write("updateHighlight") { db in
+            try db.run("UPDATE highlights SET color = ?, note = ? WHERE id = ?", [.text(color.rawValue), .text(note), .uuid(id)])
         }
     }
 

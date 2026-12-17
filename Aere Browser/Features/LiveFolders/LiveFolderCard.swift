@@ -6,6 +6,8 @@
 //  (2026-12-10) An address that is a GitHub repository (`owner/repo`, `github.com/owner/repo`) turns it into a GitHub
 //  pull requests folder: a state chooser (`aere.liveFolderGitHubState`) and an optional token field
 //  (`aere.liveFolderGitHubToken`, hidden characters) appear.
+//  (Managing things) Edit Feed… is the same card with the folder's address in it. When a token is saved for the profile it says
+//  so, never which, with Remove Token… (`aere.liveFolderRemoveToken`).
 //
 
 import AppKit
@@ -22,27 +24,32 @@ final class LiveFolderCard: OverlayCardView {
     var onCreateGitHub: ((GitHubSource, String?) -> Bool)?
     let stateButton = ScribbleMenuButton(identifier: "aere.liveFolderGitHubState", title: GitHubSource.State.open.label + " ▾")
     let tokenBox = GitHubTokenBox()
-    let tokenHint = ScribbleLabels.body("Optional. A fine-grained token with read-only Pull requests access, kept in the Keychain "
-                                        + "for this profile. Needed for \"review requested\" and \"assigned\", and for private repositories.",
-                                        size: 11, swatch: .inkSecondary)
+    let tokenHint = ScribbleLabels.body("", size: 11, swatch: .inkSecondary)
+    private(set) var removeTokenButton: ScribbleNSButton!
+    /// Remove Token… was confirmed.
+    var onRemoveToken: (() -> Void)?
     private(set) var githubState: GitHubSource.State = .open
     var isGitHubMode: Bool { GitHubSource(typed: urlBox.field.stringValue) != nil }
 
-    init(initialAddress: String = "") {
+    /// `editing`: the address and the GitHub list of a folder that exists already; `initialAddress` is for a new one.
+    init(initialAddress: String = "", editing source: URL? = nil) {
         urlBox = ScribbleFieldBox(identifier: "aere.liveFolderURLField", placeholder: "https://example.com/feed.xml")
-        super.init(identifier: "aere.liveFolderCard", title: "New Feed Folder")
-        urlBox.field.stringValue = initialAddress
+        super.init(identifier: "aere.liveFolderCard", title: source == nil ? "New Feed Folder" : "Edit Feed Folder")
+        let github = source.flatMap(GitHubSource.init(stored:))
+        urlBox.field.stringValue = github.map { "github.com/\($0.owner)/\($0.repo)" } ?? source?.absoluteString ?? initialAddress
         urlBox.field.delegate = self
         errorLabel.isHidden = true
         hintLabel.maximumNumberOfLines = 2
         hintLabel.lineBreakMode = .byWordWrapping
-        createButton = .make("Create", identifier: "aere.liveFolderCreateButton", style: .primary, target: self,
+        removeTokenButton = .make("Remove Token…", identifier: "aere.liveFolderRemoveToken", target: self, action: #selector(removeTokenClicked))
+        createButton = .make(source == nil ? "Create" : "Save", identifier: "aere.liveFolderCreateButton", style: .primary, target: self,
                              action: #selector(createClicked))
         onSubmit = { [weak self] in self?.createClicked() }
         tokenHint.maximumNumberOfLines = 4
         tokenHint.lineBreakMode = .byWordWrapping
         stateButton.menuProvider = { [weak self] in self?.stateMenu() ?? NSMenu() }
-        [urlBox, hintLabel, stateButton, tokenBox, tokenHint, errorLabel, createButton].forEach(addSubview)
+        [urlBox, hintLabel, stateButton, tokenBox, tokenHint, removeTokenButton, errorLabel, createButton].forEach(addSubview)
+        if let github { choose(github.state) }
         updateMode()
         focus(urlBox.field)
     }
@@ -71,6 +78,11 @@ final class LiveFolderCard: OverlayCardView {
         stateButton.isHidden = !github
         tokenBox.isHidden = !github
         tokenHint.isHidden = !github
+        removeTokenButton.isHidden = !github || !hasSavedToken
+        tokenHint.stringValue = hasSavedToken
+            ? "A token is saved in the Keychain for this profile. Paste another one to replace it."
+            : "Optional. A fine-grained token with read-only Pull requests access, kept in the Keychain "
+                + "for this profile. Needed for \"review requested\" and \"assigned\", and for private repositories."
         hintLabel.stringValue = github ? "A GitHub repository. Its pull requests appear as rows, newest first."
             : "An RSS or Atom address. New items appear as rows, newest first."
         if github { errorLabel.isHidden = true }
@@ -114,10 +126,19 @@ final class LiveFolderCard: OverlayCardView {
     }
 
     /// A token is already saved for the profile the folder will belong to (set by the window).
-    var hasSavedToken = false
+    var hasSavedToken = false { didSet { updateMode() } }
+
+    @objc private func removeTokenClicked() {
+        ItemDeleteConfirm.ask("Remove the GitHub token? The Feed Folders of this profile can’t show private repositories, or what waits for "
+                              + "your review, until you paste one again.", identifier: "aere.liveFolderRemoveTokenConfirm",
+                              deleteTitle: "Remove", at: removeTokenButton) { [weak self] in
+            self?.onRemoveToken?()
+            self?.hasSavedToken = false
+        }
+    }
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        let github = isGitHubMode ? 30 + 8 + 38 + 8 + 56 : 0
+        let github = isGitHubMode ? 30 + 8 + 38 + 8 + (hasSavedToken ? 32 + 8 + 30 : 56) : 0
         let h = 16 + titleLabel.fittingSize.height + 14 + 38 + 8 + 32 + CGFloat(github) + (errorLabel.isHidden ? 0 : 22) + 8 + 30
             + Self.padding + AereTheme.shadowOffset + 2
         return NSSize(width: min(380, maxWidth), height: h)
@@ -133,8 +154,13 @@ final class LiveFolderCard: OverlayCardView {
             let size = stateButton.intrinsicContentSize
             stateButton.frame = NSRect(x: r.minX, y: y + 4, width: min(r.width, size.width), height: 30)
             tokenBox.frame = NSRect(x: r.minX, y: stateButton.frame.maxY + 8, width: r.width, height: 38)
-            tokenHint.frame = NSRect(x: r.minX, y: tokenBox.frame.maxY + 8, width: r.width, height: 56)
+            tokenHint.frame = NSRect(x: r.minX, y: tokenBox.frame.maxY + 8, width: r.width, height: hasSavedToken ? 32 : 56)
             y = tokenHint.frame.maxY
+            if hasSavedToken {
+                let remove = removeTokenButton.intrinsicContentSize
+                removeTokenButton.frame = NSRect(x: r.minX, y: y + 8, width: remove.width, height: 30)
+                y = removeTokenButton.frame.maxY
+            }
         }
         if !errorLabel.isHidden {
             errorLabel.frame = NSRect(x: r.minX, y: y, width: r.width, height: 18)

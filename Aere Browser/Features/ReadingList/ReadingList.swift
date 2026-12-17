@@ -3,14 +3,15 @@
 //  Aere Browser
 //
 //  (2026-12-10 round 2) Safari's Reading List in Aere: "Add to Reading List" keeps a page to read later, with an
-//  excerpt and a saved copy for offline reading. (2026-12-14: the Library drawer no longer lists the Reading List.)
+//  excerpt and a saved copy for offline reading. The Library lists them (Reading List).
 //
 //  Entry points:
 //    • the page's right-click menu, "Add to Reading List" (`aere.menu.addToReadingList`), added by chaining
 //      `WebKitTab.pageMenuDecorator` (`ReadingListFeature.install()`);
 //    • `ReadingList.perform(in:)` for the Command Bar and menus (the Peek page when a Peek is open, else the focused
 //      tab), `ReadingList.add(tabID:in:)` for a sidebar row's menu;
-//    • `open`, `setRead`, `delete` (once called by the Library's Reading List section; tests still use them).
+//    • `open`, `setRead`, `showSavedCopy` and `BrowserWindowController.removeFromReadingList` (Undo, then `delete`) from
+//      the Library's Reading List.
 //
 //  What an add keeps (per profile, `reading_list`, schema v25): the page's address (http(s) only; user name and
 //  password removed; fragment and query kept as the page shows them), a one-line title, the first ~200 characters of
@@ -189,6 +190,13 @@ enum ReadingList {
 
         let existing = await store.readingListItem(profileID: profileID, url: url.absoluteString)
         let id = existing?.id ?? UUID()
+        // Removed a moment ago, with its Undo still up: it is wanted again.
+        if existing != nil, AereAppController.shared.workspace?.deletions.cancel(id) == true {
+            for browser in AereAppController.shared.browserControllers {
+                browser.undoToasts.filter { $0.itemID == id }.forEach { $0.removeFromSuperview() }
+                browser.libraryCard?.putBack([id])
+            }
+        }
         var title = ReadingListText.title(rawTitle, url: url)
         var excerpt = existing?.excerpt ?? ""
         var archive: Data?
@@ -255,17 +263,20 @@ enum ReadingList {
 
     /// Deletes an item and its saved copy.
     static func delete(_ record: ReadingListRecord) {
+        AereAppController.shared.workspace?.deletions.cancel(record.id)
         store?.deleteReadingListItem(id: record.id)
         archives.delete(profileID: record.profileID, id: record.id)
         for (tabID, watch) in watches where watch.record.id == record.id {
             watch.cancel()
             watches[tabID] = nil
         }
-        listsDidChange(removed: record.id)
+        listsDidChange()
     }
 
-    /// (2026-12-14) The Library drawer no longer lists the Reading List: nothing to tell.
-    private static func listsDidChange(removed: UUID? = nil) {}
+    /// Open Library drawers read the list again.
+    private static func listsDidChange() {
+        for browser in AereAppController.shared.browserControllers { browser.libraryReadingListDidChange() }
+    }
 
     // MARK: Opening
 

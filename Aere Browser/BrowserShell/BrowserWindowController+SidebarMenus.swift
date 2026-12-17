@@ -150,9 +150,8 @@ extension BrowserWindowController {
         }
         var menu = ItemMenu(own: own, rename: .init("Rename Tab…", "aere.menu.renameTab") { [weak self] in self?.beginRenaming(id) },
                             close: closeAction(for: item, called: "Tab"))
-        // A Today tab has no Delete: Close takes it away, and ⇧⌘T brings it back. Nor has a feed's row: the feed would only
-        // bring it back.
-        if item.section != .today, !workspace.liveFolders.isLiveItem(id) {
+        // A Today tab has no Delete: Close takes it away, and ⇧⌘T brings it back.
+        if item.section != .today {
             menu.delete = [.init("Delete Tab", "aere.menu.deleteTab") { [weak self] in self?.deleteItem(id) }]
         }
         return menu

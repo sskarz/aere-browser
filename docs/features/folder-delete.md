@@ -29,7 +29,8 @@ contents up to the folder's parent, so a Tidy Tabs folder's tabs stayed behind a
   folder goes, its contents move up in its place. Not offered on live folders.
 - A page inside with unsaved typing asks "Leave this page?" first, one after the other, as ⌘W does (2026-12-16, `deleteItem`,
   `LeavePageGate`); Stay on any of them keeps the whole folder. Delete Tab on a pinned tab or a favorite asks the same way.
-- A feed's rows have no Delete Tab: the feed would bring them back at its next refresh.
+- A feed's row that is deleted stays away at the next refresh, and Undo brings it back as the feed's; a Feed Folder comes back
+  with its feed (`m14-live-folders.md`).
 - A change made while it asks ends the Delete and keeps everything: the item was moved or unpinned, something was put in the
   folder, a page closed some other way (`LeaveAnswer.gone`), the window closed. A notice says "“Trips” changed, so it was
   kept." (A feed's own new rows don't count.) A page that asks once more after its Leave, or was typed in since, is asked

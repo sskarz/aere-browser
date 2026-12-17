@@ -5,8 +5,8 @@
 //  (Reading round 2026-12-10) What a window does with highlights: the Edit Highlight card, this page's Highlights
 //  card, Send to Note (a new note: the quote in italics, its note, then "— " and the page title linked to the page),
 //  Add to Easel (a text card per highlight: the quote, then the page title and address; new, last used or a chosen
-//  Easel, like the page clip). Notes and Easels are refused in private windows. (2026-12-14: the Library drawer no
-//  longer lists highlights, so its "open a highlight" entry point is gone.)
+//  Easel, like the page clip). Notes and Easels are refused in private windows. (Managing things) The Library lists the
+//  highlights of every page; from there a highlight opens its page (`openHighlight`).
 //
 
 import AppKit
@@ -30,26 +30,41 @@ extension BrowserWindowController {
         HighlightsController.shared.highlightSelection(in: tab, color: color)
     }
 
+    /// Its page in this Space's tabs (or a new one), scrolled to the highlight.
+    func openHighlight(_ record: HighlightRecord) {
+        guard let url = record.pageURL else { return AereSound.beep() }
+        dismissOverlay()
+        let open = workspace.visibleTabItems(in: currentSpace).first { item in
+            guard item.kind == .tab, item.profileID == record.profileID else { return false }
+            return (item.tab?.state.url ?? item.url).flatMap(HighlightPageKey.key(for:)) == record.pageKey
+        }
+        if let open { selectTab(id: open.id) } else { openTab(url: url) }
+        guard let tab = selectedTab as? WebKitTab else { return }
+        HighlightsController.shared.scroll(tab: tab, to: record.id)
+    }
+
     // MARK: Edit Highlight
 
     func showHighlightEditor(_ record: HighlightRecord) {
         commandBar.dismiss()
         let controller = HighlightsController.shared
-        let card = HighlightEditCard(record: controller.record(record.id) ?? record)
         let id = record.id
+        var current = controller.record(id) ?? record
+        let card = HighlightEditCard(record: current)
+        // (From the Library its page may not be loaded: the controller doesn't know it then.)
         card.onColor = { color in
-            guard var current = controller.record(id) else { return }
+            current = controller.record(id) ?? current
             current.color = color
-            controller.update(current)
+            controller.updateStored(current)
         }
         card.onNote = { note in
-            guard var current = controller.record(id) else { return }
+            current = controller.record(id) ?? current
             current.note = note
-            controller.update(current)
+            controller.updateStored(current)
         }
         card.onRemove = { [weak self] in
             self?.dismissOverlay()
-            self?.removeHighlight(id)
+            self?.removeHighlight(current)
         }
         card.onDone = { [weak self] in self?.dismissOverlay() }
         presentCard(card, .centered, identifier: "aere.highlightOverlay")
@@ -57,10 +72,15 @@ extension BrowserWindowController {
 
     /// Removes a highlight from its page at once, with Undo (its card, the Edit Highlight card and the page's own menu).
     func removeHighlight(_ id: UUID) {
+        if let record = HighlightsController.shared.record(id) { removeHighlight(record) }
+    }
+
+    /// Its page need not be loaded.
+    func removeHighlight(_ record: HighlightRecord) {
         let controller = HighlightsController.shared
-        guard let record = controller.record(id) else { return }
+        let record = controller.record(record.id) ?? record
         let isPrivate = isIncognito
-        controller.remove(record)
+        controller.removeStored(record)
         let quote = record.oneLine
         showUndoToast("Removed “\(quote.count > 60 ? "\(quote.prefix(60))…" : quote)”") { [weak self] in
             guard let self, self.workspace.profile(record.profileID) != nil else { return false }
@@ -101,6 +121,7 @@ extension BrowserWindowController {
             self.dismissOverlay()
             controller.scroll(tab: tab, to: record.id)
         }
+        card.actions.showAll = { [weak self] in self?.showLibrary(section: .highlights) }
         card.actions.edit = { [weak self] record in self?.showHighlightEditor(record) }
         card.actions.remove = { [weak self] record in self?.removeHighlight(record.id) }
         card.actions.sendToNote = { [weak self, weak card] records in

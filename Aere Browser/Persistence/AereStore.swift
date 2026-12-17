@@ -1585,6 +1585,16 @@ nonisolated final class AereStore: @unchecked Sendable {
         }
     }
 
+    /// (Managing things) Renames an Easel that is in the archive: its archive row says its name too.
+    func renameArchivedEasel(_ id: UUID, title: String) {
+        write("renameArchivedEasel") { db in
+            try db.transaction {
+                try db.run("UPDATE easels SET title = ? WHERE id = ?", [.text(title), .uuid(id)])
+                try db.run("UPDATE archived_tabs SET title = ? WHERE id = ? AND kind = 'easel'", [.text(title), .uuid(id)])
+            }
+        }
+    }
+
     func deleteEasel(_ id: UUID) {
         write("deleteEasel") { db in try db.run("DELETE FROM easels WHERE id = ?", [.uuid(id)]) }
     }
@@ -1856,6 +1866,83 @@ nonisolated final class AereStore: @unchecked Sendable {
         }
     }
 
+    /// What `takeHistory` took: the page with its visits, and its vector in the history index (nil: it had none).
+    struct TakenHistory: Sendable {
+        struct Vector: Sendable {
+            var model: String
+            var titleHash: Int64
+            var hasText: Bool
+            var data: Data
+            var updatedAt: Date
+        }
+        var hit: HistoryHit
+        var vector: Vector?
+    }
+
+    /// Which pages to take: one, or every page of a site (`deleteHistory(profileID:host:)`).
+    enum HistoryPages: Sendable {
+        case page(URL)
+        case site(String)
+    }
+
+    /// Deletes pages from the profile's history and returns them whole, for Undo (`restoreHistory`).
+    func takeHistory(profileID: UUID, _ pages: HistoryPages) async -> [TakenHistory] {
+        var which = "h.profile_id = ?", values = [SQLiteValue.uuid(profileID)]
+        if case .page(let url) = pages {
+            which += " AND h.url = ?"
+            values.append(.text(url.absoluteString))
+        }
+        return await read([]) { [which, values] db in
+            let rows = try db.rows("""
+                SELECT h.url, h.title, h.visit_count, h.last_visit_at, h.frecency, v.model, v.title_hash, v.has_text, v.vector, v.updated_at, h.id
+                FROM history h LEFT JOIN page_vectors v ON v.profile_id = h.profile_id AND v.url = h.url
+                WHERE \(which)
+                """, values) { row -> (id: Int, taken: TakenHistory)? in
+                guard let hit = HistoryHit(row: row) else { return nil }
+                if case .site(let site) = pages, !Self.host(of: hit.url, isWithin: site) { return nil }
+                let vector = row.data(8).map {
+                    TakenHistory.Vector(model: row.string(5) ?? "", titleHash: row.int64(6), hasText: row.bool(7), data: $0, updatedAt: row.date(9))
+                }
+                return (row.int(10), TakenHistory(hit: hit, vector: vector))
+            }
+            // `history_ad` takes them from the search index too, `history_vectors_ad` their vectors.
+            try db.transaction { for row in rows { try db.run("DELETE FROM history WHERE id = ?", [.int(row.id)]) } }
+            return rows.map(\.taken)
+        }
+    }
+
+    /// Undo of `takeHistory`: the same titles, visit counts and times. A page visited again meanwhile has both: the visits
+    /// added up, the later time.
+    func restoreHistory(profileID: UUID, _ taken: [TakenHistory]) {
+        guard !taken.isEmpty else { return }
+        write("restoreHistory") { db in
+            try db.transaction {
+                // The profile was deleted meanwhile: there is nothing to put it back into.
+                guard try db.scalarInt("SELECT COUNT(*) FROM profiles WHERE id = ?", [.uuid(profileID)]) > 0 else { return }
+                for entry in taken {
+                    let hit = entry.hit, url = SQLiteValue.text(hit.url.absoluteString)
+                    var since: Double?
+                    try db.query("SELECT frecency FROM history WHERE profile_id = ? AND url = ?", [.uuid(profileID), url]) { since = $0.double(0) }
+                    // Keys are log2 of a decayed count: counts add up, keys don't.
+                    let key = since.map { max($0, hit.frecency) + log2(1 + pow(2, -abs($0 - hit.frecency))) } ?? hit.frecency
+                    try db.run("""
+                        INSERT INTO history(profile_id, url, title, visit_count, last_visit_at, frecency) VALUES (?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(profile_id, url) DO UPDATE SET
+                            title = CASE WHEN history.title <> '' THEN history.title ELSE excluded.title END,
+                            visit_count = history.visit_count + excluded.visit_count,
+                            last_visit_at = MAX(history.last_visit_at, excluded.last_visit_at), frecency = excluded.frecency
+                        """, [.uuid(profileID), url, .text(hit.title), .int(hit.visitCount), .date(hit.lastVisitAt), .real(key)])
+                    guard let vector = entry.vector else { continue }
+                    try db.run("""
+                        INSERT INTO page_vectors(profile_id, url, model, title_hash, has_text, vector, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(profile_id, url) DO NOTHING
+                        """, [.uuid(profileID), url, .text(vector.model), .integer(vector.titleHash), .bool(vector.hasText),
+                              .blob(vector.data), .date(vector.updatedAt)])
+                }
+            }
+        }
+    }
+
     /// True when `url`'s host is `site` or ends in ".site" (case-insensitive; IPv6 brackets ignored).
     nonisolated static func host(of url: URL, isWithin site: String) -> Bool {
         guard let host = url.host()?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[].")),
@@ -1926,14 +2013,16 @@ nonisolated final class AereStore: @unchecked Sendable {
         }
     }
 
-    /// Ends an archived note or Sketchbook for good: its archive row and its text or drawing. Nothing happens when it isn't in
-    /// the archive (it was brought back meanwhile).
-    func deleteArchivedItem(_ id: UUID) {
-        write("deleteArchivedItem") { db in
+    /// Ends what is in the archive for good: its archive row, and a note's text or a Sketchbook's drawing. Nothing happens to
+    /// one that isn't in the archive (it was brought back meanwhile).
+    func deleteArchivedItems(_ ids: [UUID]) {
+        write("deleteArchivedItems") { db in
             try db.transaction {
-                try db.run("DELETE FROM notes WHERE id IN (SELECT id FROM archived_tabs WHERE id = ? AND kind = 'note')", [.uuid(id)])
-                try db.run("DELETE FROM easels WHERE id IN (SELECT id FROM archived_tabs WHERE id = ? AND kind = 'easel')", [.uuid(id)])
-                try db.run("DELETE FROM archived_tabs WHERE id = ?", [.uuid(id)])
+                for id in ids {
+                    try db.run("DELETE FROM notes WHERE id IN (SELECT id FROM archived_tabs WHERE id = ? AND kind = 'note')", [.uuid(id)])
+                    try db.run("DELETE FROM easels WHERE id IN (SELECT id FROM archived_tabs WHERE id = ? AND kind = 'easel')", [.uuid(id)])
+                    try db.run("DELETE FROM archived_tabs WHERE id = ?", [.uuid(id)])
+                }
             }
         }
     }
@@ -2055,15 +2144,31 @@ extension AereStore {
         await rowCount("page_vectors", profileID: profileID)
     }
 
-    /// History rows with no vector yet (newest first), for the background catch-up.
+    /// Deletes the history index of every profile; the history itself stays.
+    func deletePageVectors(now: Date = Date()) {
+        write("deletePageVectors") { db in
+            try db.transaction {
+                try db.run("DELETE FROM page_vectors")
+                try db.run("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                           [.text(Self.historyIndexDeletedKey), .text(String(now.timeIntervalSince1970))])
+            }
+        }
+    }
+
+    /// The `meta` key of when the history index was last deleted.
+    nonisolated static let historyIndexDeletedKey = "history_index_deleted_at"
+
+    /// History rows with no vector yet (newest first), for the background catch-up: only pages visited since the index was
+    /// last deleted, or a deleted index would fill itself again.
     func pagesWithoutVectors(profileID: UUID, limit: Int) async -> [(url: URL, title: String)] {
         await read([]) { db in
             try db.rows("""
                 SELECT h.url, h.title FROM history h
                 LEFT JOIN page_vectors v ON v.profile_id = h.profile_id AND v.url = h.url
                 WHERE h.profile_id = ? AND v.url IS NULL
+                    AND h.last_visit_at > COALESCE((SELECT CAST(value AS REAL) FROM meta WHERE key = ?), 0)
                 ORDER BY h.last_visit_at DESC LIMIT ?
-                """, [.uuid(profileID), .int(limit)]) { row in
+                """, [.uuid(profileID), .text(Self.historyIndexDeletedKey), .int(limit)]) { row in
                 row.string(0).flatMap(URL.init(string:)).map { (url: $0, title: row.string(1) ?? "") }
             }
         }

@@ -1,6 +1,6 @@
 # M14: Library
 
-> **2026-12-14:** the card described below became the **Library drawer**: a drawer over the sidebar's column with an icon rail of five sections (Downloads, History, Notes, Sketchbooks, Captures), opened from the footer's always-visible Library button. Reading List, Highlights and Spaces left it. What changed is in [library-drawer-2026-12-14.md](library-drawer-2026-12-14.md); the search, the two-press delete, the thumbnails and the lazy list below still hold.
+> **2026-12-14:** the card described below became the **Library drawer**: a drawer over the sidebar's column with an icon rail of five sections (Downloads, History, Notes, Sketchbooks, Captures), opened from the footer's always-visible Library button. Reading List, Highlights and Spaces left it. What changed is in [library-drawer-2026-12-14.md](library-drawer-2026-12-14.md); the search, the thumbnails and the lazy list below still hold. Since 2026-12-16 Reading List and Highlights are back, and one press deletes, with Undo.
 
 Arc's Library, drawn in Scribble: one card that lists what the person has collected, in five sections. No SQLite schema change (the next free version stays v19): it reads what is already stored.
 
@@ -34,7 +34,7 @@ Asking again while the card is open closes it. Esc and a click outside the card 
 
 ### Delete
 
-(2026-12-16: there is an Undo after it too, `folder-delete.md`.) The sidebar's Delete Easel / Delete Note has no confirmation, and the Library sits one click from a list of dozens, so deletion takes two presses on the same button: the first arms (the row says "Delete “title”? Press × again."; the detail button says "Delete? Press again"), the second deletes. Changing section, searching or pressing anything else disarms. Easels and Notes go through the existing Workspace paths (`deleteEasel`, `deleteNote`); an archived one goes through `Workspace.deletions` (`ItemDeletions`) (takes the archive record, then the same delete, and removes an Easel's picture folder). A capture's PNG and sidecar are deleted through `CaptureStore.delete`.
+(**2026-12-16:** one press with an 8 s Undo, as everywhere else; see "Managing things" in `library-drawer-2026-12-14.md`. Below is how it was.) The sidebar's Delete Easel / Delete Note has no confirmation, and the Library sits one click from a list of dozens, so deletion takes two presses on the same button: the first arms (the row says "Delete “title”? Press × again."; the detail button says "Delete? Press again"), the second deletes. Changing section, searching or pressing anything else disarms. Easels and Notes go through the existing Workspace paths (`deleteEasel`, `deleteNote`); an archived one goes through `Workspace.deletions` (`ItemDeletions`) (takes the archive record, then the same delete, and removes an Easel's picture folder). A capture's PNG and sidecar are deleted through `CaptureStore.delete`.
 
 ### Thumbnails
 

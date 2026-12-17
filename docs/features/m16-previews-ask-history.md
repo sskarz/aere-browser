@@ -48,7 +48,7 @@ Tests: `AskAutoSubmitE2ETests` (fixture chat pages: React textarea, ProseMirror,
 
 **Search.** History card toggle `aere.historyMeaningToggle` ("By meaning", visible only with AI history search on and not incognito; per-card, not saved). `HistoryVectorIndex.search` embeds the query off-main, takes the nearest pages above the minimum and within 0.12 of the best. The Command Bar adds up to 3 meaning matches (subtitle "<host> · by meaning", accessibility help `history.meaning`) after FTS history rows only when FTS returned fewer than 3, never above tabs, pinned items or commands.
 
-**Clearing.** Every path that deletes `history` rows (Clear Browsing Data ranges, Forget This Site, row ×, host delete) removes the vector via the trigger; profile delete cascades. Incognito has no index (`Workspace.historyIndex` is nil).
+**Clearing.** Every path that deletes `history` rows (Clear Browsing Data ranges, Forget This Site, row ×, host delete) removes the vector via the trigger; profile delete cascades. Incognito has no index (`Workspace.historyIndex` is nil). (2026-12-16) Settings ▸ AI says how many pages are in it, of every profile, with **Delete History Index…** (`aere.settings.ai.deleteHistoryIndex`, asks). History stays; only pages visited since are added while the switch is on, also at later launches (the `meta` key `history_index_deleted_at`; `pagesWithoutVectors`). Undo of a page deleted from History brings its entry back too, unless the index was deleted meanwhile.
 
 ## Flags and keys
 

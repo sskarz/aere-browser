@@ -14,7 +14,7 @@ A Live Folder is a pinned folder bound to a feed. Its children are ordinary unlo
 | Mark All Read | Context menu `aere.menu.liveFolderMarkAllRead` (disabled when nothing is unread), Command Bar "Mark All Live Folder Items Read". |
 | Status | `LiveFolderStatus.summary`: "Refreshing…", "Refreshed 3 min ago", "Couldn't refresh: <reason>", "Not refreshed yet". On the folder row (tooltip + accessibility value) and as a disabled line in its context menu (`aere.menu.liveFolderStatus`). A failed refresh keeps the rows and the old validators. |
 | Incognito | No live folders: the commands are not offered and, run anyway, beep, show "Live Folders aren't available in private windows." (`aere.pageNotice`) and count in `BrowserWindowController.refusedLiveFolderRequests`; `LiveFolderModel.create` returns nil, no fetch ever happens. |
-| Delete | Delete Folder removes the feed rows with it (and, since 2026-12-12, anything else inside); rows the user moved out stay as pinned tabs. Undo brings back the user's own items that were inside, in the live folder's place as a plain folder (the feed rows and the subscription are gone for good). A live folder has no "Remove Folder, Keep Tabs". Deleting a profile or Space deletes the folder's rows by the schema's cascades. |
+| Delete | Delete Folder removes the feed rows with it (and, since 2026-12-12, anything else inside); rows the user moved out stay as pinned tabs. Undo brings it back whole (2026-12-16): the subscription, the feed's rows with their read state, what was closed, and the user's own items. A live folder has no "Remove Folder, Keep Tabs". Deleting a profile or Space deletes the folder's rows by the schema's cascades. |
 
 ### Which rows go on a refresh (the removal rule)
 
@@ -25,7 +25,13 @@ A Live Folder is a pinned folder bound to a feed. Its children are ordinary unlo
 5. Things the user dropped into the folder by hand stay, after the feed rows.
 6. A 304 or a failed fetch changes no rows.
 
-Known consequence: closing a row that was taken out of the folder deletes its sidebar row, and with it the remembered guid; if the item is still in the feed it comes back on the next refresh. There is no "dismiss" for a feed row (a pinned tab's × unloads it).
+7. (2026-12-16) A row the user deleted stays away, also one that was moved out of the folder and closed, put away or deleted there. Undo, ⇧⌘T and Restore bring it back as the feed's row, read state included. A row that went because the feed dropped it may come again.
+
+### Closed items, the feed's address, the token (2026-12-16)
+
+- **What was closed** is kept per folder as hashes of the guids, the newest 200 (`LiveFolderPolicy.maxDismissed`), in the `meta` table (`feed_dismissed_<folder id>`), so there is no schema change. It goes with the folder and comes back with its Undo (`LiveFolderBackup`).
+- **Edit Feed…** (`aere.menu.liveFolderEdit`) opens the New Feed Folder card with the address; Save keeps the folder and its name. Unread rows of the old address go when the new one has answered, opened ones stay. From then on nothing of the old feed is matched with the new one, because a guid is only unique in its own feed (`github-pr-12`): no old row turns into a new item, and what was closed before hides nothing. The same repository with another filter, or the same address over https, counts as the same feed. An address that never answered changes nothing; which feed the rows are from is kept until then, also over a quit (`feed_rows_from_<folder id>` in `meta`).
+- **The GitHub token** is per profile in the Keychain. The card says that one is saved, never which, with **Remove Token…** (`aere.liveFolderRemoveToken`), which asks: Aere can't bring it back.
 
 ## Feeds are untrusted input
 

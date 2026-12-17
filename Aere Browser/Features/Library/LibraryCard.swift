@@ -6,8 +6,9 @@
 //  (`aere.libraryCard`, ⇧⌘L, Window ▸ Library, the Command Bar's "Library", the footer's Library button). It replaced
 //  the floating M14 Library card. A paper panel about 470 pt wide, 8 pt from the window's edges, 2.5 pt ink border and
 //  the checker shadow of every Aere card:
-//  - LEFT an 84 pt icon rail (a slightly darker paper, a hairline on its right): the six sections stacked and centred
-//    (`aere.library.section.<name>`: Downloads, History, Notes, Sketchbooks, Captures, Artifacts), each a 22 pt Scribble glyph
+//  - LEFT an 84 pt icon rail (a slightly darker paper, a hairline on its right): the sections stacked and centred
+//    (`aere.library.section.<name>`: Downloads, History, Reading List, Highlights, Notes, Sketchbooks, Captures,
+//    Artifacts), each a 22 pt Scribble glyph
 //    over a small label; a red hand-drawn loop round the chosen one; the back arrow at the bottom closes
 //    (`aere.library.close`).
 //  - RIGHT the pane: a big title (21 pt heavy) with a short red ink wave under it, a one-line subtitle, History's filter
@@ -20,11 +21,13 @@
 //  Sections:
 //  - Downloads: a file-type tag, the name, "size · Done · time", grouped Today / Earlier. A click on a finished row opens
 //    the file with its default app (like Chrome); the folder button shows it in Finder; a running row keeps Pause /
-//    Cancel and a red progress line and isn't clickable; right-click: Open, Show in Finder, Copy Download Link, Remove
-//    from List; a finished row drags out to Finder as the file.
+//    Cancel and a red progress line and isn't clickable; right-click: Open, Show in Finder, Copy Download Link, Move to
+//    Trash (the file), Remove from List (the file stays); a finished row drags out to Finder as the file.
 //  - History: the archive merged in (owner's call 2026-12-14): "Tabs you put away · kept 30 days" first (favicon with a
 //    tiny archive box, the Space on the right, a Restore pill while pointed at), then the pages visited by day, the
 //    time on the right; a click opens the page in a new tab.
+//  - Reading List: the pages kept to read later, newest first (unread ones say so). Highlights: those of every page,
+//    newest first; a click opens the page and scrolls to the words.
 //  - Notes: cards (bold title, first line, "Space · date"); Sketchbooks: two columns of tiles with the drawing;
 //    Captures: three columns of thumbnails with the detail pane's Copy, Add to Sketchbook, Show in Finder, Open Page,
 //    Delete.
@@ -44,8 +47,9 @@
 //  drawer (New Capture closes it and starts Capture Region). Downloads and History have none; neither has a private
 //  window (it lists Downloads only).
 //
-//  Delete (Sketchbooks, Notes, Captures) takes two presses on the same button: the first arms it (the row says "Delete
-//  “name”? Press × again", the value is "armed"), the second deletes. Anything else disarms it.
+//  (Managing things) Every section's entries work the same: the right-click menu (`menu(for:)`) is in the standard order, ↓
+//  from the search field goes into the list (`LibraryListKeyboard`), Return opens, ⌫ removes at once with Undo, and the ×
+//  on a card does the same. Sketchbooks and captures are renamed in their place; a note's name is its first line.
 //
 
 import AppKit
@@ -56,7 +60,10 @@ import SwiftUI
 struct LibraryActions {
     var openDownload: (DownloadItem) -> Void = { _ in }
     var revealDownload: (DownloadItem) -> Void = { _ in }
+    /// Off the list; the file stays.
     var removeDownload: (DownloadItem) -> Void = { _ in }
+    /// (Managing things) The file goes to the Trash, and the row with it.
+    var trashDownload: (DownloadItem) -> Void = { _ in }
     var cancelDownload: (DownloadItem) -> Void = { _ in }
     /// (Decisions 2026-12-13) Pause / Resume / Try Again.
     var pauseDownload: (DownloadItem) -> Void = { _ in }
@@ -74,10 +81,28 @@ struct LibraryActions {
     var restoreArchived: (LibraryArchivedEntry) -> Void = { _ in }
     var openVisit: (LibraryVisitEntry) -> Void = { _ in }
     var clearArchive: () -> Void = {}
+    /// (Managing things) One tab (note, Sketchbook) put away; one page in History; every page of its site.
+    var deleteArchived: (LibraryArchivedEntry) -> Void = { _ in }
+    var deleteVisit: (LibraryVisitEntry) -> Void = { _ in }
+    var deleteSite: (LibraryVisitEntry) -> Void = { _ in }
+    /// An address on the clipboard.
+    var copyLink: (String) -> Void = { _ in }
+    /// (Managing things) The Reading List.
+    var openReading: (LibraryReadingEntry) -> Void = { _ in }
+    var openSavedCopy: (LibraryReadingEntry) -> Void = { _ in }
+    var setRead: (LibraryReadingEntry, Bool) -> Void = { _, _ in }
+    var removeReading: (LibraryReadingEntry) -> Void = { _ in }
+    /// (Managing things) Highlights.
+    var openHighlight: (LibraryHighlightEntry) -> Void = { _ in }
+    var editHighlight: (LibraryHighlightEntry) -> Void = { _ in }
+    var sendHighlightToNote: (LibraryHighlightEntry) -> Void = { _ in }
+    var addHighlightToEasel: (LibraryHighlightEntry) -> Void = { _ in }
+    var removeHighlight: (LibraryHighlightEntry) -> Void = { _ in }
     /// A page's icon if it is known (memory only).
     var favicon: (URL?) -> NSImage? = { _ in nil }
     var openEasel: (LibraryEaselEntry) -> Void = { _ in }
     var deleteEasel: (LibraryEaselEntry) -> Void = { _ in }
+    var renameEasel: (LibraryEaselEntry, String) -> Void = { _, _ in }
     var openNote: (LibraryNoteEntry) -> Void = { _ in }
     /// (2026-12-15) The create pill: a new Note / Sketchbook in the current Space, or Capture Region.
     var create: (LibrarySection) -> Void = { _ in }
@@ -87,9 +112,12 @@ struct LibraryActions {
     var revealCapture: (CaptureRecord) -> Void = { _ in }
     var openCapturePage: (CaptureRecord) -> Void = { _ in }
     var deleteCapture: (CaptureRecord) -> Void = { _ in }
+    var renameCapture: (CaptureRecord, String) -> Void = { _, _ in }
     /// (Agent experience PR C) Open an artifact, its right-click menu, its thumbnail.
     var openArtifact: (LibraryArtifactEntry) -> Void = { _ in }
     var artifactMenu: (LibraryArtifactEntry) -> NSMenu? = { _ in nil }
+    /// Asks first: an artifact has no Undo.
+    var deleteArtifact: (LibraryArtifactEntry, NSRect?) -> Void = { _, _ in }
     var artifactPicture: (LibraryArtifactEntry) -> NSImage? = { _ in nil }
     /// The picture file of a capture.
     var captureFile: (CaptureRecord) -> URL = { _ in URL(fileURLWithPath: "/dev/null") }
@@ -99,13 +127,17 @@ struct LibraryActions {
     var liveEaselDocument: (LibraryEaselEntry) -> EaselDocument? = { _ in nil }
 }
 
-/// One line of a row-style section's list.
+/// One entry (or heading) of the chosen section's list.
 enum LibraryListItem {
     case header(title: String, slug: String)
     case download(LibraryDownloadEntry)
     case archived(LibraryArchivedEntry)
     case visit(LibraryVisitEntry)
+    case reading(LibraryReadingEntry)
+    case highlight(LibraryHighlightEntry)
     case note(LibraryNoteEntry)
+    case easel(LibraryEaselEntry)
+    case capture(LibraryCaptureEntry)
     case artifact(LibraryArtifactEntry)
 
     var height: CGFloat {
@@ -113,9 +145,27 @@ enum LibraryListItem {
         case .header: LibraryHeaderCell.height
         case .download: 58
         case .archived: 52
-        case .visit: 48
+        case .visit, .reading, .highlight: 48
         case .note: LibraryNoteCardCell.height
+        case .easel: LibrarySketchTile.height
+        case .capture: LibraryCaptureCell.height
         case .artifact: LibraryRowView.height
+        }
+    }
+
+    /// The same after every reload; nil for a heading.
+    var entryID: String? {
+        switch self {
+        case .header: nil
+        case .download(let entry): entry.id.uuidString
+        case .archived(let entry): entry.id.uuidString
+        case .visit(let entry): entry.id
+        case .reading(let entry): entry.id.uuidString
+        case .highlight(let entry): entry.id.uuidString
+        case .note(let entry): entry.id.uuidString
+        case .easel(let entry): entry.id.uuidString
+        case .capture(let entry): entry.id.uuidString
+        case .artifact(let entry): entry.id.uuidString
         }
     }
 }
@@ -163,12 +213,10 @@ final class LibraryCard: OverlayCardView {
     /// Everything, and what the search leaves.
     private(set) var content = LibraryContent()
     private(set) var shown = LibraryContent()
-    /// The chosen section's lines (row-style sections; grids list `shown` directly).
+    /// The chosen section's entries and headings, top to bottom.
     private(set) var items: [LibraryListItem] = []
     private(set) var searchWords: [String] = []
     private(set) var selectedCaptureID: UUID?
-    /// The Delete that is waiting for a second press: "<section>.<id>".
-    private(set) var armedKey: String?
     /// The window is private: only its Downloads are listed.
     let isPrivate: Bool
     /// Called with the chosen section when it changes (the window remembers it).
@@ -257,6 +305,7 @@ final class LibraryCard: OverlayCardView {
         revealButton = .make("Show in Finder", identifier: "aere.libraryCaptureRevealButton", target: self, action: #selector(revealPressed))
         pageButton = .make("Open Page", identifier: "aere.libraryCapturePageButton", target: self, action: #selector(pagePressed))
         deleteButton = .make("Delete", identifier: "aere.libraryCaptureDeleteButton", target: self, action: #selector(deletePressed))
+        deleteButton.removesAtOnce = true
         for button in [copyButton!, easelButton!, revealButton!, pageButton!, deleteButton!] { button.titleSize = 11.5 }
         createButton = .make("", identifier: "aere.library.new", target: self, action: #selector(createPressed))
         createButton.titleSize = 11.5
@@ -266,6 +315,24 @@ final class LibraryCard: OverlayCardView {
         tabs[self.section]?.isChosen = true
         applySectionChrome()
         onSubmit = { [weak self] in self?.activateFirst() }
+        list.entryID = { [weak self] index in
+            guard let self, self.items.indices.contains(index) else { return nil }
+            return self.items[index].entryID
+        }
+        list.keysForEntry = { [weak self] index in
+            guard let self, self.items.indices.contains(index) else { return ItemRowKeys() }
+            return self.keys(for: self.items[index])
+        }
+        list.keyboard.onLeave = { [weak self] in
+            guard let self else { return }
+            self.window?.makeFirstResponder(self.searchBox.field)
+            self.updateListVisibility()
+        }
+        list.keyboard.onEscape = { [weak self] in self?.onCancel?() }
+        list.keyboard.onMove = { [weak self] index in
+            guard let self, self.items.indices.contains(index), case .capture(let entry) = self.items[index] else { return }
+            self.selectCapture(entry.id)
+        }
         focus(searchBox.field)
     }
 
@@ -279,7 +346,14 @@ final class LibraryCard: OverlayCardView {
     /// Entries deleted from this drawer (a stored list that was already on its way can't bring them back).
     private(set) var removedIDs: Set<UUID> = []
 
+    /// ↓ or Tab in the search field goes into the list.
+    override func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if control === searchBox.field, LibraryListKeyboard.enters(on: commandSelector), list.keyboard.focus() { return true }
+        return super.control(control, textView: textView, doCommandBy: commandSelector)
+    }
+
     override func overlayDidDismiss() {
+        list.endRename()
         downloadsBinding?.cancel()
         downloadsBinding = nil
         if let artifactsObserver { NotificationCenter.default.removeObserver(artifactsObserver) }
@@ -289,22 +363,24 @@ final class LibraryCard: OverlayCardView {
 
     override var entryScale: CGFloat { 1 }
 
-    /// Takes a deleted (restored, or vanished) entry off the lists.
-    func remove(id: UUID) {
-        removedIDs.insert(id)
-        armedKey = nil
+    /// Takes deleted (restored, or vanished) entries off the lists, all at once.
+    func remove(_ ids: Set<UUID>) {
+        removedIDs.formUnion(ids)
         updateContent { content in
-            content.easels.removeAll { $0.id == id }
-            content.notes.removeAll { $0.id == id }
-            content.captures.removeAll { $0.id == id }
-            content.archived.removeAll { $0.id == id }
-            content.artifacts.removeAll { $0.id == id }
+            content.easels.removeAll { ids.contains($0.id) }
+            content.notes.removeAll { ids.contains($0.id) }
+            content.captures.removeAll { ids.contains($0.id) }
+            content.readings.removeAll { ids.contains($0.id) }
+            content.highlights.removeAll { ids.contains($0.id) }
+            content.archived.removeAll { ids.contains($0.id) }
+            content.artifacts.removeAll { ids.contains($0.id) }
         }
     }
 
-    /// Undo: it may be listed again (the owner reads the lists again).
-    func putBack(id: UUID) {
-        guard removedIDs.remove(id) != nil else { return }
+    /// Undo: they may be listed again (the owner reads the lists again).
+    func putBack(_ ids: Set<UUID>) {
+        guard !removedIDs.isDisjoint(with: ids) else { return }
+        removedIDs.subtract(ids)
         setNotice("")
     }
 
@@ -345,7 +421,8 @@ final class LibraryCard: OverlayCardView {
         }
     }
 
-    private func downloadsChanged() {
+    /// Also called when something was just taken off the list or put back, so the next ⌫ is about the row that is there now.
+    func downloadsChanged() {
         let items = downloadsProvider()
         // Read what rows show, so the observation re-runs when any of it changes.
         let signature = items.map { "\($0.id)|\($0.displayName)|\(LibraryFormat.status(of: $0))|\($0.canPause)\($0.canRetry)|\($0.destination?.path ?? "")|\($0.originalFilename ?? "")" }
@@ -399,8 +476,8 @@ final class LibraryCard: OverlayCardView {
     /// Chooses a section (the window remembers it).
     func select(_ section: LibrarySection) {
         guard sections.contains(section), section != self.section else { return }
+        startOver()
         self.section = section
-        armedKey = nil
         for (key, tab) in tabs { tab.isChosen = key == section }
         onSectionChange?(section)
         applySectionChrome()
@@ -413,25 +490,31 @@ final class LibraryCard: OverlayCardView {
     /// History's filter (the window may open History on "Tabs put away").
     func setFilter(_ filter: LibraryHistoryFilter) {
         guard filter != self.filter else { return }
+        startOver()
         self.filter = filter
         historyFilter.set(filter)
-        armedKey = nil
         refresh(resetScroll: true)
+    }
+
+    /// Other entries are coming: a name being typed is kept, and no entry is marked.
+    private func startOver() {
+        list.endRename()
+        list.keyboard.forget()
     }
 
     @objc private func tabPressed(_ sender: LibraryTabButton) { select(sender.section) }
 
     @objc func controlTextDidChange(_ obj: Notification) {
+        startOver()
         searchWords = LibrarySearch.words(searchText)
-        armedKey = nil
         refresh(resetScroll: true)
     }
 
     /// The text typed or set directly (tests; real key events go through the field).
     func setSearch(_ text: String) {
         searchBox.field.stringValue = text
+        startOver()
         searchWords = LibrarySearch.words(text)
-        armedKey = nil
         refresh(resetScroll: true)
     }
 
@@ -447,6 +530,8 @@ final class LibraryCard: OverlayCardView {
         switch section {
         case .downloads: "Click to open · drag a file anywhere"
         case .history: "Click a page to open it in a new tab"
+        case .readingList: "Click a page to read it"
+        case .highlights: "Click a highlight to see it on its page"
         case .notes, .easels, .artifacts: "Click to open"
         case .captures: "Click a capture to see it larger"
         }
@@ -511,11 +596,15 @@ final class LibraryCard: OverlayCardView {
             emptyLabel.setAccessibilityValue(emptyLabel.stringValue)
         }
         emptyLabel.alignment = showsEmptyCreate ? .center : .natural
-        list.isHidden = count == 0
+        updateListVisibility()
         markShownDownloadsSeen()
     }
 
-    /// The lines a row-style section lists (Downloads grouped Today / Earlier; History's archive then its days).
+    /// An empty list makes room for the empty line. It stays while it has the keyboard (its last entry was just deleted): the
+    /// next ⌫ then does nothing instead of going to the search field or the page.
+    private func updateListVisibility() { list.isHidden = shownCount == 0 && !list.keyboard.isFocused }
+
+    /// What a section lists (Downloads grouped Today / Earlier; History's archive then its days).
     static func items(for section: LibrarySection, shown: LibraryContent, filter: LibraryHistoryFilter,
                       retention: TimeInterval, now: Date = Date()) -> [LibraryListItem] {
         var items: [LibraryListItem] = []
@@ -554,8 +643,14 @@ final class LibraryCard: OverlayCardView {
                 items.append(.header(title: group.name, slug: "artifacts." + (group.projectID?.uuidString ?? "chats")))
                 items += group.entries.map(LibraryListItem.artifact)
             }
-        case .easels, .captures:
-            break
+        case .readingList:
+            items = shown.readings.map(LibraryListItem.reading)
+        case .highlights:
+            items = shown.highlights.map(LibraryListItem.highlight)
+        case .easels:
+            items = shown.easels.map(LibraryListItem.easel)
+        case .captures:
+            items = shown.captures.map(LibraryListItem.capture)
         }
         return items
     }
@@ -563,47 +658,31 @@ final class LibraryCard: OverlayCardView {
     // MARK: List
 
     /// Entries the chosen section shows now (headings not counted).
-    var shownCount: Int {
-        switch section {
-        case .easels: shown.easels.count
-        case .captures: shown.captures.count
-        default: items.filter { if case .header = $0 { false } else { true } }.count
-        }
-    }
+    var shownCount: Int { items.count { $0.entryID != nil } }
 
     private func updateList(resetScroll: Bool) {
-        let style: LibraryListView.Style
-        let count: Int
-        switch section {
-        case .easels:
-            style = .grid(columns: 2, height: LibrarySketchTile.height, spacing: 10)
-            count = shown.easels.count
-        case .captures:
-            style = .grid(columns: 3, height: LibraryCaptureCell.height, spacing: 8)
-            count = shown.captures.count
-        default:
-            style = .rows(heights: items.map(\.height))
-            count = items.count
+        let style: LibraryListView.Style = switch section {
+        case .easels: .grid(columns: 2, height: LibrarySketchTile.height, spacing: 10)
+        case .captures: .grid(columns: 3, height: LibraryCaptureCell.height, spacing: 8)
+        default: .rows(heights: items.map(\.height))
         }
-        let chosen = section
-        list.makeCell = { [weak self] index in self?.makeCell(chosen, index) ?? NSView() }
-        list.reload(count: count, style: style, resetScroll: resetScroll)
+        list.makeCell = { [weak self] index in self?.makeCell(index) ?? NSView() }
+        list.reload(count: items.count, style: style, resetScroll: resetScroll)
     }
 
-    private func makeCell(_ section: LibrarySection, _ index: Int) -> NSView {
-        switch section {
-        case .easels: return easelTile(shown.easels[index])
-        case .captures: return captureCell(shown.captures[index])
-        default:
-            guard items.indices.contains(index) else { return NSView() }
-            switch items[index] {
-            case .header(let title, let slug): return LibraryHeaderCell(title: title, identifier: "aere.library.header.\(slug)")
-            case .download(let entry): return downloadRow(entry)
-            case .archived(let entry): return archivedRow(entry)
-            case .visit(let entry): return visitRow(entry)
-            case .note(let entry): return noteCard(entry)
-            case .artifact(let entry): return artifactRow(entry)
-            }
+    private func makeCell(_ index: Int) -> NSView {
+        guard items.indices.contains(index) else { return NSView() }
+        switch items[index] {
+        case .header(let title, let slug): return LibraryHeaderCell(title: title, identifier: "aere.library.header.\(slug)")
+        case .download(let entry): return downloadRow(entry)
+        case .archived(let entry): return archivedRow(entry)
+        case .visit(let entry): return visitRow(entry)
+        case .reading(let entry): return readingRow(entry)
+        case .highlight(let entry): return highlightRow(entry)
+        case .note(let entry): return noteCard(entry)
+        case .easel(let entry): return easelTile(entry)
+        case .capture(let entry): return captureCell(entry)
+        case .artifact(let entry): return artifactRow(entry)
         }
     }
 
@@ -649,7 +728,8 @@ final class LibraryCard: OverlayCardView {
             buttons.append(.init(glyph: .folder, identifier: "aere.libraryRevealButton.downloads.\(id)", label: "Show in Finder") { [weak self] in
                 self?.actions.revealDownload(item)
             })
-            buttons.append(.init(glyph: .close, identifier: "aere.libraryRemoveButton.downloads.\(id)", label: "Remove from List") { [weak self] in
+            buttons.append(.init(glyph: .close, identifier: "aere.libraryRemoveButton.downloads.\(id)", label: "Remove from List",
+                                 removesAtOnce: true) { [weak self] in
                 self?.actions.removeDownload(item)
             })
         default:
@@ -659,7 +739,8 @@ final class LibraryCard: OverlayCardView {
                     self?.actions.retryDownload(item)
                 })
             }
-            buttons.append(.init(glyph: .close, identifier: "aere.libraryRemoveButton.downloads.\(id)", label: "Remove from List") { [weak self] in
+            buttons.append(.init(glyph: .close, identifier: "aere.libraryRemoveButton.downloads.\(id)", label: "Remove from List",
+                                 removesAtOnce: true) { [weak self] in
                 self?.actions.removeDownload(item)
             })
         }
@@ -672,33 +753,13 @@ final class LibraryCard: OverlayCardView {
         }
         row.isInert = !finished
         if finished {
-            row.onPrimary = { [weak self] in
-                self?.disarm()
-                self?.actions.openDownload(item)
-            }
+            row.onPrimary = { [weak self] in self?.actions.openDownload(item) }
             row.dragFileURL = item.destination
         }
-        row.contextMenu = { [weak self] in self?.downloadMenu(item) }
+        row.contextMenu = { [weak self] in self?.menu(for: .download(entry)) }
         // What the row says it is doing: "Finished", "Downloading… 42 %", "Paused — 42 %", "Cancelled", "Failed".
         row.setAccessibilityValue(LibraryFormat.status(of: item))
         return row
-    }
-
-    /// Right-click on a download: Open, Show in Finder, Copy Download Link, Remove from List.
-    func downloadMenu(_ item: DownloadItem) -> NSMenu {
-        let menu = NSMenu()
-        let finished = item.status == .finished
-        let open = menu.addAction("Open", "aere.library.menu.open") { [weak self] in self?.actions.openDownload(item) }
-        open.isEnabled = finished
-        let reveal = menu.addAction("Show in Finder", "aere.library.menu.reveal") { [weak self] in self?.actions.revealDownload(item) }
-        reveal.isEnabled = finished
-        let copy = menu.addAction("Copy Download Link", "aere.library.menu.copyLink") { [weak self] in self?.actions.copyDownloadLink(item) }
-        copy.isEnabled = item.sourceURL.map { ["http", "https"].contains($0.scheme?.lowercased() ?? "") } ?? false
-        menu.addItem(.separator())
-        let remove = menu.addAction("Remove from List", "aere.library.menu.remove") { [weak self] in self?.actions.removeDownload(item) }
-        remove.isEnabled = !item.status.isActive
-        menu.autoenablesItems = false
-        return menu
     }
 
     private func archivedRow(_ entry: LibraryArchivedEntry) -> NSView {
@@ -718,6 +779,7 @@ final class LibraryCard: OverlayCardView {
             self?.actions.restoreArchived(entry)
         }
         row.onPrimary = { [weak self] in self?.actions.restoreArchived(entry) }
+        row.contextMenu = { [weak self] in self?.menu(for: .archived(entry)) }
         row.setAccessibilityValue("put away")
         return row
     }
@@ -733,6 +795,36 @@ final class LibraryCard: OverlayCardView {
                                  primaryLabel: "Open in a New Tab")
         row.setAccessibilityValue(hit.url.absoluteString)
         row.onPrimary = { [weak self] in self?.actions.openVisit(entry) }
+        row.contextMenu = { [weak self] in self?.menu(for: .visit(entry)) }
+        return row
+    }
+
+    /// A page kept to read later: its icon, title, "Unread · site", the day it was added.
+    private func readingRow(_ entry: LibraryReadingEntry) -> NSView {
+        let record = entry.record
+        let icon = LibraryFaviconView(image: actions.favicon(record.pageURL), title: entry.title, archived: false,
+                                      seed: AereTheme.seed(for: record.id.uuidString))
+        let row = LibraryRowView(identifier: rowID(.readingList, record.id), title: entry.title,
+                                 detail: (record.isUnread ? "Unread · " : "") + entry.host,
+                                 accessory: LibraryFormat.shortDay(record.addedAt), leading: icon, buttons: [], primaryLabel: "Open")
+        row.setAccessibilityValue(record.isUnread ? "unread" : "read")
+        row.toolTip = record.excerpt.isEmpty ? entry.title : record.excerpt
+        row.onPrimary = { [weak self] in self?.actions.openReading(entry) }
+        row.contextMenu = { [weak self] in self?.menu(for: .reading(entry)) }
+        return row
+    }
+
+    /// A highlight: its colour, its words, its page (and its note), the day it was made.
+    private func highlightRow(_ entry: LibraryHighlightEntry) -> NSView {
+        let record = entry.record
+        let page = record.pageTitle.isEmpty ? record.host : record.pageTitle
+        let note = record.note.split(whereSeparator: \.isNewline).joined(separator: " ")
+        let row = LibraryRowView(identifier: rowID(.highlights, record.id), title: "“\(record.oneLine)”",
+                                 detail: note.isEmpty ? page : "\(page) · \(note)", accessory: LibraryFormat.shortDay(record.createdAt),
+                                 leading: HighlightDotView(color: record.color), buttons: [], primaryLabel: "Show on the Page")
+        row.setAccessibilityValue(record.url)
+        row.onPrimary = { [weak self] in self?.actions.openHighlight(entry) }
+        row.contextMenu = { [weak self] in self?.menu(for: .highlight(entry)) }
         return row
     }
 
@@ -742,21 +834,15 @@ final class LibraryCard: OverlayCardView {
     }
 
     private func noteCard(_ entry: LibraryNoteEntry) -> NSView {
-        let key = "notes.\(entry.id.uuidString)"
-        let armed = armedKey == key
         let when = "\(entry.place == .archived ? "Archived " : "Edited ")\(LibraryFormat.date(entry.updatedAt))"
-        let snippet = armed ? "Delete “\(entry.title)”? Press × again." : (entry.snippet.isEmpty ? " " : entry.snippet)
-        let cell = LibraryNoteCardCell(identifier: rowID(.notes, entry.id), title: entry.title, snippet: snippet,
+        let cell = LibraryNoteCardCell(identifier: rowID(.notes, entry.id), title: entry.title,
+                                       snippet: entry.snippet.isEmpty ? " " : entry.snippet,
                                        meta: meta(space: entry.spaceName, date: entry.updatedAt, place: entry.place),
-                                       deleteIdentifier: "aere.libraryDeleteButton.notes.\(entry.id.uuidString)",
-                                       deleteLabel: armed ? "Delete Note — press again" : "Delete Note")
-        cell.isArmed = armed
-        cell.setAccessibilityValue(armed ? "armed" : when)
-        cell.onDelete = { [weak self] in self?.pressDelete(key: key) { self?.actions.deleteNote(entry) } }
-        cell.onPrimary = { [weak self] in
-            self?.disarm()
-            self?.actions.openNote(entry)
-        }
+                                       deleteIdentifier: "aere.libraryDeleteButton.notes.\(entry.id.uuidString)", deleteLabel: "Delete Note")
+        cell.setAccessibilityValue(when)
+        cell.onDelete = { [weak self] in self?.actions.deleteNote(entry) }
+        cell.onPrimary = { [weak self] in self?.actions.openNote(entry) }
+        cell.contextMenu = { [weak self] in self?.menu(for: .note(entry)) }
         return cell
     }
 
@@ -783,22 +869,16 @@ final class LibraryCard: OverlayCardView {
     }
 
     private func easelTile(_ entry: LibraryEaselEntry) -> NSView {
-        let key = "easels.\(entry.id.uuidString)"
-        let armed = armedKey == key
-        let meta = armed ? "Delete “\(entry.title)”? Press × again." : meta(space: entry.spaceName, date: entry.updatedAt, place: entry.place)
-        let tile = LibrarySketchTile(identifier: rowID(.easels, entry.id), title: entry.title, meta: meta,
+        let tile = LibrarySketchTile(identifier: rowID(.easels, entry.id), title: entry.title,
+                                     meta: meta(space: entry.spaceName, date: entry.updatedAt, place: entry.place),
                                      seed: AereTheme.seed(for: entry.id.uuidString),
                                      deleteIdentifier: "aere.libraryDeleteButton.easels.\(entry.id.uuidString)",
-                                     deleteLabel: armed ? "Delete Sketchbook — press again" : "Delete Sketchbook")
-        tile.isArmed = armed
+                                     deleteLabel: "Delete Sketchbook")
         loadPreview(for: entry, into: tile.thumb)
-        tile.onDelete = { [weak self] in self?.pressDelete(key: key) { self?.actions.deleteEasel(entry) } }
-        tile.onPrimary = { [weak self] in
-            self?.disarm()
-            self?.actions.openEasel(entry)
-        }
+        tile.onDelete = { [weak self] in self?.actions.deleteEasel(entry) }
+        tile.onPrimary = { [weak self] in self?.actions.openEasel(entry) }
+        tile.contextMenu = { [weak self] in self?.menu(for: .easel(entry)) }
         tile.setAccessibilityHelp(entry.place == .archived ? "Restore" : "Open")
-        if armed { tile.setAccessibilityValue("armed") }
         return tile
     }
 
@@ -830,8 +910,142 @@ final class LibraryCard: OverlayCardView {
         }) {
             cell.picture.image = image
         }
-        cell.onSelect = { [weak self] in self?.selectCapture(record.id) }
+        // A press only selects it, so the keyboard comes along: ⌫ and Return are about it then.
+        cell.onSelect = { [weak self] in
+            guard let self else { return }
+            self.selectCapture(record.id)
+            if let index = self.list.index(ofEntry: record.id.uuidString) { self.list.keyboard.focus(on: index) }
+        }
+        cell.contextMenu = { [weak self] in self?.menu(for: .capture(entry)) }
         return cell
+    }
+
+    // MARK: Menus and keys
+
+    private static func isWeb(_ url: URL?) -> Bool { ["http", "https"].contains(url?.scheme?.lowercased() ?? "") }
+
+    /// What Return and ⌫ do on an entry. (Return opens, so renaming is in the menu.)
+    func keys(for item: LibraryListItem) -> ItemRowKeys {
+        let actions = actions
+        switch item {
+        case .header:
+            return ItemRowKeys()
+        case .download(let entry):
+            let item = entry.item
+            return ItemRowKeys(open: item.status == .finished ? { actions.openDownload(item) } : nil,
+                               delete: item.status.isActive ? nil : { actions.removeDownload(item) })
+        case .archived(let entry):
+            return ItemRowKeys(open: { actions.restoreArchived(entry) }, delete: { actions.deleteArchived(entry) })
+        case .visit(let entry):
+            return ItemRowKeys(open: { actions.openVisit(entry) }, delete: { actions.deleteVisit(entry) })
+        case .reading(let entry):
+            return ItemRowKeys(open: { actions.openReading(entry) }, delete: { actions.removeReading(entry) })
+        case .highlight(let entry):
+            return ItemRowKeys(open: { actions.openHighlight(entry) }, delete: { actions.removeHighlight(entry) })
+        case .note(let entry):
+            return ItemRowKeys(open: { actions.openNote(entry) }, delete: { actions.deleteNote(entry) })
+        case .easel(let entry):
+            return ItemRowKeys(open: { actions.openEasel(entry) }, delete: { actions.deleteEasel(entry) })
+        case .capture(let entry):
+            let record = entry.record
+            return ItemRowKeys(open: Self.isWeb(record.sourceURL.flatMap(URL.init(string:))) ? { actions.openCapturePage(record) } : nil,
+                               delete: { actions.deleteCapture(record) })
+        case .artifact(let entry):
+            return ItemRowKeys(open: { actions.openArtifact(entry) }, delete: { [weak self] in
+                guard let self else { return }
+                let cell = self.list.index(ofEntry: entry.id.uuidString).flatMap { self.list.cells[$0] }
+                actions.deleteArtifact(entry, cell.map { $0.convert($0.bounds, to: nil) })
+            })
+        }
+    }
+
+    /// The right-click menu of an entry, in the standard order.
+    func menu(for item: LibraryListItem) -> NSMenu? {
+        let actions = actions
+        func id(_ name: String) -> String { "aere.library.menu.\(name)" }
+        func copyLink(_ address: String?) -> ItemMenu.Action {
+            .init("Copy Link", id("copyLink"), isEnabled: Self.isWeb(address.flatMap(URL.init(string:)))) { if let address { actions.copyLink(address) } }
+        }
+        switch item {
+        case .header:
+            return nil
+        case .download(let entry):
+            return downloadMenu(entry.item)
+        case .archived(let entry):
+            let noun = entry.record.kind == "note" ? "Note" : entry.record.kind == "easel" ? "Sketchbook" : "Tab"
+            return ItemMenu(open: [.init("Restore", id("restore")) { actions.restoreArchived(entry) }],
+                            own: entry.record.kind == "tab" ? [.action(copyLink(entry.record.url))] : [],
+                            delete: [.init("Delete \(noun)", id("delete")) { actions.deleteArchived(entry) }]).build()
+        case .visit(let entry):
+            return HistoryCard.menu(for: entry.hit, ids: "aere.library.menu", open: { actions.openVisit(entry) },
+                                    copyLink: { actions.copyLink(entry.hit.url.absoluteString) },
+                                    deleteSite: { actions.deleteSite(entry) }, delete: { actions.deleteVisit(entry) })
+        case .reading(let entry):
+            let unread = entry.record.isUnread
+            return ItemMenu(open: [.init("Open", id("open")) { actions.openReading(entry) },
+                                   .init("Open Saved Copy", id("openSavedCopy"), isEnabled: entry.record.archivePath != nil) { actions.openSavedCopy(entry) }],
+                            own: [.action(.init(unread ? "Mark as Read" : "Mark as Unread", id("setRead")) { actions.setRead(entry, unread) }),
+                                  .action(copyLink(entry.record.url))],
+                            delete: [.init("Remove from Reading List", id("remove")) { actions.removeReading(entry) }]).build()
+        case .highlight(let entry):
+            return ItemMenu(open: [.init("Open on Its Page", id("open")) { actions.openHighlight(entry) }],
+                            own: [.action(.init("Edit Highlight…", id("edit")) { actions.editHighlight(entry) }),
+                                  .action(.init("Send to Note", id("sendToNote")) { actions.sendHighlightToNote(entry) }),
+                                  .action(.init("Add to Sketchbook", id("addToEasel")) { actions.addHighlightToEasel(entry) }),
+                                  .action(copyLink(entry.record.url))],
+                            delete: [.init("Remove Highlight", id("remove")) { actions.removeHighlight(entry) }]).build()
+        case .note(let entry):
+            return ItemMenu(open: [.init(entry.place == .archived ? "Restore" : "Open", id("open")) { actions.openNote(entry) }],
+                            delete: [.init("Delete Note", id("delete")) { actions.deleteNote(entry) }]).build()
+        case .easel(let entry):
+            return ItemMenu(open: [.init(entry.place == .archived ? "Restore" : "Open", id("open")) { actions.openEasel(entry) }],
+                            rename: .init("Rename Sketchbook…", id("rename")) { [weak self] in
+                                self?.list.beginRename(entry.id.uuidString, name: entry.title) { typed in
+                                    if let typed { actions.renameEasel(entry, typed) }
+                                }
+                            },
+                            delete: [.init("Delete Sketchbook", id("delete")) { actions.deleteEasel(entry) }]).build()
+        case .capture(let entry):
+            let record = entry.record
+            let page = record.sourceURL.flatMap(URL.init(string:))
+            return ItemMenu(open: [.init("Open Page", id("openPage"), isEnabled: Self.isWeb(page)) { actions.openCapturePage(record) }],
+                            own: [.action(.init("Copy", id("copy")) { actions.copyCapture(record) }),
+                                  .action(.init("Add to Sketchbook", id("addToEasel"), isEnabled: !isPrivate) { actions.addCaptureToEasel(record) }),
+                                  .action(.init("Show in Finder", id("reveal")) { actions.revealCapture(record) })],
+                            rename: .init("Rename Capture…", id("rename")) { [weak self] in
+                                self?.list.beginRename(record.id.uuidString, name: record.title) { typed in
+                                    if let typed { actions.renameCapture(record, typed) }
+                                }
+                            },
+                            delete: [.init("Delete Capture", id("delete")) { actions.deleteCapture(record) }]).build()
+        case .artifact(let entry):
+            return actions.artifactMenu(entry)
+        }
+    }
+
+    /// Right-click on a download. What it can't do in its state isn't there, except Open and Show in Finder (grey until the
+    /// file is complete).
+    func downloadMenu(_ item: DownloadItem) -> NSMenu? {
+        let actions = actions
+        func id(_ name: String) -> String { "aere.library.menu.\(name)" }
+        let finished = item.status == .finished
+        var own: [ItemMenu.Entry] = [
+            .action(.init("Show in Finder", id("reveal"), isEnabled: finished) { actions.revealDownload(item) }),
+            .action(.init("Copy Download Link", id("copyLink"), isEnabled: Self.isWeb(item.sourceURL)) { actions.copyDownloadLink(item) }),
+        ]
+        if item.canPause { own.append(.action(.init("Pause", id("pause")) { actions.pauseDownload(item) })) }
+        if item.status == .paused { own.append(.action(.init("Resume", id("resume")) { actions.resumeDownload(item) })) }
+        if item.canRetry { own.append(.action(.init("Try Again", id("retry")) { actions.retryDownload(item) })) }
+        if finished, item.originalFilename != nil {
+            own.append(.action(.init("Keep Original Name", id("keepOriginalName")) { actions.keepOriginalDownloadName(item) }))
+        }
+        if item.status.isActive { own.append(.action(.init("Cancel Download", id("cancel")) { actions.cancelDownload(item) })) }
+        var menu = ItemMenu(open: [.init("Open", id("open"), isEnabled: finished) { actions.openDownload(item) }], own: own)
+        if !item.status.isActive {
+            menu.delete = [.init("Remove from List", id("remove")) { actions.removeDownload(item) }]
+            if finished { menu.delete.insert(.init("Move to Trash", id("trash")) { actions.trashDownload(item) }, at: 0) }
+        }
+        return menu.build()
     }
 
     // MARK: Actions
@@ -839,31 +1053,10 @@ final class LibraryCard: OverlayCardView {
     @objc private func openFolderPressed() { actions.openDownloadsFolder() }
     @objc private func createPressed() {
         guard !isPrivate, section.createTitle != nil else { return }
-        disarm()
         actions.create(section)
     }
     @objc private func clearDownloadsPressed() { actions.clearDownloads() }
     @objc private func clearArchivePressed() { actions.clearArchive() }
-
-    func disarm() {
-        guard armedKey != nil else { return }
-        armedKey = nil
-        list.refreshVisible()
-        deleteButton.title = "Delete"
-        deleteButton.setAccessibilityValue(nil)
-        needsLayout = true
-    }
-
-    /// The first press arms, the second (same key) runs `confirm`.
-    private func pressDelete(key: String, confirm: () -> Void) {
-        if armedKey == key {
-            armedKey = nil
-            confirm()
-        } else {
-            armedKey = key
-            list.refreshVisible()
-        }
-    }
 
     /// Return in the search field: opens the first match of the chosen section (selects the first capture).
     func activateFirst() {
@@ -875,6 +1068,8 @@ final class LibraryCard: OverlayCardView {
                 if case .archived(let entry) = item { return actions.restoreArchived(entry) }
                 if case .visit(let entry) = item { return actions.openVisit(entry) }
             }
+        case .readingList: if let entry = shown.readings.first { actions.openReading(entry) }
+        case .highlights: if let entry = shown.highlights.first { actions.openHighlight(entry) }
         case .easels: if let entry = shown.easels.first { actions.openEasel(entry) }
         case .notes: if let entry = shown.notes.first { actions.openNote(entry) }
         case .captures: if let entry = shown.captures.first { selectCapture(entry.id) }
@@ -894,7 +1089,6 @@ final class LibraryCard: OverlayCardView {
         guard shown.captures.contains(where: { $0.id == id }) else { return }
         guard selectedCaptureID != id else { return }
         selectedCaptureID = id
-        armedKey = nil
         list.refreshVisible()
         updateDetail()
     }
@@ -917,9 +1111,6 @@ final class LibraryCard: OverlayCardView {
         detailBox.setAccessibilityValue(record.id.uuidString)
         pageButton.isEnabled = record.sourceURL.flatMap(URL.init(string:)) != nil
         easelButton.isEnabled = !isPrivate
-        let armed = armedKey == "captures.\(record.id.uuidString)"
-        deleteButton.title = armed ? "Delete? Press again" : "Delete"
-        deleteButton.setAccessibilityValue(armed ? "armed" : nil)
         let file = actions.captureFile(record)
         detailPicture.image = thumbnails.picture(at: file, maxPixel: LibraryThumbnails.detailPixels) { [weak self] image in
             guard self?.selectedCaptureID == record.id else { return }
@@ -932,11 +1123,7 @@ final class LibraryCard: OverlayCardView {
     @objc private func easelPressed() { if let record = selectedCapture { actions.addCaptureToEasel(record) } }
     @objc private func revealPressed() { if let record = selectedCapture { actions.revealCapture(record) } }
     @objc private func pagePressed() { if let record = selectedCapture { actions.openCapturePage(record) } }
-    @objc private func deletePressed() {
-        guard let record = selectedCapture else { return }
-        pressDelete(key: "captures.\(record.id.uuidString)") { actions.deleteCapture(record) }
-        updateDetail()
-    }
+    @objc private func deletePressed() { if let record = selectedCapture { actions.deleteCapture(record) } }
 
     // MARK: Layout
 

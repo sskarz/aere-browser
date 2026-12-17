@@ -143,6 +143,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     var awaitingTryClose = false
     /// "Leave this page?" questions that came on screen: a Delete sees by it that a page asked again.
     var leaveQuestionsShown = 0
+    /// The last of those the person answered with Leave (which one, and when): a Delete doesn't ask that again.
+    var lastLeave: (question: Int, at: TimeInterval)?
     /// Close requests the page had to answer, and "Leave this page?" questions WebKit asked (tests).
     var closeRequestsAsked = 0
     var beforeUnloadAsks = 0
@@ -1345,8 +1347,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     }
 
     /// Answers the waiting prompt (if any) with Cancel and takes it down.
-    func cancelPendingPrompt() {
-        state.pendingPrompt?.resolve(accepted: false)
+    func cancelPendingPrompt(withItsPage: Bool = false) {
+        state.pendingPrompt?.resolve(accepted: false, withItsPage: withItsPage)
         state.pendingPrompt = nil
     }
 
@@ -2004,7 +2006,7 @@ extension WebKitTab: WKNavigationDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         // Only this tab's WebContent process died; the app and other tabs keep running. Show the crash
         // card instead of WebKit's silent auto-reload, so a page that crashes on load can't loop.
-        cancelPendingPrompt()
+        cancelPendingPrompt(withItsPage: true)
         engine?.notifications?.tabDidLoseDocument(self)
         // (M12d) The crashed page's translation is gone; a reload starts in the original.
         documentSerial += 1
