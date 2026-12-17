@@ -53,3 +53,14 @@ OpenCode's server). Only a finished sign-in clears the row's "Signed out".
 - Real sign-ins in play-tests: Debug builds honour `AERE_PLAYTEST_AGENT_HOME=/tmp/...` (HOME, `CLAUDE_CONFIG_DIR`,
   `CODEX_HOME` and XDG folders for the agent), so a play-test can sign out and in without touching the Mac's own accounts.
   Copilot keeps its token in the login Keychain, which a different HOME doesn't separate.
+
+## Pictures
+
+From the E2E tests (fake agent): choosing a way in light and dark, waiting with a one-time code, signed in.
+
+![Choose, light](media/agent-sign-in/choose-light.jpg) ![Choose, dark](media/agent-sign-in/choose-dark.jpg)
+![Waiting with a code](media/agent-sign-in/waiting-with-code.jpg) ![Signed in](media/agent-sign-in/done.jpg)
+
+From the play-test with the real agents on 2026-12-16: Antigravity signed in, and Claude Code waiting for the code from claude.ai.
+
+![Antigravity signed in](media/agent-sign-in/real-antigravity-done.jpg) ![Claude Code waiting](media/agent-sign-in/real-claude-code-waiting.jpg)
