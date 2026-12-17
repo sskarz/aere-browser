@@ -40,7 +40,9 @@ extension AgentPaneE2ETests {
 
         driver.typeKeys("/", in: window)
         let menu = try XCTUnwrap(pane.popUpMenu, "typing / lists the commands")
-        XCTAssertEqual(menu.rows.filter { $0.item.kind == .action }.count, 45, "every command, the menu scrolls")
+        // (PR 2) Then Claude Code's terminal commands that are Aere's controls here.
+        let aere = AgentPaneAereCommand.menuCommands(for: .claude, besides: []).map(\.name)
+        XCTAssertEqual(menu.rows.filter { $0.item.kind == .action }.count, 45 + aere.count, "every command, the menu scrolls")
         XCTAssertNil(panes.keyedCommand, "nothing highlighted until a key moves")
 
         paneArrow(false, in: window)
@@ -55,7 +57,9 @@ extension AgentPaneE2ETests {
         // Up from the top stays there; the last row is reachable and scrolled into view.
         paneArrow(true, in: window)
         XCTAssertEqual(panes.keyedCommand, "c00")
-        for _ in 0..<50 { paneArrow(false, in: window) }
+        for _ in 0..<60 { paneArrow(false, in: window) }
+        XCTAssertEqual(panes.keyedCommand, aere.last, "down to Aere's last")
+        for _ in 0..<aere.count { paneArrow(true, in: window) }
         XCTAssertEqual(panes.keyedCommand, "c44")
         let last = try XCTUnwrap(pane.popUpMenu?.row("aere.agentPane.command.c44"))
         XCTAssertFalse(last.visibleRect.isEmpty, "the highlighted row is scrolled into view")

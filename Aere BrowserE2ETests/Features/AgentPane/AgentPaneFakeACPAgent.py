@@ -44,6 +44,14 @@
 #   inkwell (Inkwell) usage: ACP usage_update + the answer's usage and _meta.quota (+ quota/status_update with --usage);
 #           codex thread/tokenUsage/updated + account/rateLimits/updated
 #
+# (PR 2, agent commands) --opencode (ACP): named "OpenCode" and, like OpenCode 2.6.1, a prompt "/review …" ends its turn
+# at once with nothing sent; the command's run goes on in the background, written to $HOME/opencode-store.json, which
+# `<this script> api --standalone GET /api/session/<id>/message` prints as OpenCode's API does (newest first, an `idle`
+# message at the end; "/review fail" ends with outcome "error"). The codex side answers skills/list (two skills; the
+# list grows after a prompt "addskill", which sends skills/changed), thread/compact/start, review/start (inline, as
+# codex 0.178 runs it), mcpServerStatus/list, mcpServer/oauth/login (+ mcpServer/oauthLogin/completed a moment later),
+# thread/goal/get|set|clear and thread/fork.
+#
 # (Inkwell) --usage: ACP advertises `quota` and `auth.status` and answers quota/status (a Claude plan's 5-hour and weekly
 # limits) and auth/status (a "Claude Max" account); codex answers account/rateLimits/read (a ChatGPT Plus plan).
 import json
@@ -56,6 +64,28 @@ import time
 import uuid
 
 args = sys.argv[1:]
+
+
+def opencode_api():
+    # `api --standalone GET /api/session/<id>/message`: the session's messages, newest first.
+    path = args[-1]
+    store = os.path.join(os.environ.get("HOME", "/tmp"), "opencode-store.json")
+    try:
+        with open(store) as f:
+            sessions = json.load(f)
+    except (OSError, ValueError):
+        sessions = {}
+    parts = path.strip("/").split("/")
+    if args[:3] != ["api", "--standalone", "GET"] or len(parts) != 4 or parts[3] != "message":
+        sys.stderr.write("unknown request\n")
+        sys.exit(2)
+    messages = sessions.get(parts[2], [])
+    print(json.dumps({"data": list(reversed(messages)), "cursor": None}))
+    sys.exit(0)
+
+
+if args[:1] == ["api"]:
+    opencode_api()
 MODE = "codex" if "--codex" in args else "acp"
 
 
@@ -85,6 +115,7 @@ ALWAYS_CURSOR = "--always-cursor" in args
 # --lazy-sessions: like Claude Code, a new session is written to the store only with its first prompt (one that never
 # got a message can't be loaded or listed).
 LAZY_SESSIONS = "--lazy-sessions" in args
+OPENCODE = "--opencode" in args
 # (2026-12-16) Deleting a session from the history: ACP advertises `sessionCapabilities.delete` and answers session/delete,
 # codex answers thread/delete (both: an unknown id succeeds), unless --no-delete (no capability; codex: Method not found).
 DELETES = HISTORY and "--no-delete" not in args
@@ -424,9 +455,45 @@ def acp_prompt(msg):
         threading.Thread(target=claude_follow_up, daemon=True).start()
 
 
+def opencode_command_run(session, text):
+    # The command's run, as OpenCode keeps it: written in steps so a reader sees it grow.
+    store = os.path.join(os.environ.get("HOME", "/tmp"), "opencode-store.json")
+    now = lambda: time.time() * 1000
+    messages = []
+
+    def write():
+        try:
+            with open(store) as f:
+                sessions = json.load(f)
+        except (OSError, ValueError):
+            sessions = {}
+        sessions[session] = messages
+        with open(store + ".tmp", "w") as f:
+            json.dump(sessions, f)
+        os.replace(store + ".tmp", store)
+
+    messages.append({"id": "u1", "type": "user", "text": "Review: " + text, "time": {"created": now()}})
+    tool = {"type": "tool", "id": "t1", "name": "shell",
+            "state": {"status": "running", "input": {"command": "git diff"}, "content": []}}
+    answer = {"id": "a1", "type": "assistant", "time": {"created": now()}, "content": [tool]}
+    messages.append(answer)
+    write()
+    time.sleep(0.3)
+    tool["state"] = {"status": "completed", "input": {"command": "git diff"}, "content": [{"type": "text", "text": "README.md | 2 +-"}]}
+    answer["content"].append({"type": "text", "text": "The README has one typo"})
+    write()
+    time.sleep(0.3)
+    answer["content"][1]["text"] = "The README has one typo: teh."
+    messages.append({"id": "i1", "type": "idle", "outcome": "error" if "fail" in text else "succeeded", "time": {"created": now()}})
+    write()
+
+
 def acp_answer(msg, text, blocks):
     stop = "end_turn"
-    if CLAUDE_BACKGROUND and "background" in text:
+    if OPENCODE and text.strip().startswith("/review"):
+        # OpenCode 2.6.1: the command is submitted, the turn ends with nothing sent, the run goes on.
+        threading.Thread(target=opencode_command_run, args=(state["session"], text), daemon=True).start()
+    elif CLAUDE_BACKGROUND and "background" in text:
         claude_message("session_state_changed", state="running")
         claude_message("background_tasks_changed", tasks=[
             {"task_id": "b1", "task_type": "local_bash", "description": "swift test"},
@@ -659,7 +726,7 @@ def acp_main():
                 capabilities["auth"] = {"status": {}}
             result = {"protocolVersion": 1,
                       "agentCapabilities": capabilities,
-                      "agentInfo": {"name": "@agentclientprotocol/claude-agent-acp" if CLAUDE_BACKGROUND else "fake-acp", "title": "Fake ACP Agent", "version": "0.1"},
+                      "agentInfo": {"name": "OpenCode", "version": "2.6.1"} if OPENCODE else {"name": "@agentclientprotocol/claude-agent-acp" if CLAUDE_BACKGROUND else "fake-acp", "title": "Fake ACP Agent", "version": "0.1"},
                       "authMethods": [{"id": "agent", "name": "Log in"}] if AUTH_REQUIRED else []}
             send({"id": msg["id"], "result": result})
         elif method == "session/new":
@@ -762,7 +829,11 @@ def cx_prompt(msg):
         reply.append(t)
         cx_notify("item/agentMessage/delta", {"threadId": thread, "turnId": turn_id, "itemId": "m1", "delta": t})
 
-    if "mcp:" in text:
+    if "addskill" in text:
+        CX_SKILLS.append({"name": "new-skill", "description": "Made just now", "path": "/skills/new/SKILL.md", "scope": "repo", "enabled": True})
+        cx_notify("skills/changed", {})
+        delta("added")
+    elif "mcp:" in text:
         spec = state["mcp"]
         if not spec:
             delta("mcp: no server given")
@@ -951,6 +1022,21 @@ def cx_login_start(msg):
     send({"id": msg["id"], "result": {"type": "chatgpt", "loginId": login_id, "authUrl": url}})
 
 
+CX_SKILLS = [{"name": "probe-skill", "description": "A probe skill", "path": "/skills/probe-skill/SKILL.md", "scope": "repo",
+              "enabled": True, "interface": {"shortDescription": "Answers PROBE"}},
+             {"name": "off-skill", "description": "Turned off", "path": "/skills/off/SKILL.md", "scope": "user", "enabled": False}]
+
+
+def cx_turn(msg, turn_id, root, items, answer_id=True):
+    # A turn codex runs on its own (compaction, review): started (with its root), its items, completed.
+    thread = state["thread"]
+    cx_notify("turn/started", {"threadId": thread, "turn": {"id": turn_id, "rootTurnId": root, "status": "inProgress", "items": []}})
+    for item in items:
+        cx_notify("item/started", {"threadId": thread, "turnId": turn_id, "item": item, "startedAtMs": 1})
+        cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": item, "completedAtMs": 2})
+    cx_notify("turn/completed", {"threadId": thread, "turn": {"id": root or turn_id, "status": "completed", "items": []}})
+
+
 def codex_main():
     while True:
         msg = incoming.get()
@@ -1038,6 +1124,57 @@ def codex_main():
                 send({"id": msg["id"], "result": {"data": catalog[1:], "nextCursor": None}})
             else:
                 send({"id": msg["id"], "result": {"data": catalog[:1], "nextCursor": "page-2"}})
+        elif method == "skills/list":
+            state["skills_params"] = msg.get("params") or {}
+            send({"id": msg["id"], "result": {"data": [{"cwd": state.get("cwd") or "/", "skills": CX_SKILLS, "errors": []}]}})
+        elif method == "thread/compact/start":
+            send({"id": msg["id"], "result": {}})
+            state["turn"] += 1
+            cx_turn(msg, "turn-%d" % state["turn"], None, [{"type": "contextCompaction", "id": "cc1"}])
+        elif method == "review/start":
+            params = msg.get("params") or {}
+            state["review_params"] = params
+            state["turn"] += 1
+            root = "turn-%d" % state["turn"]
+            send({"id": msg["id"], "result": {"turn": {"id": root, "status": "inProgress", "items": []}, "reviewThreadId": state["thread"]}})
+            target = params.get("target") or {}
+            what = target.get("instructions") or "current changes"
+            text = "Review of %s: no issues found." % what
+            cx_turn(msg, root + "-inner", root, [
+                {"type": "enteredReviewMode", "id": "r1", "review": what},
+                {"type": "exitedReviewMode", "id": "r2", "review": text},
+                {"type": "agentMessage", "id": "m-review", "text": text, "phase": None}])
+        elif method == "mcpServerStatus/list":
+            send({"id": msg["id"], "result": {"data": [
+                {"name": "aere", "authStatus": "unsupported", "runtimeStatus": "connected", "tools": {"tabs": {}, "navigate": {}}, "resources": [], "resourceTemplates": []},
+                {"name": "linear", "authStatus": "notLoggedIn", "runtimeStatus": "authenticationRequired", "tools": {}, "resources": [], "resourceTemplates": []}],
+                "nextCursor": None}})
+        elif method == "mcpServer/oauth/login":
+            name = (msg.get("params") or {}).get("name")
+            send({"id": msg["id"], "result": {"authorizationUrl": "https://auth.example.test/authorize?server=" + name}})
+
+            def finish(server=name):
+                time.sleep(0.2)
+                cx_notify("mcpServer/oauthLogin/completed", {"name": server, "success": True, "error": None})
+            threading.Thread(target=finish, daemon=True).start()
+        elif method == "thread/goal/get":
+            send({"id": msg["id"], "result": {"goal": state.get("goal")}})
+        elif method == "thread/goal/set":
+            params = msg.get("params") or {}
+            goal = dict(state.get("goal") or {})
+            if params.get("objective"):
+                goal["objective"] = params["objective"]
+            if params.get("status"):
+                goal["status"] = params["status"]
+            state["goal"] = goal
+            send({"id": msg["id"], "result": {"goal": goal}})
+        elif method == "thread/goal/clear":
+            state["goal"] = None
+            send({"id": msg["id"], "result": {"cleared": True}})
+        elif method == "thread/fork":
+            state["fork_params"] = msg.get("params") or {}
+            send({"id": msg["id"], "result": {"thread": {"id": "thr-fork"}, "model": THREAD_MODEL, "modelProvider": THREAD_PROVIDER,
+                                              "cwd": state.get("cwd") or "/", "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}}})
         elif method == "turn/start":
             state["turn"] += 1
             t = threading.Thread(target=cx_prompt, args=(msg,), daemon=True)

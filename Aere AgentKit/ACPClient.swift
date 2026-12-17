@@ -60,6 +60,10 @@ public actor ACPClient: AgentChatClient {
     private var exitedEmitted = false
     private var closed = false
     private var turnRunning = false
+    /// (PR 2) Events of the running turn that show something (text, thoughts, tools, a plan).
+    private var turnShown = 0
+    /// (PR 2) Stop was pressed while an OpenCode command was followed.
+    private var followStopped = false
     /// (2026-12-15) The agent can say what it left running in the background (`backgroundFeed`), and what it said last.
     private var reportsBackgroundWork = false
     private var backgroundTasks = 0
@@ -403,6 +407,9 @@ public actor ACPClient: AgentChatClient {
         turnRunning = true
         defer { turnRunning = false }
         let blocks = content.map { Self.block($0, embedded: info.acceptsEmbeddedContext, images: info.acceptsImages) }
+        turnShown = 0
+        followStopped = false
+        let sentAt = Date().timeIntervalSince1970 * 1000
         let answer: AgentJSON?
         do {
             answer = try await call("session/prompt", ["sessionId": sessionID, "prompt": blocks], timeout: nil)
@@ -412,8 +419,51 @@ public actor ACPClient: AgentChatClient {
         }
         let reason = (answer?.object?["stopReason"] as? String).flatMap(AgentChatStopReason.init(rawValue:)) ?? .endTurn
         if let object = answer?.object { changeUsage { AgentChatUsageParsing.applyPromptAnswer(object, to: &$0) } }
-        continuation.yield(.turnEnded(reason))
-        return reason
+        // (PR 2) OpenCode answers one of its commands before it runs (`AgentOpenCodeFollow`): follow the run.
+        var ended = reason
+        if reason == .endTurn, turnShown == 0, info.name == "OpenCode", let name = Self.commandName(content), name != "compact" {
+            ended = await followOpenCode(since: sentAt - 1000)
+        }
+        continuation.yield(.turnEnded(ended))
+        return ended
+    }
+
+    /// The name of the command a message is ("/review …"), or nil.
+    private nonisolated static func commandName(_ content: [AgentChatContent]) -> String? {
+        guard case .text(let text)? = content.first else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") else { return nil }
+        let word = trimmed.dropFirst().prefix { !$0.isWhitespace }
+        return word.isEmpty || word.contains("/") ? nil : String(word)
+    }
+
+    /// Reads OpenCode's session until the command's run ends (`idle`), sending what it does as this turn's events.
+    private func followOpenCode(since: Double) async -> AgentChatStopReason {
+        guard let sessionID else { return .endTurn }
+        var seen = AgentOpenCodeFollow.Seen()
+        let started = Date()
+        var failures = 0
+        while !closed, Date().timeIntervalSince(started) < AgentOpenCodeFollow.longest {
+            if let messages = await AgentOpenCodeFollow.messages(program: launch.executable, environment: launch.environment,
+                                                                folder: launch.workingDirectory, session: sessionID) {
+                failures = 0
+                let step = AgentOpenCodeFollow.events(from: messages, since: since, seen: &seen)
+                for event in step.events { continuation.yield(event) }
+                if let outcome = step.outcome {
+                    if outcome == "interrupted" || followStopped { return .cancelled }
+                    if outcome != "succeeded" { continuation.yield(.failed("OpenCode couldn't finish the command (\(AgentChatText.line(outcome))).")) }
+                    return .endTurn
+                }
+            } else {
+                failures += 1
+                if failures >= 3 {
+                    continuation.yield(.notice("OpenCode ran the command on its own and didn't send its answer here. Reopen the chat to see it."))
+                    return .endTurn
+                }
+            }
+            try? await Task.sleep(for: AgentOpenCodeFollow.interval)
+        }
+        return followStopped ? .cancelled : .endTurn
     }
 
     public func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {
@@ -447,6 +497,7 @@ public actor ACPClient: AgentChatClient {
             permissions[key] = nil
         }
         cancelQuestions()
+        if turnRunning { followStopped = true }
         if let sessionID { channel.notify("session/cancel", ["sessionId": sessionID]) }
     }
 
@@ -685,13 +736,20 @@ public actor ACPClient: AgentChatClient {
               let update = params["update"] as? [String: Any], let kind = update["sessionUpdate"] as? String else { return }
         switch kind {
         case "agent_message_chunk":
-            if let text = Self.text(of: update["content"]), !text.isEmpty { continuation.yield(.messageChunk(text)) }
+            if let text = Self.text(of: update["content"]), !text.isEmpty {
+                turnShown += 1
+                continuation.yield(.messageChunk(text))
+            }
         case "user_message_chunk":
             // Only a reopened session's replay carries these (the person's own earlier messages).
             if let text = Self.text(of: update["content"]), !text.isEmpty { continuation.yield(.userMessageChunk(text)) }
         case "agent_thought_chunk":
-            if let text = Self.text(of: update["content"]), !text.isEmpty { continuation.yield(.thoughtChunk(text)) }
+            if let text = Self.text(of: update["content"]), !text.isEmpty {
+                turnShown += 1
+                continuation.yield(.thoughtChunk(text))
+            }
         case "tool_call":
+            turnShown += 1
             let id = (update["toolCallId"] as? String) ?? UUID().uuidString
             continuation.yield(.toolCall(merged(id, from: update)))
         case "tool_call_update":

@@ -21,6 +21,15 @@
 //  (Inkwell) Usage: `thread/tokenUsage/updated` (this thread's) and, for a ChatGPT sign-in, `account/rateLimits/read` once
 //  plus `account/rateLimits/updated` become `.usage` (`AgentChatUsage`).
 //
+//  (PR 2, agent commands) The "/" menu, as in Codex's own terminal (`codex-rs/tui/src/slash_command.rs`, 0.178): its skills
+//  (`skills/list` {cwds:[the thread's folder]}, again on `skills/changed`), each run as `$name …` text plus the
+//  `{type: skill, name, path}` input item; and the built-ins that have an app-server call of their own: `/compact`
+//  (`thread/compact/start`), `/review [instructions]` (`review/start`, inline: uncommitted changes, or custom), `/mcp
+//  [verbose | login <server>]` (`mcpServerStatus/list`, a Sign in link from `mcpServer/oauth/login`), `/status` (what
+//  the client knows: model, permissions, folder, account, context), `/goal [objective | pause | resume | clear]`
+//  (`thread/goal/*`), `/fork` (`thread/fork`, opened in a new chat) and `/skills`. `/init` (a canned prompt) and `/diff`
+//  (`command/exec` of git) are not listed. Aere's own controls (`/new`, `/model`…) are the pane's.
+//
 //  Aere's MCP server reaches codex through the PER-THREAD `config` of `thread/start` (the same override as
 //  `-c mcp_servers.aere.…`, but over the pipe): the chat key travels in that JSON line, never in argv (`ps`) and never in
 //  a config file. Context chips arrive as text with a header (`acceptsEmbeddedContext` false).
@@ -106,6 +115,29 @@ public actor CodexAppServerClient: AgentChatClient {
         var waiter: CheckedContinuation<(status: String, message: String?), Never>?
     }
     private var activeTurn: Turn?
+
+    /// (PR 2, agent commands) The thread's skills (`skills/list`), as commands.
+    private struct Skill { var name: String; var description: String; var path: String }
+    private var skills: [Skill] = []
+    /// `agentMessage` items whose text came in deltas (a review's answer comes whole, in its `item/completed`).
+    private var streamedMessages: Set<String> = []
+    /// The review row of a running `/review` (`enteredReviewMode` → `exitedReviewMode`).
+    private var reviewToolID: String?
+    /// `mcpServer/oauth/login` attempts → the server's name.
+    private var mcpLogins: [String: String] = [:]
+    /// Codex's built-ins that have an app-server call of their own.
+    public nonisolated static let builtinCommands: [AgentChatCommand] = [
+        AgentChatCommand(name: "compact", description: "Summarize the conversation to free up context"),
+        AgentChatCommand(name: "review", description: "Review your current changes, or follow your instructions",
+                         hint: "[instructions]"),
+        AgentChatCommand(name: "mcp", description: "List MCP servers and their tools; sign in to one that needs it",
+                         hint: "[verbose | login <server>]"),
+        AgentChatCommand(name: "status", description: "Show the model, permissions, folder and context"),
+        AgentChatCommand(name: "goal", description: "Set or view a goal Codex keeps working toward",
+                         hint: "[objective | pause | resume | clear]"),
+        AgentChatCommand(name: "fork", description: "Copy this chat into a new one"),
+        AgentChatCommand(name: "skills", description: "List the skills Codex can use here"),
+    ]
 
     public init(launch: AgentChatLaunch, projectFolder: URL? = nil) {
         self.launch = launch
@@ -206,6 +238,7 @@ public actor CodexAppServerClient: AgentChatClient {
         let object = answer?.object ?? [:]
         sessionCwd = (object["cwd"] as? String) ?? folder?.path
         await adoptThread(object, options: options)
+        await refreshCommands(reload: false)
         return id
     }
 
@@ -296,6 +329,7 @@ public actor CodexAppServerClient: AgentChatClient {
         sessionCwd = (object["cwd"] as? String) ?? (thread?["cwd"] as? String) ?? folder?.path
         replay(thread?["turns"])
         await adoptThread(object, options: options)
+        await refreshCommands(reload: false)
         continuation.yield(.historyLoaded)  // after the settings, so they're in when the chat says it's ready
         return threadID ?? id
     }
@@ -487,9 +521,22 @@ public actor CodexAppServerClient: AgentChatClient {
                 return file.textFallback
             }
         }.joined(separator: "\n\n")
+        var input: [[String: Any]] = [["type": "text", "text": text, "text_elements": [] as [Any]]]
+        // (PR 2, agent commands) "/name …": one of Codex's built-ins, or a skill ("$name …" with the skill item, as its
+        // terminal sends it). Anything else goes as typed.
+        if let slash = Self.slash(text) {
+            if Self.builtinCommands.contains(where: { $0.name == slash.name }) {
+                return try await runBuiltin(slash.name, slash.rest, threadID: threadID, turn: turn)
+            }
+            if let skill = skills.first(where: { $0.name == slash.name }) {
+                let typed = "$" + skill.name + (slash.rest.isEmpty ? "" : " " + slash.rest)
+                input = [["type": "text", "text": typed, "text_elements": [] as [Any]],
+                         ["type": "skill", "name": skill.name, "path": skill.path]]
+            }
+        }
         var params: [String: Any] = [
             "threadId": threadID,
-            "input": [["type": "text", "text": text, "text_elements": [] as [Any]]] + images,
+            "input": input + images,
         ]
         if let chosenModel, !models.isEmpty { params["model"] = chosenModel }
         if let chosenEffort, !models.isEmpty { params["effort"] = chosenEffort }
@@ -511,14 +558,20 @@ public actor CodexAppServerClient: AgentChatClient {
             params["sandboxPolicy"] = policy
             presetSent = false
         }
+        return try await awaitTurn(turn, threadID: threadID, starting: "turn/start", params)
+    }
+
+    /// Starts a turn with `method` (`turn/start`, `review/start`, `thread/compact/start`) and waits for its end. A
+    /// compaction's answer has no turn: its id comes with `turn/started`.
+    private func awaitTurn(_ turn: Turn, threadID: String, starting method: String, _ params: [String: Any]) async throws -> AgentChatStopReason {
         let answer: AgentJSON?
         do {
-            answer = try await call("turn/start", params, timeout: nil)
+            answer = try await call(method, params, timeout: nil)
         } catch let error as AgentRPCError {
             if AgentChatText.looksSignedOut(error.message) { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
             throw error.chatError
         }
-        turn.id = ((answer?.object?["turn"] as? [String: Any])?["id"] as? String)
+        if let id = (answer?.object?["turn"] as? [String: Any])?["id"] as? String { turn.id = id }
         if turn.cancelRequested, turn.finished == nil, let turnID = turn.id {
             _ = try? await call("turn/interrupt", ["threadId": threadID, "turnId": turnID], timeout: Self.requestTimeout)
         }
@@ -539,6 +592,191 @@ public actor CodexAppServerClient: AgentChatClient {
         default:
             continuation.yield(.turnEnded(.endTurn))
             return .endTurn
+        }
+    }
+
+    // MARK: Commands (PR 2)
+
+    /// "/name rest" at the start of the message (the name: no spaces, no slash); nil for anything else.
+    nonisolated static func slash(_ text: String) -> (name: String, rest: String)? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") else { return nil }
+        let word = trimmed.dropFirst().prefix { !$0.isWhitespace }
+        guard !word.isEmpty, !word.contains("/") else { return nil }
+        let rest = trimmed.dropFirst(1 + word.count).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (String(word), rest)
+    }
+
+    /// The thread's skills from `skills/list`, sent with the built-ins as the "/" menu.
+    private func refreshCommands(reload: Bool) async {
+        var params: [String: Any] = [:]
+        if let sessionCwd { params["cwds"] = [sessionCwd] }
+        if reload { params["forceReload"] = true }
+        if let answer = try? await call("skills/list", params, timeout: Self.requestTimeout)?.object,
+           let entries = answer["data"] as? [[String: Any]] {
+            var found: [Skill] = []
+            for entry in entries {
+                for skill in (entry["skills"] as? [[String: Any]]) ?? [] {
+                    guard (skill["enabled"] as? Bool) != false, let name = skill["name"] as? String, !name.isEmpty,
+                          !name.contains(where: \.isWhitespace), let path = skill["path"] as? String,
+                          !found.contains(where: { $0.name == name }) else { continue }
+                    let short = (skill["interface"] as? [String: Any])?["shortDescription"] as? String
+                    let text = short ?? (skill["shortDescription"] as? String) ?? (skill["description"] as? String) ?? ""
+                    found.append(Skill(name: name, description: AgentChatText.line(text), path: path))
+                }
+            }
+            skills = Array(found.prefix(500))
+        }
+        let builtins = Self.builtinCommands.map(\.name)
+        continuation.yield(.commands(Self.builtinCommands + skills.filter { !builtins.contains($0.name) }
+            .map { AgentChatCommand(name: $0.name, description: $0.description) }))
+    }
+
+    /// A built-in: a turn of Codex's own (`/compact`, `/review`) or an answer from Aere (`/mcp`, `/status`, `/goal`,
+    /// `/fork`, `/skills`), shown as the agent's text.
+    private func runBuiltin(_ name: String, _ rest: String, threadID: String, turn: Turn) async throws -> AgentChatStopReason {
+        switch name {
+        case "compact":
+            return try await awaitTurn(turn, threadID: threadID, starting: "thread/compact/start", ["threadId": threadID])
+        case "review":
+            let target: [String: Any] = rest.isEmpty ? ["type": "uncommittedChanges"] : ["type": "custom", "instructions": rest]
+            return try await awaitTurn(turn, threadID: threadID, starting: "review/start",
+                                       ["threadId": threadID, "target": target, "delivery": "inline"])
+        case "mcp":
+            return answer(try await mcpText(rest, threadID: threadID))
+        case "status":
+            return answer(statusText())
+        case "goal":
+            return answer(try await goalText(rest, threadID: threadID))
+        case "fork":
+            let forked = try await request("thread/fork", ["threadId": threadID, "excludeTurns": true])
+            guard let id = ((forked?["thread"] as? [String: Any])?["id"] as? String), !id.isEmpty else {
+                throw AgentChatError.protocolError("Codex didn't fork the chat.")
+            }
+            continuation.yield(.forkedSession(id))
+            return answer("Copied this chat into a new one.")
+        default:  // skills
+            let lines = skills.map { "- **$\($0.name)**" + ($0.description.isEmpty ? "" : ": \($0.description)") }
+            return answer(lines.isEmpty ? "No skills here." : "**Skills** (\(lines.count))\n\n" + lines.joined(separator: "\n"))
+        }
+    }
+
+    /// An answer that isn't a turn of Codex's: the text, and the turn's end.
+    private func answer(_ text: String) -> AgentChatStopReason {
+        continuation.yield(.messageChunk(text))
+        continuation.yield(.turnEnded(.endTurn))
+        return .endTurn
+    }
+
+    private func request(_ method: String, _ params: [String: Any]) async throws -> [String: Any]? {
+        do {
+            return try await call(method, params, timeout: Self.requestTimeout)?.object
+        } catch let error as AgentRPCError {
+            throw error.chatError
+        }
+    }
+
+    /// `/mcp`: each server, its state and tools; a server that needs a sign-in gets a link (`mcpServer/oauth/login`,
+    /// answered later by `mcpServer/oauthLogin/completed`). "verbose" names the tools; "login <server>" signs in to one.
+    private func mcpText(_ rest: String, threadID: String) async throws -> String {
+        let words = rest.split(separator: " ").map(String.init)
+        if words.first == "login", words.count >= 2 {
+            guard let link = try await mcpLogin(words[1], threadID: threadID) else { return "\(words[1]) has no sign-in." }
+            return "[Sign in to \(words[1])](\(link))"
+        }
+        let verbose = words.first == "verbose"
+        var servers: [[String: Any]] = []
+        var cursor: String?
+        for _ in 0..<5 {
+            var params: [String: Any] = ["detail": "toolsAndAuthOnly", "threadId": threadID]
+            if let cursor { params["cursor"] = cursor }
+            let page = try await request("mcpServerStatus/list", params)
+            servers += (page?["data"] as? [[String: Any]]) ?? []
+            cursor = page?["nextCursor"] as? String
+            if cursor == nil { break }
+        }
+        guard !servers.isEmpty else { return "No MCP servers." }
+        var lines = ["**MCP servers** (\(servers.count))", ""]
+        var logins = 0
+        for server in servers.prefix(100) {
+            let name = AgentChatText.line((server["name"] as? String) ?? "server")
+            let tools = ((server["tools"] as? [String: Any]) ?? [:]).keys.sorted()
+            let auth = server["authStatus"] as? String
+            let state = server["runtimeStatus"] as? String
+            var line = "- **\(name)**: " + Self.mcpState(state, auth: auth)
+            if !tools.isEmpty { line += " · \(tools.count) tool\(tools.count == 1 ? "" : "s")" }
+            if auth == "notLoggedIn" || state == "authenticationRequired", logins < 5,
+               let link = try? await mcpLogin(name, threadID: threadID) {
+                logins += 1
+                line += " · [Sign in](\(link))"
+            }
+            lines.append(line)
+            if verbose, !tools.isEmpty { lines.append("  " + tools.prefix(200).joined(separator: ", ")) }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private nonisolated static func mcpState(_ state: String?, auth: String?) -> String {
+        if auth == "notLoggedIn" { return "needs sign-in" }
+        switch state {
+        case "connected": return "connected"
+        case "starting", "notStarted": return "starting"
+        case "authenticationRequired": return "needs sign-in"
+        case "failed": return "failed"
+        case "disabled": return "off"
+        case "cancelled": return "stopped"
+        default: return "ready"
+        }
+    }
+
+    private func mcpLogin(_ name: String, threadID: String) async throws -> String? {
+        let login = try await request("mcpServer/oauth/login", ["name": name, "threadId": threadID])
+        guard let link = login?["authorizationUrl"] as? String, link.hasPrefix("https://") || link.hasPrefix("http://") else { return nil }
+        mcpLogins[(login?["loginId"] as? String) ?? name] = name
+        return link
+    }
+
+    /// `/status`: what Codex's own status shows, from what this client knows.
+    private func statusText() -> String {
+        var lines = ["**Status**", ""]
+        if let model = models.first(where: { $0.id == chosenModel })?.name ?? chosenModel {
+            lines.append("- Model: \(model)" + (chosenEffort.map { " (\($0) reasoning)" } ?? ""))
+        }
+        let permission = chosenPermission.flatMap { value in Self.presets.first { $0.value == value }?.name }
+            ?? configPermission.flatMap { value in Self.presets.first { $0.value == value }?.name } ?? "Your Codex config"
+        lines.append("- Permissions: \(permission)")
+        if let sessionCwd { lines.append("- Folder: \(sessionCwd)") }
+        lines.append("- Account: " + (signedInWithChatGPT ? "ChatGPT" : "API key"))
+        if let used = usage.contextUsed, let size = usage.contextSize, size > 0 {
+            lines.append("- Context: \(used.formatted()) of \(size.formatted()) tokens (\(Int((Double(used) / Double(size) * 100).rounded()))%)")
+        }
+        for pool in usage.pools {
+            for meter in pool.meters {
+                guard let percent = meter.usedPercent else { continue }
+                lines.append("- \(meter.label): \(Int(percent.rounded()))% used")
+            }
+        }
+        if let threadID { lines.append("- Thread: \(threadID)") }
+        return lines.joined(separator: "\n")
+    }
+
+    /// `/goal`: none = the goal now; "clear"; "pause" / "resume"; anything else sets it.
+    private func goalText(_ rest: String, threadID: String) async throws -> String {
+        switch rest.lowercased() {
+        case "":
+            let answer = try await request("thread/goal/get", ["threadId": threadID])
+            guard let goal = answer?["goal"] as? [String: Any], let objective = goal["objective"] as? String else { return "No goal set." }
+            let status = (goal["status"] as? String).map { " (\($0))" } ?? ""
+            return "Goal\(status): \(objective)"
+        case "clear":
+            _ = try await request("thread/goal/clear", ["threadId": threadID])
+            return "Goal cleared."
+        case "pause", "resume":
+            _ = try await request("thread/goal/set", ["threadId": threadID, "status": rest.lowercased() == "pause" ? "paused" : "active"])
+            return rest.lowercased() == "pause" ? "Goal paused." : "Goal resumed."
+        default:
+            _ = try await request("thread/goal/set", ["threadId": threadID, "objective": rest, "status": "active"])
+            return "Goal set: \(rest)"
         }
     }
 
@@ -661,7 +899,24 @@ public actor CodexAppServerClient: AgentChatClient {
     private func notification(_ method: String, _ params: [String: Any]) {
         switch method {
         case "item/agentMessage/delta":
-            if let delta = params["delta"] as? String, !delta.isEmpty { continuation.yield(.messageChunk(delta)) }
+            if let delta = params["delta"] as? String, !delta.isEmpty {
+                if let item = params["itemId"] as? String, streamedMessages.count < 10_000 { streamedMessages.insert(item) }
+                continuation.yield(.messageChunk(delta))
+            }
+        case "turn/started":
+            // (PR 2) A compaction's turn: its id only comes here. A review's inner turn names the review's as its root.
+            guard let active = activeTurn, active.id == nil, let turn = params["turn"] as? [String: Any] else { return }
+            active.id = (turn["rootTurnId"] as? String) ?? (turn["id"] as? String)
+        case "skills/changed":
+            Task { await self.refreshCommands(reload: true) }
+        case "mcpServer/oauthLogin/completed":
+            let key = (params["loginId"] as? String) ?? (params["name"] as? String) ?? ""
+            let name = mcpLogins.removeValue(forKey: key) ?? AgentChatText.line((params["name"] as? String) ?? "the server")
+            if (params["success"] as? Bool) == true {
+                continuation.yield(.notice("Signed in to \(name)."))
+            } else {
+                continuation.yield(.failed("Couldn't sign in to \(name)" + ((params["error"] as? String).map { ": " + AgentChatText.line($0) } ?? ".")))
+            }
         case "item/reasoning/textDelta", "item/reasoning/summaryTextDelta":
             if let delta = params["delta"] as? String, !delta.isEmpty { continuation.yield(.thoughtChunk(delta)) }
         case "item/started":
@@ -669,8 +924,13 @@ public actor CodexAppServerClient: AgentChatClient {
                 continuation.yield(.toolCall(call))
             }
         case "item/completed":
-            if let item = params["item"] as? [String: Any], let call = tool(from: item, finished: true) {
+            guard let item = params["item"] as? [String: Any] else { return }
+            if let call = tool(from: item, finished: true) {
                 continuation.yield(.toolCallUpdate(call))
+            } else if (item["type"] as? String) == "agentMessage", let id = item["id"] as? String,
+                      streamedMessages.remove(id) == nil, let text = item["text"] as? String, !text.isEmpty {
+                // (PR 2) A message that came whole (a review's answer): no deltas went before it.
+                continuation.yield(.messageChunk(text))
             }
         case "thread/tokenUsage/updated":
             guard (params["threadId"] as? String) == threadID, let tokens = params["tokenUsage"] as? [String: Any] else { return }
@@ -701,7 +961,7 @@ public actor CodexAppServerClient: AgentChatClient {
             let message = (turn["error"] as? [String: Any])?["message"] as? String
             let done = (status: status, message: message)
             guard let active = activeTurn else { return }
-            if let id = active.id, let completed = turn["id"] as? String, id != completed { return }
+            if let id = active.id, let completed = turn["id"] as? String, id != completed, (turn["rootTurnId"] as? String) != id { return }
             active.finished = done
             active.waiter?.resume(returning: done)
             active.waiter = nil
@@ -775,6 +1035,25 @@ public actor CodexAppServerClient: AgentChatClient {
         case "webSearch":
             call.title = AgentChatText.line("Search: " + ((item["query"] as? String) ?? ""))
             call.kind = "fetch"
+            call.status = finished ? .completed : .inProgress
+        case "enteredReviewMode":
+            // (PR 2) A review's row, ended by `exitedReviewMode` (its answer comes as the agent's message).
+            reviewToolID = id
+            call.title = AgentChatText.line("Review: " + ((item["review"] as? String) ?? "current changes"))
+            call.kind = "think"
+            call.status = .inProgress
+            if tools[id] == nil { toolOrder.append(id) }
+            tools[id] = call
+            return finished ? nil : call
+        case "exitedReviewMode":
+            guard finished, let open = reviewToolID, var review = tools[open] else { return nil }
+            reviewToolID = nil
+            review.status = .completed
+            tools[open] = review
+            return review
+        case "contextCompaction":
+            call.title = "Summarized the conversation"
+            call.kind = "other"
             call.status = finished ? .completed : .inProgress
         case "dynamicToolCall":
             call.title = AgentChatText.line((item["tool"] as? String) ?? "Tool")

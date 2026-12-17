@@ -418,8 +418,79 @@ command that shows nothing, a failed start and Try again, a full window, a new a
 `testACoordinatorTriedAgainTwiceKeepsOneRecordAndOneTryAgain` (`+CoordinatorInbox`). Pictures:
 `docs/playtest/pr-agent-commands/`.
 
-Left for later: OpenCode's `/review the README wording` showed nothing in the play-test ("OpenCode ran /review."):
-check whether it ran a subagent or task whose output Aere doesn't show.
+### Agent commands, as in each terminal (2026-12-17, PR 2)
+
+Owner rule: someone used to a harness's commands uses them the same way in Aere; only the window differs. Every
+command of each agent's own terminal was checked against what the agent sends Aere (Claude Code's adapter 0.117.1,
+OpenCode 2.6.1 and Antigravity 1.5.29 over ACP, `available_commands_update`, probed in a scratch project; Codex 0.178's
+app-server schema and `codex-rs/tui/src/slash_command.rs`; the terminals' own command references). Each command is one of:
+
+- **Sent by the agent**: listed as it sends it and passed through as typed. The agent wins a name it shares with Aere.
+- **Aere's control** (`AgentPaneAereCommand`): the command of that terminal that is its window's own (a new chat, the
+  chat picker, the model picker…). Listed under "In Aere" after the agent's own, by that terminal's name and aliases,
+  only when the agent didn't send that name; typed or picked, it runs in Aere at once (in any phase) and never goes to
+  the agent. Or, for Codex, a **native call** of its app-server (`CodexAppServerClient.builtinCommands`).
+- **Terminal-only**: about the terminal itself (themes, vim, key maps, status line, voice, editor, IDE, terminal setup,
+  update, bug report, quit-the-app). Not listed.
+
+| Command (aliases) | Claude Code | Codex | OpenCode | Antigravity | In Aere |
+| --- | --- | --- | --- | --- | --- |
+| Skills, custom commands, plugins, MCP prompts | sent | `skills/list` (refreshed on `skills/changed`), run as `$name …` + a `skill` item | sent | sent | as the agent's |
+| /compact | sent | `thread/compact/start` | sent | sent | its turn ("Summarized the conversation") |
+| /review [text] | sent | `review/start` inline (uncommitted changes, or custom instructions) | sent (followed, see below) | — | its turn; Codex: a "Review: …" row and the answer |
+| /init, /goal, /loop, /schedule, /plan… (the agent's own) | sent | /goal: `thread/goal/get|set|clear` (+ pause, resume); /init: canned prompt, not listed | init, goal, automation sent | goal, schedule, plan… sent | as the agent's |
+| /mcp [verbose \| login <server>] | sent (adapter's) | `mcpServerStatus/list`; a server that needs it gets a Sign in link (`mcpServer/oauth/login`, "Signed in to X." on `mcpServer/oauthLogin/completed`) | terminal (/mcps): Settings | sent? no: terminal | Codex: the list as its answer |
+| /status | Aere (one line: model, permissions, folder, context) | the client's status (model, effort, permissions, folder, account, context, limits, thread) | Aere | — | |
+| /fork (/branch) | terminal | `thread/fork`, opened as a chat of its own ("Fork of …") | terminal | terminal | Codex only |
+| /skills | terminal (the "/" menu lists them) | the skills, as its answer | terminal | terminal | |
+| /clear (/reset, /new), /new | Aere: new chat here | Aere: /new, /clear | Aere: /new, /clear | Aere: /clear (/new) | a new chat with the same agent in the same folder; a project's: + New thread |
+| /resume (/continue), /sessions, /switch | Aere | Aere | Aere: /sessions (/resume, /continue) | Aere: /resume (/switch, /conversation) | Earlier chats (a project's: its Threads) |
+| /model [name], /models | sent (Aere's if not) | Aere | Aere: /models | Aere | the model chip's menu; with a name, that model |
+| /effort, /variants, /thinking | sent | in /model | Aere: /variants (/thinking, /effort) | Aere: /effort (/thinking) | the settings chip's menu |
+| /permissions (/allowed-tools) | Aere | Aere | — | Aere | the permission chip's menu (with a name, that mode) |
+| /usage (/cost, /stats, /quota) | sent; /cost, /stats: Aere | Aere | Aere: /usage (/stats) | Aere: /usage (/quota) | the usage meter |
+| /rename <name> | sent (Aere's if not) | Aere | Aere | Aere | renames the chat |
+| /mention | — | Aere | — | — | Add files |
+| /copy | Aere | Aere | Aere | Aere | the last answer on the pasteboard |
+| /login, /logout, /connect (/auth) | Aere | Aere: /logout | Aere: /connect (/login, /auth) | Aere: /logout | Settings ▸ AI Agents |
+| /help | Aere | — | Aere | Aere | puts "/" in the box (the menu) |
+| /exit (/quit, /q) | Aere | — (terminal) | Aere | Aere | closes the chat (asks first; the coordinator stays) |
+| /diff | terminal | `command/exec` of git: not listed | terminal | terminal | |
+| /undo, /redo, /rewind | terminal | terminal (`thread/revert` exists; not wired) | terminal: undo is OpenCode's HTTP API only, not ACP | terminal | not listed |
+| /export, /btw, /cd, /agents, /hooks, /memory, /config, /settings, /doctor, /theme, /vim, /keymap, /statusline, /title, /ide, /voice, /terminal-setup… | terminal | terminal | terminal | terminal | not listed |
+
+Copilot gets /clear, /copy, /help and /exit. The table lives in code as `AgentPaneAereCommand.entries(for:)` and
+`CodexAppServerClient.builtinCommands`.
+
+**Skills added while a chat runs.** Checked per agent with a skill made mid-chat, then "/name" in the same chat:
+Claude Code runs it (its adapter sends the list again only after the next turn) and OpenCode runs it (it never sends the
+list again); Antigravity runs only the skills it had when the chat started (it lists the new one in a new chat); Codex
+sends `skills/changed`. So while a chat runs, `AgentPaneSkillWatch` watches (FSEvents, no polling) the folders that
+agent reads skills from (the chat's folder and those above it up to its git project's top, and the person's own: Claude
+`.claude/skills`; OpenCode `.opencode/skills|skill`, `.claude/skills`, `.agents/skills`, `~/.config/opencode/…`;
+Antigravity `.agents/skills` and its `_agents`/`.agent` variants, `~/.gemini/…`) and adds the skills that appear there
+(name and description from SKILL.md's front matter) and the agent didn't list; for Antigravity marked "In a new chat".
+Skills there when the watch started are never added (what the agent didn't list then, it chose not to).
+
+**OpenCode's commands showed nothing (the play-test's `/review the README wording`).** OpenCode 2.6.1's ACP server
+answers a prompt that is one of its commands (`/review`, `/init`, `/goal`, a custom command, an MCP prompt; not
+`/compact`, not a skill) as soon as it is submitted (`packages/cli/src/acp/turn.ts`, `execute`: `if (prompt.command)
+return "succeeded"`) and closes the turn's events; the command then runs in the same session with nothing sent. Its run
+is in OpenCode's own store: `ACPClient` follows such a turn (an OpenCode command that ended with nothing shown) with
+`opencode api --standalone GET /api/session/<id>/message` every 1.5 s, sending the answer's text and its tool calls as
+the turn's events until OpenCode's `idle` message (its outcome: anything but succeeded says so), at most 30 minutes;
+Stop interrupts it (`session/cancel`). `--standalone` reads the store in a short-lived server of its own (no
+background service). `AgentOpenCodeFollow`. Remove when OpenCode streams a command's run over ACP.
+
+**Codex's review answer** comes whole in `item/completed` (no deltas), from a turn whose `turn/started` names the
+review's turn as its `rootTurnId`; a compaction's turn id comes only with `turn/started`. The client adopts the turn
+from `turn/started` (`rootTurnId ?? id`) when the call's answer had none, matches `turn/completed` on either, and
+shows an `agentMessage` that had no deltas when it completes.
+
+Tests: `AgentPaneUnitTests` (`AgentPaneTerminalCommandsUnitTests.swift`: Codex's list, skills, /compact, /review, /mcp
+with sign-in, /status, /goal, /fork against the fake `--codex`; OpenCode's follow against the fake `--opencode`; the
+table; the skill watch), `AgentPaneE2ETests+TerminalCommands` (Aere's controls with real keys, the "In Aere" heading,
+the agent winning a clash, Codex /fork, a new skill in the menu). Pictures: `docs/playtest/pr-agent-commands-2/`.
 
 ## Session history and resume (2026-12-12)
 

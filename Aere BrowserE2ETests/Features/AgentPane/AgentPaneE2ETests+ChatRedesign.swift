@@ -601,10 +601,12 @@ extension AgentPaneE2ETests {
         driver.typeKeys("/", in: window)
         let menu = try XCTUnwrap(pane.popUpMenu, "typing / lists the commands")
         XCTAssertEqual(menu.name, "commands")
-        XCTAssertEqual(menu.rows.filter { $0.item.kind == .action }.map(\.item.title), ["/review", "/compact", "/web"])
+        // (PR 2) Then the commands of Claude Code's terminal that are Aere's controls here.
+        let aere = AgentPaneAereCommand.menuCommands(for: .claude, besides: []).map { "/" + $0.name }
+        XCTAssertEqual(menu.rows.filter { $0.item.kind == .action }.map(\.item.title), ["/review", "/compact", "/web"] + aere)
         await paneSnapshot(window, "agent-pane-commands-light")
         driver.typeKeys("re", in: window)
-        XCTAssertEqual(pane.popUpMenu?.rows.filter { $0.item.kind == .action }.map(\.item.title), ["/review"])
+        XCTAssertEqual(pane.popUpMenu?.rows.filter { $0.item.kind == .action }.map(\.item.title), ["/review", "/resume", "/rename"])
         paneClick(try paneFind("aere.agentPane.command.review", in: window), in: window)
         XCTAssertEqual(pane.composer.string, "/review ")
         XCTAssertNil(pane.popUpMenu)

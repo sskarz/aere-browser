@@ -270,10 +270,14 @@ nonisolated public struct AgentChatCommand: Sendable, Equatable {
     public var description: String
     /// What to type after the name, or nil.
     public var hint: String?
-    public init(name: String, description: String, hint: String? = nil) {
+    /// (PR 2, agent commands) A skill added on disk while the chat runs that this agent only picks up in a new chat
+    /// (Antigravity): listed, marked so.
+    public var inNewChat: Bool
+    public init(name: String, description: String, hint: String? = nil, inNewChat: Bool = false) {
         self.name = name
         self.description = description
         self.hint = hint
+        self.inNewChat = inNewChat
     }
 }
 
@@ -516,6 +520,11 @@ nonisolated public enum AgentChatEvent: Sendable, Equatable {
     case usage(AgentChatUsage)
     /// Something went wrong that the person should see (one line, already cleaned); the chat may continue.
     case failed(String)
+    /// (PR 2, agent commands) A line for the person outside any turn, not a problem (Codex: "Signed in to Linear.").
+    case notice(String)
+    /// (PR 2, agent commands) The agent copied this chat into a new session of its own (Codex `/fork`): Aere opens it
+    /// in a new chat.
+    case forkedSession(String)
     /// The agent program ended (exit status, or nil when it was killed). Always the last event.
     case exited(Int32?)
 }
