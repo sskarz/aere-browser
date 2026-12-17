@@ -66,3 +66,15 @@ rules. The index arrives as an ordinary tool result, so the byte-stable prefix a
   history, date nudge), `ContextBudgetUnitTests` (memory tool ≤ 300 tokens, roles ≤ 290, fixtures).
 - E2E: `AgentPaneE2ETests+ProjectCoordinator` (a note the coordinator saves is what a thread reads, signed; a second
   note on the same subject is refused; a thread's update is signed by it).
+
+## Play-test (2026-12-17, Mac mini, beta 35 + this change)
+
+- Coordinator on Claude Code, threads on Claude Code and Antigravity. Both threads viewed `/memories`, read the note and
+  answered from it; Antigravity's save and update were signed `t2`, and the replaced text went to `.aere/history/`.
+- Antigravity asks for every memory call; the cards read "wants to read the project's memory", "wants to read
+  answer-style.md in the project's memory", "wants to save a note time-zone.md…", "wants to update time-zone.md…", and a
+  save shows the note's text without its front matter.
+- **Open:** on the first "Remember that…", the Claude Code coordinator saved into Claude Code's own auto memory
+  (`~/.claude/projects/<folder>/memory/`) and never called `memory`: with tool search on, `mcp__aere__memory` is a
+  deferred tool and the harness's own memory instructions win over the one role sentence. Told "keep it in the
+  project's shared memory", it moved the notes over; later turns and both threads used the tool unprompted.
