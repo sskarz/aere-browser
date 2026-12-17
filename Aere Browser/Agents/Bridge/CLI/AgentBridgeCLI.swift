@@ -246,8 +246,11 @@ final class AgentBridgeCLI {
 
     /// `scriptSession`: the session key of an `aere script` connection without a Connect key (its calls share one
     /// session, which the connection closes with `closeSessions`); ignored when a key is known.
+    /// `fixedSession` (2026-12-17, MCP's `browser_script`): the calling MCP connection's session, used as it is (no
+    /// consent, never closed here; `close` is refused).
     func run(argv: [String], files: [String: String], parent: String, client: AgentClientTokens.Entry? = nil,
-             caller: AgentBridgeCaller? = nil, scriptSession: String? = nil) async -> Answer {
+             caller: AgentBridgeCaller? = nil, scriptSession: String? = nil,
+             fixedSession: (any AgentSessionHandle)? = nil) async -> Answer {
         let parsed: ParsedCommand
         do {
             parsed = try Self.parse(argv, files: files)
@@ -260,6 +263,9 @@ final class AgentBridgeCLI {
         // A known key: that agent's session. No key: a session for this one invocation (or this one script) only.
         let clientID = client?.clientID ?? scriptSession ?? ("cli-once:" + UUID().uuidString.lowercased())
         let oneShot = client == nil && scriptSession == nil
+        if parsed.isClose, fixedSession != nil {
+            return Answer(output: "close isn't available in a browser_script: the session is the MCP connection's.", exitCode: 64)
+        }
         if parsed.isClose {
             guard let session = sessions.removeValue(forKey: clientID) else { return Answer(output: "No session to close.", exitCode: 0) }
             AgentServices.shared.sessions?.closeSession(session.handle.id)
@@ -273,8 +279,16 @@ final class AgentBridgeCLI {
             }
         }
         do {
-            let handle = try await sessionHandle(clientID: clientID, parent: parent, client: client, caller: caller,
+            let handle: any AgentSessionHandle
+            if let fixedSession {
+                guard AgentServices.shared.sessions?.openSessionIDs.contains(fixedSession.id) == true else {
+                    throw AgentError(code: .notAllowed, message: "The session this script ran in has ended.", nextStep: nil)
+                }
+                handle = fixedSession
+            } else {
+                handle = try await sessionHandle(clientID: clientID, parent: parent, client: client, caller: caller,
                                                  script: scriptSession != nil)
+            }
             sessions[clientID]?.lastCallAt = Date()
             scheduleIdleCheck()
             let result: AgentToolResult

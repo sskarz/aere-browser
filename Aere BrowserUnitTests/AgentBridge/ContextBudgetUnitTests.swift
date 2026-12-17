@@ -30,6 +30,9 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         static let skillDescriptionCharacters = ProjectSkill.maxDescriptionCharacters
         /// A batch of six thread notes with the longest outcomes.
         static let noteBatch = 800
+        /// (2026-12-17, lean agent tools PR 2) The two listed browser tools plus the base instructions (was ≈ 1,800 for
+        /// the 21 tools alone).
+        static let browserTools = 650
     }
 
     /// JSON's estimate; text by its UTF-8 bytes / 3.5 (JSONSerialization refuses a bare string).
@@ -106,6 +109,7 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         let threadRole = tokens(ProjectMCPTools.threadRole)
         print("AGENT-METRIC context.tools browser=\(browser) coordinator=\(coordinator) thread=\(thread) ask=\(ask)")
         print("AGENT-METRIC context.role coordinator=\(coordinatorRole) thread=\(threadRole) base=\(tokens(AgentMCPServer.instructions))")
+        XCTAssertLessThanOrEqual(browser + tokens(AgentMCPServer.instructions), Budget.browserTools)
         XCTAssertLessThanOrEqual(coordinator, Budget.coordinatorTools)
         XCTAssertLessThanOrEqual(thread, Budget.threadTools)
         XCTAssertLessThanOrEqual(ask, Budget.askTool)

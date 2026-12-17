@@ -214,6 +214,8 @@ final class AgentBridgeClient {
     /// `aere script`: the session key without a Connect key (nil with one), the key, the display name, the calls not
     /// yet run, and whether the helper's input ended.
     private var scriptSession: String?
+    /// (PR 2) `browser_script`'s child helper: the MCP connection's session, from its one-time script key.
+    private var scriptFixedSession: (any AgentSessionHandle)?
     private var scriptClient: AgentClientTokens.Entry?
     private var scriptParent = "shell"
     private var scriptQueue: [Data] = []
@@ -289,8 +291,22 @@ final class AgentBridgeClient {
         }
         let parent = AgentBridgeText.cleaned(hello["parent"] as? String ?? "", limit: 60)
         let modeName = hello["mode"] as? String ?? ""
-        // (Phase 5) A chat key of the Agent pane: MCP only, and only while that chat's session is open.
         let token = hello["token"] as? String
+        // (2026-12-17, PR 2) A one-time key of MCP's browser_script: only for script mode, only from a helper Aere itself
+        // started (its parent is this process), and only while that call runs.
+        if AgentScriptKeys.isScriptKey(token) {
+            guard modeName == "script", caller?.parentPID == getpid(),
+                  let session = AgentScriptKeys.shared.session(forKey: token) else {
+                return refuse("notAllowed", "This script key isn't valid here.", nil)
+            }
+            server?.noteHello(mode: modeName, parent: parent, caller: caller, clientID: nil)
+            mode = .script
+            scriptFixedSession = session
+            scriptParent = callerName(parent: parent)
+            connection.send(AgentBridgeWire.line(["ready": true]))
+            return
+        }
+        // (Phase 5) A chat key of the Agent pane: MCP only, and only while that chat's session is open.
         var paneSession: (any AgentSessionHandle)?
         let keys = AgentPaneKeys.shared
         if keys.isPaneKey(token) {
@@ -381,10 +397,10 @@ final class AgentBridgeClient {
             return runNextScriptCall()
         }
         let files = (object["files"] as? [String: Any])?.compactMapValues { $0 as? String } ?? [:]
-        let client = scriptClient, session = scriptSession, name = scriptParent
+        let client = scriptClient, session = scriptSession, name = scriptParent, fixed = scriptFixedSession
         cliTask = Task { @MainActor [weak self] in
             let answer = await AgentBridgeCLI.shared.run(argv: argv, files: files, parent: name, client: client,
-                                                         caller: self?.caller, scriptSession: session)
+                                                         caller: self?.caller, scriptSession: session, fixedSession: fixed)
             guard let self, case .script = self.mode else {
                 // (Review) The connection ended while this call ran (the helper was killed right after Allow): the
                 // session the call may have just opened must not outlive it.

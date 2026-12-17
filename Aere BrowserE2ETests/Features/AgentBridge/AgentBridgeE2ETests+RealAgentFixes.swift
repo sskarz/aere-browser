@@ -105,9 +105,8 @@ extension AgentBridgeE2ETests {
         func saved() -> [String] { fixtureServer.recordedRequests.filter { $0.path == RealAgentPages.stepsSaved }.map(\.query) }
 
         // The schema says what a step is.
-        let list = await client.request("tools/list")
-        let tools = ((list?["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? []
-        let batchTool = try XCTUnwrap(tools.first { $0["name"] as? String == "batch" })
+        // (2026-12-17) batch is no longer listed (browser_script took its place) but still answers: its own definition.
+        let batchTool = try XCTUnwrap(AgentMCPTools.definitions([.batch]).first)
         XCTAssertTrue((batchTool["description"] as? String ?? "").contains(#"{"tool":"click","ref":"b7"}"#))
         let items = (((batchTool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])?["steps"] as? [String: Any])?["items"] as? [String: Any]
         XCTAssertEqual(items?["required"] as? [String], ["tool"])

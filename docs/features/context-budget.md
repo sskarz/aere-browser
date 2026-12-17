@@ -56,3 +56,7 @@ and Aere never edits system prompts, settings or launch flags.
 - Other harnesses: Codex reports cached input tokens per turn (`thread/tokenUsage/updated`) and could get the same run
   once it is installed on the Mac mini; Antigravity, OpenCode and Copilot report no cache usage over ACP, so they are
   covered by the byte-level checks only.
+
+## 2026-12-17: two browser tools
+
+The 21 one-command browser tools (≈ 1,800 tokens) gave way to `browser_script` and `browser_act` (docs/features/agent-script.md); the two plus the base instructions are budgeted at 650 tokens (`ContextBudgetUnitTests.Budget.browserTools`). The old names still answer `tools/call` for one release but are not listed, so they cost nothing in the prompt.
