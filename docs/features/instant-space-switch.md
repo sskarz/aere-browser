@@ -139,3 +139,52 @@ See "QA findings (round 3)" in zen-space-swipe.md for the table. For the push it
 - `beginSpacePush(tab:direction:face:)`: the face is `AereTheme.Swatch.paper` for an Easel and an empty Space, `card` otherwise; a loading target's web view gets that face behind it (`beginBackdrop(fallback:)`).
 - Cost: 0 root layout passes and 0 pane / web view resizes over 30 click-push frames and 30 swipe events; `SPACE-PUSH-METRIC` unchanged; `PerformanceBudgetE2ETests` green.
 - Changed existing test: `SpaceWrapAndPush.testNonPageTargetsPushThePaperFace` expects the paper colour (F7F5EF) for the Easel and the empty Space.
+
+
+## No pop-in at landing (2026-12-17)
+
+Owner's report: switching Spaces "loads and pops some stuff in (the tidy tabs button, the bottom player thing, etc.)".
+
+### What popped in (measured on main, `SPACE-POPIN-METRIC`, `SpaceSwitchE2ETests.testSpaceSwitchShowsNothingPoppingIn`)
+The probe holds a click slide just before it lands, lists every identified view the slide's preview sidebar shows (and
+where), lands, and lists what the real sidebar shows; the card and sidebar are also compared by pixels over that frame
+boundary and again 0.4 s later.
+
+| case | before (main) | after |
+|---|---|---|
+| any switch | Group Tabs mark appears (8/8 cases) | nothing |
+| AI + Summarise on | Summarise glyph appears, the lock and Site Settings glyphs jump 25 pt left | nothing |
+| a video left behind / playing in another Space | the whole mini-player (10 views) appears, the list shrinks above it; 31 sidebar samples change | nothing |
+| empty Space | the start page appears on the blank face (34 card samples) | nothing |
+| Sketchbook | its canvas appears on the blank face | nothing |
+| Note | (not measured before) | nothing |
+
+Nothing arrived later than the landing frame in either run (settled = landing).
+
+### Cause
+The preview sidebar (`SpaceSlideController.buildPreview`) is a second `SidebarView` filled with the target's rows
+(`SidebarContent`) only. Everything the window sets on the real sidebar outside `apply(_:)` was missing from it: the
+Group Tabs mark (`refreshTidyButton`), the mini-player (`updateMediaControls`), the update card, the extension buttons,
+the developer bar and the pill's glyphs (page-tools binding), the Agent button's lit state. The card's push showed a
+blank face for anything that isn't a live page.
+
+### Fix
+- `SidebarChrome` (Features/Sidebar/SidebarChrome.swift): the chrome as a value; `SidebarView.applyChrome(_:)`.
+  `BrowserWindowController.sidebarChrome(for:selected:)` asks each part's own question of the target Space and its
+  selection; the mini-player's pick is shared with `updateMediaControls` (`mediaCard(displayed:poppingOut:)`), and a
+  video that will pop into the miniplayer at landing shows Close Miniplayer already
+  (`AutoPictureInPicture.popsIntoMiniplayer(whenLeaving:)`). The update card is mirrored without its celebration.
+- Applied at the claim (in `buildPreview`, while the preview is still hidden), not in the prepared stock: a hidden stock
+  would keep the mini-player's clock ticking.
+- Card: `beginSpacePush(..., borrowing:)` brings in the window's own view for a target that isn't a page (its Sketchbook
+  canvas, its note editor, the start page), when nothing else shows it; landing moves the same view into the card
+  (`show(easel:)` / the primary pane's placeholder), cancel takes it out again. Neighbour warming
+  (`warmNeighboursNow`) makes those views for the Spaces either side, as it wakes their pages. A project Space on its
+  Agents side gets no live page in the push (it shows the project page, not its selected tab).
+
+### Cost
+Claim 6-15 ms and landing 2-4 ms in the probe, the same before and after (Debug, test host).
+
+### Not covered
+Split View targets still slide in as the blank face (their panes aren't warmed); a project Space's Agents page still
+appears at landing (one shared desk per window, not borrowed).
