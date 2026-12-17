@@ -495,8 +495,9 @@ enum AgentPanePermissionText {
         case "ask_coordinator":
             return string("question") ?? ""
         case ProjectMemoryTool.name:
-            // What would be saved (the new text), not the call's JSON.
-            return string("new_str") ?? string("file_text") ?? ""
+            // What would be saved, without the note's front matter (the headline names the note).
+            let saved = [arguments["new_str"], arguments["file_text"]].lazy.compactMap { $0 as? String }.first { !$0.isEmpty }
+            return saved.map { AgentAttentionCaption.singleLine(ProjectMemoryStore.withoutFrontMatter($0), limit: 400) } ?? ""
         case "navigate":
             return string("url") ?? (arguments.isEmpty ? "" : readable(arguments, limit: 240))
         case "propose_threads":
