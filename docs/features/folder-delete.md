@@ -20,7 +20,7 @@ contents up to the folder's parent, so a Tidy Tabs folder's tabs stayed behind a
   - A live folder's feed rows go for good (they come from the feed). The user's own tabs, notes and Easels in or
     around a live folder are kept for Undo; the live folder comes back as a plain folder holding them.
 - **Undo:** the notice "Deleted “Trips” and 4 items" (`aere.folderDeletedNotice`, button `aere.folderDeletedUndo`,
-  8 s, `BrowserWindowController.folderDeletedNoticeSeconds`) at the bottom of the page card puts it all back
+  8 s, `ItemUndo.seconds`) at the bottom of the page card puts it all back
   (`Workspace.restoreFolder`): the folder at its old place among what is there now, children in their old order,
   Easels and notes taken back out of the archive. Something restored from the archive meanwhile stays where it is.
 - **⇧⌘T (Reopen Closed Item)** brings a deleted folder back too: `ClosedItem.folder(DeletedFolder)`, per window and

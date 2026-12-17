@@ -9,7 +9,7 @@
 //    "ready"; a name typed meanwhile is kept.
 //  - `aere.webAppsCard` ("Manage Web Apps"): the current profile's apps, each with its icon, an editable name
 //    (`aere.webApps.name.<id>`, Return renames), Open, Icon…, Show in Finder and Remove (`aere.webApps.remove.<id>`,
-//    two presses: the first arms it, value "armed").
+//    asks at the button first).
 //
 
 import AppKit
@@ -218,8 +218,6 @@ final class WebAppsCard: OverlayCardView {
     private let listView = FlippedDrawnView()
     private(set) var rows: [Row] = []
     private var actions: [String: () -> Void] = [:]
-    /// Remove buttons pressed once (a second press removes).
-    private(set) var armed: Set<UUID> = []
     private(set) var closeButton: ScribbleNSButton!
 
     var onOpen: ((UUID) -> Void)?
@@ -255,7 +253,6 @@ final class WebAppsCard: OverlayCardView {
         }
         rows = []
         actions = [:]
-        armed = armed.intersection(apps.map(\.id))
         for app in apps {
             let id = app.id
             let iconView = WebAppIconView(identifier: "aere.webApps.iconImage.\(id.uuidString)", label: "Icon of \(app.name)")
@@ -268,11 +265,7 @@ final class WebAppsCard: OverlayCardView {
             let iconButton = button("Icon…", "aere.webApps.icon.\(id.uuidString)") { [weak self] in self?.onChangeIcon?(id) }
             let reveal = button("Show in Finder", "aere.webApps.reveal.\(id.uuidString)") { [weak self] in self?.onReveal?(id) }
             reveal.isEnabled = app.launcherPath != nil
-            let remove = button(armed.contains(id) ? "Remove" : "Remove…", "aere.webApps.remove.\(id.uuidString)") { [weak self] in
-                self?.removeClicked(id)
-            }
-            remove.setAccessibilityValue(armed.contains(id) ? "armed" : "")
-            if armed.contains(id) { remove.labelSwatch = .accent }
+            let remove = button("Remove…", "aere.webApps.remove.\(id.uuidString)") { [weak self] in self?.removeClicked(id) }
             let row = Row(id: id, iconView: iconView, nameBox: nameBox, buttons: [open, iconButton, reveal, remove])
             [iconView, nameBox].forEach(listView.addSubview)
             row.buttons.forEach(listView.addSubview)
@@ -295,17 +288,12 @@ final class WebAppsCard: OverlayCardView {
     }
 
     private func removeClicked(_ id: UUID) {
-        if armed.contains(id) {
-            armed.remove(id)
-            onRemove?(id)
-        } else {
-            armed.insert(id)
-            if let row = rows.first(where: { $0.id == id }), let remove = row.buttons.last {
-                remove.title = "Remove"
-                remove.labelSwatch = .accent
-                remove.setAccessibilityValue("armed")
-                needsLayout = true
-            }
+        // (Its name now: a rename doesn't make the list again.)
+        guard let name = WebAppCenter.shared.app(id)?.name else { return }
+        ItemDeleteConfirm.ask("Remove “\(name)”? Its app goes from Applications ▸ Aere Web Apps. The site's own data stays in this profile.",
+                              identifier: "aere.webAppRemoveAsk", deleteTitle: "Remove",
+                              at: rows.first { $0.id == id }?.buttons.last ?? self) { [weak self] in
+            self?.onRemove?(id)  // (nothing when it is gone already)
         }
     }
 

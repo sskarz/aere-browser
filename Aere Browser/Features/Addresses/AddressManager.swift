@@ -169,6 +169,15 @@ final class AddressManager {
         notifyChange()
     }
 
+    /// Undo of `delete`: the very same address (id, dates, so its place in the list too). Nothing when it is there already.
+    func putBack(_ address: SavedAddress) {
+        guard self.address(id: address.id, profileID: address.profileID) == nil else { return }
+        addressesByProfile[address.profileID, default: []].append(address)
+        store?.upsertAddress(address)
+        record("put back")
+        notifyChange()
+    }
+
     private func markUsed(_ id: UUID, profileID: UUID) {
         guard var list = addressesByProfile[profileID], let index = list.firstIndex(where: { $0.id == id }) else { return }
         list[index].lastUsed = Date()

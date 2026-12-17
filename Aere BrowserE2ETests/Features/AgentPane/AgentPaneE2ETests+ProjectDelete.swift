@@ -344,7 +344,7 @@ extension AgentPaneE2ETests {
         controller.deleteProject(second.id)
         await soon(4) { ProjectDeletion.pending[second.id] != nil }
         window.layoutIfNeeded()
-        let toasts = controller.rootView.subviews.compactMap { $0 as? ProjectDeletedToastView }
+        let toasts = controller.undoToasts
         XCTAssertEqual(toasts.map(\.message), ["Deleted First site", "Deleted Second site"])
         XCTAssertEqual(toasts.map(\.row), [0, 1])
         XCTAssertFalse(toasts[0].frame.intersects(toasts[1].frame), "one above the other")

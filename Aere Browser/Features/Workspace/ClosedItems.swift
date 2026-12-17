@@ -127,4 +127,13 @@ struct DeletedFolder: Equatable {
     var contentCount: Int { rows.filter { $0.record.kind != .folder }.count }
     /// Whether everything in it was a tab (the notice can say "tabs" instead of "items").
     var holdsOnlyTabs: Bool { rows.dropFirst().allSatisfy { $0.record.kind == .tab || $0.record.kind == .folder } }
+
+    /// Plain words for what went: "Deleted “Trips”", "Deleted “Trips” and 1 tab", "Deleted “Work” and 5 items".
+    var deletedMessage: String {
+        let name = title.isEmpty ? "Folder" : title
+        let count = contentCount
+        guard count > 0 else { return "Deleted “\(name)”" }
+        let noun = holdsOnlyTabs ? (count == 1 ? "tab" : "tabs") : (count == 1 ? "item" : "items")
+        return "Deleted “\(name)” and \(count) \(noun)"
+    }
 }

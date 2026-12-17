@@ -10,8 +10,8 @@
 //  card's first 0.5 s are ignored); Esc, a click elsewhere, a blur or a new page dismisses it.
 //
 //  Addresses card: `aere.addressesCard` in `aere.addressesOverlay`. Rows `aere.addressRow.<n>` with edit
-//  (`aere.addressEdit.<n>`) and delete (`aere.addressDelete.<n>`: the first press arms it, the second deletes), Add
-//  Address (`aere.addressAddButton`), `aere.addressesEmptyLabel`, `aere.addressesStatus`. The editor
+//  (`aere.addressEdit.<n>`) and delete (`aere.addressDelete.<n>`: at once, with an Undo toast), both also in the row's
+//  right-click menu (`aere.menu.address.edit` / `.delete`), Add Address (`aere.addressAddButton`), `aere.addressesEmptyLabel`, `aere.addressesStatus`. The editor
 //  (`aere.addressEditor`) has `aere.addressField.<part>` fields (`line1` / `line2` for the street), Save
 //  (`aere.addressEditorSave`) and Cancel (`aere.addressEditorCancel`).
 //
@@ -104,7 +104,6 @@ final class AddressesCard: OverlayCardView {
     private(set) var addresses: [SavedAddress] = []
     private(set) var rows: [AddressRowView] = []
     private(set) var isLoaded = false
-    private(set) var armedAddressID: UUID?
 
     // Editor
     let editorView = FlippedView()
@@ -186,7 +185,6 @@ final class AddressesCard: OverlayCardView {
 
     func show(addresses: [SavedAddress]) {
         self.addresses = addresses
-        if let armed = armedAddressID, !addresses.contains(where: { $0.id == armed }) { armedAddressID = nil }
         isLoaded = true
         rebuild()
     }
@@ -199,22 +197,12 @@ final class AddressesCard: OverlayCardView {
 
     // MARK: List
 
-    func pressDelete(_ address: SavedAddress) {
-        if armedAddressID == address.id {
-            armedAddressID = nil
-            onDelete?(address)
-        } else {
-            armedAddressID = address.id
-            rebuild()
-        }
-    }
-
     private func rebuild() {
         list.subviews.forEach { $0.removeFromSuperview() }
         rows = addresses.enumerated().map { index, address in
-            let row = AddressRowView(index: index, address: address, isArmed: address.id == armedAddressID)
+            let row = AddressRowView(index: index, address: address)
             row.onEdit = { [weak self] in self?.beginEditing(address) }
-            row.onDelete = { [weak self] in self?.pressDelete(address) }
+            row.onDelete = { [weak self] in self?.onDelete?(address) }
             list.addSubview(row)
             return row
         }
@@ -227,7 +215,6 @@ final class AddressesCard: OverlayCardView {
 
     /// Opens the editor for `address` (nil: a new one).
     func beginEditing(_ address: SavedAddress?) {
-        armedAddressID = nil
         isNewAddress = address == nil
         let target = address ?? SavedAddress(profileID: profileID)
         editing = target
@@ -393,7 +380,7 @@ final class AddressRowView: NSView {
     var onEdit: (() -> Void)?
     var onDelete: (() -> Void)?
 
-    init(index: Int, address: SavedAddress, isArmed: Bool) {
+    init(index: Int, address: SavedAddress) {
         titleLabel = ScribbleLabels.body(address.title, size: 13, swatch: .ink, weight: .medium)
         titleLabel.lineBreakMode = .byTruncatingTail
         var detail = address.summary
@@ -401,23 +388,20 @@ final class AddressRowView: NSView {
             let country = AddressRegions.displayName(forCountry: address.country)
             detail = detail.isEmpty ? country : "\(detail), \(country)"
         }
-        detailLabel = ScribbleLabels.body(isArmed ? "Press × again to delete this address" : detail, size: 11.5,
-                                          swatch: isArmed ? .accent : .inkSecondary)
+        detailLabel = ScribbleLabels.body(detail, size: 11.5, swatch: .inkSecondary)
         detailLabel.lineBreakMode = .byTruncatingTail
         editButton = ScribbleIconButton(glyph: .pen, identifier: "aere.addressEdit.\(index)", label: "Edit Address")
-        deleteButton = ScribbleIconButton(glyph: .close, identifier: "aere.addressDelete.\(index)",
-                                          label: isArmed ? "Delete Address (press again)" : "Delete Address")
+        deleteButton = ScribbleIconButton(glyph: .close, identifier: "aere.addressDelete.\(index)", label: "Delete Address")
         super.init(frame: .zero)
         ScribbleLabels.identify(self, "aere.addressRow.\(index)", label: address.title)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityValue(detail)
-        deleteButton.setAccessibilityValue(isArmed ? "armed" : "")
-        if isArmed { deleteButton.glyphColor = .accent }
         editButton.target = self
         editButton.action = #selector(editClicked)
         deleteButton.target = self
         deleteButton.action = #selector(deleteClicked)
+        deleteButton.removesAtOnce = true
         [titleLabel, detailLabel, editButton, deleteButton].forEach(addSubview)
     }
 
@@ -428,6 +412,14 @@ final class AddressRowView: NSView {
 
     @objc private func editClicked() { onEdit?() }
     @objc private func deleteClicked() { onDelete?() }
+
+    override func menu(for event: NSEvent) -> NSMenu? { itemMenu() }
+
+    /// Right-click: Edit…, then Delete.
+    func itemMenu() -> NSMenu? {
+        ItemMenu(own: [.action(.init("Edit…", "aere.menu.address.edit") { [weak self] in self?.onEdit?() })],
+                 delete: [.init("Delete", "aere.menu.address.delete") { [weak self] in self?.onDelete?() }]).build()
+    }
 
     override func layout() {
         super.layout()

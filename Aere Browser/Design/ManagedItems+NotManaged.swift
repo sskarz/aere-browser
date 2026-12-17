@@ -1,0 +1,49 @@
+//
+//  ManagedItems+NotManaged.swift
+//  Aere Browser
+//
+//  (Managing things) The tables and row types that are not something a person manages, each with the reason.
+//
+
+nonisolated extension ManagedItems {
+    static let notManagedTables: [NotManaged] = [
+        .init(source: .table("sidebar_items"), reason: "The order of the sidebar: one line for each tab, folder, note and Sketchbook, which have their own entries."),
+        .init(source: .table("windows"), reason: "Which windows were open, to open them again at launch. Closing a window takes its line away."),
+        .init(source: .table("meta"), reason: "Aere’s own notes about its data file."),
+        .init(source: .table("history_fts"), reason: "The search index of History. A page’s words go with the page."),
+        .init(source: .table("notes_fts"), reason: "The search index of notes. A note’s words go with the note."),
+        .init(source: .table("privacy_report"), reason: "Counts of blocked trackers, kept 30 days. They go with Clear History… and Forget This Site."),
+    ]
+
+    static let notManagedRows: [NotManaged] = [
+        .init(source: .row("AgentPaneRowView"), reason: "A part of a chat’s transcript. It goes with the chat."),
+        .init(source: .row("AgentPaneUserRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
+        .init(source: .row("AgentPaneAgentRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
+        .init(source: .row("AgentPaneActivityRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
+        .init(source: .row("AgentPaneNoticeRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
+        .init(source: .row("AgentPaneCardRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
+        .init(source: .row("ProjectNoteLineRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
+        .init(source: .row("AgentPaneMenuRow"), reason: "A choice in one of the agent pane’s own menus."),
+        .init(source: .row("AgentsBrowseRow"), reason: "A line of Settings that shows or hides the list of sites."),
+        .init(source: .row("AgentsOnboardingRow"), reason: "A step of the welcome screens."),
+        .init(source: .row("AgentsOnboardingRowView"), reason: "A step of the welcome screens."),
+        .init(source: .row("OnboardingBrowserTile"), reason: "A browser to import from, on the welcome screens."),
+        .init(source: .row("AgentsSideRowView"), reason: "The shared look of rows on the Agents side; projects and chats have their own entries."),
+        .init(source: .row("LibraryRowView"), reason: "The shared look of rows in the Library; downloads, pages and tabs put away have their own entries."),
+        .init(source: .row("GlyphItemRowView"), reason: "The shared look of a note’s and a Sketchbook’s row."),
+        .init(source: .row("PressableRowView"), reason: "The shared behaviour of rows that can be pressed."),
+        .init(source: .row("LibraryHeaderCell"), reason: "A heading between rows."),
+        .init(source: .row("ChipRowView"), reason: "A choice between a few chips on a card, such as a Space’s profile."),
+        .init(source: .row("CommandBarRowView"), reason: "An answer in the Command Bar. What it opens has its own entry."),
+        .init(source: .row("SuggestionRowView"), reason: "A password or an address offered under a field. Both have their own entries."),
+        .init(source: .row("RecommendedExtensionRowView"), reason: "An extension Aere suggests, not yet added."),
+        .init(source: .row("PasswordImportConflictRow"), reason: "A question during an import: keep the old password or take the new one."),
+        .init(source: .row("PinnedRow"), reason: "What one line of the sidebar is drawn from."),
+        .init(source: .row("ClosedItems.Row"), reason: "What ⇧⌘T and Undo put back when a folder was deleted."),
+        .init(source: .row("SpacePreviewPreparation.Row"), reason: "What the picture of the next Space is drawn from."),
+        .init(source: .row("WorkspaceTidy.Row"), reason: "Where a tab was before Tidy Tabs moved it."),
+        .init(source: .row("BrowserImportFormats.Row"), reason: "A line read from another browser’s bookmarks."),
+        .init(source: .row("PrivacyReportRow"), reason: "A line read from the Privacy Report’s counts."),
+        .init(source: .row("SQLiteRow"), reason: "A line read from the data file."),
+    ]
+}

@@ -1217,13 +1217,18 @@ final class PasswordsE2ETests: AereE2ETestCase {
         _ = await waitUntil { manager.authenticationRequests == 4 }
         XCTAssertEqual(manager.authenticationRequests, 4)
 
-        // Delete: the first press arms, the second deletes.
+        // Delete asks at the button; Cancel deletes nothing.
         XCTAssertTrue(driver.pressElement(identifier: "aere.passwordDelete.1", in: window))
-        XCTAssertEqual(driver.findView(identifier: "aere.passwordDelete.1", in: window)?.accessibilityValue() as? String, "armed")
-        XCTAssertEqual(reopened.armedLoginID, PasswordPolicy.key(origin: origin, username: "bob"))
+        let ask = try XCTUnwrap(ItemDeleteConfirm.last)
+        XCTAssertTrue(ask.questionLabel.stringValue.hasPrefix("Delete the password for bob on "), ask.questionLabel.stringValue)
+        ask.cancel()
+        ask.confirm()
         let stillThere = try await savedPassword("bob", origin: origin, profileID: profileID)
-        XCTAssertEqual(stillThere, "Fake-card-2", "Nothing is deleted on the first press")
+        XCTAssertEqual(stillThere, "Fake-card-2", "Nothing is deleted before the question is answered")
+        // The list is made again while the question is up: Delete still hits bob, by his id.
         XCTAssertTrue(driver.pressElement(identifier: "aere.passwordDelete.1", in: window))
+        reopened.show(logins: reopened.logins.reversed(), exceptions: [])
+        ItemDeleteConfirm.last?.confirm()
         let deleted = await waitUntilAsync { (try? await self.savedPassword("bob", origin: origin, profileID: profileID)) == nil }
         XCTAssertTrue(deleted)
         let relisted = await waitUntil { reopened.shownLogins.map(\.username) == ["alice", "carol"] }
@@ -1337,7 +1342,7 @@ final class PasswordsE2ETests: AereE2ETestCase {
                       "The last row's delete button is reachable (hit \(String(describing: hit)))")
         let lastLogin = last.login
         last.deleteButton.performClick(nil)
-        card.rows.last?.deleteButton.performClick(nil)
+        ItemDeleteConfirm.last?.confirm()
         let deleted = await waitUntil { card.shownLogins.count == 529 && !card.shownLogins.contains(lastLogin) }
         XCTAssertTrue(deleted, "Deleted the last row")
         saveSnapshot(window: window, "m12c-qa-card-530-light")
@@ -1424,8 +1429,6 @@ final class PasswordsE2ETests: AereE2ETestCase {
             XCTAssertTrue(passwords.frame.maxY <= window.contentView!.bounds.maxY, "The card fits the window")
             try assertNoLeak("Fake-look-1", in: window, "\(style) card")
             saveSnapshot(window: window, "m12c-passwords-card-\(style.lowercased())")
-            XCTAssertTrue(driver.pressElement(identifier: "aere.passwordDelete.0", in: window))
-            saveSnapshot(window: window, "m12c-passwords-card-armed-\(style.lowercased())")
             browser.dismissOverlay()
         }
     }

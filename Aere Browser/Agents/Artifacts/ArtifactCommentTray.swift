@@ -184,6 +184,7 @@ final class ArtifactCommentRowView: FlippedDrawnView {
         setAccessibilityRole(.button)
         removeButton.target = self
         removeButton.action = #selector(removePressed)
+        removeButton.removesAtOnce = true
         removeButton.glyphColor = .inkSecondary
         [label, removeButton].forEach(addSubview)
         refresh()
@@ -247,13 +248,5 @@ final class ArtifactCommentRowView: FlippedDrawnView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ArtifactPinView.draw(row.number, isSent: row.sentTo != nil, in: NSRect(x: 16, y: 4, width: 20, height: 20), hasTail: false, ctx: ctx,
                              dark: AereTheme.Swatch.isDark(effectiveAppearance))
-    }
-}
-
-/// "Cleared 2 comments" with Undo, at the bottom of the artifact.
-final class ArtifactCommentsClearedToast: UndoToastView {
-    convenience init() {
-        self.init(identifier: "aere.artifactCommentsClearedToast", label: "Comments cleared", undoIdentifier: "aere.artifactCommentsClearedToast.undo",
-                  seedName: "artifactCommentsClearedToast")
     }
 }
