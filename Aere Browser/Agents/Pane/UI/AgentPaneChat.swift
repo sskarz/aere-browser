@@ -534,25 +534,25 @@ final class AgentPaneChat {
         case .failed, .closed: break
         default: ProjectSpaces.numberIfNeeded(self)
         }
-        var forward = forward
-        switch phase {
-        case .failed, .closed: return false
-        default:
-            // (2026-12-17, review) The person's files are copied into this chat's own folder at once: the coordinator
-            // chat's folder goes when it closes, maybe before a queued forward is sent.
-            if let files = forward?.files, !files.isEmpty { forward?.files = attachments.copies(of: files) }
+        // (2026-12-17, review) The person's files are copied into this chat's own folder once it takes the message: the
+        // coordinator chat's folder goes when it closes, maybe before a queued forward is sent. (Nightly review) Not
+        // before: a forward the chat refuses (too many waiting) left its copies behind.
+        func copied(_ forward: AgentPaneForward?) -> AgentPaneForward? {
+            guard var forward, !forward.files.isEmpty else { return forward }
+            forward.files = attachments.copies(of: forward.files)
+            return forward
         }
         switch phase {
         case .failed, .closed: return false
         case .ready, .resting:
             // (Review) The message that woke the chat goes first: anything else waits behind it.
             if queuedMessages.isEmpty, contentAfterWake == nil {
-                return send(text, context: [], contextNames: nil, from: from, forward: forward)
+                return send(text, context: [], contextNames: nil, from: from, forward: copied(forward))
             }
         case .idle, .starting, .waiting, .running: break
         }
         guard queuedMessages.count < Self.maxQueuedMessages else { return false }
-        queuedMessages.append((text, from, forward))
+        queuedMessages.append((text, from, copied(forward)))
         return true
     }
 
