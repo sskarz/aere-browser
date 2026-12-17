@@ -676,6 +676,7 @@ extension PerfAndDeadCodeE2ETests {
                 let notice = try XCTUnwrap(added.first as? AINoticeView)
                 let width = min(340, max(220, anchor.width - 40))
                 let reference = try XCTUnwrap(AINoticeView(failure: failure))
+                reference.showsCloseButton = true
                 let height = reference.height(forWidth: width)
                 XCTAssertEqual(notice.frame, NSRect(x: anchor.midX - width / 2, y: anchor.maxY - height - 16, width: width, height: height))
                 XCTAssertEqual(notice.autoresizingMask, [.minXMargin, .maxXMargin, .minYMargin])
@@ -717,6 +718,80 @@ extension PerfAndDeadCodeE2ETests {
         XCTAssertEqual(tabsNotice.frame.maxY, card.maxY - 16, accuracy: 0.5)
         XCTAssertNil(controller.tidyUndoNotice)
         tabsNotice.removeFromSuperview()
+    }
+
+    /// (2026-12-17, owner: the toast "doesn't go away, it is just stuck here forever") "The model is still downloading"
+    /// had no way to go but running Group Tabs again. A notice shown as a toast now has a ×, goes by itself, never stacks,
+    /// and when the model gets ready (while it shows or long after) the page says Group Tabs works now. A refusal reads the model again,
+    /// so a stale "still downloading" can't outlive the download.
+    func testAINoticeToastGoesAwayAndSaysWhenTheModelIsReady() async throws {
+        enableAI(features: [.tidyTabs: true])
+        let savedSeconds = AINoticeView.toastSeconds
+        defer {
+            AINoticeView.toastSeconds = savedSeconds
+            fakeAI.availability = .available
+        }
+        let controller = try browser
+        let window = try mainWindow(of: controller)
+        let root = controller.rootView
+        let card = root.container.convert(root.container.cardRect, to: root)
+        // The refusal reads the model now, before the watcher's event arrives.
+        fakeAI.availability = .unavailable(.modelNotReady)
+        XCTAssertEqual(ai.refusal(for: .tidyTabs, isIncognito: false), .unavailable(.modelNotReady))
+        // The × closes it.
+        controller.tidyToday()
+        let first = try XCTUnwrap(controller.aiNoticeView)
+        XCTAssertEqual(first.accessibilityValue() as? String, "unavailable.modelNotReady")
+        XCTAssertNotNil(first.closeButton)
+        XCTAssertTrue(first.isDismissScheduled)
+        XCTAssertTrue(driver.pressElement(identifier: "aere.aiNotice.close", in: window))
+        XCTAssertNil(controller.aiNoticeView)
+        XCTAssertFalse(first.isDismissScheduled, "A closed notice leaves no timer behind")
+        // It goes by itself.
+        AINoticeView.toastSeconds = 0.2
+        controller.tidyToday()
+        XCTAssertNotNil(controller.aiNoticeView)
+        let wentByItself = await waitUntilAsync { controller.aiNoticeView == nil }
+        XCTAssertTrue(wentByItself)
+        // A second notice replaces the first: never two on the page, and the first leaves no timer.
+        AINoticeView.toastSeconds = 60
+        controller.presentAINotice(for: .unavailable(.modelNotReady), fallback: "x", anchor: card)
+        let replaced = try XCTUnwrap(controller.aiNoticeView)
+        controller.presentAINotice(for: .unavailable(.modelNotReady), fallback: "x", anchor: card)
+        XCTAssertEqual(root.subviews.filter { $0 is AINoticeView }.count, 1)
+        XCTAssertNil(replaced.superview)
+        XCTAssertFalse(replaced.isDismissScheduled)
+        controller.aiNoticeView?.dismiss()
+        // The model gets ready long after the notice has gone: the page still says Group Tabs works now, once.
+        controller.tidyToday()
+        XCTAssertTrue(controller.isWatchingForModelReady)
+        controller.aiNoticeView?.dismiss()
+        fakeAI.availability = .available
+        let saidReady = await waitUntilAsync { root.pageNotice.message == "Apple Intelligence is ready. Group Tabs works now." }
+        XCTAssertTrue(saidReady)
+        XCTAssertFalse(controller.isWatchingForModelReady)
+        // While the notice is up: it goes too.
+        fakeAI.availability = .unavailable(.modelNotReady)
+        root.pageNotice.show("other", kind: .info)
+        controller.tidyToday()
+        XCTAssertNotNil(controller.aiNoticeView)
+        fakeAI.availability = .available
+        let wentWhenReady = await waitUntilAsync { controller.aiNoticeView == nil }
+        XCTAssertTrue(wentWhenReady)
+        XCTAssertEqual(root.pageNotice.message, "Apple Intelligence is ready. Group Tabs works now.")
+        // Group Tabs switched off before the model got ready: no "works now".
+        fakeAI.availability = .unavailable(.modelNotReady)
+        root.pageNotice.show("other", kind: .info)
+        controller.tidyToday()
+        AereSettings.shared.setAIFeature(.tidyTabs, false)
+        defer { AereSettings.shared.setAIFeature(.tidyTabs, true) }
+        fakeAI.availability = .available
+        let settled = await waitUntilAsync { self.ai.status == .available }
+        XCTAssertTrue(settled)
+        XCTAssertEqual(root.pageNotice.message, "other")
+        controller.stopWatchingForModelReady()
+        AereSettings.shared.setAIFeature(.tidyTabs, true)
+        XCTAssertNil(ai.refusal(for: .tidyTabs, isIncognito: false))
     }
 
     // MARK: Onboarding choice buttons

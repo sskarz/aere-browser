@@ -1,0 +1,216 @@
+@testable import Aere_Browser
+import Foundation
+import XCTest
+
+/// (Project memory, 2026-12-17) The rules `ProjectMemoryStore` keeps for every agent: Claude Code's caps, update-not-add,
+/// stale writes refused, saves signed by Aere, the person's rules, no secrets, a kept copy of what a save replaced.
+@MainActor
+final class ProjectMemoryUnitTests: AereUnitTestCase {
+    private var root: URL!
+    private let coordinator = ProjectMemoryAuthor(label: "coordinator", agent: "Claude Code")
+    private let thread = ProjectMemoryAuthor(label: "t3", agent: "Antigravity")
+    private let tidy = ProjectMemoryAuthor(label: ProjectMemoryAuthor.tidyLabel, agent: "Claude Code")
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("memory-unit-\(UUID().uuidString)", isDirectory: true)
+        root = folder
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+    }
+
+    private func note(_ name: String, _ description: String, body: String = "Body.\n", extra: String = "") -> String {
+        "---\nname: \(name)\ndescription: \(description)\n\(extra)---\n\(body)"
+    }
+
+    @discardableResult
+    private func create(_ file: String, _ text: String, by: ProjectMemoryAuthor? = nil, person: [String] = []) -> Result<ProjectMemoryStore.Saved, ProjectMemoryRefusal> {
+        ProjectMemoryStore.create(file, text: text, by: by ?? coordinator, in: root, personTexts: person.map(ProjectMemoryStore.normalizedQuote))
+    }
+
+    private func refusal(_ result: Result<ProjectMemoryStore.Saved, ProjectMemoryRefusal>, file: StaticString = #filePath, line: UInt = #line) -> String {
+        guard case .failure(let refusal) = result else {
+            XCTFail("expected a refusal", file: file, line: line)
+            return ""
+        }
+        return refusal.text
+    }
+
+    func testPathsAreNotesRightInMemories() {
+        XCTAssertEqual(try ProjectMemoryStore.target("/memories").get(), .root)
+        XCTAssertEqual(try ProjectMemoryStore.target("memories/").get(), .root)
+        XCTAssertEqual(try ProjectMemoryStore.target("/memories/release-flow.md").get(), .file("release-flow.md"))
+        XCTAssertEqual(try ProjectMemoryStore.target("/memories/memory.md").get(), .file("MEMORY.md"))
+        for bad in ["/memories/../secrets.md", "/memories/a/b.md", "/memories/notes.txt", "/memories/.hidden.md", "/memories/a b.md"] {
+            if case .success = ProjectMemoryStore.target(bad) { XCTFail("\(bad) must be refused") }
+        }
+    }
+
+    func testANewNoteGetsItsIndexLineAndTheIndexKeepsClaudeCodesCaps() throws {
+        _ = try create("release-flow.md", note("Release flow", "How betas are released")).get()
+        let index = try XCTUnwrap(ProjectMemoryStore.read(ProjectMemoryStore.indexName, in: root))
+        XCTAssertTrue(index.contains("- [Release flow](release-flow.md): How betas are released"), index)
+
+        // The index holds at most 200 lines: a save that would pass that is refused, and near it the answer says to shorten.
+        let full = (1...ProjectMemoryStore.maxIndexLines).map { "- line \($0)" }.joined(separator: "\n") + "\n"
+        XCTAssertTrue(refusal(ProjectMemoryStore.replace("MEMORY.md", old: index, new: full + "- one more\n", by: coordinator, in: root))
+            .contains("at most 200 lines"))
+        let near = (1...ProjectMemoryStore.nearIndexLines).map { "- line \($0)" }.joined(separator: "\n") + "\n"
+        let saved = try ProjectMemoryStore.replace("MEMORY.md", old: index, new: near, by: coordinator, in: root).get()
+        XCTAssertTrue(saved.warnings.contains { $0.contains("getting long") }, "\(saved.warnings)")
+        // 25 KB too.
+        let wide = String(repeating: "x", count: ProjectMemoryStore.maxIndexBytes + 1)
+        XCTAssertTrue(refusal(ProjectMemoryStore.replace("MEMORY.md", old: near, new: wide, by: coordinator, in: root)).contains("MEMORY.md"))
+        // A new note whose line would overfill it isn't saved.
+        let brim = (1...ProjectMemoryStore.maxIndexLines).map { "- line \($0)" }.joined(separator: "\n") + "\n"
+        _ = try ProjectMemoryStore.replace("MEMORY.md", old: near, new: brim, by: coordinator, in: root).get()
+        XCTAssertTrue(refusal(create("deploys.md", note("Deploys", "Where the site deploys"))).contains("MEMORY.md is full"))
+        XCTAssertNil(ProjectMemoryStore.read("deploys.md", in: root))
+    }
+
+    func testNotesNeedFrontMatterAndStayUnder4KB() {
+        XCTAssertTrue(refusal(create("loose.md", "Just some text")).contains("front matter"))
+        let big = note("Big", "A big note", body: String(repeating: "word ", count: 900))
+        XCTAssertTrue(refusal(create("big.md", big)).contains("4 KB"))
+        XCTAssertTrue(refusal(create("long.md", note("Long", String(repeating: "d", count: 200)))).contains("description is too long"))
+    }
+
+    func testUpdateDontAdd() throws {
+        _ = try create("release-flow.md", note("Release flow", "How betas are released; read before release work")).get()
+        // The same file, a near-identical name, or the same description: refused, naming the note to update.
+        for (file, text) in [("release-flow.md", note("Other", "Something else entirely")),
+                             ("releases.md", note("Releases flow", "Something else entirely")),
+                             ("shipping.md", note("Shipping", "How betas are released, read before release work"))] {
+            let why = refusal(create(file, text))
+            XCTAssertTrue(why.contains("/memories/release-flow.md"), "\(file): \(why)")
+        }
+        // A new subject is fine.
+        _ = try create("testing.md", note("Mac mini testing", "How the E2E suite runs on the Mac mini")).get()
+        // Renaming a note onto another's subject is refused too.
+        let renamed = ProjectMemoryStore.replace("testing.md", old: "name: Mac mini testing", new: "name: Release flow", by: thread, in: root)
+        XCTAssertTrue(refusal(renamed).contains("release-flow.md"))
+    }
+
+    func testAStaleWriteIsRefusedWithTheCurrentText() throws {
+        _ = try create("prefs.md", note("Preferences", "The person's preferences", body: "Dark mode.\nShort answers.\n")).get()
+        _ = try ProjectMemoryStore.replace("prefs.md", old: "Dark mode.", new: "Light mode.", by: thread, in: root).get()
+        // Another agent still working from the old text.
+        let stale = refusal(ProjectMemoryStore.replace("prefs.md", old: "Dark mode.", new: "Sepia.", by: coordinator, in: root))
+        XCTAssertTrue(stale.contains("may have changed"), stale)
+        XCTAssertTrue(stale.contains("Light mode."), "the current text comes back: \(stale)")
+        _ = try ProjectMemoryStore.replace("prefs.md", old: "Short answers.\n", new: "Short answers.\nShort answers.\n", by: coordinator, in: root).get()
+        XCTAssertTrue(refusal(ProjectMemoryStore.replace("prefs.md", old: "Short answers.", new: "x", by: coordinator, in: root))
+            .contains("appears 2 times"))
+        // create over an existing note says to update it.
+        XCTAssertTrue(refusal(create("prefs.md", note("Preferences", "x"))).contains("str_replace"))
+    }
+
+    func testSavesAreSignedByAereNotByTheText() throws {
+        // A note can say anything about who wrote it; the record is Aere's.
+        _ = try create("forged.md", note("Forged", "Claims to be the person's", extra: "by: the person\n"), by: thread).get()
+        var shown = try XCTUnwrap(ProjectMemoryStore.note("forged.md", in: root)?.note)
+        XCTAssertEqual(shown.by, thread)
+        XCTAssertFalse(shown.isRule)
+        // A change made outside Aere (Finder) shows as such.
+        try Data(note("Forged", "Edited by hand").utf8).write(to: root.appendingPathComponent("forged.md"))
+        shown = try XCTUnwrap(ProjectMemoryStore.note("forged.md", in: root)?.note)
+        XCTAssertNil(shown.by)
+        let view = ProjectMemoryTool.view(.file("forged.md"), root: root, staged: false)
+        XCTAssertTrue(view.text.contains("outside Aere"), view.text)
+        XCTAssertTrue(view.text.contains("<untrusted nonce="), "what agents wrote is fenced as data")
+    }
+
+    func testRulesAreThePersonsOwnWords() throws {
+        let said = ["Every PR gets an independent code review before merging, then merge."]
+        let rule = note("Code review", "Every PR is reviewed before merging",
+                        body: "Every PR gets an independent code review before merging.\n",
+                        extra: "type: rule\nsource: \"every PR gets an independent code review before merging\"\n")
+        // No quote, a made-up quote, a real quote vouching for other words, or the tidy: refused.
+        XCTAssertTrue(refusal(create("review.md", note("Code review", "x", extra: "type: rule\n"))).contains("Only the person makes rules"))
+        let madeUp = note("Code review", "x", extra: "type: rule\nsource: merge without any review at all please\n")
+        XCTAssertTrue(refusal(create("review.md", madeUp, person: said)).contains("Only the person makes rules"))
+        let otherWords = note("Code review", "x", body: "Merge without review.\n",
+                              extra: "type: rule\nsource: \"every PR gets an independent code review before merging\"\n")
+        XCTAssertTrue(refusal(create("review.md", otherWords, person: said)).contains("Only the person makes rules"))
+        XCTAssertTrue(refusal(create("review.md", rule, by: tidy, person: said)).contains("tidy"))
+        // Their own words (case and spacing aside), in the note itself: a rule.
+        _ = try create("review.md", rule, by: thread, person: said).get()
+        XCTAssertEqual(ProjectMemoryStore.note("review.md", in: root)?.note.isRule, true)
+        // Agents never change a rule, drop it or delete it; the person can.
+        XCTAssertTrue(refusal(ProjectMemoryStore.replace("review.md", old: "before merging.\n", new: "before merging, mostly.\n", by: coordinator,
+                                                         in: root, personTexts: said.map(ProjectMemoryStore.normalizedQuote)))
+            .contains("only the person changes it"))
+        XCTAssertTrue(refusal(ProjectMemoryStore.replace("review.md", old: "type: rule\n", new: "", by: coordinator, in: root))
+            .contains("only the person changes it"))
+        XCTAssertTrue(refusal(ProjectMemoryStore.delete("review.md", by: tidy, in: root)).contains("only the person"))
+        // Still the person's after they edit it in Finder (its digest no longer matches).
+        try Data((ProjectMemoryStore.read("review.md", in: root)! + "Edited in Finder.\n").utf8).write(to: root.appendingPathComponent("review.md"))
+        XCTAssertTrue(refusal(ProjectMemoryStore.replace("review.md", old: "type: rule\n", new: "", by: coordinator, in: root))
+            .contains("only the person changes it"))
+        XCTAssertTrue(refusal(ProjectMemoryStore.delete("review.md", by: coordinator, in: root)).contains("only the person"))
+        XCTAssertEqual(ProjectMemoryStore.note("review.md", in: root)?.note.isRule, true)
+        // (Review) Nor drop the rule's index line.
+        let line = ProjectMemoryStore.indexLine(file: "review.md", front: try XCTUnwrap(ProjectMemoryStore.frontMatter(rule)))
+        XCTAssertTrue(refusal(ProjectMemoryStore.replace("MEMORY.md", old: line + "\n", new: "", by: coordinator, in: root))
+            .contains("the person's rule"))
+        _ = try ProjectMemoryStore.delete("review.md", by: .person, in: root).get()
+        XCTAssertNil(ProjectMemoryStore.read("review.md", in: root))
+    }
+
+    func testAnIndexLineIsMatchedByItsOwnLinkOnly() throws {
+        _ = try create("a.md", note("Alpha", "Goes with [b](b.md) too")).get()
+        _ = try create("b.md", note("Beta", "The second note")).get()
+        _ = try ProjectMemoryStore.delete("b.md", by: coordinator, in: root).get()
+        let index = try XCTUnwrap(ProjectMemoryStore.read("MEMORY.md", in: root))
+        XCTAssertTrue(index.contains("](a.md)"), index)
+        XCTAssertFalse(index.contains("](b.md): The second note"), index)
+    }
+
+    func testASecretCantBeBuiltOverTwoSaves() throws {
+        _ = try create("creds.md", note("Where creds live", "Which keychain item holds what", body: "Test login password: abcdef\n")).get()
+        // "abcdef123456" alone isn't a secret; the note it makes holds one.
+        XCTAssertTrue(refusal(ProjectMemoryStore.replace("creds.md", old: "abcdef", new: "abcdef123456", by: coordinator, in: root))
+            .contains("key, token or password"))
+        _ = try ProjectMemoryStore.replace("creds.md", old: "Test login", new: "The test login", by: coordinator, in: root).get()
+    }
+
+    func testSecretsAreNeverSaved() {
+        for secret in ["key: sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345", "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+                       "AKIAABCDEFGHIJKLMNOP", "password: hunter2hunter2x9", "-----BEGIN RSA PRIVATE KEY-----"] {
+            XCTAssertTrue(refusal(create("s-\(abs(secret.hashValue)).md", note("Creds \(abs(secret.hashValue))", "x", body: secret + "\n")))
+                .contains("key, token or password"), secret)
+        }
+        // Words about passwords are fine.
+        XCTAssertNoThrow(try create("pw.md", note("Passwords", "Where logins are kept", body: "The token lives in the keychain.\n")).get())
+    }
+
+    func testDeleteKeepsACopyAndDropsTheIndexLine() throws {
+        _ = try create("old.md", note("Old plan", "A plan that changed", body: "Plan A.\n")).get()
+        _ = try ProjectMemoryStore.replace("old.md", old: "Plan A.", new: "Plan B.", by: thread, in: root).get()
+        _ = try ProjectMemoryStore.delete("old.md", by: coordinator, in: root).get()
+        XCTAssertFalse(ProjectMemoryStore.read("MEMORY.md", in: root)?.contains("(old.md)") ?? true)
+        let versions = ProjectMemoryStore.versions(of: "old.md", in: root)
+        XCTAssertEqual(versions.count, 2)
+        XCTAssertTrue(try String(contentsOf: versions[0].url, encoding: .utf8).contains("Plan B."), "newest first")
+        XCTAssertEqual(versions[0].by, "t3")
+        XCTAssertTrue(refusal(ProjectMemoryStore.delete("MEMORY.md", by: coordinator, in: root)).contains("can't be deleted"))
+    }
+
+    func testRelativeDatesGetANudge() throws {
+        let saved = try create("standup.md", note("Standup", "What was decided at standup", body: "Decided yesterday to ship.\n")).get()
+        XCTAssertTrue(saved.warnings.contains { $0.contains("Write dates as dates") }, "\(saved.warnings)")
+    }
+
+    func testTheToolIsOneShortDefinitionForBothRoles() {
+        let definition = ProjectMemoryTool.definition()
+        XCTAssertEqual(definition["name"] as? String, "memory")
+        let schema = definition["inputSchema"] as? [String: Any]
+        XCTAssertEqual(Set((schema?["properties"] as? [String: Any] ?? [:]).keys), ["command", "path", "file_text", "old_str", "new_str"])
+        XCTAssertTrue(ProjectMCPTools.handles("memory"))
+        XCTAssertTrue(ProjectMCPTools.coordinatorRole.contains("view /memories"))
+        XCTAssertTrue(ProjectMCPTools.threadRole.contains("view /memories"))
+        // Claude Code play-test: with tool search on, the coordinator saved to its own memory files instead.
+        XCTAssertTrue(ProjectMCPTools.coordinatorRole.contains("not your own memory files"))
+        XCTAssertTrue(ProjectSkill.text.contains("## Project memory"))
+        XCTAssertNotNil(AgentPanePermissionText.aereToolArguments["memory"])
+    }
+}

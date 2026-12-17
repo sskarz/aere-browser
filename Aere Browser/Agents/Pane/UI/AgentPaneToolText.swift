@@ -436,6 +436,8 @@ enum AgentPaneToolText {
     }
 
     private static func group(_ call: AgentChatToolCall) -> String {
+        // (Project memory) Its calls aren't the browser.
+        if AgentPanePermissionText.aereTool(call) == ProjectMemoryTool.name { return "memory" }
         if AgentPanePermissionText.aereTool(call) != nil || call.title.lowercased().hasPrefix("aere.") { return "aere" }
         switch call.kind {
         case "execute": return AgentPaneChat.isAereCommand(shellCommand(call.title).lowercased()) ? "aere" : "command"
@@ -452,6 +454,7 @@ enum AgentPaneToolText {
         func many(_ one: String, _ several: String) -> String { n == 1 ? one : "\(n) \(several)" }
         switch group {
         case "aere": return "used the browser" + (n == 1 ? "" : " \(n) times")
+        case "memory": return "used the project's memory" + (n == 1 ? "" : " \(n) times")
         case "command": return "ran " + many("a command", "commands")
         case "read": return "read " + many("a file", "files")
         case "change": return "changed " + many("a file", "files")

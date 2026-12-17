@@ -2145,6 +2145,7 @@ final class AgentPaneChat {
         if let tool = AgentPanePermissionText.aereTool(call) {
             // (Review) Aere's project tools (report, start_thread…) aren't the browser.
             if ArtifactMCPTools.handles(tool) { return "working on an artifact" }
+            if tool == ProjectMemoryTool.name { return "checking the project's memory" }
             return AgentPanePermissionText.aereToolArguments[tool] != nil ? "working with the project" : "using the browser"
         }
         if title.hasPrefix("aere.") || title.contains("mcp__aere") { return "using the browser" }
