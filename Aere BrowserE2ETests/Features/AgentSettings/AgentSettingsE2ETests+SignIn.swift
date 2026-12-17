@@ -1,14 +1,65 @@
+import AereAgentKit
 @testable import Aere_Browser
 import AppKit
+import Darwin
 import Foundation
 import XCTest
 
 /// (Nightly review, 2026-12-14, A1) The Agent pane's "isn't signed in" notice sends people to Settings ▸ AI Agents. That
-/// row now says the agent is signed out and its button reads "Sign in…": it opens the agent's own sign-in (Terminal),
-/// or says how when there is nothing to open, and the pane offers the agent again.
+/// row says the agent is signed out and its button reads "Sign in…".
+///
+/// (2026-12-16, "Make agent sign-in feel like a normal sign-in") "Sign in…" opens the sign-in sheet, never Terminal: the
+/// agent's own ways to sign in as buttons, then "Finish in your browser" (with the agent's one-time code and a box for a
+/// code the page gives), then "You're signed in" with the account. Driven against `AgentSignInFakeAgent.py` as a REAL
+/// child process, through the in-process driver's presses.
 extension AgentSettingsE2ETests {
+    /// The fake sign-in agent as an ACP route, keeping its sign-in in `folder` (`--methods` picks which ways it offers).
+    private func fakeSignInRoute(_ folder: URL, methods: String? = nil) throws -> AgentSignInRoute {
+        let script = try XCTUnwrap(Bundle(for: AgentSettingsE2ETests.self).url(forResource: "AgentSignInFakeAgent", withExtension: "py"),
+                                   "the fake sign-in agent is bundled into the E2E target")
+        var arguments = [script.path, "--acp", "--state", folder.path]
+        if let methods { arguments += ["--methods", methods] }
+        return .acp(AgentChatLaunch(protocolKind: .acp, executable: URL(fileURLWithPath: "/usr/bin/python3"), arguments: arguments,
+                                    environment: ["PATH": "/usr/bin:/bin", "HOME": folder.path, "LANG": "en_US.UTF-8"],
+                                    workingDirectory: folder))
+    }
+
+    private func signInFolder() throws -> URL {
+        let folder = URL(fileURLWithPath: "/tmp/aere-signin-\(UUID().uuidString.prefix(8).lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock {
+            // A failed test must not leave the fake's login program running.
+            if let text = try? String(contentsOf: folder.appendingPathComponent("login.pid"), encoding: .utf8),
+               let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), kill(pid, 0) == 0 { kill(pid, SIGKILL) }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        return folder
+    }
+
+    /// The open sign-in sheet once its stage is `stage` (its accessibility value).
+    private func signInSheet(_ stage: String, timeout: TimeInterval = 10) async throws -> (AgentSignInSheetController, NSWindow) {
+        let reached = await waitUntil(timeout: timeout) {
+            (AgentSignInSheetController.current?.view.accessibilityValue() as? String) == stage
+        }
+        let controller = try XCTUnwrap(AgentSignInSheetController.current, "no sign-in sheet is open")
+        XCTAssertTrue(reached, "stage \(controller.view.accessibilityValue() ?? "nil"), wanted \(stage): \(controller.stage)")
+        let panel = try XCTUnwrap(controller.view.window)
+        panel.layoutIfNeeded()
+        return (controller, panel)
+    }
+
+    private func sheetText(_ id: String, _ panel: NSWindow) -> String? {
+        (driver.findView(identifier: id, in: panel) as? NSTextField)?.stringValue
+    }
+
+    private func sheetShows(_ id: String, _ panel: NSWindow) -> Bool {
+        guard let view = driver.findView(identifier: id, in: panel) else { return false }
+        return !view.isHiddenOrHasHiddenAncestor
+    }
+
     func testSignedOutAgentSignsInFromSettings() async throws {
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        AgentSignInSheetController.resetForTests()
         let connector = FakeAgentConnector()
         connector.statuses = AgentConnectTarget.allCases.map {
             AgentConnectTargetStatus(target: $0, isInstalled: $0 == .claudeCode, isConnected: $0 == .claudeCode)
@@ -19,11 +70,15 @@ extension AgentSettingsE2ETests {
             AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: []),
             AgentPaneAgentChoice(kind: .copilot, displayName: "GitHub Copilot", isAvailable: true, unavailableReason: nil, models: []),
         ]
-        launcher.signInOpens = true
+        let claudeFolder = try signInFolder()
+        let copilotFolder = try signInFolder()
+        launcher.signInRoutes[.claude] = try fakeSignInRoute(claudeFolder)
+        launcher.signInRoutes[.copilot] = try fakeSignInRoute(copilotFolder, methods: "key,terminal")
         let saved = AgentPaneServices.launcher
         AgentPaneServices.launcher = launcher
         addTeardownBlock {
             MainActor.assumeIsolated {
+                AgentSignInSheetController.current?.finish(signedIn: false)
                 AgentPaneServices.launcher = saved
                 AgentPaneSignInMemory.clear()
             }
@@ -44,22 +99,142 @@ extension AgentSettingsE2ETests {
         XCTAssertTrue(AgentPaneSignInMemory.load().isEmpty, "opening Settings offers every agent in the pane again")
         saveSnapshot(window: window, "agent-settings-signed-out")
 
-        // Sign in…: the agent's own sign-in opens, once; the row is ready again.
-        press("aere.settings.agents.connect.claudeCode", in: window)
-        XCTAssertEqual(launcher.signIns, [.claude])
-        XCTAssertTrue((agentValue("aere.settings.agents.connectMessage", in: window) ?? "").contains("Terminal"))
-        let ready = await waitUntil(timeout: 3) { self.agentValue(id, in: window) == "connected" }
-        XCTAssertTrue(ready, "value: \(agentValue(id, in: window) ?? "nil")")
-        XCTAssertFalse(AgentPaneSignInMemory.signedOutInSettings.contains(.claude))
+        try await scenario("An agent that signs in by itself: one press, the browser, done") {
+            press("aere.settings.agents.connect.claudeCode", in: window)
+            let (controller, panel) = try await signInSheet("choose")
+            XCTAssertTrue(window.attachedSheet === panel, "a sheet on the Settings window, not a separate window")
+            XCTAssertEqual(launcher.signIns, [.claude])
+            XCTAssertEqual(sheetText("aere.agentSignIn.title", panel), "Sign in to Claude Code")
+            XCTAssertEqual(controller.view.methodButtons.map(\.title),
+                           ["Continue with Fake", "Fake Account · Pro plan", "Sign in with a code instead"],
+                           "the agent's own ways, keys left out, paste-a-code last")
+            XCTAssertTrue(sheetShows("aere.agentSignIn.trust", panel))
+            XCTAssertFalse((sheetText("aere.agentSignIn.message", panel) ?? "").lowercased().contains("terminal"))
+            saveSnapshot(window: panel, "agent-sign-in-choose")
+            XCTAssertEqual(AgentPaneSignInMemory.signedOutInSettings, [.claude, .copilot], "nothing changes until the sign-in finishes")
 
-        // The person's own copy (nothing for Aere to open): a plain line says how.
-        launcher.signInOpens = false
-        let copilot = "aere.settings.agents.connectStatus.copilot"
-        XCTAssertEqual(agentValue(copilot, in: window), "signedOut")
-        press("aere.settings.agents.connect.copilot", in: window)
-        XCTAssertEqual(launcher.signIns, [.claude, .copilot])
-        XCTAssertEqual(agentValue("aere.settings.agents.connectMessage", in: window),
-                       "Open Terminal, type copilot and sign in there, then start a new chat.")
-        XCTAssertTrue(AgentPaneSignInMemory.signedOutInSettings.isEmpty)
+            press("aere.agentSignIn.method.0", in: panel)
+            _ = try await signInSheet("done")
+            XCTAssertEqual(sheetText("aere.agentSignIn.title", panel), "You're signed in")
+            XCTAssertEqual(sheetText("aere.agentSignIn.account", panel), "Fake Pro · you@example.test", "who the agent says is signed in")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: claudeFolder.appendingPathComponent("signed-in").path))
+            saveSnapshot(window: panel, "agent-sign-in-done")
+            press("aere.agentSignIn.done", in: panel)
+            let closed = await waitUntil(timeout: 3) { AgentSignInSheetController.current == nil && window.attachedSheet == nil }
+            XCTAssertTrue(closed)
+            XCTAssertEqual(agentValue("aere.settings.agents.connectMessage", in: window),
+                           "You're signed in to Claude Code. Start a new chat with it.")
+            let ready = await waitUntil(timeout: 3) { self.agentValue(id, in: window) == "connected" }
+            XCTAssertTrue(ready, "value: \(agentValue(id, in: window) ?? "nil")")
+            XCTAssertFalse(AgentPaneSignInMemory.signedOutInSettings.contains(.claude))
+            XCTAssertTrue(AgentSignInSheetController.openedURLs.isEmpty, "the agent opened its own page; Aere opened nothing")
+        }
+
+        try await scenario("A sign-in with a code: the code shows, a wrong pasted code fails in plain words, Try again works") {
+            let copilot = "aere.settings.agents.connectStatus.copilot"
+            XCTAssertEqual(agentValue(copilot, in: window), "signedOut")
+            press("aere.settings.agents.connect.copilot", in: window)
+            let (controller, panel) = try await signInSheet("choose")
+            XCTAssertEqual(controller.view.methodButtons.map(\.title), ["Sign in with a code instead"])
+            press("aere.agentSignIn.method.0", in: panel)
+            _ = try await signInSheet("waiting")
+            let filled = await waitUntil(timeout: 5) { self.sheetShows("aere.agentSignIn.code", panel) && self.sheetShows("aere.agentSignIn.openAgain", panel) }
+            XCTAssertTrue(filled, "\(controller.stage)")
+            XCTAssertEqual(sheetText("aere.agentSignIn.title", panel), "Finish in your browser")
+            XCTAssertEqual(sheetText("aere.agentSignIn.code", panel), "ABCD-1234")
+            XCTAssertTrue(sheetShows("aere.agentSignIn.paste", panel))
+            saveSnapshot(window: panel, "agent-sign-in-waiting-code")
+            press("aere.agentSignIn.openAgain", in: panel)
+            XCTAssertEqual(AgentSignInSheetController.openedURLs, [URL(string: "https://fake.example.test/oauth/authorize?client_id=fake&state=xyz")!])
+
+            let field = try XCTUnwrap(driver.findView(identifier: "aere.agentSignIn.paste", in: panel) as? NSTextField)
+            field.stringValue = "wrong"
+            press("aere.agentSignIn.sendCode", in: panel)
+            _ = try await signInSheet("failed")
+            XCTAssertEqual(sheetText("aere.agentSignIn.message", panel), "The sign-in didn't finish: That code didn't work.")
+            XCTAssertEqual((driver.findView(identifier: "aere.agentSignIn.cancel", in: panel) as? NSButton)?.title, "Close")
+
+            press("aere.agentSignIn.tryAgain", in: panel)
+            _ = try await signInSheet("choose")
+            press("aere.agentSignIn.method.0", in: panel)
+            _ = try await signInSheet("waiting")
+            let again = try XCTUnwrap(driver.findView(identifier: "aere.agentSignIn.paste", in: panel) as? NSTextField)
+            again.stringValue = "  good-code \n"
+            press("aere.agentSignIn.sendCode", in: panel)
+            _ = try await signInSheet("done")
+            XCTAssertEqual(sheetText("aere.agentSignIn.account", panel), "Fake Pro · you@example.test")
+            press("aere.agentSignIn.done", in: panel)
+            let ready = await waitUntil(timeout: 3) { AgentSignInSheetController.current == nil && self.agentValue(copilot, in: window) != "signedOut" }
+            XCTAssertTrue(ready)
+            XCTAssertTrue(AgentPaneSignInMemory.signedOutInSettings.isEmpty)
+        }
+
+        try await scenario("Cancel while waiting ends the agent's login program; the row stays signed out") {
+            try? FileManager.default.removeItem(at: copilotFolder.appendingPathComponent("signed-in"))
+            try? FileManager.default.removeItem(at: copilotFolder.appendingPathComponent("login.pid"))
+            AgentPaneSignInMemory.set(.copilot, needsSignIn: true)
+            var result: Bool?
+            AgentSignInSheetController.present(.copilot, in: window) { result = $0 }
+            let (_, panel) = try await signInSheet("choose")
+            press("aere.agentSignIn.method.0", in: panel)
+            _ = try await signInSheet("waiting")
+            let started = await waitUntil(timeout: 5) {
+                FileManager.default.fileExists(atPath: copilotFolder.appendingPathComponent("login.pid").path)
+            }
+            XCTAssertTrue(started)
+            let text = try String(contentsOf: copilotFolder.appendingPathComponent("login.pid"), encoding: .utf8)
+            let pid = try XCTUnwrap(pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+            press("aere.agentSignIn.cancel", in: panel)
+            let closed = await waitUntil(timeout: 3) { AgentSignInSheetController.current == nil }
+            XCTAssertTrue(closed)
+            XCTAssertEqual(result, false)
+            let gone = await waitUntil(timeout: 5) { kill(pid, 0) != 0 }
+            XCTAssertTrue(gone, "the hidden login program ended with the sheet")
+            XCTAssertTrue(AgentPaneSignInMemory.signedOutInSettings.contains(.copilot), "closing early doesn't count as signed in")
+        }
+
+        try await scenario("An agent that isn't set up says so in plain words") {
+            var result: Bool?
+            AgentSignInSheetController.present(.antigravity, in: window) { result = $0 }
+            let (_, panel) = try await signInSheet("failed")
+            XCTAssertEqual(sheetText("aere.agentSignIn.message", panel),
+                           "Antigravity isn't set up on this Mac yet. Set it up first, then sign in.")
+            saveSnapshot(window: panel, "agent-sign-in-not-set-up")
+            press("aere.agentSignIn.cancel", in: panel)
+            let closed = await waitUntil(timeout: 3) { AgentSignInSheetController.current == nil }
+            XCTAssertTrue(closed)
+            XCTAssertEqual(result, false)
+        }
+    }
+
+    /// Dark mode: the sheet's card, ink and text follow the appearance.
+    func testSignInSheetInDarkMode() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Dark"])
+        AgentSignInSheetController.resetForTests()
+        let launcher = FakePaneLauncher()
+        let folder = try signInFolder()
+        launcher.signInRoutes[.antigravity] = try fakeSignInRoute(folder, methods: "agent,terminal")
+        let saved = AgentPaneServices.launcher
+        AgentPaneServices.launcher = launcher
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                AgentSignInSheetController.current?.finish(signedIn: false)
+                AgentPaneServices.launcher = saved
+            }
+        }
+        let (window, _) = openAgentsSettings(dark: true)
+        AgentSignInSheetController.present(.antigravity, in: window) { _ in }
+        let (controller, panel) = try await signInSheet("choose")
+        XCTAssertEqual(controller.view.methodButtons.map(\.title), ["Continue with Fake", "Sign in with a code instead"])
+        XCTAssertTrue(controller.view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        saveSnapshot(window: panel, "agent-sign-in-choose-dark")
+        press("aere.agentSignIn.method.1", in: panel)
+        _ = try await signInSheet("waiting")
+        _ = await waitUntil(timeout: 5) { self.sheetShows("aere.agentSignIn.code", panel) }
+        XCTAssertTrue(sheetShows("aere.agentSignIn.hint", panel), "Antigravity explains Google's usual check")
+        saveSnapshot(window: panel, "agent-sign-in-waiting-dark")
+        press("aere.agentSignIn.cancel", in: panel)
+        let closed = await waitUntil(timeout: 3) { AgentSignInSheetController.current == nil }
+        XCTAssertTrue(closed)
     }
 }

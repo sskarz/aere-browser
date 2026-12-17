@@ -1,0 +1,298 @@
+//
+//  OpenCodeSignIn.swift
+//  AereAgentKit
+//
+//  (2026-12-16, agent sign-in without Terminal) OpenCode's own sign-in for provider accounts (a ChatGPT plan, GitHub
+//  Copilot, an OpenCode account…). `opencode auth login` is an interactive picker that needs a terminal, so Aere uses
+//  OpenCode's OWN local server instead, the one its desktop app and SDK use:
+//
+//    `opencode serve --hostname 127.0.0.1 --port 0` with a fresh random OPENCODE_SERVER_PASSWORD (HTTP Basic, user
+//    "opencode"), started only while the sign-in sheet is open and ended with it. It prints
+//    "server listening on http://127.0.0.1:<port>".
+//
+//      GET    /api/integration                                         the providers and how each signs in
+//      POST   /api/integration/{id}/connect/oauth {methodID, answer}   → {attemptID, url, instructions, mode auto|code, paste?}
+//      GET    /api/integration/{id}/connect/oauth/{attempt}            → {status: pending | complete | failed {message} | expired}
+//      POST   /api/integration/{id}/connect/oauth/{attempt}/complete   {code} (a code-based sign-in, or the pasted address)
+//      DELETE /api/integration/{id}/connect/oauth/{attempt}            Cancel
+//
+//  Only OAuth sign-ins are offered here: API keys stay in Settings' "Your own keys", which OpenCode already reads. Aere
+//  never calls /api/credential (it lists the stored secrets) or anything else, talks only to 127.0.0.1, and OpenCode
+//  keeps the sign-in in its own files. The integration API is marked experimental in OpenCode 2.5.1: an OpenCode that
+//  doesn't answer it gets "Update OpenCode" (`OpenCodeSignInError.unsupported`).
+//
+
+import Foundation
+import Security
+
+nonisolated public enum OpenCodeSignInError: Error, Equatable, Sendable {
+    /// This OpenCode doesn't have the sign-in API (too old).
+    case unsupported
+    /// OpenCode's server couldn't be started or didn't say where it listens.
+    case couldNotStart(String)
+    /// OpenCode answered something unexpected (or with an error).
+    case badResponse(String)
+}
+
+/// One provider OpenCode can sign in to with a browser.
+nonisolated public struct OpenCodeIntegration: Sendable, Equatable {
+    public var id: String
+    public var name: String
+    public var choices: [OpenCodeSignInChoice]
+    /// OpenCode already has a sign-in (not a key) for it.
+    public var signedIn: Bool
+}
+
+/// One browser sign-in of a provider, with the answers its form needs (its defaults, or the first option).
+nonisolated public struct OpenCodeSignInChoice: Sendable, Equatable {
+    public var integrationID: String
+    public var methodID: String
+    public var label: String
+    public var answer: [String: String]
+}
+
+/// A sign-in OpenCode started.
+nonisolated public struct OpenCodeSignInAttempt: Sendable, Equatable {
+    public enum Mode: Sendable, Equatable { case automatic, code }
+    public var integrationID: String
+    public var attemptID: String
+    public var url: URL
+    /// OpenCode's own words for the person ("Enter code ABCD-1234"), one line, or "".
+    public var instructions: String
+    public var mode: Mode
+    /// The browser's final address may be pasted back (an automatic sign-in whose callback can't be reached).
+    public var acceptsPaste: Bool
+}
+
+nonisolated public enum OpenCodeSignInStatus: Sendable, Equatable {
+    case pending, complete, failed(String), expired
+}
+
+/// OpenCode's local server for one sign-in sheet. `start()` first; `close()` ends it (always call it).
+nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
+    public static let startTimeout: TimeInterval = 20
+    public static let requestTimeout: TimeInterval = 20
+
+    private let process = AgentChatProcess()
+    private let launch: AgentChatLaunch
+    private let password: String
+    private let session: URLSession
+    private let lock = NSLock()
+    private var base: URL?
+    private var drain: Task<Void, Never>?
+
+    /// `program` is OpenCode (the copy the chat would run), with `environment` (the person's, as for the chat).
+    public init(program: URL, environment: [String: String], workingDirectory: URL?) {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        password = Data(bytes).base64EncodedString().replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "=", with: "")
+        var env = environment
+        env["OPENCODE_SERVER_PASSWORD"] = password
+        env["OPENCODE_SERVER_USERNAME"] = nil
+        launch = AgentChatLaunch(protocolKind: .acp, executable: program, arguments: ["serve", "--hostname", "127.0.0.1", "--port", "0"],
+                                 environment: env, workingDirectory: workingDirectory)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = Self.requestTimeout
+        configuration.connectionProxyDictionary = [:]   // 127.0.0.1 only: never through a proxy
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        session = URLSession(configuration: configuration)
+    }
+
+    deinit { session.invalidateAndCancel() }
+
+    /// Starts the server and waits until it says where it listens (127.0.0.1 only).
+    public func start() async throws {
+        do {
+            try process.start(launch)
+        } catch {
+            throw OpenCodeSignInError.couldNotStart("OpenCode couldn't be started.")
+        }
+        let items = process.items
+        let found: URL? = await withTaskGroup(of: URL?.self) { group in
+            group.addTask {
+                for await item in items {
+                    switch item {
+                    case .line(let data):
+                        if let url = Self.listeningAddress(in: String(decoding: data, as: UTF8.self)) { return url }
+                    case .oversize: continue
+                    case .exited: return nil
+                    }
+                }
+                return nil
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(Self.startTimeout))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+        guard let found else {
+            await close()
+            throw OpenCodeSignInError.couldNotStart("OpenCode didn't start its sign-in service.")
+        }
+        lock.withLock { base = found }
+        // The rest of what it prints is read and dropped (a full pipe would stall it).
+        drain = Task.detached { for await _ in items {} }
+    }
+
+    public func close() async {
+        session.invalidateAndCancel()
+        await process.close()
+        drain?.cancel()
+    }
+
+    /// "server listening on http://127.0.0.1:4096" → that address (any other host is refused).
+    public static func listeningAddress(in line: String) -> URL? {
+        guard line.lowercased().contains("listening"), let url = AgentLoginCommand.address(in: line),
+              url.scheme == "http", url.host == "127.0.0.1", let port = url.port, port > 0 else { return nil }
+        return URL(string: "http://127.0.0.1:\(port)")
+    }
+
+    // MARK: Questions
+
+    /// The providers with a browser sign-in, by name.
+    public func integrations() async throws -> [OpenCodeIntegration] {
+        let data = try await send("GET", ["api", "integration"])
+        guard let list = data as? [[String: Any]] else { throw OpenCodeSignInError.badResponse("OpenCode's provider list wasn't readable.") }
+        return Self.integrations(list)
+    }
+
+    public func begin(_ choice: OpenCodeSignInChoice) async throws -> OpenCodeSignInAttempt {
+        var body: [String: Any] = ["methodID": choice.methodID]
+        if !choice.answer.isEmpty { body["answer"] = choice.answer }
+        let data = try await send("POST", ["api", "integration", choice.integrationID, "connect", "oauth"], body: body)
+        guard let attempt = Self.attempt(data as? [String: Any], integrationID: choice.integrationID) else {
+            throw OpenCodeSignInError.badResponse("OpenCode didn't give a sign-in address.")
+        }
+        return attempt
+    }
+
+    public func status(_ attempt: OpenCodeSignInAttempt) async throws -> OpenCodeSignInStatus {
+        let data = try await send("GET", ["api", "integration", attempt.integrationID, "connect", "oauth", attempt.attemptID])
+        return Self.status(data as? [String: Any])
+    }
+
+    /// Hands OpenCode the code (or the browser's address) the person pasted.
+    public func complete(_ attempt: OpenCodeSignInAttempt, code: String) async throws {
+        _ = try await send("POST", ["api", "integration", attempt.integrationID, "connect", "oauth", attempt.attemptID, "complete"],
+                           body: ["code": code])
+    }
+
+    public func cancel(_ attempt: OpenCodeSignInAttempt) async {
+        _ = try? await send("DELETE", ["api", "integration", attempt.integrationID, "connect", "oauth", attempt.attemptID])
+    }
+
+    // MARK: HTTP
+
+    /// Only these path segments exist; anything else (ids included) must be plain letters, digits, dot, dash, underscore.
+    static func isSafeSegment(_ text: String) -> Bool {
+        !text.isEmpty && text.count <= 200 && text != "." && text != ".."
+            && text.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)) }
+    }
+
+    /// One request; the answer's `data` member (or nil for 204). Never sent anywhere but the server's 127.0.0.1 port.
+    private func send(_ method: String, _ segments: [String], body: [String: Any]? = nil) async throws -> Any? {
+        guard segments.first == "api", segments.count >= 2, segments[1] == "integration", segments.allSatisfy(Self.isSafeSegment),
+              let base = lock.withLock({ base }) else {
+            throw OpenCodeSignInError.badResponse("Aere refused an unexpected request.")
+        }
+        var url = base
+        for segment in segments { url.appendPathComponent(segment) }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Basic " + Data("opencode:\(password)".utf8).base64EncodedString(), forHTTPHeaderField: "Authorization")
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch is CancellationError {
+            throw AgentSignInError.cancelled
+        } catch let error as URLError where error.code == .cancelled {
+            throw AgentSignInError.cancelled
+        } catch {
+            throw OpenCodeSignInError.badResponse("OpenCode's sign-in service didn't answer.")
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 204 { return nil }
+        let object = data.count <= 8 * 1024 * 1024 ? try? JSONSerialization.jsonObject(with: data) : nil
+        guard (200..<300).contains(status) else {
+            // A route this OpenCode doesn't have (its web app answers 404 or HTML) = too old for this sign-in.
+            if status == 404 || status == 405 || object == nil { throw OpenCodeSignInError.unsupported }
+            let message = ((object as? [String: Any])?["message"] as? String).map(AgentChatText.line) ?? "HTTP \(status)"
+            throw OpenCodeSignInError.badResponse(String(message.prefix(200)))
+        }
+        guard let wrapper = object as? [String: Any] else { throw OpenCodeSignInError.unsupported }
+        return wrapper["data"]
+    }
+
+    // MARK: Reading the answers
+
+    /// The providers that have at least one OAuth method whose form Aere can answer, by name.
+    public static func integrations(_ list: [[String: Any]]) -> [OpenCodeIntegration] {
+        var result: [OpenCodeIntegration] = []
+        for entry in list.prefix(2000) {
+            guard let id = entry["id"] as? String, isSafeSegment(id) else { continue }
+            let name = String(AgentChatText.line((entry["name"] as? String) ?? id).prefix(80))
+            var choices: [OpenCodeSignInChoice] = []
+            for method in (entry["methods"] as? [[String: Any]]) ?? [] where method["type"] as? String == "oauth" {
+                guard let methodID = method["id"] as? String, isSafeSegment(methodID),
+                      let answer = answer(for: method["form"]) else { continue }
+                let label = String(AgentChatText.line((method["label"] as? String) ?? name).prefix(80))
+                choices.append(OpenCodeSignInChoice(integrationID: id, methodID: methodID, label: label, answer: answer))
+            }
+            guard !choices.isEmpty else { continue }
+            let connections = (entry["connections"] as? [[String: Any]]) ?? []
+            let signedIn = connections.contains { $0["type"] as? String == "credential" && $0["method"] as? String == "oauth" }
+            result.append(OpenCodeIntegration(id: id, name: name.isEmpty ? id : name, choices: choices, signedIn: signedIn))
+        }
+        return result.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// The answers a method's form needs: each field's default, else its first option; nil when a required field has
+    /// neither (Aere doesn't ask for typed answers here).
+    static func answer(for form: Any?) -> [String: String]? {
+        guard let fields = form as? [[String: Any]] else { return [:] }
+        var answer: [String: String] = [:]
+        for field in fields {
+            guard let key = field["key"] as? String, !key.isEmpty else { continue }
+            if let value = field["default"] as? String {
+                answer[key] = value
+            } else if let first = (field["options"] as? [[String: Any]])?.first?["value"] as? String {
+                answer[key] = first
+            } else if field["required"] as? Bool == true {
+                return nil
+            }
+        }
+        return answer
+    }
+
+    static func attempt(_ object: [String: Any]?, integrationID: String) -> OpenCodeSignInAttempt? {
+        guard let object, let attemptID = object["attemptID"] as? String, isSafeSegment(attemptID),
+              let text = object["url"] as? String, let url = URL(string: text),
+              let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http", url.host?.isEmpty == false else { return nil }
+        let instructions = String(AgentChatText.line((object["instructions"] as? String) ?? "").prefix(300))
+        let mode: OpenCodeSignInAttempt.Mode = object["mode"] as? String == "code" ? .code : .automatic
+        return OpenCodeSignInAttempt(integrationID: integrationID, attemptID: attemptID, url: url, instructions: instructions,
+                                     mode: mode, acceptsPaste: object["paste"] as? Bool == true)
+    }
+
+    static func status(_ object: [String: Any]?) -> OpenCodeSignInStatus {
+        switch object?["status"] as? String {
+        case "complete"?: return .complete
+        case "failed"?:
+            let message = AgentChatText.line((object?["message"] as? String) ?? "")
+            return .failed(message.isEmpty ? "The sign-in didn't finish." : String(message.prefix(200)))
+        case "expired"?: return .expired
+        default: return .pending
+        }
+    }
+}

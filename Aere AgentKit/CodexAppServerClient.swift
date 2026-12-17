@@ -159,7 +159,7 @@ public actor CodexAppServerClient: AgentChatClient {
             signedInWithChatGPT = ((account["account"] as? [String: Any])?["type"] as? String) == "chatgpt"
             if account["account"] == nil || account["account"] is NSNull {
                 await close()  // (#1718)
-                throw AgentChatError.notSignedIn("Codex isn't signed in. Sign in under Settings ▸ AI Agents (ChatGPT plan), or run codex login in Terminal.")
+                throw AgentChatError.notSignedIn("Codex isn't signed in. Sign in under Settings ▸ AI Agents (ChatGPT plan).")
             }
         }
         // (Inkwell) A ChatGPT plan's limits, asked once in the background; Codex pushes changes after each turn. An API key

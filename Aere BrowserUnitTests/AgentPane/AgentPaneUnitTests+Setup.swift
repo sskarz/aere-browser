@@ -195,26 +195,4 @@ extension AgentPaneUnitTests {
         let args = try String(contentsOf: root.appendingPathComponent("npm-args.txt"), encoding: .utf8)
         XCTAssertTrue(args.contains("@openai/codex@"), args)
     }
-
-    /// Sign-in for an agent Aere installed opens its own program in Terminal (through a script in Aere's folder).
-    func testSignInCommandsPointAtAereOwnPrograms() throws {
-        let root = try adapterRoot()
-        XCTAssertNil(AgentAdapterInstaller.signInCommand(.codex), "nothing installed, nothing to open")
-        XCTAssertNil(AgentAdapterInstaller.signInCommand(.antigravity), "no Antigravity anywhere, nothing to open")
-        let bin = root.appendingPathComponent("node_modules/.bin", isDirectory: true)
-        let sdk = root.appendingPathComponent("node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64", isDirectory: true)
-        for folder in [bin, sdk] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-        for file in [bin.appendingPathComponent("codex"), bin.appendingPathComponent("copilot"), sdk.appendingPathComponent("claude")] {
-            try "#!/bin/sh\n".write(to: file, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
-        }
-        XCTAssertEqual(AgentAdapterInstaller.signInCommand(.codex), [bin.appendingPathComponent("codex").path, "login"])
-        XCTAssertEqual(AgentAdapterInstaller.signInCommand(.copilot), [bin.appendingPathComponent("copilot").path])
-        XCTAssertEqual(AgentAdapterInstaller.signInCommand(.claude), [sdk.appendingPathComponent("claude").path])
-        var opened: [(AgentPaneAgentKind, [String])] = []
-        AgentAdapterInstaller.signInOpener = { opened.append(($0, $1)); return true }
-        addTeardownBlock { MainActor.assumeIsolated { AgentAdapterInstaller.signInOpener = nil } }
-        XCTAssertTrue(AgentAdapterInstaller.openSignIn(.codex, displayName: "Codex", loginPath: nil))
-        XCTAssertEqual(opened.first?.1.last, "login")
-    }
 }

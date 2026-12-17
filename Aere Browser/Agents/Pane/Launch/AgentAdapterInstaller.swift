@@ -20,7 +20,7 @@
 //      pinned to a reviewed version; Antigravity (which replaced the deprecated Gemini CLI) installs with one press
 //      from Google's own checksum-pinned build (`AgentAntigravityRuntime`);
 //    - Claude Code's adapter brings Claude Code itself (its SDK ships the `claude` program), so it installs even on a Mac
-//      without Claude Code; signing in then opens in Terminal (`signInCommand`).
+//      without Claude Code; signing in happens in Aere's sign-in sheet (`AgentSignInSheetController`).
 //
 //  Each install is `npm install --prefix <that folder> --ignore-scripts --no-audit --no-fund <package>@<pinned version>`,
 //  run with the chosen Node first on PATH, and only when the user asks (a press, or finishing onboarding with agents on).
@@ -202,61 +202,4 @@ nonisolated enum AgentAdapterInstaller {
         progress("\(package.displayName) is set up.")
         return path
     }
-
-    // MARK: Signing in
-
-    /// What to run in Terminal so the person can sign in to an agent Aere installed, or nil when Aere didn't install it
-    /// (the person's own copy: they know it). Antigravity is the exception: `agy login` for whichever copy is used.
-    static func signInCommand(_ kind: AgentPaneAgentKind, detection: AgentDetection? = nil) -> [String]? {
-        switch kind {
-        case .claude:
-            // The `claude` program that came with the adapter's SDK (its platform package).
-            let base = root.appendingPathComponent("node_modules/@anthropic-ai", isDirectory: true)
-            let names = (try? FileManager.default.contentsOfDirectory(atPath: base.path)) ?? []
-            for name in names.sorted() where name.hasPrefix("claude-agent-sdk-darwin") {
-                let program = base.appendingPathComponent(name).appendingPathComponent("claude").path
-                if FileManager.default.isExecutableFile(atPath: program) { return [program] }
-            }
-            return nil
-        case .codex: return installedProgram("codex").map { [$0, "login"] }
-        case .copilot: return installedProgram("copilot").map { [$0] }
-        case .antigravity: return AgentAntigravityRuntime.signInCommand(detection)
-        case .opencode: return AgentOpenCodeRuntime.signInCommand(detection)
-        }
-    }
-
-    /// Writes a small script into Aere's folder that runs `command` with Aere's PATH, and opens it in Terminal. Returns
-    /// false when it couldn't. Nothing is installed or changed by this; the person signs in with the agent's own steps.
-    @MainActor
-    static func openSignIn(_ kind: AgentPaneAgentKind, displayName: String, loginPath: String?,
-                           detection: AgentDetection? = nil) -> Bool {
-        guard let command = signInCommand(kind, detection: detection) else { return false }
-        if let hook = signInOpener { return hook(kind, command) }
-        let folder = root.appendingPathComponent("Sign In", isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let script = folder.appendingPathComponent("Sign in to \(displayName).command")
-        func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-        let text = """
-        #!/bin/zsh
-        # Opened by Aere Browser so you can sign in to \(displayName). Close this window when you're done.
-        export PATH=\(quoted(pathForAereProgram(loginPath: loginPath)))
-        cd "$HOME"
-        echo "Sign in to \(displayName) below, then close this window and go back to Aere."
-        echo
-        exec \(command.map(quoted).joined(separator: " "))
-
-        """
-        do {
-            try text.write(to: script, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
-        } catch {
-            return false
-        }
-        let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
-        NSWorkspace.shared.open([script], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
-        return true
-    }
-
-    /// (Tests) Answers instead of opening Terminal.
-    @MainActor static var signInOpener: ((AgentPaneAgentKind, [String]) -> Bool)?
 }

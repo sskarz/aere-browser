@@ -80,6 +80,7 @@ _OAUTH_TOKEN | environment variable ending
 _SECRET_KEY | environment variable ending
 _artifact | an agent tool's name
 _custom | an agent question's own answer
+_key | ending of an agent's sign-in method id
 _meta | agent protocol field
 _encoding | tracking parameter
 _gl | tracking parameter

@@ -74,7 +74,6 @@ extension AgentPaneUnitTests {
         let (archive, hash) = try fakeOpenCodeArchive()
         AgentOpenCodeRuntime.sourceOverride = .init(url: archive, sha256: hash)
         XCTAssertNil(AgentOpenCodeRuntime.installedProgram())
-        XCTAssertNil(AgentAdapterInstaller.signInCommand(.opencode), "nothing to sign in with yet")
 
         let lines = OpenCodeLines()
         let path = try await AgentAdapterInstaller.install(.opencode, loginPath: "/nonexistent-folder", progress: { lines.add($0) })
@@ -94,7 +93,6 @@ extension AgentPaneUnitTests {
         let own = AgentDetection(programs: [AgentDetectedProgram(name: "opencode", path: "/opt/homebrew/bin/opencode", version: nil, versionTimedOut: false)],
                                  loginPath: nil, shellProblem: nil)
         XCTAssertEqual(AgentOpenCodeRuntime.programPath(own), "/opt/homebrew/bin/opencode")
-        XCTAssertEqual(AgentAdapterInstaller.signInCommand(.opencode), [path, "auth", "login"])
 
         let again = try await AgentAdapterInstaller.install(.opencode, loginPath: nil)
         XCTAssertEqual(again, path, "installing again replaces the copy in place")

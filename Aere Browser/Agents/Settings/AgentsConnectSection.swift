@@ -49,7 +49,8 @@
 //
 //  (Nightly review, 2026-12-14) An agent the Agent pane found signed out says "Signed out · sign in to use it" (value
 //  `signedOut`) and its button (`aere.settings.agents.connect.<agent>`) reads "Sign in…": it opens the agent's own
-//  sign-in in Terminal (`AgentPaneLaunching.openSignIn`), or says how to sign in when that's the person's own copy.
+//  sign-in in Aere's sign-in sheet (`AgentSignInSheetController`, 2026-12-16), whichever copy of the agent it is. Nothing
+//  opens Terminal any more.
 //
 
 import AppKit
@@ -341,26 +342,18 @@ final class AgentsConnectSection: AgentsSectionView {
         }
     }
 
-    /// (Nightly review) "Sign in…" on an agent the Agent pane found signed out: its own sign-in opens in Terminal (what
-    /// the pane did before the redesign), or, for the person's own copy, a line says how to sign in. The pane offers
-    /// the agent again either way.
+    /// (Nightly review; 2026-12-16 sheet) "Sign in…" on an agent the Agent pane found signed out: the agent's own sign-in
+    /// in Aere's sign-in sheet (`AgentSignInSheetController`), never in Terminal. The pane offers the agent again either way;
+    /// a sign-in that finished says so in the message line.
     private func signIn(_ agent: AereAgent) {
-        guard agentsOn, working == nil else { return }
-        AgentPaneSignInMemory.set(agent.paneKind, needsSignIn: false)
-        let opened = AgentPaneServices.launcher?.openSignIn(agent.paneKind) ?? false
-        setMessage(opened ? "Sign in to \(agent.displayName) in the Terminal window that opened, then start a new chat."
-                          : Self.signInByHand(agent))
-        render()
-    }
-
-    /// How to sign in when Aere has nothing to open (the person's own copy of the agent).
-    static func signInByHand(_ agent: AereAgent) -> String {
-        switch agent {
-        case .codex: return "Sign in with ChatGPT below, then start a new chat."
-        case .claudeCode: return "Open Terminal, type claude and sign in there, then start a new chat."
-        case .copilot: return "Open Terminal, type copilot and sign in there, then start a new chat."
-        case .antigravity: return "Open Terminal, type agy login and sign in there, then start a new chat."
-        case .opencode: return "Open Terminal, type opencode auth login and sign in there, then start a new chat."
+        guard agentsOn, working == nil, let window else { return }
+        setMessage("")
+        AgentSignInSheetController.present(agent.paneKind, in: window) { [weak self] signedIn in
+            guard let self else { return }
+            // Only a finished sign-in clears "Signed out": closing the sheet early leaves the row as it was.
+            if signedIn { AgentPaneSignInMemory.set(agent.paneKind, needsSignIn: false) }
+            self.setMessage(signedIn ? "You're signed in to \(agent.displayName). Start a new chat with it." : "")
+            self.render()
         }
     }
 

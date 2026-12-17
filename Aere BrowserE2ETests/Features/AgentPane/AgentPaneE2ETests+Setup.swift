@@ -20,7 +20,6 @@ extension AgentPaneE2ETests {
             AgentPaneAgentChoice(kind: .copilot, displayName: "GitHub Copilot", isAvailable: true, unavailableReason: nil, models: []),
         ]
         rig.launcher.signedOut = [.copilot]
-        rig.launcher.signInOpens = true
         var opened = 0
         AgentPaneController.testOpensSettings = { opened += 1 }
         let (controller, window) = try paneWindow()
@@ -32,7 +31,8 @@ extension AgentPaneE2ETests {
             return false
         }
         XCTAssertTrue(failed, "\(String(describing: panes.chat?.phase))")
-        XCTAssertEqual(rig.launcher.signIns, [], "nothing opens Terminal")
+        XCTAssertEqual(rig.launcher.signIns, [], "the pane never signs anyone in")
+        XCTAssertNil(AgentSignInSheetController.current)
         XCTAssertTrue(paneTranscriptText(controller).contains("GitHub Copilot isn't signed in. Sign in from Settings ▸ AI Agents"),
                       paneTranscriptText(controller))
         let entry = try XCTUnwrap(panes.chat?.entries.last)

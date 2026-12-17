@@ -53,10 +53,11 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(plan.arguments, ["acp"], "only what starting ACP needs: no flags that change how OpenCode behaves")
         XCTAssertNil(plan.keyVariable)
         XCTAssertEqual(plan.protocolKind, .acp)
-        // Its provider sign-in is OpenCode's own picker.
-        let own = AgentDetection(programs: [AgentDetectedProgram(name: "opencode", path: opencode.path, version: nil, versionTimedOut: false)],
-                                 loginPath: nil, shellProblem: nil)
-        XCTAssertEqual(AgentAdapterInstaller.signInCommand(.opencode, detection: own), [opencode.path, "auth", "login"])
+        // Its provider sign-in is OpenCode's own local sign-in service, from the same program (the sign-in sheet).
+        guard case .openCode(let program, _, _)? = await AgentPaneLauncher.shared.signInRoute(.opencode) else {
+            return XCTFail("OpenCode signs in through its own service")
+        }
+        XCTAssertEqual(program.path, opencode.path)
 
         environment.alsoSearched = []
         AgentSettingsHooks.detectorEnvironment = environment

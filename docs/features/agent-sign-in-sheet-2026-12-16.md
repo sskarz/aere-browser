@@ -1,0 +1,39 @@
+# Agent sign-in without Terminal (2026-12-16)
+
+Settings ▸ AI Agents ▸ "Sign in…" used to write `Sign in to <Agent>.command` and open it in Terminal. To a person that
+looked like something running behind their back. Now it opens a **sign-in sheet** on the Settings window. The sheet uses
+each agent's OWN sign-in, unmodified, out of sight:
+
+| Agent | How the sheet signs it in | Where the agent keeps it |
+|---|---|---|
+| Antigravity (`agy`) | ACP `initialize` lists `oauth-personal` "Continue with Google": `authenticate`; agy opens its own page, then Google's | agy's own files |
+| Claude Code (`claude-agent-acp`) | ACP lists `claude-ai-login` / `console-login` as `type: "terminal"` (only when the client says `auth.terminal: true`): Aere runs the adapter with those args hidden; it prints the address, opens the browser and takes a pasted code on stdin | Claude Code's own Keychain item / config |
+| GitHub Copilot (`copilot --acp`) | ACP lists `copilot-login` with `_meta["terminal-auth"] {command, args: ["login"]}`: `copilot login` hidden (browser flow) | Keychain (`copilot-cli`) |
+| Codex | `codex app-server` `account/login/start {type: chatgpt}` (as the "ChatGPT plan" line) | `~/.codex` |
+| OpenCode | `opencode serve --hostname 127.0.0.1 --port 0` with a random `OPENCODE_SERVER_PASSWORD`; `/api/integration/{id}/connect/oauth` per provider | OpenCode's own files |
+
+Stages (the sheet's accessibility value): `asking` → `choose` (one button per way the agent offers; API-key methods left
+out, "Sign in with a code instead" last) → `waiting` ("Finish in your browser", the one-time code when the program
+printed one, "Open the sign-in page", a box for a code the page gives) → `done` (the account from ACP `auth/status`) or
+`failed` (the agent's own words + Try again). Cancel / Esc ends what the sheet started (the agent, its login program,
+OpenCode's server). Only a finished sign-in clears the row's "Signed out".
+
+## Rules
+
+- Aere never reads, copies or stores an agent's sign-in. It reads only the address, the code and the exit status of a
+  login program, and the output is never logged.
+- A terminal method's `env` is never applied. An older `_meta["terminal-auth"]` command must be an absolute path to a program.
+- OpenCode: only `/api/integration…` routes on 127.0.0.1 (never `/api/credential`, which lists secrets); ids are checked
+  segment by segment. The API is marked experimental in OpenCode 2.5.1; an OpenCode without it gets "Update OpenCode".
+- Antigravity terms §6: third-party UI over ACP with the unmodified agy and its own Google sign-in is allowed; token
+  reuse is not. Google's "Make sure that you downloaded this app from Google" page is Google's usual check for agy.
+
+## Code and tests
+
+- `Aere AgentKit/AgentSignIn.swift` (`AgentACPSignIn`, `AgentLoginCommand`), `Aere AgentKit/OpenCodeSignIn.swift`.
+- `Aere Browser/Agents/Settings/AgentSignInSheet.swift` (controller + view), `AgentPaneLaunching.signInRoute`.
+- Fake: `Aere BrowserE2ETests/Features/AgentPane/AgentSignInFakeAgent.py` (ACP methods, a login program, an OpenCode server).
+- Unit: `AgentSignInUnitTests`. E2E: `AgentSettingsE2ETests+SignIn.swift`.
+- Real sign-ins in play-tests: Debug builds honour `AERE_PLAYTEST_AGENT_HOME=/tmp/...` (HOME, `CLAUDE_CONFIG_DIR`,
+  `CODEX_HOME` and XDG folders for the agent), so a play-test can sign out and in without touching the Mac's own accounts.
+  Copilot keeps its token in the login Keychain, which a different HOME doesn't separate.

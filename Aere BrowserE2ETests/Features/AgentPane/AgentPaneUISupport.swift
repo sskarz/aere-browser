@@ -481,13 +481,13 @@ final class FakePaneLauncher: AgentPaneLaunching {
     var choiceAfterSetUp: [AgentPaneAgentKind: AgentPaneAgentChoice] = [:]
     /// Progress lines a setup reports, one at a time during its delay.
     var progressLines: [String] = []
-    /// Sign-ins asked for, and whether one opens.
+    /// Sign-in sheets that asked how to reach an agent, and the routes they get (none: "isn't set up on this Mac yet").
     private(set) var signIns: [AgentPaneAgentKind] = []
-    var signInOpens = false
+    var signInRoutes: [AgentPaneAgentKind: AgentSignInRoute] = [:]
 
-    func openSignIn(_ kind: AgentPaneAgentKind) -> Bool {
+    func signInRoute(_ kind: AgentPaneAgentKind) async -> AgentSignInRoute? {
         signIns.append(kind)
-        return signInOpens
+        return signInRoutes[kind]
     }
 
     func setUp(_ kind: AgentPaneAgentKind) async throws {

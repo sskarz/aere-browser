@@ -89,7 +89,6 @@ extension AgentPaneUnitTests {
         let (archive, hash) = try fakeAntigravityArchive()
         AgentAntigravityRuntime.sourceOverride = .init(url: archive, sha256: hash)
         XCTAssertNil(AgentAntigravityRuntime.installedProgram())
-        XCTAssertNil(AgentAdapterInstaller.signInCommand(.antigravity), "nothing to sign in to yet")
 
         let lines = AgyLines()
         let path = try await AgentAdapterInstaller.install(.antigravity, loginPath: "/nonexistent-folder", progress: { lines.add($0) })
@@ -103,13 +102,12 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(lines.all.contains { $0.hasPrefix("Checking the Antigravity download") }, "\(lines.all)")
         XCTAssertEqual(lines.all.last, "Antigravity is set up.")
 
-        // The person's own `agy` wins; else Aere's copy, which signs in with `login`.
+        // The person's own `agy` wins; else Aere's copy.
         let none = AgentDetection(programs: [], loginPath: nil, shellProblem: nil)
         XCTAssertEqual(AgentAntigravityRuntime.programPath(none), path)
         let own = AgentDetection(programs: [AgentDetectedProgram(name: "agy", path: "/opt/homebrew/bin/agy", version: nil, versionTimedOut: false)],
                                  loginPath: nil, shellProblem: nil)
         XCTAssertEqual(AgentAntigravityRuntime.programPath(own), "/opt/homebrew/bin/agy")
-        XCTAssertEqual(AgentAdapterInstaller.signInCommand(.antigravity), [path, "login"])
 
         // Installing again replaces the copy in place (one file, same path).
         let again = try await AgentAdapterInstaller.install(.antigravity, loginPath: nil)

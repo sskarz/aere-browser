@@ -56,10 +56,13 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(plan.arguments, ["acp"], "only what starting ACP needs: no flags that change how Antigravity behaves")
         XCTAssertNil(plan.keyVariable, "Antigravity signs in with Google itself: no key")
         XCTAssertEqual(plan.protocolKind, .acp)
-        // Signing in is `agy login`, for the person's own copy too (they may never have signed in).
-        XCTAssertEqual(AgentAdapterInstaller.signInCommand(.antigravity, detection: AgentDetection(
-            programs: [AgentDetectedProgram(name: "agy", path: agy.path, version: nil, versionTimedOut: false)],
-            loginPath: nil, shellProblem: nil)), [agy.path, "login"])
+        // Signing in asks that same program over ACP (the sign-in sheet), for the person's own copy too: never Terminal.
+        guard case .acp(let signIn)? = await AgentPaneLauncher.shared.signInRoute(.antigravity) else {
+            return XCTFail("Antigravity signs in over ACP")
+        }
+        XCTAssertEqual(signIn.executable.path, agy.path)
+        XCTAssertEqual(signIn.arguments, plan.arguments)
+        XCTAssertEqual(signIn.workingDirectory?.path, NSHomeDirectory())
 
         // Not found anywhere: one press installs it.
         environment.alsoSearched = []
