@@ -163,6 +163,18 @@ enum ProjectInbox {
             scheduleDelivery(project, after: .seconds(1))
             return
         }
+        // (2026-12-16) It reported `done`: resolved once the turn ended well with nothing waiting for the person (after
+        // this turn of the main actor, so what follows here still sees the chat).
+        if chat.resolvesWhenTurnEnds {
+            chat.resolvesWhenTurnEnds = false
+            if outcome == .finished, background != .running {
+                Task { @MainActor [weak chat] in
+                    guard let chat, chat.phase == .ready, chat.pendingPermission == nil, !chat.isBusy,
+                          chat.queuedMessages.isEmpty, let owner = ProjectSpaces.controller(of: chat) else { return }
+                    owner.resolveThread(chat, note: ProjectThreadResolving.markedDone)
+                }
+            }
+        }
         // The person pressed Stop: they know. A report already said it.
         // (Review) Away and quiet now is worth one notification even when the last turn reported (the usual case).
         guard outcome != .stopped, !chat.reportedThisTurn else { awayDigestIfQuiet(project); return }
