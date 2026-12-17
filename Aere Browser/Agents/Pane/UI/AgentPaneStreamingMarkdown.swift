@@ -23,18 +23,48 @@ import Foundation
 
 nonisolated enum AgentPaneStreamingMarkdown {
     /// `text` as it should be drawn while more of it is still coming.
+    ///
+    /// (Perf, n6) It runs on every reveal frame (60 a second) over the whole answer so far. Only the end of the text is
+    /// split into lines (the last few lines are all the rules look at); the lines above are only scanned, byte by byte,
+    /// for code fences (`openFence(in:)`). The result is the same as splitting the whole text into lines and joining them
+    /// again: a slice of the text up to a line break is that join.
     static func settled(_ text: String) -> String {
         guard !text.isEmpty else { return text }
-        var lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
-        // The unfinished line ("" when the text ends with a line break).
-        let partial = lines.removeLast()
-        let openFence = openFence(in: lines)
+        // (A "\r" is rare: only a text with one is copied.)
+        let source = text.utf8.contains(13) ? text.replacingOccurrences(of: "\r\n", with: "\n") : text
+        let bytes = source.utf8
+        // Where the unfinished line starts ("" when the text ends with a line break). A line break is always a
+        // character boundary once "\r\n" is gone.
+        let partialStart = bytes.lastIndex(of: 10).map { bytes.index(after: $0) } ?? bytes.startIndex
+        let partial = String(source[partialStart...])
+        // The complete lines: all of them for the fences, the last `tailLines` of them as lines.
+        let complete = source[..<partialStart]
+        var starts: [String.Index] = []
+        if partialStart > bytes.startIndex {
+            var end = bytes.index(before: partialStart)
+            while starts.count < tailLines {
+                let start = bytes[..<end].lastIndex(of: 10).map { bytes.index(after: $0) } ?? bytes.startIndex
+                starts.append(start)
+                if start == bytes.startIndex { break }
+                end = bytes.index(before: start)
+            }
+            starts.reverse()
+        }
+        // The last complete lines, oldest first (`lines[i]` starts at `starts[i]`).
+        var lines: [String] = []
+        lines.reserveCapacity(starts.count)
+        for (i, start) in starts.enumerated() {
+            let end = i + 1 < starts.count ? bytes.index(before: starts[i + 1]) : bytes.index(before: partialStart)
+            lines.append(String(source[start..<end]))
+        }
+        /// The text before the line `index` of `lines` (all of the complete lines for `lines.count`).
+        func upTo(_ index: Int) -> String { String(source[..<(index < starts.count ? starts[index] : partialStart)]) }
 
-        if let fence = openFence {
+        if let fence = openFence(in: complete) {
             // Code streams as it comes; only a line that may be the closing fence waits.
             let trimmed = partial.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty, let mark = fence.first, trimmed.allSatisfy({ $0 == mark }) {
-                return lines.joined(separator: "\n") + "\n"
+                return String(complete)
             }
             return text
         }
@@ -44,27 +74,29 @@ nonisolated enum AgentPaneStreamingMarkdown {
         if holdsBack(partial, after: previous, before: before) {
             // A table's header row waits for its separator.
             if let previous, isTableHeaderCandidate(previous, before: before) {
-                lines.removeLast()
+                return upTo(lines.count - 1)
             }
-            return lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
+            return String(complete)
         }
         if partial.isEmpty {
             if let previous, isTableHeaderCandidate(previous, before: before) {
-                lines.removeLast()
-                return lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
+                return upTo(lines.count - 1)
             }
             return text
         }
         // Bold or italic opened on an earlier line of the same paragraph (agents that wrap their lines) is closed
-        // too: the parser joins a paragraph's lines before styling them.
+        // too: the parser joins a paragraph's lines before styling them. (At most 40 lines back: `tailLines` is more,
+        // so stopping at the first of `lines` is stopping at the top of the text.)
         var start = lines.count
         if isParagraphLine(partial) {
             while start > 0, lines.count - start < 40, isParagraphLine(lines[start - 1]) { start -= 1 }
         }
-        let head = start == 0 ? "" : lines[..<start].joined(separator: "\n") + "\n"
-        let paragraph = (lines[start...] + [partial]).joined(separator: "\n")
-        return head + closingInline(paragraph)
+        let from = start < starts.count ? starts[start] : partialStart
+        return String(source[..<from]) + closingInline(String(source[from...]))
     }
+
+    /// How many complete lines `settled` looks at (the paragraph rule goes 40 back; the others 2).
+    private static let tailLines = 42
 
     /// A line that continues a plain paragraph (not blank, not a block of its own).
     private static func isParagraphLine(_ line: String) -> Bool {
@@ -79,19 +111,41 @@ nonisolated enum AgentPaneStreamingMarkdown {
 
     // MARK: Blocks
 
-    /// The fence still open after `lines` (complete lines), as `AgentPaneMarkdownParser` reads fences.
-    private static func openFence(in lines: [String]) -> String? {
+    /// The fence still open after `text` (complete lines, each ending with a line break), as `AgentPaneMarkdownParser`
+    /// reads fences.
+    ///
+    /// (Perf, n6) A line whose first character after spaces and tabs is plain ASCII and can't start (or close) a fence
+    /// is skipped without making a string of it; any other line goes through the same test as before.
+    private static func openFence(in text: Substring) -> String? {
         var open: String?
-        for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if let fence = open {
-                if trimmed.hasPrefix(fence), trimmed.allSatisfy({ $0 == fence.first }) { open = nil }
-            } else if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                let mark = trimmed.first!
-                open = String(trimmed.prefix { $0 == mark })
+        let bytes = text.utf8
+        var lineStart = bytes.startIndex
+        while lineStart < bytes.endIndex {
+            let lineEnd = bytes[lineStart...].firstIndex(of: 10) ?? bytes.endIndex
+            var i = lineStart
+            while i < lineEnd, bytes[i] == 32 || bytes[i] == 9 { i = bytes.index(after: i) }
+            if i < lineEnd {
+                let first = bytes[i]
+                // 96 "`", 126 "~"; a byte from 128 on may start a space `.whitespaces` trims, or a mark that joins.
+                let mayMatter = first >= 128 || (open.map { $0.utf8.first == first } ?? (first == 96 || first == 126))
+                if mayMatter { open = fenceAfter(String(text[lineStart..<lineEnd]), open: open) }
             }
+            lineStart = lineEnd < bytes.endIndex ? bytes.index(after: lineEnd) : lineEnd
         }
         return open
+    }
+
+    /// One line's part in `openFence`: the fence open after `line`, given the one open before it.
+    private static func fenceAfter(_ line: String, open: String?) -> String? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if let fence = open {
+            if trimmed.hasPrefix(fence), trimmed.allSatisfy({ $0 == fence.first }) { return nil }
+            return fence
+        } else if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+            let mark = trimmed.first!
+            return String(trimmed.prefix { $0 == mark })
+        }
+        return nil
     }
 
     /// Whether the unfinished line could still turn into another kind of block, so it waits for more.
