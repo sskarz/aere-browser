@@ -13,8 +13,9 @@ extension AgentSettingsE2ETests {
     func resetUIStreamHooks() {
         AgentSettingsHooks.resetForTests()
         AgentServices.shared.connectors = nil
-        AgentServices.shared.grantEditor = nil
-        AgentServices.shared.audit = nil
+        // (2026-12-17) The real safety's grant editor and audit come back, not nil: a later test class in the same
+        // process (RealAgentsE2ETests' prepareBrowser) failed "safety fills the grant editor" after these tests.
+        AgentSafety.install()
         AgentsLayout.staleAfter = 30
         for window in uiWindows { window.orderOut(nil) }
         uiWindows = []

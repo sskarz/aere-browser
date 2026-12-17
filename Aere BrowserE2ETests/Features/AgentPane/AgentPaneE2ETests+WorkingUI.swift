@@ -238,6 +238,21 @@ extension AgentPaneE2ETests {
                                       detail: #"{"Arguments":"{\"question\":\"Start a thread?\",\"options\":[\"Yes\",\"No\"]}","ServerName":"aere","ToolName":"ask_person"}"#)
         XCTAssertEqual(AgentPanePermissionText.present(agAsk, agentName: "Antigravity").title, "Antigravity wants to ask you something")
         XCTAssertEqual(AgentPanePermissionText.present(agAsk, agentName: "Antigravity").detail, "“Start a thread?”\nChoices: Yes · No")
+
+        // (2026-12-17) The two listed browser tools in words: browser_act as the command it runs, browser_script by its steps.
+        let act = AgentChatToolCall(id: "13", title: "aere: browser_act", kind: "other", status: .pending,
+                                    detail: #"{"command":"click","args":["b7"]}"#)
+        XCTAssertEqual(AgentPanePermissionText.present(act, agentName: "Claude Code"),
+                       .init(title: "Claude Code wants to click on a page in Aere", detail: "b7", isProse: false))
+        let actNavigate = AgentChatToolCall(id: "13b", title: "MCP Tool browser_act", kind: "execute", status: .pending,
+                                            detail: #"{"Arguments":{"command":"navigate https://example.com"},"ServerName":"aere","ToolName":"browser_act"}"#)
+        XCTAssertEqual(AgentPanePermissionText.present(actNavigate, agentName: "Antigravity").title, "Antigravity wants to open a page in Aere")
+        let browserScript = AgentChatToolCall(id: "14", title: "aere: browser_script", kind: "other", status: .pending,
+                                       detail: #"{"code":"aere.navigate(\"https://example.com\");\nconst t = aere.read();\naere.click(\"b3\");\nreturn t.length"}"#)
+        let shownScript = AgentPanePermissionText.present(browserScript, agentName: "Claude Code")
+        XCTAssertEqual(shownScript.title, "Claude Code wants to run a 3-step script in Aere")
+        XCTAssertTrue(shownScript.detail.hasPrefix(#"aere.navigate("https://example.com");"#), shownScript.detail)
+        XCTAssertFalse(shownScript.isProse)
         // Another server, a mismatched title, or extra keys: shown as they are.
         let otherServer = AgentChatToolCall(id: "13", title: "MCP Tool navigate", kind: "other", status: .pending,
                                             detail: #"{"Arguments":{"url":"https://x.test"},"ServerName":"evil_aere","ToolName":"navigate"}"#)

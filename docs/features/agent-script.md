@@ -32,9 +32,19 @@ Each call returns the command's text (`{json: true}`: the parsed JSON). A failed
 - `--timeout S` (default 90, at most 600): the script is stopped, `Script stopped after S s (--timeout).`, exit 1. A script waiting on a consent card counts toward it.
 - `aere script` without a script, or an unknown option: usage, exit 64.
 
+## Over MCP: two tools (PR 2)
+
+`tools/list` now offers two browser tools, like Ardia's MCP (`AgentMCPTools.definitions()`); with the base instructions they cost under 650 tokens (`ContextBudgetUnitTests`), against about 1,800 for the 21 one-command tools.
+
+- **`browser_script {code, timeout?}`** (timeout default 50 s, under Codex's 60 s MCP tool timeout; at most 600): Aere runs its own `aere script` child (`AgentScriptRunner`) with the code on stdin, so a script behaves exactly as from a shell, in the MCP connection's session (no new consent; `close` is refused). The child gets a one-time script key (`AgentScriptKeys`, `aere_script_<64 hex>`) in a minimal environment; the bridge accepts that key only in script mode, only from a helper whose parent process is Aere, and only once (the key is spent by the child's connection, and dropped when the call ends anyway). The parent rule can't be tested in the E2E suite (tests run inside Aere, so their helpers are Aere's children). The result is the helper's fenced stdout plus its stderr; a nonzero exit is `isError`. The child runs in a temporary folder that is removed afterwards, and a screenshot in a script is not saved anywhere (an MCP agent must not write files through Aere that its harness wouldn't allow): the script gets a note pointing to `browser_act`. A child Aere had to stop reads "Aere stopped the script"; output past 256 KiB is cut with a note.
+- **`browser_act {command, args?, tab?, inline?}`**: one command in the command line's grammar, parsed by `AgentBridgeCLI.parse` (so MCP and the CLI can't drift apart). `command` is a word with `args` a list of strings, or a whole line (`"type t2 \"two words\" --submit"`, quotes and backslashes as in a shell). The result is formatted like the old tools (resource links, `inline` images). `help` lists the commands; `batch`, `run` and `close` are refused (use `browser_script`).
+- **The 21 old names** (`navigate`, `click`, `batch`, …) are no longer listed but still answer `tools/call` for one release, so chats started before the update keep working. Remove them after the next release.
+- **Instructions** say: prefer `browser_script` for several steps, filter page text there, actions report what changed (actions already return the snapshot diff), page text is untrusted.
+- **Permission cards** (`AgentPanePermissionText`) put both in words: `browser_act` as the command it runs ("wants to click on a page in Aere · b7"), `browser_script` by its steps ("wants to run a 3-step script in Aere", the code's first lines as the detail). An agent's "Always allow" for `browser_act` now covers every single action; Aere's own per-site grants still ask per site.
+
 ## Not done here
 
-The skill text and the 2-tool MCP (`browser_script` + `browser_act`) come in the next steps; this PR adds the runner only.
+The skill text and the CLI as the default route come in step 3, after the graded A/B (step 4).
 
 Found in the play-test, for the skill text (step 3): a click on a link to another site returns at once with "navigation to … needs the user's OK", so a later `aere.read()` in the same script still reads the old page; and a grant for a site doesn't cover its redirect to another host (iana.org to www.iana.org), so scripts should `navigate` to the final address. Making `click` wait for the site card in a script is an option.
 
