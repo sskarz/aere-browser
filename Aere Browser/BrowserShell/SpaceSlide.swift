@@ -372,6 +372,8 @@ final class SpaceSlideController: NSObject {
             // The target covers the card and what left is back behind it before the page moves in.
             owner.rootView.container.coverCardForLanding()
             owner.performSwitch(to: id)
+            // (2026-12-17) A project's page comes up now, under the picture of it that slid in.
+            owner.showProjectPageNow()
             owner.rootView.container.suppressNextTabBlend = false
             owner.rootView.container.endSpacePreview()
             owner.rootView.suppressNextSpaceLookFade = false

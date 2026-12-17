@@ -179,12 +179,16 @@ blank face for anything that isn't a live page.
 - Card: `beginSpacePush(..., borrowing:)` brings in the window's own view for a target that isn't a page (its Sketchbook
   canvas, its note editor, the start page), when nothing else shows it; landing moves the same view into the card
   (`show(easel:)` / the primary pane's placeholder), cancel takes it out again. Neighbour warming
-  (`warmNeighboursNow`) makes those views for the Spaces either side, as it wakes their pages. A project Space on its
-  Agents side gets no live page in the push (it shows the project page, not its selected tab).
+  (`warmNeighboursNow`) makes those views for the Spaces either side, as it wakes their pages.
+- Split View target: `beginSpacePush(..., split:)` lays the target's panes out live in a split of the push's own
+  (`previewSplit`), panes woken as selecting the Space wakes them (`splitLayout(of:waking:)`; neighbour warming wakes them
+  too, and they count as warm for the idle sweep). Landing's `showSplit` moves the same web views into the card's split:
+  nothing reloads.
+- Project Space on its Agents side: its page lives in the window's one desk (`ProjectDeskView`), which can't come in
+  with the slide. A picture of the page is kept when its Space is left (`captureProjectPageForPush`, in `performSwitch`;
+  last two project Spaces, only reused at the same card size, appearance and project) and the slide back brings that in;
+  landing shows the page itself in the same frame (`showProjectPageNow`), not a turn later over the Space's selected tab.
+  Covered by `AgentPaneE2ETests.testSlidingBackToAProjectPageShowsItWithNothingPoppingIn`.
 
 ### Cost
 Claim 6-15 ms and landing 2-4 ms in the probe, the same before and after (Debug, test host).
-
-### Not covered
-Split View targets still slide in as the blank face (their panes aren't warmed); a project Space's Agents page still
-appears at landing (one shared desk per window, not borrowed).

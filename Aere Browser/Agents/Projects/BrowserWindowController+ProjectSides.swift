@@ -101,6 +101,14 @@ extension BrowserWindowController {
         }
     }
 
+    /// (2026-12-17, no pop-in) A Space slide has landed and nothing goes on to show a tab: the project's page comes up in
+    /// the landing frame, not a turn later (one frame of the Space's selected tab in between).
+    func showProjectPageNow() {
+        guard projectSide == .agents, openProject != nil, !isShowingAgentChat else { return }
+        projectPageRequests += 1  // what `showProjectPageSoon` queued is done here
+        setProjectSide(.agents)
+    }
+
     /// (2026-12-16) A chat came on screen on the Agents side: the sidebar's selection follows it. A plain chat (or another
     /// project's thread) shown while a project is open closes that project here (or opens the other one), so the lit row
     /// is always the page on screen, and a project's row always opens its page.

@@ -95,27 +95,6 @@ extension SpaceSwitchE2ETests {
         return out
     }
 
-    /// The points of a `columns` x `rows` grid over `rect` (window content coordinates, flipped like the root) whose colour
-    /// differs by more than `tolerance` in any channel between two frames.
-    func changedSamples(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep, in rect: NSRect, of content: NSView,
-                        columns: Int = 24, rows: Int = 32, tolerance: Int = 36) -> Int {
-        let scale = CGFloat(a.pixelsWide) / content.bounds.width
-        var changed = 0
-        for yi in 0..<rows {
-            for xi in 0..<columns {
-                let x = rect.minX + rect.width * (CGFloat(xi) + 0.5) / CGFloat(columns)
-                let y = rect.minY + rect.height * (CGFloat(yi) + 0.5) / CGFloat(rows)
-                let py = content.isFlipped ? y : content.bounds.height - y
-                guard let ca = driver.srgbColor(in: a, x: Int(x * scale), y: Int(py * scale)),
-                      let cb = driver.srgbColor(in: b, x: Int(x * scale), y: Int(py * scale)) else { continue }
-                let d = max(abs(ca.redComponent - cb.redComponent), abs(ca.greenComponent - cb.greenComponent),
-                            abs(ca.blueComponent - cb.blueComponent))
-                if d * 255 > CGFloat(tolerance) { changed += 1 }
-            }
-        }
-        return changed
-    }
-
     struct PopInResult {
         var landingFrame: [String] = []
         var settled: [String] = []
@@ -216,7 +195,7 @@ extension SpaceSwitchE2ETests {
         assertNoPopIn(try await popInCheck(browser, window, to: all[1], "media-elsewhere"), "video elsewhere")
     }
 
-    /// Targets with no page of their own: an empty Space (the start page) and a Sketchbook.
+    /// Targets that aren't one page: an empty Space (the start page), a Sketchbook, a note and a Split View.
     func scenarioNoPopInOnNonPageTargets() async throws {
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let (browser, all, _) = try await popInSpaces()
@@ -235,6 +214,17 @@ extension SpaceSwitchE2ETests {
         workspace.setSelectedItem(note.id, in: all[1])
         browser.warmNeighboursNow()
         assertNoPopIn(try await popInCheck(browser, window, to: all[1], "note"), "Note")
+        // (2026-12-17) A Split View: both panes' pages come in live.
+        browser.switchToSpace(all[0].id)
+        let splitSpace = try workspace.createSpace(name: "Split", theme: .blue)
+        let left = workspace.openTab(url: popInURL("2050e0", "Left"), in: splitSpace, load: true)
+        let right = workspace.openTab(url: popInURL("e0a020", "Right"), in: splitSpace, load: true)
+        _ = try workspace.addToSplit(right.id, joining: left.id, in: splitSpace)
+        workspace.setSelectedItem(left.id, in: splitSpace)
+        let panes = [left, right].compactMap { $0.tab as? WebKitTab }
+        let loaded = await waitUntil(timeout: 20) { panes.count == 2 && panes.allSatisfy { !$0.state.isLoading && !$0.state.title.isEmpty } }
+        XCTAssertTrue(loaded, "split panes loaded")
+        assertNoPopIn(try await popInCheck(browser, window, to: splitSpace, "split"), "Split View")
     }
 
     /// The probe (2026-12-17): every case above in one test, so one run lists every pop-in.

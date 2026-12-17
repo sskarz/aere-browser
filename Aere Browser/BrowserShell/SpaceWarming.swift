@@ -55,13 +55,18 @@ extension BrowserWindowController {
     /// The selected tabs of the Spaces either side of this window's current one (never the current one's).
     var neighbourWarmIDs: Set<UUID> {
         guard SpaceWarming.isEnabled else { return [] }
-        return Set([-1, 1].compactMap { swipeTarget($0) }.compactMap { previewableItem(in: $0)?.id })
+        // (2026-12-17) A neighbour's Split View panes too: warming woke them for the push.
+        return Set([-1, 1].compactMap { swipeTarget($0) }.flatMap { space -> [UUID] in
+            if let item = previewableItem(in: space) { return [item.id] }
+            return splitLayout(of: space, waking: false)?.tabs.map(\.id) ?? []
+        })
     }
 
     /// (#667) The tab whose live page a slide shows in the card now.
     var previewedItemIDs: Set<UUID> {
-        guard let id = rootView.container.spacePreviewTab?.id else { return [] }
-        return [id]
+        var ids = Set(rootView.container.spacePreviewSplitTabs.map(\.id))
+        if let id = rootView.container.spacePreviewTab?.id { ids.insert(id) }
+        return ids
     }
 
     /// Wakes the neighbours' selected tabs after `neighbourDelay` (a later call replaces an earlier one).
@@ -85,8 +90,9 @@ extension BrowserWindowController {
         for direction in [-1, 1] {
             guard let space = swipeTarget(direction) else { continue }
             warmSelectedTab(of: space)
-            // (2026-12-17) A neighbour showing a Sketchbook or a note has its view ready for the push.
-            _ = restView(of: space, creating: true)
+            // (2026-12-17) A neighbour showing a Split View has its panes loaded, one showing a Sketchbook or a note has
+            // its view ready for the push.
+            if splitLayout(of: space, waking: true) == nil { _ = restView(of: space, creating: true) }
         }
     }
 
@@ -103,17 +109,34 @@ extension BrowserWindowController {
         let onPaper = kind == .easel || (kind == nil && workspace.todayItems(in: space).isEmpty)
         // (2026-12-17, no pop-in) Not a page: the push brings in what the Space shows at rest (its Sketchbook's canvas, its
         // note, the start page), so the card changes nothing when the slide lands.
-        let rest = tab == nil ? restView(of: space, creating: false) : nil
+        let split = tab == nil && !showsProjectPage(space) ? splitLayout(of: space, waking: true) : nil
+        let rest = tab != nil || split != nil ? nil
+            : showsProjectPage(space) ? projectPageSnapshotView(for: space) : restView(of: space, creating: false)
         if rootView.container.beginSpacePush(tab: tab, direction: direction,
-                                             face: onPaper ? AereTheme.Swatch.paper : AereTheme.Swatch.card, borrowing: rest) {
+                                             face: onPaper ? AereTheme.Swatch.paper : AereTheme.Swatch.card, borrowing: rest,
+                                             split: split) {
             pagePreviewCount += 1
         }
     }
 
-    /// (2026-12-17) The view `space` shows in the card at rest when that isn't a page: its selected Sketchbook's canvas,
-    /// its selected note's editor, or (nothing to select) the start page. nil for a page, a Split View, a project's
-    /// Agents side, or a view this window hasn't made yet (`creating` makes it, as selecting it would: neighbour warming
-    /// does, so the slide's claim never builds one).
+    /// (2026-12-17) The Split View `space` shows when switched to (its selected tab is a pane of it), as the card will lay
+    /// it out; `waking` wakes its panes' tabs (as selecting it does). nil: not a Split View.
+    func splitLayout(of space: Space, waking: Bool) -> SplitContainerView.Layout? {
+        guard SpaceWarming.isEnabled, space.id != currentSpaceID, let selected = space.selectedItemID,
+              let item = workspace.items[selected], item.isSelectable, workspace.isItem(item, visibleIn: space),
+              let group = workspace.splitGroup(containing: selected), group.spaceID == space.id else { return nil }
+        let tabs = group.itemIDs.compactMap { workspace.items[$0] }.compactMap { workspace.tab(for: $0) }
+        guard tabs.count == group.itemIDs.count, tabs.count > 1 else { return nil }
+        if waking {
+            for tab in tabs where !tab.isLoaded {
+                tab.wake()
+                warmWakeCount += 1
+            }
+        }
+        return .init(tabs: tabs, fractions: group.fractions, focusedIndex: group.itemIDs.firstIndex(of: selected) ?? 0,
+                     kind: group.layout, gridFractions: group.gridFractions)
+    }
+
     /// (2026-12-17) `space` opens on its Agents side with a project open: switching there shows the project's page.
     func showsProjectPage(_ space: Space) -> Bool {
         guard !isIncognito, AereSettings.shared.agentsEnabled, ProjectSides.side(of: space.id) == .agents,
@@ -121,6 +144,10 @@ extension BrowserWindowController {
         return project.profileID == space.profileID
     }
 
+    /// (2026-12-17) The view `space` shows in the card at rest when that isn't a page: its selected Sketchbook's canvas,
+    /// its selected note's editor, or (nothing to select) the start page. nil for a page, a Split View, a project's
+    /// Agents side, or a view this window hasn't made yet (`creating` makes it, as selecting it would: neighbour warming
+    /// does, so the slide's claim never builds one).
     func restView(of space: Space, creating: Bool) -> NSView? {
         if !isIncognito, AereSettings.shared.agentsEnabled, ProjectSides.side(of: space.id) == .agents { return nil }
         if let id = space.selectedItemID, let item = workspace.items[id], item.isSelectable,

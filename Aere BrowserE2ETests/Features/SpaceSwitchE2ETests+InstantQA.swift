@@ -101,15 +101,22 @@ extension SpaceSwitchE2ETests {
                                     file: StaticString = #filePath, line: UInt = #line) {
         let workspace = browser.workspace
         let neighbours = Set([-1, 1].compactMap { browser.swipeTarget($0) }.map(\.id))
+        var spaces = Set<UUID>()
         for id in browser.neighbourWarmIDs {
             guard let item = workspace.items[id] else { XCTFail("\(what): warm id \(id) is gone", file: file, line: line); continue }
             XCTAssertEqual(item.kind, .tab, what, file: file, line: line)
             let sid = item.spaceID ?? UUID()
+            spaces.insert(sid)
             XCTAssertTrue(neighbours.contains(sid), "\(what): warm tab is in a neighbouring Space", file: file, line: line)
-            XCTAssertEqual(workspace.space(sid)?.selectedItemID, id, "\(what): it is its Space's selected tab", file: file, line: line)
-            XCTAssertNil(workspace.splitGroup(containing: id), what, file: file, line: line)
+            let selected = workspace.space(sid)?.selectedItemID
+            if let group = workspace.splitGroup(containing: id) {
+                // (2026-12-17) A pane of the Split View its Space shows.
+                XCTAssertTrue(selected.map(group.itemIDs.contains) == true, "\(what): its Space shows its split", file: file, line: line)
+            } else {
+                XCTAssertEqual(selected, id, "\(what): it is its Space's selected tab", file: file, line: line)
+            }
         }
-        XCTAssertLessThanOrEqual(browser.neighbourWarmIDs.count, 2, what, file: file, line: line)
+        XCTAssertLessThanOrEqual(spaces.count, 2, what, file: file, line: line)
     }
 
     // MARK: 1. Two windows
@@ -317,11 +324,23 @@ extension SpaceSwitchE2ETests {
         _ = try workspace.addToSplit(tabs[1][1].id, joining: tabs[1][0].id, in: all[1])
         workspace.setSelectedItem(tabs[1][0].id, in: all[1])
         XCTAssertNil(browser.previewableItem(in: all[1]))
+        // (2026-12-17, no pop-in) The Split View comes in live, its panes woken as selecting it wakes them; landing
+        // moves the same web views into the card's split.
+        let splitsBegun = browser.rootView.container.spacePreviewSplitsBegun
         browser.switchToSpace(all[1].id, animated: true)
         XCTAssertTrue(browser.spaceSlide.isActive)
-        XCTAssertFalse(browser.rootView.container.hasSpacePreview, "split")
+        XCTAssertFalse(browser.rootView.container.hasSpacePreview, "split: no single page")
+        XCTAssertEqual(browser.rootView.container.spacePreviewSplitsBegun, splitsBegun + 1, "split comes in live")
+        XCTAssertEqual(browser.previewedItemIDs, [tabs[1][0].id, tabs[1][1].id], "both panes protected while shown")
+        XCTAssertEqual(browser.rootView.container.previewSplit.panes.count, 2)
+        XCTAssertTrue(tabs[1][0].isLoaded && tabs[1][1].isLoaded, "the panes were woken for the push")
+        let paneViews = [tabs[1][0].webView, tabs[1][1].webView]
         browser.spaceSlide.advance(toFraction: 1)
         await assertNoPreviewLeft(browser, "split target")
+        XCTAssertNil(browser.rootView.container.previewSplit.superview, "the push's split is gone")
+        XCTAssertTrue(browser.rootView.container.isShowingSplit)
+        XCTAssertTrue(paneViews[0] === tabs[1][0].webView && paneViews[1] === tabs[1][1].webView, "nothing reloaded")
+        XCTAssertTrue(paneViews.allSatisfy { $0?.window === browser.window }, "the same pages are in the card")
 
         // Space 2: an Easel; Space 3: a Note and then nothing selected.
         let easel = workspace.newEasel(in: all[2])
@@ -343,7 +362,7 @@ extension SpaceSwitchE2ETests {
         XCTAssertFalse(browser.rootView.container.hasSpacePreview, "empty Space")
         browser.spaceSlide.advance(toFraction: 1)
         await assertNoPreviewLeft(browser, "empty target")
-        XCTAssertEqual(browser.warmWakeCount, wakes, "no page was woken for any of them")
+        XCTAssertEqual(browser.warmWakeCount, wakes + 2, "only the Split View's two panes were woken")
     }
 
     // MARK: 6. Peek and Little Arc

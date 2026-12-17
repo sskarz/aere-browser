@@ -50,6 +50,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var showedFirstProjectPage = false
     /// (2026-12-16) Which wait to show a project's page is the newest (`showProjectPageSoon`; selecting a tab ends it).
     var projectPageRequests = 0
+    /// (2026-12-17, no pop-in) Pictures of project pages as they were when their Space was left, for the slide back
+    /// (BrowserWindowController+ProjectPageSnapshot.swift).
+    var projectPageSnapshots: [UUID: ProjectPageSnapshot] = [:]
+    /// Seconds the last picture took (tests, metric).
+    var lastProjectPageSnapshotSeconds: TimeInterval = 0
     /// (2026-12-16) Chats outside projects this window closed (⌘W, the strip's ×), newest last: ⇧⌘T on the Agents side
     /// reopens them (AgentChatRemoval).
     var closedAgentChats: [AgentPaneLastChat] = []
@@ -1254,6 +1259,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// The switch itself: the model, the selection, the sidebar and the page card (no animation).
     func performSwitch(to id: UUID) {
         guard workspace.space(id) != nil else { return }
+        // (2026-12-17) A project page being left is kept as a picture: the slide back brings it in (no pop-in).
+        if id != currentSpaceID { captureProjectPageForPush() }
         // (2026-12-12) Another Space shows its own selection, not the agent chat (its row stays).
         agentChatIsFront = false
         // (Flip side) A thread shown on a project's Agents side stays with that side.
