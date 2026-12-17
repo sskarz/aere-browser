@@ -598,6 +598,8 @@ final class AgentPaneChat {
     private var sendsQueueAfterStop = false
     /// A step ended (a tool call finished) after a message was handed over: the agent reads it with that step's results.
     private var stepEndedSinceHandOver = false
+    /// Steers answered "no turn" while the turn still showed as running (its prompt not yet at the agent), this turn.
+    private var steerRetries = 0
     // Counters (tests).
     private(set) var steersSent = 0
     private(set) var steersRefused = 0
@@ -663,10 +665,18 @@ final class AgentPaneChat {
                 case .joinedTurn:
                     self.steersSent += 1
                 case .noTurnRunning:
-                    // The turn ended meanwhile: it goes as the next message.
                     self.personQueue.markHeld([message.id])
                     self.onChange?(.queue)
                     if self.phase == .ready, !self.holdQueueForNextMessage { self.sendPersonQueue() }
+                    // The turn shows as running before its prompt reached the agent (the chat waits for its picks,
+                    // up to a few seconds): try again shortly; a turn that really ended sends it as the next message.
+                    else if self.phase == .running, self.steerRetries < 25 {
+                        self.steerRetries += 1
+                        Task { @MainActor [weak self] in
+                            try? await Task.sleep(nanoseconds: 300_000_000)
+                            self?.handOverQueued()
+                        }
+                    }
                 case .refused:
                     // This turn can't take it (or the agent can't steer): after the turn, said on its row.
                     self.steersRefused += 1
@@ -1885,6 +1895,7 @@ final class AgentPaneChat {
         // (Queueing) Antigravity's "Queued Messages" setting may have changed since the last turn.
         queueStyle = AgentPaneQueueStyle.of(choice.kind)
         stepEndedSinceHandOver = false
+        steerRetries = 0
         // (Review) A `done` from a turn whose end was never told (its background work outlived it) isn't this turn's.
         resolvesWhenTurnEnds = false
         stopAskedThisTurn = false

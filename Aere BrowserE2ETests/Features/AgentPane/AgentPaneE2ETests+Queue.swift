@@ -19,7 +19,8 @@ extension AgentPaneE2ETests {
         let chat = try XCTUnwrap(panes.chat)
 
         try await paneSend("[slow] go", controller: controller, window: window)
-        let running = await waitUntil(timeout: 3) { chat.isRunning && pane.isTurnRunning }
+        // (The turn shows as running at once; its prompt reaches the agent once the chat's picks are in.)
+        let running = await waitUntil(timeout: 5) { chat.isRunning && pane.isTurnRunning && client.prompts.count == 1 }
         XCTAssertTrue(running)
         XCTAssertEqual(pane.composerCard.hint.stringValue, "return queues · ⌃return sends now · esc stops")
         XCTAssertEqual(pane.composer.placeholder, "Queue a message for Claude Code…")
@@ -66,7 +67,7 @@ extension AgentPaneE2ETests {
 
         // Esc with a message queued: the turn stops and it goes right away (Claude Code).
         try await paneSend("[slow] again", controller: controller, window: window)
-        _ = await waitUntil(timeout: 3) { chat.isRunning }
+        _ = await waitUntil(timeout: 5) { chat.isRunning && client.prompts.count == 3 }
         driver.typeKeys("after esc", in: window)
         driver.pressReturn(in: window)
         _ = await waitUntil(timeout: 3) { panes.queuedMessages == 3 }
@@ -95,7 +96,7 @@ extension AgentPaneE2ETests {
         let pane = try paneView(controller)
 
         try await paneSend("[slow] go", controller: controller, window: window)
-        _ = await waitUntil(timeout: 3) { chat.isRunning }
+        _ = await waitUntil(timeout: 5) { chat.isRunning && client.prompts.count == 1 }
         XCTAssertEqual(pane.composerCard.hint.stringValue, "return steers · tab queues · esc stops")
         XCTAssertEqual(pane.composer.placeholder, "Steer Codex…")
 

@@ -227,6 +227,26 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertTrue(sent)
     }
 
+    /// A steer that came before the turn's prompt reached the agent (the chat waits for its picks first) is tried again.
+    func testASteerBeforeThePromptArrivedIsTriedAgain() async {
+        let agent = FakeAgent()
+        agent.answerSteers(.noTurnRunning)
+        let chat = await runningChat(.codex, steering: .codexTurnSteer, agent: agent)
+        XCTAssertTrue(chat.queue("Early steer", delivery: .intoTurn))
+        let tried = await until { agent.steers.count == 1 }
+        XCTAssertTrue(tried)
+        agent.answerSteers(.joinedTurn)
+        let joined = await until { agent.steers.count == 2 && chat.personQueue.handedOver.count == 1 }
+        XCTAssertTrue(joined)
+        agent.say(.steerRead)
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        await settle()
+        XCTAssertEqual(agent.prompts, ["First"])
+        XCTAssertEqual(userTexts(chat), ["First", "Early steer"])
+    }
+
     /// The agent refused the steer: the message waits for the turn's end instead, nothing lost.
     func testARefusedSteerWaitsForTheTurn() async {
         let agent = FakeAgent()
