@@ -51,6 +51,8 @@ enum ProjectSpaces {
         ProjectInbox.install()
         // (2026-12-16) Threads whose pull request merged are resolved (looked at every few minutes; never in tests).
         if !AereBuildIdentity.isTestProcess { ProjectThreadResolving.install() }
+        // (Project memory, part 3) The background tidy: checked a minute after launch and every 10 minutes (never in tests).
+        if !AereBuildIdentity.isTestProcess { ProjectMemoryTidy.install() }
         // (2026-12-14) Only the Release app updates skills in the real home by itself (never a Dev, /tmp or test build).
         if ProjectSkill.homeOverride != nil || AgentConnectPolicy.current.mayRepairAtLaunch {
             Task.detached(priority: .utility) {
@@ -583,6 +585,7 @@ enum ProjectSpaces {
         ProjectCoordinator.resetForTests()
         ProjectInbox.resetForTests()
         ProjectThreadResolving.resetForTests()
+        ProjectMemoryTidy.resetForTests()
         for key in [mutedKey, handOffToldKey] { AereSettings.shared.defaults.removeObject(forKey: key) }
     }
 }

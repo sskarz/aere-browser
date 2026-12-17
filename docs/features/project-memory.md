@@ -61,12 +61,72 @@ rules. The index arrives as an ordinary tool result, so the byte-stable prefix a
 | OpenCode | the tool | |
 | Copilot | the tool | untested (no account) |
 
+## The Memory section (part 2)
+
+Context tab ▸ Memory (`aere.context.memory`): the index first ("N of 200 lines"), then one row per note, newest change
+first, each with who saved it ("Saved by t3 (Claude Code) · Dec 17", "Your rule", "Saved by you", "Changed outside
+Aere"). The person:
+
+- opens a note (click, or Open) in an editor card: name, description, the text, and "This is my rule" (agents can't
+  change or remove a rule); the index opens as plain text. Saves are signed as the person's and keep the old text.
+- adds a note with "+ New note" (the same update-not-add check: the card names the note to update instead);
+- renames, deletes (at once, with the 8 s Undo), puts back an earlier version, or shows the folder in Finder, from the
+  row's menu (the managing-things rule: `ManagedItems` "Note in a project's memory");
+- forgets the whole memory with "Forget this project's memory…" (asks first: it can't be undone).
+
+"Always allow in this project" can hold `aere:memory` ("Use the project's memory"): a thread's memory calls are then
+answered without a card (Antigravity asks for every MCP call). Deleting a project lists "Its memory (N notes)".
+
+## The background tidy (part 3)
+
+Claude Code's dreaming, run by Aere (`ProjectMemoryTidy`, files in `ProjectMemoryTidyStore`):
+
+- **When.** `<storage>/Project Memory/.tidy/<project>/tally.json` counts the chats (coordinator or thread) that ended a
+  turn since the last tidy. A project is due after 24 hours and 5 chats (Claude Code's numbers). Aere checks a minute
+  after launch, when a project chat ends a turn and every 10 minutes; no clock time, so a laptop that sleeps at night
+  gets its tidy the next time it is used, and missed days are covered by one tidy. Only when the project has notes,
+  nothing of it is working or waiting for the person, a slot is free under "Agents working at once", the Mac isn't in
+  Low Power Mode or on battery under 30%, and the project's tidy is on (its Memory section can turn it off). Several
+  due: the most overdue first, one at a time. Launch arguments `-AereMemoryTidyHours` / `-AereMemoryTidyChats` lower
+  the triggers for play-tests.
+- **Lock.** `lock` holds the tidying Aere's process id and start; free when that process is gone or after an hour, so
+  two copies of Aere (Dev and release) never tidy one project at once.
+- **How.** A hidden chat (no pane, no sidebar row; while it runs it is listed under Settings ▸ AI Agents' active
+  sessions as "<agent> (memory tidy)") with the project's coordinator agent, on its own default model and the project's
+  profile, in an empty temporary folder (so ACP agents get no file-system or terminal capability from Aere). Its first message is a normal prompt with Claude Code's four steps (orient, gather,
+  consolidate, prune). Its MCP connection offers only `memory` (on `staged/`, a copy of the memory, saves signed
+  "tidy"), `list_chats` and `search_chats` (read-only; search, never read whole chats); no browser or artifact tools.
+  Nobody is watching: every other permission question that reaches Aere is denied (tools the person's own agent
+  settings already allow never ask); memory calls are allowed only under the project's
+  `aere:memory` rule. An agent that asks without the rule (Antigravity) stops the tidy, and the Memory section asks
+  once: "Allow and tidy".
+- **Ends.** 15 minutes, the Mac going to sleep, the project deleted or its memory forgotten: the staged copy is thrown
+  away and the tally kept (the next automatic try waits 1 h, then 2, 4… at most a day after failures). A clean finish
+  swaps the staged copy in only if the memory is unchanged since it started (a save meanwhile wins), keeps the old set in
+  `snapshots/` (the last 7), resets the tally, and says what changed: one line in the Memory section ("Tidied Dec 17,
+  3:10 AM: updated 2 notes, removed 1." with Undo) and one quiet line in the coordinator chat (never sent to the agent).
+  Nothing changed: no line. "Earlier sets…" puts back any snapshot (what is there now becomes one too); "Tidy now" runs
+  it at once.
+
+| Harness | The tidy |
+|---|---|
+| Claude Code | runs as is; its own auto memory keeps working beside Aere's |
+| Codex | needs the rule when its approval mode asks for MCP calls; untested (not on the Mac mini) |
+| Antigravity | needs the rule (it asks for every MCP call) |
+| OpenCode | runs as is |
+| Copilot | should run as is; untested (no account) |
+
 ## Tests
 
 - Unit: `ProjectMemoryUnitTests` (paths, caps, front matter, update-not-add, stale writes, signatures, rules, secrets,
-  history, date nudge), `ContextBudgetUnitTests` (memory tool ≤ 300 tokens, roles ≤ 290, fixtures).
+  history, date nudge), `ContextBudgetUnitTests` (memory tool ≤ 300 tokens, roles ≤ 310, fixtures).
 - E2E: `AgentPaneE2ETests+ProjectCoordinator` (a note the coordinator saves is what a thread reads, signed; a second
-  note on the same subject is refused; a thread's update is signed by it).
+  note on the same subject is refused; a thread's update is signed by it); `AgentPaneE2ETests+ProjectPage`
+  `testTheMemorySectionShowsNotesAndThePersonManagesThem` (the section, a rule, a refused duplicate, edit, delete with
+  Undo, put back an earlier version), `testTheMemorySectionTidiesAndUndoes` (Tidy now, the line and Undo, the
+  coordinator's quiet line, turning it off).
+- Unit: `ProjectMemoryTidyUnitTests` (triggers, tally on disk, the lock across processes, swap and snapshots, a save
+  during the tidy wins, a stopped tidy changes nothing, a whole tidy through the real MCP tools with only its three).
 
 ## Play-test (2026-12-17, Mac mini, beta 35 + this change)
 
@@ -82,3 +142,31 @@ rules. The index arrives as an ordinary tool result, so the byte-stable prefix a
   **Fix:** the role sentence now names `memory` against the harness's own memory files and says to load it if it is
   deferred (server instructions load at the start even when tools are deferred). Claude Code's `alwaysLoad` is a
   per-server setting that would load every Aere tool up front (~4k tokens a request), so it is not used.
+
+## Play-test of parts 2 and 3 (2026-12-17, Mac mini, launch args `-AereMemoryTidyHours 0.01 -AereMemoryTidyChats 1`)
+
+- **Claude Code coordinator.** It saved two notes on request; the Memory section listed them signed "Saved by
+  coordinator (Claude Code)". A note added with "+ New note" and "This is my rule" showed "· Rule" and "Your rule", and
+  the coordinator, asked whether a beta could ship on a Friday, quoted the rule and said no. Editing a note, rename,
+  delete with the 8 s Undo, putting back an earlier version, Turn off / Turn on and "Earlier sets…" all worked.
+- **The tidy.** A note written with "yesterday" was rewritten with the date by Tidy now ("Tidied … : updated 1 note."
+  with Undo, the note's line "Tidied in the background", and one quiet line in the coordinator chat); Undo put the
+  person's text back ("…, then put back as it was."). A background tidy fired a minute after a chat's turn; with nothing
+  to change it left no line.
+- **Antigravity coordinator.** Its memory calls asked first; Tidy now showed "The background tidy needs your OK…" and
+  "Allow and tidy", which added "Use the project's memory" to Allowed without asking and ran the tidy without cards
+  (about 2 minutes; it rewrote the same "yesterday" note).
+- **Fixed in the run:** the line before any tidy said "Tidied in the background after …" (read as done; now "Tidies
+  itself…", and "a minute" rather than "0 hours" under an hour); an earlier version was titled "before a change by
+  coordinator" when the coordinator had written that text (now "As saved by coordinator (Claude Code), replaced …");
+  a note's row had no accessibility actions (its × shows only on hover), so VoiceOver could not open, rename, delete or
+  put back a note: press now opens it and the row's menu commands are its actions; a rule's row said "Your rule" twice
+  to VoiceOver.
+- **Seen, not changed:** an agent in a chat that is already going doesn't know the person edited the memory until it
+  views it again (asked "where is staging?" right after the person added that note, the coordinator said there was no
+  note; told to look again, it found it and the person's edited answer style).
+  Fixed after the play-test: a tidy could redo a change the person just undid (with the play-test triggers, the next
+  tidy rewrote the same note again): Undo now restarts the chat count and the next tidy's prompt names the undone notes.
+  Each tidy left a chat in the agent's own history (Claude Code's resume list): it is now deleted when the tidy ends,
+  where the agent can delete sessions. Undo of a deleted note signs it
+  "Saved by you", whoever wrote it. "Put Back the Memory of <time>" doesn't say what that set was.

@@ -13,6 +13,7 @@ alone would, beyond Aere's tools themselves, and never breaks the harness's prom
 | Project `memory` tool ([project-memory.md](project-memory.md)) | every request of a project chat | ≤ 300 | as above |
 | Server `instructions` (+ the role) | every request (harnesses put it in the system prompt) | base ≤ 250, role ≤ 290 (2026-12-17: + one sentence asking for `view /memories`) | fixed per connection (sent once at `initialize`) |
 | Project memory index | one `memory view /memories` call per chat (a tool result) | ≤ 25 KB index + the note list | appended, never in a prompt |
+| Background memory tidy (its own hidden session) | about once a day per busy project, ≤ 15 minutes | only `memory`, `list_chats`, `search_chats` and a one-line role (no browser tools) | a session of its own: no other chat's cache is touched |
 | `aere-projects` skill description | every session of that agent on the Mac, in Aere or not | ≤ 320 characters | changes only when Aere updates |
 | `aere-projects` skill body | only when the agent opens the skill | ≈ 1,500 tokens | the agent's own skill loading |
 | Thread notes to the coordinator | one appended user turn per batch | six notes ≤ 800 tokens | appended at the end, never edits earlier text |

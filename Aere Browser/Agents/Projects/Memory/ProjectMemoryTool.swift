@@ -35,19 +35,8 @@ enum ProjectMemoryTool {
         rootFolder.appendingPathComponent(project.uuidString, isDirectory: true)
     }
 
-    /// (Background tidy) A chat whose saves go to a staged copy instead of the project's memory (its key → the copy).
-    static var stagedFolders: [UUID: URL] = [:]
-    /// (Background tidy) The author Aere signs a staged chat's saves with.
-    static var stagedAuthors: [UUID: ProjectMemoryAuthor] = [:]
-
-    /// The folder `chat`'s calls read and change.
-    static func folder(of chat: AgentPaneChat, in space: UUID) -> URL {
-        stagedFolders[chat.projectKey] ?? folder(for: space)
-    }
-
     /// Who `chat` is, as saves record it: "coordinator" or its thread id, with its agent's name.
     static func author(of chat: AgentPaneChat) -> ProjectMemoryAuthor {
-        if let staged = stagedAuthors[chat.projectKey] { return staged }
         let label = chat.isCoordinator ? "coordinator" : ProjectSpaces.threadID(of: chat) ?? "thread"
         return ProjectMemoryAuthor(label: label, agent: chat.choice.displayName)
     }
@@ -77,6 +66,12 @@ enum ProjectMemoryTool {
     // MARK: Calls
 
     static func call(_ arguments: [String: Any], chat: AgentPaneChat, space: UUID) async -> [String: Any] {
+        await call(arguments, root: folder(for: space), by: author(of: chat), space: space, isStaged: false)
+    }
+
+    /// A call on the memory in `root`: the project's own, or (`isStaged`, the background tidy) its staged copy, which
+    /// replaces the project's memory only when the tidy finishes cleanly (`ProjectMemoryTidy`).
+    static func call(_ arguments: [String: Any], root: URL, by: ProjectMemoryAuthor, space: UUID, isStaged: Bool) async -> [String: Any] {
         let command = (arguments["command"] as? String ?? "").trimmingCharacters(in: .whitespaces).lowercased()
         guard commands.contains(command) else {
             return error("memory needs command: view, create, str_replace or delete.")
@@ -86,9 +81,6 @@ enum ProjectMemoryTool {
         case .failure(let refusal): return error(refusal.text)
         case .success(let found): target = found
         }
-        let root = folder(of: chat, in: space)
-        let by = author(of: chat)
-        let isStaged = stagedFolders[chat.projectKey] != nil
         if command == "view" {
             let shown = await Task.detached(priority: .userInitiated) { view(target, root: root, staged: isStaged) }.value
             return shown.isError ? error(shown.text) : text(shown.text)
@@ -97,7 +89,8 @@ enum ProjectMemoryTool {
             return error("\(command) works on one note: give path /memories/<note>.md.")
         }
         // The person's own words, for a note that says it is their rule (checked against what they wrote in the project).
-        let mayClaimRule = command != "delete" && [arguments["file_text"], arguments["new_str"]]
+        // The tidy never makes or changes a rule, so it gets no quotes to check one against.
+        let mayClaimRule = !isStaged && command != "delete" && [arguments["file_text"], arguments["new_str"]]
             .contains { ($0 as? String)?.range(of: "rule", options: .caseInsensitive) != nil }
         let said = mayClaimRule ? Self.personTexts(in: space) : []
         let result: Result<ProjectMemoryStore.Saved, ProjectMemoryRefusal>
@@ -210,13 +203,63 @@ enum ProjectMemoryTool {
     static let didChange = Notification.Name("AereProjectMemoryChanged")
 
     static func changed(_ space: UUID) {
+        shown[space] = nil
         NotificationCenter.default.post(name: didChange, object: space)
+        ProjectSpaces.changed()
+    }
+
+    // MARK: The Memory section (part 2)
+
+    /// What the Memory section last showed per project, with the folder's state it was read at (a save made outside
+    /// Aere, in Finder, replaces the file and so changes the folder's date).
+    private static var shown: [UUID: (stamp: [Date?], items: [ProjectContextView.MemoryItem])] = [:]
+
+    /// The Memory section's rows: the index, then the notes (newest change first). Read again only when the memory changed.
+    static func items(for project: UUID) -> [ProjectContextView.MemoryItem] {
+        let root = folder(for: project)
+        let stamp = [root, root.appendingPathComponent(ProjectMemoryStore.indexName)].map { url in
+            (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        }
+        if let cached = shown[project], cached.stamp == stamp { return cached.items }
+        let overview = ProjectMemoryStore.overview(of: root)
+        var items: [ProjectContextView.MemoryItem] = []
+        if !overview.isEmpty {
+            let lines = "\(overview.indexLines) of \(ProjectMemoryStore.maxIndexLines) lines"
+            items.append(.init(file: ProjectMemoryStore.indexName, name: "Index", detail: "MEMORY.md · one line per note, read first by every agent",
+                               line: overview.index == nil ? "Not written yet" : lines, isIndex: true))
+        }
+        for note in overview.notes {
+            items.append(.init(file: note.file, name: note.name, detail: note.description, line: personLine(note), isRule: note.isRule))
+        }
+        shown[project] = (stamp, items)
+        return items
+    }
+
+    /// "Saved by t3 (Claude Code) · Dec 17, 9:15 AM", "Your rule · Dec 17", "Changed outside Aere · Dec 17".
+    static func personLine(_ note: ProjectMemoryStore.Note) -> String {
+        let when = note.at == .distantPast ? nil : note.at.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+        let who: String = switch note.by {
+        case nil: "Changed outside Aere"
+        case let by? where by.isPerson: note.isRule ? "Your rule" : "Saved by you"
+        case let by? where by.isTidy: "Tidied in the background"
+        case let by?: "Saved by \(by.line)"
+        }
+        return when.map { "\(who) · \($0)" } ?? who
+    }
+
+    static func resetForTests() {
+        shown = [:]
     }
 
     /// The project was deleted: its memory goes with it.
     static func forget(_ project: UUID) {
         let root = folder(for: project)
-        Task.detached(priority: .utility) { ProjectMemoryStore.removeAll(at: root) }
+        let tidy = ProjectMemoryTidyStore.folder(rootFolder, project: project)
+        ProjectMemoryTidy.forget(project)
+        Task.detached(priority: .utility) {
+            ProjectMemoryStore.removeAll(at: root)
+            ProjectMemoryTidyStore.removeAll(in: tidy, keepingTally: false)
+        }
     }
 
     private static func text(_ text: String) -> [String: Any] {

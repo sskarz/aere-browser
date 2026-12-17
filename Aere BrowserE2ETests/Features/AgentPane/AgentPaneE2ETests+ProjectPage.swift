@@ -336,6 +336,185 @@ extension AgentPaneE2ETests {
         await paneSnapshot(window, "agent-experience-a-context-dark")
     }
 
+    /// (Project memory, part 2) The Memory section: what an agent saved shows with who saved it; the person writes a
+    /// note (theirs, as a rule), opens and changes it, deletes one with Undo and puts back an earlier version.
+    func testTheMemorySectionShowsNotesAndThePersonManagesThem() async throws {
+        _ = paneRig()
+        let memory = FileManager.default.temporaryDirectory.appendingPathComponent("memory-page-\(UUID().uuidString)", isDirectory: true)
+        ProjectMemoryTool.folderOverride = memory
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectMemoryTool.folderOverride = nil
+                ProjectMemoryTool.resetForTests()
+            }
+            try? FileManager.default.removeItem(at: memory)
+        }
+        let (controller, window, space) = try pageProject("Memory site", folder: false)
+        setWindowWidth(window, 1_440)
+        _ = try await paneCoordinator(controller, space.id)
+        controller.showProjectContext()
+        controller.refreshProjectDesk()
+        window.layoutIfNeeded()
+        let context = controller.projectDesk.threadsPanel.context
+        XCTAssertNotNil(driver.findView(identifier: "aere.context.memory", in: window))
+        XCTAssertEqual(context.noMemoryLine?.hasPrefix("Nothing yet. Agents save what later chats need here"), true)
+        XCTAssertTrue(context.forgetMemoryButton.isHidden)
+
+        // An agent's note: the index and the note, signed.
+        let root = ProjectMemoryTool.folder(for: space.id)
+        let agent = ProjectMemoryAuthor(label: "coordinator", agent: "Claude Code")
+        _ = try ProjectMemoryStore.create("prefs.md", text: "---\nname: Preferences\ndescription: How the person likes answers\n---\nShort answers.\n",
+                                          by: agent, in: root).get()
+        ProjectMemoryTool.changed(space.id)
+        controller.refreshProjectDesk()
+        window.layoutIfNeeded()
+        XCTAssertEqual(context.memoryRows.map(\.item.name), ["Index", "Preferences"])
+        XCTAssertTrue(context.memoryRows[1].item.line.hasPrefix("Saved by coordinator (Claude Code)"), context.memoryRows[1].item.line)
+        XCTAssertFalse(context.forgetMemoryButton.isHidden)
+        XCTAssertNil(context.memoryRows[0].menu().items.first { $0.title == "Delete Note" }, "the index can't be deleted")
+        XCTAssertEqual(context.memoryRows[1].menu().items.last?.title, "Delete Note")
+
+        // + New note: the person's rule.
+        context.newNoteButton.performClick(nil)
+        let card = try XCTUnwrap(controller.rootView.overlay?.card as? ProjectMemoryEditorCard)
+        card.nameBox.field.stringValue = "Code review"
+        card.descriptionBox.field.stringValue = "Every PR is reviewed before it merges"
+        card.bodyBox.text = "An independent review agent checks every PR."
+        card.ruleToggle.isOn = true
+        card.saveClicked()
+        XCTAssertNil(controller.rootView.overlay, "saved and closed")
+        controller.refreshProjectDesk()
+        let rule = try XCTUnwrap(ProjectMemoryStore.note("code-review.md", in: root)?.note)
+        XCTAssertTrue(rule.isRule)
+        XCTAssertEqual(rule.by, .person)
+        XCTAssertTrue(ProjectMemoryStore.read("MEMORY.md", in: root)?.contains("(code-review.md)") ?? false, "its index line")
+        XCTAssertTrue(context.memoryRows.contains { $0.item.name == "Code review" && $0.item.isRule && $0.item.line.hasPrefix("Your rule") })
+
+        // A second note on the same subject is refused in the card, which stays.
+        context.newNoteButton.performClick(nil)
+        let twice = try XCTUnwrap(controller.rootView.overlay?.card as? ProjectMemoryEditorCard)
+        twice.nameBox.field.stringValue = "Preferences"
+        twice.descriptionBox.field.stringValue = "Something else"
+        twice.saveClicked()
+        XCTAssertTrue(twice.errorLabel.stringValue.contains("/memories/prefs.md"), twice.errorLabel.stringValue)
+        XCTAssertTrue(controller.rootView.overlay?.card === twice)
+        controller.dismissOverlay()
+
+        // Open and change the agent's note: now signed by the person, the old text kept.
+        controller.editProjectNote("prefs.md")
+        let edit = try XCTUnwrap(controller.rootView.overlay?.card as? ProjectMemoryEditorCard)
+        XCTAssertEqual(edit.bodyBox.text, "Short answers.\n")
+        edit.bodyBox.text = "Short answers, dates as dates.\n"
+        edit.saveClicked()
+        XCTAssertEqual(ProjectMemoryStore.note("prefs.md", in: root)?.note.by, .person)
+        XCTAssertEqual(controller.projectNoteVersions("prefs.md").count, 1)
+        // (Mac run) The kept version names who wrote that text, not who replaced it.
+        XCTAssertTrue(controller.projectNoteVersions("prefs.md")[0].title.hasPrefix("As saved by "), controller.projectNoteVersions("prefs.md")[0].title)
+
+        // (Mac run) VoiceOver: the row is one element (its × shows on hover), so press opens it and its menu is its actions.
+        controller.refreshProjectDesk()
+        let spoken = try XCTUnwrap(context.memoryRows.first { $0.item.file == "prefs.md" })
+        XCTAssertEqual(spoken.accessibilityCustomActions()?.map(\.name).contains("Delete Note"), true)
+        XCTAssertEqual(spoken.accessibilityCustomActions()?.contains { $0.name.hasPrefix("Put Back an Earlier Version: As saved by ") }, true)
+        XCTAssertTrue(spoken.accessibilityPerformPress())
+        XCTAssertTrue(controller.rootView.overlay?.card is ProjectMemoryEditorCard, "press opens the note")
+        controller.dismissOverlay()
+        let ruleRow = try XCTUnwrap(context.memoryRows.first { $0.item.file == "code-review.md" })
+        XCTAssertEqual((ruleRow.accessibilityValue() as? String)?.components(separatedBy: "Your rule").count, 2, "said once")
+
+        // Delete with Undo.
+        controller.refreshProjectDesk()
+        let row = try XCTUnwrap(context.memoryRows.first { $0.item.file == "prefs.md" })
+        row.onDelete?()
+        XCTAssertNil(ProjectMemoryStore.read("prefs.md", in: root))
+        XCTAssertEqual(controller.undoToasts.last?.message, "Deleted “Preferences” from the project’s memory")
+        try XCTUnwrap(controller.undoToasts.last).onUndo?()
+        XCTAssertEqual(ProjectMemoryStore.read("prefs.md", in: root), ProjectMemoryStore.compose(
+            name: "Preferences", description: "How the person likes answers", isRule: false, body: "Short answers, dates as dates.\n"))
+        XCTAssertTrue(ProjectMemoryStore.read("MEMORY.md", in: root)?.contains("(prefs.md)") ?? false, "its index line is back")
+
+        // Put back the agent's version.
+        let agentsVersion = try XCTUnwrap(controller.projectNoteVersions("prefs.md").last)
+        controller.restoreProjectNote("prefs.md", from: agentsVersion.url)
+        XCTAssertTrue(ProjectMemoryStore.read("prefs.md", in: root)?.contains("Short answers.\n") ?? false)
+        await paneSnapshot(window, "project-memory-context-light")
+        await paneSnapshot(window, "project-memory-context-dark")
+    }
+
+    /// (Project memory, part 3) Tidy now runs the background tidy (an agent stand-in calling the real MCP tools on the
+    /// staged copy); the Memory section says what changed, the coordinator chat gets one quiet line, Undo puts the old
+    /// set back, and the person can turn the tidy off for the project.
+    func testTheMemorySectionTidiesAndUndoes() async throws {
+        _ = paneRig()
+        let memory = FileManager.default.temporaryDirectory.appendingPathComponent("memory-tidy-\(UUID().uuidString)", isDirectory: true)
+        ProjectMemoryTool.folderOverride = memory
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectMemoryTidy.resetForTests()
+                ProjectMemoryTool.folderOverride = nil
+                ProjectMemoryTool.resetForTests()
+            }
+            try? FileManager.default.removeItem(at: memory)
+        }
+        let (controller, window, space) = try pageProject("Tidy site", folder: false)
+        setWindowWidth(window, 1_440)
+        let coordinator = try await paneCoordinator(controller, space.id)
+        controller.showProjectContext()
+        let root = ProjectMemoryTool.folder(for: space.id)
+        let agent = ProjectMemoryAuthor(label: "coordinator", agent: "Claude Code")
+        _ = try ProjectMemoryStore.create("prefs.md", text: "---\nname: Preferences\ndescription: How the person likes answers\n---\nShort answers. Said yesterday.\n",
+                                          by: agent, in: root).get()
+        ProjectMemoryTool.changed(space.id)
+        controller.refreshProjectDesk()
+        window.layoutIfNeeded()
+        let context = controller.projectDesk.threadsPanel.context
+        XCTAssertEqual(context.tidyLine?.hasPrefix("Tidies itself in the background after a day and 5 chats"), true, context.tidyLine ?? "none")
+        XCTAssertFalse(context.tidyNowButton.isHidden)
+        XCTAssertTrue(context.undoTidyButton.isHidden)
+
+        ProjectMemoryTidy.agentOverride = { run in
+            let result = await ProjectMCPTools.call("memory", arguments: [
+                "command": "str_replace", "path": "/memories/prefs.md", "old_str": "Said yesterday.", "new_str": "Said on 2026-12-16.",
+            ], session: run.sessionID!)
+            return result["isError"] as? Bool != true
+        }
+        context.tidyNowButton.performClick(nil)
+        let tidied = await waitUntil(timeout: 5) { ProjectMemoryStore.read("prefs.md", in: root)?.contains("2026-12-16") == true }
+        XCTAssertTrue(tidied)
+        let finished = await waitUntil(timeout: 5) { ProjectMemoryTidy.current == nil }
+        XCTAssertTrue(finished)
+        controller.refreshProjectDesk()
+        window.layoutIfNeeded()
+        XCTAssertEqual(context.tidyLine?.hasSuffix(": updated 1 note."), true, context.tidyLine ?? "none")
+        XCTAssertFalse(context.undoTidyButton.isHidden)
+        XCTAssertTrue(context.memoryRows.contains { $0.item.name == "Preferences" && $0.item.line.hasPrefix("Tidied in the background") })
+        XCTAssertTrue(coordinator.entries.contains { entry in
+            if case .notice(let text, false) = entry.kind { text.hasPrefix("Aere tidied this project’s memory in the background: updated 1 note.") } else { false }
+        }, "one quiet line in the coordinator chat")
+        await paneSnapshot(window, "project-memory-tidied-light")
+
+        // Undo: the old set is back, and the tidied one is an earlier set.
+        context.undoTidyButton.performClick(nil)
+        let putBack = await waitUntil(timeout: 5) { ProjectMemoryStore.read("prefs.md", in: root)?.contains("Said yesterday.") == true }
+        XCTAssertTrue(putBack)
+        let saysPutBack = await waitUntil(timeout: 5) {
+            controller.refreshProjectDesk()
+            return context.tidyLine?.contains("then put back as it was") == true
+        }
+        XCTAssertTrue(saysPutBack, context.tidyLine ?? "none")
+        XCTAssertEqual(ProjectMemoryTidy.earlierSets(space.id).count, 1)
+
+        // Off for this project: the line says so; Tidy now still works.
+        context.tidyOffButton.performClick(nil)
+        window.layoutIfNeeded()
+        XCTAssertFalse(ProjectMemoryTidy.isOn(space.id))
+        XCTAssertEqual(context.tidyLine?.hasPrefix("The background tidy is off for this project"), true, context.tidyLine ?? "none")
+        XCTAssertEqual(context.tidyOffButton.title, "Turn on")
+        XCTAssertFalse(context.tidyNowButton.isHidden)
+        context.tidyOffButton.performClick(nil)
+        XCTAssertTrue(ProjectMemoryTidy.isOn(space.id))
+    }
+
     // MARK: Narrow windows and archived projects
 
     func testANarrowWindowOverlaysThePanel() async throws {

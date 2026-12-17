@@ -351,8 +351,13 @@ enum ProjectCoordinator {
     /// Separates a command rule's command from the folder it runs in ("execute:<command><sep><cwd>").
     static let folderSeparator = "\u{1F}"
 
+    /// (Project memory, 2026-12-17) Aere's own `memory` tool: an agent that asks before every MCP call (Antigravity)
+    /// would ask for each note. It only reads and writes the project's memory, so the person may let threads use it
+    /// without asking, even after another agent's message (a background tidy can't save without it there).
+    static let memoryRule = "aere:memory"
+
     static func isValidRule(_ rule: String) -> Bool {
-        if lowRiskKinds.contains(rule) { return true }
+        if lowRiskKinds.contains(rule) || rule == memoryRule { return true }
         guard rule.hasPrefix("execute:") else { return false }
         let command = rule.dropFirst("execute:".count)
         return !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && command.count <= 1000
@@ -390,6 +395,7 @@ enum ProjectCoordinator {
     /// tied to the folder the thread works in, so the rule holds only there; with no folder known there is no rule.
     /// Rules saved before this (a command with no folder) no longer match, so those commands are asked again.
     static func rule(for request: AgentChatPermissionRequest, in chat: AgentPaneChat? = nil) -> String? {
+        if AgentPanePermissionText.aereTool(request.toolCall) == ProjectMemoryTool.name { return memoryRule }
         let kind = request.toolCall.kind
         if lowRiskKinds.contains(kind) { return kind }
         if kind == "execute", var command = command(of: request.toolCall) {
@@ -445,6 +451,7 @@ enum ProjectCoordinator {
         case "search": "Search files"
         case "fetch": "Fetch from the web"
         case "mcp": "Use tools"
+        case memoryRule: "Use the project’s memory"
         case "", "other": "Other actions"
         default: kind.prefix(1).uppercased() + kind.dropFirst()
         }
@@ -457,6 +464,8 @@ enum ProjectCoordinator {
     static func standingAnswer(for request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> String? {
         guard let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request, in: chat),
               allowedKinds(in: project).contains(rule) else { return nil }
+        // (Project memory) Only Aere's memory: no files and no web, so it doesn't wait for the person's own words.
+        if rule == memoryRule { return request.options.first { $0.kind == "allow_once" }?.id }
         // (PR 97 review) A rule holds only while the thread works on the person's own words (its latest message is
         // theirs, not an agent's). (SEC-C6) Command rules too, not only kind rules.
         guard chat.latestMessageIsThePersons else { return nil }
@@ -473,6 +482,7 @@ enum ProjectCoordinator {
     static func wouldHold(_ request: AgentChatPermissionRequest, in chat: AgentPaneChat, whoeverWroteLast: Bool = false) -> Bool {
         guard let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request, in: chat),
               request.options.contains(where: { $0.kind == "allow_once" }) else { return false }
+        if rule == memoryRule { return true }
         guard whoeverWroteLast || chat.latestMessageIsThePersons else { return false }
         if rule.hasPrefix("execute:") { return true }
         return touchesOnlyProjectFiles(request.toolCall, chat: chat, project: project)

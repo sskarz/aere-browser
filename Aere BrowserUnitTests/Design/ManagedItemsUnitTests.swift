@@ -200,7 +200,7 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
         "Note", "Sketchbook", "Download", "Page in History", "Tab put away", "Capture", "Reading List page", "Highlight",
         // The Agents side and Settings ▸ AI Agents.
         "Project", "Thread", "Agent chat", "Artifact", "Comment on an artifact", "Folder of a project", "What a project’s agents may do without asking",
-        "Copy of a folder an agent worked in", "Connection to an agent", "API key", "Site an agent may use",
+        "Note in a project’s memory", "Copy of a folder an agent worked in", "Connection to an agent", "API key", "Site an agent may use",
         "Agent that connects without asking", "Agent at work",
     ]
 
@@ -213,7 +213,7 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
         "Note", "Sketchbook", "Download", "Page in History", "Tab put away", "Capture", "Reading List page", "Highlight",
         // The Agents side and Settings ▸ AI Agents.
         "Thread", "Agent chat", "Artifact", "Comment on an artifact", "What a project’s agents may do without asking",
-        "Copy of a folder an agent worked in", "Connection to an agent", "API key", "Site an agent may use",
+        "Note in a project’s memory", "Copy of a folder an agent worked in", "Connection to an agent", "API key", "Site an agent may use",
         "Agent that connects without asking", "Agent at work",
     ]
 

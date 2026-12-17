@@ -62,12 +62,14 @@ enum ProjectDeletion {
         var coordinatorWorks = false
         var unsaved = 0
         var keepers: Set<AgentPaneAgentKind> = []
+        /// (Project memory) Notes in its memory.
+        var memoryNotes = 0
 
         /// Something wouldn't come back with Undo, or the person has copies to decide on.
         var asks: Bool { working > 0 || coordinatorWorks || unsaved > 0 || !copies.isEmpty }
 
         static func == (a: Summary, b: Summary) -> Bool {
-            a.coordinatorWorks == b.coordinatorWorks && a.unsaved == b.unsaved && a.keepers == b.keepers && a.projectID == b.projectID && a.name == b.name && a.threads == b.threads && a.allowedRules == b.allowedRules
+            a.memoryNotes == b.memoryNotes && a.coordinatorWorks == b.coordinatorWorks && a.unsaved == b.unsaved && a.keepers == b.keepers && a.projectID == b.projectID && a.name == b.name && a.threads == b.threads && a.allowedRules == b.allowedRules
                 && a.working == b.working && a.copies == b.copies && a.artifacts?.count == b.artifacts?.count
                 && a.artifacts?.bytes == b.artifacts?.bytes
         }
@@ -85,6 +87,7 @@ enum ProjectDeletion {
                 let size = ByteCountFormatter.string(fromByteCount: artifacts.bytes, countStyle: .file)
                 lines.append("\(artifacts.count) \(artifacts.count == 1 ? "artifact" : "artifacts") (\(size))")
             }
+            if memoryNotes > 0 { lines.append(memoryNotes == 1 ? "Its memory (1 note)" : "Its memory (\(memoryNotes) notes)") }
             switch allowedRules {
             case 0: lines.append("Its reports")
             case 1: lines.append("Its reports and the 1 thing threads may do without asking")
@@ -140,9 +143,10 @@ enum ProjectDeletion {
         guard let project = AereProjects.project(projectID) else { return nil }
         let copies = await uncommitted(in: worktrees(of: project, threads: threadKeys(in: projectID)))
         let artifacts = await artifactSummary(of: projectID, profileID: project.profileID)
-        let summary = Summary(projectID: projectID, name: project.name, threads: 0,
+        var summary = Summary(projectID: projectID, name: project.name, threads: 0,
                               allowedRules: ProjectCoordinator.allowedKinds(in: projectID).count, working: 0, copies: copies,
                               artifacts: artifacts)
+        summary.memoryNotes = ProjectMemoryTool.items(for: projectID).filter { !$0.isIndex }.count
         return lookedAtAgain(summary)
     }
 

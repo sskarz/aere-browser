@@ -286,7 +286,8 @@ enum AgentPanePermissionText {
             return Set((schema?["properties"] as? [String: Any] ?? [:]).keys)
         }
         var all: [String: Set<String>] = [:]
-        for name in ProjectMCPTools.coordinatorTools + ProjectMCPTools.threadTools + [ProjectMCPTools.askTool, ProjectMemoryTool.name] {
+        for name in ProjectMCPTools.coordinatorTools + ProjectMCPTools.threadTools + [ProjectMCPTools.askTool, ProjectMemoryTool.name]
+            + ProjectMemoryTidy.chatTools {
             all[name] = keys(ProjectMCPTools.definition(name))
         }
         for name in ArtifactMCPTools.artifactTools + [ArtifactMCPTools.statusTool] {

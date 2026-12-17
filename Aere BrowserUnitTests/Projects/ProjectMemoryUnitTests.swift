@@ -200,6 +200,50 @@ final class ProjectMemoryUnitTests: AereUnitTestCase {
         XCTAssertTrue(saved.warnings.contains { $0.contains("Write dates as dates") }, "\(saved.warnings)")
     }
 
+    // MARK: Part 2: the person's edits
+
+    func testThePersonsEditKeepsOtherFrontMatterAndItsIndexLineFollows() throws {
+        let said = ["Ship one bundled beta a day, after my final OK."]
+        // (Mac run) An agent's rule carries the person's words in the note itself too (testRulesAreThePersonsOwnWords).
+        let words = "Ship one bundled beta a day, after my final OK.\n"
+        _ = try create("betas.md", note("Betas", "When betas ship", body: words,
+                                        extra: "type: rule\nsource: ship one bundled beta a day, after my final OK\n"), person: said).get()
+        let old = try XCTUnwrap(ProjectMemoryStore.read("betas.md", in: root))
+        XCTAssertEqual(ProjectMemoryStore.body(of: old), words)
+        let text = ProjectMemoryStore.compose(name: "Beta releases", description: "When betas ship", isRule: true, body: "Daily, after my OK.",
+                                              keeping: old)
+        XCTAssertTrue(text.contains("source: ship one bundled beta"), "the agent's quote stays: \(text)")
+        _ = try ProjectMemoryStore.write("betas.md", text: text, asRule: true, in: root).get()
+        let index = try XCTUnwrap(ProjectMemoryStore.read("MEMORY.md", in: root))
+        XCTAssertTrue(index.contains("- [Beta releases](betas.md): When betas ship"), index)
+        XCTAssertFalse(index.contains("[Betas]"), index)
+        XCTAssertEqual(ProjectMemoryStore.note("betas.md", in: root)?.note.by, .person)
+        XCTAssertEqual(ProjectMemoryStore.note("betas.md", in: root)?.note.isRule, true)
+    }
+
+    func testFileNamesForNewNotesAreFreeAndRestoreUndoesADelete() throws {
+        XCTAssertEqual(ProjectMemoryStore.fileName(for: "Release flow!", in: root), "release-flow.md")
+        _ = try create("release-flow.md", note("Release flow", "How betas are released")).get()
+        XCTAssertEqual(ProjectMemoryStore.fileName(for: "Release  flow", in: root), "release-flow-2.md")
+        XCTAssertEqual(ProjectMemoryStore.fileName(for: "Memory", in: root), "memory-2.md") // never the index's name
+        XCTAssertEqual(ProjectMemoryStore.fileName(for: "✨", in: root), "note.md")
+        _ = try ProjectMemoryStore.delete("release-flow.md", by: .person, in: root).get()
+        let kept = try XCTUnwrap(ProjectMemoryStore.versions(of: "release-flow.md", in: root).first)
+        _ = try ProjectMemoryStore.restore("release-flow.md", from: kept.url, in: root).get()
+        XCTAssertNotNil(ProjectMemoryStore.read("release-flow.md", in: root))
+        XCTAssertTrue(ProjectMemoryStore.read("MEMORY.md", in: root)?.contains("(release-flow.md)") ?? false)
+        // Only a version of that note.
+        let elsewhere = root.appendingPathComponent("stray.md")
+        try Data("x".utf8).write(to: elsewhere)
+        XCTAssertTrue(refusal(ProjectMemoryStore.restore("release-flow.md", from: elsewhere, in: root)).contains("isn't there"))
+    }
+
+    func testThreadsMayUseMemoryWithoutAskingOnlyAsTheirOwnRule() {
+        XCTAssertTrue(ProjectCoordinator.isValidRule(ProjectCoordinator.memoryRule))
+        XCTAssertEqual(ProjectCoordinator.kindName(ProjectCoordinator.memoryRule), "Use the project’s memory")
+        XCTAssertFalse(ProjectCoordinator.isValidRule("mcp"), "other MCP tools still never")
+    }
+
     func testTheToolIsOneShortDefinitionForBothRoles() {
         let definition = ProjectMemoryTool.definition()
         XCTAssertEqual(definition["name"] as? String, "memory")
