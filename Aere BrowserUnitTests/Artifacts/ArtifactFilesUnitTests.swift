@@ -1,5 +1,6 @@
 @testable import Aere_Browser
 import Foundation
+import os
 import XCTest
 
 /// (Agent experience PR C) Artifact files: payloads from content and paths, the path rules (symlinks resolved, roots),
