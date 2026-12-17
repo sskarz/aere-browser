@@ -390,14 +390,14 @@ nonisolated enum ArtifactFiles {
         try? FileManager.default.removeItem(at: root(storage: storage).appendingPathComponent(artifactID.uuidString.lowercased(), isDirectory: true))
     }
 
-    /// The temporary folders this process is writing now (their names).
-    private static let writing = OSAllocatedUnfairLock<Set<String>>(initialState: [])
+    /// The temporary folders this process is writing now (their names; tests mark one by hand).
+    static let writing = OSAllocatedUnfairLock<Set<String>>(initialState: [])
 
     /// How old a temporary folder must be before the sweep takes it: a save in another process (a second copy of Aere
     /// on the same storage) is never that slow.
     static let leftoverAge: TimeInterval = 10 * 60
 
-    /// Temporary folders a crash left behind (at launch). (2026-12-16) Never one being written now: the sweep runs in
+    /// Temporary folders a crash left behind (at launch; one younger than `leftoverAge` waits for a later launch). (2026-12-16) Never one being written now: the sweep runs in
     /// the background as the store opens, and an artifact saved right then lost its folder mid-write ("Aere couldn't
     /// save index.html"). It skips this process's own saves, and any folder changed in the last `leftoverAge`.
     static func sweepIncoming(storage: URL, now: Date = Date()) {
@@ -407,8 +407,9 @@ nonisolated enum ArtifactFiles {
         for name in names where name.hasPrefix(".incoming-") {
             if writing.withLock({ $0.contains(name) }) { continue }
             let url = base.appendingPathComponent(name)
-            let changed = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-            guard now.timeIntervalSince(changed) >= leftoverAge else { continue }
+            // (Review) An age that can't be read keeps the folder: the next launch tries again.
+            guard let changed = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                  now.timeIntervalSince(changed) >= leftoverAge else { continue }
             try? manager.removeItem(at: url)
         }
     }
