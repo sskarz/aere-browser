@@ -234,6 +234,6 @@ extension AgentPaneE2ETests {
         let oldHead = try git(["rev-parse", old.workplace.branch ?? "-"], in: project)
         let newBase = try git(["rev-parse", new.workplace.branch ?? "-"], in: project)
         XCTAssertEqual(newBase, oldHead, "started from the earlier chat's branch")
-        paneClick(try paneFind("aere.agentPane.chatClose", in: window), in: window)
+        paneCloseChat(controller)
     }
 }

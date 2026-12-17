@@ -536,7 +536,7 @@ extension CaptureE2ETests {
         let racing = workspace.newEasel(in: space).id
         let gone = CaptureOutcome.refused(.failed("That Sketchbook is gone."))
 
-        workspace.deleteEasel(deleted)
+        workspace.deleteForGood(deleted)
         var finished = browser.capture.finishedCount
         browser.addCaptureToEasel(nil, choice: .easel(deleted))
         XCTAssertEqual(browser.capture.lastOutcome, gone, "A deleted Sketchbook")
@@ -551,7 +551,7 @@ extension CaptureE2ETests {
         // Deleted while the picture is being encoded.
         finished = browser.capture.finishedCount
         browser.addCaptureToEasel(nil, choice: .easel(racing))
-        workspace.deleteEasel(racing)
+        workspace.deleteForGood(racing)
         let outcome = await waitForCaptureOutcome(after: finished, in: browser)
         XCTAssertEqual(outcome, .refused(.failed("The picture couldn't be added to the Sketchbook.")))
         workspace.easelImages?.drain()

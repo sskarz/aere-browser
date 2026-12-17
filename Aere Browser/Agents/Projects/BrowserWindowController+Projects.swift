@@ -308,15 +308,32 @@ extension BrowserWindowController {
     /// (2026-12-16) A Chats row's right-click menu: open it, close it (it leaves the list; nothing is deleted), or delete it
     /// (from Aere, and from the agent's own history where the agent can).
     func sidebarChatMenu(_ row: ProjectSectionModel.ChatRow, anchor: NSView?) -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        menu.addAction("Open Chat", "aere.menu.chat.open") { [weak self] in self?.openSidebarChat(row) }
-        menu.addAction("Close Chat", "aere.menu.chat.close") { [weak self] in self?.closeSidebarChat(row) }
-        menu.addItem(.separator())
-        menu.addAction("Delete Chat…", "aere.menu.chat.delete") { [weak self, weak anchor] in
-            self?.deleteSidebarChat(row, anchor: anchor)
-        }
+        let menu = ItemMenu(
+            open: [.init("Open Chat", "aere.menu.chat.open") { [weak self] in self?.openSidebarChat(row) }],
+            close: .init("Close Chat", "aere.menu.chat.close") { [weak self] in self?.closeSidebarChat(row) },
+            delete: [.init("Delete Chat…", "aere.menu.chat.delete") { [weak self, weak anchor] in
+                self?.deleteSidebarChat(row, anchor: anchor)
+            }]
+        ).build() ?? NSMenu()
         Self.lastProjectMenu = menu
+        return menu
+    }
+
+    /// (Managing things) The right-click menu of the chat opened as a tab. Close is its ×: the chat goes on and opens where it
+    /// was next time. Delete is only there for a plain chat that was talked in: a project's threads are deleted on its page.
+    func agentChatTabItemMenu() -> ItemMenu? {
+        guard agentChatTabOpen, hasAgentPaneController else { return nil }
+        let id = agentChatRowID
+        var menu = ItemMenu(open: [.init("Open Chat", "aere.menu.chat.open") { [weak self] in self?.selectTab(id: id) }],
+                            close: .init("Close Chat", "aere.menu.chat.close") { [weak self] in self?.closeTab(id: id) })
+        if let chat = agentPaneController.chat, chat.projectSpaceID == nil, !chat.isNewChat, !chat.isDisposableWhenEmpty {
+            let row = ProjectSectionModel.ChatRow(id: .open(ObjectIdentifier(chat)), kind: chat.choice.kind, title: ProjectSpaces.title(of: chat),
+                                                  at: chat.lastTurnEndedAt ?? Date(), needsYou: false, isSelected: true)
+            menu.delete = [.init("Delete Chat…", "aere.menu.chat.delete") { [weak self] in
+                guard let self else { return }
+                self.deleteSidebarChat(row, anchor: self.rootView.sidebar.row(for: id))
+            }]
+        }
         return menu
     }
 

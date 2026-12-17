@@ -9,7 +9,7 @@
 //    "ready"; a name typed meanwhile is kept.
 //  - `aere.webAppsCard` ("Manage Web Apps"): the current profile's apps, each with its icon, an editable name
 //    (`aere.webApps.name.<id>`, Return renames), Open, Icon…, Show in Finder and Remove (`aere.webApps.remove.<id>`,
-//    two presses: the first arms it, value "armed").
+//    asks at the button first).
 //
 
 import AppKit
@@ -210,16 +210,15 @@ final class WebAppsCard: OverlayCardView {
         let iconView: WebAppIconView
         let nameBox: ScribbleFieldBox
         let buttons: [ScribbleNSButton]
+        let reveal: ScribbleNSButton
     }
 
     private let emptyLabel = ScribbleLabels.body("No web apps yet. Open a site and choose Add to Dock… from the Command Bar or the tab's menu.",
                                                  size: 12)
     private let scrollView = NSScrollView()
-    private let listView = FlippedDrawnView()
+    private let listView = ItemListView()
     private(set) var rows: [Row] = []
     private var actions: [String: () -> Void] = [:]
-    /// Remove buttons pressed once (a second press removes).
-    private(set) var armed: Set<UUID> = []
     private(set) var closeButton: ScribbleNSButton!
 
     var onOpen: ((UUID) -> Void)?
@@ -240,6 +239,21 @@ final class WebAppsCard: OverlayCardView {
         scrollView.documentView = listView
         closeButton = .make("Done", identifier: "aere.webApps.done", style: .primary, target: self, action: #selector(doneClicked))
         [emptyLabel, scrollView, closeButton].forEach(addSubview)
+        listView.menuForRow = { [weak self] point in self?.menu(forRow: Int(point.y / Self.rowHeight)) }
+    }
+
+    private func menu(forRow index: Int) -> NSMenu? {
+        guard rows.indices.contains(index) else { return nil }
+        let row = rows[index], id = row.id
+        return ItemMenu(
+            open: [.init("Open", "aere.menu.openWebApp") { [weak self] in self?.onOpen?(id) }],
+            own: [.action(.init("Change Icon…", "aere.menu.webAppIcon") { [weak self] in self?.onChangeIcon?(id) }),
+                  .action(.init("Show in Finder", "aere.menu.revealWebApp", isEnabled: WebAppCenter.shared.app(id)?.launcherPath != nil) { [weak self] in
+                      self?.onReveal?(id)
+                  })],
+            rename: .init("Rename…", "aere.menu.renameWebApp") { [weak self] in self?.focus(row.nameBox.field) },
+            delete: [.init("Remove…", "aere.menu.removeWebApp") { [weak self] in self?.removeClicked(id) }]
+        ).build()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -255,7 +269,6 @@ final class WebAppsCard: OverlayCardView {
         }
         rows = []
         actions = [:]
-        armed = armed.intersection(apps.map(\.id))
         for app in apps {
             let id = app.id
             let iconView = WebAppIconView(identifier: "aere.webApps.iconImage.\(id.uuidString)", label: "Icon of \(app.name)")
@@ -268,12 +281,8 @@ final class WebAppsCard: OverlayCardView {
             let iconButton = button("Icon…", "aere.webApps.icon.\(id.uuidString)") { [weak self] in self?.onChangeIcon?(id) }
             let reveal = button("Show in Finder", "aere.webApps.reveal.\(id.uuidString)") { [weak self] in self?.onReveal?(id) }
             reveal.isEnabled = app.launcherPath != nil
-            let remove = button(armed.contains(id) ? "Remove" : "Remove…", "aere.webApps.remove.\(id.uuidString)") { [weak self] in
-                self?.removeClicked(id)
-            }
-            remove.setAccessibilityValue(armed.contains(id) ? "armed" : "")
-            if armed.contains(id) { remove.labelSwatch = .accent }
-            let row = Row(id: id, iconView: iconView, nameBox: nameBox, buttons: [open, iconButton, reveal, remove])
+            let remove = button("Remove…", "aere.webApps.remove.\(id.uuidString)") { [weak self] in self?.removeClicked(id) }
+            let row = Row(id: id, iconView: iconView, nameBox: nameBox, buttons: [open, iconButton, reveal, remove], reveal: reveal)
             [iconView, nameBox].forEach(listView.addSubview)
             row.buttons.forEach(listView.addSubview)
             rows.append(row)
@@ -282,6 +291,10 @@ final class WebAppsCard: OverlayCardView {
         scrollView.isHidden = apps.isEmpty
         needsLayout = true
         superview?.needsLayout = true
+    }
+
+    func refreshRevealButtons() {
+        for row in rows { row.reveal.isEnabled = WebAppCenter.shared.app(row.id)?.launcherPath != nil }
     }
 
     private func button(_ title: String, _ identifier: String, _ action: @escaping () -> Void) -> ScribbleNSButton {
@@ -295,17 +308,12 @@ final class WebAppsCard: OverlayCardView {
     }
 
     private func removeClicked(_ id: UUID) {
-        if armed.contains(id) {
-            armed.remove(id)
-            onRemove?(id)
-        } else {
-            armed.insert(id)
-            if let row = rows.first(where: { $0.id == id }), let remove = row.buttons.last {
-                remove.title = "Remove"
-                remove.labelSwatch = .accent
-                remove.setAccessibilityValue("armed")
-                needsLayout = true
-            }
+        // (Its name now: a rename doesn't make the list again.)
+        guard let name = WebAppCenter.shared.app(id)?.name else { return }
+        ItemDeleteConfirm.ask("Remove “\(name)”? Its app goes from Applications ▸ Aere Web Apps. The site's own data stays in this profile.",
+                              identifier: "aere.webAppRemoveAsk", deleteTitle: "Remove",
+                              at: rows.first { $0.id == id }?.buttons.last ?? self) { [weak self] in
+            self?.onRemove?(id)  // (nothing when it is gone already)
         }
     }
 

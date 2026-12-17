@@ -29,7 +29,7 @@ final class ArtifactCommentsController: NSObject {
     let overlay = ArtifactCommentOverlay()
     let tray = ArtifactCommentTray()
     private(set) var writing: Writing?
-    private(set) weak var clearedToast: ArtifactCommentsClearedToast?
+    private(set) weak var clearedToast: ItemUndoToast?
     /// Why the last send didn't go (until something changes).
     private(set) var problem: String?
     private(set) var artifactID: UUID?
@@ -519,14 +519,15 @@ final class ArtifactCommentsController: NSObject {
     private func offerUndo(_ gone: [ArtifactComment], verb: String) {
         clearedToast?.removeFromSuperview()
         guard !gone.isEmpty else { return }
-        let toast = ArtifactCommentsClearedToast()
+        // At the bottom of the artifact, not of the page card: its comments were there.
+        let toast = ItemUndoToast(identifier: "aere.artifactCommentsClearedToast", label: "Comments cleared")
         toast.onUndo = { [weak toast] in
             toast?.removeFromSuperview()
             ArtifactComments.restore(gone)
         }
         guard let viewer else { return }
         viewer.layoutSubtreeIfNeeded()
-        toast.present(gone.count == 1 ? "\(verb) 1 comment" : "\(verb) \(gone.count) comments", seconds: 8, in: viewer, anchor: viewer.surface.frame)
+        toast.offer(gone.count == 1 ? "\(verb) 1 comment" : "\(verb) \(gone.count) comments", in: viewer, anchor: viewer.surface.frame)
         clearedToast = toast
     }
 

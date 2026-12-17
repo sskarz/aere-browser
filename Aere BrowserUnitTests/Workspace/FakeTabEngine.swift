@@ -203,6 +203,8 @@ final class FakeWindow: WorkspaceObserver, WindowTabsHost {
         return group.itemIDs
     }
 
+    /// The Spaces the window said something was put back in, as they aren't in front.
+    private(set) var putBackElsewhere: [UUID] = []
     let neighbourWarmIDs: Set<UUID> = []
     let previewedItemIDs: Set<UUID> = []
 
@@ -240,6 +242,7 @@ final class FakeWindow: WorkspaceObserver, WindowTabsHost {
 
     func windowTabs(_ tabs: WindowTabs, willLeave itemID: UUID) {}
     func windowTabs(_ tabs: WindowTabs, showReopened itemID: UUID) { select(itemID) }
-    func windowTabsWillRestoreFolder(_ tabs: WindowTabs) {}
+    func windowTabs(_ tabs: WindowTabs, willRestoreDeleted id: UUID) {}
+    func windowTabs(_ tabs: WindowTabs, putBack id: UUID, in space: Space) { putBackElsewhere.append(space.id) }
     func windowTabsClosedItemsDidChange(_ tabs: WindowTabs) {}
 }

@@ -31,8 +31,8 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(deleteSummary(copies: 2).copiesHeading, "2 threads' copies have changes that aren't committed:")
         XCTAssertEqual(deleteSummary(copies: 2).copies.map(\.line), ["t1 · Fix · 1 file", "t2 · Fix · 2 files"])
 
-        XCTAssertEqual(ProjectDeletedToastView.message(name: "Aere Site", keptCopies: 0), "Deleted Aere Site")
-        XCTAssertEqual(ProjectDeletedToastView.message(name: "Aere Site", keptCopies: 2), "Deleted Aere Site · 2 copies kept")
+        XCTAssertEqual(ProjectDeletion.deletedMessage(name: "Aere Site", keptCopies: 0), "Deleted Aere Site")
+        XCTAssertEqual(ProjectDeletion.deletedMessage(name: "Aere Site", keptCopies: 2), "Deleted Aere Site · 2 copies kept")
         XCTAssertEqual(ProjectDeletion.threadQuestion("t3", files: 0), "Delete t3? Its chat goes; its artifacts stay.")
         XCTAssertTrue(ProjectDeletion.threadQuestion("t3", files: 1).hasSuffix(" Its uncommitted file is kept in ~/.aere/kept."))
         XCTAssertTrue(ProjectDeletion.threadQuestion("t3", files: 4).hasSuffix(" Its 4 uncommitted files are kept in ~/.aere/kept."))

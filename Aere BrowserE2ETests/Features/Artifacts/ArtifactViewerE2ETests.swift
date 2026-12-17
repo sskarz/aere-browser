@@ -96,13 +96,13 @@ final class ArtifactViewerE2ETests: AereE2ETestCase {
         XCTAssertNil(AereArtifacts.artifact(artifact.id))
         XCTAssertEqual(viewer.message, "This artifact was deleted")
         XCTAssertFalse(viewer.messageCloseButton.isHidden)
-        let toast = try XCTUnwrap(BrowserWindowController.artifactDeletedToast)
+        let toast = try XCTUnwrap(browser.undoToasts.last)
         XCTAssertEqual(toast.message, "Deleted Pricing page")
         toast.onUndo?()
         XCTAssertNil(viewer.message)
         XCTAssertEqual(viewer.version, 1)
 
-        ArtifactDeletion.undoSeconds = 0.1
+        ItemUndo.seconds = 0.1
         BrowserWindowController.testArtifactDeleteAnswer = true
         browser.deleteArtifactAsking(artifact.id)
         let gone = await waitUntil { AereArtifacts.all[artifact.id] == nil }

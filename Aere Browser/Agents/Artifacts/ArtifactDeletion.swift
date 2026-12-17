@@ -18,15 +18,19 @@ enum ArtifactDeletion {
     }
 
     private(set) static var pending: [UUID: Pending] = [:]
-    /// How long Undo is offered.
-    static var undoSeconds: TimeInterval = 8
+
+    /// "Delete a4 and its 3 versions?"
+    static func question(_ artifact: AereArtifact) -> String {
+        let count = AereArtifacts.versions(of: artifact.id).count
+        return count > 1 ? "Delete \(artifact.handle) and its \(count) versions?" : "Delete \(artifact.handle) · \(artifact.title)?"
+    }
 
     static func begin(_ id: UUID, in window: NSWindow?) {
         guard AereArtifacts.artifact(id) != nil, pending[id] == nil else { return }
         AereArtifacts.hidden.insert(id)
         let work = DispatchWorkItem { MainActor.assumeIsolated { finish(id) } }
         pending[id] = Pending(window: window, timer: work)
-        DispatchQueue.main.asyncAfter(deadline: .now() + undoSeconds, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + ItemUndo.seconds, execute: work)
         afterChange(id)
     }
 
@@ -66,7 +70,7 @@ enum ArtifactDeletion {
             AereArtifacts.hidden.remove(id)
         }
         pending = [:]
-        undoSeconds = 8
+        ItemUndo.seconds = ItemUndo.standardSeconds
     }
 
     private static func afterChange(_ id: UUID) {

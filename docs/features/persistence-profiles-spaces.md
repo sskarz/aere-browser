@@ -103,7 +103,7 @@ tab hibernation, auto-archive and a Command Bar that searches history.
   - The window id is `aere.incognitoWindow`, so `aere.mainWindow` stays with the persistent window, and its start page has its own text.
   - Closing the window calls `shutdown()`, which drops every tab and releases the store.
 - **Create and rename.** Names are trimmed. Names must be unique ignoring case, and "Private" and "Incognito" are reserved (a profile already named "Private" keeps its name). Errors appear inline (`aere.profileManagerError`).
-- **Delete** (`Workspace.deleteProfile`). It needs a second press on `aere.deleteProfileButton.<name>`; after the first press its accessibility value is "armed". The last profile cannot be deleted. Deletion runs in this order:
+- **Delete** (`Workspace.deleteProfile`). `aere.deleteProfileButton.<name>` asks first (`ItemDeleteConfirm`, `aere.profileDeleteAsk`). The last profile cannot be deleted. Deletion runs in this order:
   1. If every Space belonged to the profile, create a "Home" Space for another profile.
   2. Close every tab of the profile and drop its items.
   3. Remove its Spaces and the profile, then `store.deleteProfile`. The cascade removes the rows, history and archive.
@@ -119,7 +119,8 @@ tab hibernation, auto-archive and a Command Bar that searches history.
 - **Footer.**
   - `aere.spaceButton.<name>` dots: the theme is in `accessibilityHelp`, and the value is "selected".
   - `aere.newSpaceButton` opens the Space editor.
-  - Right-click on a dot gives Edit Space… and Delete Space.
+  - Right-click on a dot gives Edit Space…, Change Icon…, Edit Theme Colour…, Share Space…, Rename Space… and Delete Space….
+  - New Space, Edit Space and Delete Space are in the Command Bar and the Tools menu too; they act on the Space in front. The last Space stays, and a line says so.
 - **Space editor** (`aere.spaceEditorPopover`) is an in-window `OverlayCardView`, not an NSPopover, so the test driver can find it.
   - Name field: `aere.spaceNameInput`.
   - Theme chips: `aere.spaceThemeOption.<raw>`.
@@ -127,11 +128,12 @@ tab hibernation, auto-archive and a Command Bar that searches history.
   - Buttons: Save, Cancel and (when editing) Delete.
   - A duplicate name is shown in `aere.spaceEditorError`.
   - Switching Space swaps the sidebar contents and retints the window bezel with the Space theme.
-- **Context menus** are built by `BrowserWindowController.menu(for:)`. Every `NSMenuItem` carries an `aere.menu.*` identifier, which lets tests run them (`chooseMenuItem`). By target:
-  - **Today tab:** pin, addToFavorites, newFolder (puts the tab in a new pinned folder), copyURL, moveToSpace.<name>, archive, close.
-  - **Pinned tab:** unpin, addToFavorites, copyURL, moveToFolder.<title> or moveToFolder.top, moveToSpace.<name> (stays pinned), close.
-  - **Favorite:** removeFromFavorites, close.
-  - **Folder:** renameFolder (rename card `aere.renameCard`), newSubfolder, ungroupFolder ("Remove Folder, Keep Tabs"), deleteFolder (deletes the contents too; `docs/features/folder-delete.md`).
+- **The keyboard in the sidebar** (2026-12-16, `SidebarKeyboard`): ⌃⌘S (Go to Sidebar; View menu, Command Bar) puts the keyboard on a marked row. Nothing else does, not even Tab: with the Mac's Keyboard navigation on, AppKit would pick it by itself when a window opens. ↑ ↓ walk the Favorites, Pinned, Today and the Space dots, ← → fold and unfold a folder (or go along the tiles and dots), Return renames, ⌫ or ⌘⌫ does what Delete (or Close, for a Today tab) does on right-click, ⌘↓ or Space opens, Esc or ⌃⌘S goes back to the page, note or Sketchbook (with nothing in front, nobody has the keyboard). ⌃⌘S always starts at the selected tab. After ⌫ the mark goes to the next row, never by itself to a Space's dot: when the last row went, nothing is marked until an arrow key is pressed. ⌫ does nothing on a feed's row. A click never brings the keyboard there: the page, note or field has it, so ⌫ while typing can't touch a row.
+- **Context menus** are built by `BrowserWindowController.menu(for:)` from `itemMenu(for:)` (`BrowserWindowController+SidebarMenus.swift`), so every one is an `ItemMenu` in the standard order. Every `NSMenuItem` carries an `aere.menu.*` identifier, which lets tests run them (`chooseMenuItem`). By target:
+  - **Today tab:** pin, addToFavorites, newFolder (puts the tab in a new pinned folder), copyURL, moveToSpace.<name>, renameTab, archive, close.
+  - **Pinned tab:** unpin, addToFavorites, copyURL, moveToFolder.<title> or moveToFolder.top, moveToSpace.<name> (stays pinned), renameTab, close (Unload Tab), deleteTab (to Tabs put away, with Undo).
+  - **Favorite:** removeFromFavorites, renameTab (in a small card: a tile shows no name), close, deleteTab.
+  - **Folder:** renameFolder (typed over in its row, as a double-click on the name does), newSubfolder, ungroupFolder ("Remove Folder, Keep Tabs"), deleteFolder (deletes the contents too; `docs/features/folder-delete.md`).
   - **Space dot:** editSpace, deleteSpace (asks first unless the Space is empty).
 - **Folders.**
   - `aere.newFolderButton` sits in the Pinned header.
@@ -145,7 +147,7 @@ tab hibernation, auto-archive and a Command Bar that searches history.
   - Archived rows expire 30 days after `archived_at` (`ArchivePolicy.retention`, `--archive-retention-seconds=N`): `AereStore.expireArchive(before:)` runs at launch and every 3 hours; archived Easels lose their document and picture folder too (see `docs/features/ui-fixes-easels-sidebar.md`).
 - **Not done:** drag-and-drop reordering. `Workspace.move(_:to:parentID:index:in:)` supports any reorder or reparent, but only menu commands call it so far.
 - **Playtest fixes (2026-12-12, area A).** Tests: `SpacesSidebarE2ETests+Playtest.swift`.
-  - **Delete Space asks first** when the Space holds anything (tabs, pinned tabs, folders, notes, Sketchbooks all go for good): `BrowserWindowController.confirmDeleteSpace` shows `SpaceDeleteCard` (`aere.spaceDeleteCard`, `aere.spaceDeleteConfirm` / `aere.spaceDeleteCancel`) from the dot's `aere.menu.deleteSpace` and the editor's `aere.spaceDeleteButton`. An empty Space is deleted at once, as before.
+  - **Delete Space always asks first** (tabs, pinned tabs, folders, notes, Sketchbooks all go for good, and so do its name, colour, blocking settings and link rules): `BrowserWindowController.confirmDeleteSpace` shows `SpaceDeleteCard` (`aere.spaceDeleteCard`, `aere.spaceDeleteConfirm` / `aere.spaceDeleteCancel`) from the dot's `aere.menu.deleteSpace` and the editor's `aere.spaceDeleteButton`. An empty Space asks too (2026-12-16; it was deleted at once before).
   - **⇧⌘T keeps the back / forward list:** `ClosedItem.tab` carries the tab's WebKit interaction state (`history`), read in `closeTab` before the web view goes, and `Workspace.reopenTab(url:at:in:interactionState:)` restores it (loose or back in its Today folder), as Duplicate Tab and the archive do. The list holds committed pages only, so a tab closed while a navigation is pending (or before anything committed) reopens on the address it was going to, loaded plainly without the list. The list only comes back into the profile the tab was closed in, and only the newest 10 closed tabs keep one (`ClosedItemsStack.historyLimit`).
   - **Move to Space keeps a pinned tab pinned:** it lands at the top of the target Space's Pinned, top level (its folder stays behind). A Today tab still goes to the top of Today. Favorites have no Move to Space item (they show in every Space of their profile); one dropped on a Space dot becomes a Today tab there, as before.
   - **A Today folder emptied by a move goes:** Pin, Add to Favorites, Move to Space, Move to Folder and drags (`Workspace.pin` / `addToFavorites` / `move`) prune the Today folder the item left when it is now empty (`pruneTodayFolderIfEmpty`), as close and archive did. Only that folder: an empty folder made on purpose elsewhere stays. ⇧⌘T can still bring a closed tab back into it (`prunedTodayFolders`).
@@ -224,7 +226,7 @@ All tests run in the app-hosted `Aere BrowserE2ETests` target against `LocalHTTP
 |---|---|
 | `FoundationSmoke.testEphemeralTestStorageIsolationAndSimulatedRelaunch` | Store diagnostics: WAL, `user_version` 1, foreign keys on, and the core tables plus `history_fts` present. A tab (same id and title), a "Work" Space and history survive a relaunch with the same storage id. A fresh id starts empty: only Home and Personal exist, with no history. |
 | `ProfilesSmoke.testProfilesIsolateCookiesAndLocalStorage` | Two profiles see only their own cookie and `localStorage` on the same origin. Each Space uses its profile's store. |
-| `ProfilesSmoke.testProfilesManagerCreatesRenamesAndDeletesProfileWithItsWebsiteData` | The switcher lists profiles, and the manager replaces it. The manager rejects a duplicate name (ignoring case), creates and renames a profile, and hides Delete for the last profile. Switching to a profile with no Space creates one. Delete needs two presses: the first arms the button. Deleting a profile removes its Spaces, unloads its tabs and removes its `WebsiteDataStore/<id>` directory from disk. |
+| `ProfilesSmoke.testProfilesManagerCreatesRenamesAndDeletesProfileWithItsWebsiteData` | The switcher lists profiles, and the manager replaces it. The manager rejects a duplicate name (ignoring case), creates and renames a profile, and hides Delete for the last profile. Switching to a profile with no Space creates one. Delete asks first, and Cancel deletes nothing. Deleting a profile removes its Spaces, unloads its tabs and removes its `WebsiteDataStore/<id>` directory from disk. |
 | `ProfilesSmoke.testIncognitoWindowUsesThrowawayStoreAndRecordsNothing` | ⇧⌘N opens a second window with a non-persistent store; `aere.mainWindow` stays on the normal window. Incognito doesn't see Personal's cookie and Personal doesn't see incognito's. No history is recorded. Closing the window unloads its tabs and none of them reach the persistent sidebar. |
 | `SpacesSidebarSmoke.testSpaceEditorCreatesSpaceAndSwitchingSwapsSidebarAndBezel` | The editor suggests a free name, creates a Space with a theme, and rejects a duplicate name. Switching Space swaps the Today list and the bezel colour, and the new Space opens on the start page. Edit (rename and retheme) through the dot's context menu doesn't switch Space. |
 | `SpacesSidebarSmoke.testPinFavoriteFoldersAndMoveToSpaceThroughContextMenus` | Pin and unpin, favorites (grid tiles), nested folders (new, subfolder, rename, collapse, delete), move to folder and move to Space all work through `aere.menu.*`. The tree survives a relaunch. |

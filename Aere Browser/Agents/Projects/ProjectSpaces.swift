@@ -49,6 +49,8 @@ enum ProjectSpaces {
         // (PR 4) Saved coordinator chats and threads; the project skill as agents last got it, brought up to date.
         ProjectChatStore.load()
         ProjectInbox.install()
+        // (2026-12-16) Threads whose pull request merged are resolved (looked at every few minutes; never in tests).
+        if !AereBuildIdentity.isTestProcess { ProjectThreadResolving.install() }
         // (2026-12-14) Only the Release app updates skills in the real home by itself (never a Dev, /tmp or test build).
         if ProjectSkill.homeOverride != nil || AgentConnectPolicy.current.mayRepairAtLaunch {
             Task.detached(priority: .utility) {
@@ -100,6 +102,11 @@ enum ProjectSpaces {
     static func threads(in spaceID: UUID) -> [AgentPaneChat] {
         // (PR 2 review) A new chat box nobody has written in yet isn't a thread (no row, no number, not in list_threads).
         allChats.filter { $0.projectSpaceID == spaceID && !$0.isCoordinator && $0.phase != .closed && !$0.isNewChat }
+    }
+
+    /// (2026-12-16) The threads that count against the project's limit: a resolved one shown to be read doesn't.
+    static func activeThreads(in spaceID: UUID) -> [AgentPaneChat] {
+        threads(in: spaceID).filter { !ProjectCoordinator.isResolved($0) }
     }
 
     /// The project's coordinator chat, if it has one (on screen as its new chat box before the first message).
@@ -172,7 +179,7 @@ enum ProjectSpaces {
 
     /// A chat's name: its first message, else its agent's name.
     static func title(of chat: AgentPaneChat) -> String {
-        controller(of: chat)?.stripTitle(of: chat) ?? chat.title ?? chat.choice.displayName
+        controller(of: chat)?.chatName(of: chat) ?? chat.title ?? chat.choice.displayName
     }
 
     // MARK: Projects
@@ -484,12 +491,6 @@ enum ProjectSpaces {
             if chats.count >= 12 { break }
         }
         model.chats = chats
-        let agentTabs = threadTabIDs(for: space, in: browser)
-        let own = browser.workspace.pinnedTree(in: space, visibleOnly: false).map(\.item) + browser.workspace.todayItems(in: space)
-        model.tabsCount = own.filter { $0.kind == .tab && !agentTabs.contains($0.id) }.count
-        model.agentsCount = allChats.filter { chat in
-            chat.phase != .closed && !chat.isNewChat && (chat.projectSpaceID.map { AereProjects.project($0)?.profileID == space.profileID } ?? false)
-        }.count
         return model
     }
 
@@ -570,6 +571,7 @@ enum ProjectSpaces {
         ProjectSides.resetForTests()
         ProjectCoordinator.resetForTests()
         ProjectInbox.resetForTests()
+        ProjectThreadResolving.resetForTests()
         for key in [mutedKey, handOffToldKey] { AereSettings.shared.defaults.removeObject(forKey: key) }
     }
 }
@@ -654,9 +656,8 @@ struct ProjectSectionModel: Equatable {
     var isMuted = false
     var threads: [Thread] = []
     var workingCount = 0
-    /// (Flip side) Which face shows, how many of the person's own tabs the Tabs side holds, and what waits on them.
+    /// (Flip side) Which face shows, and what waits on the person.
     var side: ProjectSide = .agents
-    var tabsCount = 0
     var attention: Attention?
     /// (Front door) The agents set up on this Mac, for the first-run card (nil: not known yet).
     var agentKinds: [AgentPaneAgentKind]?
@@ -665,8 +666,6 @@ struct ProjectSectionModel: Equatable {
     var archivedCount = 0
     var chats: [ChatRow] = []
     var finished: [Finished] = []
-    /// Waiting on the person across the profile's projects (the switch's red count on the Tabs side).
+    /// Waiting on the person across the profile's projects (the switch's red count on the Tabs side; its only number).
     var waitingCount = 0
-    /// Coordinators and threads of the profile's projects (the switch's Agents count).
-    var agentsCount = 0
 }

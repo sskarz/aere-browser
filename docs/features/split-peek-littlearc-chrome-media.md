@@ -108,6 +108,7 @@ LittleArcPanel (NSPanel, aere.littleArcPanel) ── toolbar + TabPaneView
 - WebKit strips modifier flags from JS-synthesised clicks, so a page can't fake a ⇧-click into a Peek (lesson #37).
 
 ### Little Arc (F3.3)
+- **Closing it:** ⌘W, ⇧⌘W, its × or File ▸ Close Tab. The panel answers the keys itself: it is never the main window, so the menu's Close Tab would close a tab behind it (lesson #2223).
 - **Opening one:** `AereAppController.handleExternalURLs` routes http/https URLs from other apps (the default-browser open path) through `externalURLRouter`. That hook is reserved for M6 Air Traffic Control. Its default result is `.littleArc(spaceID: nil)`; `file:` URLs still open as tabs. ⌥⌘N ("New Little Arc Window") opens an empty one.
 - **The panel** is `LittleArcPanel`, an `NSPanel` that can become key but never main. Its controls:
   - address field `aere.littleArcAddressInput`;

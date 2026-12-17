@@ -179,25 +179,25 @@ final class ExtensionsE2ETests: AereE2ETestCase {
         let back = await waitUntil { self.driver.findView(identifier: "aere.extensionAction.\(a.id.uuidString)", in: window) != nil }
         XCTAssertTrue(back)
 
-        // Remove…: a confirm card; Cancel keeps it.
+        // Remove…: asks at the button; Cancel keeps it.
         try chooseMenuItem("aere.menu.removeExtension", for: .extensionAction(a.id), in: browser)
-        XCTAssertNotNil(driver.findView(identifier: "aere.extensionRemoveCard", in: window), "Remove asks first")
-        saveSnapshot(window: window, "extension-remove-confirm")
-        XCTAssertTrue(driver.pressElement(identifier: "aere.extensionRemoveCancel", in: window))
-        let cancelled = await waitUntil { self.driver.findView(identifier: "aere.extensionRemoveCard", in: window) == nil }
-        XCTAssertTrue(cancelled)
+        let ask = try XCTUnwrap(ItemDeleteConfirm.last, "Remove asks first")
+        XCTAssertEqual(ask.questionLabel.stringValue,
+                       "Remove “Remove Me A”? The extension goes, with its settings and data in this profile.")
+        XCTAssertNotNil(app.workspace?.extensions.record(a.id), "Nothing is removed before Remove is pressed")
+        ask.cancel()
+        ask.confirm()  // (a press after Cancel does nothing)
         XCTAssertNotNil(app.workspace?.extensions.record(a.id), "Cancel keeps the extension")
 
         // …and Remove deletes it.
         try chooseMenuItem("aere.menu.removeExtension", for: .extensionAction(a.id), in: browser)
-        XCTAssertTrue(driver.pressElement(identifier: "aere.extensionRemoveConfirm", in: window))
+        ItemDeleteConfirm.last?.confirm()
         XCTAssertNil(app.workspace?.extensions.record(a.id))
         let goneA = await waitUntil {
             self.driver.findView(identifier: "aere.extensionAction.\(a.id.uuidString)", in: window) == nil
                 && !FileManager.default.fileExists(atPath: "\(root)/\(a.directory)")
         }
         XCTAssertTrue(goneA, "Toolbar icon and files are gone")
-        XCTAssertNil(driver.findView(identifier: "aere.extensionRemoveCard", in: window))
 
         // Manage Extensions… from the menu opens the Extensions card.
         try chooseMenuItem("aere.menu.manageExtensions", for: .extensionAction(b.id), in: browser)
@@ -217,11 +217,11 @@ final class ExtensionsE2ETests: AereE2ETestCase {
         // In the card, Remove is a worded button that asks once before removing.
         let removeID = "aere.extensionRemove.\(b.id.uuidString)"
         let removeButton = try XCTUnwrap(driver.findView(identifier: removeID, in: window) as? ScribbleNSButton)
-        XCTAssertEqual(removeButton.title, "Remove")
+        XCTAssertEqual(removeButton.title, "Remove…")
         XCTAssertTrue(driver.pressElement(identifier: removeID, in: window))
-        XCTAssertEqual(removeButton.title, "Remove?")
-        XCTAssertNotNil(app.workspace?.extensions.record(b.id))
-        XCTAssertTrue(driver.pressElement(identifier: removeID, in: window))
+        XCTAssertNotNil(app.workspace?.extensions.record(b.id), "Remove… asks first")
+        XCTAssertNotNil(driver.findView(identifier: "aere.extensionsManager", in: window), "…with the card still open")
+        ItemDeleteConfirm.last?.confirm()
         XCTAssertNil(app.workspace?.extensions.record(b.id))
         let goneB = await waitUntil { !FileManager.default.fileExists(atPath: "\(root)/\(b.directory)") }
         XCTAssertTrue(goneB)
@@ -532,13 +532,11 @@ final class ExtensionsE2ETests: AereE2ETestCase {
 
         // Remove: gone from the toolbar, the store and the disk.
         try runCommand("extensions", in: browser)
-        // (2026-12-09) Two presses: "Remove" arms ("Remove?"), the second removes.
+        // (2026-12-16) Remove… asks at the button.
         XCTAssertTrue(driver.pressElement(identifier: "aere.extensionRemove.\(record.id.uuidString)", in: window))
         XCTAssertNotNil(driver.findView(identifier: "aere.extensionAction.\(record.id.uuidString)", in: window),
-                        "One press only arms the removal")
-        XCTAssertEqual(driver.findView(identifier: "aere.extensionRemove.\(record.id.uuidString)", in: window)?
-            .accessibilityValue() as? String, "armed")
-        XCTAssertTrue(driver.pressElement(identifier: "aere.extensionRemove.\(record.id.uuidString)", in: window))
+                        "Nothing is removed before the question is answered")
+        ItemDeleteConfirm.last?.confirm()
         XCTAssertNil(driver.findView(identifier: "aere.extensionAction.\(record.id.uuidString)", in: window))
         let folder = "\(try manager().root.path)/\(record.directory)"
         let deleted = await waitUntil { !FileManager.default.fileExists(atPath: folder) }

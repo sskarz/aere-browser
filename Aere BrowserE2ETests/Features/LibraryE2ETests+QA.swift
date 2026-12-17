@@ -161,7 +161,7 @@ extension LibraryE2ETests {
             XCTAssertEqual(card.shownCount, 1)
             card.setSearch("")
             // Deleted: the row is gone and its search count drops.
-            browser.deleteEasel(created.id)
+            browser.deleteItem(created.id)
             let gone = await waitUntil(timeout: 5) { self.row(.easels, created.id, in: window) == nil }
             XCTAssertTrue(gone, "A deleted Sketchbook leaves the list")
             XCTAssertEqual(tabCount(.easels, in: window), 1)
@@ -200,7 +200,7 @@ extension LibraryE2ETests {
             let other = try seedEasel("Stays", in: browser)
             try await openLibrary(browser, in: window)
             choose(.easels, in: window)
-            workspace.deleteEasel(gone)
+            workspace.deleteForGood(gone)
             if row(.easels, gone, in: window) != nil { try clickRow(.easels, gone, in: window) }
             XCTAssertNotNil(workspace.items[other])
             XCTAssertNil(workspace.items[gone])

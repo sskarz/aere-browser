@@ -251,8 +251,8 @@ final class PrivacyReportE2ETests: AereE2ETestCase {
                 driver.clickInWindow(at: forget.convert(NSPoint(x: forget.bounds.midX, y: forget.bounds.midY), to: nil), in: window)
             }
             click()
-            XCTAssertEqual(forget.accessibilityValue() as? String, "armed", "The first press asks")
-            click()
+            XCTAssertNotNil(driver.findView(identifier: "aere.sitePermissionsCard", in: window), "It asks first")
+            ItemDeleteConfirm.last?.confirm()
             let done = await waitUntil(timeout: 10) { !browser.isForgettingSite }
             XCTAssertTrue(done)
             store.flush()

@@ -239,6 +239,19 @@ final class HighlightsController: AerePageFeature {
         notify()
     }
 
+    /// Undo of `remove`: the same record, in its old place in the page's list, drawn again where the page is open. One made
+    /// in a private window goes back only in memory, as it was.
+    func putBack(_ record: HighlightRecord, isPrivate: Bool) {
+        guard self.record(record.id) == nil else { return }
+        let page = page(of: record)
+        if !isPrivate { (storeOverride ?? AereAppController.shared.workspace?.store)?.saveHighlight(record) }
+        if isPrivate || pages[page] != nil {
+            pages[page] = ((pages[page] ?? []) + [record]).sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
+            pushToTabs(page)
+        }
+        notify()
+    }
+
     /// Removes a highlight that may be known only from the store (its page isn't loaded).
     func removeStored(_ record: HighlightRecord) {
         if pages[page(of: record)] != nil {
@@ -484,6 +497,8 @@ final class HighlightsController: AerePageFeature {
         guard menu.item(withIdentifier: "aere.menu.showHighlights") == nil, menu.item(withIdentifier: "aere.menu.highlight") == nil,
               let url = tab.webView?.url, HighlightPageKey.key(for: url) != nil else { return }
         let state = tabStates[tab.id]
+        // (Lesson #2224) nil in a Paper Plane, a web app's window and Settings' pages: none has a place for a card or a toast.
+        let window = Self.window(for: tab)
         var items: [NSMenuItem] = []
         if state?.hasSelection == true {
             let submenu = NSMenu()
@@ -500,16 +515,34 @@ final class HighlightsController: AerePageFeature {
             items.append(item)
         }
         if let id = state?.contextID, let record = record(id) {
-            items.append(ClosureMenuItem(title: "Edit Highlight…", identifier: "aere.menu.editHighlight") { [weak tab] in
-                guard let tab, let window = Self.window(for: tab) else { return }
-                window.showHighlightEditor(record)
-            })
-            items.append(ClosureMenuItem(title: "Remove Highlight", identifier: "aere.menu.removeHighlight") { [weak self] in
+            // The card opens in a browser window, so elsewhere the menu has no Edit: "Open in" a Space brings the page there.
+            if window != nil {
+                items.append(ClosureMenuItem(title: "Edit Highlight…", identifier: "aere.menu.editHighlight") { [weak tab] in
+                    guard let tab, let window = Self.window(for: tab) else { return }
+                    window.showHighlightEditor(record)
+                })
+            }
+            // (No place for the Undo toast either: it asks first, where the menu was.)
+            let asks = window == nil
+            let pointer = tab.webView?.window?.mouseLocationOutsideOfEventStream
+            items.append(ClosureMenuItem(title: asks ? "Remove Highlight…" : "Remove Highlight",
+                                         identifier: "aere.menu.removeHighlight") { [weak self, weak tab] in
                 guard let self, let current = self.record(id) else { return }
-                self.remove(current)
+                if let tab, let window = Self.window(for: tab) { return window.removeHighlight(id) }
+                guard let web = tab?.webView else { return }
+                let quote = current.oneLine
+                let spot = pointer.map { web.convert($0, from: nil) }.flatMap { web.bounds.contains($0) ? $0 : nil }
+                    ?? NSPoint(x: web.bounds.midX, y: web.bounds.midY)
+                ItemDeleteConfirm.ask("Remove the highlight “\(quote.count > 60 ? "\(quote.prefix(60))…" : quote)”"
+                                          + (current.note.isEmpty ? "?" : " and its note?") + " It can't be brought back.",
+                                      identifier: "aere.highlightRemoveAsk", deleteTitle: "Remove", at: web,
+                                      rect: NSRect(x: spot.x - 1, y: spot.y - 1, width: 2, height: 2)) { [weak self] in
+                    guard let self, let now = self.record(id) else { return }
+                    self.remove(now)
+                }
             })
         }
-        if let state, !(state.found.isEmpty && state.missing.isEmpty) {
+        if window != nil, let state, !(state.found.isEmpty && state.missing.isEmpty) {
             items.append(ClosureMenuItem(title: "Show Highlights…", identifier: "aere.menu.showHighlights") { [weak tab] in
                 guard let tab, let window = Self.window(for: tab) else { return }
                 window.showHighlights(for: tab)

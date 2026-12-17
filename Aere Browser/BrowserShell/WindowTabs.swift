@@ -16,7 +16,9 @@ protocol WindowTabsHost: AnyObject {
     /// Select an item ⇧⌘T brought back, and show it.
     func windowTabs(_ tabs: WindowTabs, showReopened itemID: UUID)
     /// ⇧⌘T is about to bring a deleted folder back.
-    func windowTabsWillRestoreFolder(_ tabs: WindowTabs)
+    func windowTabs(_ tabs: WindowTabs, willRestoreDeleted id: UUID)
+    /// Undo or ⇧⌘T put a deleted item in a Space that isn't in front: its own is gone.
+    func windowTabs(_ tabs: WindowTabs, putBack id: UUID, in space: Space)
     /// `closedItems` changed (the menu's Reopen Closed Item).
     func windowTabsClosedItemsDidChange(_ tabs: WindowTabs)
 }
@@ -152,10 +154,11 @@ final class WindowTabs {
         // (2026-12-12) Not an agent's tab: ⇧⌘T would reopen its page with the person's cookies.
         let reopenable = item.kind == .tab && item.section == .today && item.dataProfileID == nil
         let closed = reopenable ? closedTabPage(of: item) : nil
+        let name = TabTitleCenter.center(for: workspace).name(of: id)
         if selectedItemID == id { moveSelection(to: fallbackSelection(closing: item)) }
         workspace.closeItem(id)
         if let closed {
-            closedItems.push(.tab(url: closed.url, spot: spot, history: closed.history), profileID: item.profileID)
+            closedItems.push(.tab(url: closed.url, spot: spot, history: closed.history, name: name), profileID: item.profileID)
         }
         if item.kind != .tab {
             // A Today Easel is in the archive now (restored with its drawing); a pinned one is only freed (its row
@@ -183,35 +186,50 @@ final class WindowTabs {
         return (tab.state.url ?? item.url).map { ($0, nil) }
     }
 
-    /// Puts a Today tab in the archive; the selection moves as in `close`.
+    /// Puts a Today tab in the archive; the selection moves as in `close`, and ⇧⌘T brings it back as a closed tab.
     func archive(_ id: UUID) {
         guard let item = workspace.items[id], item.section == .today, item.kind == .tab else { return }
+        let spot = workspace.closedTabSpot(of: item)
         if selectedItemID == id { moveSelection(to: fallbackSelection(closing: item)) }
         workspace.archive(id)
+        // An agent's tab on other data closed instead: nothing is kept of it.
+        if item.dataProfileID == nil { closedItems.push(.archivedTab(id: id, spot: spot), profileID: item.profileID) }
         wakeNewSelection()
     }
 
-    /// Deletes a folder with everything in it. (Review) A selection inside it moves to a neighbour that stays, and is saved.
-    func deleteFolder(_ id: UUID) -> DeletedFolder? {
-        guard let folder = workspace.items[id], folder.kind == .folder else { return nil }
+    /// Deletes a folder with everything in it, a pinned tab, a favorite, a note or a Sketchbook (`Workspace.delete`).
+    /// (Review) A selection that goes with it moves to a neighbour that stays, and is saved.
+    func delete(_ id: UUID) -> DeletedItem? {
+        guard let item = workspace.items[id], item.kind != .tab || item.section != .today else { return nil }
         let gone = Set(workspace.itemsInside(folder: id).map(\.id)).union([id])
-        if let selected = selectedItemID, gone.contains(selected) {
+        if selectedItemID == id {
+            moveSelection(to: fallbackSelection(closing: item))
+        } else if let selected = selectedItemID, gone.contains(selected) {
             let today = workspace.todayItems(in: currentSpace)
             let index = today.firstIndex { gone.contains($0.id) } ?? 0
             let remaining = today.filter { !gone.contains($0.id) }
             moveSelection(to: remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)].id)
         }
-        let profileID = folder.profileID
-        guard let deleted = workspace.deleteFolder(id) else { return nil }
-        closedItems.push(.folder(deleted), profileID: profileID)
+        let profileID = item.profileID
+        guard let deleted = workspace.delete(id) else { return nil }
+        closedItems.push(.deleted(deleted), profileID: profileID)
         wakeNewSelection()
         return deleted
     }
 
-    /// Before an Easel or a note is deleted for good: the selection moves to the first Today item that isn't it.
-    func leaveBeforeDeleting(_ id: UUID) {
-        guard selectedItemID == id else { return }
-        moveSelection(to: workspace.todayItems(in: currentSpace).first { $0.id != id }?.id)
+    /// Undo and ⇧⌘T: a deleted item is back where it was. When that place is gone (its Space was deleted), one that is still in
+    /// the archive comes back in the Space in front, or, when that is another profile's, in the first Space of its own (the
+    /// host says which). It never changes profile. False: it can't come back.
+    func undoDelete(_ deleted: DeletedItem) async -> Bool {
+        if await workspace.restoreDeleted(deleted) != nil || workspace.items[deleted.id] != nil { return true }
+        // The other of Undo and ⇧⌘T is putting it back right now.
+        if workspace.isRestoring(deleted.id) { return true }
+        guard let row = deleted.rows.first, row.archived else { return false }
+        let own = row.record.profileID
+        guard let space = currentSpace.profileID == own ? currentSpace : workspace.visibleSpaces.first(where: { $0.profileID == own }),
+              await workspace.restoreArchived(deleted.id, into: space) != nil else { return false }
+        if space.id != currentSpaceID { host?.windowTabs(self, putBack: deleted.id, in: space) }
+        return true
     }
 
     /// (M15a) Another window took this item (a sidebar drag between windows): selects its neighbour here. False when it
@@ -317,9 +335,9 @@ final class WindowTabs {
     private func popClosed(_ profileID: UUID) -> ClosedItem? {
         closedItems.pop(profileID: profileID) { item in
             switch item {
-            case .folder(let deleted): deleted.rows.first?.record.spaceID.flatMap { self.workspace.space($0)?.profileID }
+            case .deleted(let deleted): deleted.rows.first?.record.spaceID.flatMap { self.workspace.space($0)?.profileID }
             case .pinnedEasel(let id), .pinnedNote(let id): self.workspace.items[id]?.profileID
-            case .tab, .archivedEasel, .archivedNote: nil
+            case .tab, .archivedTab, .archivedEasel, .archivedNote: nil
             }
         }
     }
@@ -333,19 +351,25 @@ final class WindowTabs {
     /// new kind of item (see `ClosedItem`).
     private func reopen(_ item: ClosedItem, profileID: UUID) async -> Bool {
         switch item {
-        case .tab(let url, let spot, let history):
+        case .tab(let url, let spot, let history, let name):
             // (Playtest review) The Space in front may have changed since the entry was taken: its back / forward list
             // only comes along into the profile it was closed in (as the archive's restore does).
             let history = currentSpace.profileID == profileID ? history : nil
-            show(workspace.reopenTab(url: url, at: spot, in: currentSpace, interactionState: history).id)
+            let tab = workspace.reopenTab(url: url, at: spot, in: currentSpace, interactionState: history)
+            if let name { TabTitleCenter.center(for: workspace).setName(name, of: tab.id) }
+            show(tab.id)
             return true
+        case .archivedTab(let id, let spot):
+            return await restoreClosed(id) { await self.workspace.restoreArchived(id, into: $0, at: spot) }
         case .archivedEasel(let id):
             return await restoreClosed(id) { await self.workspace.restoreArchived(id, into: $0) }
         case .archivedNote(let id):
             return await restoreClosed(id) { await self.workspace.restoreArchivedNote(id, into: $0) }
-        case .folder(let deleted):
-            host?.windowTabsWillRestoreFolder(self)
-            return await workspace.restoreFolder(deleted) != nil
+        case .deleted(let deleted):
+            host?.windowTabs(self, willRestoreDeleted: deleted.id)
+            guard workspace.items[deleted.id] == nil, await undoDelete(deleted), let restored = workspace.items[deleted.id] else { return false }
+            if restored.isSelectable, workspace.isItem(restored, visibleIn: currentSpace) { show(restored.id) }
+            return true
         case .pinnedEasel(let id), .pinnedNote(let id):
             let kind: SidebarItemKind
             if case .pinnedEasel = item { kind = .easel } else { kind = .note }

@@ -289,7 +289,7 @@ final class AgentPaneChat {
     let resumeIsLastChat: Bool
     /// (Project Spaces, step 1) Where the agent works: no folder, the picked folder, or its own copy (made in `start`).
     private(set) var workplace: AgentChatWorkplace
-    /// (Project Spaces, step 1) The chat's name in the pane's chat strip: its first message (or the reopened chat's
+    /// (Project Spaces, step 1) The chat's name (the pane's header, the sidebar's Chats): its first message (or the reopened chat's
     /// title), one line.
     private(set) var title: String?
     /// (Project Spaces, step 1) What `.starting` is doing, for the status line ("making its own copy…").
@@ -557,6 +557,12 @@ final class AgentPaneChat {
     var wasOnlyRead: Bool { startsWhenWoken && phase == .resting && queuedMessages.isEmpty && attachments.pending.isEmpty }
     /// `wake` asked a chat that never started to start: `start` may run from `.starting`.
     private var startFromWake = false
+    /// (2026-12-16) The thread called `report` with `done`: it is resolved when this turn ends (if it ends well).
+    var resolvesWhenTurnEnds = false
+    /// Who a reopened chat's summary comes from (Aere; it never reopens a resolved thread by itself).
+    static let summarySource = "Aere · a summary of this chat so far"
+    /// (Review) A message is on its way to the agent (kept for after a wake, or queued behind a turn).
+    var hasMessageWaiting: Bool { contentAfterWake != nil || !queuedMessages.isEmpty }
 
     /// (2026-12-16) Instead of `start`: the chat rests until a message goes to it (the person's, the coordinator's, a
     /// comment). Only before it started.
@@ -840,19 +846,6 @@ final class AgentPaneChat {
         return pid
     }
 
-    /// (Project Spaces, step 1) The memory the agent's program (and what it runs) uses now, nil when it isn't running.
-    /// (Nightly review) Read at most every 10 s: the strip refreshes every second while a chat works, and each read walks
-    /// the process list (and a changing number redrew every chip each second).
-    var memoryFootprint: UInt64? {
-        guard let pid = client?.processIdentifier, pid > 0 else { return nil }
-        let now = ProcessInfo.processInfo.systemUptime
-        if let cached = memorySample, cached.pid == pid, now - cached.at < 10 { return cached.bytes }
-        let bytes = AgentProcessMemory.footprint(ofGroup: pid)
-        memorySample = (pid, now, bytes)
-        return bytes
-    }
-    private var memorySample: (pid: pid_t, at: TimeInterval, bytes: UInt64?)?
-
     /// (Session history) The agent lists its own sessions (known once the chat has started).
     var canListSessions: Bool { agentInfo?.canListSessions ?? false }
 
@@ -1059,7 +1052,7 @@ final class AgentPaneChat {
             // (PR 4) Couldn't be reopened: the summary is its first message (shown as Aere's).
             if let summary = summaryIfFresh {
                 summaryIfFresh = nil
-                if !reopened { send(summary, context: [], contextNames: nil, from: "Aere · a summary of this chat so far") }
+                if !reopened { send(summary, context: [], contextNames: nil, from: Self.summarySource) }
             }
             // (Review) The message that woke a chat that never started goes now, before anything else can (as `wake`
             // does); after a summary's turn it goes once that ends.
@@ -1269,6 +1262,9 @@ final class AgentPaneChat {
         // (PR 97 review) What the agent gets is exactly what the bubble shows (`sentText`): no hidden text.
         let content: [AgentChatContent] = [.text(Self.sentText(text, from: from))] + files.map { $0.content() } + context
         if from == nil, let project = projectSpaceID { ProjectMessageGuard.personWrote(in: project) }
+        // (2026-12-16) Any message to a resolved thread (the person's, the coordinator's) opens it again. (A command Aere
+        // sends for the person, Inkwell's `/context`, doesn't.)
+        if setsTitle, from != Self.summarySource { ProjectCoordinator.reopenIfResolved(self) }
         ProjectCoordinator.persist(self)
         if phase == .resting {
             contentAfterWake = content
@@ -1327,6 +1323,8 @@ final class AgentPaneChat {
             return
         }
         reportedThisTurn = false
+        // (Review) A `done` from a turn whose end was never told (its background work outlived it) isn't this turn's.
+        resolvesWhenTurnEnds = false
         stopAskedThisTurn = false
         holdBeforeMessage = .none
         setPhase(.running)

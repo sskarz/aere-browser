@@ -197,6 +197,12 @@ struct ProjectThreadsModel: Equatable {
 
     // MARK: PRs and branches
 
+    /// (2026-12-16) A resolved thread's line: why ("Resolved · PR #158 merged"), or just "Resolved" (the person did).
+    nonisolated static func resolvedLine(_ note: String?) -> String {
+        guard let note, !note.isEmpty else { return "Resolved" }
+        return "Resolved · " + note
+    }
+
     /// (Perf) Built once, not on every call (a regex literal is compiled again for each new instance).
     private nonisolated static let pullLinkPattern = #/https:\/\/github\.com\/[\w.\-]+\/[\w.\-]+\/pull\/(\d+)/#
     private nonisolated static let pullNumberPattern = #/(?:^|[\s(\[])(?:(?:PRs?\s*)?#|PRs?\s)(\d{1,6})\b/#
@@ -254,9 +260,12 @@ struct ProjectThreadsModel: Equatable {
             let status = ProjectSpaces.status(of: chat)
             let group: Group
             var since: Date?
+            let resolvedRecord = ProjectCoordinator.isResolved(chat) ? ProjectChatStore.record(chat.projectKey) : nil
             switch status.kind {
             // (2026-12-16) A thread that stopped needs the person too: the project's count includes it, and it shows here.
             case .needsYou, .failed: group = .needsYou; since = chat.turnStartedAt ?? chat.lastTurnEndedAt
+            // (2026-12-16) A resolved thread shown to be read stays under Resolved.
+            case .resting where resolvedRecord != nil: group = .resolved; since = resolvedRecord?.updatedAt
             case .working, .starting, .waiting: group = .working; since = chat.turnStartedAt ?? (chat.isWorkingInBackground ? chat.lastTurnEndedAt : nil)
             default: group = .idle; since = chat.lastTurnEndedAt
             }
@@ -271,9 +280,10 @@ struct ProjectThreadsModel: Equatable {
             }
             // (Review) A stopped thread's line is its own ("Stopped · …"), not a question. (Play-test) Always: under Needs
             // you, its last report ("Done: …") said nothing of why it's there.
-            let line = status.kind == .failed ? status.line
+            var line = status.kind == .failed ? status.line
                 : statusLine(question: status.kind == .needsYou ? status.line : nil, status: statusText(chat.projectKey),
                              report: own.last, activity: currentActivity(of: chat), lastMessage: last, fallback: fallback)
+            if group == .resolved { line = resolvedLine(resolvedRecord?.resolvedNote) }
             let texts = own + (last.map { [$0] } ?? [])
             model.rows.append(Row(id: .live(chat.projectKey), kind: chat.choice.kind, threadID: ProjectSpaces.threadID(of: chat),
                                   name: ProjectSpaces.title(of: chat), agentName: chat.choice.displayName, line: line,
@@ -289,8 +299,9 @@ struct ProjectThreadsModel: Equatable {
             where record.role == .thread && !liveKeys.contains(record.key) && !ProjectDeletion.isHidden(thread: record.key) {
             let own = reportsOf(record.key)
             let lastMessage = record.entries.last { $0.type == "agent" && !$0.text.isEmpty }?.text
-            let line = statusLine(question: nil, status: statusText(record.key), report: own.last, activity: nil,
-                                  lastMessage: lastMessage, fallback: record.resolved ? "Resolved" : "Asleep · opens where it left off")
+            let line = record.resolved ? resolvedLine(record.resolvedNote)
+                : statusLine(question: nil, status: statusText(record.key), report: own.last, activity: nil,
+                             lastMessage: lastMessage, fallback: "Asleep · a message wakes it")
             let texts = own + (lastMessage.map { [$0] } ?? [])
             let first = record.entries.first { $0.type == "user" }?.text ?? record.title ?? ""
             // A saved thread's branch isn't kept (its copy may be gone); its PRs are, in its reports.

@@ -1,0 +1,179 @@
+//
+//  ManagedItems+Sidebar.swift
+//  Aere Browser
+//
+//  (Managing things) What lives in the sidebar or in a window of its own. The gaps are part 2 of the audit, and part 3 where
+//  the Library shows the same item.
+//
+
+nonisolated extension ManagedItems {
+    static let sidebar: [ManagedItem] = [
+        .init(
+            name: "Today tab",
+            found: "The Today list in the sidebar; the tab switcher (⌃Tab); the Command Bar.",
+            made: "⌘T, a link opened in a new tab, the + menu.",
+            opened: "Click its row.",
+            renamed: "Double-click its name, or Rename Tab… on right-click. An empty name gives the page’s title back.",
+            closed: "⌘W, the × on its row, or Close Tab on right-click. ⇧⌘T opens it again.",
+            removed: "Closing it removes it. Archive Tab on right-click puts it with Tabs put away.",
+            removal: .nothingLost(because: "⇧⌘T opens a closed tab again, and the page is in History."),
+            sources: [.sidebarRow("tab"), .row("TabRowView"), .row("TabSwitcherRowView")]
+        ),
+        .init(
+            name: "Pinned tab",
+            found: "The pinned list at the top of the sidebar.",
+            made: "Pin Tab on right-click, or drag a tab up.",
+            opened: "Click its row.",
+            renamed: "Double-click its name, or Rename Tab… on right-click.",
+            closed: "⌘W, or Unload Tab on right-click: the page unloads and the row stays.",
+            removed: "Delete Tab on right-click; it goes with Tabs put away.",
+            removal: .undo,
+            sources: [],
+            noSource: "The same row type and table as a Today tab, in another section."
+        ),
+        .init(
+            name: "Favorite",
+            found: "The tiles above the pinned list.",
+            made: "Add to Favorites on right-click, or drag a tab onto the tiles.",
+            opened: "Click its tile.",
+            renamed: "Rename Tab… on right-click.",
+            closed: "⌘W, or Unload Tab on right-click: the page unloads and the tile stays.",
+            removed: "Delete Tab on right-click; it goes with Tabs put away.",
+            removal: .undo,
+            sources: [],
+            noSource: "The same table as a Today tab, in another section; drawn as a tile."
+        ),
+        .init(
+            name: "Folder",
+            found: "The sidebar, pinned or in Today.",
+            made: "The New Folder button, New Folder with Tab on right-click, or Tidy Tabs.",
+            opened: "Click its row to unfold it.",
+            renamed: "Double-click its name, or Rename Folder… on right-click.",
+            closed: nil,
+            removed: "Delete Folder on right-click takes everything inside too; Remove Folder, Keep Tabs takes only the folder.",
+            removal: .undo,
+            sources: [.sidebarRow("folder"), .row("FolderRowView")]
+        ),
+        .init(
+            name: "Note",
+            found: "The sidebar; the Library under Notes; search.",
+            made: "New Note in the + menu, the Command Bar or the Library.",
+            opened: "Click its row or its card.",
+            renamed: "Its name is the first line of its text.",
+            closed: "⌘W or the × on its row. Closing one in Today archives it.",
+            removed: "Delete Note on right-click in the sidebar; × on its Library card, pressed twice.",
+            removal: .undo,
+            sources: [.sidebarRow("note"), .table("notes"), .library("notes"), .row("NoteRowView"), .row("LibraryNoteCardCell")],
+            gaps: [
+                .init(need: .menu, part: 3, auditRow: "Notes, Sketchbooks, Captures in Library"),
+                .init(need: .keys, part: 3, auditRow: "Library rows")
+            ]
+        ),
+        .init(
+            name: "Sketchbook",
+            found: "The sidebar; the Library under Sketchbooks.",
+            made: "New Sketchbook in the + menu, the Command Bar or the Library; Add to Sketchbook on a page.",
+            opened: "Click its row or its tile.",
+            renamed: "Double-click its name in the sidebar, or Rename Sketchbook… on right-click there.",
+            closed: "⌘W or the × on its row. Closing one in Today archives it.",
+            removed: "Delete Sketchbook on right-click in the sidebar; × on its Library tile, pressed twice.",
+            removal: .undo,
+            sources: [.sidebarRow("easel"), .table("easels"), .library("easels"), .row("EaselRowView"), .row("LibrarySketchTile")],
+            gaps: [
+                .init(need: .rename, part: 3, auditRow: "Notes, Sketchbooks, Captures in Library"),
+                .init(need: .menu, part: 3, auditRow: "Notes, Sketchbooks, Captures in Library"),
+                .init(need: .keys, part: 3, auditRow: "Library rows")
+            ]
+        ),
+        .init(
+            name: "Split View",
+            found: "The page itself, side by side, and its joined row in the sidebar.",
+            made: "Drag a tab onto a page, or the Split commands.",
+            opened: "Click any of its tabs.",
+            renamed: nil,
+            closed: "⌘W closes the pane in front.",
+            removed: "Unsplit in a pane’s right-click menu.",
+            removal: .nothingLost(because: "Its tabs stay in the sidebar."),
+            sources: [.table("split_groups")],
+            noRow: "It is its tabs, which have rows of their own."
+        ),
+        .init(
+            name: "Space",
+            found: "The dots at the foot of the sidebar.",
+            made: "New Space in the + menu or the Command Bar.",
+            opened: "Click its dot, or swipe the sidebar.",
+            renamed: "Rename Space… on right-click; Edit Space in the Command Bar.",
+            closed: nil,
+            removed: "Delete Space… on right-click or in the Command Bar; the last Space stays.",
+            removal: .confirm(because: "Its tabs, pinned tabs, folders, notes and Sketchbooks go for good."),
+            sources: [.table("spaces")]
+        ),
+        .init(
+            name: "Profile",
+            found: "Manage Profiles…, on the Profiles card.",
+            made: "Add Profile on the card.",
+            opened: "Click one of its Spaces.",
+            renamed: "Rename on the card or on right-click.",
+            closed: nil,
+            removed: "Delete… on the card or on right-click, which asks first; the last profile stays.",
+            removal: .confirm(because: "Everything kept in it goes for good: its Spaces with their tabs, notes and Sketchbooks, history, "
+                + "passwords, addresses, website data, Reading List, highlights, Touch-ups, captures, Dock web apps, "
+                + "extensions with their data, and agent projects and artifacts."),
+            sources: [.table("profiles"), .row("WorkspaceCards.Row")],
+            gaps: [
+                .init(need: .keys, part: 4, auditRow: "Lists in Settings and its cards")
+            ]
+        ),
+        .init(
+            name: "Dock web app",
+            found: "The Web Apps card (Settings ▸ Browsing ▸ Manage Web Apps…), and the Dock.",
+            made: "Add to Dock.",
+            opened: "Open on its card, or its Dock icon.",
+            renamed: "Type in its name on the card, or Rename… on right-click.",
+            closed: "⌘W in its window.",
+            removed: "Remove… on its card or on right-click, which asks first.",
+            removal: .confirm(because: "Its launcher app is taken off the Mac."),
+            sources: [.table("web_apps"), .row("WebAppCards.Row")],
+            gaps: [
+                .init(need: .keys, part: 4, auditRow: "Lists in Settings and its cards")
+            ]
+        ),
+        .init(
+            name: "Touch-up",
+            found: "Manage Touch-ups in the Command Bar and the Tools menu, or All Touch-ups… on a site's own card.",
+            made: "Touch Up This Site in the Command Bar, or Zap an Element.",
+            opened: "Edit… on its row, or Touch Up This Site while its site is in front.",
+            renamed: nil,
+            closed: nil,
+            removed: "Delete on its row, on its card or on right-click.",
+            removal: .undo,
+            sources: [.table("boosts"), .row("TouchUpRowView")]
+        ),
+        .init(
+            name: "Paper Plane",
+            found: "Its own small window.",
+            made: "New Paper Plane Window, or a link from another app.",
+            opened: "It opens as it is made.",
+            renamed: nil,
+            closed: "⌘W, or the × in its window.",
+            removed: "Closing it removes it. “Open in” a Space keeps it as a tab.",
+            removal: .nothingLost(because: "It holds one page, opened a moment ago."),
+            sources: [],
+            noSource: "Never stored: it lives as long as its window.",
+            noRow: "It is a window."
+        ),
+        .init(
+            name: "Fold",
+            found: "A card over the page it came from.",
+            made: "A link out of a pinned tab, or ⇧-click.",
+            opened: "It opens as it is made.",
+            renamed: nil,
+            closed: "Esc, or the × on the card.",
+            removed: "Closing it removes it. Expand to Tab keeps it.",
+            removal: .nothingLost(because: "It holds one page, opened a moment ago."),
+            sources: [],
+            noSource: "Never stored: it lives as long as its card.",
+            noRow: "It is a card over the page."
+        ),
+    ]
+}

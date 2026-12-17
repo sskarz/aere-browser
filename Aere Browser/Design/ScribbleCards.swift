@@ -187,6 +187,12 @@ class PressableRowView: ScribbleDrawnView {
 
 /// A button drawn in `draw(_:)` that redraws when its effective appearance changes (as `ScribbleDrawnView`).
 class ScribbleDrawnButton: NSButton {
+    /// (Managing things) For a button that removes something at once (with Undo): only the first click of a double-click
+    /// counts. The next row slides under the pointer, so the second would remove that one too. Keys and VoiceOver press
+    /// as always. (`BrowserWindow.sendEvent` drops the click: a button that overrides `mouseDown` itself gets AppKit's
+    /// old tracking loop.)
+    var removesAtOnce = false
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true

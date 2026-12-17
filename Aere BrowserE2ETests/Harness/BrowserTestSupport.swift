@@ -142,7 +142,26 @@ extension AereE2ETestCase {
     func chooseMenuItem(_ identifier: String, for target: SidebarMenuTarget,
                         in controller: BrowserWindowController) throws {
         let menu = try XCTUnwrap(controller.menu(for: target), "Expected a context menu for \(target)")
-        let item = try XCTUnwrap(menu.item(withIdentifier: identifier), "Menu has no \(identifier)")
+        try press(identifier, in: menu)
+    }
+
+    /// The menu a right-click at `view`'s middle opens, found as AppKit does: from what is under the pointer outwards.
+    func rightClickMenu(on view: NSView) throws -> NSMenu {
+        let window = try XCTUnwrap(view.window), content = try XCTUnwrap(window.contentView)
+        window.layoutIfNeeded()
+        let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0,
+                                                     windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                     clickCount: 1, pressure: 1))
+        let hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point)
+        for view in sequence(first: try XCTUnwrap(hit, "nothing at \(point)"), next: \.superview) {
+            if let menu = view.menu(for: event) { return menu }
+        }
+        return try XCTUnwrap(nil, "no right-click menu on \(view.accessibilityIdentifier())")
+    }
+
+    func press(_ identifier: String, in menu: NSMenu) throws {
+        let item = try XCTUnwrap(menu.item(withIdentifier: identifier), "no \(identifier) in \(menu.items.map(\.title))")
         let owner = try XCTUnwrap(item.menu)
         owner.performActionForItem(at: owner.index(of: item))
     }

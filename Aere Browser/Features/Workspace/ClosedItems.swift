@@ -12,8 +12,8 @@
 //  `WindowTabs.close(_:)` is the one place that pushes (⌘W, ×, the row's Close / Archive / Unload);
 //  incognito windows refuse notes, so they never push one.
 //
-//  A folder deleted with its contents (`WindowTabs.deleteFolder(_:)`) pushes `.folder`, so ⇧⌘T brings it
-//  back with everything that was in it (as the Undo button on its notice does).
+//  Whatever is deleted (`WindowTabs.delete(_:)`: a folder with its contents, a pinned tab, a favorite, a note, a Sketchbook)
+//  pushes `.deleted`, so ⇧⌘T brings it back (as the Undo button on its notice does).
 //
 //  Adding a kind: add a case, push it from the place that closes it, and handle it in
 //  `WindowTabs.reopen(_:)` (return false when it can't come back any more, so the next entry is tried).
@@ -25,8 +25,9 @@ import Foundation
 enum ClosedItem: Equatable {
     /// A Today tab: reopens as a new tab of that address at the top of Today, or, when it sat in a folder (`spot`),
     /// back in that folder at the same place. (Playtest 2026-12-12) `history` is the tab's WebKit interaction state
-    /// (its back / forward list, as Duplicate and the archive keep it), so Back still works after ⇧⌘T.
-    case tab(url: URL, spot: ClosedTabSpot? = nil, history: Data? = nil)
+    /// (its back / forward list, as Duplicate and the archive keep it), so Back still works after ⇧⌘T. `name`: what the person called
+    /// it (Rename Tab…).
+    case tab(url: URL, spot: ClosedTabSpot? = nil, history: Data? = nil, name: String? = nil)
     /// A Today Easel, archived when it closed: restored from the archive with its drawing, pictures and undo.
     case archivedEasel(id: UUID)
     /// A Pinned Easel closed in this window (its canvas freed; the row and the drawing stay): reopening selects it.
@@ -35,8 +36,12 @@ enum ClosedItem: Equatable {
     case archivedNote(id: UUID)
     /// (M14) A Pinned note closed in this window (its editor freed; the row and the text stay): reopening selects it.
     case pinnedNote(id: UUID)
-    /// A folder deleted with everything in it: it comes back where it was, contents and all.
-    case folder(DeletedFolder)
+    /// (Managing things) A Today tab put in the archive (Archive Tab): out of it again, back in the folder it sat in (`spot`)
+    /// or at the top of Today.
+    case archivedTab(id: UUID, spot: ClosedTabSpot? = nil)
+    /// A folder (with everything in it), a pinned tab, a favorite, a note or a Sketchbook that was deleted: it comes back
+    /// where it was.
+    case deleted(DeletedItem)
 }
 
 struct ClosedItemsStack: Equatable {
@@ -63,9 +68,9 @@ struct ClosedItemsStack: Equatable {
         if entries.count > Self.limit { entries.removeFirst(entries.count - Self.limit) }
         var kept = 0
         for index in entries.indices.reversed() {
-            guard case .tab(let url, let spot, .some) = entries[index].item else { continue }
+            guard case .tab(let url, let spot, .some, let name) = entries[index].item else { continue }
             kept += 1
-            if kept > Self.historyLimit { entries[index].item = .tab(url: url, spot: spot, history: nil) }
+            if kept > Self.historyLimit { entries[index].item = .tab(url: url, spot: spot, history: nil, name: name) }
         }
     }
 
@@ -82,7 +87,7 @@ struct ClosedItemsStack: Equatable {
 
     /// The web addresses of the closed tabs, oldest first.
     var tabURLs: [URL] {
-        items.compactMap { if case .tab(let url, _, _) = $0 { url } else { nil } }
+        items.compactMap { if case .tab(let url, _, _, _) = $0 { url } else { nil } }
     }
 }
 
@@ -101,9 +106,9 @@ struct ClosedTabSpot: Equatable {
     var nextID: UUID?
 }
 
-/// A deleted sidebar folder and everything that was in it, the folder first and parents before children, so Undo or
-/// ⇧⌘T can put it all back (`Workspace.restoreFolder`).
-struct DeletedFolder: Equatable {
+/// A deleted row of the sidebar: a folder and everything that was in it (the folder first and parents before children), or
+/// one pinned tab, favorite, note or Sketchbook. Undo or ⇧⌘T can put it all back (`Workspace.restoreDeleted`).
+struct DeletedItem: Equatable {
     struct Row: Equatable {
         /// Where the item sat, with a tab's back/forward list.
         var record: SidebarItemRecord
@@ -120,11 +125,22 @@ struct DeletedFolder: Equatable {
     var deletedAt = Date()
     /// Agent tabs were in it that aren't kept in `rows`: with nothing else in it, it wasn't an empty folder.
     var leftOutAgentTabs = false
+    /// What the sidebar called it (a tab's own name, not its page's title).
+    var title: String
 
     var id: UUID { rows[0].record.id }
-    var title: String { rows[0].record.title }
+    var kind: SidebarItemKind { rows[0].record.kind }
     /// The tabs, Easels and notes that were in it, at any depth.
     var contentCount: Int { rows.filter { $0.record.kind != .folder }.count }
     /// Whether everything in it was a tab (the notice can say "tabs" instead of "items").
     var holdsOnlyTabs: Bool { rows.dropFirst().allSatisfy { $0.record.kind == .tab || $0.record.kind == .folder } }
+
+    /// Plain words for what went: "Deleted “Trips”", "Deleted “Trips” and 1 tab", "Deleted “Work” and 5 items".
+    var deletedMessage: String {
+        let name = title.isEmpty ? (kind == .folder ? "Folder" : kind == .tab ? "Tab" : kind == .note ? "Note" : "Sketchbook") : title
+        let count = contentCount
+        guard kind == .folder, count > 0 else { return "Deleted “\(name)”" }
+        let noun = holdsOnlyTabs ? (count == 1 ? "tab" : "tabs") : (count == 1 ? "item" : "items")
+        return "Deleted “\(name)” and \(count) \(noun)"
+    }
 }

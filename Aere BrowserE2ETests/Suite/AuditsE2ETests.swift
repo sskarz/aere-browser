@@ -493,7 +493,7 @@ final class AuditsE2ETests: AereE2ETestCase {
                 ("profile-switcher", "aere.profileSwitcher", { browser.showProfileSwitcher() }),
                 ("profiles-manager", "aere.profilesManagerSheet", { browser.showProfilesManager() }),
                 ("archive", "aere.libraryCard", { browser.showArchiveDrawer() }),
-                ("rename-folder", "aere.renameCard", { browser.showRenameFolder(folder.id) }),
+                ("rename-space", "aere.renameCard", { browser.showRenameSpace(browser.currentSpaceID) }),
                 ("air-traffic", "aere.atcRulesCard", { browser.showAirTrafficControl() }),
                 ("content-blocking", "aere.contentBlockingCard", { browser.showContentBlocking() }),
                 ("boosts", "aere.boostsEditor", { browser.showBoosts() }),
@@ -774,6 +774,7 @@ final class AuditsE2ETests: AereE2ETestCase {
                        "The only Space can't be deleted")
         let temp = try workspace.createSpace(name: "Temp", theme: .red)
         try chooseMenuItem("aere.menu.deleteSpace", for: .space(temp.id), in: browser)
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceDeleteConfirm", in: window))
         XCTAssertNil(workspace.space(temp.id), "Delete Space removes it")
 
         // A pinned tab in a folder → Move to Folder ▸ Top Level, then Delete Folder.
@@ -829,6 +830,7 @@ final class AuditsE2ETests: AereE2ETestCase {
         let temp = try workspace.createSpace(name: "Temp", theme: .blue)
         browser.showSpaceEditor(editing: temp.id)
         XCTAssertTrue(driver.pressElement(identifier: "aere.spaceDeleteButton", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceDeleteConfirm", in: window))
         XCTAssertNil(workspace.space(temp.id), "The editor's Delete Space removes it")
         XCTAssertNil(driver.findView(identifier: "aere.spaceEditorPopover", in: window), "…and closes the editor")
 

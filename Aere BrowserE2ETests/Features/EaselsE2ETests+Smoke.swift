@@ -172,10 +172,19 @@ extension EaselsE2ETests {
         XCTAssertEqual(movedClip.x, Double(origin.x) - 80, accuracy: 1)
         XCTAssertEqual(movedClip.y, Double(origin.y) + 40, accuracy: 1)
 
-        // Delete the Easel from its context menu: gone from the sidebar and the store.
+        // Delete the Easel from its context menu, take it back with its drawing, then let the Undo end: gone from the sidebar
+        // and the store.
+        let drawing = workspace.easelDocument(id)
+        try chooseMenuItem("aere.menu.deleteEasel", for: .item(id), in: browser)
+        XCTAssertNil(workspace.items[id])
+        XCTAssertTrue(driver.pressElement(identifier: "aere.undoToast.undo", in: window))
+        let isBack = await waitUntil { browser.selectedEaselID == id }
+        XCTAssertTrue(isBack, "Undo shows it again")
+        XCTAssertEqual(workspace.easelDocument(id), drawing)
         try chooseMenuItem("aere.menu.deleteEasel", for: .item(id), in: browser)
         XCTAssertNil(workspace.items[id])
         XCTAssertNil(driver.findView(identifier: "aere.easelRow.Sketchbook", in: window))
+        workspace.deletions.finish(id)
         let store = try XCTUnwrap(app.store)
         let gone = await waitUntilAsync { await store.storedEasels().isEmpty }
         XCTAssertTrue(gone)

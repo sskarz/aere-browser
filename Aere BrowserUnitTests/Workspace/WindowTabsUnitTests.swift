@@ -17,7 +17,7 @@ class WindowTabsTestCase: AereUnitTestCase {
         try await launch()
     }
 
-    private func launch() async throws {
+    func launch() async throws {
         let opened = try await AereStore.open(at: storage.appendingPathComponent("aere.sqlite"))
         store = opened.0
         engine = FakeTabEngine()
@@ -68,10 +68,10 @@ final class WindowTabsUnitTests: WindowTabsTestCase {
         XCTAssertEqual(workspace.items[tab]?.tab?.isLoaded, true)
     }
 
-    func testADeletedFolderComesBackAfterItsSpaceMovedToAnotherProfile() async throws {
+    func testADeletedItemComesBackAfterItsSpaceMovedToAnotherProfile() async throws {
         let tab = open(1)
         let folder = workspace.newFolder(in: home, parentID: nil, containing: tab)
-        XCTAssertNotNil(window.tabs.deleteFolder(folder.id))
+        XCTAssertNotNil(window.tabs.delete(folder.id))
         let other = try workspace.createProfileWithSpace(name: "Work").profile
         try workspace.updateSpace(home.id, name: home.name, theme: home.theme, profileID: other.id)
         window.tabs.reopenClosed()
@@ -179,7 +179,7 @@ final class WindowTabsUnitTests: WindowTabsTestCase {
         let sketchbook = try XCTUnwrap(workspace.newEasel(in: home)).id
         window.select(sketchbook)
         XCTAssertEqual(workspace.todayItems(in: home).first?.id, sketchbook)
-        window.tabs.leaveBeforeDeleting(sketchbook)
+        XCTAssertNotNil(window.tabs.delete(sketchbook))
         XCTAssertEqual(window.selectedItemID, tab)
         XCTAssertEqual(home.selectedItemID, tab, "the Space remembers a Sketchbook that is gone")
     }

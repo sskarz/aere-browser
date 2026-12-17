@@ -164,12 +164,12 @@ extension AgentPaneE2ETests {
         }
         await paneSnapshot(window, "qa-agent-pane-hostile-light")
 
-        // Still a working chat, and the chat's own × ends the process. (Since several chats, the pane's × only puts the
-        // pane away and keeps a chat that was talked in; ending the chat is the chat strip's ×.)
+        // Still a working chat, and closing the chat ends the process. (Since several chats, the pane's × only puts the
+        // pane away and keeps a chat that was talked in; ending the chat is the sidebar's Close Chat or ⌘W.)
         try await paneSend("hello", controller: controller, window: window)
         _ = await paneWaitTurn(controller, timeout: 10)
         XCTAssertEqual(qaReplies(chat).last, "ok: hello")
-        paneClick(try paneFind("aere.agentPane.chatClose", in: window), in: window)
+        paneCloseChat(controller)
         let gone = await processIsGone(pid, timeout: 6)
         XCTAssertTrue(gone)
     }

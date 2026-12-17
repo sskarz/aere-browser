@@ -106,10 +106,13 @@ final class FolderDeleteE2ETests: AereE2ETestCase {
         // Delete it again, then ⇧⌘T (Reopen Closed Item) brings it back too.
         try chooseMenuItem("aere.menu.deleteFolder", for: .item(ids.outer), in: browser)
         XCTAssertNil(workspace.items[ids.outer])
+        let other = browser.showUndoToast("Deleted something else") { true }
         browser.reopenClosedTab()
         await browser.waitForReopens()
         XCTAssertEqual(pinnedOutline(browser), before)
         XCTAssertNil(browser.folderDeletedNotice, "Reopening it takes its notice away")
+        XCTAssertEqual(browser.undoToasts, [other], "…and no other toast")
+        other.removeFromSuperview()
 
         // What came back is saved: it is all there after a relaunch.
         _ = relaunchSession(storageID: storageID, arguments: light)
@@ -128,7 +131,7 @@ final class FolderDeleteE2ETests: AereE2ETestCase {
 
     /// (Owner 2026-12-12) A pinned tab of a deleted folder can come back from the archive after Undo is gone; a later
     /// Undo / ⇧⌘T then brings the folder back without it (never twice), and the archive keeps no copy.
-    func testAPinnedTabOfADeletedFolderComesBackFromTheArchive() async throws {
+    func testAPinnedTabOfADeletedItemComesBackFromTheArchive() async throws {
         _ = relaunchSession(storageID: nil, arguments: light)
         let browser = try browser
         let workspace = browser.workspace
@@ -276,7 +279,7 @@ final class FolderDeleteE2ETests: AereE2ETestCase {
         workspace.updateEasel(easel.id, document: document)
         XCTAssertEqual(workspace.easels[easel.id]?.document.texts.first?.text, "keep me")
 
-        incognito.deleteFolder(folder.id)
+        incognito.deleteItem(folder.id)
         XCTAssertNil(workspace.items[easel.id])
         let deleted = try XCTUnwrap(incognito.folderDeletedNotice, "Undo is offered")
         _ = deleted
@@ -290,7 +293,8 @@ final class FolderDeleteE2ETests: AereE2ETestCase {
     func testNoticeWordingAndTimeout() async throws {
         _ = relaunchSession(storageID: nil, arguments: light)
         let browser = try browser
-        browser.folderDeletedNoticeSeconds = 0.3
+        ItemUndo.seconds = 0.3
+        addTeardownBlock { MainActor.assumeIsolated { ItemUndo.seconds = ItemUndo.standardSeconds } }
         let folder = browser.workspace.newFolder(in: browser.currentSpace, name: "Empty")
         try chooseMenuItem("aere.menu.deleteFolder", for: .item(folder.id), in: browser)
         XCTAssertEqual(browser.folderDeletedNotice?.message, "Deleted “Empty”")

@@ -328,12 +328,12 @@ final class TabWebState {
     }
 
     /// (AI extras, Tidy Tab Titles) A shorter title for the chrome, shown only while the page's own title is still
-    /// `source`, so a fresh page title wins as soon as it arrives. Set and saved by `Features/AIExtras`; the engine
+    /// `source`, so a fresh page title wins as soon as it arrives; or the name the person gave the tab, which stays. Set and saved by `Features/AIExtras`; the engine
     /// never writes it, and `title` (history, saved sidebar title) always stays the page's real title.
     var titleOverride: TabTitleOverride?
 
     var displayTitle: String {
-        if let titleOverride, !titleOverride.title.isEmpty, titleOverride.source == title { return titleOverride.title }
+        if let titleOverride, titleOverride.isShown(over: title) { return titleOverride.title }
         if !title.isEmpty { return title }
         return displayHost.isEmpty ? "New Tab" : displayHost
     }
@@ -470,8 +470,13 @@ nonisolated enum PageText {
 }
 
 /// (AI extras, Tidy Tab Titles) A display title that replaces `TabWebState.title` in the chrome while the page's
-/// title still equals `source`.
+/// title still equals `source`, or always when it is the name the person gave the tab (Rename Tab…).
 nonisolated struct TabTitleOverride: Equatable, Sendable {
     var title: String
     var source: String
+    var isName = false
+
+    static func name(_ name: String) -> TabTitleOverride { .init(title: name, source: "", isName: true) }
+
+    func isShown(over pageTitle: String) -> Bool { !title.isEmpty && (isName || source == pageTitle) }
 }

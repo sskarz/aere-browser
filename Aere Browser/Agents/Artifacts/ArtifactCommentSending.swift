@@ -155,11 +155,8 @@ enum ArtifactCommentSending {
             guard let woken = pane.reopenProjectChat(record, shows: false) else {
                 return .kept(why: "\(target.title) couldn’t be opened again. Your comments are still here.")
             }
-            // Resolved: it comes back as it was, as when the person opens it.
-            if record.resolved, var back = ProjectChatStore.record(key) {
-                back.resolved = false
-                ProjectChatStore.save(back)
-            }
+            // Resolved: the comments reopen it (as any message does).
+            ProjectCoordinator.reopenIfResolved(woken)
             woken.wokenForMessage = true  // if its agent can't start, it goes back to sleep
             chat = woken
             isReopened = true

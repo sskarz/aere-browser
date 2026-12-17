@@ -48,11 +48,25 @@ extension BrowserWindowController {
             controller.update(current)
         }
         card.onRemove = { [weak self] in
-            if let current = controller.record(id) { controller.remove(current) }
             self?.dismissOverlay()
+            self?.removeHighlight(id)
         }
         card.onDone = { [weak self] in self?.dismissOverlay() }
         presentCard(card, .centered, identifier: "aere.highlightOverlay")
+    }
+
+    /// Removes a highlight from its page at once, with Undo (its card, the Edit Highlight card and the page's own menu).
+    func removeHighlight(_ id: UUID) {
+        let controller = HighlightsController.shared
+        guard let record = controller.record(id) else { return }
+        let isPrivate = isIncognito
+        controller.remove(record)
+        let quote = record.oneLine
+        showUndoToast("Removed “\(quote.count > 60 ? "\(quote.prefix(60))…" : quote)”") { [weak self] in
+            guard let self, self.workspace.profile(record.profileID) != nil else { return false }
+            controller.putBack(record, isPrivate: isPrivate)
+            return true
+        }
     }
 
     var highlightEditCard: HighlightEditCard? { rootView.overlay?.card as? HighlightEditCard }
@@ -88,7 +102,7 @@ extension BrowserWindowController {
             controller.scroll(tab: tab, to: record.id)
         }
         card.actions.edit = { [weak self] record in self?.showHighlightEditor(record) }
-        card.actions.remove = { record in controller.remove(record) }
+        card.actions.remove = { [weak self] record in self?.removeHighlight(record.id) }
         card.actions.sendToNote = { [weak self, weak card] records in
             guard let self else { return }
             if let title = self.sendHighlightsToNote(records) {

@@ -135,7 +135,7 @@ Rules for every tester
 | H2 | Group Today Tabs ⌃⌘T, Shorten Tab Titles | Groups/renames, undoable |
 | H3 | Select text → Ask button → each provider (ChatGPT, Claude, Gemini, Mistral, Perplexity) | Opens provider with the prompt in the box and sent (ask-providers.md) |
 | H4 | ⇧⌘A Agent pane: pick each installed agent (Claude Code, Codex, Antigravity, Copilot) | Starts; models/modes read live; chat works; permission card appears and answers |
-| H5 | Several chats at once; chat strip; "+N more"; end a chat; 8-chat cap | Marks right (dot, !, …, z, ×) |
+| H5 | Several chats at once; switch in the sidebar's Chats or Recent; header names the chat, folder line under it opens Finder; end a chat; 8-chat cap | Recent states right (Working, Needs you, Resting…) |
 | H6 | Work in: own copy (git worktree) vs In this folder vs No folder | Correct folder line; worktree created/kept per doc |
 | H7 | Agent monitor while agent drives a tab: Take over, Pause, Stop, Expand | Each works; red dot until you look |
 | H8 | Session history: reopen an old chat | Reopens without "Resource not found" |

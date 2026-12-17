@@ -143,6 +143,9 @@ final class ExtensionsToolbarView: FlippedView {
         }
     }
 
+    /// The button of one extension (nil: it isn't in the toolbar).
+    func button(for id: UUID) -> NSView? { ids.firstIndex(of: id).flatMap { buttons.indices.contains($0) ? buttons[$0] : nil } }
+
     @objc private func buttonClicked(_ sender: NSButton) {
         guard ids.indices.contains(sender.tag) else { return }
         onAction?(ids[sender.tag])
@@ -162,7 +165,7 @@ final class ExtensionsToolbarView: FlippedView {
 /// One installed extension: toggle, name + version, (M9) "Private" switch, remove.
 final class ExtensionRowView: FlippedView {
     let toggle: ScribbleToggle
-    /// (2026-12-09) "Remove" in words (was a bare ×); the first press asks "Remove?", the second removes.
+    /// (2026-12-09) "Remove…" in words (was a bare ×); it asks first (`BrowserWindowController.confirmRemoveExtension`).
     let removeButton: ScribbleNSButton
     /// (M9) "Allow in Private Windows".
     let privateToggle: ScribbleToggle
@@ -175,7 +178,7 @@ final class ExtensionRowView: FlippedView {
     init(record: ExtensionRecord, isLoaded: Bool) {
         let id = record.id.uuidString
         toggle = ScribbleToggle(identifier: "aere.extensionToggle.\(id)", label: "Enabled", isOn: record.isEnabled)
-        removeButton = ScribbleNSButton.make("Remove", identifier: "aere.extensionRemove.\(id)", target: nil, action: nil)
+        removeButton = ScribbleNSButton.make("Remove…", identifier: "aere.extensionRemove.\(id)", target: nil, action: nil)
         removeButton.setAccessibilityLabel("Remove \(record.name)")
         removeButton.toolTip = "Remove this extension and its data in this profile"
 
@@ -265,57 +268,6 @@ final class RecommendedExtensionRowView: FlippedView {
     }
 }
 
-/// (2026-12-09) "Remove <name>?" from an extension's toolbar menu (Zen asks the same). `aere.extensionRemoveCard`;
-/// buttons `aere.extensionRemoveConfirm` / `aere.extensionRemoveCancel`. Removing deletes the extension's files and
-/// storage in this profile (`ExtensionRegistry.remove`; the manager unloads it).
-final class ExtensionRemoveCard: OverlayCardView {
-    private let message: NSTextField
-    private(set) var removeButton: ScribbleNSButton!
-    private(set) var cancelButton: ScribbleNSButton!
-    var onRemove: (() -> Void)?
-
-    init(name: String) {
-        message = ScribbleLabels.body("\(name) and its settings and data in this profile will be deleted.", size: 12.5)
-        message.maximumNumberOfLines = 3
-        message.lineBreakMode = .byWordWrapping
-        super.init(identifier: "aere.extensionRemoveCard", title: "Remove Extension?")
-        removeButton = .make("Remove", identifier: "aere.extensionRemoveConfirm", style: .primary, target: self,
-                             action: #selector(removeClicked))
-        cancelButton = .make("Cancel", identifier: "aere.extensionRemoveCancel", target: self, action: #selector(cancelClicked))
-        [message, removeButton, cancelButton].forEach(addSubview)
-        focus(self)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var acceptsFirstResponder: Bool { true }
-
-    @objc private func removeClicked() { onRemove?() }
-    @objc private func cancelClicked() { onCancel?() }
-
-    private let width: CGFloat = 340
-
-    private var messageHeight: CGFloat {
-        let textWidth = width - 2 * Self.padding - AereTheme.shadowOffset - 2
-        return ceil(message.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: textWidth, height: 200)).height ?? 32)
-    }
-
-    override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        let h = 16 + titleLabel.fittingSize.height + 14 + messageHeight + 16 + 34 + Self.padding + AereTheme.shadowOffset + 2
-        return NSSize(width: min(width, maxWidth), height: h)
-    }
-
-    override func layout() {
-        super.layout()
-        let r = contentRect
-        message.frame = NSRect(x: r.minX, y: r.minY, width: r.width, height: messageHeight)
-        let y = message.frame.maxY + 16
-        let remove = removeButton.intrinsicContentSize.width + 12, cancel = cancelButton.intrinsicContentSize.width + 12
-        removeButton.frame = NSRect(x: r.maxX - remove, y: y, width: remove, height: 34)
-        cancelButton.frame = NSRect(x: removeButton.frame.minX - 10 - cancel, y: y, width: cancel, height: 34)
-    }
-}
-
 final class ExtensionsManagerCard: OverlayCardView {
     private let manager: ExtensionManager
     private let profileID: UUID
@@ -341,6 +293,8 @@ final class ExtensionsManagerCard: OverlayCardView {
     private var records: [ExtensionRecord] = []
     private var observer: NSObjectProtocol?
     var onLoad: (() -> Void)?
+    /// Remove… on a row: the window asks at the row, then removes it.
+    var onRemove: ((UUID) -> Void)?
 
     init(manager: ExtensionManager, profileID: UUID) {
         self.manager = manager
@@ -457,25 +411,14 @@ final class ExtensionsManagerCard: OverlayCardView {
         manager.workspace?.extensions.setAllowsPrivate(records[sender.tag].id, sender.isOn)
     }
 
-    /// The row whose Remove was pressed once ("Remove?"); a second press removes it.
-    private(set) var armedRemoveID: UUID?
-
     @objc private func removeClicked(_ sender: NSButton) {
         guard records.indices.contains(sender.tag) else { return }
-        let id = records[sender.tag].id
-        guard armedRemoveID == id else {
-            armedRemoveID = id
-            for row in rows {
-                row.removeButton.title = "Remove"
-                row.removeButton.setAccessibilityValue("")
-            }
-            rows[sender.tag].removeButton.title = "Remove?"
-            rows[sender.tag].removeButton.setAccessibilityValue("armed")
-            rows[sender.tag].needsLayout = true
-            return
-        }
-        armedRemoveID = nil
-        manager.workspace?.extensions.remove(id)
+        onRemove?(records[sender.tag].id)
+    }
+
+    /// The Remove… button of an installed extension's row ("Remove …?" is asked at it).
+    func removeButton(for id: UUID) -> NSView? {
+        records.firstIndex { $0.id == id }.flatMap { rows.indices.contains($0) ? rows[$0].removeButton : nil }
     }
 
     // MARK: Layout

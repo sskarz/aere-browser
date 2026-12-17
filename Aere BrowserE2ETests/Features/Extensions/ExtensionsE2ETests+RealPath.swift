@@ -353,6 +353,45 @@ extension ExtensionsE2ETests {
         try await waitForExtensionsIdle()
     }
 
+    /// (Managing things) "The extension goes, with its settings and data": also when it was switched off first, so no
+    /// context is loaded to ask for its storage.
+    func testRealPath_RemovingASwitchedOffExtensionDeletesItsStoredData() async throws {
+        let scratch = try makeScratchDirectory("rp-removed-off")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        ExtensionManager.usesPersistentStorageForTesting = true
+        defer { ExtensionManager.usesPersistentStorageForTesting = false }
+        _ = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try self.browser
+        let profile = try XCTUnwrap(AereAppController.shared.workspace?.profile(browser.currentSpace.profileID))
+        let dataStoreID = try XCTUnwrap(profile.dataStoreID)
+        defer { rp_removeExtensionStorage(identifier: dataStoreID) }
+        let folder = try rp_writeFolder(in: scratch, name: "off-keeper", files: [
+            "manifest.json": """
+            { "manifest_version": 3, "name": "Off Keeper", "version": "1.0", "permissions": ["storage"],
+              "options_ui": { "page": "options.html", "open_in_tab": true } }
+            """,
+            "options.html": "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>keeper</body></html>",
+        ])
+        let record = try await installAndAllow(try dittoZip(folder), named: "Off Keeper", in: browser)
+        let manager = try extensionManager
+        let page = try await rp_openOptions(record.id, in: browser)
+        _ = try await rp_eval("await (globalThis.browser || globalThis.chrome).storage.local.set({ kept: 'x' }); return true;", in: page)
+        for tab in browser.extensionTabs where tab.state.url?.scheme == "webkit-extension" { browser.closeTab(id: tab.id) }
+
+        AereAppController.shared.workspace?.extensions.setEnabled(record.id, false)
+        try await waitForExtensionsIdle()
+        XCTAssertNil(manager.context(for: record.id))
+        // The database on disk, not WebKit's list of records: asking for the list opens the database again while it is being
+        // deleted, and a removed extension stays in the list by its name (its State.plist), switched on or off.
+        let database = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/WebKit/\(try XCTUnwrap(Bundle.main.bundleIdentifier))/WebExtensions")
+            .appendingPathComponent("\(dataStoreID.uuidString)/\(record.id.uuidString)/LocalStorage.db")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: database.path), "Switched off, it keeps its data")
+        AereAppController.shared.workspace?.extensions.remove(record.id)
+        let gone = await waitUntil { !FileManager.default.fileExists(atPath: database.path) }
+        XCTAssertTrue(gone, "Removed, its data is gone")
+    }
+
     /// WebKit keeps a persistent controller's extension storage under ~/Library/WebKit/<bundle id>/WebExtensions;
     /// remove only this test's identifier.
     private func rp_removeExtensionStorage(identifier: UUID) {

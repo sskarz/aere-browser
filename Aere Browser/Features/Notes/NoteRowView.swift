@@ -38,13 +38,15 @@ final class AgentChatRowView: GlyphItemRowView {
 }
 
 /// The sidebar row of an Easel or a Note: glyph + name, a × on hover or selection; selected like a tab row.
-class GlyphItemRowView: ScribbleDrawnView, SidebarDraggable {
+class GlyphItemRowView: ScribbleDrawnView, SidebarRenamableRow {
     let itemID: UUID
     var dragItemID: UUID { itemID }
     var onSelect: (() -> Void)?
     /// The × (and a middle click): what closing means is up to the window (Pinned: unload, Today: archive).
     var onClose: (() -> Void)?
     var menuProvider: (() -> NSMenu?)?
+    var keysProvider: (() -> ItemRowKeys)?
+    private let rename = SidebarRowRename()
     private(set) var name = ""
     private(set) var depth = 0
     /// Whether the row is in Pinned (its × says "Close Easel" / "Close Note", as a pinned site's does; both leave the row).
@@ -101,8 +103,17 @@ class GlyphItemRowView: ScribbleDrawnView, SidebarDraggable {
     /// The row takes its own clicks (so presses and drags start here); only the × keeps its own.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
-        if !closeButton.isHidden, hit.isDescendant(of: closeButton) { return hit }
+        if rename.takes(hit) || !closeButton.isHidden && hit.isDescendant(of: closeButton) { return hit }
         return self
+    }
+
+    func beginInlineRename(_ done: @escaping (String?) -> Void) {
+        rename.begin(on: self, name: name, placeholder: "Name", covering: [titleLabel], done)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        rename.rowWillMove(to: newWindow)
+        super.viewWillMove(toWindow: newWindow)
     }
 
     func configure(name: String, depth: Int, isSelected: Bool, isPinned: Bool = true) {
@@ -143,16 +154,22 @@ class GlyphItemRowView: ScribbleDrawnView, SidebarDraggable {
         closeButton.frame = NSRect(x: bounds.width - 30, y: (bounds.height - 24) / 2 - 1, width: 24, height: 24)
         titleLabel.frame = NSRect(x: 38 + indent, y: (bounds.height - AereTheme.compactShadowOffset - labelHeight) / 2,
                                   width: bounds.width - 38 - 34 - indent, height: labelHeight)
+        let height: CGFloat = 26
+        rename.box?.frame = NSRect(x: 30 + indent, y: (bounds.height - AereTheme.compactShadowOffset - height) / 2,
+                                   width: max(60, bounds.width - 36 - indent), height: height)
     }
 
     // (M9) Select on release unless the press became a drag.
     override func mouseDown(with event: NSEvent) {
+        if rename.isActive { return }  // a press beside the name box
         if let sidebar = enclosingSidebar { sidebar.beginPress(self, event: event) } else { onSelect?() }
     }
     override func mouseDragged(with event: NSEvent) { enclosingSidebar?.continuePress(event) }
     override func mouseUp(with event: NSEvent) {
-        guard let sidebar = enclosingSidebar, sidebar.press != nil else { return }
-        if !sidebar.endPress(event) { onSelect?() }
+        guard let sidebar = enclosingSidebar, sidebar.press != nil, !sidebar.endPress(event) else { return }
+        // The first click of a double-click has selected it already.
+        if titleLabel.frame.contains(convert(event.locationInWindow, from: nil)), keysProvider?().handleDoubleClick(event) == true { return }
+        onSelect?()
     }
     override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() }
 
