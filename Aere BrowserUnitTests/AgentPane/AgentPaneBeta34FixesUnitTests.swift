@@ -12,6 +12,23 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
 
     /// Antigravity asks before every MCP tool, with its own envelope. A thread's real report carries `done`, which Aere's
     /// list of the tool's arguments didn't have, so the card showed the raw JSON.
+    /// (Project memory, play-test 2026-12-17) Antigravity asks for every memory call: the cards say it in words, and a save
+    /// shows the note's text without its front matter.
+    func testAntigravitysMemoryCallsReadAsSentences() {
+        func card(_ arguments: String) -> AgentPanePermissionText.Shown {
+            let detail = #"{"Arguments":"# + arguments + #","ServerName":"aere_5bf1d3d7","ToolName":"memory"}"#
+            return AgentPanePermissionText.present(AgentChatToolCall(id: "m", title: "MCP Tool memory", kind: "execute",
+                                                                     status: .pending, detail: detail), agentName: "Antigravity")
+        }
+        XCTAssertEqual(card(#"{"command":"view","path":"/memories"}"#).title, "Antigravity wants to read the project's memory")
+        XCTAssertEqual(card(#"{"command":"view","path":"/memories/answer-style.md"}"#).title,
+                       "Antigravity wants to read answer-style.md in the project's memory")
+        let save = card(#"{"command":"create","path":"/memories/time-zone.md","file_text":"---\nname: Time zone\ndescription: The person's local time zone\n---\n\n- The person is in the Pacific time zone.\n"}"#)
+        XCTAssertEqual(save.title, "Antigravity wants to save a note time-zone.md in the project's memory")
+        XCTAssertEqual(save.detail, "- The person is in the Pacific time zone.")
+        XCTAssertEqual(card(#"{"command":"str_replace","path":"/memories/time-zone.md","old_str":"Pacific","new_str":"Eastern"}"#).detail, "Eastern")
+    }
+
     func testAntigravitysReportWithDoneReadsAsASentence() {
         let detail = #"{"Arguments":{"text":"Fixed the export button; PR 12 is open.","done":true},"ServerName":"aere_5bf1d3d7","ToolName":"report"}"#
         let call = AgentChatToolCall(id: "r1", title: "MCP Tool report", kind: "execute", status: .pending, detail: detail)
@@ -66,6 +83,7 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
             "message_thread": ["thread", "text", "pass_on"], "read_reports": ["last"], "propose_threads": ["threads"],
             "ask_coordinator": ["question"], "report": ["text", "done"],
             ProjectMCPTools.askTool: ["question", "options", "header", "multi_select"],
+            ProjectMemoryTool.name: ["command", "path", "file_text", "old_str", "new_str"],
             "create_artifact": ["title", "kind", "content", "path", "summary", "open"],
             "update_artifact": ["artifact", "content", "path", "title", "summary", "note"],
             "edit_artifact": ["artifact", "edits", "file", "note"], "list_artifacts": ["query", "made_by", "last"],

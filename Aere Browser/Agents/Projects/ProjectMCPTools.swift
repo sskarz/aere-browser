@@ -52,7 +52,8 @@ enum ProjectMCPTools {
     /// prompt cache, and a harness that listed once never sees a tool added later.
     static func names(for id: AgentSessionID?) -> [String] {
         guard let id, let chat = ProjectSpaces.chat(withSession: id), chat.projectSpaceID != nil else { return [] }
-        let base = chat.isCoordinator ? coordinatorTools : threadTools
+        // (Project memory, 2026-12-17) Both roles keep the project's memory.
+        let base = (chat.isCoordinator ? coordinatorTools : threadTools) + [ProjectMemoryTool.name]
         return hasOwnQuestionTool(chat.choice.kind) ? base : base + [askTool]
     }
 
@@ -88,15 +89,27 @@ enum ProjectMCPTools {
         + "them. Do it yourself when it is one short step or its steps depend on each other in order. At most "
         + "\(ProjectSpaces.maxThreadsForCoordinator) threads at once, finished ones included until resolved: with more parts, group "
         + "them, and give a finished thread its next part with message_thread. Only when the person asks to decide "
-        + "first, propose the same threads with propose_threads instead. The aere-projects skill has the details."
+        + "first, propose the same threads with propose_threads instead. " + memoryRole + " The aere-projects skill has the details."
     }
+
+    /// (Project memory, 2026-12-17) The one fixed sentence that has every project chat read the project's memory: the
+    /// index comes as an ordinary tool result, never inside a prompt (context budget).
+    /// (Play-test 2026-12-17) Names the tool against the harness's own memory: with Claude Code's tool search on, the
+    /// coordinator saved "remember that…" to its own memory files because `memory` was deferred. These instructions
+    /// load at the start even when tools are deferred, so they say to load it.
+    static let memoryRole = "Project memory is Aere's memory tool, not your own memory files: before your first answer, "
+        + "call memory with view /memories (load the tool first if it is deferred), and save there what the person "
+        + "asks you to remember and what later chats need."
+
 
     static let threadRole = "You are a thread of an Aere project: another agent (the coordinator) or the person gave "
         + "you one piece of the work. Do it, and call report when you finish, get blocked or need the person's decision "
-        + "(with done: true once nothing is left for you). "
-        + "The aere-projects skill has the details."
+        + "(with done: true once nothing is left for you). " + memoryRole
+        + " The aere-projects skill has the details."
 
-    static func handles(_ name: String) -> Bool { coordinatorTools.contains(name) || threadTools.contains(name) || name == askTool }
+    static func handles(_ name: String) -> Bool {
+        coordinatorTools.contains(name) || threadTools.contains(name) || name == askTool || name == ProjectMemoryTool.name
+    }
 
     // MARK: Definitions
 
@@ -111,6 +124,7 @@ enum ProjectMCPTools {
     static let passOnProperty: [String: Any] = ["type": "string", "enum": ["latest", "none"]]
 
     static func definition(_ name: String) -> [String: Any] {
+        if name == ProjectMemoryTool.name { return ProjectMemoryTool.definition() }
         let string: [String: Any] = ["type": "string"]
         let agents = AgentPaneAgentKind.allCases.map(\.rawValue)
         let thread: [String: Any] = ["type": "string", "description": "Its id from list_threads (t2)."]
@@ -217,6 +231,7 @@ enum ProjectMCPTools {
         case "read_reports": return readReports(in: space, arguments)
         case "propose_threads": return proposeThreads(from: chat, arguments)
         case "ask_coordinator": return await askCoordinator(from: chat, in: space, arguments)
+        case ProjectMemoryTool.name: return await ProjectMemoryTool.call(arguments, chat: chat, space: space)
         case askTool: return askPerson(from: chat, arguments)
         default:
             let message = (arguments["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

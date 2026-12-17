@@ -148,8 +148,8 @@ extension AgentPaneE2ETests {
         let startDescription = (((startTool?["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? [])
             .first { $0["name"] as? String == "start_thread" }?["description"] as? String ?? ""
         XCTAssertTrue(startDescription.contains("Use it when a request has parts that can be done independently"), startDescription)
-        XCTAssertEqual(Array(names.suffix(ProjectMCPTools.coordinatorTools.count + ArtifactMCPTools.artifactTools.count)),
-                       ProjectMCPTools.coordinatorTools + ArtifactMCPTools.artifactTools)
+        let coordinatorsOwn = ProjectMCPTools.coordinatorTools + [ProjectMemoryTool.name] + ArtifactMCPTools.artifactTools
+        XCTAssertEqual(Array(names.suffix(coordinatorsOwn.count)), coordinatorsOwn)
         XCTAssertTrue(names.contains("navigate"), "the browser tools stay")
         let empty = await projectCall(mcp, "list_threads")
         XCTAssertTrue(empty.text.hasPrefix("No threads yet"), empty.text)
@@ -210,8 +210,42 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(threadInstructions.hasSuffix(ProjectMCPTools.threadRole), threadInstructions)
         XCTAssertFalse(threadInstructions.contains("start_thread"), "a thread isn't told to start threads")
         let threadNames = await projectToolNames(threadMCP)
-        let threadsOwn = ProjectMCPTools.threadTools + ArtifactMCPTools.artifactTools + [ArtifactMCPTools.statusTool]
+        let threadsOwn = ProjectMCPTools.threadTools + [ProjectMemoryTool.name] + ArtifactMCPTools.artifactTools + [ArtifactMCPTools.statusTool]
         XCTAssertEqual(Array(threadNames.suffix(threadsOwn.count)), threadsOwn)
+
+        // (Project memory) A note the coordinator saves is what the thread reads, signed by who saved it; a second
+        // note on the same subject is refused and names the first.
+        let memoryFolder = FileManager.default.temporaryDirectory.appendingPathComponent("memory-e2e-\(UUID().uuidString)", isDirectory: true)
+        ProjectMemoryTool.folderOverride = memoryFolder
+        defer {
+            ProjectMemoryTool.folderOverride = nil
+            try? FileManager.default.removeItem(at: memoryFolder)
+        }
+        let emptyMemory = await projectCall(threadMCP, ProjectMemoryTool.name, ["command": "view", "path": "/memories"])
+        XCTAssertFalse(emptyMemory.isError, emptyMemory.text)
+        XCTAssertTrue(emptyMemory.text.contains("It is empty"), emptyMemory.text)
+        let saved = await projectCall(mcp, ProjectMemoryTool.name, [
+            "command": "create", "path": "/memories/readme-style.md",
+            "file_text": "---\nname: README style\ndescription: How the person wants READMEs written\n---\nShort sections, no badges.\n",
+        ])
+        XCTAssertFalse(saved.isError, saved.text)
+        let seen = await projectCall(threadMCP, ProjectMemoryTool.name, ["command": "view", "path": "/memories"])
+        XCTAssertTrue(seen.text.contains("- [README style](readme-style.md): How the person wants READMEs written"), seen.text)
+        XCTAssertTrue(seen.text.contains("readme-style.md · "), seen.text)
+        XCTAssertTrue(seen.text.contains("by coordinator (Claude Code)"), seen.text)
+        let twice = await projectCall(threadMCP, ProjectMemoryTool.name, [
+            "command": "create", "path": "/memories/readme-styles.md",
+            "file_text": "---\nname: README styles\ndescription: README writing style\n---\nUse badges.\n",
+        ])
+        XCTAssertTrue(twice.isError)
+        XCTAssertTrue(twice.text.contains("/memories/readme-style.md"), twice.text)
+        let updated = await projectCall(threadMCP, ProjectMemoryTool.name, [
+            "command": "str_replace", "path": "/memories/readme-style.md", "old_str": "no badges.", "new_str": "no badges, a licence section.",
+        ])
+        XCTAssertFalse(updated.isError, updated.text)
+        let note = await projectCall(mcp, ProjectMemoryTool.name, ["command": "view", "path": "/memories/readme-style.md"])
+        XCTAssertTrue(note.text.contains("a licence section"), note.text)
+        XCTAssertTrue(note.text.contains("by t1 (Claude Code)"), note.text)
         let refused = await projectCall(threadMCP, "start_thread", ["pass_on": "none", "agent": "claude", "task": "spawn"])
         XCTAssertTrue(refused.isError)
         XCTAssertTrue(refused.text.contains("Only the project's coordinator"), refused.text)
