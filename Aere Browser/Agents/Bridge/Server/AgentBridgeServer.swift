@@ -385,7 +385,12 @@ final class AgentBridgeClient {
         cliTask = Task { @MainActor [weak self] in
             let answer = await AgentBridgeCLI.shared.run(argv: argv, files: files, parent: name, client: client,
                                                          caller: self?.caller, scriptSession: session)
-            guard let self, case .script = self.mode else { return }
+            guard let self, case .script = self.mode else {
+                // (Review) The connection ended while this call ran (the helper was killed right after Allow): the
+                // session the call may have just opened must not outlive it.
+                if let session { AgentBridgeCLI.shared.closeSessions(clientIDs: [session]) }
+                return
+            }
             self.sendAnswer(answer)
             self.cliTask = nil
             self.runNextScriptCall()

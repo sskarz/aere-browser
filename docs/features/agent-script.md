@@ -14,7 +14,7 @@ JS
 ## How it works
 
 - **Where it runs:** in the helper process, with JavaScriptCore (`aere/HelperScript.swift`). The script has no page access of its own: the only way out is the `aere` object, whose calls are the command-line words (`aere.click("b7")` = `aere click b7`). A call becomes one line `{"argv":[…],"files":{…}}` on the socket and Aere answers it exactly like `aere <command>` (`AgentBridgeCLI.run`), so safety, consent, grants and the audit log are unchanged.
-- **One connection per script** (wire mode `"script"`, `AgentBridgeServer`): calls run one at a time, in order. With a Connect key they use that key's command-line session (the same one `aere <command>` uses). Without a key the script gets a session of its own (`cli-script:<uuid>`): one consent card for the whole script, closed (with the tabs it opened) when the script ends. Chat keys stay MCP-only for now.
+- **One connection per script** (wire mode `"script"`, `AgentBridgeServer`): calls run one at a time, in order. With a Connect key they use that key's command-line session (the same one `aere <command>` uses). Without a key the script gets a session of its own (`cli-script:<uuid>`): one consent card for the whole script (named "<program> (aere script)", so the user can tell it covers more than one command), closed (with the tabs it opened) when the script ends, also when the helper is killed while a call runs. Chat keys stay MCP-only for now.
 - **The helper connects at the first call**, so a script that never calls `aere` needs no Aere.
 - **Calls are synchronous** (each blocks until Aere answers), so `await` is optional; awaiting a plain value works. There are no timers.
 
@@ -27,7 +27,8 @@ Each call returns the command's text (`{json: true}`: the parsed JSON). A failed
 ## Output and exit codes
 
 - `print(...)` / `console.log(...)` lines, then the returned value (strings as they are, anything else as JSON), at most 20,000 characters (the rest is cut with a note). All of it goes to stdout inside one `<untrusted nonce="…">` fence, since it carries page text.
-- Exit 0 when the script finished. An uncaught error: `Script failed at line N: <message>` on stderr, exit = the error's `.exitCode` (default 1); what was printed before still comes back. Syntax errors name the line.
+- Exit 0 when the script finished. An uncaught error: `Script failed at line N: <message>` on stderr, exit = the error's `.exitCode` (default 1); what was printed before still comes back. Syntax errors name the line. An error the script threw itself (not one an `aere` call threw) may carry page text, so its message is fenced too (`Script failed at line N:` then the fence).
+- Aere ending the connection mid-script (Agents turned off, a protocol error) fails the running call and every later one with exit 3, or 2 for `notAllowed` / `agentsOff` error lines. A call larger than 8 MiB once encoded is refused in the helper (exit 64) before it is sent.
 - `--timeout S` (default 90, at most 600): the script is stopped, `Script stopped after S s (--timeout).`, exit 1. A script waiting on a consent card counts toward it.
 - `aere script` without a script, or an unknown option: usage, exit 64.
 

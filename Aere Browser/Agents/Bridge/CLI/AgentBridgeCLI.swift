@@ -273,7 +273,8 @@ final class AgentBridgeCLI {
             }
         }
         do {
-            let handle = try await sessionHandle(clientID: clientID, parent: parent, client: client, caller: caller)
+            let handle = try await sessionHandle(clientID: clientID, parent: parent, client: client, caller: caller,
+                                                 script: scriptSession != nil)
             sessions[clientID]?.lastCallAt = Date()
             scheduleIdleCheck()
             let result: AgentToolResult
@@ -309,7 +310,7 @@ final class AgentBridgeCLI {
     }
 
     private func sessionHandle(clientID: String, parent: String, client: AgentClientTokens.Entry?,
-                               caller: AgentBridgeCaller?) async throws -> any AgentSessionHandle {
+                               caller: AgentBridgeCaller?, script: Bool = false) async throws -> any AgentSessionHandle {
         guard let provider = AgentServices.shared.sessions else {
             throw AgentError(code: .internalError, message: "Aere's agent sessions aren't running.", nextStep: "Try again in a moment.")
         }
@@ -322,7 +323,8 @@ final class AgentBridgeCLI {
         }
         if let task = opening[clientID] { return try await waitForOpening(task, clientID: clientID) }
         let name = AgentBridgeText.cleaned(parent, limit: 40)
-        let shown = client?.name ?? "\(name.isEmpty ? "shell" : name) (aere command line)"
+        // A key-less script's card covers every call of that script: it says so.
+        let shown = client?.name ?? "\(name.isEmpty ? "shell" : name) (aere \(script ? "script" : "command line"))"
         let identity = AgentIdentity(displayName: shown, clientID: clientID, kind: .cli, version: nil)
         let requester = AgentBridgeConsent.Requester(clientID: clientID, displayName: shown, verified: client != nil,
                                                      startedBy: caller?.summary)

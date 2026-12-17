@@ -51,6 +51,17 @@ extension AgentBridgeE2ETests {
         XCTAssertFalse(uncaught.stdout.contains("after"), uncaught.stdout)
         XCTAssertTrue(uncaught.stderr.hasPrefix("Script failed at line 2: staleRef: b7 is from an older page."), uncaught.stderr)
 
+        // An error the script throws itself can carry page text: fenced on stderr too. With {json: true} a failed call
+        // still has its code.
+        let thrown = try await runCLI(["script", "-e", #"throw new Error("page said: " + aere.read())"#])
+        XCTAssertEqual(thrown.code, 1)
+        XCTAssertTrue(thrown.stderr.hasPrefix("Script failed at line 1:\n<untrusted nonce=\""), thrown.stderr)
+        XCTAssertTrue(thrown.stderr.contains(BridgeFakeDriver.injection), thrown.stderr)
+        fake.failNext["click"] = AgentError(code: .staleRef, message: "b7 is from an older page.", nextStep: "Read again.")
+        let jsonError = try await runCLI(["script", "-e", #"try { aere.click("b7", {json: true}) } catch (e) { print(e.code, e.message) }"#])
+        XCTAssertEqual(jsonError.code, 0, jsonError.stderr)
+        XCTAssertTrue(jsonError.stdout.contains("staleRef staleRef: b7 is from an older page. Next: Read again."), jsonError.stdout)
+
         // A usage error in a call throws with exit code 64 and its first line only; nothing reaches the driver.
         let callsBefore = fake.calls.count
         let usage = try await runCLI(["script", "-e", "aere.click()"])
