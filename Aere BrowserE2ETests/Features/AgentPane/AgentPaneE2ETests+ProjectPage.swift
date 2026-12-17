@@ -336,6 +336,98 @@ extension AgentPaneE2ETests {
         await paneSnapshot(window, "agent-experience-a-context-dark")
     }
 
+    /// (Project memory, part 2) The Memory section: what an agent saved shows with who saved it; the person writes a
+    /// note (theirs, as a rule), opens and changes it, deletes one with Undo and puts back an earlier version.
+    func testTheMemorySectionShowsNotesAndThePersonManagesThem() async throws {
+        _ = paneRig()
+        let memory = FileManager.default.temporaryDirectory.appendingPathComponent("memory-page-\(UUID().uuidString)", isDirectory: true)
+        ProjectMemoryTool.folderOverride = memory
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectMemoryTool.folderOverride = nil
+                ProjectMemoryTool.resetForTests()
+            }
+            try? FileManager.default.removeItem(at: memory)
+        }
+        let (controller, window, space) = try pageProject("Memory site", folder: false)
+        setWindowWidth(window, 1_440)
+        _ = try await paneCoordinator(controller, space.id)
+        controller.showProjectContext()
+        controller.refreshProjectDesk()
+        window.layoutIfNeeded()
+        let context = controller.projectDesk.threadsPanel.context
+        XCTAssertNotNil(driver.findView(identifier: "aere.context.memory", in: window))
+        XCTAssertEqual(context.noMemoryLine?.hasPrefix("Nothing yet. Agents save what later chats need here"), true)
+        XCTAssertTrue(context.forgetMemoryButton.isHidden)
+
+        // An agent's note: the index and the note, signed.
+        let root = ProjectMemoryTool.folder(for: space.id)
+        let agent = ProjectMemoryAuthor(label: "coordinator", agent: "Claude Code")
+        _ = try ProjectMemoryStore.create("prefs.md", text: "---\nname: Preferences\ndescription: How the person likes answers\n---\nShort answers.\n",
+                                          by: agent, in: root).get()
+        ProjectMemoryTool.changed(space.id)
+        controller.refreshProjectDesk()
+        window.layoutIfNeeded()
+        XCTAssertEqual(context.memoryRows.map(\.item.name), ["Index", "Preferences"])
+        XCTAssertTrue(context.memoryRows[1].item.line.hasPrefix("Saved by coordinator (Claude Code)"), context.memoryRows[1].item.line)
+        XCTAssertFalse(context.forgetMemoryButton.isHidden)
+        XCTAssertNil(context.memoryRows[0].menu().items.first { $0.title == "Delete Note" }, "the index can't be deleted")
+        XCTAssertEqual(context.memoryRows[1].menu().items.last?.title, "Delete Note")
+
+        // + New note: the person's rule.
+        context.newNoteButton.performClick(nil)
+        let card = try XCTUnwrap(controller.rootView.overlay?.card as? ProjectMemoryEditorCard)
+        card.nameBox.field.stringValue = "Code review"
+        card.descriptionBox.field.stringValue = "Every PR is reviewed before it merges"
+        card.bodyBox.text = "An independent review agent checks every PR."
+        card.ruleToggle.isOn = true
+        card.saveClicked()
+        XCTAssertNil(controller.rootView.overlay, "saved and closed")
+        controller.refreshProjectDesk()
+        let rule = try XCTUnwrap(ProjectMemoryStore.note("code-review.md", in: root)?.note)
+        XCTAssertTrue(rule.isRule)
+        XCTAssertEqual(rule.by, .person)
+        XCTAssertTrue(ProjectMemoryStore.read("MEMORY.md", in: root)?.contains("(code-review.md)") ?? false, "its index line")
+        XCTAssertTrue(context.memoryRows.contains { $0.item.name == "Code review" && $0.item.isRule && $0.item.line.hasPrefix("Your rule") })
+
+        // A second note on the same subject is refused in the card, which stays.
+        context.newNoteButton.performClick(nil)
+        let twice = try XCTUnwrap(controller.rootView.overlay?.card as? ProjectMemoryEditorCard)
+        twice.nameBox.field.stringValue = "Preferences"
+        twice.descriptionBox.field.stringValue = "Something else"
+        twice.saveClicked()
+        XCTAssertTrue(twice.errorLabel.stringValue.contains("/memories/prefs.md"), twice.errorLabel.stringValue)
+        XCTAssertTrue(controller.rootView.overlay?.card === twice)
+        controller.dismissOverlay()
+
+        // Open and change the agent's note: now signed by the person, the old text kept.
+        controller.editProjectNote("prefs.md")
+        let edit = try XCTUnwrap(controller.rootView.overlay?.card as? ProjectMemoryEditorCard)
+        XCTAssertEqual(edit.bodyBox.text, "Short answers.\n")
+        edit.bodyBox.text = "Short answers, dates as dates.\n"
+        edit.saveClicked()
+        XCTAssertEqual(ProjectMemoryStore.note("prefs.md", in: root)?.note.by, .person)
+        XCTAssertEqual(controller.projectNoteVersions("prefs.md").count, 1)
+
+        // Delete with Undo.
+        controller.refreshProjectDesk()
+        let row = try XCTUnwrap(context.memoryRows.first { $0.item.file == "prefs.md" })
+        row.onDelete?()
+        XCTAssertNil(ProjectMemoryStore.read("prefs.md", in: root))
+        XCTAssertEqual(controller.undoToasts.last?.message, "Deleted “Preferences” from the project’s memory")
+        try XCTUnwrap(controller.undoToasts.last).onUndo?()
+        XCTAssertEqual(ProjectMemoryStore.read("prefs.md", in: root), ProjectMemoryStore.compose(
+            name: "Preferences", description: "How the person likes answers", isRule: false, body: "Short answers, dates as dates.\n"))
+        XCTAssertTrue(ProjectMemoryStore.read("MEMORY.md", in: root)?.contains("(prefs.md)") ?? false, "its index line is back")
+
+        // Put back the agent's version.
+        let agentsVersion = try XCTUnwrap(controller.projectNoteVersions("prefs.md").last)
+        controller.restoreProjectNote("prefs.md", from: agentsVersion.url)
+        XCTAssertTrue(ProjectMemoryStore.read("prefs.md", in: root)?.contains("Short answers.\n") ?? false)
+        await paneSnapshot(window, "project-memory-context-light")
+        await paneSnapshot(window, "project-memory-context-dark")
+    }
+
     // MARK: Narrow windows and archived projects
 
     func testANarrowWindowOverlaysThePanel() async throws {

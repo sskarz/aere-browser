@@ -137,6 +137,17 @@ nonisolated extension ManagedItems {
             sources: [.row("ProjectAllowedRowView")]
         ),
         .init(
+            name: "Note in a project’s memory",
+            found: "The Memory section of the project’s Context tab (the index first, then the notes).",
+            made: "+ New note there, or an agent of the project saves one with its memory tool.",
+            opened: "Click its row, Open on right-click, or ⌘↓: it opens in the note card.",
+            renamed: "Rename… on right-click, or Return.",
+            closed: nil,
+            removed: "× on its row, Delete Note on right-click, or ⌫ (the index can only be shortened). “Forget this project’s memory…” removes them all after asking, and the memory goes with its project.",
+            removal: .undo,
+            sources: [.row("ProjectMemoryRowView")]
+        ),
+        .init(
             name: "Copy of a folder an agent worked in",
             found: "Settings ▸ AI Agents ▸ More, “Saved copies”.",
             made: "Aere makes one for a thread, and keeps it when work in it wasn’t merged.",

@@ -95,6 +95,7 @@ extension BrowserWindowController {
         panel.artifactMenu = { [weak self] id, card in self?.artifactCardMenu(id, card: card) }
         panel.popUpMenu = { [weak self] menu, view in self?.popUpProjectMenu(menu, from: view) }
         let context = panel.context
+        wireProjectMemory(context)
         context.onAddFolder = { [weak self] in self?.pickProjectFolders { urls in self?.addProjectFolders(urls) } }
         context.onAddFolders = { [weak self] urls in self?.addProjectFolders(urls) }
         context.onRemoveFolder = { [weak self] index in self?.removeProjectFolder(at: index) }
@@ -233,7 +234,8 @@ extension BrowserWindowController {
             ?? "Coordinator: the agent you pick in the chat's agent chip"
         return .init(folders: project.folders, missing: Set(project.folders.map(\.path).filter(ProjectFolderPresence.isMissing)),
                      allowed: ProjectCoordinator.allowedKinds(in: project.id).map { .init(kind: $0, name: ProjectCoordinator.kindName($0)) },
-                     about: about, coordinator: coordinator, isArchived: project.isArchived)
+                     about: about, coordinator: coordinator, isArchived: project.isArchived,
+                     memory: ProjectMemoryTool.items(for: project.id))
     }
 
     // MARK: The panel

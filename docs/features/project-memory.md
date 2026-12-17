@@ -61,12 +61,30 @@ rules. The index arrives as an ordinary tool result, so the byte-stable prefix a
 | OpenCode | the tool | |
 | Copilot | the tool | untested (no account) |
 
+## The Memory section (part 2)
+
+Context tab ▸ Memory (`aere.context.memory`): the index first ("N of 200 lines"), then one row per note, newest change
+first, each with who saved it ("Saved by t3 (Claude Code) · Dec 17", "Your rule", "Saved by you", "Changed outside
+Aere"). The person:
+
+- opens a note (click, or Open) in an editor card: name, description, the text, and "This is my rule" (agents can't
+  change or remove a rule); the index opens as plain text. Saves are signed as the person's and keep the old text.
+- adds a note with "+ New note" (the same update-not-add check: the card names the note to update instead);
+- renames, deletes (at once, with the 8 s Undo), puts back an earlier version, or shows the folder in Finder, from the
+  row's menu (the managing-things rule: `ManagedItems` "Note in a project's memory");
+- forgets the whole memory with "Forget this project's memory…" (asks first: it can't be undone).
+
+"Always allow in this project" can hold `aere:memory` ("Use the project's memory"): a thread's memory calls are then
+answered without a card (Antigravity asks for every MCP call). Deleting a project lists "Its memory (N notes)".
+
 ## Tests
 
 - Unit: `ProjectMemoryUnitTests` (paths, caps, front matter, update-not-add, stale writes, signatures, rules, secrets,
-  history, date nudge), `ContextBudgetUnitTests` (memory tool ≤ 300 tokens, roles ≤ 290, fixtures).
+  history, date nudge), `ContextBudgetUnitTests` (memory tool ≤ 300 tokens, roles ≤ 310, fixtures).
 - E2E: `AgentPaneE2ETests+ProjectCoordinator` (a note the coordinator saves is what a thread reads, signed; a second
-  note on the same subject is refused; a thread's update is signed by it).
+  note on the same subject is refused; a thread's update is signed by it); `AgentPaneE2ETests+ProjectPage`
+  `testTheMemorySectionShowsNotesAndThePersonManagesThem` (the section, a rule, a refused duplicate, edit, delete with
+  Undo, put back an earlier version).
 
 ## Play-test (2026-12-17, Mac mini, beta 35 + this change)
 

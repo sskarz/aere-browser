@@ -45,9 +45,10 @@ nonisolated struct ProjectMemoryAuthor: Codable, Equatable, Hashable, Sendable {
     var line: String { agent.map { "\(label) (\($0))" } ?? label }
 }
 
-nonisolated struct ProjectMemoryRefusal: Error, Equatable, Sendable {
+nonisolated struct ProjectMemoryRefusal: LocalizedError, Equatable, Sendable {
     var text: String
     init(_ text: String) { self.text = text }
+    var errorDescription: String? { text }
 }
 
 nonisolated enum ProjectMemoryStore {
@@ -660,14 +661,95 @@ nonisolated enum ProjectMemoryStore {
             let signed = current.flatMap { text in meta.files[file].flatMap { $0.digest == digest(text) ? $0 : nil } }
             // (Review) A rule edited in Finder is still the person's rule.
             let isRule = file != indexName && (asRule ?? meta.files[file]?.isRule ?? false)
+            // (Part 2) A note's index line follows its name and description, and a note without one gets it.
+            var newIndex: String?
+            if file != indexName, let front = frontMatter(text) {
+                newIndex = indexFollowing(file, from: current.flatMap(frontMatter), to: front, in: root)
+            }
             do {
                 if let current { try keepVersion(of: file, text: current, by: signed?.by, in: root, now: now) }
                 try write(text, to: file, in: root)
+                if let newIndex { try write(newIndex, to: indexName, in: root) }
             } catch { return .failure(writeRefusal(error)) }
             sign(file, text: text, by: .person, isRule: isRule, meta: &meta, now: now)
+            if let newIndex { sign(indexName, text: newIndex, by: .person, isRule: false, meta: &meta, now: now) }
             saveMeta(meta, in: root)
-            return .success(Saved(file: file))
+            return .success(Saved(file: file, indexChanged: newIndex != nil))
         }
+    }
+
+    /// The index as it should be after note `file` went from `old` to `new` front matter: Aere's line for it follows,
+    /// or one is added when the index names it nowhere (nil: no change, or the index has no room).
+    private static func indexFollowing(_ file: String, from old: FrontMatter?, to new: FrontMatter, in root: URL) -> String? {
+        let index = read(indexName, in: root) ?? "# Project memory\n"
+        var lines = index.components(separatedBy: "\n")
+        let line = indexLine(file: file, front: new)
+        if let old, let at = lines.firstIndex(of: indexLine(file: file, front: old)) {
+            guard lines[at] != line else { return nil }
+            lines[at] = line
+        } else if !lines.contains(where: { indexLine($0, links: file) }) {
+            if lines.last == "" { lines.removeLast() }
+            lines += [line, ""]
+        } else {
+            return nil
+        }
+        let updated = lines.joined(separator: "\n")
+        return indexProblem(updated) == nil ? updated : nil
+    }
+
+    /// Puts back an earlier version (`url`, from `versions`) of note `file` as the person's save: what is there now is
+    /// kept as a version in turn, and the note gets its index line again if it lost it.
+    static func restore(_ file: String, from url: URL, in root: URL, now: Date = Date()) -> Result<Saved, ProjectMemoryRefusal> {
+        guard url.deletingLastPathComponent().standardizedFileURL == historyFolder(root, file: file).standardizedFileURL,
+              let data = try? Data(contentsOf: url) else {
+            return .failure(ProjectMemoryRefusal("That version isn't there any more."))
+        }
+        return write(file, text: String(decoding: data, as: UTF8.self), in: root, now: now)
+    }
+
+    /// A note's text after its front matter.
+    static func body(of raw: String) -> String {
+        let text = raw.replacingOccurrences(of: "\r\n", with: "\n")
+        guard text.hasPrefix("---\n") else { return text }
+        var lines = text.components(separatedBy: "\n")
+        guard let end = lines.dropFirst().firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "---" }) else { return text }
+        lines.removeFirst(end + 1)
+        return lines.joined(separator: "\n")
+    }
+
+    /// A note's text with this name, description and rule mark, keeping any other front matter of `old` (an agent's
+    /// `source:` for a rule).
+    static func compose(name: String, description: String, isRule: Bool, body: String, keeping old: String? = nil) -> String {
+        var extra: [String] = []
+        if let old = old?.replacingOccurrences(of: "\r\n", with: "\n"), old.hasPrefix("---\n") {
+            let lines = old.components(separatedBy: "\n")
+            if let end = lines.dropFirst().firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "---" }) {
+                for line in lines[1..<end] {
+                    let key = line.split(separator: ":", maxSplits: 1).first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? ""
+                    if !["name", "description", "type"].contains(key), !line.trimmingCharacters(in: .whitespaces).isEmpty { extra.append(line) }
+                }
+            }
+        }
+        let flat = { (text: String) in text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces) }
+        var head = ["---", "name: \(flat(name))", "description: \(flat(description))"]
+        if isRule { head.append("type: rule") }
+        head += extra + ["---"]
+        let text = body.hasSuffix("\n") || body.isEmpty ? body : body + "\n"
+        return head.joined(separator: "\n") + "\n" + text
+    }
+
+    /// A free file name for a note called `name`: "release-flow.md", "release-flow-2.md"…
+    static func fileName(for name: String, in root: URL) -> String {
+        let words = name.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
+        var stem = String(words.joined(separator: "-").prefix(maxFileNameCharacters - 8))
+        while stem.hasSuffix("-") { stem.removeLast() }
+        if stem.isEmpty { stem = "note" }
+        var candidate = stem + ".md", number = 2
+        while existing(candidate, in: root) != nil || candidate.lowercased() == indexName.lowercased() {
+            candidate = "\(stem)-\(number).md"
+            number += 1
+        }
+        return candidate
     }
 
     /// Earlier versions of a note, newest first.

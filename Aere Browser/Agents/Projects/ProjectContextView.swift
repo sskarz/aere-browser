@@ -12,6 +12,8 @@
 //      dropped anywhere on the tab is added.
 //    - Allowed without asking (`aere.context.allowed`): the rules made with "Always allow in this project", each with ×
 //      to take it back at once, with Undo (the logic is PR 97's `ProjectCoordinator`; only its home moved here from a menu item).
+//    - Memory (`aere.context.memory`, project memory part 2, 2026-12-17): the project's shared memory, the index first,
+//      then a row per note (`ProjectMemoryRowView`), "+ New note", and "Forget this project's memory…" under them.
 //    - About (`aere.context.about`): when it was made, its threads, and the coordinator's agent.
 //
 //  Also here: `ProjectNewThreadCard`, the small card the panel's + opens (task, agent chip, Start).
@@ -32,6 +34,20 @@ final class ProjectContextView: FlippedDrawnView {
         var about = ""
         var coordinator = ""
         var isArchived = false
+        /// (Project memory) The index, then the notes (newest change first). Empty: nothing saved yet.
+        var memory: [MemoryItem] = []
+    }
+
+    /// (Project memory) A row of the Memory section.
+    struct MemoryItem: Equatable {
+        var file: String
+        var name: String
+        /// Its one-line description ("When to read it").
+        var detail: String
+        /// "Saved by t3 (Claude Code) · Dec 17, 9:15 AM"
+        var line: String
+        var isRule = false
+        var isIndex = false
     }
 
     struct Allowed: Equatable {
@@ -46,6 +62,15 @@ final class ProjectContextView: FlippedDrawnView {
     var onLocate: ((Int) -> Void)?
     var onShowInFinder: ((Int) -> Void)?
     var onRevoke: ((String) -> Void)?
+    // (Project memory)
+    var onNewNote: (() -> Void)?
+    var onOpenNote: ((String) -> Void)?
+    var onRenameNote: ((String, NSView) -> Void)?
+    var onDeleteNote: ((String) -> Void)?
+    var onRestoreNote: ((String, URL) -> Void)?
+    var noteVersions: ((String) -> [(title: String, url: URL)])?
+    var onShowMemoryInFinder: ((String?) -> Void)?
+    var onForgetMemory: (() -> Void)?
 
     /// The keyboard on the folders and rules: ⌫ takes one away, Return shows a folder in Finder.
     let keyed = KeyedItemList(markIdentifier: "aere.context.focusMark")
@@ -62,6 +87,13 @@ final class ProjectContextView: FlippedDrawnView {
     private let allowedHeading = ProjectContextView.heading("Allowed without asking")
     private(set) var allowedRows: [ProjectAllowedRowView] = []
     private let noAllowed = ScribbleLabels.body("Nothing yet. Threads ask before they act.", size: 12.5)
+    private let memorySection = FlippedView()
+    private let memoryHeading = ProjectContextView.heading("Memory")
+    let newNoteButton = ProjectTextLinkButton(title: "+ New note", identifier: "aere.context.memory.new")
+    private(set) var memoryRows: [ProjectMemoryRowView] = []
+    private let noMemory = ScribbleLabels.body("Nothing yet. Agents save what later chats need here: your decisions, "
+                                               + "preferences and facts about the project.", size: 12.5)
+    let forgetMemoryButton = ProjectTextLinkButton(title: "Forget this project's memory…", identifier: "aere.context.memory.forget", size: 11.5)
     private let aboutSection = FlippedView()
     private let aboutHeading = ProjectContextView.heading("About")
     private let aboutLabel = ScribbleLabels.body("", size: 12)
@@ -77,7 +109,9 @@ final class ProjectContextView: FlippedDrawnView {
         ScribbleLabels.identify(foldersSection, "aere.context.folders", label: "Folders")
         ScribbleLabels.identify(allowedSection, "aere.context.allowed", label: "Allowed without asking")
         ScribbleLabels.identify(aboutSection, "aere.context.about", label: "About")
-        for section in [foldersSection, allowedSection, aboutSection] {
+        ScribbleLabels.identify(memorySection, "aere.context.memory", label: "Memory")
+        ScribbleLabels.identify(noMemory, "aere.context.memory.empty", label: noMemory.stringValue)
+        for section in [foldersSection, allowedSection, memorySection, aboutSection] {
             section.setAccessibilityElement(true)
             section.setAccessibilityRole(.group)
         }
@@ -85,13 +119,16 @@ final class ProjectContextView: FlippedDrawnView {
         ScribbleLabels.identify(noAllowed, "aere.context.allowed.empty", label: noAllowed.stringValue)
         ScribbleLabels.identify(aboutLabel, "aere.context.about.text", label: "About")
         ScribbleLabels.identify(coordinatorLabel, "aere.context.about.coordinator", label: "Coordinator")
-        for label in [noFolders, noAllowed, aboutLabel, coordinatorLabel] {
+        for label in [noFolders, noAllowed, noMemory, aboutLabel, coordinatorLabel] {
             label.lineBreakMode = .byWordWrapping
             label.maximumNumberOfLines = 3
             label.cell?.wraps = true
         }
         addFolderButton.onPress = { [weak self] in self?.onAddFolder?() }
         addFirstFolderButton.onPress = { [weak self] in self?.onAddFolder?() }
+        newNoteButton.onPress = { [weak self] in self?.onNewNote?() }
+        forgetMemoryButton.onPress = { [weak self] in self?.onForgetMemory?() }
+        forgetMemoryButton.swatch = .warningText
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -101,7 +138,8 @@ final class ProjectContextView: FlippedDrawnView {
         [foldersHeading, addFolderButton, noFolders, addFirstFolderButton].forEach(foldersSection.addSubview)
         [allowedHeading, noAllowed].forEach(allowedSection.addSubview)
         [aboutHeading, aboutLabel, coordinatorLabel].forEach(aboutSection.addSubview)
-        [foldersSection, allowedSection, aboutSection].forEach(document.addSubview)
+        [memoryHeading, newNoteButton, noMemory, forgetMemoryButton].forEach(memorySection.addSubview)
+        [foldersSection, allowedSection, memorySection, aboutSection].forEach(document.addSubview)
         registerForDraggedTypes([.fileURL])
     }
 
@@ -118,12 +156,16 @@ final class ProjectContextView: FlippedDrawnView {
         self.model = model
         keyed.update {
             showRows(model)
-            return folderRows + allowedRows
+            return folderRows + allowedRows + memoryRows
         }
         noFolders.isHidden = !model.folders.isEmpty
         addFirstFolderButton.isHidden = !model.folders.isEmpty
         addFolderButton.isHidden = model.folders.isEmpty
         noAllowed.isHidden = !model.allowed.isEmpty
+        noMemory.isHidden = !model.memory.isEmpty
+        forgetMemoryButton.isHidden = model.memory.isEmpty
+        newNoteButton.isHidden = model.isArchived
+        memorySection.setAccessibilityValue("\(model.memory.filter { !$0.isIndex }.count)")
         aboutLabel.stringValue = model.about
         aboutLabel.setAccessibilityValue(model.about)
         coordinatorLabel.stringValue = model.coordinator
@@ -155,11 +197,34 @@ final class ProjectContextView: FlippedDrawnView {
             allowedSection.addSubview(row)
             return row
         }
+        // (Project memory) Rows are kept while the same notes are shown, so a redraw doesn't lose the keyboard's place.
+        if memoryRows.map(\.itemID) != model.memory.map(\.file) {
+            memoryRows.forEach { $0.removeFromSuperview() }
+            memoryRows = model.memory.enumerated().map { index, item in
+                let row = ProjectMemoryRowView(item: item, identifier: "aere.context.memory.\(index)")
+                let file = item.file
+                row.onOpen = { [weak self] in self?.onOpenNote?(file) }
+                if !item.isIndex {
+                    row.onRename = { [weak self, weak row] in
+                        guard let self, let row else { return }
+                        self.onRenameNote?(file, row)
+                    }
+                    row.onDelete = { [weak self] in self?.onDeleteNote?(file) }
+                }
+                row.onShowInFinder = { [weak self] in self?.onShowMemoryInFinder?(file) }
+                row.versions = { [weak self] in self?.noteVersions?(file) ?? [] }
+                row.onRestore = { [weak self] url in self?.onRestoreNote?(file, url) }
+                memorySection.addSubview(row)
+                return row
+            }
+        }
+        for (row, item) in zip(memoryRows, model.memory) { row.apply(item) }
     }
 
     /// The empty-folders line (tests).
     var noFoldersLine: String? { noFolders.isHidden ? nil : noFolders.stringValue }
     var noAllowedLine: String? { noAllowed.isHidden ? nil : noAllowed.stringValue }
+    var noMemoryLine: String? { noMemory.isHidden ? nil : noMemory.stringValue }
     var aboutText: String { aboutLabel.stringValue }
 
     // MARK: Dropping folders
@@ -228,6 +293,27 @@ final class ProjectContextView: FlippedDrawnView {
             sy += 32
         }
         allowedSection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
+        y += sy + 22
+
+        // Memory.
+        sy = 0
+        memoryHeading.frame = NSRect(x: 0, y: sy + 4, width: inner - 100, height: 16)
+        let newWidth = newNoteButton.preferredWidth
+        newNoteButton.frame = NSRect(x: inner - newWidth, y: sy, width: newWidth, height: 22)
+        sy += 30
+        if model.memory.isEmpty {
+            noMemory.frame = NSRect(x: 0, y: sy, width: inner, height: 34)
+            sy += 38
+        }
+        for row in memoryRows {
+            row.frame = NSRect(x: -6, y: sy, width: inner + 12, height: ProjectMemoryRowView.preferredHeight)
+            sy += ProjectMemoryRowView.preferredHeight + 2
+        }
+        if !model.memory.isEmpty {
+            forgetMemoryButton.frame = NSRect(x: 0, y: sy + 4, width: forgetMemoryButton.preferredWidth, height: 22)
+            sy += 30
+        }
+        memorySection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
         y += sy + 22
 
         // About.

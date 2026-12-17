@@ -210,7 +210,54 @@ enum ProjectMemoryTool {
     static let didChange = Notification.Name("AereProjectMemoryChanged")
 
     static func changed(_ space: UUID) {
+        shown[space] = nil
         NotificationCenter.default.post(name: didChange, object: space)
+        ProjectSpaces.changed()
+    }
+
+    // MARK: The Memory section (part 2)
+
+    /// What the Memory section last showed per project, with the folder's state it was read at (a save made outside
+    /// Aere, in Finder, replaces the file and so changes the folder's date).
+    private static var shown: [UUID: (stamp: [Date?], items: [ProjectContextView.MemoryItem])] = [:]
+
+    /// The Memory section's rows: the index, then the notes (newest change first). Read again only when the memory changed.
+    static func items(for project: UUID) -> [ProjectContextView.MemoryItem] {
+        let root = folder(for: project)
+        let stamp = [root, root.appendingPathComponent(ProjectMemoryStore.indexName)].map { url in
+            (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        }
+        if let cached = shown[project], cached.stamp == stamp { return cached.items }
+        let overview = ProjectMemoryStore.overview(of: root)
+        var items: [ProjectContextView.MemoryItem] = []
+        if !overview.isEmpty {
+            let lines = "\(overview.indexLines) of \(ProjectMemoryStore.maxIndexLines) lines"
+            items.append(.init(file: ProjectMemoryStore.indexName, name: "Index", detail: "MEMORY.md · one line per note, read first by every agent",
+                               line: overview.index == nil ? "Not written yet" : lines, isIndex: true))
+        }
+        for note in overview.notes {
+            items.append(.init(file: note.file, name: note.name, detail: note.description, line: personLine(note), isRule: note.isRule))
+        }
+        shown[project] = (stamp, items)
+        return items
+    }
+
+    /// "Saved by t3 (Claude Code) · Dec 17, 9:15 AM", "Your rule · Dec 17", "Changed outside Aere · Dec 17".
+    static func personLine(_ note: ProjectMemoryStore.Note) -> String {
+        let when = note.at == .distantPast ? nil : note.at.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+        let who: String = switch note.by {
+        case nil: "Changed outside Aere"
+        case let by? where by.isPerson: note.isRule ? "Your rule" : "Saved by you"
+        case let by? where by.isTidy: "Tidied in the background"
+        case let by?: "Saved by \(by.line)"
+        }
+        return when.map { "\(who) · \($0)" } ?? who
+    }
+
+    static func resetForTests() {
+        shown = [:]
+        stagedFolders = [:]
+        stagedAuthors = [:]
     }
 
     /// The project was deleted: its memory goes with it.
