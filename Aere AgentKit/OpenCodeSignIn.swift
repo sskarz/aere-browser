@@ -108,10 +108,16 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
 
     /// Starts the server and waits until it says where it listens (127.0.0.1 only).
     public func start() async throws {
+        if lock.withLock({ closed }) { throw AgentSignInError.cancelled }
         do {
             try process.start(launch)
         } catch {
             throw OpenCodeSignInError.couldNotStart("OpenCode couldn't be started.")
+        }
+        // Closed while it was being started (`close` found nothing running yet): end it now.
+        if lock.withLock({ closed }) {
+            await process.close()
+            throw AgentSignInError.cancelled
         }
         let items = process.items
         let found: URL? = await withTaskGroup(of: URL?.self) { group in
@@ -140,9 +146,15 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
         }
         // The rest of what it prints is read and dropped (a full pipe would stall it).
         let drain = Task.detached { for await _ in items {} }
-        lock.withLock {
+        let closedMeanwhile = lock.withLock {
             base = found
             self.drain = drain
+            return closed
+        }
+        if closedMeanwhile {
+            drain.cancel()
+            await process.close()
+            throw AgentSignInError.cancelled
         }
     }
 

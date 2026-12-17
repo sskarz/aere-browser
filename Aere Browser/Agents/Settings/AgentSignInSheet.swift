@@ -256,7 +256,7 @@ final class AgentSignInSheetController: NSObject {
         let detail = method.detail.flatMap { detail -> String? in
             // "Use Anthropic Console (API usage billing)" → "API usage billing".
             // Only a note that ends the description ("… (formerly Vertex AI) with …" is part of a sentence).
-            guard detail.hasSuffix(")"), let open = detail.firstIndex(of: "(") else { return nil }
+            guard detail.hasSuffix(")"), let open = detail.lastIndex(of: "(") else { return nil }
             let inside = detail[detail.index(after: open)..<detail.index(before: detail.endIndex)].trimmingCharacters(in: .whitespaces)
             return inside.isEmpty || inside.count > 40 ? nil : inside
         }
@@ -283,8 +283,11 @@ final class AgentSignInSheetController: NSObject {
             func notLegacy(_ list: [OpenCodeSignInChoice]) -> [OpenCodeSignInChoice] { list.filter { !$0.label.lowercased().contains("legacy") } }
             guard let choice = notLegacy(untried).first ?? untried.first ?? notLegacy(integration.choices).first
                     ?? integration.choices.first else { return nil }
-            let label = choice.label.lowercased().contains(integration.name.lowercased()) || integration.name.isEmpty
-                ? choice.label : "\(integration.name) · \(choice.label)"
+            // "(legacy)" is OpenCode's note for itself; the button needn't say it.
+            let own = choice.label.replacingOccurrences(of: "(legacy)", with: "", options: .caseInsensitive)
+                .trimmingCharacters(in: .whitespaces)
+            let label = own.lowercased().contains(integration.name.lowercased()) || integration.name.isEmpty
+                ? own : "\(integration.name) · \(own)"
             return (choice, integration.signedIn ? "\(label) ✓" : label, integration.signedIn)
         }
     }
@@ -442,14 +445,17 @@ final class AgentSignInSheetController: NSObject {
     private func sendCode(_ code: String) {
         guard case .waiting = stage else { return }
         let text = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, case .waiting(var waiting) = stage else { return }
-        waiting.hint = "Checking the code…"   // then the agent's own answer, when it keeps waiting
-        stage = .waiting(waiting)
+        guard !text.isEmpty, case .waiting(var waiting) = stage, command != nil || (openCode != nil && openCodeAttempt != nil) else { return }
         if let command {
+            waiting.hint = "Checking the code…"   // then the agent's own answer, when it keeps waiting
+            stage = .waiting(waiting)
             if !command.send(code: text) { stage = .failed("\(agentName)'s sign-in stopped before the code arrived. Try again.") }
             return
         }
         if let server = openCode, let attempt = openCodeAttempt {
+            // OpenCode answers through the attempt's status (checked every second): finished or failed.
+            waiting.hint = "Checking the code…"
+            stage = .waiting(waiting)
             codeTask?.cancel()
             codeTask = Task { [weak self] in
                 do {

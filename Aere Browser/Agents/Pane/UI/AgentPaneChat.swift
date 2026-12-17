@@ -1241,6 +1241,13 @@ final class AgentPaneChat {
 
     /// (Agents redesign PR 2) A start that failed because the agent isn't signed in. "Settings ▸ AI Agents" is a link in
     /// the transcript (`AgentPaneNoticeRow`).
+    /// An agent's error words that are about the agent itself not being signed in.
+    static func saysSignedOut(_ said: String) -> Bool {
+        let lower = said.lowercased()
+        return ["authentication required", "not logged in", "please run /login", "not signed in", "log in to", "sign in to"]
+            .contains { lower.contains($0) }
+    }
+
     static func signedOutLine(_ agent: String) -> String {
         "\(agent) isn't signed in. Sign in from \(settingsPlace), then start a new chat."
     }
@@ -1607,9 +1614,10 @@ final class AgentPaneChat {
         finishActivity()
         settleTurnTools(failed: true)
         let text: String
-        if case .notSignedIn = error as? AgentChatError, choice.kind != .opencode {
+        if case .notSignedIn(let said) = error as? AgentChatError, choice.kind == .claude, Self.saysSignedOut(said) {
             // (2026-12-16) Claude Code starts signed out and says "Authentication required" only now: the same plain line
-            // and Settings link as a start that failed for it. (OpenCode's is about a key: its own words say which.)
+            // and Settings link as a start that failed for it. Only Claude Code (seen doing it), and only when its words
+            // are about signing in: a bare -32000 or another service's 401 keeps the agent's own words.
             AgentPaneSignInMemory.messageNeedsSignIn(choice.kind)
             text = Self.signedOutLine(choice.displayName)
         } else {

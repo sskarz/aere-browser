@@ -267,7 +267,7 @@ final class AgentSignInUnitTests: AereUnitTestCase {
         // A way that failed in this sheet gives its place to the provider's next one (the legacy one, here).
         let retry = AgentSignInSheetController.openCodePicks(integrations, skipping: ["fake-plan/browser2"])
         XCTAssertEqual(retry.last?.choice.methodID, "browser")
-        XCTAssertEqual(retry.last?.title, "Fake Plan · Sign in with Fake (legacy)")
+        XCTAssertEqual(retry.last?.title, "Fake Plan · Sign in with Fake", "OpenCode's own \"(legacy)\" note left out")
         let none = AgentSignInSheetController.openCodePicks(integrations, skipping: ["fake-plan/browser2", "fake-plan/browser"])
         XCTAssertEqual(none.last?.choice.methodID, "browser2", "with every way tried, the first is offered again")
 
@@ -320,6 +320,16 @@ final class AgentSignInUnitTests: AereUnitTestCase {
     }
 
     // MARK: The sheet's words
+
+    /// Only Claude Code's own words about signing in make a failed message "isn't signed in" (not a bare error code or
+    /// another service's refusal the agent passes on).
+    func testOnlyWordsAboutSigningInMeanSignedOut() {
+        XCTAssertTrue(AgentPaneChat.saysSignedOut("Authentication required"))
+        XCTAssertTrue(AgentPaneChat.saysSignedOut("Not logged in · Please run /login"))
+        XCTAssertFalse(AgentPaneChat.saysSignedOut("Internal error"))
+        XCTAssertFalse(AgentPaneChat.saysSignedOut("GitHub API: 401 Unauthorized"))
+        XCTAssertFalse(AgentPaneChat.saysSignedOut("Invalid API key for the search tool"))
+    }
 
     func testSheetButtonsUseTheAgentsOwnWordsInPlainLanguage() {
         let agent = AgentSignInMethod(id: "oauth-personal", name: "Continue with Google", detail: nil, kind: .agent)

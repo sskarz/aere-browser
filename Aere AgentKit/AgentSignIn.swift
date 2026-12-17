@@ -411,18 +411,28 @@ nonisolated public final class AgentLoginCommand: @unchecked Sendable {
         guard !line.isEmpty, line.count <= 4096, !line.contains("\n"), !line.contains("\r") else { return false }
         let before = process.stderrTail
         lock.withLock { stderrAtSend = before }
-        return process.send(line: Data(line.utf8))
+        let sent = process.send(line: Data(line.utf8))
+        if !sent { lock.withLock { stderrAtSend = nil } }
+        return sent
     }
 
     /// Reports `text` as the answer to a pasted code, once per code.
     private func answered(_ text: String) {
         let line = String(AgentChatText.line(text).prefix(200))
-        guard !line.isEmpty else { return }
+        // A line printed before the paste and read only now (the "Paste code here >" prompt, the address, the code) is
+        // not an answer: it keeps the slot for the real one.
+        guard !line.isEmpty, !Self.isPrompt(line), Self.address(in: line) == nil, Self.code(in: line) == nil else { return }
         let waited = lock.withLock {
             defer { stderrAtSend = nil }
             return stderrAtSend != nil
         }
         if waited { continuation.yield(.reply(line)) }
+    }
+
+    /// A line asking for input ("Paste code here if prompted >", "Enter the code:").
+    static func isPrompt(_ line: String) -> Bool {
+        let lower = line.lowercased().trimmingCharacters(in: .whitespaces)
+        return lower.hasSuffix(">") || lower.hasSuffix(":") || lower.contains("paste code") || lower.contains("if prompted")
     }
 
     /// Waits for the command to exit; its status (nil when a signal ended it). Cancelling the task ends the command.
