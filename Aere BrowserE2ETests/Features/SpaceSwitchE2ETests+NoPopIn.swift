@@ -108,6 +108,7 @@ extension SpaceSwitchE2ETests {
     /// A click slide to `target`, held just before it lands: what the preview shows against what the window shows in the
     /// landing frame and after a short settle.
     func popInCheck(_ browser: BrowserWindowController, _ window: NSWindow, to target: Space, _ label: String,
+                    duringSlide: (() async -> Void)? = nil,
                     file: StaticString = #filePath, line: UInt = #line) async throws -> PopInResult {
         var result = PopInResult()
         let content = try XCTUnwrap(window.contentView)
@@ -117,6 +118,7 @@ extension SpaceSwitchE2ETests {
         result.claimMs = (CACurrentMediaTime() - t) * 1000
         XCTAssertTrue(browser.spaceSlide.isActive, "\(label): a slide", file: file, line: line)
         browser.spaceSlide.advance(toFraction: 0.5)
+        await duringSlide?()
         browser.spaceSlide.advance(toFraction: 0.99995)
         let ghost = try XCTUnwrap(browser.spaceSlide.preview, "\(label): the preview", file: file, line: line)
         ghost.layoutSubtreeIfNeeded()
@@ -189,7 +191,17 @@ extension SpaceSwitchE2ETests {
         let ready = await waitUntil { video.state.media?.isPlaying == true }
         XCTAssertTrue(ready, "video playing")
         assertNoPopIn(try await popInCheck(browser, window, to: all[1], "media-leaves"), "video left behind")
-        assertNoPopIn(try await popInCheck(browser, window, to: all[0], "media-returns"), "back to the video", cardToo: false)
+        // (2026-12-17) Where the miniplayer took the video, it comes back into its page at the claim and stays there for
+        // the whole slide (the page lands with its video, not WebKit's "playing in picture in picture" placeholder).
+        let popped = await waitUntil(timeout: 5) { browser.autoPictureInPicture.miniplayer.activeOrPendingItemID == video.id }
+        print("SPACE-POPIN-NOTE case=media-returns miniplayerTookIt=\(popped)")
+        let returns = try await popInCheck(browser, window, to: all[0], "media-returns") {
+            guard popped else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            XCTAssertNil(browser.autoPictureInPicture.miniplayer.activeOrPendingItemID, "the video is back in its page mid-slide")
+            XCTAssertFalse(video.state.media?.isInPictureInPicture ?? false, "not in picture in picture mid-slide")
+        }
+        assertNoPopIn(returns, "back to the video", cardToo: false)
         // The video in a third Space: the card shows in both.
         let workspace = try workspace
         let third = try workspace.createSpace(name: "Music", theme: .green)
