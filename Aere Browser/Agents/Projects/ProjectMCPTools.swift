@@ -94,8 +94,12 @@ enum ProjectMCPTools {
 
     /// (Project memory, 2026-12-17) The one fixed sentence that has every project chat read the project's memory: the
     /// index comes as an ordinary tool result, never inside a prompt (context budget).
-    static let memoryRole = "Before your first answer, call memory with view /memories (the project's shared memory), "
-        + "and save what later chats need there."
+    /// (Play-test 2026-12-17) Names the tool against the harness's own memory: with Claude Code's tool search on, the
+    /// coordinator saved "remember that…" to its own memory files because `memory` was deferred. These instructions
+    /// load at the start even when tools are deferred, so they say to load it.
+    static let memoryRole = "Project memory is Aere's memory tool, not your own memory files: before your first answer, "
+        + "call memory with view /memories (load the tool first if it is deferred), and save there what the person "
+        + "asks you to remember and what later chats need."
 
 
     static let threadRole = "You are a thread of an Aere project: another agent (the coordinator) or the person gave "

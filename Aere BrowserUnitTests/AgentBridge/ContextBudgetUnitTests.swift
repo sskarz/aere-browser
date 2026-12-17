@@ -22,8 +22,9 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         static let threadTools = 850
         static let askTool = 300
         /// (Project memory, 2026-12-17) Raised from 250: the role now has one fixed sentence asking for `view /memories`
-        /// (the index comes as a tool result instead of being put into a prompt).
-        static let roleInstructions = 290
+        /// (the index comes as a tool result instead of being put into a prompt). Raised to 310 after the Claude Code
+        /// play-test: the sentence now names the tool against the harness's own memory files (tool search had hidden it).
+        static let roleInstructions = 310
         /// (Project memory) The one `memory` tool both roles have.
         static let memoryTool = 300
         static let skillDescriptionCharacters = ProjectSkill.maxDescriptionCharacters

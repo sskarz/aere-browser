@@ -194,6 +194,8 @@ final class ProjectMemoryUnitTests: AereUnitTestCase {
         XCTAssertTrue(ProjectMCPTools.handles("memory"))
         XCTAssertTrue(ProjectMCPTools.coordinatorRole.contains("view /memories"))
         XCTAssertTrue(ProjectMCPTools.threadRole.contains("view /memories"))
+        // Claude Code play-test: with tool search on, the coordinator saved to its own memory files instead.
+        XCTAssertTrue(ProjectMCPTools.coordinatorRole.contains("not your own memory files"))
         XCTAssertTrue(ProjectSkill.text.contains("## Project memory"))
         XCTAssertNotNil(AgentPanePermissionText.aereToolArguments["memory"])
     }

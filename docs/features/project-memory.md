@@ -47,8 +47,9 @@ What agents wrote comes back inside `<untrusted nonce=…>` blocks: notes are wo
 
 ## How agents read it
 
-Nothing is put into a prompt. The role line in the MCP server's instructions ends with one fixed sentence ("Before your
-first answer, call memory with view /memories…"), and the aere-projects skill has a "Project memory" section with the
+Nothing is put into a prompt. The role line in the MCP server's instructions ends with one fixed sentence ("Project
+memory is Aere's memory tool, not your own memory files: before your first answer, call memory with view /memories
+(load the tool first if it is deferred)…"), and the aere-projects skill has a "Project memory" section with the
 rules. The index arrives as an ordinary tool result, so the byte-stable prefix and prompt caching hold
 ([context-budget.md](context-budget.md)).
 
@@ -74,7 +75,10 @@ rules. The index arrives as an ordinary tool result, so the byte-stable prefix a
 - Antigravity asks for every memory call; the cards read "wants to read the project's memory", "wants to read
   answer-style.md in the project's memory", "wants to save a note time-zone.md…", "wants to update time-zone.md…", and a
   save shows the note's text without its front matter.
-- **Open:** on the first "Remember that…", the Claude Code coordinator saved into Claude Code's own auto memory
+- **Found:** on the first "Remember that…", the Claude Code coordinator saved into Claude Code's own auto memory
   (`~/.claude/projects/<folder>/memory/`) and never called `memory`: with tool search on, `mcp__aere__memory` is a
   deferred tool and the harness's own memory instructions win over the one role sentence. Told "keep it in the
   project's shared memory", it moved the notes over; later turns and both threads used the tool unprompted.
+  **Fix:** the role sentence now names `memory` against the harness's own memory files and says to load it if it is
+  deferred (server instructions load at the start even when tools are deferred). Claude Code's `alwaysLoad` is a
+  per-server setting that would load every Aere tool up front (~4k tokens a request), so it is not used.
