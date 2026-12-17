@@ -190,5 +190,28 @@ blank face for anything that isn't a live page.
   landing shows the page itself in the same frame (`showProjectPageNow`), not a turn later over the Space's selected tab.
   Covered by `AgentPaneE2ETests.testSlidingBackToAProjectPageShowsItWithNothingPoppingIn`.
 
+- The preview sidebar also gets the target's Split View row marks (`content.splitIDs`) and the target's own project
+  row (`ProjectSpaces.sectionModel` reads `openProject(in: space)`, not the current Space's); arriving at a project page
+  predicts the Agent button lit.
+- A video in the miniplayer that the target shows goes back into its page at the claim (`returnVideoForPush`; every
+  auto picture-in-picture update counts `videoPushTarget` as shown until landing, cancel, abort or a turn to the other
+  side), so the page lands with its video, not WebKit's "playing in picture in picture" placeholder.
+- The start page stays attached, unseen, in the primary pane under a Sketchbook / note / chat; the push lends it from
+  there too (it used to bring the plain face and the start page showed 50-90 ms after landing, on main as well), and
+  a refresh during the slide leaves it in the push.
+- `SplitContainerView.apply` lays its panes out before pages go in: a web view put into a new, zero-sized pane drew one
+  frame without text at landing.
+
 ### Cost
-Claim 6-15 ms and landing 2-4 ms in the probe, the same before and after (Debug, test host).
+Claim 6-15 ms and landing 2-5 ms in the probe, the same before and after (Debug, test host). The project page picture
+takes ~5-6 ms, at the claim of the slide that leaves it.
+
+### Checked in the real app (Mac mini, ScreenCaptureKit recording of Aere's windows, ~60 fps)
+The probe compares pictures made with `cacheDisplay`, which draws everything on demand; a SwiftUI or WebKit view that
+draws late on screen only shows in a recording. Recorded: Sketchbook to empty Space (start page slides in), Split View
+(no reload, no text-less frame), back to a video's Space (no placeholder, no jump). Note whether the window was
+covered: a covered window can skip drawing.
+
+### Not covered
+- A Split View pane that tab sleep unloaded reloads on arrival (panes aren't neighbour-warmed: two warm tabs per window).
+- The miniplayer window shows one black frame as it closes (its own close path, not the slide).
