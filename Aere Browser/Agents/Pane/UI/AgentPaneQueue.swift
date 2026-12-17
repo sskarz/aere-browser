@@ -30,6 +30,7 @@
 
 import AppKit
 import Foundation
+import SwiftUI
 import AereAgentKit
 
 /// When a message written during a turn reaches the agent.
