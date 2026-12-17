@@ -32,8 +32,9 @@ nonisolated enum ScribbleGlyph: String {
     case feed
     // M16a: the AI settings tab (a big and a small four-point sparkle).
     case sparkle
-    // M16b: Tidy Tabs (a broom).
-    case broom
+    // M16b: Group Tabs. (2026-12-17, owner: the broom "doesn't really look like anything that is meant to sort tabs")
+    // "Sort Lines": three rows getting shorter, with a small sparkle for the on-device model.
+    case sortLines
     // (2026-12-09) Minimize the miniplayer (a short bar at the bottom, as a window's minimize).
     case minimize
     // (M18) The Agents settings tab (a terminal window with a ">_" prompt).
@@ -228,22 +229,23 @@ nonisolated enum ScribbleGlyph: String {
             let s = min(r.width, r.height)
             star(CGPoint(x: r.midX - s * 0.08, y: r.midY + s * 0.06), s * 0.3, 1)
             star(CGPoint(x: r.midX + s * 0.26, y: r.midY - s * 0.24), s * 0.13, 2)
-        case .broom:
-            // A slanted handle, a ferrule band and a fan of bristles.
+        case .sortLines:
+            // Three rows getting shorter (left-aligned, the "sort" sign) and a four-point sparkle in the corner they leave.
             let s = min(r.width, r.height)
-            let top = CGPoint(x: r.midX + s * 0.30, y: r.midY - s * 0.34)
-            let neck = CGPoint(x: r.midX - s * 0.04, y: r.midY + s * 0.04)
-            ScribblePen.stroke(path, top, neck, seed: seed)
-            let left = CGPoint(x: neck.x - s * 0.20, y: neck.y - s * 0.10)
-            let right = CGPoint(x: neck.x + s * 0.10, y: neck.y + s * 0.20)
-            ScribblePen.stroke(path, left, right, seed: seed &+ 1)
-            let tips: [CGPoint] = [CGPoint(x: left.x - s * 0.20, y: left.y + s * 0.30), CGPoint(x: neck.x - s * 0.12, y: neck.y + s * 0.38),
-                                   CGPoint(x: right.x - s * 0.02, y: right.y + s * 0.22), CGPoint(x: right.x + s * 0.06, y: right.y + s * 0.16)]
-            ScribblePen.stroke(path, left, tips[0], seed: seed &+ 2)
-            ScribblePen.stroke(path, CGPoint(x: (left.x + right.x) / 2, y: (left.y + right.y) / 2), tips[1], seed: seed &+ 3)
-            ScribblePen.stroke(path, right, tips[2], seed: seed &+ 4)
-            ScribblePen.stroke(path, tips[0], tips[1], seed: seed &+ 5)
-            ScribblePen.stroke(path, tips[1], tips[2], seed: seed &+ 6)
+            let u = s / 24
+            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.midX + (x - 12) * u, y: r.midY + (y - 12) * u) }
+            ScribblePen.stroke(path, p(4, 6.5), p(18, 6.5), seed: seed)
+            ScribblePen.stroke(path, p(4, 11.5), p(14, 11.5), seed: seed &+ 1)
+            ScribblePen.stroke(path, p(4, 16.5), p(10, 16.5), seed: seed &+ 2)
+            let center = p(17.6, 16.6), radius = 3.6 * u
+            let tips = [CGPoint(x: center.x, y: center.y - radius), CGPoint(x: center.x + radius, y: center.y),
+                        CGPoint(x: center.x, y: center.y + radius), CGPoint(x: center.x - radius, y: center.y)]
+            path.move(to: tips[0])
+            for i in 0..<4 {
+                let next = tips[(i + 1) % 4]
+                path.addQuadCurve(to: next, control: CGPoint(x: center.x + (tips[i].x + next.x - 2 * center.x) * 0.16,
+                                                             y: center.y + (tips[i].y + next.y - 2 * center.y) * 0.16))
+            }
         case .feed:
             let w = r.width * 0.66, h = r.height * 0.46
             let body = CGRect(x: r.midX - w / 2, y: r.midY - h / 2 + r.height * 0.06, width: w, height: h)

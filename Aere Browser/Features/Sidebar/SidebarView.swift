@@ -98,7 +98,7 @@ final class SidebarView: FlippedDrawnView {
     var onToggleFolder: ((UUID) -> Void)?
     var onNewFolder: (() -> Void)?
     var onNewEasel: (() -> Void)?
-    /// (M16b) The broom was pressed / the cancel button while the model works.
+    /// (M16b) The Group Tabs button was pressed / the cancel button while the model works.
     var onTidyTabs: (() -> Void)?
     var onCancelTidy: (() -> Void)?
     /// (2026-12-14) The footer's Library button: opens / closes the Library drawer.
@@ -138,9 +138,9 @@ final class SidebarView: FlippedDrawnView {
     let newFolderButton = ScribbleIconButton(glyph: .folder, identifier: "aere.newFolderButton", label: "New Folder")
     /// (M6) A new Easel in this Space.
     let newEaselButton = ScribbleIconButton(glyph: .easel, identifier: "aere.newEaselButton", label: "New Sketchbook")
-    /// (M16b) Tidy Tabs: a broom beside the Today header (shown when AI is on and enough tabs are there). While the model
+    /// (M16b) Tidy Tabs: the Sort Lines mark beside the Today header (shown when AI is on and enough tabs are there). While the model
     /// works it is replaced by a cancel button and the header says "Tidying…".
-    let tidyTabsButton = ScribbleIconButton(glyph: .broom, identifier: "aere.tidyTabsButton", label: "Group Today Tabs")
+    let tidyTabsButton = ScribbleIconButton(glyph: .sortLines, identifier: "aere.tidyTabsButton", label: "Group Today Tabs")
     let tidyCancelButton = ScribbleIconButton(glyph: .close, identifier: "aere.tidyTabsCancel", label: "Stop Grouping")
     let tidyStatusLabel = ScribbleLabels.body("Grouping…", size: 12, swatch: .inkSecondary)
     let pinnedPlaceholder = ScribbleLabels.body("Pin tabs to keep them here.", size: 11.5)
@@ -651,7 +651,7 @@ final class SidebarView: FlippedDrawnView {
     @objc private func tidyClicked() { onTidyTabs?() }
     @objc private func tidyCancelClicked() { onCancelTidy?() }
 
-    /// (M16b) What the Today header shows for Tidy Tabs: nothing, the broom, or (while the model works) "Tidying…" with a
+    /// (M16b) What the Today header shows for Tidy Tabs: nothing, the Group Tabs button, or (while the model works) "Tidying…" with a
     /// cancel button. The status label shows "Tidying…".
     private(set) var tidyIsWorking = false
     private(set) var tidyIsAvailable = false
