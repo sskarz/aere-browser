@@ -210,6 +210,7 @@ extension AgentPaneE2ETests {
         await historySend(chat, "stream", expect: "Hello, world")
         XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, id, "the new session is the last chat now")
         XCTAssertEqual(AgentPaneLastChat.load()?.title, "stream", "the old title doesn't carry over")
+        XCTAssertEqual(chat.title, "stream", "nor in the header")
     }
 
     /// (Bug 2026-12-13, "Couldn't reopen that chat: Resource not found") Claude Code writes a session only with its

@@ -276,32 +276,31 @@ enum AgentPanePermissionText {
         var isProse: Bool
     }
 
-    /// Aere's own project tools and the arguments each takes (`ProjectMCPTools.definition`).
-    static let aereToolArguments: [String: Set<String>] = [
-        ProjectMCPTools.askTool: ["question", "options", "header", "multi_select"],
-        "start_thread": ["agent", "title", "task", "workplace", "pass_on"],
-        "propose_threads": ["threads"],
-        "message_thread": ["thread", "text", "pass_on"],
-        "read_thread": ["thread", "last"],
-        "list_threads": [],
-        "read_reports": ["last"],
-        "ask_coordinator": ["question"],
-        "report": ["text"],
-        // (Agent experience PR C)
-        "create_artifact": ["title", "kind", "content", "path", "summary", "open"],
-        "update_artifact": ["artifact", "content", "path", "title", "summary", "note"],
-        "edit_artifact": ["artifact", "edits", "file", "note"],
-        "list_artifacts": ["query", "made_by", "last"],
-        "read_artifact": ["artifact", "version", "file"],
-        ArtifactMCPTools.statusTool: ["text"],
-    ]
+    /// Aere's own project and artifact tools and the arguments each takes, read from the tools' own definitions
+    /// (`ProjectMCPTools.definition`, `ArtifactMCPTools.definition`). (Beta 34 fix) This was a hand-kept copy that fell
+    /// behind: `report` gained `done`, so a thread's real report ({"text": …, "done": true}) no longer counted as Aere's
+    /// and Antigravity's card showed its raw JSON.
+    static let aereToolArguments: [String: Set<String>] = {
+        func keys(_ definition: [String: Any]) -> Set<String> {
+            let schema = definition["inputSchema"] as? [String: Any]
+            return Set((schema?["properties"] as? [String: Any] ?? [:]).keys)
+        }
+        var all: [String: Set<String>] = [:]
+        for name in ProjectMCPTools.coordinatorTools + ProjectMCPTools.threadTools + [ProjectMCPTools.askTool] {
+            all[name] = keys(ProjectMCPTools.definition(name))
+        }
+        for name in ArtifactMCPTools.artifactTools + [ArtifactMCPTools.statusTool] {
+            all[name] = keys(ArtifactMCPTools.definition(name))
+        }
+        return all
+    }()
 
     /// Kinds a call to an Aere tool can have (an agent marks an MCP call "other", "mcp" or nothing). (Review) A shell
     /// command, edit, delete, move or fetch is never shown as an Aere tool, whatever its title says.
     private static let aereKinds: Set<String> = ["", "other", "mcp", "think"]
 
     /// The Aere tool `call` is: its whole title is the tool's name, maybe with Aere's prefix ("mcp_aere_ask_person",
-    /// "mcp__aere__ask_person", "aere.ask_person", "aere/ask_person") and its arguments in brackets or braces after it,
+    /// "mcp__aere__ask_person", "aere.ask_person", "aere/ask_person", Claude Code's "aere: ask_person") and its arguments in brackets or braces after it,
     /// its kind is an MCP call's, and its arguments are only ones that tool takes. Anything else: nil (the card shows
     /// the title and input as they are).
     static func aereTool(_ call: AgentChatToolCall) -> String? {
@@ -339,7 +338,7 @@ enum AgentPanePermissionText {
 
     /// (Perf) Compiled once: `aereTool` runs on every redraw of the working line and for every tool step shown.
     private nonisolated static let aereTitlePattern = try? NSRegularExpression(
-        pattern: #"^(?:mcp_+aere_+|aere[./:])?([a-z_]+)(?:\s*\((.*)\)|\s*(\{.*\}))?$"#,
+        pattern: #"^(?:mcp_+aere_+|aere[./]|aere:\s?)?([a-z_]+)(?:\s*\((.*)\)|\s*(\{.*\}))?$"#,
         options: [.caseInsensitive, .dotMatchesLineSeparators])
 
     /// `tool` when it is one of Aere's (project or browser tools) and `arguments` are only ones it takes.
@@ -440,7 +439,7 @@ enum AgentPanePermissionText {
         case "list_threads": return "wants to see the project's threads"
         case "read_reports": return "wants to read the threads' reports"
         case "ask_coordinator": return "wants to ask the coordinator something"
-        case "report": return "wants to report back to the coordinator"
+        case "report": return "wants to report back to the coordinator" + ((arguments["done"] as? Bool) == true ? " and finish" : "")
         case "create_artifact": return "wants to save an artifact for you"
         case "update_artifact", "edit_artifact":
             return "wants to change " + ((arguments["artifact"] as? String).map { AgentAttentionCaption.singleLine($0, limit: 12) } ?? "an artifact")

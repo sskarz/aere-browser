@@ -1,0 +1,200 @@
+@testable import Aere_Browser
+import AereAgentKit
+import AppKit
+import Foundation
+import XCTest
+
+/// (Beta 34's known small issues, 2026-12-16) Antigravity's card for a thread's report, a plain chat's name after a
+/// relaunch, and the update card's one line.
+@MainActor
+final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
+    // MARK: Antigravity's report card
+
+    /// Antigravity asks before every MCP tool, with its own envelope. A thread's real report carries `done`, which Aere's
+    /// list of the tool's arguments didn't have, so the card showed the raw JSON.
+    func testAntigravitysReportWithDoneReadsAsASentence() {
+        let detail = #"{"Arguments":{"text":"Fixed the export button; PR 12 is open.","done":true},"ServerName":"aere_5bf1d3d7","ToolName":"report"}"#
+        let call = AgentChatToolCall(id: "r1", title: "MCP Tool report", kind: "execute", status: .pending, detail: detail)
+        XCTAssertEqual(AgentPanePermissionText.aereTool(call), "report")
+        let shown = AgentPanePermissionText.present(call, agentName: "Antigravity")
+        XCTAssertEqual(shown.title, "Antigravity wants to report back to the coordinator and finish")
+        XCTAssertEqual(shown.detail, "Fixed the export button; PR 12 is open.")
+        XCTAssertTrue(shown.isProse)
+        XCTAssertFalse(shown.detail.contains("{"), "no JSON on the card")
+        // Without done, and as a JSON string (Antigravity sends either).
+        let plain = AgentChatToolCall(id: "r2", title: "MCP Tool report", kind: "execute", status: .pending,
+                                      detail: #"{"Arguments":"{\"text\":\"Blocked on a decision\"}","ServerName":"aere","ToolName":"report"}"#)
+        XCTAssertEqual(AgentPanePermissionText.present(plain, agentName: "Antigravity").title,
+                       "Antigravity wants to report back to the coordinator")
+        // The coordinator chat's Needs you line says the same in words.
+        XCTAssertEqual(AgentPanePermissionText.aereSummary(call),
+                       "Wants to report back to the coordinator and finish: Fixed the export button; PR 12 is open.")
+        // The threads panel's line says it in words too, not "MCP Tool report".
+        XCTAssertEqual(AgentPaneChatStatus.needsYouWhat(call), "Report back to the coordinator and finish")
+        XCTAssertEqual(AgentPaneChatStatus.needsYouWhat(AgentChatToolCall(id: "x", title: "Run npm test?", kind: "execute",
+                                                                         status: .pending, detail: "npm test")), "Run npm test?")
+        // An argument the tool doesn't take still isn't Aere's (shown as it is).
+        let odd = AgentChatToolCall(id: "r3", title: "MCP Tool report", kind: "execute", status: .pending,
+                                    detail: #"{"Arguments":{"text":"x","command":"rm -rf ~"},"ServerName":"aere","ToolName":"report"}"#)
+        XCTAssertNil(AgentPanePermissionText.aereTool(odd))
+    }
+
+    /// Claude Code (Manual mode) asks for Aere's tools titled "aere: start_thread", with the arguments as JSON: a
+    /// sentence too, as Antigravity's cards are.
+    func testClaudeCodesTitleFormReadsAsASentence() {
+        let call = AgentChatToolCall(id: "c1", title: "aere: start_thread", kind: "other", status: .pending,
+                                     detail: #"{"agent":"antigravity","task":"Say hi, then report","title":"Say hi"}"#)
+        XCTAssertEqual(AgentPanePermissionText.aereTool(call), "start_thread")
+        let shown = AgentPanePermissionText.present(call, agentName: "Claude Code")
+        XCTAssertEqual(shown.title, "Claude Code wants to start a thread")
+        XCTAssertEqual(shown.detail, "antigravity: Say hi, then report")
+        // Only that exact form: one space at most, and still only Aere's tools with their own arguments.
+        for title in ["aere:  start_thread", "aere: rm", "other: start_thread"] {
+            XCTAssertNil(AgentPanePermissionText.aereTool(AgentChatToolCall(id: "c2", title: title, kind: "other", status: .pending,
+                                                                            detail: #"{"agent":"claude","task":"x"}"#)), title)
+        }
+        XCTAssertNil(AgentPanePermissionText.aereTool(AgentChatToolCall(id: "c3", title: "aere: start_thread", kind: "execute",
+                                                                        status: .pending, detail: #"{"agent":"claude","task":"x"}"#)),
+                     "a command is never an Aere tool")
+    }
+
+    /// The arguments Aere accepts are the tools' own. Pinned here as written (not re-derived), so a tool that gains an
+    /// argument, or a new tool that falls back to another's definition, shows up in review.
+    func testEveryAereToolArgumentIsKnown() {
+        let expected: [String: Set<String>] = [
+            "list_threads": [], "read_thread": ["thread", "last"], "start_thread": ["agent", "title", "task", "workplace"],
+            "message_thread": ["thread", "text"], "read_reports": ["last"], "propose_threads": ["threads"],
+            "ask_coordinator": ["question"], "report": ["text", "done"],
+            ProjectMCPTools.askTool: ["question", "options", "header", "multi_select"],
+            "create_artifact": ["title", "kind", "content", "path", "summary", "open"],
+            "update_artifact": ["artifact", "content", "path", "title", "summary", "note"],
+            "edit_artifact": ["artifact", "edits", "file", "note"], "list_artifacts": ["query", "made_by", "last"],
+            "read_artifact": ["artifact", "version", "file"], ArtifactMCPTools.statusTool: ["text"],
+        ]
+        XCTAssertEqual(AgentPanePermissionText.aereToolArguments, expected)
+    }
+
+    // MARK: A chat's name after a relaunch
+
+    private func clearSavedChats() {
+        addTeardownBlock { MainActor.assumeIsolated { UnitTestDefaults.remove([AgentPaneRecentChats.defaultsKey, AgentPaneLastChat.defaultsKey]) } }
+        AgentPaneRecentChats.clear()
+        AgentPaneLastChat.clear()
+    }
+
+    func testAReopenedChatKeepsItsOwnNameNotItsCopysName() {
+        clearSavedChats()
+        let copy = "/Users/x/Library/Application Support/Aere/Agent Copies/aere-browser-1a2b/claude-code-7763"
+        // Claude Code lists a session that ran in an own copy under the copy's name.
+        let listed = AgentPaneResume(id: "s1", cwd: copy, title: "claude-code-7763")
+        XCTAssertNil(AgentPaneChat.reopenedTitle(listed, kind: .claude, agentName: "Claude Code"),
+                     "no name: the agent's name shows, not the copy's")
+        // Aere's own record of the chat (its first message) wins.
+        AgentPaneLastChat.save(AgentPaneLastChat(kind: .claude, sessionID: "s1", cwd: copy, title: "Fix the export button"))
+        XCTAssertEqual(AgentPaneChat.reopenedTitle(listed, kind: .claude, agentName: "Claude Code"), "Fix the export button")
+        // A record of another agent's session with the same id isn't this one.
+        XCTAssertNil(AgentPaneChat.reopenedTitle(listed, kind: .codex, agentName: "Codex"))
+        // A real title the agent gives stays (no record of it), even when it's the folder's name.
+        XCTAssertEqual(AgentPaneChat.reopenedTitle(AgentPaneResume(id: "s2", cwd: "/tmp/site", title: "Tidy the CSS"),
+                                                   kind: .claude, agentName: "Claude Code"), "Tidy the CSS")
+        XCTAssertEqual(AgentPaneChat.reopenedTitle(AgentPaneResume(id: "s3", cwd: "/tmp/site", title: "site"),
+                                                   kind: .claude, agentName: "Claude Code"), "site")
+        // A project's chat keeps the name its own record gives, never a Recent record's (the task's first line).
+        var threadRecord = AgentPaneLastChat(kind: .claude, sessionID: "t1", cwd: copy, title: "Fix the export button on Safari please")
+        threadRecord.spaceID = UUID()
+        AgentPaneRecentChats.record(threadRecord)
+        XCTAssertEqual(AgentPaneChat.reopenedTitle(AgentPaneResume(id: "t1", cwd: copy, title: "Export fix"), kind: .claude,
+                                                   agentName: "Claude Code", isProjectChat: true), "Export fix")
+        XCTAssertEqual(AgentPaneChat.reopenedTitle(AgentPaneResume(id: "t1", cwd: copy, title: "Export fix"), kind: .claude,
+                                                   agentName: "Claude Code"), "Export fix", "a project's record isn't a plain chat's")
+        // The copy's name only in its exact shape.
+        XCTAssertTrue(AgentPaneChat.isCopyName("claude-code-7763", agentName: "Claude Code"))
+        XCTAssertTrue(AgentPaneChat.isCopyName("antigravity-0f3a", agentName: "Antigravity"))
+        XCTAssertFalse(AgentPaneChat.isCopyName("claude-code-review", agentName: "Claude Code"))
+        XCTAssertFalse(AgentPaneChat.isCopyName("Fix claude-code-7763 now", agentName: "Claude Code"))
+        XCTAssertFalse(AgentPaneChat.isCopyName("claude-code-7763", agentName: "Codex"))
+        // Another agent's copy name is dropped only when it is the chat's own folder (two agents sharing one copy).
+        XCTAssertNil(AgentPaneChat.reopenedTitle(AgentPaneResume(id: "s4", cwd: copy, title: "claude-code-7763"),
+                                                 kind: .codex, agentName: "Codex"))
+        XCTAssertEqual(AgentPaneChat.reopenedTitle(AgentPaneResume(id: "s5", cwd: "/tmp/site", title: "claude-code-1a2b"),
+                                                   kind: .codex, agentName: "Codex"), "claude-code-1a2b")
+    }
+
+    func testRenamingASavedChatRenamesItsRecordInPlace() {
+        clearSavedChats()
+        var older = AgentPaneLastChat(kind: .antigravity, sessionID: "a1", cwd: "/tmp/a", title: "First message")
+        older.savedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        AgentPaneRecentChats.record(older)
+        AgentPaneLastChat.save(AgentPaneLastChat(kind: .claude, sessionID: "c1", cwd: "/tmp/c", title: "Hello"))
+        let order = AgentPaneRecentChats.load().map(\.sessionID)
+        AgentPaneRecentChats.retitle("a1", kind: .antigravity, to: "Launch checklist")
+        XCTAssertEqual(AgentPaneRecentChats.load().first { $0.sessionID == "a1" }?.title, "Launch checklist")
+        XCTAssertEqual(AgentPaneRecentChats.load().first { $0.sessionID == "a1" }?.savedAt, older.savedAt, "its “when” stays")
+        XCTAssertEqual(AgentPaneRecentChats.load().map(\.sessionID), order, "the list's order stays")
+        XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, "c1", "the last chat stays the last chat")
+        AgentPaneRecentChats.retitle("c1", kind: .claude, to: "Greeting")
+        XCTAssertEqual(AgentPaneLastChat.load()?.title, "Greeting")
+        XCTAssertEqual(AgentPaneRecentChats.load().first { $0.sessionID == "c1" }?.title, "Greeting")
+        XCTAssertEqual(AgentPaneRecentChats.load().map(\.sessionID), order)
+        // Another agent's session with the same id is left alone.
+        AgentPaneRecentChats.retitle("a1", kind: .codex, to: "Wrong")
+        XCTAssertEqual(AgentPaneRecentChats.load().first { $0.sessionID == "a1" }?.title, "Launch checklist")
+    }
+
+    /// A plain chat that worked in its own copy, reopened after a relaunch while the copy is still there, is that
+    /// project's own copy again: its folder line names the project ("aere-browser · own copy"), not the copy.
+    func testAReopenedChatsOwnCopyIsItsProjectsCopyAgain() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("aere-b34-\(UUID().uuidString)", isDirectory: true)
+        let project = base.appendingPathComponent("aere-browser", isDirectory: true)
+        let copies = base.appendingPathComponent("copies", isDirectory: true)
+        let copy = copies.appendingPathComponent("aere-browser-1a2b3c/claude-code-7763", isDirectory: true)
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
+        AgentWorktrees.rootOverride = copies
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                AgentWorktrees.rootOverride = nil
+                UnitTestDefaults.remove([AgentWorkplaceMemory.copyProjectsKey])
+            }
+            try? FileManager.default.removeItem(at: base)
+        }
+        AgentWorkplaceMemory.rememberCopy(copy, of: project)
+        let place = AgentPaneController.workplace(forResumedFolder: copy.path)
+        XCTAssertEqual(place.mode, .ownCopy)
+        XCTAssertEqual(place.folder, project.standardizedFileURL)
+        XCTAssertEqual(place.copy, copy.standardizedFileURL)
+        XCTAssertEqual(place.branch, "aere/claude-code-7763")
+        XCTAssertFalse(place.needsCopy, "the copy is there: nothing is made again")
+        XCTAssertNil(place.remakeCopyAt)
+        XCTAssertEqual(place.folderName, "aere-browser")
+        XCTAssertEqual(place.line, "aere-browser · own copy · aere/claude-code-7763")
+        // A copy Aere has no project for, and a person's own folder, are still just folders.
+        let other = copies.appendingPathComponent("aere-browser-1a2b3c/antigravity-0f3a", isDirectory: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        XCTAssertEqual(AgentPaneController.workplace(forResumedFolder: other.path).mode, .sameFolder)
+        XCTAssertEqual(AgentPaneController.workplace(forResumedFolder: project.path), .sameFolder(project))
+    }
+
+    // MARK: The update card's line
+
+    func testTheUpdateCardsLineEndsAtAWord() {
+        typealias Offer = AereUpdateCenter.Offer
+        let beta34 = "Agent projects work like Claude Projects: threads open in the panel, resolve themselves, and answers "
+            + "link to threads and pull requests. Plus a usage meter for agent chats, sidebar keys, and Undo for more things."
+        let line = Offer.firstLine(of: beta34)
+        XCTAssertLessThanOrEqual(line.count, 110)
+        XCTAssertTrue(line.hasSuffix("…"))
+        XCTAssertTrue(beta34.hasPrefix(String(line.dropLast())), "a whole-word start of the summary: \(line)")
+        let next = beta34.dropFirst(line.count - 1).first
+        XCTAssertEqual(next, " ", "cut before a space, not inside a word: \(line)")
+        XCTAssertFalse(line.dropLast().hasSuffix(","))
+        // A first sentence that fits is the line, whole.
+        let two = "Smoother agent answers, a simpler chat box, and projects that open on their coordinator chat. "
+            + "Plus Move to Applications from the disk image and many fixes for the sidebar."
+        XCTAssertEqual(Offer.firstLine(of: two), "Smoother agent answers, a simpler chat box, and projects that open on their coordinator chat.")
+        // Short lines are left as they are; one huge word is still cut to the limit.
+        XCTAssertEqual(Offer.firstLine(of: "Fixes tabs"), "Fixes tabs")
+        XCTAssertLessThanOrEqual(Offer.firstLine(of: String(repeating: "x", count: 300)).count, 110)
+        XCTAssertLessThanOrEqual(Offer.firstLine(of: String(repeating: "word ", count: 60)).count, 110)
+    }
+}

@@ -8,7 +8,7 @@
 //  how many things need the person, and ···; nothing is listed under it.
 //
 //    [ Tabs 7 | Agents 4 ]
-//    +  New chat                          ⌘N
+//    +  New chat
 //    PROJECTS                              +
 //    (stamp) aere-browser          (1)   ···
 //    (stamp) website
@@ -63,7 +63,8 @@ final class ProjectSectionView: FlippedView {
     private let chatsLabel = ProjectSectionView.smallCaps("CHATS")
     private let chatsEmpty = ScribbleLabels.body("Chats outside projects show up here.", size: 11.5)
     private let projectsEmpty = ScribbleLabels.body("Group work by project: a name and its folders.", size: 11.5)
-    let newChatRow = AgentsSideRowView(leading: .plus, title: "New chat", detail: "⌘N", identifier: "aere.agents.newChat")
+    /// (Beta 34 fix) No key beside it: it showed ⌘N, which opens a new window (ManagedItems gap "New chat ⌘N" label).
+    let newChatRow = AgentsSideRowView(leading: .plus, title: "New chat", identifier: "aere.agents.newChat")
     let newProjectButton = ScribbleIconButton(glyph: .plus, identifier: "aere.agents.newProject", label: "New Project")
     let firstRunCard = ProjectFirstRunCard()
     let answerCard = ProjectAnswerCard()
@@ -113,7 +114,7 @@ final class ProjectSectionView: FlippedView {
         newProjectButton.action = #selector(newProjectPressed)
         newProjectButton.toolTip = "New project"
         newChatRow.onSelect = { [weak self] in self?.onNewChat?() }
-        newChatRow.toolTip = "A new chat outside projects (⌘N)"
+        newChatRow.toolTip = "A new chat outside projects"
         firstRunCard.onStart = { [weak self] kind in self?.onStartAgent?(kind) }
         firstRunCard.onSetUp = { [weak self] in self?.onSetUpAgent?() }
         answerCard.onAnswer = { [weak self] in
