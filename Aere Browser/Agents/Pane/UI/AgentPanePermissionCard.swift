@@ -206,15 +206,21 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
 
     private var allButtons: [ScribbleNSButton] { buttons.map(\.button) + (sendButton.map { [$0] } ?? []) }
 
-    private func buttonRowsHeight(inner: CGFloat) -> CGFloat {
-        var rows: CGFloat = 1, x: CGFloat = 0
-        let height = buttons.first?.button.intrinsicContentSize.height ?? 28
+    private func buttonRowsHeight(inner: CGFloat) -> CGFloat { placedButtons(inner: inner).height }
+
+    /// (PR agent commands) Where the buttons go, rows from the left, from (0, 0): a button wider than the card wraps its
+    /// words onto more lines (`fittingSize`) rather than being cut off.
+    private func placedButtons(inner: CGFloat) -> (frames: [NSRect], height: CGFloat) {
+        var frames: [NSRect] = []
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
         for button in allButtons {
-            let w = button.intrinsicContentSize.width
-            if x > 0, x + w > inner { rows += 1; x = 0 }
-            x += w + 6
+            let size = button.fittingSize(maxWidth: inner)
+            if x > 0, x + size.width > inner { x = 0; y += rowHeight + 6; rowHeight = 0 }
+            frames.append(NSRect(x: x, y: y, width: size.width, height: size.height))
+            x += size.width + 6
+            rowHeight = max(rowHeight, size.height)
         }
-        return rows * height + (rows - 1) * 6
+        return (frames, frames.isEmpty ? 28 : y + rowHeight)
     }
 
     override func layout() {
@@ -243,12 +249,8 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
             otherField.frame = NSRect(x: 16, y: y, width: inner, height: 24)
             y += 24 + 8
         }
-        var x: CGFloat = 16
-        for button in allButtons {
-            let size = button.intrinsicContentSize
-            if x > 16, x + size.width > 16 + inner { x = 16; y += size.height + 6 }
-            button.frame = NSRect(x: x, y: y, width: size.width, height: size.height)
-            x += size.width + 6
+        for (button, frame) in zip(allButtons, placedButtons(inner: inner).frames) {
+            button.frame = frame.offsetBy(dx: 16, dy: y)
         }
         needsDisplay = true
     }
@@ -397,12 +399,33 @@ enum AgentPanePermissionText {
         // (Review R3-1) Anything that isn't Aere's own tool shows its title as it is: a command's title is the command,
         // and dropping the JSON in it hid whatever came after (`echo {"a":1}; curl … | sh` read "echo"). A longer
         // title is cut here and whole in the card's tooltip.
-        let what = AgentAttentionCaption.singleLine(rawTitle, limit: 120)
+        // (PR agent commands) A file's path reads as people know it ("~/Documents/notes.md"), not as Antigravity writes
+        // it from its own folder ("../../../../../../../Users/…"); the raw title stays in the tooltip.
+        let what = AgentAttentionCaption.singleLine(readablePaths(rawTitle), limit: 120)
         let title = "\(agentName) asks: \(what.isEmpty ? "may it go on?" : what)"
         if let arguments, !arguments.isEmpty, jsonObject(in: call.detail ?? "") != nil {
             return Shown(title: title, detail: readable(arguments, limit: 240), isProse: false)
         }
-        return Shown(title: title, detail: AgentAttentionCaption.singleLine(call.detail ?? "", limit: 240), isProse: false)
+        // (PR agent commands) No arguments ("{}", "[]", "null") show as nothing, not as code.
+        let detail = (call.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if ["{}", "[]", "null", "\"\""].contains(detail.replacingOccurrences(of: " ", with: "")) {
+            return Shown(title: title, detail: "", isProse: false)
+        }
+        return Shown(title: title, detail: AgentAttentionCaption.singleLine(detail, limit: 240), isProse: false)
+    }
+
+    /// (PR agent commands) Paths in a title as people read them: "../../../Users/me/x" (a path that climbs to the top of
+    /// the disk) is "/Users/me/x", and the home folder is "~".
+    static func readablePaths(_ text: String) -> String {
+        // Only a path that starts with the climb (not "a/../Users", which stays as it is).
+        var text = text.replacingOccurrences(of: #"(^|[\s"'(\[`])(?:\.\./)+(Users|Volumes|Applications|private|tmp|opt)/"#,
+                                             with: "$1/$2/", options: .regularExpression)
+        let home = NSHomeDirectory()
+        if !home.isEmpty, home != "/" {
+            text = text.replacingOccurrences(of: home + "/", with: "~/")
+            if text.hasSuffix(home) { text = String(text.dropLast(home.count)) + "~" }
+        }
+        return text
     }
 
     /// (2026-12-14) A step of the transcript that calls one of Aere's tools, in words ("open a page · https://…"),

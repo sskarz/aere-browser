@@ -79,6 +79,10 @@ final class FakePaneChatClient: AgentChatClient {
 
     /// Thrown by `start()` (a signed-out agent: `.notSignedIn`).
     var startError: AgentChatError?
+    /// (PR agent commands) Commands ("compact") whose turn shows nothing, as OpenCode's and Antigravity's /compact; the
+    /// usage they report then (nil: none).
+    var silentCommands: Set<String> = []
+    var usageAfterCommand: AgentChatUsage?
     /// `start()` waits until `releaseStart()` (a real agent's program takes a second or two to come up) or `close()`.
     var holdsStart = false
     private var startWaiter: CheckedContinuation<Void, Never>?
@@ -230,6 +234,11 @@ final class FakePaneChatClient: AgentChatClient {
         cancelled = false
         guard case .text(let message)? = content.first else { return .endTurn }
         if message.contains("[signed-out]") { throw AgentChatError.notSignedIn("Authentication required") }
+        if message.hasPrefix("/"), silentCommands.contains(String(message.dropFirst().prefix { !$0.isWhitespace })) {
+            if let usageAfterCommand { emit(.usage(usageAfterCommand)) }
+            await pause()
+            return .endTurn
+        }
         if message.contains("[markdown]") {
             let text = Self.sampleMarkdown
             var index = text.startIndex
@@ -520,6 +529,18 @@ final class FakePaneLauncher: AgentPaneLaunching {
     var optionsByKind: [AgentPaneAgentKind: [AgentChatConfigOption]] = [:]
     var imagesByKind: Set<AgentPaneAgentKind> = []
     var commandsByKind: [AgentPaneAgentKind: [AgentChatCommand]] = [:]
+    /// (PR agent commands) What each new client of a kind does: commands that show nothing, the usage they report, and
+    /// an error its start throws (an agent that doesn't answer in time).
+    var silentCommands: Set<String> = []
+    var usageAfterCommand: AgentChatUsage?
+    var startErrorsByKind: [AgentPaneAgentKind: AgentChatError] = [:]
+    /// (PR agent commands) Agents installed since the list was read: the picker's look finds them.
+    var installedLater: Set<AgentPaneAgentKind> = []
+    private(set) var programLooks = 0
+    func hasNewAgentPrograms(_ kinds: [AgentPaneAgentKind]) async -> Bool {
+        programLooks += 1
+        return !installedLater.isDisjoint(with: kinds)
+    }
 
     /// (Project Spaces, step 1) The working folder each client was made with (nil: none).
     private(set) var folders: [URL?] = []
@@ -533,6 +554,9 @@ final class FakePaneLauncher: AgentPaneLaunching {
         client.chunkDelay = chunkDelay
         client.holdsStart = holdsStart
         if signedOut.contains(kind) { client.startError = .notSignedIn("Not logged in. Run /login.") }
+        if let error = startErrorsByKind[kind] { client.startError = error }
+        client.silentCommands = silentCommands
+        client.usageAfterCommand = usageAfterCommand
         client.offeredOptions = optionsByKind[kind] ?? []
         client.acceptsImages = imagesByKind.contains(kind)
         client.offeredCommands = commandsByKind[kind] ?? []

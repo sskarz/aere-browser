@@ -356,6 +356,49 @@ and protocol code:
 - **Slash commands**: typing `/` lists the agent's own commands (`available_commands_update`) above the composer
   (`aere.agentPane.command.<name>`); a click fills in `/name `, and the message goes as typed, as in the terminal.
 
+### Agent commands, as in the terminal (2026-12-17, slash-command / MCP audit)
+
+The audit's rule: someone used to a harness's commands uses them here the same way; only the window differs.
+
+- **Every command**: the "/" menu lists all the commands the agent sends (`maxListedCommands`, 500, only guards against
+  thousands); it scrolls. It used to stop at 30 (the audit's OpenCode listed 28, Claude Code with skills 40+).
+- **Keys** (`AgentPaneComposerTextView.onMenuKey`, `AgentPaneController.commandMenuKey`): ↑ ↓ move a highlight
+  (`AgentPaneMenuRow.isKeyed`, selected for VoiceOver, scrolled into view), Tab fills in the highlighted command or the
+  first, Return fills in a highlighted one, and with nothing highlighted Return sends as always (a full `/compact`
+  typed out runs). Esc closes the menu and keeps the text.
+- **A command that shows nothing**: `/compact` in OpenCode sends only a compaction event, in Antigravity only its
+  context size (both captured 2026-12-17). The chat then says "OpenCode ran /compact." and, when the agent reported it,
+  "Context: 41k → 12k of 1M tokens." (`AgentPaneChat.commandRanLine`). A command is "/name" for a name the agent
+  listed, or a lone "/word" (`commandName`); paths ("/usr/bin is…") aren't.
+- **Commands are the person's, not the work**: a command doesn't name the chat or reopen a resolved thread, and a
+  command typed in a project thread isn't news for the coordinator: no note, no card, no wake (`lastTurnWasCommand`,
+  `ProjectInbox.turnEnded`).
+- **Who started a thread**: the coordinator's notes end with "(The person started this thread, not you.)" for a thread
+  the person made, and `list_threads` says "started by the person" or "started by the coordinator", so the coordinator
+  no longer says it didn't start a thread it was told about (or claims one it didn't).
+- **A start that fails keeps the message**: when an agent can't start or wake (the audit's OpenCode coordinator: "didn't
+  answer in time"), the person's words go back in the box, the chat says "Your message wasn't sent. It's back in the
+  box below." and **Try again** (`aere.agentPane.notice.<id>.tryAgain`, main pane only) starts the same agent where the
+  chat worked (a coordinator stays its project's coordinator, with its chat so far) with the words as its first message.
+  Messages from others that were waiting are still dropped with their own line.
+- **A full window** (`maxChats`, 8): New Chat no longer shows an empty page. It says "8 chats are open. Close one to start
+  another.", the status keeps "8 chats open", and a link (`aere.agentPane.closeOldest`) names the plain chat used longest
+  ago that is doing nothing, closes it (asking about its own copy as Close does) and starts a new chat.
+- **Permission cards**: no arguments (`{}`, `[]`, `null`) show nothing rather than code; a file path reads from the home
+  folder ("~/Documents/…") instead of Antigravity's "../../../../Users/…" (the raw title stays in the tooltip); a button
+  too long for the card wraps (`ScribbleNSButton.fittingSize`) instead of being cut off.
+- **A new agent without a relaunch**: when the picker opens or Aere comes to the front, the agents not on this Mac are
+  looked for again by their program files on the login PATH (`hasNewAgentPrograms`, no shell); only when one is there
+  does detection run again, and the open picker updates.
+
+Not changed: the OpenCode coordinator's timeout didn't happen again on 609e7441 in five tries (new and folder projects,
+another OpenCode chat busy, switching the coordinator to OpenCode, two OpenCode chats in one folder; every
+`session/new` answered in under 0.3 s), so no cause on Aere's side was found; the message it lost is what's fixed.
+
+Tests: `AgentPaneAgentCommandsUnitTests` (unit), `AgentPaneE2ETests+AgentCommands.swift` (every command and the keys, a
+command that shows nothing, a failed start and Try again, a full window, a new agent in the picker) and
+`testASlashCommandInAThreadDoesNotReachTheCoordinator` (`+CoordinatorInbox`). Pictures: `docs/playtest/pr-agent-commands/`.
+
 ## Session history and resume (2026-12-12)
 
 Owner: "an interface for people's agents" with session history that isn't Aere-specific, and "if I just used Claude

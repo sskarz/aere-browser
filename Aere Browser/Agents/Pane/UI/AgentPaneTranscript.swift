@@ -406,6 +406,10 @@ final class AgentPaneNoticeRow: AgentPaneRowView {
     /// (Agents redesign PR 2) A notice that sends the person to Settings ▸ AI Agents (an agent that isn't signed in)
     /// links there; the chat never signs anyone in itself.
     let settingsLink = AgentPaneLinkButton(frame: .zero)
+    /// (PR agent commands) Under "Your message wasn't sent": starts the agent again with the words in the box.
+    let retryLink = AgentPaneLinkButton(frame: .zero)
+    /// What Try again does (the transcript's `onTryAgain`); nil: no link (a pane that can't start the chat again).
+    var onTryAgain: (() -> Void)? { didSet { apply() } }
 
     override init(entry: AgentPaneEntry) {
         super.init(entry: entry)
@@ -415,10 +419,19 @@ final class AgentPaneNoticeRow: AgentPaneRowView {
         settingsLink.action = #selector(settingsPressed)
         settingsLink.isHidden = true
         addSubview(settingsLink)
+        retryLink.title = "Try again"
+        retryLink.target = self
+        retryLink.action = #selector(retryPressed)
+        retryLink.isHidden = true
+        addSubview(retryLink)
         apply()
     }
 
     @objc private func settingsPressed() { AgentPaneController.openAgentSettings() }
+    @objc private func retryPressed() { onTryAgain?() }
+
+    /// The link under the line, if any (one at most).
+    private var link: AgentPaneLinkButton? { !settingsLink.isHidden ? settingsLink : !retryLink.isHidden ? retryLink : nil }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
@@ -435,19 +448,22 @@ final class AgentPaneNoticeRow: AgentPaneRowView {
         setAccessibilityValue(value)
         settingsLink.isHidden = !value.contains(AgentPaneChat.settingsPlace)
         ScribbleLabels.identify(settingsLink, "aere.agentPane.notice.\(entry.id).settings", label: settingsLink.title)
+        retryLink.isHidden = value != AgentPaneChat.unsentNotice || onTryAgain == nil || !settingsLink.isHidden
+        ScribbleLabels.identify(retryLink, "aere.agentPane.notice.\(entry.id).tryAgain", label: "Try again")
+        needsLayout = true
         needsDisplay = true
     }
 
     override func height(forWidth width: CGFloat) -> CGFloat {
-        max(16, Self.textHeight(text, width: width - 18)) + (settingsLink.isHidden ? 0 : 22)
+        max(16, Self.textHeight(text, width: width - 18)) + (link == nil ? 0 : 22)
     }
 
     override func layout() {
         super.layout()
-        let linkHeight: CGFloat = settingsLink.isHidden ? 0 : 22
+        let linkHeight: CGFloat = link == nil ? 0 : 22
         text.frame = NSRect(x: 14, y: 0, width: bounds.width - 18, height: bounds.height - linkHeight)
-        if !settingsLink.isHidden {
-            settingsLink.frame = NSRect(x: 14, y: bounds.height - 19, width: min(bounds.width - 18, settingsLink.textWidth + 4), height: 18)
+        if let link {
+            link.frame = NSRect(x: 14, y: bounds.height - 19, width: min(bounds.width - 18, link.textWidth + 4), height: 18)
         }
     }
 
@@ -1132,6 +1148,8 @@ final class AgentPaneTranscriptView: NSScrollView {
     }
     /// (PR 4) A button of one of Aere's cards (the controller acts on it).
     var onCardAction: ((AgentPaneCard, String) -> Void)?
+    /// (PR agent commands) Try again under "Your message wasn't sent" (nil: the link doesn't show).
+    var onTryAgain: (() -> Void)?
     /// (2026-12-14) A question card answered in the person's own words.
     var onCardWords: ((AgentPaneCard, [String]) -> Void)?
     /// (2026-12-16) Notes between the coordinator and its threads that came just now, with the row whose line has them.
@@ -1276,7 +1294,10 @@ final class AgentPaneTranscriptView: NSScrollView {
         case .user: row = AgentPaneUserRow(entry: entry)
         case .agent: row = AgentPaneAgentRow(entry: entry, linkContext: linkContext)
         case .activity: row = AgentPaneActivityRow(entry: entry)
-        case .notice: row = AgentPaneNoticeRow(entry: entry)
+        case .notice:
+            let notice = AgentPaneNoticeRow(entry: entry)
+            if onTryAgain != nil { notice.onTryAgain = { [weak self] in self?.onTryAgain?() } }
+            row = notice
         case .card(let shown) where Self.isArtifact(shown):
             let card = ArtifactCardRow(entry: entry)
             card.onAction = { [weak self] value, action in self?.onCardAction?(value, action) }

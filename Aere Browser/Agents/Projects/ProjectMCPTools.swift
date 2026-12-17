@@ -284,7 +284,8 @@ enum ProjectMCPTools {
             var line = "- \(ProjectSpaces.threadID(of: chat) ?? "?") · \(chat.choice.displayName) · \(ProjectSpaces.title(of: chat))"
             line += " · \(status.line)"
             if let place = place(of: chat) { line += " · works in \(place)" }
-            if chat.startedByCoordinator { line += " · started by the coordinator" }
+            // (PR agent commands) Who made it, either way: a thread the person started isn't one the coordinator forgot.
+            line += chat.startedByCoordinator ? " · started by the coordinator" : " · started by the person"
             if let report = reports.last(where: { $0.chatKey == chat.projectKey }) {
                 line += "\n  latest report: \(AgentAttentionCaption.singleLine(report.text, limit: 300))"
             }

@@ -78,6 +78,25 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     /// "Check again" in Settings: the next `choices()` runs detection again (an agent installed since is found).
     func forgetDetection() { detection = nil }
 
+    /// (PR agent commands) The programs each agent is started with, as detection looks for them.
+    nonisolated static let programNames: [AgentPaneAgentKind: [String]] = [
+        .claude: ["claude-agent-acp", "claude"], .codex: ["codex-acp", "codex"], .antigravity: ["agy"],
+        .copilot: ["copilot"], .opencode: ["opencode"],
+    ]
+
+    /// (PR agent commands) Whether one of `kinds`' programs is now in a folder of the login PATH detection read (or the
+    /// folders their installers use). Only file lookups: cheap enough for every time the picker opens.
+    func hasNewAgentPrograms(_ kinds: [AgentPaneAgentKind]) async -> Bool {
+        guard let detection else { return false }
+        let home = NSHomeDirectory()
+        let folders = (detection.loginPath ?? "").split(separator: ":").map(String.init)
+            + [home + "/.local/bin", home + "/.opencode/bin", "/opt/homebrew/bin", "/usr/local/bin"]
+        let names = kinds.flatMap { Self.programNames[$0] ?? [] }
+        return await Task.detached(priority: .utility) {
+            names.contains { name in folders.contains { FileManager.default.isExecutableFile(atPath: $0 + "/" + name) } }
+        }.value
+    }
+
     func resetForTests() {
         detection = nil
         loginEnvironment = nil

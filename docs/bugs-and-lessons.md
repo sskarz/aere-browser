@@ -5954,3 +5954,52 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `AgentChatClient.startForSessions`, `CodexAppServerClient.start(needsAccount:)`, `AgentPaneDeferredClient`, `AgentChatRemoval.deleteFromAgent`, `ask`, `line(for:told:)`, `AgentDeleteQueue.tried`.
 - **Fix / Mitigation:** A start made only to delete skips the account check, and a chat's start keeps it. An agent that can't start is asked at 3 launches in all, then the request is dropped and that is said once. The toast says only what is true. Lesson: check what the real program refuses before Aere refuses for it, and give every retry an end.
 - **Verification:** `AgentPaneUnitTests.testASignedOutCodexStillDeletesItsThreads`, `AgentChatRemovalUnitTests.testASignedOutAgentIsStartedOnlyToDelete`, `testAnAgentThatNeverStartsIsGivenUpAfterThreeTries`; `AgentPaneUnitTests.testAnEmptyPageEndsTheList` (OpenCode's cursor on every page).
+
+### 2316. The "/" menu showed 30 commands and no keys worked in it (2026-12-17)
+- **Area:** Agents, the agent pane's "/" menu
+- **Symptom:** An agent with more than 30 commands (Claude Code with skills, OpenCode) had the rest missing from the menu, and ↑ ↓ Tab did nothing in it: in the terminal they pick a command.
+- **Root Cause:** `matchingCommands` cut the list at `prefix(30)` to keep the menu short; the composer handed every key to the text view.
+- **Files / Symbols:** `AgentPaneController.matchingCommands`, `commandMenuKey`, `fillCommand`, `AgentPaneComposerTextView.onMenuKey`, `AgentPaneMenuView.setKeyed`.
+- **Fix / Mitigation:** Every command (a 500 cap against runaway lists; the menu scrolls). ↑ ↓ move a highlight that VoiceOver hears, Tab and Return fill it in, Return with nothing highlighted still sends, Esc closes. Lesson: a list the agent sends is shown whole; a cap is for abuse, not for looks.
+- **Verification:** `AgentPaneE2ETests.testSlashMenuListsEveryCommandAndTheKeysMoveThroughIt`, `AgentPaneAgentCommandsUnitTests.testTheMenuKeepsItsRowHighlightedForTheKeys`.
+
+### 2317. A message sent while the agent failed to start was lost (2026-12-17)
+- **Area:** Agents, starting and waking chats
+- **Symptom:** The audit's OpenCode coordinator said "OpenCode didn't answer in time"; the message the person had sent showed as a bubble, never reached the agent, and was gone from the box.
+- **Root Cause:** A failed start or wake dropped `contentAfterWake` and the queued first message (a project start, a hand-off) with everything else waiting. Whose words they were didn't count. (The timeout itself didn't happen again on 609e7441 in five tries; every `session/new` answered in under 0.3 s.)
+- **Files / Symbols:** `AgentPaneChat.failWake`, `fail`, `dropQueuedMessages`, `keepUnsent`, `takeUnsentText`, `AgentPaneController.restoreUnsentText`, `retryFailedChat`, `AgentPaneNoticeRow.retryLink`.
+- **Fix / Mitigation:** The person's own words (and a hand-off note they sent) go back in the box with "Your message wasn't sent. It's back in the box below." and Try again, which starts the same agent where the chat worked with the words as its first message. Lesson: a failure path that drops queued work sorts it by whose it is first.
+- **Verification:** `AgentPaneE2ETests.testAStartThatFailsKeepsTheMessageAndTryAgainSendsIt`.
+
+### 2318. A slash command in a thread woke the coordinator and renamed the thread (2026-12-17)
+- **Area:** Agents, project threads and the coordinator
+- **Symptom:** `/compact` typed in a thread became the thread's update to the coordinator ("finished its turn without a report"), started a coordinator turn, and could name the thread "/compact". The coordinator also said it hadn't started threads the person made by hand.
+- **Root Cause:** Every turn's end was news for the coordinator and every message of the person's could name the chat. The notes never said who started a thread, and `list_threads` said so only for the coordinator's own.
+- **Files / Symbols:** `AgentPaneChat.commandName`, `commandTurn`, `lastTurnWasCommand`, `ProjectInbox.turnEnded`, `noteLine(startedByPerson:)`, `ProjectMCPTools` `list_threads`.
+- **Fix / Mitigation:** A command the person types is theirs: no note, no card, no wake, no name, no reopening. Notes end with "(The person started this thread, not you.)" and `list_threads` names who started each thread. Lesson: what the person does to the agent itself isn't progress on the work.
+- **Verification:** `AgentPaneE2ETests.testASlashCommandInAThreadDoesNotReachTheCoordinator`, `AgentPaneAgentCommandsUnitTests.testCommandNameIsAListedCommandOrALoneSlashWord`, `testANoteSaysWhenThePersonStartedTheThread`.
+
+### 2319. A command that showed nothing looked like it never ran (2026-12-17)
+- **Area:** Agents, the chat
+- **Symptom:** `/compact` in OpenCode or Antigravity ended the turn with nothing in the chat.
+- **Root Cause:** Those agents answer `/compact` with only a compaction event (OpenCode) or a context size (Antigravity); the chat shows answer text and tool steps only.
+- **Files / Symbols:** `AgentPaneChat.turnEnded`, `commandRanLine`, `showsOutput`.
+- **Fix / Mitigation:** A command turn that showed nothing gets "<Agent> ran /<command>." with the context before and after when the agent reported it. Lesson: check what each harness really sends before deciding what the UI says.
+- **Verification:** `AgentPaneE2ETests.testACommandThatShowsNothingSaysItRan`, `AgentPaneAgentCommandsUnitTests.testCommandRanLineUsesTheContextTheAgentReported`.
+
+### 2320. A full window's New Chat was an empty page (2026-12-17)
+- **Area:** Agents, several chats per window
+- **Symptom:** With 8 chats open, New Chat showed "What should we work on?" with no box to write in, and the status "8 chats open" was overwritten with "new chat".
+- **Root Cause:** The new chat box needs a chat, and none could start; `applyChoices` set the status after `refreshPhase` had said the window was full.
+- **Files / Symbols:** `AgentPaneController.refreshEmpty`, `applyChoices`, `isFull`, `oldestIdleChat`, `closeOldestAndStart`, `AgentPaneEmptyView.actionLink`.
+- **Fix / Mitigation:** The page says "8 chats are open. Close one to start another.", the status stays, and a link closes the plain chat used longest ago that is doing nothing, then starts a new chat. Lesson: a limit's page says what to do about it.
+- **Verification:** `AgentPaneE2ETests.testAFullWindowSaysSoAndClosesTheOldestChatToMakeRoom`.
+
+### 2321. Permission cards showed "{}", cut buttons off, and climbed paths; new agents needed a relaunch (2026-12-17)
+- **Area:** Agents, permission cards and the agent picker
+- **Symptom:** Claude Code's cards in Ask first showed a bare "{}"; "Yes, and don't ask again for Ae…" was cut off; Antigravity's file cards read "File ../../../../../../../Users/…". An agent installed while Aere ran wasn't in the picker until a relaunch.
+- **Root Cause:** The detail printed the raw input when it was an empty object; buttons were placed at their one-line width; titles were shown as the agent wrote them. Detection ran once per launch.
+- **Files / Symbols:** `AgentPanePermissionText.present`, `readablePaths`, `AgentPanePermissionCard.placedButtons`, `ScribbleNSButton.fittingSize`, `AgentPaneController.recheckAgents`, `AgentPaneLaunching.hasNewAgentPrograms`.
+- **Fix / Mitigation:** Empty input shows nothing; paths read from ~ (raw title in the tooltip); a long button wraps. The picker and Aere coming to the front look for missing agents' programs on the login PATH and run detection again only when one appeared. Lesson: words, not code, on a card the person must decide on.
+- **Verification:** `AgentPaneAgentCommandsUnitTests.testAManualCardWithNoArgumentsShowsNoCode`, `testAFilePathReadsFromTheHomeFolder`, `testALongButtonWrapsInsteadOfBeingCutOff`, `AgentPaneE2ETests.testAnAgentInstalledWhileAereRunsShowsInThePicker`.
+

@@ -476,6 +476,12 @@ final class AgentPaneChat {
     var isBeingDeleted = false
     /// (Coordinator inbox) The thread called `report` during the turn that runs (or ran last): its end needs no card.
     var reportedThisTurn = false
+    /// (PR agent commands) The person's last message was one of the agent's own slash commands ("/compact"): the
+    /// command's name, the transcript row it went in and the context in use before it. Nil for any other message.
+    private(set) var commandTurn: (name: String, entry: Int, contextBefore: Int?)?
+    /// (PR agent commands) The turn that runs (or ran last) was a slash command the person typed: it isn't news for the
+    /// coordinator (no note, no card, no wake) and it names nothing.
+    var lastTurnWasCommand: Bool { commandTurn != nil }
     /// (Review) The person pressed Stop this turn (a cancel the agent reports on its own isn't theirs).
     private var stopAskedThisTurn = false
     // (2026-12-15) Background work: a thread that leaves a command running ends its turn at once, and Claude Code starts
@@ -525,6 +531,32 @@ final class AgentPaneChat {
     var isOnScreen: () -> Bool = { false }
     /// (Project Spaces, step 3) Messages from the coordinator (or a hand-off) waiting until the chat can take them, oldest first.
     private(set) var queuedMessages: [(text: String, from: String?, forward: AgentPaneForward?)] = []
+    /// (PR agent commands) The person's own words that never reached the agent because it couldn't start (or wake): the
+    /// pane puts them back in the box (`takeUnsentText`), so a failed start never loses what they wrote.
+    private(set) var unsentText: String?
+    /// The person's words in `contentAfterWake` (nil when that message is someone else's).
+    private var textAfterWake: String?
+
+    /// The person's words that weren't sent, once: the pane puts them back in its box.
+    func takeUnsentText() -> String? {
+        defer { unsentText = nil }
+        return unsentText
+    }
+
+    /// (PR agent commands) A message the person wrote: theirs, or a hand-off note they read and sent ("your chat with …").
+    static func isThePersons(_ from: String?) -> Bool { from == nil || from?.hasPrefix("your chat with ") == true }
+
+    /// (PR agent commands) The line under a start that failed with the person's message: the pane shows Try again by it.
+    static let unsentNotice = "Your message wasn't sent. It's back in the box below."
+
+    /// Keeps the person's words that didn't go (`unsentText`) and says so once.
+    private func keepUnsent(_ texts: [String]) {
+        let texts = texts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard !texts.isEmpty else { return }
+        unsentText = ([unsentText].compactMap { $0 } + texts).joined(separator: "\n\n")
+        if case .notice(Self.unsentNotice, _)? = entries.last?.kind { return }
+        appendEntry(.notice(text: Self.unsentNotice, isProblem: true))
+    }
     static let maxQueuedMessages = 5
 
     /// The person opened the chat: it no longer waits to be looked at.
@@ -572,6 +604,7 @@ final class AgentPaneChat {
         guard !holdsMessages else { return settleHeldMessages() }
         guard phase == .ready, client != nil, let content = contentAfterWake else { return }
         contentAfterWake = nil
+        textAfterWake = nil
         takeSlot(for: content)
     }
 
@@ -1521,16 +1554,20 @@ final class AgentPaneChat {
         let isForwarded = from == Self.forwardedSource
         let files = isForwarded ? forward?.files ?? [] : takesFiles ? attachments.takePending() : []
         self.onSettled = onSettled
+        // (PR agent commands) A slash command the person typed ("/compact") is for the agent, not about the work: it
+        // names nothing and reopens nothing. (A command Aere sends for them, Inkwell's `/context`, is `setsTitle` false.)
+        let command = from == nil && forward == nil && setsTitle ? Self.commandName(text, among: commands) : nil
+        let namesChat = setsTitle && command == nil
         if var last = unsavedLastChat {
             // The agent writes the session with this first prompt: from now on it can be reopened.
             unsavedLastChat = nil
             let line = AgentAttentionCaption.singleLine(text, limit: AgentChatSessionParsing.maxTitleCharacters)
             // (Beta 34 fix) A name the person gave it before the first message stays.
-            if setsTitle, !line.isEmpty, last.title?.isEmpty ?? true { last.title = line }
+            if namesChat, !line.isEmpty, last.title?.isEmpty ?? true { last.title = line }
             AgentPaneLastChat.save(last)
         }
-        if setsTitle { rememberTitle(text) }
-        if setsTitle, title == nil {
+        if namesChat { rememberTitle(text) }
+        if namesChat, title == nil {
             // Code marks (`cart.py`) read as noise in a title: agents, the coordinator above all, write them a lot.
             let line = AgentAttentionCaption.singleLine(text.replacingOccurrences(of: "`", with: ""), limit: 80)
             if !line.isEmpty { title = line }
@@ -1540,6 +1577,7 @@ final class AgentPaneChat {
         appendEntry(.user(text: text, context: contextNames))
         entries[entries.count - 1].attachments = files
         entries[entries.count - 1].from = from
+        commandTurn = command.map { ($0, entries[entries.count - 1].id, usage.contextUsed) }
         if isForwarded {
             entries[entries.count - 1].note = forward?.note.flatMap { $0.isEmpty ? nil : $0 }
             entries[entries.count - 1].forwardKey = forward?.key
@@ -1554,10 +1592,11 @@ final class AgentPaneChat {
         if let key = forward?.key { ProjectForwards.refresh(key) }
         // (2026-12-16) Any message to a resolved thread (the person's, the coordinator's) opens it again. (A command Aere
         // sends for the person, Inkwell's `/context`, doesn't.)
-        if setsTitle, from != Self.summarySource { ProjectCoordinator.reopenIfResolved(self) }
+        if namesChat, from != Self.summarySource { ProjectCoordinator.reopenIfResolved(self) }
         ProjectCoordinator.persist(self)
         if phase == .resting {
             contentAfterWake = content
+            textAfterWake = Self.isThePersons(from) && setsTitle ? text : nil
             wake()
             return true
         }
@@ -1819,7 +1858,14 @@ final class AgentPaneChat {
         finishActivity()
         settleTurnTools(failed: reason != .endTurn)
         switch reason {
-        case .endTurn: AgentPaneSignInMemory.set(choice.kind, needsSignIn: false)   // It answered, so it's signed in.
+        case .endTurn:
+            AgentPaneSignInMemory.set(choice.kind, needsSignIn: false)   // It answered, so it's signed in.
+            // (PR agent commands) A command that showed nothing ("/compact") still says it ran, with what changed.
+            if let command = commandTurn, !entries.contains(where: { $0.id > command.entry && Self.showsOutput($0) }) {
+                appendEntry(.notice(text: Self.commandRanLine(agent: choice.displayName, command: command.name,
+                                                              contextBefore: command.contextBefore, contextAfter: usage.contextUsed,
+                                                              contextSize: usage.contextSize), isProblem: false))
+            }
         case .cancelled: appendEntry(.notice(text: "Stopped.", isProblem: false))
         case .refusal: appendEntry(.notice(text: "The agent declined.", isProblem: true))
         case .maxTokens, .maxTurnRequests: appendEntry(.notice(text: "The agent hit its limit for one turn.", isProblem: true))
@@ -1833,6 +1879,41 @@ final class AgentPaneChat {
         // (A person's Stop doesn't take the message back: the agent has it.)
         settleMessage(arrived: reason == .endTurn || reason == .cancelled)
         endTurn(outcome: outcome)
+    }
+
+    /// (PR agent commands) The slash command `text` runs, when it is one: "/name" (with or without arguments) for a name
+    /// the agent listed, or a lone "/word" (an agent may run commands it doesn't list). Nil for anything else ("/ path"
+    /// or "/usr/bin is…" aren't commands).
+    static func commandName(_ text: String, among commands: [AgentChatCommand]) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") else { return nil }
+        let word = trimmed.dropFirst().prefix { !$0.isWhitespace }
+        guard !word.isEmpty, !word.contains("/") else { return nil }
+        let name = String(word)
+        if commands.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) { return name }
+        return trimmed.count == word.count + 1 ? name : nil
+    }
+
+    /// A row that shows something the agent did or said (not the person's message, not Aere's own line).
+    private static func showsOutput(_ entry: AgentPaneEntry) -> Bool {
+        switch entry.kind {
+        case .agent, .activity, .card: return true
+        case .user, .notice: return false
+        }
+    }
+
+    /// (PR agent commands) The line after a command that showed nothing: "OpenCode ran /compact." plus the context it
+    /// left when the agent reported it ("Context: 40k → 12k of 1M tokens.").
+    static func commandRanLine(agent: String, command: String, contextBefore: Int?, contextAfter: Int?, contextSize: Int?) -> String {
+        var line = "\(agent) ran /\(command)."
+        guard let after = contextAfter else { return line }
+        let size = contextSize.map { " of \(AgentInkwell.count($0))" } ?? ""
+        if let before = contextBefore, before != after {
+            line += " Context: \(AgentInkwell.count(before)) → \(AgentInkwell.count(after))\(size) tokens."
+        } else if contextBefore == nil {
+            line += " Context: \(AgentInkwell.count(after))\(size) tokens."
+        }
+        return line
     }
 
     /// (Coordinator inbox) How a turn ended, for the coordinator's card and note.
@@ -2942,6 +3023,9 @@ final class AgentPaneChat {
         contentAfterWake = nil
         setStartingNote(nil)
         appendEntry(.notice(text: text, isProblem: true))
+        // (PR agent commands) The message that was to wake it never went: back in the box.
+        if let words = textAfterWake { keepUnsent([words]) }
+        textAfterWake = nil
         fail(text)
         shutDownAgent()
     }
@@ -2951,6 +3035,8 @@ final class AgentPaneChat {
         turnStartedAt = nil
         if showsSavedEntries { settleRestoredArtifacts() }
         settleArtifactCards()
+        if let words = textAfterWake { keepUnsent([words]) }
+        textAfterWake = nil
         contentAfterWake = nil
         startsWhenWoken = false
         dropQueuedMessages()
@@ -2970,6 +3056,13 @@ final class AgentPaneChat {
     /// (Playtest) A chat that can't go on drops the messages waiting for it (from the coordinator or a hand-off) and says so,
     /// so nothing (the coordinator's tools included) counts them as still on their way.
     private func dropQueuedMessages() {
+        // (PR agent commands) The person's own (a first message, a hand-off note they sent) go back in the box; only the
+        // others' are dropped with a line.
+        let persons = queuedMessages.filter { Self.isThePersons($0.from) && $0.forward == nil }
+        if !persons.isEmpty {
+            keepUnsent(persons.map(\.text))
+            queuedMessages.removeAll { Self.isThePersons($0.from) && $0.forward == nil }
+        }
         guard !queuedMessages.isEmpty else { return }
         let count = queuedMessages.count
         let first = queuedMessages.first?.from
