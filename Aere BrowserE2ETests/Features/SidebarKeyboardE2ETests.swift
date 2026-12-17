@@ -296,8 +296,8 @@ final class SidebarKeyboardE2ETests: AereE2ETestCase {
         }
     }
 
-    /// The mark is where it was, unless another tab was selected since.
-    func testTheMarkFollowsTheSelection() async throws {
+    /// Go to Sidebar starts at the selected tab, also when the mark was elsewhere the last time.
+    func testTheMarkStartsAtTheSelectedTab() async throws {
         let browser = try browser, window = try XCTUnwrap(browser.window), keyboard = browser.rootView.sidebar.keyboard
         let first = try await openTabAndWait(fixtureURL("/page-a")), second = try await openTabAndWait(fixtureURL("/page-b"))
         goToSidebar(window)
@@ -305,10 +305,14 @@ final class SidebarKeyboardE2ETests: AereE2ETestCase {
         XCTAssertEqual(keyboard.target, .item(first.id))
         try press(escape, in: window)
         goToSidebar(window)
-        XCTAssertEqual(keyboard.target, .item(first.id), "Nothing changed: where it was")
+        XCTAssertEqual(keyboard.target, .item(second.id), "The tab in front, not the row marked before")
+        try press(down, in: window)
         try press(escape, in: window)
         browser.selectTab(id: first.id)
         browser.selectTab(id: second.id)
+        goToSidebar(window)
+        XCTAssertEqual(keyboard.target, .item(second.id), "Away and back again")
+        try press(escape, in: window)
         let third = try await openTabAndWait(fixtureURL("/page-c"))
         goToSidebar(window)
         XCTAssertEqual(keyboard.target, .item(third.id))
