@@ -94,7 +94,11 @@ final class ArtifactCommentsController: NSObject {
         tray.onSend = { [weak self] in self?.send() }
         tray.onPick = { [weak self] in self?.pickPressed() }
         tray.onClear = { [weak self] in self?.clear() }
-        tray.onOpen = { [weak self] in self?.reveal($0) }
+        tray.onOpen = { [weak self] in
+            self?.reveal($0)
+            self?.isFromTray = self?.writing?.id == $0
+        }
+        tray.keyed.onEscape = { [weak self] in _ = self?.viewer.map { $0.window?.makeFirstResponder($0) } }
         tray.onRemove = { [weak self] in self?.remove($0) }
         viewer.surface.onWebView = { [weak self] in self?.pageChanged($0) }
         viewer.surface.onLoaded = { [weak self] in self?.pageIsReady() }
@@ -467,6 +471,9 @@ final class ArtifactCommentsController: NSObject {
         if !next.isSent { viewer?.window?.makeFirstResponder(note.field) }
     }
 
+    /// The open note was opened from its row in the tray.
+    private var isFromTray = false
+
     private var noteText: String? { overlay.note.map { $0.field.currentEditor()?.string ?? $0.field.stringValue } }
 
     /// Closes the note; `saving`: an empty one is dropped, anything else is kept.
@@ -476,7 +483,11 @@ final class ArtifactCommentsController: NSObject {
         let hadFocus = (viewer?.window?.firstResponder as? NSView)?.isDescendant(of: note) ?? false
         overlay.show(note: nil)
         overlay.outline = nil
-        if hadFocus { viewer?.window?.makeFirstResponder(isCommenting ? overlay : viewer as NSView?) }
+        // (The keyboard goes back to the row in the tray that opened it.)
+        if hadFocus, !isFromTray || !tray.keyed.focus(done.id.uuidString) {
+            viewer?.window?.makeFirstResponder(isCommenting ? overlay : viewer as NSView?)
+        }
+        isFromTray = false
         if saving, !done.isSent {
             if done.isNew {
                 let added = ArtifactComments.add(done.anchor, body: text, to: done.artifactID, version: done.version)

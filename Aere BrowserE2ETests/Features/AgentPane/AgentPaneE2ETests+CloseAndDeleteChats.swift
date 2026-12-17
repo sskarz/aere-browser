@@ -5,8 +5,9 @@ import Foundation
 import XCTest
 
 /// (2026-12-16, "deleting and closing agent chats") A chat outside projects on the Agents side: ⌘W (and its row's
-/// "Close Chat") closes it out of the sidebar's Chats without deleting anything, ⇧⌘T brings it back; "Delete Chat…" on
-/// its row takes it out with 8 s to undo, then the agent deletes it from its own history (or the window says it can't).
+/// "Close Chat") closes it out of the sidebar's Chats without deleting anything, ⇧⌘T brings it back; "Delete Chat" on
+/// its row takes it out with 8 s to undo, then the agent deletes it from its own history (or the toast says it can't). Only
+/// while the agent works on it does Aere ask first. A name given to it shows wherever it is listed.
 /// (2026-12-16, simpler chat header) The pane has no chat strip, so no × that only made another box ("Antigravity 2").
 extension AgentPaneE2ETests {
     /// The current Space on its Agents side with no project open, put back when the test ends.
@@ -133,29 +134,41 @@ extension AgentPaneE2ETests {
         plainAgentsSide(controller)
         let (chat, sessionID) = try await talkedInChat(controller, window, "Delete me please")
         _ = await waitUntil(timeout: 3) { self.listed(controller, "Delete me please") }
-        BrowserWindowController.testChatDeleteAnswer = true
+        BrowserWindowController.testChatDeleteAnswer = false
 
-        // Delete, then Undo within the time: it is back (asleep, as a recent chat).
+        // Delete (nothing is lost, so nothing is asked), then Undo within the time: it is back as it was, its agent with it.
         var menu = controller.sidebarChatMenu(try chatRow(controller, "Delete me please"), anchor: nil)
-        XCTAssertEqual(menu.items.map(\.title).filter { !$0.isEmpty }, ["Open Chat", "Close Chat", "Delete Chat…"])
+        XCTAssertEqual(menu.items.map(\.title).filter { !$0.isEmpty }, ["Open Chat", "Rename Chat…", "Close Chat", "Delete Chat"])
         try press("aere.menu.chat.delete", in: menu)
-        XCTAssertEqual(chat.phase, .closed, "the chat stops at once")
+        XCTAssertNil(ProjectSpaces.controller(of: chat), "the chat leaves the window at once")
         _ = await waitUntil(timeout: 2) { !self.listed(controller, "Delete me please") }
         XCTAssertFalse(listed(controller, "Delete me please"), "the row goes at once")
-        let question = BrowserWindowController.lastChatDeleteConfirm?.questionLabel.stringValue ?? ""
-        XCTAssertTrue(question.contains("Delete “Delete me please”?"), question)
-        XCTAssertTrue(question.contains("deletes it from its own history too"), "the agent said it can delete: \(question)")
+        XCTAssertNil(BrowserWindowController.lastChatDeleteConfirm)
         let toast = try XCTUnwrap(BrowserWindowController.projectDeletedToast)
-        XCTAssertTrue(toast.message.contains("Deleted “Delete me please”"), toast.message)
+        XCTAssertEqual(toast.message, "Deleted “Delete me please”", "its agent deletes its copy too")
         let undo = try XCTUnwrap(driver.findView(identifier: "aere.projectDelete.undo", in: window) as? NSButton)
         undo.performClick(nil)
         XCTAssertTrue(AgentChatRemoval.pending.isEmpty, "nothing left to finish")
         _ = await waitUntil(timeout: 2) { self.listed(controller, "Delete me please") }
         XCTAssertTrue(listed(controller, "Delete me please"), "Undo brings the row back")
+        XCTAssertNotNil(ProjectSpaces.controller(of: chat))
+        XCTAssertEqual(chat.phase, .ready, "its agent never stopped")
         XCTAssertTrue(rig.launcher.deletedSessions.isEmpty, "an undone delete asks the agent nothing")
         XCTAssertTrue(AgentPaneRecentChats.load().contains { $0.sessionID == sessionID })
 
-        // Delete for real (a recent row this time): after the Undo time Aere forgets it and the agent deletes it.
+        // While the agent works on it, its row's menu asks first; Cancel leaves it at work.
+        XCTAssertTrue(chat.deliver("[slow] keep at it", from: nil))
+        _ = await waitUntil(timeout: 3) { chat.isAtWork }
+        menu = controller.sidebarChatMenu(try chatRow(controller, "Delete me please"), anchor: nil)
+        XCTAssertEqual(menu.items.last?.title, "Delete Chat…")
+        try press("aere.menu.chat.delete", in: menu)
+        XCTAssertEqual(BrowserWindowController.lastChatDeleteConfirm?.questionLabel.stringValue,
+                       "Delete “Delete me please”? Claude Code is working on it. Undo brings the chat back, but not this work.")
+        XCTAssertTrue(chat.isAtWork && AgentChatRemoval.pending.isEmpty)
+        chat.cancel()
+        _ = await waitUntil(timeout: 3) { !chat.isAtWork }
+
+        // Delete for real: after the Undo time Aere forgets it and the agent deletes it.
         ProjectDeletion.undoSeconds = 0.5
         menu = controller.sidebarChatMenu(try chatRow(controller, "Delete me please"), anchor: nil)
         try press("aere.menu.chat.delete", in: menu)
@@ -193,8 +206,8 @@ extension AgentPaneE2ETests {
         let chat = try XCTUnwrap(panes.chat)
 
         menu = try rightClickMenu(on: try paneFind("aere.agentChatRow", in: window))
-        XCTAssertEqual(menu.items.map(\.title), ["Open Chat", "", "Close Chat", "Delete Chat…"])
-        XCTAssertEqual(ItemMenuRule.problems(in: menu, needs: [.open, .close, .delete]), [])
+        XCTAssertEqual(menu.items.map(\.title), ["Open Chat", "Rename Chat…", "", "Close Chat", "Delete Chat"])
+        XCTAssertEqual(ItemMenuRule.problems(in: menu, needs: [.open, .rename, .close, .delete]), [])
         try press("aere.menu.chat.close", in: menu)
         XCTAssertNil(driver.findView(identifier: "aere.agentChatRow", in: window), "the row is gone")
         XCTAssertTrue(AgentPaneRecentChats.load().contains { $0.sessionID == chat.agentSessionID }, "the chat isn't")
@@ -204,10 +217,9 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { controller.isShowingAgentChat && panes.chat?.agentSessionID == chat.agentSessionID }
         let shown = try XCTUnwrap(panes.chat)
         _ = await waitUntil(timeout: 5) { shown.phase == .ready }
-        BrowserWindowController.testChatDeleteAnswer = true
         menu = try rightClickMenu(on: try paneFind("aere.agentChatRow", in: window))
         try press("aere.menu.chat.delete", in: menu)
-        XCTAssertEqual(shown.phase, .closed, "the chat stops at once")
+        XCTAssertNil(ProjectSpaces.controller(of: shown), "the chat leaves the window at once")
         XCTAssertEqual(AgentChatRemoval.pending.count, 1, "deleted for good after the Undo time")
         let undo = try XCTUnwrap(driver.findView(identifier: "aere.projectDelete.undo", in: window) as? NSButton)
         undo.performClick(nil)
@@ -216,28 +228,59 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(rig.launcher.deletedSessions.isEmpty)
     }
 
-    func testAnAgentThatCantDeleteKeepsItsCopyAndTheWindowSaysSo() async throws {
+    func testAnAgentThatCantDeleteKeepsItsCopyAndTheToastSaysSo() async throws {
         let rig = paneRig()
         rig.launcher.historyByKind[.claude] = []
         rig.launcher.keepsSessionsKinds = [.claude]
-        ProjectDeletion.undoSeconds = 0.3
+        ProjectDeletion.undoSeconds = 60
         addTeardownBlock { MainActor.assumeIsolated { ProjectDeletion.undoSeconds = 8 } }
         let (controller, window) = try paneWindow()
         plainAgentsSide(controller)
         let (_, sessionID) = try await talkedInChat(controller, window, "Keep a copy")
         _ = await waitUntil(timeout: 3) { self.listed(controller, "Keep a copy") }
-        BrowserWindowController.testChatDeleteAnswer = true
         let menu = controller.sidebarChatMenu(try chatRow(controller, "Keep a copy"), anchor: nil)
         try press("aere.menu.chat.delete", in: menu)
-        let question = BrowserWindowController.lastChatDeleteConfirm?.questionLabel.stringValue ?? ""
-        XCTAssertTrue(question.contains("can't delete chats"), question)
-        _ = await waitUntil(timeout: 5) { AgentChatRemoval.lastOutcome != nil }
+        XCTAssertEqual(BrowserWindowController.projectDeletedToast?.message, "Deleted “Keep a copy”. Claude Code keeps its own copy.")
+        // The new chat that takes its place starts an agent of its own. After that nothing does.
+        let panes = controller.agentPaneController
+        let isReady = await waitUntil(timeout: 5) { panes.chat?.isNewChat == true && panes.chat?.phase == .ready }
+        XCTAssertTrue(isReady, "a new chat shows")
+        let started = rig.launcher.clients.count
+        AgentChatRemoval.finish(try XCTUnwrap(AgentChatRemoval.pending.keys.first), askAgent: true)
         await AgentChatRemoval.waitForAgentDeletes()
-        XCTAssertEqual(AgentChatRemoval.lastOutcome, .unsupported)
+        XCTAssertEqual(rig.launcher.clients.count, started, "it said it can't: it isn't started for nothing")
         XCTAssertTrue(rig.launcher.deletedSessions.isEmpty)
         XCTAssertFalse(AgentPaneRecentChats.load().contains { $0.sessionID == sessionID }, "Aere forgot it all the same")
-        let notice = controller.rootView.pageNotice.message ?? ""
-        XCTAssertTrue(notice.contains("keeps its own copy"), notice)
+        XCTAssertFalse(listed(controller, "Keep a copy"))
+
+        // The agent still lists it: Aere never does again, not in the History and not after a relaunch.
+        XCTAssertTrue(ProjectDeletion.isHidden(session: sessionID, kind: .claude))
+        XCTAssertTrue(AgentDeletedChats.contains(sessionID, kind: .claude), "kept in the settings")
+        XCTAssertFalse(controller.reopenClosedAgentChat())
+    }
+
+    /// (Managing things) The name the person gives a plain chat shows wherever it is listed, also once it is closed.
+    func testRenamingAPlainChatShowsEverywhere() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []
+        let (controller, window) = try paneWindow()
+        plainAgentsSide(controller)
+        let (chat, sessionID) = try await talkedInChat(controller, window, "Plan my trip")
+        addTeardownBlock { MainActor.assumeIsolated { AgentChatNames.clear() } }
+        _ = await waitUntil(timeout: 3) { self.listed(controller, "Plan my trip") }
+        chat.rename("Japan 2027")
+        _ = await waitUntil(timeout: 3) { self.listed(controller, "Japan 2027") }
+        XCTAssertTrue(listed(controller, "Japan 2027"), "in the sidebar")
+        XCTAssertEqual(try paneView(controller).titleLabel.stringValue, "Japan 2027", "in the header")
+        XCTAssertEqual(AgentChatNames.name(of: sessionID, kind: .claude), "Japan 2027", "saved for the next launch")
+        try press("aere.menu.chat.close", in: controller.sidebarChatMenu(try chatRow(controller, "Japan 2027"), anchor: nil))
+        controller.agentPaneController.openForNewChat(animated: false)
+        let pane = try paneView(controller)
+        _ = await waitUntil(timeout: 5) { pane.recentList.rows.contains { $0.item.title == "Japan 2027" } }
+        let row = try XCTUnwrap(pane.recentList.rows.first { $0.item.title == "Japan 2027" }, "in Recent")
+        let menu = try rightClickMenu(on: row)
+        XCTAssertEqual(menu.items.map(\.title).filter { !$0.isEmpty }, ["Open Chat", "Rename Chat…", "Delete Chat"])
+        XCTAssertEqual(ItemMenuRule.problems(in: menu, needs: [.open, .rename, .delete]), [])
     }
 
     func testQuittingInsideTheUndoTimeStillDeletesTheChat() async throws {
@@ -249,7 +292,6 @@ extension AgentPaneE2ETests {
         plainAgentsSide(controller)
         let (_, sessionID) = try await talkedInChat(controller, window, "Gone for good")
         _ = await waitUntil(timeout: 3) { self.listed(controller, "Gone for good") }
-        BrowserWindowController.testChatDeleteAnswer = true
         let menu = controller.sidebarChatMenu(try chatRow(controller, "Gone for good"), anchor: nil)
         try press("aere.menu.chat.delete", in: menu)
 
@@ -266,5 +308,212 @@ extension AgentPaneE2ETests {
         await AgentChatRemoval.waitForAgentDeletes()
         XCTAssertEqual(rig.launcher.deletedSessions, [sessionID])
         XCTAssertTrue(AgentDeleteQueue.load().isEmpty)
+    }
+
+    // MARK: Deleted while something goes on
+
+    private func useLongUndo() {
+        ProjectDeletion.undoSeconds = 60
+        AgentChatRemoval.testAgentDelete = nil
+        addTeardownBlock { MainActor.assumeIsolated { ProjectDeletion.undoSeconds = 8 } }
+    }
+
+    /// Confirmed while the agent works: the turn stops, what waited behind it never goes, and Undo brings the chat back.
+    func testDeletingAWorkingChatStopsItAndSendsNothingMore() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []
+        useLongUndo()
+        let (controller, window) = try paneWindow()
+        plainAgentsSide(controller)
+        let (chat, _) = try await talkedInChat(controller, window, "Busy chat")
+        _ = await waitUntil(timeout: 3) { self.listed(controller, "Busy chat") }
+        let client = try XCTUnwrap(rig.launcher.clients.last { $0.isAlive })
+        XCTAssertTrue(chat.deliver("[slow] keep at it", from: nil))
+        _ = await waitUntil(timeout: 3) { chat.phase == .running && client.prompts.count == 2 }
+        XCTAssertTrue(chat.deliver("And then this", from: "Codex"))
+        let prompts = client.prompts.count
+        BrowserWindowController.testChatDeleteAnswer = true
+        try press("aere.menu.chat.delete", in: controller.sidebarChatMenu(try chatRow(controller, "Busy chat"), anchor: nil))
+        XCTAssertNotNil(BrowserWindowController.lastChatDeleteConfirm, "it asked first")
+        XCTAssertNil(ProjectSpaces.controller(of: chat))
+        _ = await waitUntil(timeout: 4) { chat.phase == .ready }
+        XCTAssertEqual(chat.phase, .ready, "the turn stopped")
+        XCTAssertEqual(client.cancels, 1)
+        _ = await waitUntil(timeout: 0.5) { client.prompts.count > prompts }
+        XCTAssertEqual(client.prompts.count, prompts, "nothing is sent from a deleted chat")
+
+        let undo = try XCTUnwrap(driver.findView(identifier: "aere.projectDelete.undo", in: window) as? NSButton)
+        undo.performClick(nil)
+        XCTAssertNotNil(ProjectSpaces.controller(of: chat))
+        _ = await waitUntil(timeout: 0.5) { client.prompts.count > prompts }
+        XCTAssertEqual(client.prompts.count, prompts, "nor by Undo")
+        XCTAssertFalse(chat.hasMessageWaiting)
+        guard case .notice(let text, _)? = chat.entries.last?.kind else { return XCTFail("it says what wasn't sent") }
+        XCTAssertTrue(text.hasPrefix("This message wasn't sent"), text)
+    }
+
+    /// Deleted while its agent starts: the first message never goes, and the session id that comes late is forgotten too.
+    func testAChatDeletedWhileItStartsSendsNothingAndIsForgotten() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []
+        useLongUndo()
+        let (controller, _) = try paneWindow()
+        plainAgentsSide(controller)
+        let panes = controller.agentPaneController
+
+        func startAndDelete() async throws -> (AgentPaneChat, FakePaneChatClient, UUID) {
+            _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready }  // (the empty box makes room)
+            rig.launcher.holdsStart = true
+            let before = rig.launcher.clients.count
+            let chat = try XCTUnwrap(panes.startChat(rig.launcher.choiceList[0], workplace: AgentChatWorkplace.none,
+                                                     firstMessage: ("Carry on from here", "Codex")))
+            _ = await waitUntil(timeout: 5) { rig.launcher.clients.count > before }
+            rig.launcher.holdsStart = false
+            let client = try XCTUnwrap(rig.launcher.clients.last)
+            XCTAssertEqual(chat.phase, .starting)
+            XCTAssertEqual(AgentChatRemoval.work(kind: .claude, sessionID: nil, open: chat), .turn, "a message is on its way: it asks")
+            let key = try XCTUnwrap(AgentChatRemoval.begin(kind: .claude, sessionID: nil, title: "New", profileID: nil, open: chat, in: controller))
+            client.releaseStart()
+            _ = await waitUntil(timeout: 5) { chat.phase == .ready }
+            XCTAssertEqual(chat.phase, .ready)
+            _ = await waitUntil(timeout: 0.5) { !client.prompts.isEmpty }
+            XCTAssertTrue(client.prompts.isEmpty)
+            return (chat, client, key)
+        }
+
+        let (chat, client, key) = try await startAndDelete()
+        XCTAssertTrue(AgentChatRemoval.undo(key))
+        _ = await waitUntil(timeout: 0.5) { !client.prompts.isEmpty }
+        XCTAssertTrue(client.prompts.isEmpty, "Undo brings the message back unsent")
+        XCTAssertTrue(chat.entries.contains { if case .user(let text, _) = $0.kind { text == "Carry on from here" } else { false } })
+
+        let (other, _, last) = try await startAndDelete()
+        let id = try XCTUnwrap(other.agentSessionID)
+        XCTAssertTrue(AgentChatRemoval.isGone(id, kind: .claude), "the late id counts as deleted at once")
+        AgentChatRemoval.finish(last, askAgent: true)
+        await AgentChatRemoval.waitForAgentDeletes()
+        XCTAssertFalse(AgentPaneRecentChats.load().contains { $0.sessionID == id })
+        XCTAssertTrue(AgentDeletedChats.contains(id, kind: .claude))
+        XCTAssertEqual(rig.launcher.deletedSessions, [id])
+    }
+
+    /// A command left running ends with the chat, so deleting it asks.
+    func testDeletingAChatWithSomethingInTheBackgroundAsks() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []
+        useLongUndo()
+        let (controller, window) = try paneWindow()
+        plainAgentsSide(controller)
+        let (chat, _) = try await talkedInChat(controller, window, "Server chat")
+        _ = await waitUntil(timeout: 3) { self.listed(controller, "Server chat") }
+        try XCTUnwrap(rig.launcher.clients.last { $0.isAlive }).emitForTests(.background(tasks: 1, inTurn: false))
+        _ = await waitUntil(timeout: 3) { chat.backgroundTasks == 1 }
+        BrowserWindowController.testChatDeleteAnswer = false
+        let menu = controller.sidebarChatMenu(try chatRow(controller, "Server chat"), anchor: nil)
+        XCTAssertEqual(menu.items.last?.title, "Delete Chat…")
+        try press("aere.menu.chat.delete", in: menu)
+        XCTAssertEqual(BrowserWindowController.lastChatDeleteConfirm?.questionLabel.stringValue,
+                       "Delete “Server chat”? Claude Code still runs something in the background for it. That stops when the chat is deleted.")
+        XCTAssertTrue(AgentChatRemoval.pending.isEmpty)
+    }
+
+    /// (Review) Asked about something in the background; by the time of the answer it works on a message: asked again, once.
+    func testAnAnswerThatWouldLoseMoreThanWasSaidAsksAgain() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []
+        useLongUndo()
+        let (controller, window) = try paneWindow()
+        plainAgentsSide(controller)
+        let (chat, _) = try await talkedInChat(controller, window, "Busier chat")
+        _ = await waitUntil(timeout: 3) { self.listed(controller, "Busier chat") }
+        try XCTUnwrap(rig.launcher.clients.last { $0.isAlive }).emitForTests(.background(tasks: 1, inTurn: false))
+        _ = await waitUntil(timeout: 3) { chat.backgroundTasks == 1 }
+        BrowserWindowController.testChatDeleteAnswer = nil
+        try press("aere.menu.chat.delete", in: controller.sidebarChatMenu(try chatRow(controller, "Busier chat"), anchor: nil))
+        let first = try XCTUnwrap(BrowserWindowController.lastChatDeleteConfirm)
+        XCTAssertTrue(chat.deliver("[slow] keep at it", from: nil))
+        _ = await waitUntil(timeout: 3) { chat.hasTurnAtStake }
+        first.onDelete?()
+        XCTAssertTrue(AgentChatRemoval.pending.isEmpty, "the answer was to another question")
+        let second = try XCTUnwrap(BrowserWindowController.lastChatDeleteConfirm)
+        XCTAssertFalse(first === second)
+        XCTAssertTrue(second.questionLabel.stringValue.contains("is working on it"), second.questionLabel.stringValue)
+        second.onDelete?()
+        XCTAssertEqual(AgentChatRemoval.pending.count, 1)
+        XCTAssertNil(ProjectSpaces.controller(of: chat))
+    }
+
+    /// (Review) Two chats in one copy (Switch agent): one is deleted, the other closes while Undo shows. The copy stays, and Undo
+    /// brings the chat back into it; once both are gone, so is the copy.
+    func testACopySharedWithADeletedChatStaysForItsUndo() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []
+        useLongUndo()
+        let project = try makeGitProject("shared")
+        let copies = FileManager.default.temporaryDirectory.appendingPathComponent("aere-test-copies-\(UUID().uuidString)", isDirectory: true)
+        AgentWorktrees.rootOverride = copies
+        addTeardownBlock {
+            AgentWorktrees.rootOverride = nil
+            try? FileManager.default.removeItem(at: copies)
+        }
+        let (controller, _) = try paneWindow()
+        plainAgentsSide(controller)
+        let panes = controller.agentPaneController
+        let place = try await AgentWorktrees.makeCopy(of: project, agent: "Claude Code")
+        let copy = try XCTUnwrap(place.copy)
+        let closed = try XCTUnwrap(panes.startChat(rig.launcher.choiceList[0], workplace: place))
+        _ = await waitUntil(timeout: 5) { closed.phase == .ready }
+        let deleted = try XCTUnwrap(panes.startChat(rig.launcher.choiceList[0], workplace: place))
+        _ = await waitUntil(timeout: 5) { deleted.phase == .ready }
+        let key = try XCTUnwrap(AgentChatRemoval.begin(kind: .claude, sessionID: deleted.agentSessionID, title: "", profileID: nil, open: deleted,
+                                                       in: controller))
+        panes.closeChat(closed, ask: true)
+        XCTAssertTrue(panes.keptCopies.contains(copy), "the deleted chat may come back to it")
+        XCTAssertTrue(AgentChatRemoval.undo(key))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copy.path))
+        XCTAssertTrue(panes.chats.contains { $0 === deleted })
+        panes.closeChat(deleted, ask: true)
+        let gone = await waitUntil(timeout: 10) { !FileManager.default.fileExists(atPath: copy.path) }
+        XCTAssertTrue(gone, "nobody needs it any more")
+    }
+
+    /// Agents switched off during the Undo: the delete is final, but no agent starts until they are on again.
+    func testAgentsSwitchedOffDuringTheUndoStartNoAgent() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []
+        useLongUndo()
+        let (controller, window) = try paneWindow()
+        plainAgentsSide(controller)
+        let (_, sessionID) = try await talkedInChat(controller, window, "Switched off")
+        _ = await waitUntil(timeout: 3) { self.listed(controller, "Switched off") }
+        try press("aere.menu.chat.delete", in: controller.sidebarChatMenu(try chatRow(controller, "Switched off"), anchor: nil))
+        XCTAssertEqual(AgentChatRemoval.pending.count, 1)
+        let clients = rig.launcher.clients.count
+        AereSettings.shared.setAgentsEnabled(false)
+        XCTAssertTrue(AgentChatRemoval.pending.isEmpty, "its window's chats ended")
+        await AgentChatRemoval.waitForAgentDeletes()
+        XCTAssertEqual(rig.launcher.clients.count, clients, "no agent starts while they are off")
+        XCTAssertEqual(AgentDeleteQueue.load().map(\.sessionID), [sessionID])
+        AereSettings.shared.setAgentsEnabled(true)
+        await AgentChatRemoval.waitForAgentDeletes()
+        XCTAssertEqual(rig.launcher.deletedSessions, [sessionID])
+        XCTAssertTrue(AgentDeleteQueue.load().isEmpty)
+    }
+
+    /// The launch sweep leaves the folders of a deleted chat alone while its Undo shows.
+    func testASetAsideChatStillUsesItsFolder() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []
+        useLongUndo()
+        let (controller, _) = try paneWindow()
+        plainAgentsSide(controller)
+        let folder = try makePlainFolder("set-aside")
+        let chat = try XCTUnwrap(controller.agentPaneController.startChat(rig.launcher.choiceList[0], workplace: .sameFolder(folder)))
+        _ = await waitUntil(timeout: 5) { chat.phase == .ready }
+        let key = try XCTUnwrap(AgentChatRemoval.begin(kind: .claude, sessionID: chat.agentSessionID, title: "", profileID: nil, open: chat,
+                                                       in: controller))
+        XCTAssertTrue(AgentPaneFeature.foldersInUse().contains(folder.standardizedFileURL.path))
+        AgentChatRemoval.finish(key, askAgent: false)
+        XCTAssertFalse(AgentPaneFeature.foldersInUse().contains(folder.standardizedFileURL.path))
     }
 }

@@ -73,7 +73,7 @@ final class SidebarKeyboard: NSView {
     override func becomeFirstResponder() -> Bool {
         guard isEntering else { return false }  // (`makeFirstResponder` doesn't look at `acceptsFirstResponder`)
         onFocusChange?(true)
-        let selected = sidebar.content.selectedID.map(SidebarMenuTarget.item)
+        let selected = sidebar.projectSection.selectedTarget ?? sidebar.content.selectedID.map(SidebarMenuTarget.item)
         target = [target, selected].compactMap { $0 }.first(where: stops.contains) ?? (tiles + rows).first
         if let target { show(target) }
         return true
@@ -104,7 +104,7 @@ final class SidebarKeyboard: NSView {
     private var stops: [SidebarMenuTarget] { tiles + rows + dots }
     private var tiles: [SidebarMenuTarget] { sidebar.favoritesGrid.isHidden ? [] : sidebar.favoritesGrid.tiles.map { .item($0.dragItemID) } }
     private var rows: [SidebarMenuTarget] {
-        (sidebar.pinnedRows + sidebar.todayRows).filter { !$0.isHiddenOrHasHiddenAncestor }
+        sidebar.projectSection.targets + (sidebar.pinnedRows + sidebar.todayRows).filter { !$0.isHiddenOrHasHiddenAncestor }
             .compactMap { ($0 as? SidebarDraggable).map { .item($0.dragItemID) } }
     }
     private var dots: [SidebarMenuTarget] { sidebar.spaceDots.filter { !$0.isHidden }.map { .space($0.entry.id) } }

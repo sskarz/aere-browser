@@ -53,6 +53,9 @@ struct AgentPaneMenuItem {
 
 /// One pressable row.
 final class AgentPaneMenuRow: ScribbleDrawnButton {
+    /// A row that stands for something with a menu of its own (a chat in the History).
+    var itemMenu: (() -> NSMenu?)?
+    override func menu(for event: NSEvent) -> NSMenu? { itemMenu?() }
     var item: AgentPaneMenuItem {
         didSet {
             isEnabled = item.isEnabled
@@ -270,6 +273,8 @@ final class AgentPaneMenuView: FlippedDrawnView {
     private let scroll = NSScrollView()
     private let content = FlippedView()
     var onPick: ((AgentPaneMenuItem) -> Void)?
+    /// The right-click menu of a row.
+    var rowMenu: ((AgentPaneMenuRow) -> NSMenu?)?
     static let maxHeight: CGFloat = 380
 
     /// `name` says which menu it is (`add`, `model`, `options`); the card's identifier is `aere.agentPane.menu`.
@@ -305,6 +310,7 @@ final class AgentPaneMenuView: FlippedDrawnView {
             if item.kind != .heading && item.kind != .note && item.kind != .meter {
                 row.target = self
                 row.action = #selector(rowPressed(_:))
+                row.itemMenu = { [weak self, weak row] in row.flatMap { self?.rowMenu?($0) } }
             }
             content.addSubview(row)
             return row

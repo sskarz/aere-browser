@@ -33,11 +33,34 @@ extension AgentPaneUnitTests {
 
         XCTAssertEqual(ProjectDeletion.deletedMessage(name: "Aere Site", keptCopies: 0), "Deleted Aere Site")
         XCTAssertEqual(ProjectDeletion.deletedMessage(name: "Aere Site", keptCopies: 2), "Deleted Aere Site · 2 copies kept")
-        XCTAssertEqual(ProjectDeletion.threadQuestion("t3", files: 0), "Delete t3? Its chat goes; its artifacts stay.")
-        XCTAssertTrue(ProjectDeletion.threadQuestion("t3", files: 1).hasSuffix(" Its uncommitted file is kept in ~/.aere/kept."))
-        XCTAssertTrue(ProjectDeletion.threadQuestion("t3", files: 4).hasSuffix(" Its 4 uncommitted files are kept in ~/.aere/kept."))
+        XCTAssertEqual(ProjectDeletion.threadQuestion("t3", agent: "Codex", loss: .work, files: 0),
+                       "Delete t3? Codex is working on it. Undo brings the chat back, but not this work. Its artifacts stay.")
+        XCTAssertEqual(ProjectDeletion.threadQuestion("t3", agent: "Codex", loss: .session, files: 1),
+                       "Delete t3? Codex has no saved session of it. Undo brings the chat back, but Codex starts over from a summary. "
+                           + "Its artifacts stay. Its uncommitted file is kept in ~/.aere/kept.")
+        XCTAssertTrue(ProjectDeletion.threadQuestion("t3", agent: "Codex", loss: .work, files: 4)
+            .hasSuffix(" Its 4 uncommitted files are kept in ~/.aere/kept."))
         XCTAssertEqual(ProjectDeletion.threadLabel(number: 3, title: "Fix export"), "t3 · Fix export")
         XCTAssertEqual(ProjectDeletion.threadLabel(number: nil, title: ""), "A thread")
+    }
+
+    /// (Managing things) The sheet comes only when Undo can't bring everything back, and says what that is.
+    func testAProjectIsAskedAboutOnlyWhenSomethingCantComeBack() {
+        XCTAssertFalse(deleteSummary(threads: 12, rules: 2, artifacts: (5, 100)).asks)
+        XCTAssertTrue(deleteSummary(working: 1).asks)
+        XCTAssertTrue(deleteSummary(copies: 1).asks, "its work folder")
+        var summary = deleteSummary()
+        summary.coordinatorWorks = true
+        XCTAssertTrue(summary.asks)
+        XCTAssertEqual(summary.workingWarning, "The coordinator is working. It'll be stopped.")
+        summary = deleteSummary(working: 2)
+        summary.coordinatorWorks = true
+        summary.unsaved = 1
+        XCTAssertEqual(summary.workingWarning, "The coordinator and 2 threads are working. They'll be stopped. "
+            + "1 chat's agent has no saved session: after Undo it starts over from a summary.")
+        XCTAssertEqual(summary.keeps.count, 2)
+        summary.keepers = [.antigravity]
+        XCTAssertEqual(summary.keeps.last, "Antigravity’s own copies of its chats")
     }
 
     func testTheKeptFolderIsNamedForTheProjectAndTheDay() {
@@ -94,7 +117,7 @@ extension AgentPaneUnitTests {
 
     func testAKeptCopyMovesAndGitStillFindsIt() async throws {
         let rig = try deleteCopyRig()
-        let files = await AgentWorktrees.uncommittedFileCount(in: rig.copy)
+        let files = await AgentCopyContents.check(rig.copy).files
         XCTAssertEqual(files, 2, "one changed file, one new")
         let entry = try XCTUnwrap(AgentWorktrees.entry(of: rig.copy, in: [rig.repo]))
         XCTAssertEqual(entry.deletingLastPathComponent().lastPathComponent, "worktrees")
@@ -106,28 +129,49 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(ProjectDeletion.keptPlaces[rig.copy.path], moved, "Show in Finder finds it")
         XCTAssertEqual(try String(contentsOf: moved.appendingPathComponent("NOTES.md"), encoding: .utf8), "new\n", "the work is kept")
         XCTAssertEqual(AgentWorktrees.entry(of: moved, in: [rig.repo])?.path, entry.path, "git's record points at the kept copy")
-        let stillThere = await AgentWorktrees.uncommittedFileCount(in: moved)
+        let stillThere = await AgentCopyContents.check(moved).files
         XCTAssertEqual(stillThere, 2, "git works in the kept copy")
     }
 
-    func testACopyNotKeptGoesWithItsRecordAndNothingElseIsTouched() throws {
+    /// (Review 5) A quit while a removed copy's files go leaves no half copy in the copies folder (where Saved copies
+    /// would list it as one with changes); the next launch finishes it.
+    func testARemovalCutShortByAQuitIsFinishedAtTheNextLaunch() async throws {
+        let rig = try deleteCopyRig()
+        ProjectDeletion.testStopsBeforeDeleting = true
+        defer { ProjectDeletion.testStopsBeforeDeleting = false }
+        let isGone = await ProjectDeletion.remove(worktree(rig))
+        XCTAssertTrue(isGone)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rig.copy.path), "it left the copies folder in one step")
+        let listed = await AgentSavedCopies.find(copies: rig.root, kept: rig.kept)
+        XCTAssertEqual(listed.map(\.url.path), [], "nothing half-deleted is listed")
+        let left = try FileManager.default.contentsOfDirectory(atPath: AgentWorktrees.removingFolder.path)
+        XCTAssertEqual(left.count, 1)
+
+        _ = await AgentWorktrees.sweepLeftoverCopies()
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: AgentWorktrees.removingFolder.path), [])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: rig.repo.appendingPathComponent("README.md").path), "the folder stays")
+    }
+
+    func testACopyNotKeptGoesWithItsRecordAndNothingElseIsTouched() async throws {
         let rig = try deleteCopyRig()
         let entry = try XCTUnwrap(AgentWorktrees.entry(of: rig.copy, in: [rig.repo]))
-        XCTAssertTrue(ProjectDeletion.remove(worktree(rig)))
+        let isGone = await ProjectDeletion.remove(worktree(rig))
+        XCTAssertTrue(isGone)
         XCTAssertFalse(FileManager.default.fileExists(atPath: rig.copy.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: entry.path), "git's record of it goes too")
         XCTAssertTrue(FileManager.default.fileExists(atPath: rig.repo.appendingPathComponent("README.md").path), "the folder stays")
         XCTAssertFalse(FileManager.default.fileExists(atPath: rig.kept.path))
 
         // Never anything outside Aere's copies.
-        XCTAssertFalse(ProjectDeletion.remove(.init(label: "", url: rig.repo, projects: [rig.repo], workplace: nil)))
+        let isRepoGone = await ProjectDeletion.remove(.init(label: "", url: rig.repo, projects: [rig.repo], workplace: nil))
+        XCTAssertFalse(isRepoGone)
         XCTAssertTrue(FileManager.default.fileExists(atPath: rig.repo.path))
         XCTAssertFalse(AgentWorktrees.isWorktreeFolder(rig.repo), "a repository isn't a worktree")
     }
 
     /// (Review H1) The agent rewrote its copy's `.git` file to name one of the person's folders: that folder is neither
     /// removed nor written to, whether the copy is kept or not.
-    func testACopysOwnGitFileIsNeverTrusted() throws {
+    func testACopysOwnGitFileIsNeverTrusted() async throws {
         for keep in [true, false] {
             let rig = try deleteCopyRig()
             let fm = FileManager.default
@@ -140,18 +184,20 @@ extension AgentPaneUnitTests {
             if keep {
                 XCTAssertNotNil(ProjectDeletion.move(worktree(rig), name: "Aere Site", date: Date()))
             } else {
-                XCTAssertTrue(ProjectDeletion.remove(worktree(rig)))
+                let isGone = await ProjectDeletion.remove(worktree(rig))
+        XCTAssertTrue(isGone)
             }
             XCTAssertEqual(try String(contentsOf: mine.appendingPathComponent("gitdir"), encoding: .utf8), "precious")
         }
     }
 
     /// Without a record in one of the project's repositories, or behind a link out of the copies folder, nothing happens.
-    func testAFolderThatIsntTheProjectsCopyIsLeftAlone() throws {
+    func testAFolderThatIsntTheProjectsCopyIsLeftAlone() async throws {
         let rig = try deleteCopyRig()
         let fm = FileManager.default
         let stranger = ProjectDeletion.Worktree(label: "", url: rig.copy, projects: [rig.root], workplace: nil)
-        XCTAssertFalse(ProjectDeletion.remove(stranger))
+        let isGone = await ProjectDeletion.remove(stranger)
+        XCTAssertFalse(isGone)
         XCTAssertNil(ProjectDeletion.move(stranger, name: "Aere Site", date: Date()))
         XCTAssertTrue(fm.fileExists(atPath: rig.copy.appendingPathComponent("NOTES.md").path))
 

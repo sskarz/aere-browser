@@ -26,6 +26,26 @@ final class ItemDeleteConfirmUnitTests: XCTestCase {
         XCTAssertEqual(boldPart(of: "Delete a4 · Why us? A pitch?"), "Delete a4 · Why us? A pitch?", "Nothing follows: all of it is the question")
     }
 
+    /// The question hangs on the window, above the section it was asked in: it still goes when that section shows something else
+    /// (the keys of another profile), also when the row itself was made again meanwhile.
+    func testAQuestionGoesWithTheSectionItWasAskedIn() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let section = NSView(), other = NSView(), row = NSView(), button = NSButton()
+        [section, other].forEach { window.contentView?.addSubview($0) }
+        section.addSubview(row)
+        row.addSubview(button)
+        var removed = 0
+        ItemDeleteConfirm.ask("Remove the key?", at: button) { removed += 1 }
+        ItemDeleteConfirm.withdraw(askedIn: other)
+        XCTAssertNotNil(ItemDeleteConfirm.last?.onDelete, "asked somewhere else")
+        row.removeFromSuperview()
+        ItemDeleteConfirm.withdraw(askedIn: section)
+        XCTAssertNil(ItemDeleteConfirm.last?.onDelete)
+        ItemDeleteConfirm.last?.confirm()
+        XCTAssertEqual(removed, 0)
+    }
+
     func testOnlyTheClickThatClosedTheQuestionAnswersIt() {
         XCTAssertTrue(ItemDeleteConfirm.isAnswer(clickAt: 5, closedAt: nil, isOpen: true))
         XCTAssertTrue(ItemDeleteConfirm.isAnswer(clickAt: 5, closedAt: 5, isOpen: false), "The popover closed itself first")

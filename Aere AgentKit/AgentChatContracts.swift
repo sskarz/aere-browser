@@ -543,6 +543,9 @@ public protocol AgentChatClient: AnyObject, Sendable {
     var events: AsyncStream<AgentChatEvent> { get }
     /// Starts the process and runs `initialize`.
     func start() async throws -> AgentChatAgentInfo
+    /// (2026-12-16) Starts it only to list or delete its sessions, with no chat: an agent that needs a sign-in to chat
+    /// (Codex) doesn't need one for that. Default: `start()`.
+    func startForSessions() async throws -> AgentChatAgentInfo
     /// ACP `session/new` (with `options.mcpServer`) / codex `thread/start`. Returns the agent's session id.
     func newSession(_ options: AgentChatSessionOptions) async throws -> String
     /// ACP `session/prompt` / codex `turn/start`. Returns when the turn ends (its events have been yielded).
@@ -583,6 +586,8 @@ public protocol AgentChatClient: AnyObject, Sendable {
 
 extension AgentChatClient {
     public var processIdentifier: Int32? { nil }
+
+    public func startForSessions() async throws -> AgentChatAgentInfo { try await start() }
 
     /// Clients without settings (test doubles) refuse every change.
     public func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption] {
@@ -634,6 +639,12 @@ nonisolated public enum AgentChatSessionParsing {
         let fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return fractional.date(from: text)
+    }
+
+    /// The cursor of a page with `sessions` on it: none after an empty page. (OpenCode gives one on every page, the last
+    /// included; the empty page after it ends the list.)
+    public static func cursor(_ raw: Any?, after sessions: [AgentChatSessionSummary]) -> String? {
+        sessions.isEmpty ? nil : cursor(raw)
     }
 
     /// A page cursor as the agent gave it, or nil (absent, empty, not text, too long).

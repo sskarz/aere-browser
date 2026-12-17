@@ -155,6 +155,13 @@ final class ArtifactCardRow: AgentPaneRowView {
         return line
     }
 
+    /// The menu every artifact card has (nil while it is being made, and once it is gone).
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let id = artifactCard?.artifact, look == "saved" || look == "updated",
+              let browser = window?.windowController as? BrowserWindowController else { return super.menu(for: event) }
+        return browser.artifactCardMenu(id, card: self)
+    }
+
     @objc private func pressed(_ sender: NSButton) {
         guard let card, let index = buttons.firstIndex(where: { $0 === sender }) else { return }
         onAction?(card, actions[index])

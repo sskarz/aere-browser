@@ -40,10 +40,13 @@ extension AgentSettingsE2ETests {
         _ = driver.pressElement(identifier: "aere.settings.agents.forgetClient.0", in: window)
         XCTAssertNotNil(consent.allowedClients[claude], "nothing is forgotten while agents are off")
 
-        // On: Forget takes the client out at once; the next connection would meet the card again.
+        // On: Forget… asks, then takes the client out; the next connection would meet the card again.
         AereSettings.shared.setAgentsEnabled(true)
         page.layoutSubtreeIfNeeded()
         press("aere.settings.agents.forgetClient.1", in: window)
+        XCTAssertNotNil(consent.allowedClients[codex], "it asks first")
+        XCTAssertEqual(ItemDeleteConfirm.last?.questionLabel.stringValue, "Forget Codex? Aere asks you again the next time it connects.")
+        ItemDeleteConfirm.last?.confirm()
         XCTAssertNil(consent.allowedClients[codex])
         XCTAssertNotNil(consent.allowedClients[claude])
         XCTAssertNotNil(AgentClientTokens.shared.entries.first { $0.clientID == codex },
@@ -58,8 +61,15 @@ extension AgentSettingsE2ETests {
         NotificationCenter.default.post(name: AereSettings.didChangeNotification, object: AereSettings.shared)
         XCTAssertEqual(agentValue("aere.settings.agents.allowedClient.1", in: window), zed)
 
+        // ⌫ on the row, then the button; the keyboard goes to the row that is left.
+        let row = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.allowedClientRow.0", in: window) as? KeyedItemView)
+        XCTAssertEqual(ItemMenuRule.problems(in: try XCTUnwrap(row.itemMenu?().build()), needs: [.delete]), [])
+        XCTAssertTrue(window.makeFirstResponder(row))
+        driver.pressKey("\u{7F}", keyCode: 51, in: window)
+        ItemDeleteConfirm.last?.confirm()
+        XCTAssertEqual((window.firstResponder as? KeyedItemView)?.itemID, zed)
         press("aere.settings.agents.forgetClient.0", in: window)
-        press("aere.settings.agents.forgetClient.0", in: window)
+        ItemDeleteConfirm.last?.confirm()
         XCTAssertTrue(consent.allowedClients.isEmpty, "\(consent.allowedClients)")
         XCTAssertTrue(isShown("aere.settings.agents.allowedClientsEmpty", in: window))
         XCTAssertNil(driver.findView(identifier: "aere.settings.agents.forgetClient.0", in: window))

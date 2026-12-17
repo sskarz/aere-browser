@@ -1,0 +1,62 @@
+//
+//  AgentSkillVersions.swift
+//  Aere Browser
+//
+//  (Managing things, part 5; review) Every text Aere ever wrote as one of its skills, as a SHA-256: Disconnect deletes a skill only
+//  while it says exactly what Aere wrote. One that was edited since goes to the Trash instead, and the person is told.
+//
+//  When a skill's text changes, add its new hash here (`AgentDisconnectUnitTests.testEverySkillTextAereWritesIsKnown` fails with it
+//  until then) and keep the old ones: copies from before are still in people's folders.
+//
+
+import Foundation
+
+nonisolated enum AgentSkillVersions {
+    /// By the skill's name. In the `aere` skill the path of its own command is "{path}".
+    static let shipped: [String: Set<String>] = [
+        "aere": [
+            "0709fecdacf39673aeb4ef47cb27e84b9e74c61fb43bb5ff68c7cb08849a5cdc",
+            "15db7e509e1dff8815aabc0872bdff4373f738f518f212029cd9910425f32162",
+        ],
+        "aere-projects": [
+            "b3ae8134d7e18fdc93612165bf31f39f13f09fa5965946ec99346bb1e7f3c9eb",
+            "a1edd6e66713592dbea5456f2cc95238b8088046534dd6f79ca853384f4b5fbf",
+            "2cd810a5828cf4fbfc051e2ba11a3424d129b949eca140817e7215ca87f97909",
+            "d660a794391e361e03a98ab79a4a5c46ff9ac70582de71ba378aa96e69e7130b",
+            "0fb37c7f41fc729a855f3439a87969b19a21e598c11a87ce3910d94d421f7269",
+            "aa32c8012ac75206d3eb49ee50e953f32db19892802239bb4c0f5a5eb74561a9",
+            "583ffbaa1b4bee1d655390d42d74dbf18dfa3d1a98fdea630a72b526dc5c0fc7",
+            "9a80bca5542d98ba9d889a8cbedc21622c533effd96029dd68bfc2e1b81b1bb3",
+            "3c8365b41f9999235ed7da28f157008534dbb3eef189494c3b83f681efed2ce5",
+            "70c190b99781f18f559292838997d79d9d48faa6cc3fbe9c3a99e7188e01de97",
+            "0b19c7dba75ccf7c4fe2f904d0a8e69d152a9eda891eb32ff1c7fb1409215a9d",
+            "4cf33777b67b3435385a97eb02a1e0d9407296ec12e0eb7b577ed5927ca216c7",
+            "f8882c5cd57b3ceee088e2af66b12f4e43469b584f7d0ff57300be8e10f83d38",  // PR 170: the person's own message
+        ],
+        "aere-artifacts": [
+            "2019799b6f84f69cdc51ccd4f207dcf46ad62050b971b97dbf12bf44bdb8146e",
+        ],
+    ]
+
+    static func hash(_ text: String, skill: String) -> String {
+        AgentConnectFiles.fingerprint(Data((skill == "aere" ? withoutPath(text) : text).utf8))
+    }
+
+    /// Whether `text` is one of the skill's texts as Aere wrote it.
+    static func isShipped(_ text: String, skill: String) -> Bool { shipped[skill]?.contains(hash(text, skill: skill)) == true }
+
+    /// Whether `text` is the `aere` command Aere puts beside its skill, with any key and any helper.
+    static func isShippedCommand(_ text: String) -> Bool {
+        guard let key = text.range(of: "AERE_CLIENT_TOKEN='"), let run = text.range(of: "' exec '", range: key.upperBound..<text.endIndex),
+              let end = text.range(of: "' \"$@\"", range: run.upperBound..<text.endIndex) else { return false }
+        let helper = text[run.upperBound..<end.lowerBound].replacingOccurrences(of: "'\\''", with: "'")
+        return text == AgentConnectSkill.wrapper(helperPath: helper, token: String(text[key.upperBound..<run.lowerBound]))
+    }
+
+    /// "run `/Users/…/.agents/skills/aere/aere` (quote the path": the path is another one in every home folder.
+    private static func withoutPath(_ text: String) -> String {
+        guard let start = text.range(of: "command: run `"), let end = text.range(of: "`", range: start.upperBound..<text.endIndex) else { return text }
+        let path = text[start.upperBound..<end.lowerBound]
+        return path.hasSuffix("/aere") ? text.replacingCharacters(in: start.upperBound..<end.lowerBound, with: "{path}") : text
+    }
+}

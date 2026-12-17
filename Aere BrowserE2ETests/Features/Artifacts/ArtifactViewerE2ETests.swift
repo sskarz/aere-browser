@@ -11,8 +11,6 @@ final class ArtifactViewerE2ETests: AereE2ETestCase {
         try super.setUpWithError()
         addTeardownBlock {
             MainActor.assumeIsolated {
-                BrowserWindowController.testArtifactDeleteAnswer = nil
-                BrowserWindowController.lastArtifactDeleteConfirm = nil
                 ArtifactDeletion.resetForTests()
             }
         }
@@ -81,18 +79,18 @@ final class ArtifactViewerE2ETests: AereE2ETestCase {
         XCTAssertEqual(browser.workspace.items[tab.id]?.displayTitle, "Plans")
     }
 
-    func testDeletingAsksHidesAndUndoes() async throws {
+    /// (Managing things) At once, with Undo and no question. Its menus are in the standard order, with Rename.
+    func testDeletingHidesAndUndoes() async throws {
         let browser = try browser
         let artifact = try await makeArtifact(browser)
         browser.openArtifactTab(artifact.id)
         let tab = try XCTUnwrap(browser.selectedTab as? ArtifactTab)
         let viewer = try XCTUnwrap(tab.viewer)
 
-        browser.deleteArtifactAsking(artifact.id)
-        let confirm = try XCTUnwrap(BrowserWindowController.lastArtifactDeleteConfirm)
-        XCTAssertEqual(confirm.questionLabel.stringValue, "Delete a1 · Pricing page?")
-        XCTAssertNotNil(AereArtifacts.artifact(artifact.id), "nothing goes before Delete is pressed")
-        confirm.confirm()
+        let more = try XCTUnwrap(viewer.moreMenu())
+        XCTAssertEqual(more.items.map(\.title).filter { !$0.isEmpty }, ["Duplicate", "Rename…", "Delete Artifact"])
+        XCTAssertEqual(ItemMenuRule.problems(in: more, needs: [.rename, .delete]), [])
+        try press("aere.menu.artifact.delete", in: more)
         XCTAssertNil(AereArtifacts.artifact(artifact.id))
         XCTAssertEqual(viewer.message, "This artifact was deleted")
         XCTAssertFalse(viewer.messageCloseButton.isHidden)
@@ -103,8 +101,7 @@ final class ArtifactViewerE2ETests: AereE2ETestCase {
         XCTAssertEqual(viewer.version, 1)
 
         ItemUndo.seconds = 0.1
-        BrowserWindowController.testArtifactDeleteAnswer = true
-        browser.deleteArtifactAsking(artifact.id)
+        browser.deleteArtifact(artifact.id)
         let gone = await waitUntil { AereArtifacts.all[artifact.id] == nil }
         XCTAssertTrue(gone)
         XCTAssertEqual(viewer.message, "This artifact was deleted")

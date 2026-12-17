@@ -609,12 +609,12 @@ final class AereAppController {
         AppSignInCenter.shared.cancelAll()
         // (Agent experience PR C) Deletes still in their 8 s of Undo are final, before the store closes.
         ArtifactDeletion.finishAllForQuit()
+        // (2026-12-16) Deleted chats still in their Undo time are forgotten now; their agents are asked at the next launch.
+        AgentChatRemoval.finishAllForQuit()
         endAgentsForTermination()
         // (Agent experience PR B) Deletes still in their 8 s Undo become final before the store closes: after the agents
         // ended (nothing writes in their copies any more), and waited for (their files go on background queues).
         ProjectDeletion.finishAll()
-        // (2026-12-16) Deleted chats still in their Undo time are forgotten now; their agents are asked at the next launch.
-        AgentChatRemoval.finishAllForQuit()
         ProjectChatStore.flushNow()
         ProjectInbox.flushNow()
         engine.downloads.prepareForTermination()

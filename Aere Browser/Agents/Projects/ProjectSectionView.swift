@@ -27,20 +27,10 @@ import SwiftUI
 
 final class ProjectSectionView: FlippedView {
     private(set) var model: ProjectSectionModel?
-    var onOpenThread: ((ObjectIdentifier) -> Void)?
-    var onSelectTab: ((UUID) -> Void)?
-    var onCloseTab: ((UUID) -> Void)?
-    var onNewThread: ((NSView) -> Void)?
-    var onInbox: ((NSView) -> Void)?
-    var onFolder: (() -> Void)?
     /// (Flip side) The switch at the top was pressed.
     var onPickSide: ((ProjectSide) -> Void)?
-    /// (Front door) The first-run card's agent buttons, and its "no agent is ready" line (opens Settings ▸ AI Agents).
-    var onStartAgent: ((AgentPaneAgentKind) -> Void)?
-    var onSetUpAgent: (() -> Void)?
     /// (Flip side) The answer card's button (Tabs side): the thread waiting on the person.
     var onAnswer: ((ObjectIdentifier) -> Void)?
-    var threadMenu: ((ObjectIdentifier) -> NSMenu?)?
     /// (PR 3) The Agents side's lists.
     var onNewChat: (() -> Void)?
     var onNewProject: (() -> Void)?
@@ -49,16 +39,13 @@ final class ProjectSectionView: FlippedView {
     /// The open project's ··· button.
     var onProjectMore: ((UUID, NSView) -> Void)?
     var onOpenChat: ((ProjectSectionModel.ChatRow) -> Void)?
-    /// (2026-12-16) A Chats row's right-click menu (Open / Close / Delete…), with the row to show a confirm on.
+    /// (2026-12-16) A Chats row's right-click menu, with the row to show a question on.
     var chatMenu: ((ProjectSectionModel.ChatRow, NSView) -> NSMenu?)?
+    /// What a double-click does on a project's or a chat's row.
+    var keys: ((SidebarMenuTarget) -> ItemRowKeys)?
     var onArchived: ((NSView) -> Void)?
 
     let sideSwitch = ProjectSideSwitch()
-    private let folderButton = NSButton(title: "", target: nil, action: nil)
-    let inboxButton = ScribbleNSButton(frame: .zero)
-    let newThreadButton = ScribbleIconButton(glyph: .plus, identifier: "aere.project.newThread", label: "New Thread")
-    private let threadsLabel = ProjectSectionView.smallCaps("THREADS")
-    private let finishedLabel = ProjectSectionView.smallCaps("FINISHED")
     private let projectsLabel = ProjectSectionView.smallCaps("PROJECTS")
     private let chatsLabel = ProjectSectionView.smallCaps("CHATS")
     private let chatsEmpty = ScribbleLabels.body("Chats outside projects show up here.", size: 11.5)
@@ -66,14 +53,12 @@ final class ProjectSectionView: FlippedView {
     /// (Beta 34 fix) No key beside it: it showed ⌘N, which opens a new window (ManagedItems gap "New chat ⌘N" label).
     let newChatRow = AgentsSideRowView(leading: .plus, title: "New chat", identifier: "aere.agents.newChat")
     let newProjectButton = ScribbleIconButton(glyph: .plus, identifier: "aere.agents.newProject", label: "New Project")
-    let firstRunCard = ProjectFirstRunCard()
     let answerCard = ProjectAnswerCard()
     private(set) var projectRows: [AgentsSideRowView] = []
     private(set) var chatRows: [AgentsSideRowView] = []
     private(set) var archivedRow: AgentsSideRowView?
-    /// (#1960) Whether the "Needs you" pill shows: only while something waits (count > 0). Its fade, if one runs.
-    private(set) var showsInbox = false
-    private var inboxRun: AereMotion.Run?
+    /// What changed while a row's name is typed over: shown when the name is in (the row would be made again under it).
+    private var waiting: ProjectSectionModel?
     /// The height the section needs at the width it was last laid out at.
     private(set) var preferredHeight: CGFloat = 0
 
@@ -87,44 +72,18 @@ final class ProjectSectionView: FlippedView {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         sideSwitch.onPick = { [weak self] side in self?.onPickSide?(side) }
-        folderButton.isBordered = false
-        folderButton.font = AereTheme.nsBodyFont(size: 11.5)
-        folderButton.contentTintColor = AereTheme.Swatch.inkSecondary.nsColor
-        folderButton.alignment = .left
-        folderButton.lineBreakMode = .byTruncatingMiddle
-        folderButton.target = self
-        folderButton.action = #selector(folderPressed)
-        folderButton.setAccessibilityIdentifier("aere.project.folder")
-        folderButton.identifier = NSUserInterfaceItemIdentifier("aere.project.folder")
-        folderButton.toolTip = "Show the project's folder in Finder"
-        inboxButton.title = "Needs you"
-        inboxButton.titleSize = 11.5
-        inboxButton.style = .primary
-        inboxButton.faceSwatch = .accent
-        inboxButton.labelSwatch = .onInk
-        inboxButton.isHidden = true
-        inboxButton.target = self
-        inboxButton.action = #selector(inboxPressed)
-        ScribbleLabels.identify(inboxButton, "aere.project.inbox", label: "What needs you")
-        inboxButton.toolTip = "What needs you in this project"
-        newThreadButton.target = self
-        newThreadButton.action = #selector(newThreadPressed)
-        newThreadButton.toolTip = "New thread in this project"
         newProjectButton.target = self
         newProjectButton.action = #selector(newProjectPressed)
         newProjectButton.toolTip = "New project"
         newChatRow.onSelect = { [weak self] in self?.onNewChat?() }
         newChatRow.toolTip = "A new chat outside projects"
-        firstRunCard.onStart = { [weak self] kind in self?.onStartAgent?(kind) }
-        firstRunCard.onSetUp = { [weak self] in self?.onSetUpAgent?() }
         answerCard.onAnswer = { [weak self] in
             guard let key = self?.model?.attention?.chat else { return }
             self?.onAnswer?(key)
         }
         chatsEmpty.identifier = NSUserInterfaceItemIdentifier("aere.agents.chatsEmpty")
         projectsEmpty.identifier = NSUserInterfaceItemIdentifier("aere.agents.projectsEmpty")
-        [sideSwitch, newChatRow, projectsLabel, newProjectButton, projectsEmpty, chatsLabel, chatsEmpty, folderButton, inboxButton,
-         newThreadButton, threadsLabel, finishedLabel, firstRunCard, answerCard]
+        [sideSwitch, newChatRow, projectsLabel, newProjectButton, projectsEmpty, chatsLabel, chatsEmpty, answerCard]
             .forEach(addSubview)
     }
 
@@ -148,76 +107,50 @@ final class ProjectSectionView: FlippedView {
     // MARK: Content
 
     func apply(_ model: ProjectSectionModel?) {
+        waiting = nil
         guard model != self.model else { return }
+        if let model, model.side == self.model?.side, chatRows.contains(where: \.isRenaming) {
+            waiting = model
+            return
+        }
         let rebuildsRows = model?.threads != self.model?.threads
             || model?.side != self.model?.side || model?.projects != self.model?.projects || model?.chats != self.model?.chats
             || model?.finished != self.model?.finished || model?.archivedCount != self.model?.archivedCount
-        // Another project (a Space switch) shows its own state at once: no fade carried over from the last one.
-        let sameProject = model?.spaceID == self.model?.spaceID && model?.side == self.model?.side
         self.model = model
         isHidden = model == nil
         guard let model else {
             preferredHeight = 0
-            // A later project starts with no pill (no fade left over from this one).
-            inboxRun?.finish()
-            showsInbox = false
-            inboxButton.isEnabled = false
-            inboxButton.isHidden = true
-            inboxButton.layer?.opacity = 1
             return
         }
         sideSwitch.apply(side: model.side, attention: model.waitingCount)
-        folderButton.title = model.folderMissing ? "A folder isn't there any more. Change it in Folders…." : model.folderLine
-        folderButton.toolTip = model.folderLine.contains(" folders") || model.folderLine.hasPrefix("No folder")
-            ? "The project's folders" : "Show the project's folder in Finder"
-        // (#1960) Nothing waiting: no pill at all.
-        if model.inboxCount > 0 { inboxButton.title = "Needs you · \(model.inboxCount)" }
-        inboxButton.setAccessibilityValue(String(model.inboxCount))
-        // (Flip side) Only on the Agents side, with a project open: on the Tabs side the switch carries the count.
-        // (PR 97 review) No pill under the project: its row carries the count, the threads panel the rest.
-        setInboxShown(false, animated: sameProject)
-        threadsLabel.stringValue = ""
-        let working = model.workingCount > 0 ? " · \(model.workingCount) WORKING" : ""
-        threadsLabel.attributedStringValue = NSAttributedString(string: "THREADS" + working, attributes: [
-            .font: AereTheme.nsBodyFont(size: 10.5, weight: .heavy), .kern: 0.8,
-            .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
-        ])
-        firstRunCard.apply(kinds: model.agentKinds)
         answerCard.apply(model.side == .tabs ? model.attention : nil)
         if rebuildsRows { rebuild() }
         needsLayout = true
     }
 
-    /// Shows or hides the pill with a short fade (AereMotion: instant when motion is off). Only the pill fades; the
-    /// header's other parts keep their places, so nothing below moves.
-    private func setInboxShown(_ shown: Bool, animated: Bool) {
-        guard shown != showsInbox else { return }
-        showsInbox = shown
-        // Fading out, it's no longer something to press (its menu would say nothing needed you).
-        inboxButton.isEnabled = shown
-        let from = inboxButton.isHidden ? Float(0) : (inboxButton.layer?.presentation()?.opacity ?? inboxButton.layer?.opacity ?? 1)
-        inboxRun?.finish()
-        inboxRun = nil
-        inboxButton.isHidden = false
-        guard animated, let plan = AereMotion.plan(.sidebarRows, window: window) else {
-            inboxButton.isHidden = !shown
-            inboxButton.layer?.opacity = 1
-            return
+    // MARK: Rows by what they are (menus and keys)
+
+    /// The projects and chats with a row, from top to bottom.
+    var targets: [SidebarMenuTarget] {
+        guard let model, model.side == .agents, !isHiddenOrHasHiddenAncestor else { return [] }
+        return model.projects.map { .project($0.id) } + model.chats.map { .chat($0.key) }
+    }
+
+    var selectedTarget: SidebarMenuTarget? {
+        guard let model, model.side == .agents else { return nil }
+        return model.projects.first(where: \.isOpen).map { .project($0.id) } ?? model.chats.first(where: \.isSelected).map { .chat($0.key) }
+    }
+
+    func chat(_ key: String) -> ProjectSectionModel.ChatRow? { model?.chats.first { $0.key == key } }
+
+    func row(for target: SidebarMenuTarget) -> AgentsSideRowView? {
+        let row: AgentsSideRowView?
+        switch target {
+        case .project(let id): row = model?.projects.firstIndex { $0.id == id }.flatMap { projectRows.indices.contains($0) ? projectRows[$0] : nil }
+        case .chat(let key): row = model?.chats.firstIndex { $0.key == key }.flatMap { chatRows.indices.contains($0) ? chatRows[$0] : nil }
+        case .item, .space, .extensionAction: row = nil
         }
-        inboxButton.wantsLayer = true
-        guard let layer = inboxButton.layer else {
-            inboxButton.isHidden = !shown
-            return
-        }
-        let step = AereMotion.Step(layer: layer, keyPath: "opacity", from: from, to: Float(shown ? 1 : 0))
-        inboxRun = AereMotion.start(.sidebarRows, plan: plan, steps: [step]) { [weak self] in
-            guard let self else { return }
-            self.inboxRun = nil
-            if !self.showsInbox {
-                self.inboxButton.isHidden = true
-                self.inboxButton.layer?.opacity = 1
-            }
-        }
+        return row
     }
 
     private func rebuild() {
@@ -238,6 +171,7 @@ final class ProjectSectionView: FlippedView {
             let id = project.id
             row.onSelect = { [weak self] in self?.onOpenProject?(id) }
             row.menuProvider = { [weak self] in self?.projectMenu?(id) }
+            row.keysProvider = { [weak self] in self?.keys?(.project(id)) ?? ItemRowKeys() }
             row.onMore = { [weak self] button in self?.onProjectMore?(id, button) }
             addSubview(row)
             projectRows.append(row)
@@ -261,6 +195,12 @@ final class ProjectSectionView: FlippedView {
                 guard let row else { return nil }
                 return self?.chatMenu?(chat, row)
             }
+            let key = chat.key
+            row.keysProvider = { [weak self] in self?.keys?(.chat(key)) ?? ItemRowKeys() }
+            row.onRenameEnd = { [weak self] in
+                guard let self, let waiting = self.waiting else { return }
+                self.apply(waiting)
+            }
             addSubview(row)
             chatRows.append(row)
         }
@@ -283,19 +223,9 @@ final class ProjectSectionView: FlippedView {
             answerCard.frame = NSRect(x: 0, y: y, width: width, height: ProjectAnswerCard.height)
             y += ProjectAnswerCard.height + 4
         }
-        let open = agents && model.spaceID != nil
-        let empty = open && model.threads.isEmpty
         for view in [newChatRow, projectsLabel, newProjectButton, chatsLabel] as [NSView] { view.isHidden = !agents }
         projectsEmpty.isHidden = !agents || !model.projects.isEmpty
         chatsEmpty.isHidden = !agents || !model.chats.isEmpty
-        _ = open
-        folderButton.isHidden = true
-        newThreadButton.isHidden = true
-        threadsLabel.isHidden = true
-        finishedLabel.isHidden = true
-        firstRunCard.isHidden = true
-        _ = empty
-        if !open { inboxButton.isHidden = true }
         guard agents else {
             preferredHeight = y
             return y
@@ -344,9 +274,6 @@ final class ProjectSectionView: FlippedView {
 
     // MARK: Actions
 
-    @objc private func folderPressed() { onFolder?() }
-    @objc private func inboxPressed() { onInbox?(inboxButton) }
-    @objc private func newThreadPressed() { onNewThread?(newThreadButton) }
     @objc private func newProjectPressed() { onNewProject?() }
 }
 

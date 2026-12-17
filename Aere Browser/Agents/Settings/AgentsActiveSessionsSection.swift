@@ -15,6 +15,7 @@
 //    `aere.settings.agents.sessionFolders.<n>`      the granted upload folders (value = their paths, one per line)
 //    `aere.settings.agents.sessionAddFolder.<n>`    "Add Upload Folder…": an NSOpenPanel for folders (test hook
 //                                                   `AgentSettingsHooks.chooseUploadFolder`; never a panel under tests)
+//    `aere.settings.agents.sessionRow.<n>`          the row: a right-click has all of these, ⌫ is Revoke
 //    `aere.settings.agents.sessionRevoke.<n>`       takes back run and every upload folder of that session
 //    `aere.settings.agents.runCard`                 `runAllow` / `runCancel`, guarded for `AgentSettingsHooks.answerDelay`
 //    `aere.settings.agents.sessionProblem`          a folder that couldn't be granted, or a session that ended meanwhile
@@ -28,20 +29,22 @@ final class AgentsActiveSessionsSection: AgentsSectionView {
 
     private final class Row {
         let session: AgentSessionID
+        let view: KeyedItemView
         let name: AgentsValueLabel
         let folders: AgentsValueLabel
         let run: ScribbleNSButton
         let addFolder: ScribbleNSButton
         let revoke: ScribbleNSButton
-        init(session: AgentSessionID, name: AgentsValueLabel, folders: AgentsValueLabel, run: ScribbleNSButton,
+        init(session: AgentSessionID, view: KeyedItemView, name: AgentsValueLabel, folders: AgentsValueLabel, run: ScribbleNSButton,
              addFolder: ScribbleNSButton, revoke: ScribbleNSButton) {
-            self.session = session; self.name = name; self.folders = folders; self.run = run
+            self.session = session; self.view = view; self.name = name; self.folders = folders; self.run = run
             self.addFolder = addFolder; self.revoke = revoke
         }
         var views: [NSView] { [name, folders, run, addFolder, revoke] }
     }
 
     private var rows: [Row] = []
+    private let keyed = KeyedItemList(markIdentifier: "aere.settings.agents.sessionFocusMark")
     let emptyLabel = ScribbleLabels.body("No agent is connected right now.", size: 12, swatch: .inkSecondary)
     let noteLabel = ScribbleLabels.body("Run lets an agent execute its own JavaScript in its tabs (it can then press or fill "
                                         + "anything on a site it may act on). Upload folders are the only places it may "
@@ -99,11 +102,20 @@ final class AgentsActiveSessionsSection: AgentsSectionView {
     // MARK: Rows
 
     func render() {
-        rows.forEach { $0.views.forEach { $0.removeFromSuperview() } }
-        rows = []
         let list = sessions
         if let pending = pendingRunSession, !list.contains(where: { $0.id == pending }) { cancelRun() }
         emptyLabel.isHidden = !list.isEmpty
+        keyed.update {
+            rows.forEach { $0.view.removeFromSuperview() }
+            rows = []
+            makeRows(list)
+            return rows.map(\.view)
+        }
+        AgentsLayout.setControls(in: self, enabled: agentsOn)
+        relayout()
+    }
+
+    private func makeRows(_ list: [any AgentSessionContext]) {
         for (index, session) in list.enumerated() {
             let name = AgentsLayout.valueLabel(session.agent.displayName, size: 13, swatch: .ink, weight: .medium)
             AgentsLayout.expose(name, "aere.settings.agents.session.\(index)", value: session.id.rawValue)
@@ -126,19 +138,38 @@ final class AgentsActiveSessionsSection: AgentsSectionView {
                                                target: self, action: #selector(revokePressed(_:)))
             revoke.tag = index
             revoke.isHidden = !runOn && folderURLs.isEmpty
-            let row = Row(session: session.id, name: name, folders: folders, run: run, addFolder: add, revoke: revoke)
-            row.views.forEach(addSubview)
+            let id = session.id
+            let view = KeyedItemView(itemID: id.rawValue)
+            ScribbleLabels.identify(view, "aere.settings.agents.sessionRow.\(index)", label: session.agent.displayName)
+            if !revoke.isHidden { view.onDelete = { [weak self] in self?.revokeAll(id) } }
+            view.itemMenu = { [weak self] in self?.rowMenu(id) ?? ItemMenu() }
+            let row = Row(session: id, view: view, name: name, folders: folders, run: run, addFolder: add, revoke: revoke)
+            row.views.forEach(view.addSubview)
+            addSubview(view)
             rows.append(row)
         }
-        AgentsLayout.setControls(in: self, enabled: agentsOn)
-        relayout()
     }
 
-    private func row(_ sender: NSButton) -> Row? {
-        guard agentsOn, rows.indices.contains(sender.tag) else { return nil }
-        let row = rows[sender.tag]
-        guard isOpen(row.session) else { sessionEnded(); return nil }
-        return row
+    private func rowMenu(_ id: AgentSessionID) -> ItemMenu {
+        guard agentsOn, isOpen(id) else { return ItemMenu() }
+        let runOn = AgentSafety.isRunAllowed(for: id)
+        var menu = ItemMenu(own: [
+            .action(.init(runOn ? "Stop run" : "Allow run…", "aere.menu.agentSession.run") { [weak self] in self?.toggleRun(id) }),
+            .action(.init("Add Upload Folder…", "aere.menu.agentSession.addFolder") { [weak self] in self?.addFolder(id) }),
+        ])
+        if runOn || !AgentSafety.uploadFolders(forSession: id).isEmpty {
+            menu.delete = [.init("Revoke", "aere.menu.agentSession.revoke") { [weak self] in self?.revokeAll(id) }]
+        }
+        return menu
+    }
+
+    private func session(_ sender: NSButton) -> AgentSessionID? { rows.indices.contains(sender.tag) ? rows[sender.tag].session : nil }
+
+    /// Agents are on and the session is still open; says so when it isn't.
+    private func canChange(_ id: AgentSessionID) -> Bool {
+        guard agentsOn else { return false }
+        guard isOpen(id) else { sessionEnded(); return false }
+        return true
     }
 
     private func sessionEnded() {
@@ -146,19 +177,21 @@ final class AgentsActiveSessionsSection: AgentsSectionView {
         render()
     }
 
-    @objc private func runPressed(_ sender: NSButton) {
-        guard let row = row(sender) else { return }
+    @objc private func runPressed(_ sender: NSButton) { session(sender).map(toggleRun) }
+
+    private func toggleRun(_ session: AgentSessionID) {
+        guard canChange(session) else { return }
         problem.message = nil
-        if AgentSafety.isRunAllowed(for: row.session) {
+        if AgentSafety.isRunAllowed(for: session) {
             // Taking a permission back is always safe: at once.
-            AgentSafety.setRunAllowed(false, for: row.session)
+            AgentSafety.setRunAllowed(false, for: session)
             render()
             return
         }
         // Giving it asks first, on a guarded card (a stale double click can't allow it).
-        guard runCard.isHidden || pendingRunSession != row.session else { return }
-        pendingRunSession = row.session
-        let name = AgentSessionDirectory.session(row.session)?.agent.displayName ?? "this agent"
+        guard runCard.isHidden || pendingRunSession != session else { return }
+        pendingRunSession = session
+        let name = AgentSessionDirectory.session(session)?.agent.displayName ?? "this agent"
         runCard.titleLabel.stringValue = "Let \(name) run its own JavaScript?"
         runCard.bodyLabel.stringValue = "It runs in the agent's tabs, only on sites you let it act on, until this session ends. "
             + "It can press or fill anything there, including fields agents are otherwise kept out of."
@@ -182,10 +215,11 @@ final class AgentsActiveSessionsSection: AgentsSectionView {
         relayout()
     }
 
-    @objc private func addFolderPressed(_ sender: NSButton) {
-        guard let row = row(sender) else { return }
+    @objc private func addFolderPressed(_ sender: NSButton) { session(sender).map(addFolder) }
+
+    private func addFolder(_ session: AgentSessionID) {
+        guard canChange(session) else { return }
         problem.message = nil
-        let session = row.session
         chooseFolder(for: session) { [weak self] url in
             guard let self, let url else { return }
             guard self.agentsOn, self.isOpen(session) else { return self.sessionEnded() }
@@ -219,12 +253,14 @@ final class AgentsActiveSessionsSection: AgentsSectionView {
         }
     }
 
-    @objc private func revokePressed(_ sender: NSButton) {
-        guard let row = row(sender) else { return }
+    @objc private func revokePressed(_ sender: NSButton) { session(sender).map(revokeAll) }
+
+    private func revokeAll(_ session: AgentSessionID) {
+        guard canChange(session) else { return }
         problem.message = nil
-        AgentSafety.setRunAllowed(false, for: row.session)
-        AgentSafety.revokeUploadFolders(for: row.session)
-        if pendingRunSession == row.session { cancelRun() }
+        AgentSafety.setRunAllowed(false, for: session)
+        AgentSafety.revokeUploadFolders(for: session)
+        if pendingRunSession == session { cancelRun() }
         render()
     }
 
@@ -251,6 +287,7 @@ final class AgentsActiveSessionsSection: AgentsSectionView {
             y += height + 6
         }
         for row in rows {
+            let top = y
             let run = row.run.intrinsicContentSize
             let add = row.addFolder.intrinsicContentSize
             let revoke = row.revoke.isHidden ? .zero : row.revoke.intrinsicContentSize
@@ -267,7 +304,10 @@ final class AgentsActiveSessionsSection: AgentsSectionView {
             }
             y += max(run.height, add.height) + 4
             let foldersHeight = max(AgentsLayout.height(of: row.folders, width: width - 12), 14)
-            if apply { row.folders.frame = NSRect(x: 12, y: y, width: width - 12, height: foldersHeight) }
+            if apply {
+                row.folders.frame = NSRect(x: 12, y: y, width: width - 12, height: foldersHeight)
+                row.view.cover(NSRect(x: 0, y: top, width: width, height: y + foldersHeight - top))
+            }
             y += foldersHeight + 8
         }
         let problemHeight = problem.height(forWidth: width)

@@ -245,36 +245,58 @@ nonisolated struct AgentConnectTOML {
         return line
     }
 
-    /// The value text of `key = value` (comment stripped), joined across the lines of a multi-line array.
+    /// The value text of `key = value` (comments stripped), joined across the lines of a multi-line array or string. A bracket
+    /// inside a string, a `"""` one too, opens nothing.
     static func valueText(startingAt index: Int, in document: Document, limit: Int) -> (text: String, lineCount: Int) {
         let line = document.lines[index].text
         guard let equals = line.firstIndex(of: "=") else { return ("", 1) }
-        var text = stripComment(String(line[line.index(after: equals)...]))
-        var count = 1
-        func depth(_ s: String) -> Int {
-            var d = 0
-            var quote: Character? = nil
-            var k = s.startIndex
-            while k < s.endIndex {
-                let c = s[k]
-                if let q = quote {
-                    if q == "\"", c == "\\" { k = s.index(after: k); if k < s.endIndex { k = s.index(after: k) }; continue }
-                    if c == q { quote = nil }
+        var text = ""
+        var depth = 0
+        var multiline: Character?   // the quote of an open """ or '''
+        func read(_ part: String) {
+            let chars = Array(part)
+            var quote: Character?
+            var k = 0
+            while k < chars.count {
+                let c = chars[k]
+                func isTriple() -> Bool { k + 2 < chars.count && chars[k + 1] == c && chars[k + 2] == c }
+                if let open = multiline ?? quote {
+                    if open == "\"", c == "\\", k + 1 < chars.count {
+                        text += String(chars[k...(k + 1)])
+                        k += 2
+                        continue
+                    }
+                    if multiline != nil, c == open, isTriple() {
+                        multiline = nil
+                        text += String(chars[k...(k + 2)])
+                        k += 3
+                        continue
+                    }
+                    if multiline == nil, c == open { quote = nil }
                 } else if c == "\"" || c == "'" {
+                    if isTriple() {
+                        multiline = c
+                        text += String(chars[k...(k + 2)])
+                        k += 3
+                        continue
+                    }
                     quote = c
+                } else if c == "#" {
+                    return
                 } else if c == "[" {
-                    d += 1
+                    depth += 1
                 } else if c == "]" {
-                    d -= 1
+                    depth -= 1
                 }
-                k = s.index(after: k)
+                text.append(c)
+                k += 1
             }
-            return d
         }
-        var open = depth(text)
-        while open > 0, index + count < limit {
-            text += " " + stripComment(document.lines[index + count].text)
-            open = depth(text)
+        read(String(line[line.index(after: equals)...]))
+        var count = 1
+        while depth > 0 || multiline != nil, index + count < limit {
+            text += multiline == nil ? " " : "\n"
+            read(document.lines[index + count].text)
             count += 1
         }
         return (text, count)

@@ -92,3 +92,59 @@ extension AgentPaneUnitTests {
         await old.close()
     }
 }
+
+/// (2026-12-16, a check against the real programs) Codex lists and deletes its threads signed out; OpenCode gives a cursor
+/// on every page.
+extension AgentPaneUnitTests {
+    private func writeSessions(_ ids: [String], to store: String) throws {
+        let sessions = ids.enumerated().map { index, id in
+            ["id": id, "cwd": "/tmp", "title": "Chat \(id)", "updatedAt": 1_700_000_000 + index, "turns": []] as [String: Any]
+        }
+        try JSONSerialization.data(withJSONObject: ["sessions": sessions]).write(to: URL(fileURLWithPath: store))
+    }
+
+    /// Signed out, a start only to delete gets as far as the delete, and the thread goes; a chat's start still says
+    /// "not signed in".
+    func testASignedOutCodexStillDeletesItsThreads() async throws {
+        let scratch = try makeScratch()
+        let store = scratch.folder.appendingPathComponent("sessions.json").path
+        try writeSessions(["thr-a", "thr-b"], to: store)
+        let launch = try fakeLaunch(codex: true, ["--auth-required", "--sessions", store], scratch: scratch)
+
+        let chat = CodexAppServerClient(launch: launch)
+        do {
+            _ = try await chat.start()
+            XCTFail("a chat needs a sign-in")
+        } catch {
+            guard case .notSignedIn? = error as? AgentChatError else { return XCTFail("\(error)") }
+        }
+        await chat.close()
+
+        // Through the wrapper the launcher hands out, as `AgentChatRemoval.deleteFromAgent` gets it.
+        let deleter = AgentPaneDeferredClient { .init(client: CodexAppServerClient(launch: launch), cleanup: {}) }
+        let info = try await deleter.startForSessions()
+        XCTAssertTrue(info.canDeleteSessions)
+        try await deleter.deleteSession("thr-a")
+        let left = try await deleter.listSessions(cursor: nil).sessions.map(\.id)
+        XCTAssertEqual(left, ["thr-b"])
+        await deleter.close()
+    }
+
+    /// An agent that gives a cursor with every page: the first empty page ends the list.
+    func testAnEmptyPageEndsTheList() async throws {
+        let scratch = try makeScratch()
+        let store = scratch.folder.appendingPathComponent("sessions.json").path
+        try writeSessions(["s-1", "s-2"], to: store)
+        let launch = try fakeLaunch(["--sessions", store, "--page-size", "2", "--always-cursor"], scratch: scratch)
+        let client = ACPClient(launch: launch)
+        _ = try await client.start()
+        let first = try await client.listSessions(cursor: nil)
+        XCTAssertEqual(first.sessions.count, 2)
+        let cursor = try XCTUnwrap(first.nextCursor, "it says there may be more")
+        let last = try await client.listSessions(cursor: cursor)
+        XCTAssertEqual(last.sessions, [])
+        XCTAssertNil(last.nextCursor, "nothing more is asked")
+        await client.close()
+        XCTAssertNil(AgentChatSessionParsing.cursor("3", after: []))
+    }
+}

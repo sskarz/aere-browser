@@ -155,6 +155,8 @@ final class ProjectSheetView: FlippedDrawnView, NSTextFieldDelegate {
     let dropZone = ProjectSheetDropZone(frame: .zero)
     var addFolderButton: ProjectTextLinkButton { dropZone.addButton }
     private(set) var folderRows: [ProjectFolderRowView] = []
+    /// ⌫ on a folder takes it off the list.
+    private let keyedFolders = KeyedItemList(markIdentifier: "aere.projectSheet.focusMark")
     /// (Nightly review B4) Folders just added whose git check hasn't answered: Create waits for them (a git project
     /// saved before the check would work in place instead of in its own copy).
     private(set) var gitChecksPending = Set<String>()
@@ -258,9 +260,12 @@ final class ProjectSheetView: FlippedDrawnView, NSTextFieldDelegate {
     func removeFolder(at index: Int) {
         guard value.folders.indices.contains(index) else { return }
         value.folders.remove(at: index)
-        folderRows.forEach { $0.removeFromSuperview() }
-        folderRows = []
-        for folder in value.folders { appendRow(folder) }
+        keyedFolders.update {
+            folderRows.forEach { $0.removeFromSuperview() }
+            folderRows = []
+            for folder in value.folders { makeRow(folder) }
+            return folderRows
+        }
         relayout()
     }
 
@@ -272,10 +277,15 @@ final class ProjectSheetView: FlippedDrawnView, NSTextFieldDelegate {
     }
 
     private func appendRow(_ folder: AereProject.Folder) {
-        let row = ProjectFolderRowView(identifier: "aere.projectSheet.folder.\(folderRows.count)")
+        makeRow(folder)
+        keyedFolders.update { folderRows }
+    }
+
+    private func makeRow(_ folder: AereProject.Folder) {
+        let row = ProjectFolderRowView(identifier: "aere.projectSheet.folder.\(folderRows.count)", path: folder.path)
         row.inSheet = true
         row.apply(folder, missing: false)
-        row.onRemove = { [weak self, weak row] in
+        row.onDelete = { [weak self, weak row] in
             guard let self, let row, let at = self.folderRows.firstIndex(where: { $0 === row }) else { return }
             self.removeFolder(at: at)
         }

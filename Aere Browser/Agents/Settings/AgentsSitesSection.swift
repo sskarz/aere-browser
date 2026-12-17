@@ -14,7 +14,8 @@
 //                                                 allow") reads "Your history" (value too) and has no level menu
 //    `aere.settings.agents.grantLevel.<n>`        menu: items `….read` / `….act`
 //    `aere.settings.agents.grantExpiry.<n>`       menu: items `….never` / `….day` / `….week` / `….month`
-//    `aere.settings.agents.grantRemove.<n>`       two presses: the first arms it (value "armed" for 3 s), the second removes
+//    `aere.settings.agents.grantRemove.<n>`       "Remove…"; (Managing things) the shared question `aere.settings.agents.grantRemoveAsk`,
+//                                                 also from the row's right-click menu and ⌫
 //    `aere.settings.agents.grantAddField` / `grantAddLevel` (items `….read` / `….act`) / `grantAdd` / `grantAddProblem`
 //                                                 the user typing an origin is a grant (never an agent's call)
 //
@@ -42,17 +43,20 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
 
     private final class Row {
         let grant: AgentStoredGrant
+        let view: KeyedItemView
         let origin: AgentsValueLabel
         let level: ScribbleMenuButton
         let expiry: ScribbleMenuButton
         let remove: ScribbleNSButton
-        init(grant: AgentStoredGrant, origin: AgentsValueLabel, level: ScribbleMenuButton, expiry: ScribbleMenuButton, remove: ScribbleNSButton) {
-            self.grant = grant; self.origin = origin; self.level = level; self.expiry = expiry; self.remove = remove
+        init(grant: AgentStoredGrant, view: KeyedItemView, origin: AgentsValueLabel, level: ScribbleMenuButton, expiry: ScribbleMenuButton,
+             remove: ScribbleNSButton) {
+            self.grant = grant; self.view = view; self.origin = origin; self.level = level; self.expiry = expiry; self.remove = remove
         }
         var views: [NSView] { [origin, level, expiry, remove] }
     }
 
     private var rows: [Row] = []
+    private let keyed = KeyedItemList(markIdentifier: "aere.settings.agents.grantFocusMark")
     private(set) var grants: [AgentStoredGrant] = []
     /// (Agents redesign, PR 1) Told the number of sites (not counting the reserved history key) after each render,
     /// nil until the list has loaded: the page's "Browse with Aere" row shows it.
@@ -62,7 +66,6 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
     private var hasLoaded = false
     private var loadedAt: Date?
     private var generation = 0
-    private var armedRemove: (index: Int, timer: Timer)?
     /// Rows drawn at most (a source with tens of thousands of grants must not build tens of thousands of views).
     static let maxRows = 200
     let unavailableLabel = ScribbleLabels.body("Site grants aren't available in this build.", size: 12, swatch: .inkSecondary)
@@ -124,15 +127,6 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
         }
     }
 
-    override func setAgentsOn(_ on: Bool) {
-        if !on, let armed = armedRemove {
-            armed.timer.invalidate()
-            armedRemove = nil
-            if rows.indices.contains(armed.index) { disarm(rows[armed.index]) }
-        }
-        super.setAgentsOn(on)
-    }
-
     // MARK: Menus
 
     private func levelMenu(prefix: String, current: AgentGrantLevel, choose: @escaping (AgentGrantLevel) -> Void) -> NSMenu {
@@ -163,48 +157,78 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
     // MARK: Rows
 
     private func render() {
-        armedRemove?.timer.invalidate()
-        armedRemove = nil
-        rows.forEach { $0.views.forEach { $0.removeFromSuperview() } }
-        rows = []
         let available = source != nil
         unavailableLabel.isHidden = available
         for view in [addField, addLevel, addButton] as [NSView] { view.isHidden = !available }
         emptyLabel.isHidden = !(available && hasLoaded && grants.isEmpty)
         moreLabel.stringValue = grants.count > Self.maxRows ? "\(grants.count - Self.maxRows) more sites aren't shown." : ""
         moreLabel.isHidden = moreLabel.stringValue.isEmpty
-        if available {
-            for (index, grant) in grants.prefix(Self.maxRows).enumerated() {
-                let shown = AgentOrigin.isReserved(grant.origin) ? Self.reservedTitle(grant.origin) : grant.origin
-                let origin = AgentsLayout.valueLabel(shown, size: 13, swatch: .ink, weight: .medium)
-                AgentsLayout.expose(origin, "aere.settings.agents.grant.\(index)", value: shown)
-                let level = ScribbleMenuButton(identifier: "aere.settings.agents.grantLevel.\(index)",
-                                               title: grant.level == .read ? "Read" : "Read and act")
-                level.menuProvider = { [weak self] in
-                    self?.levelMenu(prefix: "aere.settings.agents.grantLevel.\(index)", current: grant.level) { new in
-                        self?.edit(grant, level: new, expiresAt: grant.expiresAt)
-                    } ?? NSMenu()
-                }
-                let expiry = ScribbleMenuButton(identifier: "aere.settings.agents.grantExpiry.\(index)", title: Self.expiryTitle(grant.expiresAt))
-                expiry.menuProvider = { [weak self] in
-                    self?.expiryMenu(prefix: "aere.settings.agents.grantExpiry.\(index)") { choice in
-                        self?.edit(grant, level: grant.level, expiresAt: choice.date(from: Date()))
-                    } ?? NSMenu()
-                }
-                // History is only ever read: no Read / Read and act choice.
-                level.isHidden = AgentOrigin.isReserved(grant.origin)
-                let remove = ScribbleNSButton.make("Remove", identifier: "aere.settings.agents.grantRemove.\(index)", target: self,
-                                                   action: #selector(removePressed(_:)))
-                remove.tag = index
-                remove.setAccessibilityValue("")
-                let row = Row(grant: grant, origin: origin, level: level, expiry: expiry, remove: remove)
-                row.views.forEach(addSubview)
-                rows.append(row)
-            }
+        keyed.update {
+            rows.forEach { $0.view.removeFromSuperview() }
+            rows = []
+            if available { makeRows() }
+            return rows.map(\.view)
         }
         AgentsLayout.setControls(in: self, enabled: agentsOn)
         onSitesCounted?(siteCount)
         relayout()
+    }
+
+    private func makeRows() {
+        for (index, grant) in grants.prefix(Self.maxRows).enumerated() {
+            let shown = AgentOrigin.isReserved(grant.origin) ? Self.reservedTitle(grant.origin) : grant.origin
+            let origin = AgentsLayout.valueLabel(shown, size: 13, swatch: .ink, weight: .medium)
+            AgentsLayout.expose(origin, "aere.settings.agents.grant.\(index)", value: shown)
+            let level = ScribbleMenuButton(identifier: "aere.settings.agents.grantLevel.\(index)",
+                                           title: grant.level == .read ? "Read" : "Read and act")
+            level.menuProvider = { [weak self] in
+                self?.levelMenu(prefix: "aere.settings.agents.grantLevel.\(index)", current: grant.level) { new in
+                    self?.edit(grant, level: new, expiresAt: grant.expiresAt)
+                } ?? NSMenu()
+            }
+            let expiry = ScribbleMenuButton(identifier: "aere.settings.agents.grantExpiry.\(index)", title: Self.expiryTitle(grant.expiresAt))
+            expiry.menuProvider = { [weak self] in
+                self?.expiryMenu(prefix: "aere.settings.agents.grantExpiry.\(index)") { choice in
+                    self?.edit(grant, level: grant.level, expiresAt: choice.date(from: Date()))
+                } ?? NSMenu()
+            }
+            // History is only ever read: no Read / Read and act choice.
+            level.isHidden = AgentOrigin.isReserved(grant.origin)
+            let remove = ScribbleNSButton.make("Remove…", identifier: "aere.settings.agents.grantRemove.\(index)", target: self,
+                                               action: #selector(removePressed(_:)))
+            remove.tag = index
+            remove.setAccessibilityLabel("Remove \(shown)")
+            let view = KeyedItemView(itemID: Self.rowID(grant))
+            ScribbleLabels.identify(view, "aere.settings.agents.grantRow.\(index)", label: shown)
+            view.onDelete = { [weak self] in self?.askRemove(grant) }
+            // It has no name to change: Return shows the choice of what agents may do there.
+            view.onOpen = { [weak level, weak expiry] in
+                (level?.isHidden == false ? level : expiry)?.button.performClick(nil)
+            }
+            view.itemMenu = { [weak self] in self?.rowMenu(grant) ?? ItemMenu() }
+            let row = Row(grant: grant, view: view, origin: origin, level: level, expiry: expiry, remove: remove)
+            row.views.forEach(view.addSubview)
+            addSubview(view)
+            rows.append(row)
+        }
+    }
+
+    private static func rowID(_ grant: AgentStoredGrant) -> String { "\(grant.profileID.uuidString) \(grant.origin)" }
+
+    private func rowMenu(_ grant: AgentStoredGrant) -> ItemMenu {
+        guard agentsOn else { return ItemMenu() }
+        var menu = ItemMenu()
+        if !AgentOrigin.isReserved(grant.origin) {
+            menu.own.append(.submenu(title: "Agents May", identifier: "aere.menu.agentSite.level",
+                                     levelMenu(prefix: "aere.menu.agentSite.level", current: grant.level) { [weak self] in
+                self?.edit(grant, level: $0, expiresAt: grant.expiresAt)
+            }))
+        }
+        menu.own.append(.submenu(title: "For How Long", identifier: "aere.menu.agentSite.expiry", expiryMenu(prefix: "aere.menu.agentSite.expiry") { [weak self] in
+            self?.edit(grant, level: grant.level, expiresAt: $0.date(from: Date()))
+        }))
+        menu.delete = [.init("Remove…", "aere.menu.agentSite.remove") { [weak self] in self?.askRemove(grant) }]
+        return menu
     }
 
     private func edit(_ grant: AgentStoredGrant, level: AgentGrantLevel, expiresAt: Date?) {
@@ -219,39 +243,20 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
     }
 
     @objc private func removePressed(_ sender: NSButton) {
-        guard agentsOn, rows.indices.contains(sender.tag), let source else { return }
-        let index = sender.tag
-        if let armed = armedRemove, armed.index == index {
-            armed.timer.invalidate()
-            armedRemove = nil
-            let grant = rows[index].grant
+        guard rows.indices.contains(sender.tag) else { return }
+        askRemove(rows[sender.tag].grant)
+    }
+
+    private func askRemove(_ grant: AgentStoredGrant) {
+        guard agentsOn, let row = rows.first(where: { Self.rowID($0.grant) == Self.rowID(grant) }) else { return }
+        ItemDeleteConfirm.ask("Remove \(row.origin.stringValue)? Agents have to ask you before they use it again.",
+                              identifier: "aere.settings.agents.grantRemoveAsk", deleteTitle: "Remove", at: row.remove) { [weak self] in
+            guard let self, self.agentsOn, let source = self.source else { return }
             Task { [weak self] in
                 await source.removeStoredGrant(origin: grant.origin, profileID: grant.profileID)
                 self?.reload()
             }
-            return
         }
-        armedRemove?.timer.invalidate()
-        if let old = armedRemove, rows.indices.contains(old.index) { disarm(rows[old.index]) }
-        sender.title = "Press again to remove"
-        sender.setAccessibilityValue("armed")
-        sender.invalidateIntrinsicContentSize()
-        let timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, let armed = self.armedRemove, self.rows.indices.contains(armed.index) else { return }
-                self.disarm(self.rows[armed.index])
-                self.armedRemove = nil
-                self.relayout()
-            }
-        }
-        armedRemove = (index, timer)
-        relayout()
-    }
-
-    private func disarm(_ row: Row) {
-        row.remove.title = "Remove"
-        row.remove.setAccessibilityValue("")
-        row.remove.invalidateIntrinsicContentSize()
     }
 
     @objc private func addPressed() {
@@ -342,6 +347,7 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
                 row.level.frame = NSRect(x: row.expiry.frame.minX - 8 - level.width, y: y, width: level.width, height: level.height)
                 let height = ceil(row.origin.fittingSize.height)
                 row.origin.frame = NSRect(x: 0, y: y + (remove.height - height) / 2, width: max(40, row.level.frame.minX - 8), height: height)
+                row.view.cover(NSRect(x: 0, y: y, width: width, height: remove.height))
             }
             y += remove.height + 6
         }

@@ -88,7 +88,8 @@ final class AgentsAutoConnectSection: AgentsSectionView {
 
     private(set) var autoToggle: ScribbleToggle!
     let autoLabel = ScribbleLabels.body("Connect agents automatically", size: 13, swatch: .ink, weight: .medium)
-    let autoNote = ScribbleLabels.body("Aere connects every coding agent it finds on this Mac, so you never have to press Set it up.",
+    let autoNote = ScribbleLabels.body("Aere connects every coding agent it finds on this Mac, so you never have to press Set it up. "
+                                       + "One you disconnect stays that way until you connect it again.",
                                        size: 12, swatch: .inkSecondary)
     /// Called after the switch is turned on (the page asks "Your agents" to connect what it found).
     var onTurnedOn: (() -> Void)?

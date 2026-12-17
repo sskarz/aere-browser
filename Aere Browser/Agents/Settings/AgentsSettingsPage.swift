@@ -18,7 +18,7 @@
 //       `aere.settings.agents.showAdvanced`, folded by default; its summary `aere.settings.agents.moreSummary`):
 //       Connect agents automatically (AgentsAutoConnectSection) · Running now (AgentsActiveSessionsSection) · Activity
 //       log (AgentsAuditSection) · Apps that connect without asking (AgentsAllowedClientsSection) · Agents working at
-//       once (AgentsRunLimitSection). While folded those sections are out of the view tree, so they load nothing (tests
+//       once (AgentsRunLimitSection) · Saved copies (AgentsCopiesSection). While folded those sections are out of the view tree, so they load nothing (tests
 //       find them only after `setShowsMore(true)`).
 //  The sites list folds the same way (`setShowsSites`, not remembered) but stays in the view tree, so its count is known.
 //
@@ -68,17 +68,18 @@ final class AgentsSettingsPageView: NSView, AereSettingsPage {
     let audit = AgentsAuditSection()
     let allowedClients = AgentsAllowedClientsSection()
     let runLimit = AgentsRunLimitSection()
+    let copies = AgentsCopiesSection()
     /// One header over Browse with Aere and the three switches.
     private let permissionsLabel = ScribbleLabels.body("What agents can do", size: 15, swatch: .ink, weight: .semibold)
     /// "More": the sections most people never need.
     private(set) var moreButton: ScribbleNSButton!
-    static let moreSummaryText = "Connect automatically · Running now · Activity log · Apps that connect without asking · Agents working at once"
+    static let moreSummaryText = "Connect automatically · Running now · Activity log · Apps that connect without asking · Agents working at once · Saved copies"
     let moreSummary = ScribbleLabels.body(AgentsSettingsPageView.moreSummaryText, size: 12, swatch: .inkSecondary)
     private var sections: [AgentsSectionView] {
-        [connect, keys, browse, sites, profile, pane, monitor, autoConnect, activeSessions, audit, allowedClients, runLimit]
+        [connect, keys, browse, sites, profile, pane, monitor, autoConnect, activeSessions, audit, allowedClients, runLimit, copies]
     }
     /// The sections behind "More", in page order.
-    private var moreSections: [AgentsSectionView] { [autoConnect, activeSessions, audit, allowedClients, runLimit] }
+    private var moreSections: [AgentsSectionView] { [autoConnect, activeSessions, audit, allowedClients, runLimit, copies] }
     private var observer: NSObjectProtocol?
 
     /// Whether the sections under "More" are on the page (remembered across launches).

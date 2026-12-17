@@ -19,7 +19,7 @@ The audit that led to this rule, with every gap found on 2026-12-16, is in
 | **Remove it** | Right-click ▸ Delete… (last in the menu, after a separator), ⌫ or ⌘⌫ on the selected row, and a visible control (× on hover or a Delete button). |
 | **Undo** | Removing is instant, with the shared 8 s Undo toast. |
 | **Confirm** | Only where Undo is impossible: something leaves Aere for good (a file outside Aere, an agent's own history, Remove All). The confirm says in plain words what goes and what stays. Passwords ask for Touch ID instead: copying, changing and deleting one. A deleted password still has Undo (it is kept in memory, for its Undo alone). |
-| **Agent's own copy** | Deleting agent work also asks the agent to delete it from its own history when the agent supports it (ACP `session/delete`, Codex `thread/delete`). If it can't, the confirm says the agent keeps its copy. Aere never removes an agent's files itself. |
+| **Agent's own copy** | Deleting agent work also asks the agent to delete it from its own history when the agent supports it (ACP `session/delete`, Codex `thread/delete`). If it can't, the toast says the agent keeps its copy. The agent is asked only when the Undo is over, and never while Agents are off. Aere never removes an agent's files itself. |
 | **Clearing beats Undo** | See below: what was cleared can't come back through an Undo that was still offered. |
 | **Nothing left behind** | Removing deletes its rows, files, Keychain items and website data. A thing that is soft-deleted for Undo is finished at the end of the toast, at window close and at quit. |
 | **Lists that grow** | Long lists get search, multi-select and "Remove All" (confirmed). |
@@ -50,6 +50,8 @@ A file on its way to the Trash still goes there, and Undo can still save the fil
 | What a site may do (Settings ▸ Websites, the site card) | Forget This Site, its profile; Clear Browsing Data with site data for a notifications answer (its range) | `ClearedLog`, `WebsiteAnswers.putBack` |
 | Site whose passwords are never saved | Forget This Site, its profile | `ClearedLog`, `PasswordManager.putBackException` |
 | Password | Its profile only: Forget This Site and Clear Browsing Data leave saved passwords alone | Undo asks for the profile first |
+| Agent chat, thread, coordinator chat, project | Its window closing, Agents turned off, quitting: the delete is then final | `AgentChatRemoval.finishSetAside`, `ProjectDeletion.finishAll` |
+| Folder of a project, what its agents may do without asking | The project's own delete | Undo asks for the project first |
 | Feed item, Feed Folder | Its profile. Only hashes of closed items outlive the rows, and the GitHub token is never part of an Undo | `LiveFolderBackup`, `pruneStale` |
 
 ### Menu order
@@ -83,6 +85,7 @@ developer terms. Say what goes: "Delete "Trip notes"? It goes to the Trash for 8
 | History's Undo | `Workspace.takeHistory` / `putBack(_:)` (`TakenPages`): clearing reaches the pages until the toast goes |
 | 8 s Undo toast | `BrowserWindowController.showUndoToast(_:identifier:link:undo:)` (`Aere Browser/Design/ItemRemoval.swift`); the time is `ItemUndo.seconds`. `ItemUndoToast.show(_:in:undo:)` in any window, Settings included |
 | Confirm when Undo is impossible | `ItemDeleteConfirm` (`ItemRemoval.swift`; a popover next to the item) |
+| Deleting agent work | `AgentChatRemoval` (chats, and the queue that asks the agents), `ProjectDeletion` (threads, projects): a question first only when it ends something the agent is doing, or Undo can't bring it all back. `AgentDeletedChats` keeps a deleted chat out of every list, also when the agent still has it |
 | Rename in place | the row's inline rename, or `showRename` for things without a row |
 
 ## The checks that keep this true

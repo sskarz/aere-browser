@@ -86,7 +86,7 @@ enum ItemMenuRule {
         static func < (a: Part, b: Part) -> Bool { a.rawValue < b.rawValue }
     }
 
-    private static let deleteWords = ["Delete", "Remove", "Move to Trash", "Forget"]
+    private static let deleteWords = ["Delete", "Remove", "Move to Trash", "Forget", "Disconnect", "Revoke"]
     /// "Remove from Pinned" and the like move an item; they don't delete it.
     private static let keepsTheItem = ["Remove from Pinned", "Remove from Favorites", "Remove from Split"]
 

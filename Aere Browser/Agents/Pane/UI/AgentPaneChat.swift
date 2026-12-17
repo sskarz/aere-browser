@@ -199,6 +199,15 @@ enum AgentPaneRecentChats {
         save(Array(list.prefix(maxKept)))
     }
 
+    /// (Managing things) Undo of a deleted chat: newer chats may have pushed it out of the list meanwhile.
+    @MainActor
+    static func putBack(_ chat: AgentPaneLastChat) {
+        let list = load()
+        guard !list.contains(where: { $0.sessionID == chat.sessionID && $0.kind == chat.kind }) else { return }
+        let place = list.firstIndex { ($0.savedAt ?? .distantPast) < (chat.savedAt ?? .distantPast) } ?? list.count
+        save(Array((list[..<place] + [chat] + list[place...]).prefix(maxKept + 1)))
+    }
+
     /// (Beta 34 fix) A saved chat was renamed: its record (and the last chat, when it's that one) takes the name, in
     /// place (renaming doesn't move it up the list or change its "when").
     @MainActor
@@ -277,6 +286,8 @@ final class AgentPaneChat {
         case options
         /// (Inkwell) What the agent reported about its usage changed (`usage`).
         case usage
+        /// (Managing things) The person renamed it.
+        case name
     }
 
     /// How long the pane waits to gather chunks before redrawing (one 60 Hz frame).
@@ -530,6 +541,7 @@ final class AgentPaneChat {
     /// `forwardedSource`).
     @discardableResult
     func deliver(_ text: String, from: String?, forward: AgentPaneForward? = nil) -> Bool {
+        guard !holdsMessages else { return false }
         switch phase {
         case .failed, .closed: break
         default: ProjectSpaces.numberIfNeeded(self)
@@ -557,6 +569,7 @@ final class AgentPaneChat {
     }
 
     private func sendContentAfterWake() {
+        guard !holdsMessages else { return settleHeldMessages() }
         guard phase == .ready, client != nil, let content = contentAfterWake else { return }
         contentAfterWake = nil
         takeSlot(for: content)
@@ -564,9 +577,61 @@ final class AgentPaneChat {
 
     /// The chat is ready again: the oldest kept message goes.
     private func sendQueuedMessage() {
+        guard !holdsMessages else { return settleHeldMessages() }
         guard phase == .ready, client != nil, !queuedMessages.isEmpty else { return }
         let next = queuedMessages.removeFirst()
         send(next.text, context: [], contextNames: nil, from: next.from, forward: next.forward)
+    }
+
+    // MARK: Set aside (managing things: deleted, while its Undo shows)
+
+    /// The chat was deleted and its Undo still shows: its agent runs on (or goes on starting), but nothing is sent to it and
+    /// nothing saves the chat.
+    private(set) var isSetAside = false
+    /// The messages on their way when it was set aside never go by themselves, also after Undo.
+    private var holdsMessages = false
+
+    func setAside() {
+        isSetAside = true
+        holdsMessages = true
+        cancel()
+    }
+
+    /// Undo. What had not been sent is said to be unsent once the chat can take a message.
+    func takeBack() {
+        guard isSetAside else { return }
+        isSetAside = false
+        if sessionOnDisk, let last = unsavedLastChat {
+            unsavedLastChat = nil
+            AgentPaneLastChat.save(last)
+        }
+        settleHeldMessages()
+    }
+
+    private func settleHeldMessages() {
+        guard holdsMessages, !isSetAside else { return }
+        guard hasMessageWaiting else {
+            holdsMessages = false
+            return
+        }
+        switch phase {
+        case .idle, .starting, .waiting, .running: return  // `setPhase(.ready)` comes back here
+        case .ready, .resting, .failed, .closed: break
+        }
+        holdsMessages = false
+        let queued = queuedMessages
+        let count = queued.count + (contentAfterWake == nil ? 0 : 1)
+        queuedMessages = []
+        contentAfterWake = nil
+        // The one that woke the chat is in the transcript already.
+        for message in queued {
+            appendEntry(.user(text: message.text, context: nil))
+            entries[entries.count - 1].from = message.from
+        }
+        let what = count == 1 ? "This message wasn't sent" : "These \(count) messages weren't sent"
+        appendEntry(.notice(text: "\(what): the chat was deleted and brought back. Send \(count == 1 ? "it" : "them") again to go on.",
+                            isProblem: false))
+        settleMessage(arrived: false)
     }
 
     // Counters (tests).
@@ -603,8 +668,8 @@ final class AgentPaneChat {
         AgentRunSlots.shared.chatOpened()
     }
 
-    /// (Beta 34 fix) The name a reopened chat starts with (its header, the sidebar's Chats). For a plain chat, Aere's own
-    /// record of the session (its first message, or the name it was given) comes before the title the agent lists it
+    /// (Beta 34 fix) The name a reopened chat starts with (its header, the sidebar's Chats). For a plain chat, the name the
+    /// person gave it (`AgentChatNames`), then Aere's own record of the session (its first message, or the name it was given) comes before the title the agent lists it
     /// under. A project's chats come with their own saved name (`ProjectChatRecord`) and use only that. Either way an
     /// own copy's name ("claude-code-7763", the title Claude Code lists a session that ran in one under) is no name.
     static func reopenedTitle(_ resume: AgentPaneResume?, kind: AgentPaneAgentKind, agentName: String,
@@ -620,6 +685,10 @@ final class AgentPaneChat {
             return line
         }
         guard !isProjectChat else { return usable(resume.title) }
+        // (Managing things) A name the person gave it comes first: one given in Earlier chats (the agent's own list) is only
+        // in `AgentChatNames`.
+        if let named = AgentChatNames.name(of: resume.id, kind: kind).map({ AgentAttentionCaption.singleLine($0, limit: 80) }),
+           !named.isEmpty { return named }
         let saved = ([AgentPaneLastChat.load()].compactMap { $0 } + AgentPaneRecentChats.load())
             .first { $0.sessionID == resume.id && $0.kind == kind && $0.spaceID == nil }
         return usable(saved?.title) ?? usable(resume.title)
@@ -663,6 +732,22 @@ final class AgentPaneChat {
     /// A turn runs or waits for its slot (Stop shows).
     var isBusy: Bool { phase == .running || phase == .waiting }
 
+    /// (Managing things) Ending the chat now loses something that Undo can't bring back: a turn, a question that waits, a
+    /// message on its way, or what it does in the background.
+    var isAtWork: Bool { hasTurnAtStake || worksInBackground }
+    /// A turn, a question that waits or a message on its way.
+    var hasTurnAtStake: Bool { isBusy || !permissionQueue.isEmpty || hasMessageWaiting }
+    /// A command runs on or the agent follows up by itself, whatever the chat is: a thread past `maxBackgroundWait`, a
+    /// coordinator and a plain chat have no hold (`isWorkingInBackground`) for it.
+    var worksInBackground: Bool { isWorkingInBackground || backgroundTasks > 0 || agentInTurn }
+
+    /// (Managing things) The agent can reopen it after it was closed. A chat opened only to be read hasn't asked the agent:
+    /// it was saved, so it was reopenable when it was last used.
+    var canBeReopened: Bool {
+        guard let info = agentInfo else { return resume != nil }
+        return info.canLoadSessions && agentSessionID != nil && sessionOnDisk
+    }
+
     /// (Nightly review) An empty chat the pane may end by itself (×, New Chat): nothing said, nothing running, nothing
     /// waiting to be sent, not a coordinator and not a thread the coordinator started (it is still starting, its task queued).
     var isDisposableWhenEmpty: Bool {
@@ -674,6 +759,10 @@ final class AgentPaneChat {
     /// (its notice is the only row) counts as nothing said.
     /// The start failed (or the agent stopped for good).
     var hasFailed: Bool { if case .failed = phase { true } else { false } }
+
+    /// (Managing things) The sessions of the coordinator this one took over from (another agent was picked): they go when
+    /// its project is deleted (`ProjectChatRecord.earlierSessions`).
+    var earlierSessions: [ProjectChatRecord.Session] = []
 
     /// (PR 4) Something was said in it (a message, an answer or tool use; notices don't count).
     var hasBeenTalkedIn: Bool {
@@ -720,6 +809,45 @@ final class AgentPaneChat {
         appendEntry(.card(card))
         scheduleFlush()
         ProjectCoordinator.persist(self)
+    }
+
+    // MARK: Cards of a deleted thread (managing things)
+
+    /// Its cards leave the coordinator's chat at once; until its Undo is over they are only set aside, and still saved.
+    private var cardsAside: [UUID: [AgentPaneEntry]] = [:]
+
+    func setCardsAside(of thread: UUID) {
+        let isIts: (AgentPaneEntry) -> Bool = { if case .card(let card) = $0.kind { card.thread == thread } else { false } }
+        let cards = entries.filter(isIts)
+        guard !cards.isEmpty else { return }
+        cardsAside[thread, default: []] += cards
+        entries.removeAll(where: isIts)
+        rowsWereReplaced()
+    }
+
+    /// `back`: Undo. Otherwise they are gone.
+    func endCardsAside(of thread: UUID, back: Bool) {
+        guard let cards = cardsAside.removeValue(forKey: thread) else { return }
+        changedSinceRestored = true
+        guard back else { return ProjectCoordinator.persist(self) }
+        entries = Self.merged(cards, into: entries)
+        rowsWereReplaced()
+    }
+
+    var entriesToSave: [AgentPaneEntry] { cardsAside.values.reduce(entries) { Self.merged($1, into: $0) } }
+
+    /// Each where it was: rows are numbered as they come, but for the "earlier lines" note at the top.
+    private static func merged(_ cards: [AgentPaneEntry], into entries: [AgentPaneEntry]) -> [AgentPaneEntry] {
+        var all = entries
+        let first = if case .notice(let text, _)? = entries.first?.kind, text.hasPrefix(trimmedNotePrefix) { 1 } else { 0 }
+        for card in cards { all.insert(card, at: all[first...].firstIndex { $0.id > card.id } ?? all.count) }
+        return all
+    }
+
+    private func rowsWereReplaced() {
+        dirty = []
+        needsReload = true
+        scheduleFlush()
     }
 
     /// (PR 4) Changes the card `id` in place.
@@ -901,6 +1029,7 @@ final class AgentPaneChat {
             entries[entries.count - 1].from = item.from
             entries[entries.count - 1].note = item.note
         }
+        if isCoordinator { ProjectDeletion.pendingThreads.keys.forEach(setCardsAside) }
         savedEntryCount = entries.count
         lastRestoredEntry = entries.last?.id
         if drawn { dirty.removeAll() } else { scheduleFlush() }
@@ -1133,6 +1262,7 @@ final class AgentPaneChat {
             guard phase == .starting else { return }
             agentSessionID = id
             keepKey(of: id)
+            keepName()
             sessionOnDisk = reopened
             // (2026-12-16) A closed chat opened again is one of the sidebar's Chats again.
             if reopened { AgentPaneClosedChats.remove(id) }
@@ -1148,7 +1278,7 @@ final class AgentPaneChat {
                 var last = AgentPaneLastChat(kind: choice.kind, sessionID: id, cwd: cwd, title: title)
                 last.spaceID = projectSpaceID
                 last.profileID = profileID
-                if reopened { AgentPaneLastChat.save(last) } else { unsavedLastChat = last }
+                if reopened, !isSetAside { AgentPaneLastChat.save(last) } else { unsavedLastChat = last }
             } else if AgentPaneLastChat.load()?.kind == choice.kind {
                 // This agent's chats can't be reopened; another agent's last chat (another window) stays.
                 AgentPaneLastChat.clear()
@@ -1162,7 +1292,7 @@ final class AgentPaneChat {
             hasBeenReady = true
             setPhase(.ready)
             // (PR 4) Couldn't be reopened: the summary is its first message (shown as Aere's).
-            if let summary = summaryIfFresh {
+            if !isSetAside, let summary = summaryIfFresh {
                 summaryIfFresh = nil
                 if !reopened { send(summary, context: [], contextNames: nil, from: Self.summarySource) }
             }
@@ -1384,6 +1514,7 @@ final class AgentPaneChat {
     /// coordinator's note and the person's files go with it (nothing is taken from this chat's composer then).
     func send(_ text: String, context: [AgentChatContent], contextNames: String?, from: String? = nil, takesFiles: Bool = true,
               setsTitle: Bool = true, forward: AgentPaneForward? = nil, onSettled: ((Bool) -> Void)? = nil) -> Bool {
+        guard !holdsMessages else { return false }
         ProjectSpaces.numberIfNeeded(self)
         guard phase == .ready && client != nil || phase == .resting else { return false }
         hasUnseenFinish = false
@@ -1541,10 +1672,21 @@ final class AgentPaneChat {
         // chat is reopened (also while it rests, before its agent is back).
         if let session = agentSessionID ?? resume?.id { AgentPaneRecentChats.retitle(session, kind: choice.kind, to: line) }
         if unsavedLastChat != nil { unsavedLastChat?.title = line }
-        if projectSpaceID != nil {
-            ProjectCoordinator.persist(self)
-            ProjectSpaces.changed()
-        }
+        // (Managing things) Earlier chats, the agent's own list, has only the agent's title: the name is kept beside it.
+        isNamedByPerson = true
+        keepName()
+        if projectSpaceID != nil { ProjectCoordinator.persist(self) }
+        ProjectSpaces.changed()
+        onChange?(.name)
+    }
+
+    /// (Managing things) The person named it: its first message no longer does.
+    private var isNamedByPerson = false
+
+    /// The name is kept with the agent's id of the chat (`AgentChatNames`, for Earlier chats), as soon as there is one.
+    private func keepName() {
+        guard isNamedByPerson, projectSpaceID == nil, let title, let id = agentSessionID ?? resume?.id else { return }
+        AgentChatNames.set(title, of: id, kind: choice.kind)
     }
 
     /// (Session history) The last chat gets the first message as its title when it has none yet.
@@ -1744,7 +1886,7 @@ final class AgentPaneChat {
         releaseSlot()
         cancelAllPermissions(client)
         // (2026-12-13) The chooser's "2 h ago" counts from the last turn, not the chat's start.
-        if let agentSessionID, let last = AgentPaneLastChat.load(), last.sessionID == agentSessionID { AgentPaneLastChat.save(last) }
+        if !isSetAside, let agentSessionID, let last = AgentPaneLastChat.load(), last.sessionID == agentSessionID { AgentPaneLastChat.save(last) }
         if phase == .running { setPhase(.ready) }
         ProjectCoordinator.persist(self)
         if !waitsForBackground { ProjectInbox.turnEnded(self, outcome: outcome) }
@@ -2781,10 +2923,7 @@ final class AgentPaneChat {
                 if let why = self.exitedWhileStarting { throw AgentChatError.launchFailed(why) }
                 self.setStartingNote(nil)
                 self.setPhase(.ready)
-                if let content = self.contentAfterWake {
-                    self.contentAfterWake = nil
-                    self.takeSlot(for: content)
-                }
+                self.sendContentAfterWake()
             } catch {
                 guard self.phase == .starting else { return }
                 self.isWaking = false

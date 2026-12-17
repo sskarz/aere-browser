@@ -60,8 +60,8 @@ its note, then four blocks. Developer tools and Cursor are gone.
      - An address is asked again each time the table loads.
    - **Masking:** keys show as "sk-ant-…4f2a". OpenRouter's sign-in shows "Connected"; an address shows itself.
    - **Secrecy:** no key is ever in a label, value, help or tooltip, and the field is cleared when the card closes.
-   - **The ⋯ menu:** Change key… / Change address… / Connect again…, Check again, Remove…. Remove asks in the row
-     (Remove / Keep, 6 s).
+   - **The ⋯ menu:** Change key… / Change address… / Connect again…, Check again, Remove…, also on right-click and with ⌫. Remove
+     asks with the shared question (`ItemDeleteConfirm`).
    - **What OpenCode receives at launch is unchanged.** Storage is the same `AgentCredentials` accounts, and the new
      metadata (`check`, `label`) is never read at launch.
    - **Logic:** the check code lives in `Aere AgentKit/AgentServiceCheck.swift` (`AgentKeyService`, `AgentLocalServer`,
@@ -82,7 +82,7 @@ its note, then four blocks. Developer tools and Cursor are gone.
 
 4. **▸ More** (`aere.settings.agents.moreToggle`, value `shown` | `hidden`, title "▸ More" / "▾ More"). Its summary
    (`aere.settings.agents.moreSummary`) reads "Connect automatically · Running now · Activity log · Apps that connect without asking · Agents
-   working at once".
+   working at once · Saved copies".
    - It is folded by default and remembered in the same key as before, `aere.settings.agents.showAdvanced`.
    - Unfolded, it holds:
      - Connect agents automatically (`AgentsAutoConnectSection`; the switch keeps its id `aere.settings.agents.autoConnect`)
@@ -90,6 +90,8 @@ its note, then four blocks. Developer tools and Cursor are gone.
      - Activity log
      - Apps that connect without asking
      - Agents working at once (`AgentsRunLimitSection`, split out of `AgentsPaneSection`; the picker ids are unchanged)
+     - Saved copies (`AgentsCopiesSection`, managing things part 5): the folders in `~/.aere/copies` and `~/.aere/kept`, with
+       Show in Finder and Remove… (always asks, says how many files aren't committed, moves to the Trash)
    - While folded, these sections are out of the view tree and load nothing.
 
 ### Removed

@@ -36,7 +36,6 @@ extension AgentSettingsE2ETests {
         addTeardownBlock { @MainActor in
             window.orderOut(nil)
             window.contentView = nil
-            AgentKeysSectionView.confirmSeconds = 6
             AgentCredentials.shared.resetForTests()
         }
         return (KeysHarness(window: window, section: section, target: target), checks)
@@ -238,30 +237,25 @@ extension AgentSettingsE2ETests {
             XCTAssertEqual(keysText("status.local", window), "Not running")
         }
 
-        try await scenario("Remove asks first; Keep takes it back; Remove removes only that row") {
+        try await scenario("Remove asks first; Cancel changes nothing; Remove removes only that row; ⌫ and Return on the row") {
+            let row = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.keys.row.anthropic", in: window) as? KeyedItemView)
+            XCTAssertEqual(ItemMenuRule.problems(in: try XCTUnwrap(row.itemMenu?().build()), needs: [.own, .delete]), [])
             try choose("aere.settings.agents.keys.remove.anthropic", inPicker: "aere.settings.agents.keys.menu.anthropic", in: window)
-            XCTAssertTrue(keysShown("confirmRemove.anthropic", window))
-            XCTAssertEqual(keysText("status.anthropic", window), "Remove it?")
-            XCTAssertTrue(driver.pressElement(identifier: "aere.settings.agents.keys.keepRemove.anthropic", in: window))
-            XCTAssertFalse(keysShown("confirmRemove.anthropic", window))
+            XCTAssertTrue(ItemDeleteConfirm.last?.questionLabel.stringValue.hasPrefix("Remove the ") == true)
+            ItemDeleteConfirm.last?.cancel()
             XCTAssertEqual(keysText("status.anthropic", window), "✓ Works")
-            try choose("aere.settings.agents.keys.remove.anthropic", inPicker: "aere.settings.agents.keys.menu.anthropic", in: window)
-            XCTAssertTrue(driver.pressElement(identifier: "aere.settings.agents.keys.confirmRemove.anthropic", in: window))
+            XCTAssertTrue(window.makeFirstResponder(row))
+            driver.pressKey("\r", keyCode: 36, in: window)
+            XCTAssertTrue(keysShown("card", window), "Return changes the key")
+            harness.section.closeCard()
+            XCTAssertTrue(window.makeFirstResponder(row))
+            driver.pressKey("\u{7F}", keyCode: 51, in: window)
+            ItemDeleteConfirm.last?.confirm()
             let gone = await waitUntil(timeout: 5) { !self.keysShown("row.anthropic", window) }
             XCTAssertTrue(gone)
             let left = await credentials.keyRows(profileID: harness.target.id)
             XCTAssertEqual(Set(left.map(\.service)), [.gemini, .local])
             XCTAssertTrue(keysMenu(window).contains("aere.settings.agents.keys.add.anthropic"), "it can be added again")
-        }
-
-        try await scenario("a pending Remove wears off by itself") {
-            AgentKeysSectionView.confirmSeconds = 0.3
-            try choose("aere.settings.agents.keys.remove.gemini", inPicker: "aere.settings.agents.keys.menu.gemini", in: window)
-            XCTAssertTrue(keysShown("confirmRemove.gemini", window))
-            let off = await waitUntil(timeout: 3) { !self.keysShown("confirmRemove.gemini", window) }
-            XCTAssertTrue(off)
-            let kept = await credentials.keyRows(profileID: harness.target.id)
-            XCTAssertTrue(kept.contains { $0.service == .gemini })
         }
 
         try await scenario("deleting the profile removes its rows") {
@@ -501,9 +495,12 @@ extension AgentSettingsE2ETests {
         checks.forcedStatus = 401
         checks.delay = 1.0
         try choose("aere.settings.agents.keys.recheck.anthropic", inPicker: "aere.settings.agents.keys.menu.anthropic", in: window)
+        try choose("aere.settings.agents.keys.remove.anthropic", inPicker: "aere.settings.agents.keys.menu.anthropic", in: window)
+        XCTAssertNotNil(ItemDeleteConfirm.last?.onDelete, "asked about the first profile's key")
         let other = AgentCredentials.Target(id: UUID(), name: "Work")
         credentials.targetOverride = other
         harness.section.reload()
+        XCTAssertNil(ItemDeleteConfirm.last?.onDelete, "the question goes with the profile")
         await pause(1.8)
         checks.delay = 0
         checks.forcedStatus = nil

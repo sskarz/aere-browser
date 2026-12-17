@@ -2,8 +2,8 @@
 //  ArtifactMenus.swift
 //  Aere Browser
 //
-//  (Agent experience PR C) The artifact viewer's menus (versions, page width, Share, ···), what their items do, the in-place
-//  delete question and the two toasts with Undo.
+//  (Agent experience PR C) The artifact viewer's menus (versions, page width, Share, ···), what their items do, and the
+//  toast for a new version.
 //
 
 import AppKit
@@ -121,9 +121,11 @@ extension ArtifactViewerView {
 
     func moreMenu() -> NSMenu? {
         guard let artifact else { return nil }
-        let menu = newMenu()
-        menu.addAction("Rename", "aere.menu.artifact.rename") { [weak self] in self?.beginRename() }
-        menu.addAction("Duplicate", "aere.menu.artifact.duplicate") { [weak self] in self?.duplicate() }
+        var menu = ItemMenu(own: [.action(.init("Duplicate", "aere.menu.artifact.duplicate") { [weak self] in self?.duplicate() })],
+                            rename: .init("Rename…", "aere.menu.artifact.rename") { [weak self] in self?.beginRename() },
+                            delete: [.init("Delete Artifact", "aere.menu.artifact.delete") { [weak self] in
+                                self?.browser?.deleteArtifact(artifact.id)
+                            }])
         let errors = shownErrors
         if !errors.isEmpty {
             let list = newMenu()
@@ -137,13 +139,9 @@ extension ArtifactViewerView {
                 board.clearContents()
                 board.setString(errors.joined(separator: "\n"), forType: .string)
             }
-            menu.addSubmenu("Page Errors (\(errors.count))", "aere.menu.artifact.errors", list)
+            menu.own.append(.submenu(title: "Page Errors (\(errors.count))", identifier: "aere.menu.artifact.errors", list))
         }
-        menu.addItem(.separator())
-        menu.addAction("Delete Artifact…", "aere.menu.artifact.delete") { [weak self] in
-            self?.browser?.deleteArtifactAsking(artifact.id)
-        }
-        return menu
+        return menu.build()
     }
 
     /// A new artifact with the version on screen as its v1; the viewer shows it.

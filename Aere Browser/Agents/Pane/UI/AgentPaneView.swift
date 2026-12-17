@@ -26,7 +26,8 @@ import Foundation
 /// (2026-12-14, chat UI while agents work) The line is a plain left-aligned link (it was a full-width pill with its
 /// text centred), and the buttons are laid out again whenever one shows or hides: a row first shown before its agent
 /// had a tab kept Watch / Take over at a zero frame, drawn on top of each other above the row.
-final class AgentPaneExternalRow: FlippedView {
+/// (Managing things) A right-click has the same, Return watches, ⌫ stops it.
+final class AgentPaneExternalRow: KeyedItemView {
     let sessionID: AgentSessionID
     let line = AgentPaneExternalLine(frame: .zero)
     let watchButton = ScribbleNSButton(frame: .zero)
@@ -38,10 +39,20 @@ final class AgentPaneExternalRow: FlippedView {
     var onToggle: (() -> Void)?
     static let lineHeight: CGFloat = 20
     static let buttonHeight: CGFloat = 26
+    /// The room for the focus line; what is in the row starts at 0, 0 inside it.
+    private static let outset = NSSize(width: 6, height: 3)
+
+    /// Puts the row round `rect` of the pane.
+    func place(_ rect: NSRect) {
+        frame = rect.insetBy(dx: -Self.outset.width, dy: -Self.outset.height)
+        setBoundsOrigin(NSPoint(x: -Self.outset.width, y: -Self.outset.height))
+    }
 
     init(sessionID: AgentSessionID, index: Int) {
         self.sessionID = sessionID
-        super.init(frame: .zero)
+        super.init(itemID: sessionID.rawValue)
+        ScribbleLabels.identify(self, "aere.agentPane.external.row.\(index)", label: "Agent at work")
+        itemMenu = { [weak self] in self?.rowMenu ?? ItemMenu() }
         line.target = self
         line.action = #selector(toggled)
         ScribbleLabels.identify(line, "aere.agentPane.external.\(index)", label: "Agent session")
@@ -77,12 +88,25 @@ final class AgentPaneExternalRow: FlippedView {
         steps.isHidden = stepsHidden
         watchButton.isHidden = !canWatch
         takeOverButton.isHidden = !canWatch
+        onOpen = canWatch ? { [weak self] in self?.watchButton.performClick(nil) } : nil
+        onDelete = { [weak self] in self?.stopButton.performClick(nil) }
         if changed { needsLayout = true }
     }
 
     @objc private func toggled() {
         isExpanded.toggle()
         onToggle?()
+    }
+
+    private var rowMenu: ItemMenu {
+        var menu = ItemMenu()
+        if !watchButton.isHidden {
+            menu.open = [.init("Watch", "aere.menu.agentAtWork.watch") { [weak self] in self?.watchButton.performClick(nil) }]
+            menu.own = [.action(.init("Take Over", "aere.menu.agentAtWork.takeOver") { [weak self] in self?.takeOverButton.performClick(nil) })]
+        }
+        menu.own.append(.action(.init(isExpanded ? "Hide Its Steps" : "Show Its Steps", "aere.menu.agentAtWork.steps") { [weak self] in self?.toggled() }))
+        menu.close = .init("Stop", "aere.menu.agentAtWork.stop") { [weak self] in self?.stopButton.performClick(nil) }
+        return menu
     }
 
     func height(forWidth width: CGFloat) -> CGFloat {
@@ -93,20 +117,21 @@ final class AgentPaneExternalRow: FlippedView {
 
     override func layout() {
         super.layout()
-        line.frame = NSRect(x: 0, y: 0, width: bounds.width, height: Self.lineHeight)
+        let width = bounds.width - 2 * Self.outset.width
+        line.frame = NSRect(x: 0, y: 0, width: width, height: Self.lineHeight)
         var y: CGFloat = Self.lineHeight + 4
         if !steps.isHidden {
-            let h = AgentPaneRowView.textHeight(steps, width: bounds.width - 16)
-            steps.frame = NSRect(x: 12, y: y, width: bounds.width - 16, height: h)
+            let h = AgentPaneRowView.textHeight(steps, width: width - 16)
+            steps.frame = NSRect(x: 12, y: y, width: width - 16, height: h)
             y += h + 4
         }
         var x: CGFloat = 12
         for button in [watchButton, takeOverButton, stopButton] {
             guard !button.isHidden else { button.frame = .zero; continue }
             let size = button.intrinsicContentSize
-            let width = min(size.width, max(0, bounds.width - x))
-            button.frame = NSRect(x: x, y: y, width: width, height: Self.buttonHeight)
-            x += width + 6
+            let buttonWidth = min(size.width, max(0, width - x))
+            button.frame = NSRect(x: x, y: y, width: buttonWidth, height: Self.buttonHeight)
+            x += buttonWidth + 6
         }
     }
 }
@@ -402,6 +427,7 @@ final class AgentPaneView: ScribbleDrawnView {
     let plan = AgentPanePlanView(frame: .zero)
     private(set) var permissionCard: AgentPanePermissionCard?
     private(set) var externalRows: [AgentPaneExternalRow] = []
+    private let externalKeys = KeyedItemList(markIdentifier: "aere.agentPane.externalFocusMark")
     let composerCard = AgentPaneComposerView(frame: .zero)
     /// The message field (`aere.agentPane.composer`).
     var composer: AgentPaneComposerTextView { composerCard.textView }
@@ -530,10 +556,13 @@ final class AgentPaneView: ScribbleDrawnView {
     }
 
     func setExternalRows(_ rows: [AgentPaneExternalRow]) {
-        let keep = Set(rows.map { ObjectIdentifier($0) })
-        externalRows.filter { !keep.contains(ObjectIdentifier($0)) }.forEach { $0.removeFromSuperview() }
-        for row in rows where row.superview !== self { addSubview(row) }
-        externalRows = rows
+        externalKeys.update {
+            let keep = Set(rows.map { ObjectIdentifier($0) })
+            externalRows.filter { !keep.contains(ObjectIdentifier($0)) }.forEach { $0.removeFromSuperview() }
+            for row in rows where row.superview !== self { addSubview(row) }
+            externalRows = rows
+            return rows
+        }
         needsLayout = true
     }
 
@@ -720,7 +749,7 @@ final class AgentPaneView: ScribbleDrawnView {
         // Other agents' sessions
         for row in externalRows {
             let h = row.height(forWidth: inner)
-            row.frame = NSRect(x: left + pad, y: y, width: inner, height: h)
+            row.place(NSRect(x: left + pad, y: y, width: inner, height: h))
             y += h + 6
         }
         // (Agents redesign PR 2) The new chat box: the heading, the composer under it, Recent under that. (PR A) On a

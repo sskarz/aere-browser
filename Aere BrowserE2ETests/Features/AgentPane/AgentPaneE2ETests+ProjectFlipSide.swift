@@ -68,8 +68,6 @@ extension AgentPaneE2ETests {
         let section = sidebar.projectSection
         XCTAssertFalse(section.isHidden)
         XCTAssertTrue(sidebar.pinnedSection.isHidden, "the Agents side lists no tabs")
-        XCTAssertTrue(section.firstRunCard.isHidden, "no card under the project row")
-        XCTAssertTrue(section.inboxButton.isHidden, "no pill")
         XCTAssertNil(driver.findView(identifier: "aere.project.addLead", in: window), "(PR 4) no Lead: the page is the coordinator chat")
         await paneSnapshot(window, "project-front-door-first-run-light")
         await paneSnapshot(window, "project-front-door-first-run-dark")
@@ -284,7 +282,6 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(section.sideSwitch.attention, 1)
         XCTAssertEqual(driver.findView(identifier: "aere.project.side.agents", in: window)?.accessibilityHelp(), "1 waiting for you")
         XCTAssertFalse(section.answerCard.isHidden)
-        XCTAssertTrue(section.inboxButton.isHidden, "the switch carries the count on the Tabs side")
         await paneSnapshot(window, "project-flip-answer-card-light")
 
         paneClick(section.answerCard.answerButton, in: window)

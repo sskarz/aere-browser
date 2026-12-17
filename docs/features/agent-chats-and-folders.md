@@ -45,7 +45,18 @@ names in code; plain-language settings; anything missing is set up for the perso
   which trips some build tools). Git is Homebrew's when present, else Apple's once `xcode-select -p` finds the tools,
   run with `GIT_TERMINAL_PROMPT=0`. When a chat ends: nothing changed → the copy and its branch go; commits only →
   the copy goes, the branch stays (a notice names it); uncommitted changes → closing the chat asks "Keep this chat's
-  copy?" (Keep / Delete), every other end keeps it and says where. Only folders under the copies folder are ever
+  copy?" (Keep / Delete) and says what is only in it, every other end keeps it and says where. (Review) A copy on no
+  branch, or with a merge or rebase half-done, counts as one with changes: its commits would go with it. The notice names
+  only branches that have the commits. After the answer the copy is looked at again: one that changed, or that another chat
+  needs by now, stays (`AgentCopyEnd`). The question names the branch the copy is on now; for another branch than the chat's
+  own the notice says only that the copy was on it, as its commits may be older than the chat. Files an agent leaves in a
+  workbench beside its copies are work too: the whole workbench is looked at before anything goes, the question names them,
+  and without an answer all of it stays. For a workbench of links only (plain folders) the question speaks of the files the
+  agent left, not of a copy, and says the linked folders stay: only the links are ever removed. An agent's settings folder
+  there (`.claude`, `.codex`, `.gemini`) that holds nothing but its settings files is the agent's, not the person's (Claude
+  Code writes `.claude/settings.local.json` where it starts when a tool is allowed for good): nobody is asked about it and it
+  goes with the workbench. Anything else in that folder is asked about with the rest. Who needs a copy is asked in one place, `AgentFolderUse`: chats in windows, and
+  chats, threads and projects whose Undo still shows. Tests: `AgentCopyEndUnitTests`. Only folders under the copies folder are ever
   removed. The copy is checked only after the agent's program has ended (at most ~3 s), so a tool still writing as it
   closes can't change it after it was found clean. Which project each copy was made of is remembered
   (`aere.agentPane.copyProjects`, paths only, newest 50): a chat reopened after its copy was removed ("Keep going" or
@@ -57,6 +68,29 @@ names in code; plain-language settings; anything missing is set up for the perso
   or "Aere couldn't make this chat's own copy again, so the chat starts without it." for anything git refused. Git's
   own words go to the log (`agent-copies`, private), never into the pane. Test:
   `AgentPaneE2ETests/testPlaytestACopyThatCantBeMadeAgainSaysSoPlainly` (the chat's branch checked out elsewhere).
+- **Saved copies** (managing things, part 5; `AgentSavedCopies`, `AgentsCopiesSection`): Settings ▸ AI Agents ▸ More lists
+  every copy (and a workbench that stayed for the files beside its copies) still in `~/.aere/copies` and `~/.aere/kept`, with Show in Finder and Remove…. Remove always asks
+  and moves that one folder to the Trash; git's record stays, so a copy put back works again. The question says what is only
+  in that folder (`AgentCopyContents`): each uncommitted file, also inside new folders, ignored files, commits on no branch,
+  a folder that is a project of its own, committed (git then keeps only a pointer to it) or not. "Everything in it is committed" only when every check says so; else "Aere can't
+  tell". After the answer git is asked again, and if something changed, so is the person. A copy an open chat uses, or that
+  an Undo still needs, can't be removed; one that only may be in use says so. Tests: `AgentSavedCopiesUnitTests`.
+- **Deleting a chat** (managing things, part 5; `AgentChatRemoval`): at once with 8 s to undo. It asks first when the agent is at
+  work in it: a turn, a question, a message on its way (Undo can't bring that back), or a command in the background (it ends
+  when the Undo is over).
+  - During the Undo the chat is set aside (`AgentPaneChat.setAside`): its agent stays, also one that is still starting, but
+    nothing is sent from it and nothing saves it. Undo doesn't send what waited either; the chat shows it with a line that it
+    wasn't sent. Its folders are in use until then, so the launch sweep leaves them.
+  - Its session ids are read when the delete is final: a chat deleted while it started has one only later.
+  - A project's chat on the same session is never touched; it goes with its project or thread. The other way round too: a
+    project's or thread's delete leaves a chat outside projects its row and its session.
+  - When more would be lost by the time of the answer than the question said, it asks again (threads and the coordinator too).
+  - The agents' own deletes wait in `AgentDeleteQueue` while Agents are off, and go when they are on again or at the next
+    launch. An agent that can't start is asked at 3 launches in all (`AgentChatRemoval.startTries`), then the request is
+    dropped and that is said once; for a profile that is gone there is one more try only. Agents switched off on the way
+    count as no try: nothing more is asked, and what is left stays owed. The agent is started only to delete
+    (`startForSessions`): Codex deletes its threads signed out, so it isn't asked whether anyone is signed in.
+  Tests: `AgentChatSetAsideUnitTests`, `AgentChatRemovalUnitTests`, `AgentPaneE2ETests+CloseAndDeleteChats`.
 - **Quitting Aere** ends every agent program and what it runs (its process group: SIGTERM, ½ s, then SIGKILL;
   `AgentChatProcess.endAllNow` from `prepareForTermination`). Windows get no `windowWillClose` on quit, so this is the
   only end their chats get; copies left behind are tidied at the next launch.
@@ -76,6 +110,14 @@ names in code; plain-language settings; anything missing is set up for the perso
   shows it already) and the chat's own picks (model, mode…) are set again. Events of a closed client are never
   handled (a client generation number).
 - *(2026-12-16: gone with the chat strip.)* Memory per chat was shown in the chip's tooltip ("Uses about 180 MB").
+
+## Known limits of removing copies
+
+- A project of its own inside an ignored folder isn't seen: commits made there go with a copy that is clean otherwise.
+- Commits made on no branch are lost when the agent then goes back to its branch: only git's log of the copy had them, and
+  the copy counts as clean.
+- Deleting a project runs several git commands for each copy, one copy after another: with many copies the sheet and the
+  final delete take a while.
 
 ## Fitting steps 2 and 3
 
