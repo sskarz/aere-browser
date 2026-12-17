@@ -115,11 +115,20 @@ func snapshot(_ bindings: ShortcutBindings) -> [String: [String]] {
     return table
 }
 
-/// One fixed scratch suite (UserDefaults always keeps a plist in ~/Library/Preferences, so a per-run name would
-/// leave one file per run behind). It is emptied before and after the property.
+/// A scratch suite of this process's own. UserDefaults suites are shared by every process of the user, so with one
+/// fixed name two checkouts testing at once read each other's edits ("was [1:t] but reads back as [1:4]"). cfprefsd
+/// writes a suite's (emptied) plist to ~/Library/Preferences only after the process is gone, so each run removes the
+/// files of the finished runs before it: they never pile up.
 @MainActor
 func withScratchDefaults(_ body: (UserDefaults) throws -> Void) rethrows {
-    let name = "aere.props.shortcuts"
+    let prefix = "aere.props.shortcuts."
+    let folder = URL.libraryDirectory.appending(path: "Preferences")
+    for file in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+    where file.hasPrefix(prefix) && file.hasSuffix(".plist") {
+        guard let pid = pid_t(file.dropFirst(prefix.count).dropLast(".plist".count)), pid > 0 else { continue }
+        if kill(pid, 0) != 0, errno == ESRCH { try? FileManager.default.removeItem(at: folder.appending(path: file)) }
+    }
+    let name = prefix + String(ProcessInfo.processInfo.processIdentifier)
     let defaults = UserDefaults(suiteName: name)!
     defaults.removePersistentDomain(forName: name)
     defer { defaults.removePersistentDomain(forName: name) }

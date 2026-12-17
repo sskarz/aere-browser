@@ -46,7 +46,7 @@ extension AgentPaneUnitTests {
             for match in text.matches(of: #/https:\/\/github\.com\/[\w.\-]+\/[\w.\-]+\/pull\/(\d+)/#) {
                 if let number = Int(match.1) { add(.init(number: number, url: URL(string: String(match.0)))) }
             }
-            for match in text.matches(of: #/(?:^|[\s(\[])(?:PR\s*)?#(\d{1,6})\b/#) {
+            for match in text.matches(of: #/(?:^|[\s(\[])(?:(?:PRs?\s*)?#|PRs?\s)(\d{1,6})\b/#) {
                 if let number = Int(match.1) { add(.init(number: number, url: nil)) }
             }
             if found.count >= limit { break }
@@ -65,6 +65,7 @@ extension AgentPaneUnitTests {
             "",
             "\n",
             "github.com/no-scheme/pull/9 and # alone",
+            "Merged PR 112, not PRO 13 or XPR 14",
         ]
         // The same answers as before.
         for text in texts {
