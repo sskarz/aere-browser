@@ -104,8 +104,30 @@ final class AereUpdateCenter {
             text = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
                 .trimmingCharacters(in: .whitespaces)
             if let first = text.first, first.isLowercase { text = first.uppercased() + text.dropFirst() }
-            if text.count > 110 { text = String(text.prefix(109)).trimmingCharacters(in: .whitespaces) + "…" }
-            return text
+            return shortened(text, limit: 110)
+        }
+
+        /// (Beta 34 fix) `text` in at most `limit` characters, cut at a word: its first sentence when that fits, else
+        /// the words that fit and "…" (it used to cut mid-word: "…link to threads and pull requ…").
+        nonisolated static func shortened(_ text: String, limit: Int) -> String {
+            guard text.count > limit else { return text }
+            // The first sentence, when it is most of the room (a short one alone would say too little).
+            if let end = text.range(of: #"[.!?](\s|$)"#, options: .regularExpression) {
+                let sentence = String(text[..<end.upperBound]).trimmingCharacters(in: .whitespaces)
+                if sentence.count <= limit, sentence.count >= limit / 2 { return sentence }
+            }
+            let room = text.prefix(limit - 1)
+            var cut = String(room)
+            if let space = room.lastIndex(where: \.isWhitespace), room.distance(from: room.startIndex, to: space) >= limit / 2 {
+                cut = String(room[..<space])
+            }
+            // No dangling ":" or "," (or an "and") before the "…".
+            cut = cut.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ",;:-–—")))
+            for word in [" and", " or", " with", " the", " a", " to"] where cut.lowercased().hasSuffix(word) {
+                cut = String(cut.dropLast(word.count)).trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ",;:")))
+                break
+            }
+            return cut + "…"
         }
     }
 
