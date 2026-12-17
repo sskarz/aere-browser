@@ -310,19 +310,37 @@ enum AgentPastedText {
     /// Pasted text bigger than this goes as a file the agent reads (the attachment limits), not in the message.
     static let maxInlineBytes = AgentChatAttachment.maxInlineTextBytes
 
+    /// Lines in `text` (newline bytes, so a multi-megabyte paste is one quick pass; a last newline isn't a line).
     static func lineCount(_ text: String) -> Int {
-        let trimmed = text.trimmingCharacters(in: .newlines)
-        guard !trimmed.isEmpty else { return 0 }
-        return trimmed.reduce(1) { $1 == "\n" || $1 == "\r\n" ? $0 + 1 : $0 }
+        var count = 0
+        var sawText = false
+        var pendingBreaks = 0
+        for byte in text.utf8 {
+            if byte == 0x0A {
+                pendingBreaks += 1
+            } else if byte != 0x0D {
+                if !sawText { sawText = true; count = 1; pendingBreaks = 0 }
+                count += pendingBreaks
+                pendingBreaks = 0
+            }
+        }
+        return count
     }
 
     /// Whether pasting `text` into a box that holds `current` folds it into a chip. A slash command pasted into an
-    /// empty box stays text (Claude Code folding one made it a plain message).
+    /// empty box stays text (Claude Code folding one made it a plain message), and so do blanks.
     static func folds(_ text: String, into current: String) -> Bool {
-        guard text.count > foldCharacters || lineCount(text) > foldLines else { return false }
-        if current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.hasPrefix("/"), lineCount(text) == 1 { return false }
+        let lines = lineCount(text)
+        guard text.utf8.count > foldCharacters || lines > foldLines else { return false }
+        // (Bytes first: cheap.) A short paste of many-byte characters isn't long.
+        guard text.count > foldCharacters || lines > foldLines else { return false }
+        guard text.contains(where: { !$0.isWhitespace }) else { return false }
+        if current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.hasPrefix("/"), lines == 1 { return false }
         return true
     }
+
+    /// Whether a composer file is pasted text that will go in the message's own text (not as a file).
+    static func goesInline(_ file: AgentPaneAttachment) -> Bool { file.isPastedText && file.byteCount <= maxInlineBytes }
 
     /// The message's text with the pasted texts after it (each in its own paragraph), and the files that still go as
     /// files (other attachments, and pasted text too big to send inline).
@@ -330,7 +348,7 @@ enum AgentPastedText {
         var parts = text.isEmpty ? [] : [text]
         var rest: [AgentPaneAttachment] = []
         for file in files {
-            guard file.isPastedText, file.byteCount <= maxInlineBytes, let data = try? Data(contentsOf: file.fileURL),
+            guard goesInline(file), let data = try? Data(contentsOf: file.fileURL),
                   let pasted = String(data: data, encoding: .utf8) else {
                 rest.append(file)
                 continue
@@ -349,6 +367,7 @@ enum AgentPastedText {
 
     /// The folded part of `text` (nil: it shows whole): its first lines, a very long line cut at a word.
     static func folded(_ text: String) -> (shown: String, hiddenLines: Int)? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let lines = text.components(separatedBy: "\n")
         guard lines.count > foldedLines + 2 || text.count > foldedCharacters + 200 else { return nil }
         var shown = lines.prefix(foldedLines).joined(separator: "\n")

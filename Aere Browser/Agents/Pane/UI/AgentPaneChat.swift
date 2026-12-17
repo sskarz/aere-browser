@@ -1529,7 +1529,10 @@ final class AgentPaneChat {
         let isForwarded = from == Self.forwardedSource
         // (2026-12-17) Pasted text chips go into the message's own text, after what the person typed, like Claude
         // Code's `[Pasted text #1]`: every harness gets the words, and the chat shows the message folded.
-        let inlined = AgentPastedText.inline(text, files: isForwarded ? forward?.files ?? [] : takesFiles ? attachments.takePending() : [])
+        // (PR 182 review) Only the person's own message takes what waits in their chat box: a note from Aere or another
+        // agent (`deliver`) never carries off their files or pasted text.
+        let taken = takesFiles && from == nil ? attachments.takePending() : []
+        let inlined = AgentPastedText.inline(text, files: isForwarded ? forward?.files ?? [] : taken)
         let text = inlined.text
         let files = inlined.files
         self.onSettled = onSettled

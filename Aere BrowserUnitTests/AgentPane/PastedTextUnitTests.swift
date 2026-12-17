@@ -22,6 +22,8 @@ final class PastedTextUnitTests: AereUnitTestCase {
         let command = "/review " + String(repeating: "x", count: 900)
         XCTAssertFalse(AgentPastedText.folds(command, into: ""))
         XCTAssertTrue(AgentPastedText.folds(command, into: "look at this: "))
+        XCTAssertFalse(AgentPastedText.folds(String(repeating: " ", count: 900), into: ""), "blanks never fold")
+        XCTAssertFalse(AgentPastedText.folds(String(repeating: "é", count: 500), into: ""), "500 characters is short, whatever their bytes")
     }
 
     func testLineCount() {
@@ -29,6 +31,8 @@ final class PastedTextUnitTests: AereUnitTestCase {
         XCTAssertEqual(AgentPastedText.lineCount("one"), 1)
         XCTAssertEqual(AgentPastedText.lineCount("one\ntwo\n"), 2, "a trailing newline isn't a line")
         XCTAssertEqual(AgentPastedText.lineCount("one\r\ntwo\r\nthree"), 3)
+        XCTAssertEqual(AgentPastedText.lineCount("\n\none\n\nthree\n\n"), 3, "blank lines inside count, around don't")
+        XCTAssertEqual(AgentPastedText.lineCount("  \n"), 1)
     }
 
     func testPastedTextGoesIntoTheMessageAndFilesStayFiles() throws {

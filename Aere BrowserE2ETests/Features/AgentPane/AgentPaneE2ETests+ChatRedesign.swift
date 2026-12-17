@@ -374,7 +374,13 @@ extension AgentPaneE2ETests {
                                                       context: nil, characters: "v", charactersIgnoringModifiers: "v",
                                                       isARepeat: false, keyCode: 9))
         window.makeFirstResponder(pane.composer)
-        XCTAssertTrue(NSApp.mainMenu?.performKeyEquivalent(with: commandV) == true, "Edit ▸ Paste is on for a picture")
+        let pasteItem = NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        XCTAssertTrue(pane.composer.validateMenuItem(pasteItem), "Edit ▸ Paste is on for a picture alone")
+        if let mainMenu = NSApp.mainMenu, !mainMenu.items.isEmpty, window.isKeyWindow {
+            XCTAssertTrue(mainMenu.performKeyEquivalent(with: commandV), "⌘V goes through the real Edit menu")
+        } else {
+            pane.composer.paste(nil)  // (a test host with no main menu or key window: the same paste, called directly)
+        }
         XCTAssertEqual(pane.composerCard.fileChips.count, 3, "⌘V of a screenshot attached it")
         window.layoutIfNeeded()
         paneClick(try paneFind("aere.agentPane.file.2.remove", in: window), in: window)

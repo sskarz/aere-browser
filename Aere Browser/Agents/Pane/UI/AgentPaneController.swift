@@ -1921,8 +1921,9 @@ final class AgentPaneController {
         let hasFiles = !chat.attachments.pending.isEmpty
         guard !text.isEmpty || hasFiles, chat.phase == .ready || chat.phase == .resting else { return }
         // (2026-12-17) Only pasted text: the pasted words are the message (`AgentPaneChat.send` puts them in).
-        if text.isEmpty, !chat.attachments.pending.allSatisfy(\.isPastedText) {
-            text = chat.attachments.pending.count == 1 ? "Take a look at this file." : "Take a look at these files."
+        let realFiles = chat.attachments.pending.filter { !AgentPastedText.goesInline($0) }
+        if text.isEmpty, !realFiles.isEmpty {
+            text = realFiles.count == 1 ? "Take a look at this file." : "Take a look at these files."
         }
         pane.closeMenu()
         // (2026-12-12) Only a picked selection goes with the message; the agent looks up the page, tabs and history
@@ -2683,17 +2684,22 @@ final class AgentPaneController {
         view.map { browserWindowFocus($0.composer) }
     }
 
-    /// A paste or a drop: file URLs, else a picture. True when something was attached.
-    @discardableResult
     /// (2026-12-17) Long pasted text becomes a "Pasted text" chip (false: it pastes as text, e.g. the chat is closed or
-    /// already carries the most files a message can).
+    /// already carries the most files a message can, which a notice says).
     func attachPastedText(_ text: String) -> Bool {
         guard let chat, chat.phase != .closed else { return false }
-        guard (try? chat.attachments.addPastedText(text)) != nil else { return false }
+        do {
+            try chat.attachments.addPastedText(text)
+        } catch {
+            browser?.rootView.pageNotice.show((error as? LocalizedError)?.errorDescription ?? error.localizedDescription, kind: .problem)
+            return false
+        }
         refreshChips()
         return true
     }
 
+    /// A paste or a drop: file URLs, else a picture. True when something was attached.
+    @discardableResult
     func attach(from board: NSPasteboard) -> Bool {
         guard let chat, chat.phase != .closed else { return false }
         let found = AgentPaneAttachmentStore.readFiles(from: board)

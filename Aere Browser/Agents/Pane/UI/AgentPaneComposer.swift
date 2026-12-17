@@ -81,9 +81,15 @@ final class AgentPaneComposerTextView: NSTextView {
         return super.performDragOperation(sender)
     }
 
-    /// (2026-12-17) A picture alone on the pasteboard (a screenshot copied with ⌃⇧⌘4, an image copied in Preview).
-    static func hasImage(_ board: NSPasteboard) -> Bool {
-        board.availableType(from: [.png, .tiff]) != nil || NSImage.canInit(with: board)
+    /// (2026-12-17, PR 182 review) Files or a picture (a screenshot copied with ⌃⇧⌘4, an image copied in Preview) that
+    /// the Edit menu checks on every validation: the pasteboard's types only, never its data (no read, so no
+    /// paste-privacy prompt while the menu is merely checked).
+    static func mayAttach(_ board: NSPasteboard) -> Bool {
+        let types = Set(board.types ?? [])
+        let attachable: Set<NSPasteboard.PasteboardType> = [.fileURL, .png, .tiff, .pdf,
+                                                            NSPasteboard.PasteboardType("public.jpeg"),
+                                                            NSPasteboard.PasteboardType("public.heic")]
+        return !types.isDisjoint(with: attachable) || types.contains { NSImage.imageTypes.contains($0.rawValue) }
     }
 
     override func paste(_ sender: Any?) { pasteFromBoard(sender) }
@@ -95,7 +101,9 @@ final class AgentPaneComposerTextView: NSTextView {
         // Text wins when there is text (copying from a web page puts both text and a picture on the pasteboard).
         let text = board.string(forType: .string) ?? ""
         let hasFiles = Self.hasFiles(board)
-        if hasFiles || text.isEmpty, onPasteFiles?(board) == true { return }
+        // (PR 182 review) Text that is only blanks or an object mark (an image-only selection) counts as no text.
+        let noText = !text.contains { !$0.isWhitespace && $0 != "\u{FFFC}" }
+        if hasFiles || noText, onPasteFiles?(board) == true { return }
         // (2026-12-17) Long text folds into a chip (not while typing in another language's marked text).
         if !hasMarkedText(), AgentPastedText.folds(text, into: string), onPasteLongText?(text) == true { return }
         if let pasteboardOverride { _ = readSelection(from: pasteboardOverride, type: .string); return }
@@ -118,8 +126,7 @@ final class AgentPaneComposerTextView: NSTextView {
         guard action == #selector(paste(_:)) || action == #selector(pasteAsPlainText(_:)), isEditable, onPasteFiles != nil else {
             return false
         }
-        let board = pasteboardOverride ?? .general
-        return Self.hasFiles(board) || Self.hasImage(board)
+        return Self.mayAttach(pasteboardOverride ?? .general)
     }
 
     override func draw(_ dirtyRect: NSRect) {
