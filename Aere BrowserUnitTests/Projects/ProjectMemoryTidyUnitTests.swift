@@ -83,9 +83,11 @@ final class ProjectMemoryTidyUnitTests: AereUnitTestCase {
         XCTAssertFalse(ProjectMemoryTidyStore.acquire(in: folder), "another live Aere tidies")
         ProjectMemoryTidyStore.release(in: folder)
         XCTAssertNotNil(ProjectMemoryTidyStore.lock(in: folder), "only its owner releases it")
+        ProjectMemoryTidyStore.release(in: folder, pid: other)
         // An hour old: free, whoever holds it.
         XCTAssertTrue(ProjectMemoryTidyStore.acquire(in: folder, pid: other, now: Date().addingTimeInterval(-2 * 3_600)))
         XCTAssertTrue(ProjectMemoryTidyStore.acquire(in: folder))
+        XCTAssertFalse(ProjectMemoryTidyStore.acquire(in: folder), "not twice, even in one process")
         ProjectMemoryTidyStore.release(in: folder)
         XCTAssertNil(ProjectMemoryTidyStore.lock(in: folder))
         // A process that is gone: free at once.

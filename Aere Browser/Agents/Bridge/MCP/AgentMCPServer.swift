@@ -228,14 +228,18 @@ final class AgentMCPServer {
     // MARK: tools/call
 
     private func toolsCall(_ id: Any, _ params: [String: Any]) {
+        // (Project memory, part 3) The background tidy's session: only its own three tools, checked first.
+        if ProjectMemoryTidy.isTidy(paneSessionID) {
+            guard let name = params["name"] as? String, ProjectMemoryTidy.toolNames.contains(name) else {
+                return reply(id: id, error: -32602, "The memory tidy can use only memory, list_chats and search_chats.")
+            }
+            return projectToolCall(id, name: name, arguments: params["arguments"] as? [String: Any] ?? [:])
+        }
         if let name = params["name"] as? String, ProjectMCPTools.handles(name) {
             return projectToolCall(id, name: name, arguments: params["arguments"] as? [String: Any] ?? [:])
         }
         if let name = params["name"] as? String, ArtifactMCPTools.handles(name) {
             return projectToolCall(id, name: name, arguments: params["arguments"] as? [String: Any] ?? [:])
-        }
-        if ProjectMemoryTidy.isTidy(paneSessionID) {
-            return reply(id: id, error: -32602, "The memory tidy can use only memory, list_chats and search_chats.")
         }
         guard let name = params["name"] as? String, let tool = AgentTool(rawValue: name) else {
             return reply(id: id, error: -32602, "Unknown tool \(params["name"] as? String ?? "(none)").")

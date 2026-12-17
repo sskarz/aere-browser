@@ -91,11 +91,13 @@ Claude Code's dreaming, run by Aere (`ProjectMemoryTidy`, files in `ProjectMemor
   the triggers for play-tests.
 - **Lock.** `lock` holds the tidying Aere's process id and start; free when that process is gone or after an hour, so
   two copies of Aere (Dev and release) never tidy one project at once.
-- **How.** A hidden chat (no pane, no sidebar row) with the project's coordinator agent, on its own default model, in
-  an empty temporary folder. Its first message is a normal prompt with Claude Code's four steps (orient, gather,
+- **How.** A hidden chat (no pane, no sidebar row; while it runs it is listed under Settings ▸ AI Agents' active
+  sessions as "<agent> (memory tidy)") with the project's coordinator agent, on its own default model and the project's
+  profile, in an empty temporary folder (so ACP agents get no file-system or terminal capability from Aere). Its first message is a normal prompt with Claude Code's four steps (orient, gather,
   consolidate, prune). Its MCP connection offers only `memory` (on `staged/`, a copy of the memory, saves signed
   "tidy"), `list_chats` and `search_chats` (read-only; search, never read whole chats); no browser or artifact tools.
-  Nobody is watching: every other permission question is denied; memory calls are allowed only under the project's
+  Nobody is watching: every other permission question that reaches Aere is denied (tools the person's own agent
+  settings already allow never ask); memory calls are allowed only under the project's
   `aere:memory` rule. An agent that asks without the rule (Antigravity) stops the tidy, and the Memory section asks
   once: "Allow and tidy".
 - **Ends.** 15 minutes, the Mac going to sleep, the project deleted or its memory forgotten: the staged copy is thrown

@@ -148,7 +148,8 @@ nonisolated enum ProjectMemoryTidyStore {
     /// Takes the project's tidy lock for process `pid`; false when another live process holds it.
     static func acquire(in folder: URL, pid: Int32 = getpid(), now: Date = Date()) -> Bool {
         ProjectMemoryStore.locked {
-            if let held = lock(in: folder), held.pid != pid, holds(held, now: now) { return false }
+            // (Review) Held by this same process too: one tidy per project, even within one Aere.
+            if let held = lock(in: folder), holds(held, now: now) { return false }
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             guard let data = try? encoder.encode(Lock(pid: pid, at: now)), (try? ProjectMemoryStore.prepare(folder)) != nil,
@@ -267,14 +268,22 @@ nonisolated enum ProjectMemoryTidyStore {
     /// from (`fingerprint`). The old set is kept as a snapshot. Nil when the memory changed meanwhile (nothing swapped).
     static func swapIn(staged: URL, for memory: URL, in folder: URL, startedFrom fingerprint: String, now: Date = Date()) throws -> Outcome? {
         try ProjectMemoryStore.locked {
-            guard currentFingerprint(memory) == fingerprint else { return nil }
+            guard FileManager.default.fileExists(atPath: staged.path), currentFingerprint(memory) == fingerprint else { return nil }
             var outcome = changes(from: memory, to: staged, at: now)
             guard !outcome.isEmpty else {
                 try? FileManager.default.removeItem(at: staged)
                 return outcome
             }
             outcome.snapshot = try snapshot(memory, in: folder, now: now)
-            try FileManager.default.moveItem(at: staged, to: memory)
+            do {
+                try FileManager.default.moveItem(at: staged, to: memory)
+            } catch {
+                // (Review) Never leave the project without its memory: the old set goes back.
+                if let name = outcome.snapshot, !FileManager.default.fileExists(atPath: memory.path) {
+                    try? FileManager.default.moveItem(at: snapshotsFolder(folder).appendingPathComponent(name, isDirectory: true), to: memory)
+                }
+                throw error
+            }
             return outcome
         }
     }
@@ -304,7 +313,12 @@ nonisolated enum ProjectMemoryTidyStore {
                 _ = try snapshot(memory, in: folder, now: now)
                 try FileManager.default.moveItem(at: taking, to: memory)
             } catch {
-                if !FileManager.default.fileExists(atPath: memory.path) { try? FileManager.default.moveItem(at: taking, to: memory) }
+                // (Review) Nothing is lost: the set goes back where it was, or becomes the memory if there is none.
+                if !FileManager.default.fileExists(atPath: memory.path) {
+                    try? FileManager.default.moveItem(at: taking, to: memory)
+                } else {
+                    try? FileManager.default.moveItem(at: taking, to: source)
+                }
                 throw error
             }
         }

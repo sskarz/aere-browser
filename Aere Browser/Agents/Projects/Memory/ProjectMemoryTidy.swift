@@ -50,8 +50,11 @@ enum ProjectMemoryTidy {
 
     /// Claude Code's triggers. (Tests and play-tests) Lowered with the launch arguments `-AereMemoryTidyHours <n>` and
     /// `-AereMemoryTidyChats <n>`.
-    static var minimumHours: Double = UserDefaults.standard.object(forKey: "AereMemoryTidyHours") as? Double ?? 24
-    static var minimumChats: Int = UserDefaults.standard.object(forKey: "AereMemoryTidyChats") as? Int ?? 5
+    static var minimumHours: Double = launchHours
+    static var minimumChats: Int = launchChats
+    /// (Review) Launch arguments arrive as strings: read through `double(forKey:)` / `integer(forKey:)`.
+    private static var launchHours: Double { UserDefaults.standard.double(forKey: "AereMemoryTidyHours").nonZero ?? 24 }
+    private static var launchChats: Int { UserDefaults.standard.integer(forKey: "AereMemoryTidyChats") > 0 ? UserDefaults.standard.integer(forKey: "AereMemoryTidyChats") : 5 }
     static var maxDuration: TimeInterval = 15 * 60
     static let checkEvery: TimeInterval = 10 * 60
     /// Battery under this (and not charging): no automatic tidy.
@@ -74,6 +77,10 @@ enum ProjectMemoryTidy {
         let startedAt = Date()
         /// The tally's last tidy when this one started: `list_chats` lists the chats since.
         let since: Date?
+        /// The project's profile: the agent reads saved keys from it only.
+        var profileID: UUID?
+        /// The project was deleted or its memory forgotten while it ran: nothing about it is written back.
+        var isForgotten = false
         var sessionID: AgentSessionID?
         var client: (any AgentChatClient)?
         var ticket: AgentRunSlots.Ticket?
@@ -103,6 +110,9 @@ enum ProjectMemoryTidy {
 
     /// The tidy running now (one at a time, across projects).
     private(set) static var current: Run?
+    /// (Review) A project whose tidy is being prepared (set before the first await, so two starts never overlap).
+    private(set) static var starting: UUID?
+    private static var isBusy: Bool { current != nil || starting != nil }
     /// (Tests) Runs instead of an agent: it gets the run (with a session id the MCP tools know) and says whether it
     /// finished cleanly.
     static var agentOverride: ((Run) async -> Bool)?
@@ -139,14 +149,14 @@ enum ProjectMemoryTidy {
     static func status(for project: UUID, hasNotes: Bool) -> Status {
         if current?.project == project { return Status(line: "Tidying in the background now…", isRunning: true, isOn: isOn(project)) }
         guard isOn(project) else {
-            return Status(line: "The background tidy is off for this project. Tidy now still works.", canTidyNow: hasNotes && current == nil,
+            return Status(line: "The background tidy is off for this project. Tidy now still works.", canTidyNow: hasNotes && !isBusy,
                           isOn: false)
         }
         guard let tally = tallies[project] else {
             loadTally(project)
-            return Status(line: introLine(chats: 0), canTidyNow: hasNotes && current == nil)
+            return Status(line: introLine(chats: 0), canTidyNow: hasNotes && !isBusy)
         }
-        var status = Status(line: introLine(chats: tally.chats.count), canTidyNow: hasNotes && current == nil)
+        var status = Status(line: introLine(chats: tally.chats.count), canTidyNow: hasNotes && !isBusy)
         if tally.needsRule, !hasRule(project) {
             status.line = "The background tidy needs your OK: this project's agent asks before every memory save."
             status.needsRule = true
@@ -256,7 +266,7 @@ enum ProjectMemoryTidy {
 
     /// Starts the most overdue project's tidy, when one is due and everything allows it.
     static func check(now: Date = Date()) async {
-        guard current == nil, AereSettings.shared.agentsEnabled, powerAllows() else { return }
+        guard !isBusy, AereSettings.shared.agentsEnabled, powerAllows() else { return }
         let projects = AereProjects.allOpen().map(\.id)
         let root = ProjectMemoryTool.rootFolder
         let hours = minimumHours, chats = minimumChats
@@ -316,10 +326,14 @@ enum ProjectMemoryTidy {
 
     /// Starts project `project`'s tidy. Nil when it started; otherwise why not.
     static func start(_ project: UUID, isManual: Bool) async -> String? {
-        guard current == nil else { return "Another tidy is running. Try again when it finishes." }
+        guard !isBusy else { return "Another tidy is running. Try again when it finishes." }
         guard let found = AereProjects.project(project), !found.isArchived else { return "The project isn't there any more." }
         guard isIdle(project) else { return "The project's agents are working. Try again when they finish." }
         guard agentOverride != nil || AereSettings.shared.agentsEnabled else { return "Agents are switched off in Settings ▸ AI Agents." }
+        // (Review) "Agents working at once" holds for Tidy now too: it never takes a queued chat's slot.
+        guard slotIsFree() else { return "Every agent slot is busy (Settings ▸ AI Agents ▸ Agents working at once). Try again in a moment." }
+        starting = project
+        defer { starting = nil }
         let kind = found.coordinator ?? ProjectSpaces.coordinator(in: project)?.choice.kind
             ?? ProjectChatStore.coordinatorRecord(in: project)?.kind ?? .claude
         let agent: String
@@ -331,7 +345,7 @@ enum ProjectMemoryTidy {
             }
             agent = choice.displayName
         }
-        guard current == nil else { return "Another tidy is running. Try again when it finishes." }
+        guard current == nil, starting == project else { return "Another tidy is running. Try again when it finishes." }
         let folder = tidyFolder(project), memory = ProjectMemoryTool.folder(for: project)
         let prepared = await Task.detached(priority: .utility) { () -> (staged: URL, fingerprint: String, since: Date?)? in
             guard ProjectMemoryTidyStore.acquire(in: folder) else { return nil }
@@ -355,6 +369,7 @@ enum ProjectMemoryTidy {
         }
         let run = Run(project: project, folder: folder, staged: prepared.staged, fingerprint: prepared.fingerprint,
                       isManual: isManual, kind: kind, agent: agent, since: prepared.since)
+        run.profileID = found.profileID
         current = run
         failures[project] = nil
         // Counted against "Agents working at once" (a slot is free: `check` and the person's press only start then).
@@ -388,22 +403,22 @@ enum ProjectMemoryTidy {
         do {
             let identity = AgentIdentity(displayName: "\(run.agent) (memory tidy)", clientID: "pane.\(run.kind.rawValue)",
                                          kind: .pane, version: nil)
-            let handle = try await AgentSessionManager.shared.openSession(for: identity, homeWindow: nil)
-            run.sessionID = handle.id
+            let session = try await AgentSessionManager.shared.openSession(for: identity, homeWindow: nil)
+            run.sessionID = session.id
             guard run.stopped == nil else { return false }
             // No model picked: the agent's own default; no folder: an empty temporary one, removed when it closes.
-            let client = try launcher.makeClient(for: run.kind, model: nil, projectFolder: nil, profileID: nil)
+            let client = try launcher.makeClient(for: run.kind, model: nil, projectFolder: nil, profileID: run.profileID)
             run.client = client
             let stream = client.events
             run.events = Task {
                 for await event in stream {
                     guard current === run else { return }
-                    await handle(event, in: run)
+                    await Self.handle(event, in: run)
                 }
             }
             _ = try await client.start()
             guard run.stopped == nil else { return false }
-            let server = try launcher.mcpServer(for: handle.id)
+            let server = try launcher.mcpServer(for: session.id)
             _ = try await client.newSession(AgentChatSessionOptions(mcpServer: server))
             guard run.stopped == nil else { return false }
             let reason = try await client.prompt([.text(prompt)])
@@ -433,8 +448,14 @@ enum ProjectMemoryTidy {
             return
         }
         if let tool = AgentPanePermissionText.aereTool(request.toolCall), toolNames.contains(tool) {
-            if hasRule(run.project), let allow = request.options.first(where: { $0.kind == "allow_once" }) {
-                await client.respond(to: request.id, with: .selected(optionID: allow.id))
+            if hasRule(run.project) {
+                if let allow = request.options.first(where: { $0.kind == "allow_once" }) {
+                    await client.respond(to: request.id, with: .selected(optionID: allow.id))
+                } else {
+                    // (Review) No way to allow just this call: an ordinary failure (tried again later), not "needs your OK".
+                    await client.respond(to: request.id, with: deny.map { .selected(optionID: $0.id) } ?? .cancelled)
+                    stop(why: "its agent offered no way to allow one memory call")
+                }
                 return
             }
             // Without the person's rule the tidy can't save: it stops, and the Memory section asks for the OK once.
@@ -496,6 +517,12 @@ enum ProjectMemoryTidy {
             }
         }.value
         let neededRule = run.neededRule
+        guard !run.isForgotten else {
+            current = nil
+            await Task.detached(priority: .utility) { ProjectMemoryTidyStore.removeAll(in: folder, keepingTally: false) }.value
+            changed(run.project)
+            return
+        }
         let tally = await Task.detached(priority: .utility) {
             ProjectMemoryTidyStore.updateTally(in: folder) { tally in
                 if neededRule { tally.needsRule = true }
@@ -590,7 +617,10 @@ enum ProjectMemoryTidy {
 
     /// The project was deleted, or its memory forgotten: a tidy of it stops, and nothing about it is kept here.
     static func forget(_ project: UUID) {
-        if current?.project == project { stop(why: "the memory was removed") }
+        if let run = current, run.project == project {
+            run.isForgotten = true
+            stop(why: "the memory was removed")
+        }
         tallies[project] = nil
         failures[project] = nil
         backoff[project] = nil
@@ -636,4 +666,8 @@ enum ProjectMemoryTidy {
     /// What the tidy session's MCP connection says about its role (instead of the browser's and a project chat's).
     static let role = "You are tidying an Aere project's memory in the background. Use only memory (a staged copy of the "
         + "project's memory), list_chats and search_chats; the aere-projects skill has the memory's rules."
+}
+
+private extension Double {
+    var nonZero: Double? { self > 0 ? self : nil }
 }
