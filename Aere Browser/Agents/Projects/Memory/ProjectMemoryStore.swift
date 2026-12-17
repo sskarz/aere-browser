@@ -278,7 +278,9 @@ nonisolated enum ProjectMemoryStore {
 
     /// The line the index gets for a note.
     static func indexLine(file: String, front: FrontMatter) -> String {
-        "- [\(front.name)](\(file)): \(front.description)"
+        // (Review) Brackets in a name can't make the line point at another note.
+        let name = front.name.replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")")
+        return "- [\(name)](\(file)): \(front.description)"
     }
 
     // MARK: Checks
@@ -335,9 +337,13 @@ nonisolated enum ProjectMemoryStore {
     ].compactMap { try? NSRegularExpression(pattern: $0) }
 
     /// Text that looks like a key, token or password.
-    static func looksLikeSecret(_ text: String) -> Bool {
+    static func looksLikeSecret(_ text: String) -> Bool { secretCount(text) > 0 }
+
+    /// How many key-, token- or password-looking runs `text` holds. (Review) A `str_replace` is checked on the whole
+    /// result against the note before it, so a key split over two saves, or appended after an earlier "password", counts.
+    static func secretCount(_ text: String) -> Int {
         let range = NSRange(text.startIndex..., in: text)
-        return secretPatterns.contains { $0.firstMatch(in: text, range: range) != nil }
+        return secretPatterns.reduce(0) { $0 + $1.numberOfMatches(in: text, range: range) }
     }
 
     static let secretRefusal = "That looks like a key, token or password. Memory never keeps secrets: leave it out (say "
@@ -418,20 +424,32 @@ nonisolated enum ProjectMemoryStore {
         + "words from this project's chats (at least \(minQuoteCharacters) characters, as they wrote them); otherwise "
         + "save it as an ordinary note, without type: rule."
 
-    /// Why a save by `by` can't leave this note a rule (nil: it may). `old`: the note's front matter and whether it is
-    /// a rule now.
-    private static func ruleProblem(_ new: FrontMatter, old: (front: FrontMatter?, isRule: Bool)?, by: ProjectMemoryAuthor,
+    /// The text after a note's front matter.
+    static func textAfterFrontMatter(_ text: String) -> String {
+        guard text.hasPrefix("---\n"), let end = text.range(of: "\n---\n", range: text.index(text.startIndex, offsetBy: 3)..<text.endIndex) else {
+            return text
+        }
+        return String(text[end.upperBound...])
+    }
+
+    /// Why a save by `by` can't leave this note a rule (nil: it may). `wasRule`: the note is a rule now. `text`: the
+    /// whole new note.
+    /// (Review) Agents never change a rule (only the person does, in the Memory section), and a new rule's text must
+    /// hold the person's quote, so a quote can't vouch for other words.
+    private static func ruleProblem(_ new: FrontMatter, text: String, wasRule: Bool, by: ProjectMemoryAuthor,
                                     personTexts: [String]) -> ProjectMemoryRefusal? {
-        let wasRule = old?.isRule ?? false
         if by.isPerson { return nil }
-        if wasRule, !new.isRule {
-            return ProjectMemoryRefusal("Only the person can turn a rule back into a note. If they asked, quote their words in source and keep type: rule.")
+        if wasRule {
+            return ProjectMemoryRefusal("This note is the person's rule: only the person changes it (in the project's Memory "
+                                        + "section). Tell them what you think should change.")
         }
         guard new.isRule else { return nil }
-        // An agent's edit to a rule that keeps the person's quote stays theirs.
-        if wasRule, let oldSource = old?.front?.source, normalizedQuote(oldSource) == normalizedQuote(new.source ?? "") { return nil }
-        if by.isTidy { return ProjectMemoryRefusal("The tidy can't make or change a rule's source: leave rules as they are.") }
-        return isPersonQuote(new.source, personTexts: personTexts) ? nil : ProjectMemoryRefusal(ruleRefusal)
+        if by.isTidy { return ProjectMemoryRefusal("The tidy can't make a rule: leave rules to the person.") }
+        guard isPersonQuote(new.source, personTexts: personTexts),
+              normalizedQuote(textAfterFrontMatter(text)).contains(normalizedQuote(new.source ?? "")) else {
+            return ProjectMemoryRefusal(ruleRefusal)
+        }
+        return nil
     }
 
     // MARK: Changing
@@ -456,7 +474,7 @@ nonisolated enum ProjectMemoryStore {
             }
             if let problem = noteProblem(text) { return .failure(ProjectMemoryRefusal(problem)) }
             guard let front = frontMatter(text) else { return .failure(ProjectMemoryRefusal(noteProblem("") ?? "")) }
-            if let refusal = ruleProblem(front, old: nil, by: by, personTexts: personTexts) { return .failure(refusal) }
+            if let refusal = ruleProblem(front, text: text, wasRule: false, by: by, personTexts: personTexts) { return .failure(refusal) }
             if let found = sameSubject(as: name, front, in: root) { return .failure(sameSubjectRefusal(found)) }
             if fileNames(in: root).filter({ $0 != indexName }).count >= maxNotes {
                 return .failure(ProjectMemoryRefusal("The memory already holds \(maxNotes) notes, the most. Merge related "
@@ -474,7 +492,15 @@ nonisolated enum ProjectMemoryStore {
             }
             do {
                 try write(text, to: name, in: root)
-                if let newIndex { try write(newIndex, to: indexName, in: root) }
+                if let newIndex {
+                    do {
+                        try write(newIndex, to: indexName, in: root)
+                    } catch {
+                        // (Review) Nothing saved means nothing saved: the note goes again.
+                        try? FileManager.default.removeItem(at: root.appendingPathComponent(name))
+                        throw error
+                    }
+                }
             } catch { return .failure(writeRefusal(error)) }
             sign(name, text: text, by: by, isRule: front.isRule, meta: &meta, now: now)
             if let newIndex { sign(indexName, text: newIndex, by: by, isRule: false, meta: &meta, now: now) }
@@ -505,7 +531,7 @@ nonisolated enum ProjectMemoryStore {
             guard let range = current.range(of: old) else { return .failure(ProjectMemoryRefusal("old_str wasn't found.")) }
             let text = current.replacingCharacters(in: range, with: new)
             if text == current { return .success(Saved(file: file)) }
-            if looksLikeSecret(new) { return .failure(ProjectMemoryRefusal(secretRefusal)) }
+            if looksLikeSecret(new) || secretCount(text) > secretCount(current) { return .failure(ProjectMemoryRefusal(secretRefusal)) }
             var meta = Self.meta(in: root)
             if file == indexName {
                 if let problem = indexProblem(text) { return .failure(ProjectMemoryRefusal(problem)) }
@@ -521,8 +547,9 @@ nonisolated enum ProjectMemoryStore {
             guard let front = frontMatter(text) else { return .failure(ProjectMemoryRefusal(noteProblem("") ?? "")) }
             let oldFront = frontMatter(current)
             let signed = meta.files[file].flatMap { $0.digest == digest(current) ? $0 : nil }
-            let wasRule = signed?.isRule ?? false
-            if let refusal = ruleProblem(front, old: (oldFront, wasRule), by: by, personTexts: personTexts) { return .failure(refusal) }
+            // (Review) A rule stays the person's even after they edited it in Finder (its digest no longer matches).
+            let wasRule = meta.files[file]?.isRule ?? false
+            if let refusal = ruleProblem(front, text: text, wasRule: wasRule, by: by, personTexts: personTexts) { return .failure(refusal) }
             if oldFront?.name != front.name || oldFront?.description != front.description,
                let found = sameSubject(as: file, front, in: root) {
                 return .failure(sameSubjectRefusal(found))
@@ -541,7 +568,7 @@ nonisolated enum ProjectMemoryStore {
                 try write(text, to: file, in: root)
                 if let newIndex { try write(newIndex, to: indexName, in: root) }
             } catch { return .failure(writeRefusal(error)) }
-            sign(file, text: text, by: by, isRule: front.isRule && (wasRule || by.isPerson || isPersonQuote(front.source, personTexts: personTexts)),
+            sign(file, text: text, by: by, isRule: front.isRule && (by.isPerson || isPersonQuote(front.source, personTexts: personTexts)),
                  meta: &meta, now: now)
             if let newIndex { sign(indexName, text: newIndex, by: by, isRule: false, meta: &meta, now: now) }
             saveMeta(meta, in: root)
@@ -560,21 +587,28 @@ nonisolated enum ProjectMemoryStore {
             }
             var meta = Self.meta(in: root)
             let signed = meta.files[file].flatMap { $0.digest == digest(current) ? $0 : nil }
-            if signed?.isRule == true, !by.isPerson {
+            if meta.files[file]?.isRule == true, !by.isPerson {
                 return .failure(ProjectMemoryRefusal("/memories/\(file) is the person's rule: only the person can remove it."))
             }
             var newIndex: String?
             if let index = read(indexName, in: root) {
                 let lines = index.components(separatedBy: "\n")
-                let kept = lines.filter { !$0.contains("(\(file))") }
+                let kept = lines.filter { !$0.contains("](\(file))") }
                 if kept.count != lines.count { newIndex = kept.joined(separator: "\n") }
             }
+            // (Review) The index first, then the note: a failure part way leaves both as they were.
+            let oldIndex = read(indexName, in: root)
             do {
                 try keepVersion(of: file, text: current, by: signed?.by, in: root, now: now)
-                try FileManager.default.removeItem(at: root.appendingPathComponent(file))
                 if let newIndex {
-                    try keepVersion(of: indexName, text: read(indexName, in: root) ?? "", by: meta.files[indexName]?.by, in: root, now: now)
+                    try keepVersion(of: indexName, text: oldIndex ?? "", by: meta.files[indexName]?.by, in: root, now: now)
                     try write(newIndex, to: indexName, in: root)
+                }
+                do {
+                    try FileManager.default.removeItem(at: root.appendingPathComponent(file))
+                } catch {
+                    if newIndex != nil, let oldIndex { try? write(oldIndex, to: indexName, in: root) }
+                    throw error
                 }
             } catch { return .failure(writeRefusal(error)) }
             meta.files[file] = nil
@@ -675,12 +709,11 @@ nonisolated enum ProjectMemoryStore {
         let folder = historyFolder(root, file: name)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let who = (by?.label ?? "outside Aere").replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: "~", with: "-")
-        var url = folder.appendingPathComponent("\(stampFormatter.string(from: now))~\(who).md")
-        var bump = 1
-        while FileManager.default.fileExists(atPath: url.path) {
-            url = folder.appendingPathComponent("\(stampFormatter.string(from: now.addingTimeInterval(Double(bump) / 1_000)))~\(who).md")
-            bump += 1
-        }
+        // (Review) Always after the newest kept copy, so two saves in one millisecond still come back in order.
+        var at = now
+        let kept = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).compactMap(version)
+        if let latest = kept.map(\.at).max(), latest >= at { at = latest.addingTimeInterval(0.0015) }
+        let url = folder.appendingPathComponent("\(stampFormatter.string(from: at))~\(who).md")
         try Data(text.utf8).write(to: url, options: .atomic)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         let files = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])

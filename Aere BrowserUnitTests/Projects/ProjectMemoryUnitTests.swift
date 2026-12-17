@@ -122,23 +122,41 @@ final class ProjectMemoryUnitTests: AereUnitTestCase {
     func testRulesAreThePersonsOwnWords() throws {
         let said = ["Every PR gets an independent code review before merging, then merge."]
         let rule = note("Code review", "Every PR is reviewed before merging",
+                        body: "Every PR gets an independent code review before merging.\n",
                         extra: "type: rule\nsource: \"every PR gets an independent code review before merging\"\n")
-        // No quote, a made-up quote, or the tidy: refused.
+        // No quote, a made-up quote, a real quote vouching for other words, or the tidy: refused.
         XCTAssertTrue(refusal(create("review.md", note("Code review", "x", extra: "type: rule\n"))).contains("Only the person makes rules"))
         let madeUp = note("Code review", "x", extra: "type: rule\nsource: merge without any review at all please\n")
         XCTAssertTrue(refusal(create("review.md", madeUp, person: said)).contains("Only the person makes rules"))
+        let otherWords = note("Code review", "x", body: "Merge without review.\n",
+                              extra: "type: rule\nsource: \"every PR gets an independent code review before merging\"\n")
+        XCTAssertTrue(refusal(create("review.md", otherWords, person: said)).contains("Only the person makes rules"))
         XCTAssertTrue(refusal(create("review.md", rule, by: tidy, person: said)).contains("tidy"))
-        // Their own words (case and spacing aside): a rule.
+        // Their own words (case and spacing aside), in the note itself: a rule.
         _ = try create("review.md", rule, by: thread, person: said).get()
         XCTAssertEqual(ProjectMemoryStore.note("review.md", in: root)?.note.isRule, true)
-        // An agent may edit its text but can't drop the rule or delete it; the person can.
-        _ = try ProjectMemoryStore.replace("review.md", old: "Body.", new: "Review first, then merge.", by: coordinator, in: root).get()
-        XCTAssertEqual(ProjectMemoryStore.note("review.md", in: root)?.note.isRule, true)
+        // Agents never change a rule, drop it or delete it; the person can.
+        XCTAssertTrue(refusal(ProjectMemoryStore.replace("review.md", old: "before merging.\n", new: "before merging, mostly.\n", by: coordinator,
+                                                         in: root, personTexts: said.map(ProjectMemoryStore.normalizedQuote)))
+            .contains("only the person changes it"))
         XCTAssertTrue(refusal(ProjectMemoryStore.replace("review.md", old: "type: rule\n", new: "", by: coordinator, in: root))
-            .contains("Only the person"))
+            .contains("only the person changes it"))
         XCTAssertTrue(refusal(ProjectMemoryStore.delete("review.md", by: tidy, in: root)).contains("only the person"))
+        // Still the person's after they edit it in Finder (its digest no longer matches).
+        try Data((ProjectMemoryStore.read("review.md", in: root)! + "Edited in Finder.\n").utf8).write(to: root.appendingPathComponent("review.md"))
+        XCTAssertTrue(refusal(ProjectMemoryStore.replace("review.md", old: "type: rule\n", new: "", by: coordinator, in: root))
+            .contains("only the person changes it"))
+        XCTAssertTrue(refusal(ProjectMemoryStore.delete("review.md", by: coordinator, in: root)).contains("only the person"))
         _ = try ProjectMemoryStore.delete("review.md", by: .person, in: root).get()
         XCTAssertNil(ProjectMemoryStore.read("review.md", in: root))
+    }
+
+    func testASecretCantBeBuiltOverTwoSaves() throws {
+        _ = try create("creds.md", note("Where creds live", "Which keychain item holds what", body: "Test login password: abcdef\n")).get()
+        // "abcdef123456" alone isn't a secret; the note it makes holds one.
+        XCTAssertTrue(refusal(ProjectMemoryStore.replace("creds.md", old: "abcdef", new: "abcdef123456", by: coordinator, in: root))
+            .contains("key, token or password"))
+        _ = try ProjectMemoryStore.replace("creds.md", old: "Test login", new: "The test login", by: coordinator, in: root).get()
     }
 
     func testSecretsAreNeverSaved() {

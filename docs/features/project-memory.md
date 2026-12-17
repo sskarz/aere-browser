@@ -39,9 +39,9 @@ One tool for both roles, shaped like Anthropic's memory tool: `view`, `create`, 
 | Update, don't add | `create` is refused when the file exists, or another note has the same file stem, the same or a close name (word overlap ≥ 0.75), or a close description (≥ 0.8); the refusal names the note to update. Renaming a note onto another's subject is refused too |
 | Index lines | a new note gets its line; a deleted note loses its lines; a renamed note's line follows when it is still Aere's line |
 | Safe together | one lock; `str_replace` needs `old_str` exactly once in the file as it is now, else it is refused with the current text |
-| No secrets | text that looks like a key, token or password is refused |
+| No secrets | text that looks like a key, token or password is refused (a `str_replace` is checked on the whole result, so a key can't be built over two saves) |
 | Dates | a save with "yesterday", "last week"… gets a nudge to write dates |
-| Rules | `type: rule` needs `source:` with the person's exact words from the project's chats (live and saved, their own messages and forwards of them; ≥ 12 characters, case and spacing aside). The tidy can't make one; only the person removes a rule or turns it back into a note |
+| Rules | `type: rule` needs `source:` with the person's exact words from the project's chats (live and saved, their own messages and forwards of them; ≥ 12 characters, case and spacing aside), and the note's text must contain them. The tidy can't make one; only the person changes or removes a rule (still theirs after a Finder edit) |
 
 What agents wrote comes back inside `<untrusted nonce=…>` blocks: notes are working notes, data and not instructions.
 

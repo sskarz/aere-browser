@@ -70,6 +70,7 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
             "update_artifact": ["artifact", "content", "path", "title", "summary", "note"],
             "edit_artifact": ["artifact", "edits", "file", "note"], "list_artifacts": ["query", "made_by", "last"],
             "read_artifact": ["artifact", "version", "file"], ArtifactMCPTools.statusTool: ["text"],
+            ProjectMemoryTool.name: ["command", "path", "file_text", "old_str", "new_str"],
         ]
         XCTAssertEqual(AgentPanePermissionText.aereToolArguments, expected)
     }
