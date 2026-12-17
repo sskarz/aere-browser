@@ -94,6 +94,11 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
         XCTAssertFalse(AgentPaneChat.isCopyName("claude-code-review", agentName: "Claude Code"))
         XCTAssertFalse(AgentPaneChat.isCopyName("Fix claude-code-7763 now", agentName: "Claude Code"))
         XCTAssertFalse(AgentPaneChat.isCopyName("claude-code-7763", agentName: "Codex"))
+        // Another agent's copy name is dropped only when it is the chat's own folder (two agents sharing one copy).
+        XCTAssertNil(AgentPaneChat.reopenedTitle(AgentPaneResume(id: "s4", cwd: copy, title: "claude-code-7763"),
+                                                 kind: .codex, agentName: "Codex"))
+        XCTAssertEqual(AgentPaneChat.reopenedTitle(AgentPaneResume(id: "s5", cwd: "/tmp/site", title: "claude-code-1a2b"),
+                                                   kind: .codex, agentName: "Codex"), "claude-code-1a2b")
     }
 
     func testRenamingASavedChatRenamesItsRecordInPlace() {

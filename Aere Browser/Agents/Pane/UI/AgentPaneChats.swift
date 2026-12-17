@@ -42,6 +42,7 @@ struct AgentPaneChatStatus: Equatable {
         if AgentPanePermissionText.aereTool(call) != nil {
             var what = AgentPanePermissionText.present(call, agentName: "").title.trimmingCharacters(in: .whitespaces)
             if what.hasPrefix("wants to ") { what.removeFirst("wants to ".count) }
+            if what.hasSuffix(" in Aere") { what.removeLast(" in Aere".count) }  // (as `stepLine`)
             if !what.isEmpty { return AgentAttentionCaption.singleLine(what.prefix(1).uppercased() + what.dropFirst(), limit: 50) }
         }
         return AgentAttentionCaption.singleLine(call.title, limit: 50)
