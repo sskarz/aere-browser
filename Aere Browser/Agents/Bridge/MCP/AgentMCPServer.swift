@@ -35,11 +35,14 @@ final class AgentMCPServer {
     /// (Context budget, 2026-12-15) Every tool this connection offers: the browser's, then the project's (a project chat) and the
     /// artifact tools (any Agent pane chat).
     static func toolDefinitions(for paneSession: AgentSessionID?) -> [[String: Any]] {
-        AgentMCPTools.definitions() + ProjectMCPTools.definitions(for: paneSession) + ArtifactMCPTools.definitions(for: paneSession)
+        // (Project memory, part 3) The background tidy gets only its own three tools: no browser, no artifacts.
+        if ProjectMemoryTidy.isTidy(paneSession) { return ProjectMCPTools.definitions(for: paneSession) }
+        return AgentMCPTools.definitions() + ProjectMCPTools.definitions(for: paneSession) + ArtifactMCPTools.definitions(for: paneSession)
     }
 
     /// `instructions`, with a project chat's role after it (`ProjectMCPTools.roleInstructions`).
     static func instructions(for paneSession: AgentSessionID?) -> String {
+        if ProjectMemoryTidy.isTidy(paneSession) { return ProjectMemoryTidy.role }
         guard let role = ProjectMCPTools.roleInstructions(for: paneSession) else { return instructions }
         return instructions + "\n\n" + role
     }
@@ -86,7 +89,7 @@ final class AgentMCPServer {
         if let offeredTools { return offeredTools }
         let tools = Self.toolDefinitions(for: paneSessionID)
         // A pane chat's list is kept once Aere knows the chat (before that, its project tools can't be known yet).
-        if paneSessionID.map({ ProjectSpaces.chat(withSession: $0) != nil }) ?? true { offeredTools = tools }
+        if paneSessionID.map({ ProjectSpaces.chat(withSession: $0) != nil || ProjectMemoryTidy.isTidy($0) }) ?? true { offeredTools = tools }
         return tools
     }
 
@@ -230,6 +233,9 @@ final class AgentMCPServer {
         }
         if let name = params["name"] as? String, ArtifactMCPTools.handles(name) {
             return projectToolCall(id, name: name, arguments: params["arguments"] as? [String: Any] ?? [:])
+        }
+        if ProjectMemoryTidy.isTidy(paneSessionID) {
+            return reply(id: id, error: -32602, "The memory tidy can use only memory, list_chats and search_chats.")
         }
         guard let name = params["name"] as? String, let tool = AgentTool(rawValue: name) else {
             return reply(id: id, error: -32602, "Unknown tool \(params["name"] as? String ?? "(none)").")

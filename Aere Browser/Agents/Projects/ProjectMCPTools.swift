@@ -51,6 +51,8 @@ enum ProjectMCPTools {
     /// They depend only on the chat's role, never on a setting: a list that changes mid-session breaks the harness's
     /// prompt cache, and a harness that listed once never sees a tool added later.
     static func names(for id: AgentSessionID?) -> [String] {
+        // (Project memory, part 3) The background tidy's hidden session: its memory and two read-only views of the chats.
+        if ProjectMemoryTidy.isTidy(id) { return ProjectMemoryTidy.toolNames }
         guard let id, let chat = ProjectSpaces.chat(withSession: id), chat.projectSpaceID != nil else { return [] }
         // (Project memory, 2026-12-17) Both roles keep the project's memory.
         let base = (chat.isCoordinator ? coordinatorTools : threadTools) + [ProjectMemoryTool.name]
@@ -77,6 +79,7 @@ enum ProjectMCPTools {
     /// isn't offered, and doesn't depend on any setting: the coordinator starts threads itself.
     /// Fixed text, nothing the person or a page wrote; nil outside a project.
     static func roleInstructions(for id: AgentSessionID?) -> String? {
+        if ProjectMemoryTidy.isTidy(id) { return ProjectMemoryTidy.role }
         guard let id, let chat = ProjectSpaces.chat(withSession: id), chat.projectSpaceID != nil else { return nil }
         return chat.isCoordinator ? coordinatorRole : threadRole
     }
@@ -109,6 +112,7 @@ enum ProjectMCPTools {
 
     static func handles(_ name: String) -> Bool {
         coordinatorTools.contains(name) || threadTools.contains(name) || name == askTool || name == ProjectMemoryTool.name
+            || ProjectMemoryTidy.chatTools.contains(name)
     }
 
     // MARK: Definitions
@@ -125,6 +129,7 @@ enum ProjectMCPTools {
 
     static func definition(_ name: String) -> [String: Any] {
         if name == ProjectMemoryTool.name { return ProjectMemoryTool.definition() }
+        if ProjectMemoryTidy.chatTools.contains(name) { return ProjectMemoryTidy.definition(name) }
         let string: [String: Any] = ["type": "string"]
         let agents = AgentPaneAgentKind.allCases.map(\.rawValue)
         let thread: [String: Any] = ["type": "string", "description": "Its id from list_threads (t2)."]
@@ -216,6 +221,10 @@ enum ProjectMCPTools {
 
     /// Runs project tool `name` for the chat with session `id`; the MCP `tools/call` result.
     static func call(_ name: String, arguments: [String: Any], session id: AgentSessionID) async -> [String: Any] {
+        if let run = ProjectMemoryTidy.run(forSession: id) {
+            guard ProjectMemoryTidy.toolNames.contains(name) else { return error("The memory tidy can use only memory, list_chats and search_chats.") }
+            return await ProjectMemoryTidy.call(name, arguments: arguments, run: run)
+        }
         guard let chat = ProjectSpaces.chat(withSession: id), let space = chat.projectSpaceID else {
             return error("This chat isn't part of an Aere project, so it has no project tools.")
         }

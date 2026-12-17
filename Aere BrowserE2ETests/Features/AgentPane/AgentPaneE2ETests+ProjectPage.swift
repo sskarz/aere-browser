@@ -428,6 +428,76 @@ extension AgentPaneE2ETests {
         await paneSnapshot(window, "project-memory-context-dark")
     }
 
+    /// (Project memory, part 3) Tidy now runs the background tidy (an agent stand-in calling the real MCP tools on the
+    /// staged copy); the Memory section says what changed, the coordinator chat gets one quiet line, Undo puts the old
+    /// set back, and the person can turn the tidy off for the project.
+    func testTheMemorySectionTidiesAndUndoes() async throws {
+        _ = paneRig()
+        let memory = FileManager.default.temporaryDirectory.appendingPathComponent("memory-tidy-\(UUID().uuidString)", isDirectory: true)
+        ProjectMemoryTool.folderOverride = memory
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectMemoryTidy.resetForTests()
+                ProjectMemoryTool.folderOverride = nil
+                ProjectMemoryTool.resetForTests()
+            }
+            try? FileManager.default.removeItem(at: memory)
+        }
+        let (controller, window, space) = try pageProject("Tidy site", folder: false)
+        setWindowWidth(window, 1_440)
+        let coordinator = try await paneCoordinator(controller, space.id)
+        controller.showProjectContext()
+        let root = ProjectMemoryTool.folder(for: space.id)
+        let agent = ProjectMemoryAuthor(label: "coordinator", agent: "Claude Code")
+        _ = try ProjectMemoryStore.create("prefs.md", text: "---\nname: Preferences\ndescription: How the person likes answers\n---\nShort answers. Said yesterday.\n",
+                                          by: agent, in: root).get()
+        ProjectMemoryTool.changed(space.id)
+        controller.refreshProjectDesk()
+        window.layoutIfNeeded()
+        let context = controller.projectDesk.threadsPanel.context
+        XCTAssertEqual(context.tidyLine?.hasPrefix("Tidied in the background after a day and 5 chats"), true, context.tidyLine ?? "none")
+        XCTAssertFalse(context.tidyNowButton.isHidden)
+        XCTAssertTrue(context.undoTidyButton.isHidden)
+
+        ProjectMemoryTidy.agentOverride = { run in
+            let result = await ProjectMCPTools.call("memory", arguments: [
+                "command": "str_replace", "path": "/memories/prefs.md", "old_str": "Said yesterday.", "new_str": "Said on 2026-12-16.",
+            ], session: run.sessionID!)
+            return result["isError"] as? Bool != true
+        }
+        context.tidyNowButton.performClick(nil)
+        XCTAssertTrue(await waitUntil(timeout: 5) { ProjectMemoryStore.read("prefs.md", in: root)?.contains("2026-12-16") == true })
+        XCTAssertTrue(await waitUntil(timeout: 5) { ProjectMemoryTidy.current == nil })
+        controller.refreshProjectDesk()
+        window.layoutIfNeeded()
+        XCTAssertEqual(context.tidyLine?.hasSuffix(": updated 1 note."), true, context.tidyLine ?? "none")
+        XCTAssertFalse(context.undoTidyButton.isHidden)
+        XCTAssertTrue(context.memoryRows.contains { $0.item.name == "Preferences" && $0.item.line.hasPrefix("Tidied in the background") })
+        XCTAssertTrue(coordinator.entries.contains { entry in
+            if case .notice(let text, false) = entry.kind { text.hasPrefix("Aere tidied this project’s memory in the background: updated 1 note.") } else { false }
+        }, "one quiet line in the coordinator chat")
+        await paneSnapshot(window, "project-memory-tidied-light")
+
+        // Undo: the old set is back, and the tidied one is an earlier set.
+        context.undoTidyButton.performClick(nil)
+        XCTAssertTrue(await waitUntil(timeout: 5) { ProjectMemoryStore.read("prefs.md", in: root)?.contains("Said yesterday.") == true })
+        XCTAssertTrue(await waitUntil(timeout: 5) {
+            controller.refreshProjectDesk()
+            return context.tidyLine?.contains("then put back as it was") == true
+        }, context.tidyLine ?? "none")
+        XCTAssertEqual(ProjectMemoryTidy.earlierSets(space.id).count, 1)
+
+        // Off for this project: the line says so; Tidy now still works.
+        context.tidyOffButton.performClick(nil)
+        window.layoutIfNeeded()
+        XCTAssertFalse(ProjectMemoryTidy.isOn(space.id))
+        XCTAssertEqual(context.tidyLine?.hasPrefix("The background tidy is off for this project"), true, context.tidyLine ?? "none")
+        XCTAssertEqual(context.tidyOffButton.title, "Turn on")
+        XCTAssertFalse(context.tidyNowButton.isHidden)
+        context.tidyOffButton.performClick(nil)
+        XCTAssertTrue(ProjectMemoryTidy.isOn(space.id))
+    }
+
     // MARK: Narrow windows and archived projects
 
     func testANarrowWindowOverlaysThePanel() async throws {

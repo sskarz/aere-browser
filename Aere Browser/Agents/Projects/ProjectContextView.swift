@@ -36,6 +36,19 @@ final class ProjectContextView: FlippedDrawnView {
         var isArchived = false
         /// (Project memory) The index, then the notes (newest change first). Empty: nothing saved yet.
         var memory: [MemoryItem] = []
+        /// (Project memory, part 3) The background tidy's line under the notes; nil: not shown.
+        var tidy: TidyLine?
+    }
+
+    /// (Project memory, part 3) "Tidied Dec 17, 3:10 AM: updated 2 notes, removed 1." with Undo, Tidy now…
+    struct TidyLine: Equatable {
+        var line: String
+        var canUndo = false
+        var isRunning = false
+        var needsRule = false
+        var canTidyNow = false
+        /// The background tidy is on for this project (the person can turn it off here).
+        var isOn = true
     }
 
     /// (Project memory) A row of the Memory section.
@@ -71,6 +84,12 @@ final class ProjectContextView: FlippedDrawnView {
     var noteVersions: ((String) -> [(title: String, url: URL)])?
     var onShowMemoryInFinder: ((String?) -> Void)?
     var onForgetMemory: (() -> Void)?
+    var onTidyNow: (() -> Void)?
+    var onUndoTidy: (() -> Void)?
+    var onAllowTidy: (() -> Void)?
+    var earlierSets: (() -> [(title: String, name: String)])?
+    var onPutBackSet: ((String) -> Void)?
+    var onSwitchTidy: ((Bool) -> Void)?
 
     /// The keyboard on the folders and rules: ⌫ takes one away, Return shows a folder in Finder.
     let keyed = KeyedItemList(markIdentifier: "aere.context.focusMark")
@@ -94,6 +113,12 @@ final class ProjectContextView: FlippedDrawnView {
     private let noMemory = ScribbleLabels.body("Nothing yet. Agents save what later chats need here: your decisions, "
                                                + "preferences and facts about the project.", size: 12.5)
     let forgetMemoryButton = ProjectTextLinkButton(title: "Forget this project's memory…", identifier: "aere.context.memory.forget", size: 11.5)
+    private let tidyLabel = ScribbleLabels.body("", size: 11.5)
+    let tidyNowButton = ProjectTextLinkButton(title: "Tidy now", identifier: "aere.context.memory.tidyNow", size: 11.5)
+    let undoTidyButton = ProjectTextLinkButton(title: "Undo", identifier: "aere.context.memory.tidyUndo", size: 11.5)
+    let allowTidyButton = ProjectTextLinkButton(title: "Allow and tidy", identifier: "aere.context.memory.tidyAllow", size: 11.5)
+    let earlierSetsButton = ProjectTextLinkButton(title: "Earlier sets…", identifier: "aere.context.memory.earlierSets", size: 11.5)
+    let tidyOffButton = ProjectTextLinkButton(title: "Turn off", identifier: "aere.context.memory.tidySwitch", size: 11.5)
     private let aboutSection = FlippedView()
     private let aboutHeading = ProjectContextView.heading("About")
     private let aboutLabel = ScribbleLabels.body("", size: 12)
@@ -111,6 +136,8 @@ final class ProjectContextView: FlippedDrawnView {
         ScribbleLabels.identify(aboutSection, "aere.context.about", label: "About")
         ScribbleLabels.identify(memorySection, "aere.context.memory", label: "Memory")
         ScribbleLabels.identify(noMemory, "aere.context.memory.empty", label: noMemory.stringValue)
+        ScribbleLabels.identify(tidyLabel, "aere.context.memory.tidy", label: "Background tidy")
+        tidyLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
         for section in [foldersSection, allowedSection, memorySection, aboutSection] {
             section.setAccessibilityElement(true)
             section.setAccessibilityRole(.group)
@@ -119,7 +146,7 @@ final class ProjectContextView: FlippedDrawnView {
         ScribbleLabels.identify(noAllowed, "aere.context.allowed.empty", label: noAllowed.stringValue)
         ScribbleLabels.identify(aboutLabel, "aere.context.about.text", label: "About")
         ScribbleLabels.identify(coordinatorLabel, "aere.context.about.coordinator", label: "Coordinator")
-        for label in [noFolders, noAllowed, noMemory, aboutLabel, coordinatorLabel] {
+        for label in [noFolders, noAllowed, noMemory, tidyLabel, aboutLabel, coordinatorLabel] {
             label.lineBreakMode = .byWordWrapping
             label.maximumNumberOfLines = 3
             label.cell?.wraps = true
@@ -129,6 +156,14 @@ final class ProjectContextView: FlippedDrawnView {
         newNoteButton.onPress = { [weak self] in self?.onNewNote?() }
         forgetMemoryButton.onPress = { [weak self] in self?.onForgetMemory?() }
         forgetMemoryButton.swatch = .warningText
+        tidyNowButton.onPress = { [weak self] in self?.onTidyNow?() }
+        undoTidyButton.onPress = { [weak self] in self?.onUndoTidy?() }
+        allowTidyButton.onPress = { [weak self] in self?.onAllowTidy?() }
+        earlierSetsButton.onPress = { [weak self] in self?.showEarlierSets() }
+        tidyOffButton.onPress = { [weak self] in
+            guard let self, let tidy = self.model.tidy else { return }
+            self.onSwitchTidy?(!tidy.isOn)
+        }
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -138,7 +173,8 @@ final class ProjectContextView: FlippedDrawnView {
         [foldersHeading, addFolderButton, noFolders, addFirstFolderButton].forEach(foldersSection.addSubview)
         [allowedHeading, noAllowed].forEach(allowedSection.addSubview)
         [aboutHeading, aboutLabel, coordinatorLabel].forEach(aboutSection.addSubview)
-        [memoryHeading, newNoteButton, noMemory, forgetMemoryButton].forEach(memorySection.addSubview)
+        [memoryHeading, newNoteButton, noMemory, tidyLabel, tidyNowButton, undoTidyButton, allowTidyButton, earlierSetsButton,
+         tidyOffButton, forgetMemoryButton].forEach(memorySection.addSubview)
         [foldersSection, allowedSection, memorySection, aboutSection].forEach(document.addSubview)
         registerForDraggedTypes([.fileURL])
     }
@@ -166,6 +202,15 @@ final class ProjectContextView: FlippedDrawnView {
         forgetMemoryButton.isHidden = model.memory.isEmpty
         newNoteButton.isHidden = model.isArchived
         memorySection.setAccessibilityValue("\(model.memory.filter { !$0.isIndex }.count)")
+        tidyLabel.stringValue = model.tidy?.line ?? ""
+        tidyLabel.setAccessibilityValue(model.tidy?.line ?? "")
+        tidyLabel.isHidden = model.tidy == nil
+        tidyNowButton.isHidden = !(model.tidy?.canTidyNow ?? false) || model.tidy?.needsRule == true || model.isArchived
+        undoTidyButton.isHidden = !(model.tidy?.canUndo ?? false)
+        allowTidyButton.isHidden = !(model.tidy?.needsRule ?? false) || model.isArchived
+        earlierSetsButton.isHidden = model.tidy == nil || model.tidy?.isRunning == true
+        tidyOffButton.isHidden = model.tidy == nil || model.isArchived
+        tidyOffButton.title = model.tidy?.isOn == false ? "Turn on" : "Turn off"
         aboutLabel.stringValue = model.about
         aboutLabel.setAccessibilityValue(model.about)
         coordinatorLabel.stringValue = model.coordinator
@@ -225,6 +270,26 @@ final class ProjectContextView: FlippedDrawnView {
     var noFoldersLine: String? { noFolders.isHidden ? nil : noFolders.stringValue }
     var noAllowedLine: String? { noAllowed.isHidden ? nil : noAllowed.stringValue }
     var noMemoryLine: String? { noMemory.isHidden ? nil : noMemory.stringValue }
+    /// The background tidy's line (tests).
+    var tidyLine: String? { tidyLabel.isHidden ? nil : tidyLabel.stringValue }
+
+    /// (Project memory, part 3) "Earlier sets…": the memory before each tidy and each put back, to put back.
+    private func showEarlierSets() {
+        let sets = earlierSets?() ?? []
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        if sets.isEmpty {
+            let item = NSMenuItem(title: "No earlier sets yet", action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
+        for (index, set) in sets.enumerated() {
+            menu.addAction("Put Back the Memory of \(set.title)", "aere.context.memory.set.\(index)") { [weak self] in
+                self?.onPutBackSet?(set.name)
+            }
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: earlierSetsButton.bounds.maxY + 4), in: earlierSetsButton)
+    }
     var aboutText: String { aboutLabel.stringValue }
 
     // MARK: Dropping folders
@@ -309,6 +374,20 @@ final class ProjectContextView: FlippedDrawnView {
             row.frame = NSRect(x: -6, y: sy, width: inner + 12, height: ProjectMemoryRowView.preferredHeight)
             sy += ProjectMemoryRowView.preferredHeight + 2
         }
+        if model.tidy != nil {
+            tidyLabel.frame = NSRect(x: 0, y: sy + 4, width: inner, height: 32)
+            sy += 38
+            var x: CGFloat = 0
+            for button in [allowTidyButton, tidyNowButton, undoTidyButton, earlierSetsButton, tidyOffButton] where !button.isHidden {
+                if x > 0, x + button.preferredWidth > inner {
+                    x = 0
+                    sy += 24
+                }
+                button.frame = NSRect(x: x, y: sy, width: button.preferredWidth, height: 22)
+                x += button.preferredWidth + 12
+            }
+            sy += 26
+        }
         if !model.memory.isEmpty {
             forgetMemoryButton.frame = NSRect(x: 0, y: sy + 4, width: forgetMemoryButton.preferredWidth, height: 22)
             sy += 30
@@ -366,7 +445,14 @@ final class ProjectTextLinkButton: FlippedDrawnView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    var title: String { label.stringValue }
+    var title: String {
+        get { label.stringValue }
+        set {
+            label.stringValue = newValue
+            setAccessibilityLabel(newValue)
+            needsLayout = true
+        }
+    }
     var preferredWidth: CGFloat { ceil(label.attributedStringValue.size().width) + 8 }
 
     override func hitTest(_ point: NSPoint) -> NSView? { !isHidden && frame.contains(point) ? self : nil }

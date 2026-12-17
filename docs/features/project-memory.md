@@ -77,6 +77,43 @@ Aere"). The person:
 "Always allow in this project" can hold `aere:memory` ("Use the project's memory"): a thread's memory calls are then
 answered without a card (Antigravity asks for every MCP call). Deleting a project lists "Its memory (N notes)".
 
+## The background tidy (part 3)
+
+Claude Code's dreaming, run by Aere (`ProjectMemoryTidy`, files in `ProjectMemoryTidyStore`):
+
+- **When.** `<storage>/Project Memory/.tidy/<project>/tally.json` counts the chats (coordinator or thread) that ended a
+  turn since the last tidy. A project is due after 24 hours and 5 chats (Claude Code's numbers). Aere checks a minute
+  after launch, when a project chat ends a turn and every 10 minutes; no clock time, so a laptop that sleeps at night
+  gets its tidy the next time it is used, and missed days are covered by one tidy. Only when the project has notes,
+  nothing of it is working or waiting for the person, a slot is free under "Agents working at once", the Mac isn't in
+  Low Power Mode or on battery under 30%, and the project's tidy is on (its Memory section can turn it off). Several
+  due: the most overdue first, one at a time. Launch arguments `-AereMemoryTidyHours` / `-AereMemoryTidyChats` lower
+  the triggers for play-tests.
+- **Lock.** `lock` holds the tidying Aere's process id and start; free when that process is gone or after an hour, so
+  two copies of Aere (Dev and release) never tidy one project at once.
+- **How.** A hidden chat (no pane, no sidebar row) with the project's coordinator agent, on its own default model, in
+  an empty temporary folder. Its first message is a normal prompt with Claude Code's four steps (orient, gather,
+  consolidate, prune). Its MCP connection offers only `memory` (on `staged/`, a copy of the memory, saves signed
+  "tidy"), `list_chats` and `search_chats` (read-only; search, never read whole chats); no browser or artifact tools.
+  Nobody is watching: every other permission question is denied; memory calls are allowed only under the project's
+  `aere:memory` rule. An agent that asks without the rule (Antigravity) stops the tidy, and the Memory section asks
+  once: "Allow and tidy".
+- **Ends.** 15 minutes, the Mac going to sleep, the project deleted or its memory forgotten: the staged copy is thrown
+  away and the tally kept (the next automatic try waits 1 h, then 2, 4… at most a day after failures). A clean finish
+  swaps the staged copy in only if the memory is unchanged since it started (a save meanwhile wins), keeps the old set in
+  `snapshots/` (the last 7), resets the tally, and says what changed: one line in the Memory section ("Tidied Dec 17,
+  3:10 AM: updated 2 notes, removed 1." with Undo) and one quiet line in the coordinator chat (never sent to the agent).
+  Nothing changed: no line. "Earlier sets…" puts back any snapshot (what is there now becomes one too); "Tidy now" runs
+  it at once.
+
+| Harness | The tidy |
+|---|---|
+| Claude Code | runs as is; its own auto memory keeps working beside Aere's |
+| Codex | needs the rule when its approval mode asks for MCP calls; untested (not on the Mac mini) |
+| Antigravity | needs the rule (it asks for every MCP call) |
+| OpenCode | runs as is |
+| Copilot | should run as is; untested (no account) |
+
 ## Tests
 
 - Unit: `ProjectMemoryUnitTests` (paths, caps, front matter, update-not-add, stale writes, signatures, rules, secrets,
@@ -84,7 +121,10 @@ answered without a card (Antigravity asks for every MCP call). Deleting a projec
 - E2E: `AgentPaneE2ETests+ProjectCoordinator` (a note the coordinator saves is what a thread reads, signed; a second
   note on the same subject is refused; a thread's update is signed by it); `AgentPaneE2ETests+ProjectPage`
   `testTheMemorySectionShowsNotesAndThePersonManagesThem` (the section, a rule, a refused duplicate, edit, delete with
-  Undo, put back an earlier version).
+  Undo, put back an earlier version), `testTheMemorySectionTidiesAndUndoes` (Tidy now, the line and Undo, the
+  coordinator's quiet line, turning it off).
+- Unit: `ProjectMemoryTidyUnitTests` (triggers, tally on disk, the lock across processes, swap and snapshots, a save
+  during the tidy wins, a stopped tidy changes nothing, a whole tidy through the real MCP tools with only its three).
 
 ## Play-test (2026-12-17, Mac mini, beta 35 + this change)
 

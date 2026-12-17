@@ -163,6 +163,8 @@ enum ProjectInbox {
     /// and what the agent does about it, is over (or with how it stands, `background`, when that takes too long).
     static func turnEnded(_ chat: AgentPaneChat, outcome: AgentPaneChat.TurnOutcome, background: BackgroundWork = .none) {
         guard let project = chat.projectSpaceID else { return }
+        // (Project memory, part 3) Each chat that ends a turn counts toward the next background tidy.
+        ProjectMemoryTidy.chatTurnEnded(chat)
         if chat.isCoordinator {
             scheduleDelivery(project, after: .seconds(1))
             return

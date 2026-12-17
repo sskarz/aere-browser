@@ -24,6 +24,26 @@ extension BrowserWindowController {
             guard let context else { return }
             self?.forgetProjectMemory(at: context.forgetMemoryButton)
         }
+        // (Project memory, part 3) The background tidy.
+        context.onTidyNow = { [weak self] in self?.tidyProjectMemory { await ProjectMemoryTidy.tidyNow($0) } }
+        context.onAllowTidy = { [weak self] in self?.tidyProjectMemory { await ProjectMemoryTidy.allowAndTidy($0) } }
+        context.onUndoTidy = { [weak self] in self?.tidyProjectMemory { await ProjectMemoryTidy.undoLast($0) } }
+        context.earlierSets = { [weak self] in self?.openProjectID.map(ProjectMemoryTidy.earlierSets) ?? [] }
+        context.onPutBackSet = { [weak self] name in self?.tidyProjectMemory { await ProjectMemoryTidy.putBack(name, in: $0) } }
+        context.onSwitchTidy = { [weak self] isOn in
+            guard let self, let id = self.openProjectID else { return }
+            ProjectMemoryTidy.setOn(isOn, for: id)
+            self.refreshProjectDesk()
+        }
+    }
+
+    /// Runs one of the tidy's actions for the open project; a refusal shows as a notice.
+    private func tidyProjectMemory(_ action: @escaping @MainActor (UUID) async -> String?) {
+        guard let id = openProjectID else { return }
+        Task { @MainActor [weak self] in
+            if let why = await action(id) { self?.rootView.pageNotice.show(why, kind: .problem) }
+            self?.refreshProjectDesk()
+        }
     }
 
     private var memoryFolder: URL? { openProjectID.map(ProjectMemoryTool.folder(for:)) }
@@ -150,9 +170,12 @@ extension BrowserWindowController {
         let notes = ProjectMemoryTool.items(for: id).filter { !$0.isIndex }.count
         let what = notes == 1 ? "its 1 note" : "its \(notes) notes"
         ItemDeleteConfirm.ask("Forget everything \(project.name) remembers? \(what.prefix(1).uppercased() + what.dropFirst()), "
-                              + "their earlier versions and the index go, and agents start over. This can’t be undone.",
+                              + "their earlier versions, the earlier sets and the index go, and agents start over. This can’t be undone.",
                               identifier: "aere.context.memory.forgetAsk", deleteTitle: "Forget", at: anchor) { [weak self] in
+            ProjectMemoryTidy.forget(id)
             ProjectMemoryStore.removeAll(at: ProjectMemoryTool.folder(for: id))
+            // Its earlier sets hold the same notes: they go too (the tally stays, so the next tidy keeps its time).
+            ProjectMemoryTidyStore.removeAll(in: ProjectMemoryTidy.tidyFolder(id), keepingTally: true)
             ProjectMemoryTool.changed(id)
             self?.refreshProjectDesk()
         }

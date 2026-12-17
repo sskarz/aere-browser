@@ -232,10 +232,20 @@ extension BrowserWindowController {
             ?? project.coordinator.map { AereAgent(kind: $0).displayName }
         let coordinator = agent.map { "Coordinator: \($0) · change it from the chat's agent chip" }
             ?? "Coordinator: the agent you pick in the chat's agent chip"
+        let memory = ProjectMemoryTool.items(for: project.id)
         return .init(folders: project.folders, missing: Set(project.folders.map(\.path).filter(ProjectFolderPresence.isMissing)),
                      allowed: ProjectCoordinator.allowedKinds(in: project.id).map { .init(kind: $0, name: ProjectCoordinator.kindName($0)) },
                      about: about, coordinator: coordinator, isArchived: project.isArchived,
-                     memory: ProjectMemoryTool.items(for: project.id))
+                     memory: memory, tidy: tidyLine(project.id, memory: memory))
+    }
+
+    /// (Project memory, part 3) The background tidy's line: shown once the project has notes (or was tidied before).
+    private func tidyLine(_ project: UUID, memory: [ProjectContextView.MemoryItem]) -> ProjectContextView.TidyLine? {
+        let hasNotes = memory.contains { !$0.isIndex }
+        let status = ProjectMemoryTidy.status(for: project, hasNotes: hasNotes)
+        guard hasNotes || status.canUndo || status.isRunning else { return nil }
+        return .init(line: status.line, canUndo: status.canUndo, isRunning: status.isRunning, needsRule: status.needsRule,
+                     canTidyNow: status.canTidyNow, isOn: status.isOn)
     }
 
     // MARK: The panel

@@ -811,6 +811,14 @@ final class AgentPaneChat {
         ProjectCoordinator.persist(self)
     }
 
+    /// (Project memory, part 3) One quiet line from Aere ("Aere tidied this project's memory…"), saved with the chat and
+    /// never sent to the agent.
+    func appendAereNotice(_ text: String) {
+        appendEntry(.notice(text: text, isProblem: false))
+        scheduleFlush()
+        ProjectCoordinator.persist(self)
+    }
+
     // MARK: Cards of a deleted thread (managing things)
 
     /// Its cards leave the coordinator's chat at once; until its Undo is over they are only set aside, and still saved.
