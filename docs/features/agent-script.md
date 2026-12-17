@@ -14,7 +14,7 @@ JS
 ## How it works
 
 - **Where it runs:** in the helper process, with JavaScriptCore (`aere/HelperScript.swift`). The script has no page access of its own: the only way out is the `aere` object, whose calls are the command-line words (`aere.click("b7")` = `aere click b7`). A call becomes one line `{"argv":[…],"files":{…}}` on the socket and Aere answers it exactly like `aere <command>` (`AgentBridgeCLI.run`), so safety, consent, grants and the audit log are unchanged.
-- **One connection per script** (wire mode `"script"`, `AgentBridgeServer`): calls run one at a time, in order. With a Connect key they use that key's command-line session (the same one `aere <command>` uses). Without a key the script gets a session of its own (`cli-script:<uuid>`): one consent card for the whole script (named "<program> (aere script)", so the user can tell it covers more than one command), closed (with the tabs it opened) when the script ends, also when the helper is killed while a call runs. Chat keys stay MCP-only for now.
+- **One connection per script** (wire mode `"script"`, `AgentBridgeServer`): calls run one at a time, in order. With a Connect key they use that key's command-line session (the same one `aere <command>` uses). Without a key the script gets a session of its own (`cli-script:<uuid>`): one consent card for the whole script (named "<program> (aere script)", so the user can tell it covers more than one command), closed when the script ends, also when the helper is killed while a call runs. Its agent tabs stay in the Agents window as ordinary tabs, as with a key-less `aere navigate` (only Agent pane chat pages close with their session). Chat keys stay MCP-only for now.
 - **The helper connects at the first call**, so a script that never calls `aere` needs no Aere.
 - **Calls are synchronous** (each blocks until Aere answers), so `await` is optional; awaiting a plain value works. There are no timers.
 
@@ -35,6 +35,8 @@ Each call returns the command's text (`{json: true}`: the parsed JSON). A failed
 ## Not done here
 
 The skill text and the 2-tool MCP (`browser_script` + `browser_act`) come in the next steps; this PR adds the runner only.
+
+Found in the play-test, for the skill text (step 3): a click on a link to another site returns at once with "navigation to … needs the user's OK", so a later `aere.read()` in the same script still reads the old page; and a grant for a site doesn't cover its redirect to another host (iana.org to www.iana.org), so scripts should `navigate` to the final address. Making `click` wait for the site card in a script is an option.
 
 ## Tests
 
