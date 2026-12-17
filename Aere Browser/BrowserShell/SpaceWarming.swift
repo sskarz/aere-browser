@@ -55,11 +55,7 @@ extension BrowserWindowController {
     /// The selected tabs of the Spaces either side of this window's current one (never the current one's).
     var neighbourWarmIDs: Set<UUID> {
         guard SpaceWarming.isEnabled else { return [] }
-        // (2026-12-17) A neighbour's Split View panes too: warming woke them for the push.
-        return Set([-1, 1].compactMap { swipeTarget($0) }.flatMap { space -> [UUID] in
-            if let item = previewableItem(in: space) { return [item.id] }
-            return splitLayout(of: space, waking: false)?.tabs.map(\.id) ?? []
-        })
+        return Set([-1, 1].compactMap { swipeTarget($0) }.compactMap { previewableItem(in: $0)?.id })
     }
 
     /// (#667) The tab whose live page a slide shows in the card now.
@@ -90,15 +86,20 @@ extension BrowserWindowController {
         for direction in [-1, 1] {
             guard let space = swipeTarget(direction) else { continue }
             warmSelectedTab(of: space)
-            // (2026-12-17) A neighbour showing a Split View has its panes loaded, one showing a Sketchbook or a note has
-            // its view ready for the push.
-            if splitLayout(of: space, waking: true) == nil { _ = restView(of: space, creating: true) }
+            // (2026-12-17) A neighbour showing a Sketchbook or a note has its view ready for the push. (A Split View's
+            // panes are not warmed: at most two warm tabs per window; the claim wakes them.)
+            _ = restView(of: space, creating: true)
         }
     }
 
     /// A slide towards `space` begins: its tab is woken and its live page goes into the card.
     func beginSpacePagePreview(for space: Space, direction: Int) {
         guard SpaceWarming.isEnabled else { return }
+        // (2026-12-17) Leaving a project's page: its picture is taken now, at the claim, not in the landing frame.
+        if showsProjectDesk, projectPageCapturedAtClaim != currentSpaceID {
+            captureProjectPageForPush()
+            projectPageCapturedAtClaim = currentSpaceID
+        }
         // The live page when the target has one, else the paper face (Easel, Note, Split View, start page): the push
         // always has something to bring in.
         // (2026-12-17) A project's page shows there, not its selected tab: no page comes in (and none is woken for it).
@@ -109,9 +110,10 @@ extension BrowserWindowController {
         let onPaper = kind == .easel || (kind == nil && workspace.todayItems(in: space).isEmpty)
         // (2026-12-17, no pop-in) Not a page: the push brings in what the Space shows at rest (its Sketchbook's canvas, its
         // note, the start page), so the card changes nothing when the slide lands.
-        let split = tab == nil && !showsProjectPage(space) ? splitLayout(of: space, waking: true) : nil
+        let split = tab == nil ? splitLayout(of: space) : nil
         let rest = tab != nil || split != nil ? nil
             : showsProjectPage(space) ? projectPageSnapshotView(for: space) : restView(of: space, creating: false)
+        returnVideoForPush(showing: split.map { Set($0.tabs.map(\.id)) } ?? Set(tab.map { [$0.id] } ?? []))
         if rootView.container.beginSpacePush(tab: tab, direction: direction,
                                              face: onPaper ? AereTheme.Swatch.paper : AereTheme.Swatch.card, borrowing: rest,
                                              split: split) {
@@ -120,21 +122,39 @@ extension BrowserWindowController {
     }
 
     /// (2026-12-17) The Split View `space` shows when switched to (its selected tab is a pane of it), as the card will lay
-    /// it out; `waking` wakes its panes' tabs (as selecting it does). nil: not a Split View.
-    func splitLayout(of space: Space, waking: Bool) -> SplitContainerView.Layout? {
-        guard SpaceWarming.isEnabled, space.id != currentSpaceID, let selected = space.selectedItemID,
+    /// it out, its panes' tabs woken (as selecting it wakes them). nil: not a Split View, or the Space shows its project's
+    /// page.
+    func splitLayout(of space: Space) -> SplitContainerView.Layout? {
+        guard SpaceWarming.isEnabled, space.id != currentSpaceID, !showsProjectPage(space), let selected = space.selectedItemID,
               let item = workspace.items[selected], item.isSelectable, workspace.isItem(item, visibleIn: space),
               let group = workspace.splitGroup(containing: selected), group.spaceID == space.id else { return nil }
         let tabs = group.itemIDs.compactMap { workspace.items[$0] }.compactMap { workspace.tab(for: $0) }
         guard tabs.count == group.itemIDs.count, tabs.count > 1 else { return nil }
-        if waking {
-            for tab in tabs where !tab.isLoaded {
-                tab.wake()
-                warmWakeCount += 1
-            }
+        for tab in tabs where !tab.isLoaded {
+            tab.wake()
+            warmWakeCount += 1
         }
         return .init(tabs: tabs, fractions: group.fractions, focusedIndex: group.itemIDs.firstIndex(of: selected) ?? 0,
                      kind: group.layout, gridFractions: group.gridFractions)
+    }
+
+    /// (2026-12-17, no pop-in) A video playing in the miniplayer that the slide's target shows goes back into its page at
+    /// the claim, so the page lands with its video, not WebKit's "playing in picture in picture" placeholder for a
+    /// moment. While the slide runs both Spaces count as shown; a cancelled slide puts it back
+    /// (`settleVideoAfterCancelledPush`), a landing pops out what was left behind (`refreshSelection`).
+    func returnVideoForPush(showing target: Set<UUID>) {
+        guard !target.isEmpty, !isAwayFromScreen, AereSettings.shared.autoPictureInPicture,
+              let active = autoPictureInPicture.miniplayer.activeOrPendingItemID, target.contains(active) else { return }
+        autoPictureInPicture.update(displayed: Set(displayedItemIDs).union(target), workspace: workspace, enabled: true)
+        videoReturnedForPush = true
+    }
+
+    /// The slide that brought a video back was cancelled: what the window shows decides again.
+    func settleVideoAfterCancelledPush() {
+        guard videoReturnedForPush else { return }
+        videoReturnedForPush = false
+        autoPictureInPicture.update(displayed: isAwayFromScreen ? [] : Set(displayedItemIDs), workspace: workspace,
+                                    enabled: AereSettings.shared.autoPictureInPicture)
     }
 
     /// (2026-12-17) `space` opens on its Agents side with a project open: switching there shows the project's page.

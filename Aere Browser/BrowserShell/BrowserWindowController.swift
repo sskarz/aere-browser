@@ -55,6 +55,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var projectPageSnapshots: [UUID: ProjectPageSnapshot] = [:]
     /// Seconds the last picture took (tests, metric).
     var lastProjectPageSnapshotSeconds: TimeInterval = 0
+    /// (2026-12-17) A slide's claim brought the target's video back from the miniplayer (`returnVideoForPush`).
+    var videoReturnedForPush = false
+    /// The Space whose project page a slide's claim already pictured (`performSwitch` then takes none at landing).
+    var projectPageCapturedAtClaim: UUID?
     /// (2026-12-16) Chats outside projects this window closed (⌘W, the strip's ×), newest last: ⇧⌘T on the Agents side
     /// reopens them (AgentChatRemoval).
     var closedAgentChats: [AgentPaneLastChat] = []
@@ -1259,8 +1263,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// The switch itself: the model, the selection, the sidebar and the page card (no animation).
     func performSwitch(to id: UUID) {
         guard workspace.space(id) != nil else { return }
-        // (2026-12-17) A project page being left is kept as a picture: the slide back brings it in (no pop-in).
-        if id != currentSpaceID { captureProjectPageForPush() }
+        // (2026-12-17) A project page being left is kept as a picture: the slide back brings it in (no pop-in). A slide
+        // took it at its claim, not in its landing frame; the target's own picture is done with.
+        if id != currentSpaceID {
+            if projectPageCapturedAtClaim != currentSpaceID { captureProjectPageForPush() }
+            projectPageCapturedAtClaim = nil
+            projectPageSnapshots[id] = nil
+        }
         // (2026-12-12) Another Space shows its own selection, not the agent chat (its row stays).
         agentChatIsFront = false
         // (Flip side) A thread shown on a project's Agents side stays with that side.

@@ -434,6 +434,15 @@ extension SpaceSwitchE2ETests {
             XCTAssertTrue(c.hasSpacePush, name)
             XCTAssertFalse(c.hasSpacePreview, "\(name): no live page")
             XCTAssertFalse(c.previewPane.isHidden, name)
+            if name == "split" {
+                // The pane woken by this claim: a picture of a web view that hasn't painted yet is white (on screen its
+                // backdrop shows), so the check waits for it.
+                let painted = await waitUntil(timeout: 10) {
+                    c.spacePreviewSplitTabs.allSatisfy { ($0 as? WebKitTab).map { !$0.state.isLoading && $0.state.url != nil } ?? true }
+                }
+                XCTAssertTrue(painted, "split panes loaded")
+                try await Task.sleep(for: .milliseconds(200))
+            }
             browser.spaceSlide.advance(toFraction: 0.5)
             let width = cardWidth(browser)
             XCTAssertEqual(c.spacePreviewOffset, (1 - c.spacePushProgress) * width, accuracy: 1, name)
@@ -453,8 +462,8 @@ extension SpaceSwitchE2ETests {
             XCTAssertEqual(browser.currentSpaceID, all[index].id)
             assertClean(browser, "landed on \(name)")
         }
-        // (2026-12-17) Only the Split View's panes are woken (as selecting it wakes them), once each.
-        XCTAssertLessThanOrEqual(browser.warmWakeCount - wakes, 2, "no page woken but the split's panes")
+        // (2026-12-17) Only the Split View's unloaded pane is woken (by the claim, as selecting it wakes it), once.
+        XCTAssertEqual(browser.warmWakeCount - wakes, 1, "no page woken but the split's unloaded pane")
     }
 
     /// The leaving side can be an Easel, a Note or a Split View: it moves out too and returns to rest.

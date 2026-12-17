@@ -131,7 +131,12 @@ extension SpaceSwitchE2ETests {
         root.sidebar.layoutSubtreeIfNeeded()
         result.landingFrame = markDifferences(preview: previewMarks, landed: shownMarks(of: root.sidebar))
         let landed = try await composedWindow(window)
-        result.sidebarPixels = changedSamples(before, landed, in: sidebarRect, of: content)
+        let sidebarPoints = changedPoints(before, landed, in: sidebarRect, of: content)
+        result.sidebarPixels = sidebarPoints.count
+        if !sidebarPoints.isEmpty {
+            print("SPACE-POPIN-WHERE case=\(label) sidebar=\(describeViews(at: sidebarPoints, in: content)) "
+                  + "points=\(sidebarPoints.map { "\(Int($0.x)),\(Int($0.y))" }.joined(separator: " "))")
+        }
         result.cardPixels = changedSamples(before, landed, in: cardRect, of: content)
         try await Task.sleep(for: .milliseconds(400))
         root.sidebar.layoutSubtreeIfNeeded()

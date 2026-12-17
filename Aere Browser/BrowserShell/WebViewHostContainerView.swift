@@ -255,7 +255,7 @@ final class WebViewHostContainerView: NSView {
             web.beginBackdrop(fallback: cold ? face.resolved(dark: dark) : nil)
             live = true
         } else if let split, split.tabs.count > 1,
-                  split.tabs.allSatisfy({ $0.contentView == nil || $0.contentView?.window == nil }) {
+                  split.tabs.allSatisfy({ ($0.contentView as? WKWebView).map { $0.window == nil } ?? false }) {
             // (2026-12-17, no pop-in) A Split View target: its panes, live, in a split of the push's own. Landing's
             // `showSplit` moves each web view into the card's split (the same views: nothing reloads).
             let preview = previewSplit
@@ -263,6 +263,7 @@ final class WebViewHostContainerView: NSView {
             preview.autoresizingMask = [.width, .height]
             previewPane.addSubview(preview)
             preview.apply(split)
+            Self.makePassive(preview)
             spacePreviewSplitTabs = split.tabs
             for tab in split.tabs {
                 guard let web = tab.contentView as? WKWebView else { continue }
@@ -282,6 +283,21 @@ final class WebViewHostContainerView: NSView {
         }
         applyPush(0)
         return live
+    }
+
+    /// (2026-12-17) The push's split is a picture in motion: its headers and buttons are nobody's (ids marked "preview.",
+    /// out of accessibility and the key loop). The pages inside are left as they are: they move to the card at landing.
+    private static func makePassive(_ view: NSView) {
+        for sub in view.subviews where !(sub is WKWebView) {
+            let id = sub.accessibilityIdentifier()
+            if !id.isEmpty, !id.hasPrefix("preview.") { sub.setAccessibilityIdentifier("preview." + id) }
+            if let raw = sub.identifier?.rawValue, !raw.isEmpty, !raw.hasPrefix("preview.") {
+                sub.identifier = NSUserInterfaceItemIdentifier("preview." + raw)
+            }
+            sub.setAccessibilityElement(false)
+            (sub as? NSControl)?.refusesFirstResponder = true
+            makePassive(sub)
+        }
     }
 
     /// (2026-12-17) A Split View target's panes in the push (made the first time one is pushed).

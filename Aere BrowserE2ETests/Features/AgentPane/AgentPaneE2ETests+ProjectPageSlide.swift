@@ -57,7 +57,12 @@ extension AgentPaneE2ETests {
         let deskInLandingFrame = controller.showsProjectDesk
         let landed = try await composedWindow(window)
         let cardPixels = changedSamples(held, landed, in: cardRect, of: content)
-        let sidebarPixels = changedSamples(held, landed, in: sidebarRect, of: content)
+        let sidebarPoints = changedPoints(held, landed, in: sidebarRect, of: content)
+        let sidebarPixels = sidebarPoints.count
+        if !sidebarPoints.isEmpty {
+            print("SPACE-POPIN-WHERE case=project-page sidebar=\(describeViews(at: sidebarPoints, in: content)) "
+                  + "points=\(sidebarPoints.map { "\(Int($0.x)),\(Int($0.y))" }.joined(separator: " "))")
+        }
         try await Task.sleep(for: .milliseconds(400))
         let settled = try await composedWindow(window)
         let settledCardPixels = changedSamples(held, settled, in: cardRect, of: content)
