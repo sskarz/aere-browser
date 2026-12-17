@@ -66,6 +66,7 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
             "message_thread": ["thread", "text", "pass_on"], "read_reports": ["last"], "propose_threads": ["threads"],
             "ask_coordinator": ["question"], "report": ["text", "done"],
             ProjectMCPTools.askTool: ["question", "options", "header", "multi_select"],
+            ProjectMemoryTool.name: ["command", "path", "file_text", "old_str", "new_str"],
             "create_artifact": ["title", "kind", "content", "path", "summary", "open"],
             "update_artifact": ["artifact", "content", "path", "title", "summary", "note"],
             "edit_artifact": ["artifact", "edits", "file", "note"], "list_artifacts": ["query", "made_by", "last"],

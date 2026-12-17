@@ -180,7 +180,7 @@ enum ProjectMemoryTool {
         return note.by.map { "changed \(when) by \($0.line)" } ?? "changed \(when) outside Aere"
     }
 
-    nonisolated(unsafe) private static let dateFormatter: DateFormatter = {
+    nonisolated private static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH:mm"

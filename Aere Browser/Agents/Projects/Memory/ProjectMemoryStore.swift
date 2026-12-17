@@ -321,7 +321,7 @@ nonisolated enum ProjectMemoryStore {
         bytes < 1_000 ? "\(bytes) bytes" : String(format: "%.1f KB", Double(bytes) / 1_000)
     }
 
-    nonisolated(unsafe) private static let secretPatterns: [NSRegularExpression] = [
+    private static let secretPatterns: [NSRegularExpression] = [
         #"\bsk-(?:ant-|proj-)?[A-Za-z0-9_\-]{20,}"#,
         #"\bgh[pousr]_[A-Za-z0-9]{30,}"#,
         #"\bgithub_pat_[A-Za-z0-9_]{30,}"#,
@@ -343,7 +343,7 @@ nonisolated enum ProjectMemoryStore {
     static let secretRefusal = "That looks like a key, token or password. Memory never keeps secrets: leave it out (say "
         + "where the person keeps it instead, if that helps)."
 
-    nonisolated(unsafe) private static let relativeDate = try? NSRegularExpression(
+    private static let relativeDate = try? NSRegularExpression(
         pattern: #"(?i)\b(yesterday|today|tomorrow|tonight|this (morning|afternoon|evening|week|month)|last (night|week|month)|next (week|month)|\d+ (days?|weeks?) ago)\b"#)
 
     /// The nudge after a save that dates things relative to today.
@@ -627,7 +627,7 @@ nonisolated enum ProjectMemoryStore {
         return Version(url: url, at: at, by: parts.dropFirst().joined(separator: "~"))
     }
 
-    nonisolated(unsafe) private static let stampFormatter: DateFormatter = {
+    private static let stampFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "UTC")
