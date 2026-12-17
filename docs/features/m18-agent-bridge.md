@@ -89,6 +89,8 @@ The helper's first line is a hello:
 
 One session per Connect key (#1662: client id `agent:<sha256>`, display name the key's, "<Agent> (aere command line)" for the skill's wrapper, `kind .cli`), kept across invocations until 15 minutes without a call (`AgentBridgeCLI.idleTimeout`) or `aere close`; consent as for MCP (keyed by the same client id). An invocation without a key gets a one-shot session (`cli-once:<uuid>`, display name "<parent> (aere command line)") that asks every time and is closed when that command ends.
 
+`aere script` (2026-12-17) runs a JavaScript file in the helper whose `aere.*` calls are these commands, over one connection (wire mode `"script"`): with a key, in that key's session; without one, in a session for that connection only (`cli-script:<uuid>`), asked once and closed when the script ends. See `docs/features/agent-script.md`.
+
 | Command | Step |
 |---|---|
 | `navigate <url> [--new-tab]` | navigate |
