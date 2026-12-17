@@ -31,15 +31,16 @@ final class WebsiteRowView: KeyedItemView {
 
     init(_ entry: WebsiteEntry) {
         self.entry = entry
+        let summary = entry.summary  // (Perf, n6) made once, not three times
         nameLabel = ScribbleLabels.body(entry.site, size: 13.5, swatch: .ink, weight: .semibold)
-        summaryLabel = ScribbleLabels.body(entry.summary, size: 11.5)
+        summaryLabel = ScribbleLabels.body(summary, size: 11.5)
         showButton = .make("Show", identifier: "aere.websites.show.\(entry.site)", target: nil, action: nil)
         super.init(itemID: entry.site)
         ScribbleLabels.identify(self, "aere.websites.site.\(entry.site)", label: entry.site)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityValue(entry.summary)
-        toolTip = entry.summary
+        setAccessibilityValue(summary)
+        toolTip = summary
         showButton.setAccessibilityLabel("Show \(entry.site)")
         showButton.target = self
         showButton.action = #selector(showClicked)

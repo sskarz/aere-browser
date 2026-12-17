@@ -298,8 +298,12 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
     /// Writes one JSON line (a newline is added). False when the pipe is closed or broken.
     @discardableResult
     public func send(line: Data) -> Bool {
-        let fd = lock.withLock { stdinFD }
+        // (Nightly review) A copy of the descriptor taken under the lock: callers may write off the main actor while
+        // `close()` or the child's exit closes `stdinFD`, and the number could then be reused by another file.
+        let fd = lock.withLock { stdinFD >= 0 ? fcntl(stdinFD, F_DUPFD_CLOEXEC, 0) : -1 }   // close-on-exec: a child started meanwhile never inherits the pipe
         guard fd >= 0 else { return false }
+        defer { Darwin.close(fd) }
+        _ = fcntl(fd, F_SETNOSIGPIPE, 1)
         var data = line
         data.append(10)
         return queueWrite(fd: fd, data: data)

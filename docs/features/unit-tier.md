@@ -102,6 +102,8 @@ Proof, from a script that parses both targets at the base commit and in the new 
 
 Main changed four of the files tests moved out of; every moved test was checked against `git diff 3e15af5 origin/main` of its original file:
 - `AgentPaneE2ETests+Chooser.swift`: deleted on main with the chooser (`AgentPaneChooser.swift`), including `AgentPaneController.lastChatLine`. Its moved test `testLastChatLineSaysTitleAndWhen` is deleted from `AgentPaneUnitTests+Rules.swift` too (the function it tested is gone).
+- (2026-12-16, PR 166) `AgentPaneUnitTests.testSignInCommandsPointAtAereOwnPrograms` is deleted with what it tested
+  (`AgentAdapterInstaller.signInCommand`): agents sign in from Aere's sign-in sheet now, never Terminal (`AgentSignInUnitTests`).
 - `AgentPaneE2ETests+Setup.swift`: main replaced three pane tests below the moved ones (`testSignedOutAgentSaysToSignInFromSettings` now); the seven moved installer tests and their helpers were untouched, so the unit copies stand and the E2E file is main's minus them.
 - `AgentPaneE2ETests+ChatRedesign.swift`, `+ProjectSpaces.swift`: main changed pane tests only; `testPermissionDefaultMatchesEachAgentsOwnModes` and `testAtAgentRowsInTheCommandBar` are as main has them.
 - Every app symbol the unit target uses (`Type.member` and type names, in the tests and `Support/`) still exists on main; `AgentPaneServices.resetForTests()` now also clears Recent, the agent used last, signed-out agents and the switch hint, all plain defaults keys, so it still needs no session.

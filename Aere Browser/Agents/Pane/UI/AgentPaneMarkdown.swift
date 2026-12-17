@@ -7,8 +7,8 @@
 //  inline code, strikethrough and links inside. Every agent's text goes through the same renderer (Claude Code, Codex,
 //  Antigravity, Copilot): the agents all answer in Markdown.
 //
-//  Streaming: the whole answer is parsed again on each flush (one frame at most), which is linear and cheap for the
-//  60,000-character cap. Blocks map to views by position; a view whose block didn't change isn't touched, so a chunk
+//  Streaming: the answer is parsed again on each flush (one frame at most); (perf, n6) the blocks before the last line
+//  where nothing was open and the text is unchanged are kept (`AgentPaneMarkdownParser.Incremental`). Blocks map to views by position; a view whose block didn't change isn't touched, so a chunk
 //  usually re-measures only the last block. Within a run of text blocks (one text view) only the blocks from the first
 //  changed one are styled again and replaced in the text storage (`AgentPaneTextBlockView.show(blocks:)`), so layout
 //  restarts at that block, not at the top of the answer. An unclosed code fence is drawn as code while it streams.
@@ -54,8 +54,65 @@ nonisolated enum AgentPaneMarkdownParser {
     /// Blocks of `text` (CommonMark's common subset plus GitHub tables and task lists). `wholeTables` (an artifact's
     /// doc): every column and row is kept, and a short row stays short; else a table stops at 12 columns and 200 rows.
     static func parse(_ text: String, wholeTables: Bool = false) -> [AgentPaneMarkdownBlock] {
-        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        parse(lines: text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n"), wholeTables: wholeTables)
+    }
+
+    /// (Perf, n6) A place to start parsing again: at the line starting at `start` (UTF-8 offset in the text, "\r\n" made
+    /// "\n"), with nothing open and `blocks` blocks before it. The blocks before it depend only on the text before `end`
+    /// (the line and its line break: a blank line and a table's end look at the line after them).
+    struct Restart: Equatable {
+        var start: Int
+        var end: Int
+        var blocks: Int
+    }
+
+    /// (Perf, n6) Parses an answer that grows (a streaming one, drawn again on every reveal frame): the blocks before the
+    /// last place where nothing was open and the text is still the same are kept, and only the text from there is
+    /// parsed again. The blocks are always `parse(text)`'s: parsing from a line where no paragraph, list or quote is open
+    /// only reads that line and the ones after it.
+    struct Incremental {
+        private var text = ""
+        private var blocks: [AgentPaneMarkdownBlock] = []
+        private var restarts: [Restart] = []
+
+        /// Blocks parsed from the text so far (tests).
+        private(set) var parsedBlocks = 0
+
+        mutating func parse(_ newText: String) -> [AgentPaneMarkdownBlock] {
+            let normalized = newText.utf8.contains(13) ? newText.replacingOccurrences(of: "\r\n", with: "\n") : newText
+            // How much of the start is the same as last time.
+            var same = 0
+            if !restarts.isEmpty {
+                let limit = restarts.last!.end
+                var old = text.utf8.makeIterator(), new = normalized.utf8.makeIterator()
+                while same < limit, let a = old.next(), let b = new.next(), a == b { same += 1 }
+            }
+            // (Restarts are in the text's order.) The kept one is heard of again from the new parse, which starts there.
+            let keptIndex = restarts.lastIndex { $0.end <= same }
+            let from = keptIndex.map { restarts[$0].start } ?? 0
+            var next = Array(blocks.prefix(keptIndex.map { restarts[$0].blocks } ?? 0))
+            var nextRestarts = keptIndex.map { Array(restarts[..<$0]) } ?? []
+            let utf8 = normalized.utf8
+            let lines = normalized[utf8.index(utf8.startIndex, offsetBy: from)...].components(separatedBy: "\n")
+            let base = next.count
+            let parsed = AgentPaneMarkdownParser.parse(lines: lines, wholeTables: false) { restart in
+                nextRestarts.append(Restart(start: from + restart.start, end: from + restart.end, blocks: base + restart.blocks))
+            }
+            parsedBlocks += parsed.count
+            next += parsed
+            text = normalized
+            blocks = next
+            restarts = nextRestarts
+            return next
+        }
+    }
+
+    /// `lines` (the text split at "\n"); `restart` hears of each place parsing could start again (offsets from the
+    /// first line).
+    static func parse(lines: [String], wholeTables: Bool, restart: ((Restart) -> Void)? = nil) -> [AgentPaneMarkdownBlock] {
         var blocks: [AgentPaneMarkdownBlock] = []
+        var lineStart = 0
+        var lineStartIndex = 0
         var paragraph: [String] = []
         var list: [AgentPaneMarkdownListItem] = []
         var quote: [String] = []
@@ -80,6 +137,13 @@ nonisolated enum AgentPaneMarkdownParser {
 
         while index < lines.count {
             let line = lines[index]
+            if let restart {
+                // Where line `index` starts.
+                while lineStartIndex < index { lineStart += lines[lineStartIndex].utf8.count + 1; lineStartIndex += 1 }
+                if paragraph.isEmpty, list.isEmpty, quote.isEmpty, index + 1 < lines.count {
+                    restart(Restart(start: lineStart, end: lineStart + line.utf8.count + 1, blocks: blocks.count))
+                }
+            }
             let trimmed = line.trimmingCharacters(in: .whitespaces)
 
             // Fenced code (``` or ~~~); an unclosed fence runs to the end (still streaming).
@@ -1218,6 +1282,8 @@ final class AgentPaneMarkdownView: FlippedView {
     private var heights: [CGFloat] = []
     private var measuredWidth: CGFloat = -1
     private(set) var source = ""
+    /// (Perf, n6) Keeps the blocks of the text before the last change (`show(_:)`).
+    private(set) var parser = AgentPaneMarkdownParser.Incremental()
     var onOpenLink: ((URL) -> Void)?
     /// (2026-12-16) Where the answer was written: its threads and pull requests are drawn as live links. Nil: as written.
     var linkContext: AgentPaneLinkContext? {
@@ -1252,7 +1318,8 @@ final class AgentPaneMarkdownView: FlippedView {
     func show(_ markdown: String) {
         guard markdown != source else { return }
         source = markdown
-        let blocks = AgentPaneMarkdownParser.parse(markdown)
+        // (Perf, n6) A streaming answer grows by a few words a frame: only its end is parsed again.
+        let blocks = parser.parse(markdown)
         var next: [Segment] = []
         var run: [AgentPaneMarkdownBlock] = []
         for block in blocks {

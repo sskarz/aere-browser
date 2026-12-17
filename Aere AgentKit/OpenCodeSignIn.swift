@@ -87,7 +87,12 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
     /// `program` is OpenCode (the copy the chat would run), with `environment` (the person's, as for the chat).
     public init(program: URL, environment: [String: String], workingDirectory: URL?) {
         var bytes = [UInt8](repeating: 0, count: 32)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        // (Nightly security SEC-F3) Never all zeros: should the system's generator refuse, the standard one (also the
+        // system's CSPRNG, arc4random) fills it, so the password is never a known one.
+        if SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) != errSecSuccess {
+            var generator = SystemRandomNumberGenerator()
+            bytes = (0..<bytes.count).map { _ in UInt8.random(in: .min ... .max, using: &generator) }
+        }
         password = Data(bytes).base64EncodedString().replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "=", with: "")
         var env = environment

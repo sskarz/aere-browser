@@ -109,7 +109,7 @@ extension AgentPaneE2ETests {
         // read_thread tells the coordinator whose words are whose.
         let read = await projectCall(mcp, "read_thread", ["thread": "t1"])
         XCTAssertTrue(read.text.contains("The person (their message from the coordinator chat, forwarded): Use MLX"), read.text)
-        XCTAssertTrue(read.text.contains("(Your note with it, which only its agent saw: Answers your runtime question.)"), read.text)
+        XCTAssertTrue(read.text.contains("(The coordinator's note with it, an agent's words, not the person's; the person didn't see it: Answers your runtime question.)"), read.text)
 
         // Never over what the person wrote in the thread since: their own words there are newer.
         XCTAssertTrue(coordinator.send("Also compare llama.cpp.", context: [], contextNames: nil))
