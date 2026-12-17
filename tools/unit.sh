@@ -136,7 +136,11 @@ fi
 # One run per derived-data folder: a lock folder holding the owner's pid, as tools/e2e.sh's slot lock (a stale lock
 # from a dead run is taken over). Another unit run at the same time needs its own AERE_UNIT_DD.
 lock="$dd.lock"
+# mkdir of the lock fails forever when the folder above it is missing: make that first.
+mkdir -p "${lock:h}" || { echo "error: can't make ${lock:h} for $lock" >&2; exit 1; }
 while ! mkdir "$lock" 2>/dev/null; do
+  # Nothing there and still no lock (no permission, say): stop instead of trying forever.
+  [[ -e "$lock" || -L "$lock" ]] || { echo "error: can't make the lock folder $lock" >&2; exit 1; }
   owner="$(cat "$lock/pid" 2>/dev/null || true)"
   if [[ -n "$owner" ]] && kill -0 "$owner" 2>/dev/null; then
     echo "error: $dd is in use (tools/unit.sh pid $owner); wait for it or set AERE_UNIT_DD" >&2
