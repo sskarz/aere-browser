@@ -92,6 +92,10 @@ final class AgentSignInSheetController: NSObject {
     private var codeTask: Task<Void, Never>?
     /// The agent finished signing in (Cancel while Aere still asks who it is still counts as signed in).
     private var didSignIn = false
+    /// OpenCode sign-ins that failed in this sheet ("<integration>/<method>"): Try again offers that provider's next way.
+    private var failedOpenCodeWays: Set<String> = []
+    /// The OpenCode providers as last read (to tell whether a failed provider has another way).
+    private var openCodeIntegrations: [OpenCodeIntegration] = []
     private var parentCloseObserver: NSObjectProtocol?
     private var command: AgentLoginCommand?
     private var openCode: OpenCodeSignInServer?
@@ -211,7 +215,8 @@ final class AgentSignInSheetController: NSObject {
                 try await server.start()
                 let integrations = try await server.integrations()
                 guard !Task.isCancelled else { return }
-                let picks = Self.openCodePicks(integrations)
+                openCodeIntegrations = integrations
+                let picks = Self.openCodePicks(integrations, skipping: failedOpenCodeWays)
                 guard !picks.isEmpty else {
                     stage = .failed("OpenCode didn't offer any accounts to sign in to. Keys go under Your own keys below.")
                     return
@@ -268,11 +273,16 @@ final class AgentSignInSheetController: NSObject {
         }
     }
 
-    /// One button per OpenCode provider: its first browser sign-in that isn't marked legacy, signed-in ones marked.
-    static func openCodePicks(_ integrations: [OpenCodeIntegration]) -> [(choice: OpenCodeSignInChoice, title: String, signedIn: Bool)] {
+    /// One button per OpenCode provider: its first browser sign-in that isn't marked legacy, signed-in ones marked. A way
+    /// that already failed in this sheet (`skipping`, "<integration>/<method>") gives its place to the provider's next way
+    /// (2026-12-16: OpenCode's newer "Sign in with ChatGPT" got a 400 from OpenAI for a free plan; its older one works).
+    static func openCodePicks(_ integrations: [OpenCodeIntegration], skipping: Set<String> = [])
+        -> [(choice: OpenCodeSignInChoice, title: String, signedIn: Bool)] {
         integrations.compactMap { integration in
-            let current = integration.choices.filter { !$0.label.lowercased().contains("legacy") }
-            guard let choice = current.first ?? integration.choices.first else { return nil }
+            let untried = integration.choices.filter { !skipping.contains("\($0.integrationID)/\($0.methodID)") }
+            func notLegacy(_ list: [OpenCodeSignInChoice]) -> [OpenCodeSignInChoice] { list.filter { !$0.label.lowercased().contains("legacy") } }
+            guard let choice = notLegacy(untried).first ?? untried.first ?? notLegacy(integration.choices).first
+                    ?? integration.choices.first else { return nil }
             let label = choice.label.lowercased().contains(integration.name.lowercased()) || integration.name.isEmpty
                 ? choice.label : "\(integration.name) · \(choice.label)"
             return (choice, integration.signedIn ? "\(label) ✓" : label, integration.signedIn)
@@ -405,7 +415,8 @@ final class AgentSignInSheetController: NSObject {
                         return
                     case .failed(let why):
                         self.openCodeAttempt = nil
-                        self.stage = .failed("The sign-in didn't finish: \(why)")
+                        let said = why.hasSuffix(".") ? why : why + "."
+                        self.stage = .failed("The sign-in didn't finish: \(said)" + self.openCodeFailed(pick))
                         return
                     case .expired:
                         self.openCodeAttempt = nil
@@ -418,6 +429,14 @@ final class AgentSignInSheetController: NSObject {
                 self?.failed(error)
             }
         }
+    }
+
+    /// Remembers a failed OpenCode way; the words that say Try again offers the provider's other way, when it has one.
+    private func openCodeFailed(_ pick: OpenCodeSignInChoice) -> String {
+        failedOpenCodeWays.insert("\(pick.integrationID)/\(pick.methodID)")
+        guard let integration = openCodeIntegrations.first(where: { $0.id == pick.integrationID }),
+              integration.choices.contains(where: { !failedOpenCodeWays.contains("\($0.integrationID)/\($0.methodID)") }) else { return "" }
+        return " Press Try again to use \(integration.name)'s other way to sign in."
     }
 
     private func sendCode(_ code: String) {

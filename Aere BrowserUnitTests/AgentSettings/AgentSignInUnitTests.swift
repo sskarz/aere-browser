@@ -264,6 +264,12 @@ final class AgentSignInUnitTests: AereUnitTestCase {
         let picks = AgentSignInSheetController.openCodePicks(integrations)
         XCTAssertEqual(picks.map(\.title), ["Already · Sign in ✓", "Code Plan · Device code", "Fake Plan · Sign in with Fake"],
                        "the first sign-in that isn't legacy; the provider's name when the label lacks it")
+        // A way that failed in this sheet gives its place to the provider's next one (the legacy one, here).
+        let retry = AgentSignInSheetController.openCodePicks(integrations, skipping: ["fake-plan/browser2"])
+        XCTAssertEqual(retry.last?.choice.methodID, "browser")
+        XCTAssertEqual(retry.last?.title, "Fake Plan · Sign in with Fake (legacy)")
+        let none = AgentSignInSheetController.openCodePicks(integrations, skipping: ["fake-plan/browser2", "fake-plan/browser"])
+        XCTAssertEqual(none.last?.choice.methodID, "browser2", "with every way tried, the first is offered again")
 
         let automatic = try await server.begin(try XCTUnwrap(fake.choices.last))
         XCTAssertEqual(automatic.mode, .automatic)
