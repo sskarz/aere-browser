@@ -170,6 +170,8 @@ extension AgentPaneUnitTests {
                        "a link keeps its URL")
         XCTAssertNil(prs.first { $0.number == 111 }?.url)
         XCTAssertEqual(ProjectThreadsModel.pullRequests(in: ["#1 #2 #3 #4 #5"]).count, 3, "at most three chips")
+        XCTAssertEqual(ProjectThreadsModel.pullRequests(in: ["Merged PR 157 (PR 158 next), not PRO 12, XPR 13 or 14 PRs"]).map(\.number),
+                       [157, 158], "\"PR 157\" without a # counts too")
     }
 
     func testTheOldCoordinatorModeSettingsAreRemovedOnce() throws {
