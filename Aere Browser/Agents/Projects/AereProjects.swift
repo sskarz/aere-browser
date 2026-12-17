@@ -222,6 +222,11 @@ enum AereProjects {
         ProjectSpaces.changed()
     }
 
+    /// (2026-12-16) Every profile's projects that aren't archived (or being deleted).
+    static func allOpen() -> [AereProject] {
+        all.values.filter { !$0.isArchived && !hidden.contains($0.id) }.sorted { ($0.sortOrder, $0.createdAt) < ($1.sortOrder, $1.createdAt) }
+    }
+
     /// A profile's projects in their order (archived ones only with `archived`).
     static func list(profileID: UUID, archived: Bool = false) -> [AereProject] {
         all.values.filter { $0.profileID == profileID && $0.isArchived == archived && !hidden.contains($0.id) }

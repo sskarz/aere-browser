@@ -173,7 +173,8 @@ final class AgentPaneController {
         chat = thread
         // (Review) A thread nobody wrote in has no row to come back to: it ends when it leaves the panel, as an empty new
         // chat does. A saved one that was only read goes back to being saved (it would keep one of the window's 8 places).
-        if let old, !isMoving, old.phase != .closed, old.isNewChat || old.wasOnlyRead { host?.closeChat(old, ask: false, reselect: false) }
+        // So does one resolved while it was read: it only stayed to be read.
+        if let old, !isMoving, old.phase != .closed, Self.endsWhenLeft(old) { host?.closeChat(old, ask: false, reselect: false) }
         view?.closeMenu()
         view?.setPermissionCard(nil)
         view?.transcript.setWorking(phrase: nil, seconds: nil)
@@ -193,6 +194,13 @@ final class AgentPaneController {
         pane.composerDidChange()
         refreshAll()
         if thread.isOnScreen() { thread.markSeen() }
+    }
+
+    /// A thread with nothing to keep it among the window's chats once it leaves the panel: empty, only read, or resolved
+    /// and at rest with nothing on its way.
+    private static func endsWhenLeft(_ thread: AgentPaneChat) -> Bool {
+        thread.isNewChat || thread.wasOnlyRead
+            || (thread.phase == .resting && !thread.hasMessageWaiting && thread.attachments.pending.isEmpty && ProjectCoordinator.isResolved(thread))
     }
 
     /// (Review) What was typed or added in a project's empty thread that went away unsent (‹, another thread opened, another
@@ -1052,7 +1060,7 @@ final class AgentPaneController {
         }
         // (Review) A thread about to open in the panel takes the place of the one there, if nobody wrote in that one.
         if shows, chats.count >= Self.maxChats, let project, !project.isCoordinator, project.spaceID == browser?.openProjectID,
-           let old = panelThread, old.isNewChat || old.wasOnlyRead {
+           let old = panelThread, Self.endsWhenLeft(old) {
             setPanelThread(nil)
         }
         // (2026-12-16, review) Coordinators nobody wrote to, left behind by looking at other projects, make room too.

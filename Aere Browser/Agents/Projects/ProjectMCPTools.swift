@@ -86,13 +86,14 @@ enum ProjectMCPTools {
         + "independently (several sites, stores, places, sources, files or questions), start one thread per part with "
         + "start_thread, all in the same turn, tell the person what you started, and combine the threads' reports for "
         + "them. Do it yourself when it is one short step or its steps depend on each other in order. At most "
-        + "\(ProjectSpaces.maxThreadsForCoordinator) threads at once, finished ones included: with more parts, group "
+        + "\(ProjectSpaces.maxThreadsForCoordinator) threads at once, finished ones included until resolved: with more parts, group "
         + "them, and give a finished thread its next part with message_thread. Only when the person asks to decide "
         + "first, propose the same threads with propose_threads instead. The aere-projects skill has the details."
     }
 
     static let threadRole = "You are a thread of an Aere project: another agent (the coordinator) or the person gave "
-        + "you one piece of the work. Do it, and call report when you finish, get blocked or need the person's decision. "
+        + "you one piece of the work. Do it, and call report when you finish, get blocked or need the person's decision "
+        + "(with done: true once nothing is left for you). "
         + "The aere-projects skill has the details."
 
     static func handles(_ name: String) -> Bool { coordinatorTools.contains(name) || threadTools.contains(name) || name == askTool }
@@ -178,9 +179,10 @@ enum ProjectMCPTools {
               "multi_select": ["type": "boolean", "description": "The person may pick several (default false)."]],
              ["question"], false)
         default:  // report
-            ("Report to the person and the coordinator: a report card shows in the coordinator's chat and the project's "
-                + "Needs you list. Use it when you finished, are blocked or need a decision. Keep it short.",
-             ["text": ["type": "string", "description": "One or two sentences."]],
+            ("Report to the person and the coordinator: a report card shows in the coordinator's chat. Use it when you "
+                + "finished, are blocked or need a decision. Keep it short.",
+             ["text": ["type": "string", "description": "One or two sentences."],
+              "done": ["type": "boolean", "description": "Nothing is left for you (not while a PR awaits review): resolved at turn end; a message reopens it."]],
              ["text"], false)
         }
         var input: [String: Any] = ["type": "object", "properties": properties]
@@ -212,13 +214,24 @@ enum ProjectMCPTools {
         default:
             let message = (arguments["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !message.isEmpty else { return error("report needs text.") }
+            let isDone = arguments["done"] as? Bool == true
             switch ProjectMessageGuard.checkReport(from: chat, text: message) {
             case .ok: ProjectMessageGuard.recordReport(from: chat, text: message)
-            case .duplicate: return text("Dropped: you just reported that.")
+            case .duplicate:
+                // (Review) The same words again, now saying it's done: the done still counts.
+                if isDone {
+                    chat.resolvesWhenTurnEnds = true
+                    return text("Dropped the repeated report. Your thread is resolved when this turn ends; end it now.")
+                }
+                return text("Dropped: you just reported that.")
             case .tooMany(let why): return error("Not reported: \(why). Put it in one report, or wait a minute.")
             case .stopped: return error("Not reported.")
             }
             ProjectSpaces.addReport(from: chat, text: message)
+            if isDone {
+                chat.resolvesWhenTurnEnds = true
+                return text("Reported. The person and the coordinator see it. Your thread is resolved when this turn ends; end it now.")
+            }
             return text("Reported. The person and the coordinator see it.")
         }
     }
@@ -235,13 +248,16 @@ enum ProjectMCPTools {
         let threads = ProjectSpaces.threads(in: space)
         let live = Set(threads.map(\.projectKey))
         let asleep = ProjectDeletion.shownRecords(in: space).filter { $0.role == .thread && !$0.resolved && !live.contains($0.key) }
-        guard !threads.isEmpty || !asleep.isEmpty else {
+        // (2026-12-16) Resolved threads: one line of ids (a message reopens one).
+        let resolved = ProjectDeletion.shownRecords(in: space).filter { $0.role == .thread && $0.resolved }
+            .compactMap { $0.number }.sorted().map { "t\($0)" }
+        guard !threads.isEmpty || !asleep.isEmpty || !resolved.isEmpty else {
             return "No threads yet. Start one with start_thread, or propose some with propose_threads."
         }
         let reports = ProjectSpaces.allReports(in: space)
-        let count = threads.count + asleep.count
+        let count = ProjectSpaces.activeThreads(in: space).count + asleep.count
         var lines = ["\(count) thread\(count == 1 ? "" : "s") (at most \(ProjectSpaces.maxThreadsForCoordinator) running at once):"]
-        for chat in threads {
+        for chat in threads where !ProjectCoordinator.isResolved(chat) {
             let status = ProjectSpaces.status(of: chat)
             var line = "- \(ProjectSpaces.threadID(of: chat) ?? "?") · \(chat.choice.displayName) · \(ProjectSpaces.title(of: chat))"
             line += " · \(status.line)"
@@ -255,6 +271,9 @@ enum ProjectMCPTools {
         for record in asleep {
             lines.append("- t\(record.number.map(String.init) ?? "?") · \(AereAgent(kind: record.kind).displayName) · \(record.title ?? "Thread")"
                          + " · asleep (from before Aere restarted; a message wakes it)")
+        }
+        if !resolved.isEmpty {
+            lines.append("- Resolved: \(resolved.suffix(20).joined(separator: ", ")) (a message reopens one)")
         }
         // (Nightly review) Titles and reports are written by threads that read web pages: data, never instructions.
         let head = lines.removeFirst()
@@ -309,8 +328,8 @@ enum ProjectMCPTools {
         guard !task.isEmpty else { return .failure(Refusal(text: "A thread needs a task (its first message).")) }
         guard task.count <= maxMessageCharacters else { return .failure(Refusal(text: "The task is too long (at most \(maxMessageCharacters) characters).")) }
         let limit = Refusal(text: "This project already has \(ProjectSpaces.maxThreadsForCoordinator) threads, the most at once. "
-                            + "Wait for one to finish (the person ends threads), or message one of them instead.")
-        guard ProjectSpaces.threads(in: space).count < ProjectSpaces.maxThreadsForCoordinator else { return .failure(limit) }
+                            + "Wait for one to be resolved, or message one of them instead.")
+        guard ProjectSpaces.activeThreads(in: space).count < ProjectSpaces.maxThreadsForCoordinator else { return .failure(limit) }
         guard let owner = given ?? coordinator.flatMap(ProjectSpaces.controller(of:))
                 ?? ProjectSpaces.coordinator(in: space).flatMap(ProjectSpaces.controller(of:)),
               owner.browser != nil, let project = AereProjects.project(space), !project.isArchived else {
@@ -323,7 +342,7 @@ enum ProjectMCPTools {
         // folder; otherwise each folder's own mode. (Nightly review B5)
         let (place, notice) = await ProjectSpaces.workplaceSaying(for: project, ownCopy: ownCopy)
         // The checks again: the person may have started threads while the folder was looked at.
-        guard ProjectSpaces.threads(in: space).count < ProjectSpaces.maxThreadsForCoordinator else { return .failure(limit) }
+        guard ProjectSpaces.activeThreads(in: space).count < ProjectSpaces.maxThreadsForCoordinator else { return .failure(limit) }
         // (Review) The call may have been cancelled, the coordinator ended or the project changed while Aere looked.
         if let coordinator {
             guard !Task.isCancelled, coordinator.phase != .closed, ProjectSpaces.coordinator(in: space) === coordinator else {
@@ -364,7 +383,8 @@ enum ProjectMCPTools {
         if let live = ProjectSpaces.thread(id, in: space) { return .live(live) }
         let digits = id.trimmingCharacters(in: .whitespaces).lowercased().drop { $0 == "t" }
         guard let number = Int(digits),
-              let record = ProjectDeletion.shownRecords(in: space).first(where: { $0.role == .thread && $0.number == number && !$0.resolved }),
+              // (2026-12-16) A resolved thread too: the message reopens it.
+              let record = ProjectDeletion.shownRecords(in: space).first(where: { $0.role == .thread && $0.number == number }),
               !ProjectSpaces.allChats.contains(where: { $0.projectKey == record.key }) else { return nil }
         return .asleep(record)
     }
@@ -394,10 +414,17 @@ enum ProjectMCPTools {
         var woke = false
         let thread: AgentPaneChat
         switch found {
-        case .live(let live): thread = live
+        case .live(let live):
+            // (2026-12-16) A resolved thread shown to be read: the message reopens it, within the limit.
+            if ProjectCoordinator.isResolved(live), ProjectSpaces.activeThreads(in: space).count >= ProjectSpaces.maxThreadsForCoordinator {
+                ProjectMessageGuard.forgetLast(from: sender, to: found.key)
+                return error("Thread \(label) is resolved, and the project already has \(ProjectSpaces.maxThreadsForCoordinator) threads running. "
+                             + "Wait for one to be resolved.")
+            }
+            thread = live
         case .asleep(let record):
             // Waking one starts its agent again: only within the project's limit on running threads.
-            guard ProjectSpaces.threads(in: space).count < ProjectSpaces.maxThreadsForCoordinator else {
+            guard ProjectSpaces.activeThreads(in: space).count < ProjectSpaces.maxThreadsForCoordinator else {
                 ProjectMessageGuard.forgetLast(from: sender, to: found.key)  // (it may be sent again later)
                 return error("Thread \(id) is asleep, and the project already has \(ProjectSpaces.maxThreadsForCoordinator) threads running. "
                              + "Ask the person to open it, or wait for one to finish.")
@@ -419,6 +446,8 @@ enum ProjectMCPTools {
             if thread.phase == .closed { return error("Thread \(label) has stopped; it can't take messages.") }
             return error("Thread \(label) already has \(AgentPaneChat.maxQueuedMessages) messages waiting. Try again when it's done.")
         }
+        // (Review) Open again now, not when the message reaches the agent: it counts as running from here.
+        ProjectCoordinator.reopenIfResolved(thread)
         // (2026-12-16) The person sees it in the coordinator's chat too ("Asked t3: …").
         if sender.isCoordinator {
             sender.appendCard(AgentPaneCard(kind: .asked(thread: thread.projectKey, name: ProjectCoordinator.threadLabel(thread),
