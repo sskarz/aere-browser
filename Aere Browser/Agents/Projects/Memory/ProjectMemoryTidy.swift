@@ -482,9 +482,10 @@ enum ProjectMemoryTidy {
         run.stopped = why
         AgentPaneLog.notice("memory tidy stopping: \(why)")
         if let client = run.client {
+            let session = run.canDeleteSession ? run.agentSessionID : nil
             Task {
                 await client.cancel()
-                await client.close()
+                await closeDeleting(client, session: session)
             }
         } else if agentOverride != nil {
             run.task?.cancel()
@@ -493,21 +494,28 @@ enum ProjectMemoryTidy {
 
     // MARK: Finishing
 
+    /// (Play-test) Each tidy left a chat in the agent's own history (Claude Code's resume list): it is deleted where the
+    /// agent can, then the agent closes. Closing after 10 s ends a delete the agent never answers.
+    private static func closeDeleting(_ client: any AgentChatClient, session: String?) async {
+        if let session {
+            let deadline = Task {
+                try await Task.sleep(nanoseconds: 10_000_000_000)
+                await client.close()
+            }
+            try? await client.deleteSession(session)
+            deadline.cancel()
+        }
+        await client.close()
+    }
+
     private static func finish(_ run: Run, clean: Bool) async {
         run.timeout?.cancel()
         run.events?.cancel()
-        if let client = run.client {
-            // (Play-test) Each tidy left a chat in the agent's own history (Claude Code's resume list): delete it where
-            // the agent can, waiting at most 10 s.
-            if run.stopped == nil, run.canDeleteSession, let id = run.agentSessionID {
-                await withTaskGroup(of: Void.self) { group in
-                    group.addTask { try? await client.deleteSession(id) }
-                    group.addTask { try? await Task.sleep(nanoseconds: 10_000_000_000) }
-                    _ = await group.next()
-                    group.cancelAll()
-                }
-            }
-            await client.close()
+        // (Review) Settled before anything else can stop the run: a tidy that finished cleanly stays finished.
+        let ok = clean && run.stopped == nil && !run.neededRule
+        if let client = run.client, run.stopped == nil {
+            // A stopped run's client was already closed by `stop`, which deletes its session itself.
+            Task { await closeDeleting(client, session: run.canDeleteSession ? run.agentSessionID : nil) }
         }
         if let id = run.sessionID, agentOverride == nil {
             AgentPaneServices.keys?.revokeKey(for: id)
@@ -516,7 +524,6 @@ enum ProjectMemoryTidy {
         if let ticket = run.ticket { AgentRunSlots.shared.finish(ticket) }
         let memory = ProjectMemoryTool.folder(for: run.project)
         let folder = run.folder, staged = run.staged, fingerprint = run.fingerprint
-        let ok = clean && run.stopped == nil && !run.neededRule
         let outcome = await Task.detached(priority: .utility) { () -> ProjectMemoryTidyStore.Outcome? in
             defer { ProjectMemoryTidyStore.release(in: folder) }
             guard ok else {

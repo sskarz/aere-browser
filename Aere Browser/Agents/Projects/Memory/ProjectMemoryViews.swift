@@ -56,6 +56,7 @@ final class ProjectMemoryRowView: KeyedItemView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func apply(_ item: ProjectContextView.MemoryItem) {
+        cachedActions = nil
         self.item = item
         nameLabel.stringValue = item.isRule ? "\(item.name) · Rule" : item.name
         detailLabel.stringValue = item.detail
@@ -101,9 +102,14 @@ final class ProjectMemoryRowView: KeyedItemView {
         return true
     }
 
+    /// (Review) Built once per item: VoiceOver asks often, and the menu lists the note's versions on disk.
+    private var cachedActions: [NSAccessibilityCustomAction]??
+
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-        guard let menu = rowMenu().build() else { return nil }
-        return Self.actions(in: menu, prefix: "")
+        if let cachedActions { return cachedActions }
+        let actions = rowMenu().build().map { Self.actions(in: $0, prefix: "") }
+        cachedActions = .some(actions)
+        return actions
     }
 
     private static func actions(in menu: NSMenu, prefix: String) -> [NSAccessibilityCustomAction] {
