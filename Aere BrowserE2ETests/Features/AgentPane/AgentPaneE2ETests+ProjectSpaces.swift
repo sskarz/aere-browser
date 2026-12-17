@@ -47,12 +47,13 @@ extension AgentPaneE2ETests {
         await paneSnapshot(window, "project-space-sidebar-light")
         await paneSnapshot(window, "project-space-sidebar-dark")
 
-        // Opening the thread shows it (after the pane was put away).
+        // Opening the thread shows it in the panel, beside the project's coordinator (after the pane was put away).
         controller.agentPaneController.putAway(animated: false)
         XCTAssertFalse(controller.agentPaneController.isOpen)
         controller.openThreadsPanelRow(row.id)
         _ = await waitUntil(timeout: 3) { controller.agentPaneController.isOpen }
-        XCTAssertTrue(controller.agentPaneController.chat === chat)
+        XCTAssertTrue(controller.agentPaneController.panelThread === chat)
+        XCTAssertTrue(controller.agentPaneController.chat?.isCoordinator ?? false, "the chat side is the coordinator's")
 
         // The project is remembered (schema v31).
         let store = try XCTUnwrap(controller.workspace.store)
@@ -64,7 +65,7 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 2) { section.model?.projects.contains { $0.id == space.id } == false }
         // (2026-12-16) Its page is what is on screen here, so it stays to read, as archived.
         XCTAssertEqual(controller.openProject?.isArchived, true)
-        XCTAssertEqual(controller.agentPaneController.chats.count, 1)
+        XCTAssertTrue(controller.agentPaneController.chats.contains { $0 === chat })
     }
 
     /// (Play-test, 2026-12-13) The picker on screen follows the window's Space and its project: it used to keep the last
@@ -365,9 +366,9 @@ extension AgentPaneE2ETests {
         addTeardownBlock { MainActor.assumeIsolated { paneRemoveProject(controller, space.id) } }
         controller.startAgentThread(.claude, task: "add a --version flag")
         let panes = controller.agentPaneController
-        let started = await waitUntil(timeout: 8) { rig.launcher.clients.last?.prompts.count == 1 }
+        let started = await waitUntil(timeout: 8) { rig.launcher.clients.contains { $0.prompts.count == 1 } }
         XCTAssertTrue(started, "the task went to the agent as its first message")
-        let chat = try XCTUnwrap(panes.chats.last)
+        let chat = try XCTUnwrap(panes.panelThread, "it opens in the project's panel")
         XCTAssertEqual(chat.projectSpaceID, space.id)
         XCTAssertTrue(panes.isOpen)
         _ = await waitUntil(timeout: 5) { chat.phase == .ready }

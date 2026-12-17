@@ -107,7 +107,7 @@ final class ProjectContextView: FlippedDrawnView {
 
     static func heading(_ text: String) -> NSTextField {
         let label = NSTextField(labelWithString: text)
-        label.attributedStringValue = ProjectThreadsHeadingView.smallCaps(text, red: false)
+        label.attributedStringValue = ProjectThreadsHeadingView.styled(text, red: false)
         return label
     }
 

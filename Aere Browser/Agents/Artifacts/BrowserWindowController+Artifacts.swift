@@ -85,7 +85,7 @@ extension BrowserWindowController {
         let hadFocus = (window?.firstResponder as? NSView).map { $0.isDescendant(of: desk.viewer!) } ?? false
         desk.closeViewer()
         refreshProjectDesk()
-        if hadFocus, hasAgentPaneController { agentPaneController.focusComposer() }
+        if hadFocus, hasAgentPaneController { agentPaneController.focusLastComposer() }
     }
 
     /// Esc in the viewer: its rename field first, then the viewer. Called after the page's own fields and cards and before

@@ -275,8 +275,8 @@ final class ProjectEmptyHeroView: FlippedDrawnView {
 
 final class AgentPaneView: ScribbleDrawnView {
     /// (Agent experience PR A) The chat is on a project's page: the page's own header (`ProjectPageHeaderView`, in the
-    /// desk) replaces the pane's, the column is at most 720 pt wide, and the coordinator's first box is the project's
-    /// empty state. Nil: an ordinary chat.
+    /// desk) replaces the pane's, the text keeps a centred reading column (`PageColumn`) in a scroll view as wide as the
+    /// chat side, and the coordinator's first box is the project's empty state. Nil: an ordinary chat.
     struct ProjectPage: Equatable {
         var name: String
         var icon: ProjectIcon
@@ -310,9 +310,32 @@ final class AgentPaneView: ScribbleDrawnView {
     let folderLineLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: false)
     let changeInContextButton = AgentPaneLinkButton(frame: .zero)
     var onChangeInContext: (() -> Void)?
-    /// The page's chat column: at most this wide, centred.
-    static let projectColumnWidth: CGFloat = 720
-    static let projectMinColumnWidth: CGFloat = 420
+    /// (2026-12-16, project page like Claude Projects) The page's reading column: bubbles, answers, cards and the composer
+    /// share its two edges. At most `maxWidth`, centred, with `margin` each side while there is room for it.
+    struct PageColumn: Equatable {
+        var maxWidth: CGFloat
+        var margin: CGFloat
+        /// The coordinator chat beside the panel.
+        static let chat = PageColumn(maxWidth: 880, margin: 48)
+        /// A thread in the panel (and filling the page).
+        static let thread = PageColumn(maxWidth: 760, margin: 16)
+        /// Under this width the margins give way first, down to `tightMargin`.
+        static let minWidth: CGFloat = 420
+        static let tightMargin: CGFloat = 16
+
+        func width(in room: CGFloat) -> CGFloat {
+            max(min(room - 2 * margin, maxWidth), min(room - 2 * Self.tightMargin, Self.minWidth), min(room, 60))
+        }
+    }
+    /// (2026-12-16) A thread in a project's panel: card paper under it, a thread's reading column.
+    var isThreadPane = false {
+        didSet {
+            guard isThreadPane != oldValue else { return }
+            pageColumn = isThreadPane ? .thread : .chat
+            needsDisplay = true
+        }
+    }
+    var pageColumn = PageColumn.chat { didSet { if pageColumn != oldValue { needsLayout = true } } }
     /// The empty state's composer.
     static let projectHeroComposerWidth: CGFloat = 640
 
@@ -632,9 +655,8 @@ final class AgentPaneView: ScribbleDrawnView {
         let off = AereTheme.shadowOffset
         let page = projectPage
         if page != nil, isInTab {
-            // (Agent experience PR A) A project's page: a centred column, at most 720 pt (at least 420 pt when there is
-            // room), under the page's own header.
-            let width = min(bounds.width, max(min(bounds.width - 48, Self.projectColumnWidth), Self.projectMinColumnWidth))
+            // (Agent experience PR A) A project's page: a centred reading column under the page's own header.
+            let width = pageColumn.width(in: bounds.width)
             cardRect = NSRect(x: floor((bounds.width - width) / 2), y: 0, width: width, height: bounds.height)
         } else if isInTab {
             // In the page card: no card of its own; the content is one centred column.
@@ -645,7 +667,8 @@ final class AgentPaneView: ScribbleDrawnView {
         }
         let onPage = page != nil && isInTab
         let left = cardRect.minX
-        let pad: CGFloat = 14
+        // On a page everything shares the column's edges.
+        let pad: CGFloat = onPage ? 0 : 14
         let inner = max(40, cardRect.width - 2 * pad)
         // Header (right to left: close, new chat, placement, history). On a project's page the page's header replaces it.
         let buttonSize: CGFloat = 28
@@ -710,10 +733,12 @@ final class AgentPaneView: ScribbleDrawnView {
         let canWrite = switch opening { case .history(_, let why): why == nil; case .empty: true; case nil: false }
         let showsComposer = mode == .chat || canWrite
         composerCard.isHidden = !showsComposer
-        let side: CGFloat = 10
-        // The part of the card the panel leaves (all of it unless a narrow window's panel lies over it).
-        let shownWidth = isHero && cardRect.width - coveredTrailing >= 320 ? cardRect.width - coveredTrailing : cardRect.width
-        let shownMidX = cardRect.minX + shownWidth / 2
+        let side: CGFloat = onPage ? 0 : 10
+        // The part of the page the panel leaves (all of it unless a narrow window's panel lies over it).
+        let uncovered = bounds.width - coveredTrailing
+        let shownWidth = isHero && coveredTrailing > 0 && uncovered >= 280 ? uncovered - 2 * PageColumn.tightMargin
+            : isHero ? max(cardRect.width, bounds.width - 2 * PageColumn.tightMargin) : cardRect.width
+        let shownMidX = isHero && coveredTrailing > 0 && uncovered >= 280 ? uncovered / 2 : cardRect.midX
         let composerWidth = isHero ? min(shownWidth - 2 * side, Self.projectHeroComposerWidth) : cardRect.width - 2 * side
         let composerX = isHero ? floor(shownMidX - composerWidth / 2) : left + side
         if showsComposer, !isBox {
@@ -744,7 +769,13 @@ final class AgentPaneView: ScribbleDrawnView {
         recentList.isHidden = !isBox || recentList.rows.isEmpty || onPage
         unavailableLabel.isHidden = mode != .unavailable
         turnOnButton.isHidden = unavailableLabel.isHidden || !offersTurnOn
-        if !transcript.isHidden { transcript.frame = NSRect(x: left, y: y, width: cardRect.width, height: max(0, bottom - y)) }
+        // On a page the scroll view is the whole chat side, under the header's rule to the composer: the wheel scrolls it in
+        // the margins too, and its scroller is at the panel's edge.
+        transcript.column = onPage ? .init(x: left, width: cardRect.width) : nil
+        if !transcript.isHidden {
+            transcript.frame = NSRect(x: onPage ? 0 : left, y: onPage && externalRows.isEmpty ? 0 : y, width: onPage ? bounds.width : cardRect.width,
+                                      height: max(0, bottom - (onPage && externalRows.isEmpty ? 0 : y)))
+        }
         if !unavailableLabel.isHidden {
             unavailableLabel.frame = NSRect(x: left + pad, y: y + 12, width: inner, height: AgentPaneRowView.textHeight(unavailableLabel, width: inner))
             if !turnOnButton.isHidden {
@@ -759,7 +790,7 @@ final class AgentPaneView: ScribbleDrawnView {
             let ch = composerCard.height(forWidth: composerWidth)
             let fixed = hh + 24 + ch + 14 + 18
             var top = y + max(16, (room - fixed) * 0.45)
-            projectHero.frame = NSRect(x: left + pad, y: top, width: max(0, inner - (cardRect.width - shownWidth)), height: hh)
+            projectHero.frame = NSRect(x: floor(shownMidX - shownWidth / 2), y: top, width: max(0, shownWidth), height: hh)
             top += hh + 24
             composerCard.frame = NSRect(x: composerX, y: top, width: composerWidth, height: ch)
             top += ch + 14
@@ -808,7 +839,7 @@ final class AgentPaneView: ScribbleDrawnView {
         let seed = AereTheme.seed(for: "aere.agentPane")
         if isInTab {
             // As a tab it fills the page card: opaque paper, so nothing of the card's empty page shows through.
-            ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
+            ctx.setFillColor((isThreadPane ? AereTheme.Swatch.card : .paper).cgColor(dark: dark))
             ctx.fill(bounds)
         } else {
             ScribbleCardPainter.drawCard(ctx, rect: cardRect, seed: seed, dark: dark, anchored: true)

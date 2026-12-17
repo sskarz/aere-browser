@@ -3,9 +3,10 @@
 //  Aere Browser
 //
 //  (Agent experience PR A, 2026-12-15) The window's side of a project's page (design.md "The project page"): its
-//  52 pt header (the project menu, the thread path, the Needs you pill, the panel button and ×), the right panel
+//  52 pt header (the project menu, the Needs you pill, the panel button), the right panel
 //  (Threads and Context, its width and shown state kept per window), the New thread card, the Context tab's folders and
-//  rules, ⌥⌘P / ⌥⌘F, and Esc / ⌘[ back from a thread to the coordinator.
+//  rules, ⌥⌘P / ⌥⌘F, a thread open in the panel (2026-12-16: beside the coordinator's chat, or filling the page with ⤢), and
+//  Esc / ⌘[ back from it to the list.
 //
 
 import AereAgentKit
@@ -31,21 +32,33 @@ extension BrowserWindowController {
             guard let self, let id = self.openProjectID, let menu = self.projectMenu(id) else { return }
             self.popUpProjectMenu(menu, from: view)
         }
-        header.onThreadMenu = { [weak self] view in
-            guard let self, let chat = self.projectPageThread, let menu = self.threadRowMenu(.live(chat.projectKey)) else { return }
-            self.popUpProjectMenu(menu, from: view)
-        }
-        header.onBack = { [weak self] in _ = self?.projectPageBack() }
         header.onNeedsYou = { [weak self] in self?.needsYouPressed() }
         header.onUsage = { [weak self] view in
             guard let self, self.hasAgentPaneController else { return }
             self.agentPaneController.toggleUsageMenu(from: view)
         }
         header.onPanel = { [weak self] in self?.toggleProjectPanel() }
-        header.onClose = { [weak self] in self?.openProjectPage(nil) }
         header.onRename = { [weak self] name, target in self?.renameFromHeader(name, target: target) }
         let panel = desk.threadsPanel
         panel.onOpen = { [weak self] id in self?.openThreadsPanelRow(id) }
+        panel.onPanel = { [weak self] in self?.toggleProjectPanel() }
+        panel.onExpand = { [weak self] in self?.toggleProjectPanelExpanded() }
+        // (2026-12-16) The thread open in the panel.
+        panel.onLeaveThread = { [weak self] in self?.leavePanelThread() }
+        let bar = panel.threadBar
+        bar.onBack = { [weak self] in self?.leavePanelThread() }
+        bar.onMenu = { [weak self] view in
+            guard let self, let chat = self.projectPageThread, let menu = self.threadRowMenu(.live(chat.projectKey)) else { return }
+            self.popUpProjectMenu(menu, from: view)
+        }
+        bar.onRename = { [weak self] name in
+            self?.projectPageThread?.rename(name)
+            self?.refreshProjectDesk()
+        }
+        bar.onUsage = { [weak self] view in
+            guard let self, self.hasAgentPaneController else { return }
+            self.agentPaneController.threadPane?.toggleUsageMenu(from: view)
+        }
         panel.onStartThread = { [weak self] kind, task in self?.startThreadFromPanel(kind, task: task) }
         panel.availableAgents = {
             let ready = ProjectSpaces.availableKinds
@@ -124,9 +137,9 @@ extension BrowserWindowController {
         openProjectID != nil && projectDeskStorage?.showsThreads == true && showsProjectDesk && projectDeskStorage?.superview != nil
     }
 
-    /// The open project's thread on screen (nil: its coordinator, or no project page).
+    /// The open project's thread open in the panel (nil: the panel shows its list, or no project's page).
     var projectPageThread: AgentPaneChat? {
-        guard showsProjectPage, hasAgentPaneController, let chat = agentPaneController.chat, !chat.isCoordinator,
+        guard showsProjectPage, hasAgentPaneController, let chat = agentPaneController.panelThread,
               chat.projectSpaceID == openProjectID else { return nil }
         return chat
     }
@@ -134,6 +147,11 @@ extension BrowserWindowController {
     /// The header, the panel and the Context tab follow the project and the chat on screen.
     func refreshProjectPage(_ desk: ProjectDeskView) {
         let shown = hasAgentPaneController ? agentPaneController.chat : nil
+        // A thread stays in the panel only on its own project's page.
+        if hasAgentPaneController, let thread = agentPaneController.panelThread, thread.projectSpaceID != openProjectID {
+            agentPaneController.setPanelThread(nil)
+            desk.isPanelExpanded = false
+        }
         // (PR C) An artifact open beside the chat never stays over another profile's chats.
         if let profile = desk.viewer?.profileID, profile != currentSpace.profileID { desk.closeViewer() }
         guard let project = openProject, shown.map({ $0.projectSpaceID == project.id }) ?? true else {
@@ -162,20 +180,27 @@ extension BrowserWindowController {
             desk.threadsPanel.select(desk.savedTabs[project.id] ?? .threads)
             desk.threadsPanel.setQuery(desk.savedQueries[project.id] ?? "")
         }
-        let model = ProjectThreadsModel.build(for: project.id, shown: shown)
+        let thread = hasAgentPaneController ? agentPaneController.panelThread : nil
+        let model = ProjectThreadsModel.build(for: project.id, shown: thread)
         desk.threadsPanel.apply(model)
         desk.showsThreads = true
-        desk.isArchived = project.isArchived
-        var thread: ProjectPageHeaderView.Model.Thread?
-        if let shown, !shown.isCoordinator {
-            let title = ProjectSpaces.threadID(of: shown).map { "\($0) · " + ProjectSpaces.title(of: shown) } ?? ProjectSpaces.title(of: shown)
-            thread = .init(kind: shown.choice.kind, title: title)
+        desk.threadsPanel.showThread(thread == nil ? nil : agentPaneController.threadPane?.view,
+                                     thread.map { .init(kind: $0.choice.kind, title: Self.threadTitle($0)) })
+        if let thread {
+            desk.threadsPanel.threadBar.showUsage(thread.usage)
+            if thread.isOnScreen() { thread.markSeen() }
         }
-        desk.header.apply(.init(projectName: project.name, icon: project.icon, thread: thread, needsYou: model.needsYouCount,
+        desk.isArchived = project.isArchived
+        desk.header.apply(.init(projectName: project.name, icon: project.icon, needsYou: model.needsYouCount,
                                 panelShown: desk.panelWanted))
         // (Inkwell review) A chat that already reported its usage shows its ring as soon as the page shows it.
         desk.header.usageButton.show(shown?.usage)
         if desk.threadsPanel.tab == .context { desk.threadsPanel.context.apply(contextModel(for: project)) }
+    }
+
+    /// "t3 · Fix export".
+    static func threadTitle(_ chat: AgentPaneChat) -> String {
+        ProjectSpaces.threadID(of: chat).map { "\($0) · " + ProjectSpaces.title(of: chat) } ?? ProjectSpaces.title(of: chat)
     }
 
     func contextModel(for project: AereProject) -> ProjectContextView.Model {
@@ -208,10 +233,57 @@ extension BrowserWindowController {
             desk.panelShown.toggle()
             AereSettings.shared.defaults.set(desk.panelShown, forKey: Self.panelShownKey)
         }
+        // (Review) Hidden, it no longer fills the page: it comes back beside the chat.
+        let uncovers = !desk.panelWanted && desk.isPanelExpanded
+        if uncovers { desk.setPanelExpanded(false, animated: false) }
+        defer { if uncovers, hasAgentPaneController { agentPaneController.chatCameIntoView() } }
         if !desk.panelWanted, let responder = window?.firstResponder as? NSView, responder.isDescendant(of: desk.threadsPanel) {
             if hasAgentPaneController { agentPaneController.focusComposer() }
         }
         refreshProjectDesk()
+    }
+
+    /// ⤢ / ⤡ in the panel's band: the panel (a thread, or the list) fills the page, or goes back beside the chat.
+    func toggleProjectPanelExpanded() {
+        guard let desk = projectDeskStorage, showsProjectPage, desk.panelVisible else { return }
+        setProjectPanelExpanded(!desk.isPanelExpanded)
+    }
+
+    func setProjectPanelExpanded(_ expanded: Bool) {
+        guard let desk = projectDeskStorage, desk.isPanelExpanded != expanded else { return }
+        let focusWasInChat = hasAgentPaneController && agentPaneController.hasFocus
+        desk.setPanelExpanded(expanded, animated: true)
+        refreshProjectDesk()
+        guard hasAgentPaneController else { return }
+        let pane = agentPaneController
+        if expanded, focusWasInChat {
+            // Never typing into a chat that is out of sight.
+            if pane.panelThread != nil { pane.threadPane?.focusComposer() } else { window?.makeFirstResponder(nil) }
+        }
+        if !expanded { pane.chatCameIntoView() }
+    }
+
+    /// A thread was put in the panel: the panel shows it (hidden, or behind an artifact, it comes up first).
+    func threadOpenedInPanel() {
+        guard let desk = projectDeskStorage, openProjectID != nil else { return }
+        desk.threadsPanel.select(.threads)
+        if desk.viewer != nil {
+            desk.panelOverViewer = true
+        } else if !desk.panelShown {
+            desk.panelShown = true
+            AereSettings.shared.defaults.set(true, forKey: Self.panelShownKey)
+        }
+        refreshProjectDesk()
+        desk.layoutSubtreeIfNeeded()
+    }
+
+    /// ‹, Esc, ⌘[, or Threads over an open thread: the panel's list, beside the coordinator's chat again.
+    func leavePanelThread() {
+        guard hasAgentPaneController, agentPaneController.panelThread != nil else { return }
+        let hadFocus = agentPaneController.threadPane?.hasFocus ?? false
+        setProjectPanelExpanded(false)
+        agentPaneController.closePanelThread()
+        if hadFocus { agentPaneController.focusComposer() }
     }
 
     /// Shows the panel (if hidden).
@@ -255,14 +327,55 @@ extension BrowserWindowController {
         }
     }
 
+    // MARK: Passing notes
+
+    /// (2026-12-16) Notes between the coordinator and its threads just came into the chat on screen: the line writes
+    /// itself, and a paper note flies between it and each thread's row when both can be seen.
+    func showNotes(_ threads: [ProjectNoteLine.Thread], on row: ProjectNoteLineRow) {
+        guard let line = row.line, window?.occlusionState.contains(.visible) ?? false else { return }
+        let outgoing = line.isOutgoing
+        guard !AereTheme.reduceMotion, showsProjectPage, let desk = projectDeskStorage, !desk.threadsPanel.isHidden else { return row.reveal() }
+        if outgoing {
+            row.reveal()
+            // A thread that started just now gets its row with the panel's next refresh.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self, weak row] in
+                guard let self, let row else { return }
+                self.flyNotes(threads, on: row, outgoing: true)
+            }
+        } else {
+            row.reveal(after: flyNotes(threads, on: row, outgoing: false) ? ProjectNoteFlightView.duration - 0.1 : 0)
+        }
+    }
+
+    /// Whether any note took off.
+    @discardableResult
+    private func flyNotes(_ threads: [ProjectNoteLine.Thread], on row: ProjectNoteLineRow, outgoing: Bool) -> Bool {
+        guard let desk = projectDeskStorage, row.window === desk.window, !row.isHiddenOrHasHiddenAncestor else { return false }
+        desk.layoutSubtreeIfNeeded()
+        let spot = CGPoint(x: ProjectNoteLineRow.landing, y: row.bounds.midY)
+        guard row.visibleRect.contains(spot) else { return false }
+        let here = desk.convert(spot, from: row)
+        let there = threads.compactMap { $0.card?.noteThread }.compactMap { desk.threadsPanel.glyphCenter(of: $0, in: desk) }
+        for (index, place) in there.prefix(6).enumerated() {
+            ProjectNoteFlightView.fly(in: desk, from: outgoing ? here : place, to: outgoing ? place : here,
+                                      lift: outgoing ? 60 : 70, after: Double(index) * 0.15)
+        }
+        return !there.isEmpty
+    }
+
     // MARK: Back
 
     /// Esc on a project's page: a rename, the New thread card or the search field first; then (PR C) an artifact open
-    /// beside the chat closes; then, in a thread, back to the coordinator.
+    /// beside the chat closes; then a thread open in the panel gives way to the list; then a panel that fills the page goes
+    /// back beside the chat.
     func projectPageEscape() -> Bool {
         guard let desk = projectDeskStorage, showsProjectPage else { return artifactViewerEscape() }
         if desk.header.isRenaming {
             desk.header.endRename(commit: false)
+            return true
+        }
+        if desk.threadsPanel.threadBar.isRenaming {
+            desk.threadsPanel.threadBar.endRename(commit: false)
             return true
         }
         if !desk.threadsPanel.newThreadCard.isHidden {
@@ -274,13 +387,16 @@ extension BrowserWindowController {
             return true
         }
         if artifactViewerEscape() { return true }
-        return projectPageBack()
+        if projectPageBack() { return true }
+        guard desk.showsOnlyPanel else { return false }
+        setProjectPanelExpanded(false)
+        return true
     }
 
-    /// Esc / ⌘[ in a thread, and the path's project name: back to the coordinator.
+    /// Esc / ⌘[ with a thread in the panel: back to the list.
     func projectPageBack() -> Bool {
-        guard projectPageThread != nil, let id = openProjectID else { return false }
-        openProjectPage(id)
+        guard projectPageThread != nil, let desk = projectDeskStorage, desk.panelVisible, desk.threadsPanel.showsThread else { return false }
+        leavePanelThread()
         return true
     }
 
@@ -306,26 +422,17 @@ extension BrowserWindowController {
 
     // MARK: Renaming
 
-    /// (Review M1) Only what the field was opened for is renamed: the project, or the thread then on screen.
+    /// (Review M1) Only the project the field was opened for is renamed.
     func renameFromHeader(_ name: String, target: ProjectPageHeaderView.Model) {
         guard let id = openProjectID, target.projectName == openProject?.name else { return }
-        if let thread = target.thread {
-            guard let chat = projectPageThread, desk(showsThread: thread) else { return }
-            chat.rename(name)
-        } else {
-            guard projectPageThread == nil else { return }
-            AereProjects.edit(id) { $0.name = name }
-        }
+        AereProjects.edit(id) { $0.name = name }
         refreshProjectDesk()
-    }
-
-    private func desk(showsThread thread: ProjectPageHeaderView.Model.Thread) -> Bool {
-        projectDeskStorage?.header.model.thread == thread
     }
 
     /// "Rename…" in the project menu: the header's name field, in place.
     func renameProjectInPlace(_ id: UUID) {
-        if openProjectID != id || !showsProjectPage || projectPageThread != nil { openProjectPage(id) }
+        if openProjectID != id || !showsProjectPage { openProjectPage(id) }
+        setProjectPanelExpanded(false)
         guard let desk = projectDeskStorage, showsProjectPage else { return editProject(id, focus: .name) }
         desk.layoutSubtreeIfNeeded()
         desk.header.beginRename()
@@ -333,7 +440,7 @@ extension BrowserWindowController {
 
     // MARK: A thread's menu
 
-    /// A thread row's right-click menu and the thread path's ▾: Open, Open in a tab, Rename, Resolve or Reopen.
+    /// A thread row's right-click menu and the thread bar's ⋯: Open, Open in a tab, Rename, Resolve or Reopen.
     func threadRowMenu(_ id: ProjectThreadsModel.RowID) -> NSMenu? {
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -380,12 +487,12 @@ extension BrowserWindowController {
         owner.openAsTab()
     }
 
-    /// Rename… on a live thread: on its page, the path's title in place.
+    /// Rename… on a live thread: opened in the panel, its title in place.
     func renameThread(_ key: ObjectIdentifier) {
         openProjectThread(key)
         guard let desk = projectDeskStorage, projectPageThread.map(ObjectIdentifier.init) == key else { return }
         desk.layoutSubtreeIfNeeded()
-        desk.header.beginRename()
+        desk.threadsPanel.threadBar.beginRename()
     }
 
     /// Rename… on a thread asleep since a restart: its saved title.
