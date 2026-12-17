@@ -97,12 +97,12 @@ final class AgentSignInUnitTests: AereUnitTestCase {
         let slow = scratch.folder.appendingPathComponent("slow.py")
         try """
         import sys, json, os, time
-        open(os.path.join(sys.argv[1], "slow.pid"), "w").write(str(os.getpid()))
         for raw in sys.stdin:
             msg = json.loads(raw)
             if msg.get("method") == "initialize":
                 print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": {"protocolVersion": 1, "authMethods": []}}), flush=True)
             elif msg.get("method") == "authenticate":
+                with open(os.path.join(sys.argv[1], "slow.pid"), "w") as f: f.write(str(os.getpid()))
                 time.sleep(600)
         """.write(to: slow, atomically: true, encoding: .utf8)
         let launch = AgentChatLaunch(protocolKind: .acp, executable: URL(fileURLWithPath: "/usr/bin/python3"),
@@ -110,8 +110,7 @@ final class AgentSignInUnitTests: AereUnitTestCase {
                                      workingDirectory: scratch.folder)
         let task = Task { try await AgentACPSignIn.authenticate(launch: launch, methodID: "x") }
         let pid = await scratch.awaitPid("slow.pid")
-        let started = try XCTUnwrap(pid)
-        try await Task.sleep(for: .milliseconds(200))
+        let started = try XCTUnwrap(pid, "the agent was asked to sign in")
         task.cancel()
         do {
             try await task.value
