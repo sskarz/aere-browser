@@ -106,7 +106,10 @@ final class WebViewHostContainerView: NSView {
     /// (M6) Shows an Easel canvas full-card (the selected tab's web view is detached, like a tab switch).
     func show(easel view: NSView) {
         finishTabBlend()
-        showPrimary(nil)
+        // (2026-12-17) A slide to an empty Space has the start page lent out: a refresh meanwhile must not take it back
+        // under the Sketchbook (the incoming side would turn to the bare face until landing).
+        let startPageLent = hasSpacePush && spacePreviewBorrowed != nil && spacePreviewBorrowed === primaryPane.placeholder
+        if !startPageLent || isShowingSplit { showPrimary(nil) }
         guard hostedEasel !== view else { return }
         removeEasel()
         hostedEasel = view
@@ -241,6 +244,9 @@ final class WebViewHostContainerView: NSView {
         previewPane.layer?.backgroundColor = face.cgColor(dark: dark)
         previewPane.isHidden = false
         previewPane.alphaValue = 1
+        // Its full size before anything goes in (a window's first push found it zero-sized: the split's panes and a lent
+        // view were laid out at nothing, then resized).
+        previewPane.frame = clipView.bounds.offsetBy(dx: CGFloat(spacePreviewDirection) * clipView.bounds.width, dy: 0)
         clipView.addSubview(previewPane, positioned: .above, relativeTo: nil)
         var live = false
         if let tab, let web = tab.contentView as? WKWebView, web.window == nil {
@@ -324,9 +330,9 @@ final class WebViewHostContainerView: NSView {
     func startPageForPush(creating: Bool) -> NSView? {
         guard let page = creating ? primaryPane.makePlaceholderIfNeeded() : primaryPane.placeholder else { return nil }
         if page.superview == nil { return page }
-        // (2026-12-17) Under a Sketchbook, a note or a chat (or with a Split View in front) the primary pane keeps it
-        // attached though nothing shows it: it can come in with the push, and landing puts it back.
-        if page.superview === primaryPane, hostedEasel != nil || primaryPane.isHidden { return page }
+        // (2026-12-17) Under a Sketchbook, a note or a chat the primary pane keeps it attached though nothing shows it:
+        // it can come in with the push, and landing puts it back.
+        if page.superview === primaryPane, hostedEasel != nil { return page }
         return nil
     }
 

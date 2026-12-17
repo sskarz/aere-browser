@@ -433,7 +433,7 @@ enum ProjectSpaces {
         let previewsPage = space.id != browser.currentSpaceID && browser.showsProjectPage(space)
         let shownChat = previewsPage ? nil : browser.isAgentPaneOpen ? browser.agentPaneController.chat : nil
         let panelThread = previewsPage ? nil : browser.projectPageThread
-        let selected = previewsPage ? space.selectedItemID : browser.isShowingAgentChat ? nil : browser.selectedItemID
+        let selected = previewsPage ? nil : browser.isShowingAgentChat ? nil : browser.selectedItemID  // a page shows no tab
         var waiting = 0
         // (Perf) Each project's inbox is gathered once here: the count and the Tabs side's answer card both read it.
         // (2026-12-16) Only what asks something of the person (`attention`).

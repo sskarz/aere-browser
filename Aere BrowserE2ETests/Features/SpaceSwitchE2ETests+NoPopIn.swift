@@ -228,7 +228,12 @@ extension SpaceSwitchE2ETests {
         assertNoPopIn(try await popInCheck(browser, window, to: all[1], "easel"), "Sketchbook")
         // (2026-12-17) From a Sketchbook to the empty Space: the start page sits unseen under the canvas, and comes in
         // with the slide (it used to be left there, and showed only after landing).
-        assertNoPopIn(try await popInCheck(browser, window, to: empty, "easel-to-empty"), "Sketchbook to empty Space")
+        assertNoPopIn(try await popInCheck(browser, window, to: empty, "easel-to-empty") {
+            // A refresh while the slide runs (any change in the workspace does one) leaves the lent start page coming in.
+            browser.refreshSelection()
+            let c = browser.rootView.container
+            XCTAssertTrue(c.spacePreviewBorrowed?.superview === c.previewPane, "the start page stays in the push")
+        }, "Sketchbook to empty Space")
         XCTAssertGreaterThan(browser.rootView.container.spacePreviewsBorrowed, 0)
         browser.switchToSpace(all[0].id)
         let note = try XCTUnwrap(workspace.newNote(in: all[1]))

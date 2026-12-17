@@ -98,6 +98,14 @@ struct PreviewSignature: Equatable {
 }
 
 extension SidebarContent {
+    /// The project section without the chats' times (a chat that hasn't ended a turn since launch reads "now" each
+    /// time, which would make every stock stale).
+    static func stable(_ project: ProjectSectionModel) -> ProjectSectionModel {
+        var copy = project
+        for index in copy.chats.indices { copy.chats[index].at = .distantPast }
+        return copy
+    }
+
     var previewSignature: PreviewSignature {
         func row(_ entry: PinnedRow) -> PreviewSignature.Row {
             var row = PreviewSignature.Row(id: entry.id, tag: 0, name: "", flag: false, tab: nil, depth: entry.depth,
@@ -114,7 +122,7 @@ extension SidebarContent {
         return PreviewSignature(favorites: favorites.map(ObjectIdentifier.init), pinned: pinned.map(row),
                                 today: today.map(row), spaces: spaces, currentSpaceID: currentSpaceID,
                                 profileName: profileName, isIncognito: isIncognito, selectedID: selectedID,
-                                splitIDs: splitIDs, project: project)
+                                splitIDs: splitIDs, project: project.map(Self.stable))
     }
 }
 
