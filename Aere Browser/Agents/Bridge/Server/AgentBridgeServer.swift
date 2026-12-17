@@ -8,13 +8,15 @@
 //  main actor when a line arrives.
 //
 //  Wire protocol 1 (helper → app, newline-delimited JSON):
-//    1. `{"hello":{"protocol":1,"mode":"mcp"|"cli","parent":"<name>","token":"aere_…"?,"argv":[…],"files":{…}}}`
+//    1. `{"hello":{"protocol":1,"mode":"mcp"|"cli"|"script","parent":"<name>","token":"aere_…"?,"argv":[…],"files":{…}}}`
 //       (`token`: the agent's Connect key from `AERE_CLIENT_TOKEN`, #1660; `parent` is display-only and unused for
 //       decisions: Aere works the caller out itself, `AgentBridgeCaller`);
 //    2. `{"ready":true}`, or `{"error":{"code","message","nextStep"}}` and close;
 //    3. MCP: JSON-RPC lines both ways, unchanged; the helper's `{"aere":"endOfInput"}` line (its stdin ended) is
 //       followed by a half-close, and Aere answers the calls still running before it closes (#1663). CLI: one
-//       `{"output","exitCode","png"?}` line, then close.
+//       `{"output","exitCode","png"?}` line, then close. Script (2026-12-17, `aere script`): any number of
+//       `{"argv":[…],"files":{…}}` lines, each answered by one CLI answer line, one at a time and in order; the
+//       connection ends when the helper's input ends and the last call was answered.
 //
 
 import Darwin
@@ -192,7 +194,11 @@ nonisolated enum AgentBridgeWire {
 /// One accepted connection: waits for the hello, then is an MCP or a command-line client.
 @MainActor
 final class AgentBridgeClient {
-    enum Mode { case hello, mcp(AgentMCPServer), cli, closed }
+    enum Mode { case hello, mcp(AgentMCPServer), cli, script, closed }
+
+    /// Calls an `aere script` connection may have queued before Aere answered the running one (its helper sends one at a
+    /// time, so more is a misbehaving client).
+    static let maxQueuedScriptCalls = 16
 
     /// A connection that hasn't said hello after this long is closed (a stuck or hostile client can't hold one of the 16
     /// slots for ever; tests shorten it).
@@ -205,6 +211,13 @@ final class AgentBridgeClient {
     private(set) var mode: Mode = .hello
     private var cliTask: Task<Void, Never>?
     private var helloDeadline: DispatchWorkItem?
+    /// `aere script`: the session key without a Connect key (nil with one), the key, the display name, the calls not
+    /// yet run, and whether the helper's input ended.
+    private var scriptSession: String?
+    private var scriptClient: AgentClientTokens.Entry?
+    private var scriptParent = "shell"
+    private var scriptQueue: [Data] = []
+    private var scriptInputEnded = false
 
     init(connection: AgentBridgeConnection, server: AgentBridgeServer, caller: AgentBridgeCaller?) {
         self.connection = connection
@@ -225,7 +238,13 @@ final class AgentBridgeClient {
         case .closed:
             finish()
         case .inputEnded:
-            if case .mcp(let server) = mode { server.inputEnded() } else { end(forced: false) }
+            switch mode {
+            case .mcp(let server): server.inputEnded()
+            case .script:
+                scriptInputEnded = true
+                runNextScriptCall()
+            default: end(forced: false)
+            }
         case .oversize:
             if case .mcp = mode {
                 connection.send(AgentBridgeWire.line(["jsonrpc": "2.0", "id": NSNull(),
@@ -238,6 +257,13 @@ final class AgentBridgeClient {
             switch mode {
             case .hello: hello(data)
             case .mcp(let server): server.receive(data)
+            case .script:
+                guard scriptQueue.count < Self.maxQueuedScriptCalls else {
+                    connection.send(AgentBridgeWire.errorLine(code: "protocol", message: "Too many calls waiting.", nextStep: nil))
+                    return end(forced: false)
+                }
+                scriptQueue.append(data)
+                runNextScriptCall()
             case .cli, .closed: break  // one request per command-line connection
             }
         }
@@ -306,24 +332,63 @@ final class AgentBridgeClient {
             let argv = (hello["argv"] as? [Any])?.compactMap { $0 as? String } ?? []
             let files = (hello["files"] as? [String: Any])?.compactMapValues { $0 as? String } ?? [:]
             connection.send(AgentBridgeWire.line(["ready": true]))
+            let name = callerName(parent: parent)
             cliTask = Task { @MainActor [weak self] in
-                let caller = self?.caller
-                let name = caller.map { AgentBridgeText.cleaned($0.name, limit: 60) } ?? (parent.isEmpty ? "shell" : parent)
-                let answer = await AgentBridgeCLI.shared.run(argv: argv, files: files, parent: name.isEmpty ? "shell" : name,
-                                                             client: known, caller: caller)
+                let answer = await AgentBridgeCLI.shared.run(argv: argv, files: files, parent: name,
+                                                             client: known, caller: self?.caller)
                 guard let self, case .cli = self.mode else { return }
-                // (Perf) The picture's base64 and the JSON are made on the connection's write queue, before the close
-                // queued right after.
-                let output = answer.output, exitCode = answer.exitCode, png = answer.png
-                self.connection.send(encoding: {
-                    var line: [String: Any] = ["output": output, "exitCode": exitCode]
-                    if let png { line["png"] = png.base64EncodedString() }
-                    return AgentBridgeWire.line(line)
-                })
+                self.sendAnswer(answer)
                 self.end(forced: false)
             }
+        case "script":
+            mode = .script
+            scriptClient = known
+            scriptSession = known == nil ? "cli-script:" + UUID().uuidString.lowercased() : nil
+            scriptParent = callerName(parent: parent)
+            connection.send(AgentBridgeWire.line(["ready": true]))
         default:
             refuse("protocol", "Unknown mode \"\(modeName)\".", "Use aere mcp or aere <command>.")
+        }
+    }
+
+    private func callerName(parent: String) -> String {
+        let name = caller.map { AgentBridgeText.cleaned($0.name, limit: 60) } ?? parent
+        return name.isEmpty ? "shell" : name
+    }
+
+    /// (Perf) The picture's base64 and the JSON are made on the connection's write queue, in order with what follows.
+    private func sendAnswer(_ answer: AgentBridgeCLI.Answer) {
+        let output = answer.output, exitCode = answer.exitCode, png = answer.png
+        connection.send(encoding: {
+            var line: [String: Any] = ["output": output, "exitCode": exitCode]
+            if let png { line["png"] = png.base64EncodedString() }
+            return AgentBridgeWire.line(line)
+        })
+    }
+
+    /// `aere script`: runs the oldest queued call when none is running; ends the connection once the helper's input
+    /// ended and nothing is left.
+    private func runNextScriptCall() {
+        guard case .script = mode, cliTask == nil else { return }
+        guard !scriptQueue.isEmpty else {
+            if scriptInputEnded { end(forced: false) }
+            return
+        }
+        let data = scriptQueue.removeFirst()
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let argv = (object["argv"] as? [Any])?.compactMap({ $0 as? String }) else {
+            sendAnswer(.init(output: "Expected {\"argv\": [...]}.", exitCode: 64))
+            return runNextScriptCall()
+        }
+        let files = (object["files"] as? [String: Any])?.compactMapValues { $0 as? String } ?? [:]
+        let client = scriptClient, session = scriptSession, name = scriptParent
+        cliTask = Task { @MainActor [weak self] in
+            let answer = await AgentBridgeCLI.shared.run(argv: argv, files: files, parent: name, client: client,
+                                                         caller: self?.caller, scriptSession: session)
+            guard let self, case .script = self.mode else { return }
+            self.sendAnswer(answer)
+            self.cliTask = nil
+            self.runNextScriptCall()
         }
     }
 
@@ -339,6 +404,11 @@ final class AgentBridgeClient {
         if case .closed = mode { return }
         if case .mcp(let server) = mode { server.connectionClosed() }
         cliTask?.cancel()
+        // A script without a Connect key had a session of its own: it ends with the script (tabs it opened close).
+        if case .script = mode, let scriptSession {
+            scriptQueue.removeAll()
+            AgentBridgeCLI.shared.closeSessions(clientIDs: [scriptSession])
+        }
         mode = .closed
         server?.clientDidClose(self)
     }

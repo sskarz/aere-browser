@@ -19,7 +19,9 @@
 //  Sessions (#1662): one per Connect key (the wrapper next to the agent's skill sets `AERE_CLIENT_TOKEN`), keyed by
 //  the key's client id and kept across invocations until 15 minutes without a call or `aere close`; two agents never
 //  share one. An invocation without a known key is unverified: it asks every time (no "Always") and its session ends
-//  with that one command (tabs it opened close with it).
+//  with that one command (tabs it opened close with it). (2026-12-17) `aere script` runs every call of one script
+//  through here too: with a key, in that key's session; without one, in a session for that script's connection only
+//  (`scriptSession`), asked once and closed when the script's connection ends (AgentBridgeServer).
 //
 
 import Foundation
@@ -49,6 +51,7 @@ final class AgentBridgeCLI {
       inspect <ref>                       handoff                  run <script.js|->
       browser (what the user has open)    page (the user's page)   history [words...] [--limit N]
       close                               aere mcp (for coding agents)
+    aere script <file.js|-> | -e '<code>' [--timeout S]: several commands in one go (aere script --help)
     """
 
     private struct CLISession {
@@ -241,8 +244,10 @@ final class AgentBridgeCLI {
 
     // MARK: Running
 
+    /// `scriptSession`: the session key of an `aere script` connection without a Connect key (its calls share one
+    /// session, which the connection closes with `closeSessions`); ignored when a key is known.
     func run(argv: [String], files: [String: String], parent: String, client: AgentClientTokens.Entry? = nil,
-             caller: AgentBridgeCaller? = nil) async -> Answer {
+             caller: AgentBridgeCaller? = nil, scriptSession: String? = nil) async -> Answer {
         let parsed: ParsedCommand
         do {
             parsed = try Self.parse(argv, files: files)
@@ -252,9 +257,9 @@ final class AgentBridgeCLI {
             return Answer(output: Self.usage, exitCode: 64)
         }
         if parsed.isHelp { return Answer(output: Self.usage, exitCode: 0) }
-        // A known key: that agent's session. No key: a session for this one invocation only.
-        let clientID = client?.clientID ?? ("cli-once:" + UUID().uuidString.lowercased())
-        let oneShot = client == nil
+        // A known key: that agent's session. No key: a session for this one invocation (or this one script) only.
+        let clientID = client?.clientID ?? scriptSession ?? ("cli-once:" + UUID().uuidString.lowercased())
+        let oneShot = client == nil && scriptSession == nil
         if parsed.isClose {
             guard let session = sessions.removeValue(forKey: clientID) else { return Answer(output: "No session to close.", exitCode: 0) }
             AgentServices.shared.sessions?.closeSession(session.handle.id)
