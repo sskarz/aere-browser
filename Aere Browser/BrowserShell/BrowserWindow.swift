@@ -169,13 +169,16 @@ final class BrowserWindow: NSWindow {
     }
 
     private var isDroppingClick = false
+    /// The last press answered a delete question: the rest of a double-click there is dropped too.
+    private var questionTookPress = false
 
     /// (Managing things) The second click of a double-click on a button that removes at once (`removesAtOnce`), and the
     /// click beside a delete question that closes it: true, and nothing sees it, neither its press nor its release.
     private func dropsClick(_ event: NSEvent) -> Bool {
         switch event.type {
         case .leftMouseDown:
-            isDroppingClick = ItemDeleteConfirm.takesClick(event, in: self)
+            questionTookPress = ItemDeleteConfirm.takesClick(event, in: self) || (questionTookPress && event.clickCount > 1)
+            isDroppingClick = questionTookPress
             if isDroppingClick { return true }
             guard event.clickCount > 1, let content = contentView else { return false }
             let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow

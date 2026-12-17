@@ -48,7 +48,7 @@ extension BrowserWindowController {
         let bar = panel.threadBar
         bar.onBack = { [weak self] in self?.leavePanelThread() }
         bar.onMenu = { [weak self] view in
-            guard let self, let chat = self.projectPageThread, let menu = self.threadRowMenu(.live(chat.projectKey)) else { return }
+            guard let self, let chat = self.projectPageThread, let menu = self.threadRowMenu(.live(chat.projectKey), anchor: view) else { return }
             self.popUpProjectMenu(menu, from: view)
         }
         bar.onRename = { [weak self] name in
@@ -440,8 +440,9 @@ extension BrowserWindowController {
 
     // MARK: A thread's menu
 
-    /// A thread row's right-click menu and the thread bar's ⋯: Open, Open in a tab, Rename, Resolve or Reopen.
-    func threadRowMenu(_ id: ProjectThreadsModel.RowID) -> NSMenu? {
+    /// A thread row's right-click menu and the thread bar's ⋯: Open, Open in a tab, Rename, Resolve or Reopen, Delete.
+    /// `anchor`: where Delete Thread… asks (nil: at the thread's row).
+    func threadRowMenu(_ id: ProjectThreadsModel.RowID, anchor: NSView? = nil) -> NSMenu? {
         let menu = NSMenu()
         menu.autoenablesItems = false
         switch id {
@@ -470,8 +471,8 @@ extension BrowserWindowController {
         }
         // (Agent experience PR B) An in-place confirm, then 8 s to undo.
         let key: UUID = switch id { case .live(let key), .saved(let key): key }
-        menu.addAction("Delete Thread…", "aere.menu.thread.delete") { [weak self] in
-            self?.deleteThread(key, anchor: self?.projectDeskStorage?.threadsPanel.rowView(for: id))
+        menu.addAction("Delete Thread…", "aere.menu.thread.delete") { [weak self, weak anchor] in
+            self?.deleteThread(key, anchor: anchor ?? self?.projectDeskStorage?.threadsPanel.rowView(for: id))
         }
         Self.lastProjectMenu = menu
         return menu

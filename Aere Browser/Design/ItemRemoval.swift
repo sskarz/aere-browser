@@ -195,15 +195,15 @@ final class ItemDeleteConfirm: NSObject {
     func show(relativeTo anchor: NSView) { show(relativeTo: anchor.bounds, of: anchor) }
 
     /// The question itself in bold ink; what goes and what stays after it in the lighter one, so a long one reads at a glance.
-    private static func styled(_ question: String, like label: NSTextField) -> NSAttributedString {
+    static func styled(_ question: String, like label: NSTextField) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
         let text = NSMutableAttributedString(string: question, attributes: [
             .font: label.font ?? AereTheme.nsBodyFont(size: 13, weight: .semibold),
             .foregroundColor: AereTheme.Swatch.ink.nsColor, .paragraphStyle: paragraph,
         ])
-        // The last one: an item's own name may hold a question mark.
-        if let end = question.range(of: "? ", options: .backwards)?.upperBound {
+        // The last one: an item's own name may hold a question mark. Nothing after the question: all of it is the question.
+        if !question.hasSuffix("?"), let end = question.range(of: "? ", options: .backwards)?.upperBound {
             text.addAttributes([.font: AereTheme.nsBodyFont(size: 12, weight: .regular),
                                 .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor],
                                range: NSRange(end..., in: question))
@@ -219,9 +219,12 @@ final class ItemDeleteConfirm: NSObject {
         guard !AereLaunchOptions.current.isXCTestHost, anchor.window != nil else { return }
         let controller = NSViewController()
         controller.view = view
-        // Not the popover's see-through look: it blends text into what is behind, and "Delete" went grey.
-        view.appearance = NSAppearance(named: AereTheme.Swatch.isDark(host.effectiveAppearance) ? .darkAqua : .aqua)
         let popover = NSPopover()
+        // Not the popover's see-through look: it blends text into what is behind, and "Delete" went grey. On both, so
+        // paper and text still agree when the Mac turns dark with the question up.
+        let look = NSAppearance(named: AereTheme.Swatch.isDark(host.effectiveAppearance) ? .darkAqua : .aqua)
+        view.appearance = look
+        popover.appearance = look
         popover.behavior = .transient
         popover.delegate = self
         popover.contentViewController = controller
@@ -266,11 +269,15 @@ final class ItemDeleteConfirm: NSObject {
     /// or press what it landed on. True: the click was that one.
     static func takesClick(_ event: NSEvent, in window: NSWindow) -> Bool {
         guard let last, last.host?.window === window else { return false }
-        // The popover may have closed itself on this very click already.
-        if last.closedByEventAt == event.timestamp { return true }
-        guard last.isOpen else { return false }
+        guard isAnswer(clickAt: event.timestamp, closedAt: last.closedByEventAt, isOpen: last.isOpen) else { return false }
         last.withdraw()
         return true
+    }
+
+    /// Whether a click at `clickAt` is the one that answers the question: it is still up, or its popover closed itself on
+    /// this very click already.
+    nonisolated static func isAnswer(clickAt: TimeInterval, closedAt: TimeInterval?, isOpen: Bool) -> Bool {
+        isOpen || closedAt == clickAt
     }
 
     /// `view` leaves the window (a card closes): a question asked in it goes too, unanswered.

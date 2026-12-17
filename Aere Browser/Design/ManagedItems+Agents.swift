@@ -29,7 +29,7 @@ nonisolated extension ManagedItems {
             opened: "Click its row.",
             renamed: "Rename… on right-click, or its name in the header.",
             closed: "⌘[ goes back to the coordinator.",
-            removed: "Delete Thread… on right-click.",
+            removed: "Delete Thread… on right-click, and in the ⋯ of an open thread.",
             removal: .undo,
             sources: [.row("ProjectTabRowView"), .row("ProjectThreadsModel.Row"), .row("ProjectThreadsRowView")],
             gaps: [

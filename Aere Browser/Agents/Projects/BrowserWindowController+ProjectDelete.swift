@@ -78,8 +78,8 @@ extension BrowserWindowController {
                 return
             }
             confirm.onDelete = go
-            // (Its row may have been made again while git answered: the panel then stands in.)
-            let row = anchor?.window != nil ? anchor : nil
+            // (Its row may have been made again while git answered, or be hidden by an open thread: the panel then stands in.)
+            let row = anchor?.window != nil && anchor?.isHiddenOrHasHiddenAncestor == false ? anchor : nil
             guard !self.isTesting, let place = row ?? self.projectDeskStorage?.threadsPanel, place.window != nil else { return }
             confirm.show(relativeTo: place)
         }
