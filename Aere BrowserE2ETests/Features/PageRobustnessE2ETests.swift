@@ -269,7 +269,8 @@ final class PageRobustnessE2ETests: AereE2ETestCase {
         XCTAssertEqual(Set(saved).count, saved.count, "Every download got its own file: \(saved)")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).count, names.count)
         // Nothing escaped next to (or above) the downloads folder.
-        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: root.path)), rootBefore)
+        // (Aere's own list of finished downloads is the only new file there.)
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: root.path)), rootBefore.union(["Finished Downloads.json"]))
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("escape.txt").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: "/etc/aere-passwd"))
         XCTAssertEqual(tab.state.title, "Page A", "The page stays put")

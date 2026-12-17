@@ -36,15 +36,17 @@ The + card's **Archived Tabs** and **Downloads**, and the Command Bar's Download
   - the list (`aere.libraryList`, rows `aere.libraryRow.<section>.<id>`, headings `aere.library.header.<slug>`);
   - Captures' detail pane;
   - a footer line (`aere.libraryNotice`) with links.
-- **Removed from the UI:** Reading List, Highlights and Spaces. Their stores are untouched. Highlights keep their own card. Reading List items are added and opened as before (`ReadingList.open`), but have no list view now (see "Not done").
+- **Removed from the UI:** Spaces. Reading List and Highlights were removed too and came back on 2026-12-16: nothing else listed them (see "Managing things").
 
 | Section | Rows | Click | Other |
 |---|---|---|---|
-| Downloads | File-type tag (dog-eared page with the extension), name, "size · Done · time", grouped Today / Earlier | A finished row opens the file with its app (`DownloadCenter.open`, recorded in `openedURLs` under tests), like Chrome. The drawer stays open. | Folder button = Show in Finder (`revealedURLs`). Running rows keep Pause / Cancel and a red progress line, and aren't clickable. Right-click: Open, Show in Finder, Copy Download Link, Remove from List. A finished row drags out to Finder as the file. Footer: "Click to open · drag a file anywhere", **Open folder** (`aere.library.openDownloadsFolder`, `DownloadCenter.openFolder`, counted in `folderOpenCount` under tests) and **Clear** (`aere.library.clearDownloads`). |
+| Downloads | File-type tag (dog-eared page with the extension), name, "size · Done · time", grouped Today / Earlier | A finished row opens the file with its app (`DownloadCenter.open`, recorded in `openedURLs` under tests), like Chrome. The drawer stays open. | Folder button = Show in Finder (`revealedURLs`). Running rows keep Pause / Cancel and a red progress line, and aren't clickable. Right-click: see "Managing things". A finished row drags out to Finder as the file. Footer: "Click to open · drag a file anywhere", **Open folder** (`aere.library.openDownloadsFolder`, `DownloadCenter.openFolder`, counted in `folderOpenCount` under tests) and **Clear** (`aere.library.clearDownloads`). |
 | History | "Tabs you put away · kept N days" first: favicon with a tiny archive box, title, host (plus "expires in N days" near the end), the Space on the right, and a **Restore** pill shown on hover (`aere.library.restore.<id>`). Then the pages visited, by day (Today, Yesterday, date), with the time on the right (`aere.libraryRow.history.visit.<seed>`). | A tab put away is restored to the Space it came from and selected (`Workspace.restoreArchived`). A visited page opens in a new tab. Both close the drawer. | The filter: Everything / Tabs put away / Pages visited. Footer link **Clear put-away tabs** (`aere.library.clearArchive`) clears only the put-away tabs; put-away Sketchbooks and Notes stay until deleted one at a time. The archive's tabs, Sketchbooks and Notes are all listed. |
-| Notes | Cards: bold title, first line, "Space · date" | Open (a live Note is selected; an archived one is restored) | Two-press delete (`aere.libraryDeleteButton.notes.<id>`) |
-| Sketchbooks | Two columns of tiles: the drawing (vector `EaselPreview`), name, "Space · date" | Open / restore | Two-press delete |
-| Captures | Three columns of thumbnails | Select: the detail pane | Copy, Add to Sketchbook, Show in Finder, Open Page, Delete (two presses) |
+| Reading List | Icon, title, "Unread · site", the day added | Opens the page, or its saved copy when the site can't be reached (`ReadingList.open`) | |
+| Highlights | Colour, the words, page and note, the day | Shows it on its page (`openHighlight`) | The highlights of every page, newest first |
+| Notes | Cards: bold title, first line, "Space · date" | Open (a live Note is selected; an archived one is restored) | Delete, with Undo (`aere.libraryDeleteButton.notes.<id>`) |
+| Sketchbooks | Two columns of tiles: the drawing (vector `EaselPreview`), name, "Space · date" | Open / restore | Delete, with Undo |
+| Captures | Three columns of thumbnails | Select: the detail pane | Copy, Add to Sketchbook, Show in Finder, Open Page, Delete, with Undo |
 | Artifacts (agent experience PR C) | What agents made, grouped by project with Chats last | Opens the artifact's tab | See `artifacts.md` |
 
 A private window lists Downloads only (its own): the rail has one item and the archive routes stay on Downloads.
@@ -80,8 +82,37 @@ All of it runs in Core Animation on the render server: `CABasicAnimation` with s
 - **No motion:** without `AereMotion.plan` (a window that isn't on screen, or the test host without an override), everything changes at once.
 - **Model values first:** the model values are set to the end state first. A run that is cut short (`finish`, or a window that went away through `landMotion`) lands on the final picture.
 
+## Managing things (2026-12-16)
+
+The rule is [`managing-things.md`](../design/managing-things.md). Every row has a right-click menu in the standard order (ids
+`aere.library.menu.<action>`) and the same keys: ↓ or Tab in the search field goes to the list, the arrows move, Return opens,
+⌫ removes with an 8 s Undo, ↑ on the first row or Tab goes back, Esc closes. While the search field has the keyboard ⌫ is about
+the text. There is one marked row and no multiple selection.
+
+| Section | Menu besides Open / Restore | What removing does |
+|---|---|---|
+| Downloads | Show in Finder, Copy Download Link, Pause / Resume / Try Again / Cancel / Keep Original Name where they apply, Move to Trash, Remove from List | **Remove from List** (×, ⌫, Clear) leaves the file alone. **Move to Trash** moves it when the Undo is over, because Aere may not be let into the Trash to bring it back; a file changed meanwhile stays and is listed again with a notice |
+| History | Copy Link, Delete All from This Site, Delete from History; a tab put away: Copy Link, Delete | Pages leave the store at once; Undo writes them back with title, visits, time, search words and index entry. Tabs put away wait in `ItemDeletions` |
+| Reading List | Open Saved Copy, Mark as Read / Unread, Copy Link, Remove from Reading List | Row and saved copy go when the Undo is over. Adding the page again cancels the removal |
+| Highlights | Edit Highlight…, Send to Note, Add to Sketchbook, Copy Link, Remove Highlight | Gone from the page and the store at once; Undo puts the same record back |
+| Notes | Delete Note | As in the sidebar. No Rename: the name is the first line |
+| Sketchbooks | Rename Sketchbook…, Delete Sketchbook | As in the sidebar; the name is typed over in the tile, also for one put away |
+| Captures | Open Page, Copy, Add to Sketchbook, Show in Finder, Rename Capture…, Delete Capture | Picture and sidecar go when the Undo is over |
+
+- **The list of finished downloads outlives a quit:** `Finished Downloads.json` in the storage folder, owner-only, the newest 200,
+  without private windows and deleted profiles. Clear Browsing Data (History) and Forget This Site take theirs off it, also
+  one whose Undo is still offered: Undo doesn't list it again. A file on its way to the Trash still goes there; Undo keeps the
+  file and says that the list was cleared. When the database can't be opened the saved lists (this one and the paused
+  downloads) are neither read nor written, so the next launch has them.
+- **Commands:** Reading List and All Highlights (Command Bar and Tools menu) open their places.
+- **A crash during the 8 s** leaves everything in its list, also a download that was to go to the Trash. Gone are History pages
+  and highlights, and a download removed from the list is off it, with its file untouched.
+
 ## Tests
 
+- `LibraryE2ETests+Managing.swift`: one of each kind: its menu, ⌫, Undo, the menu's removal and a relaunch; keys only in the list;
+  rename; Move to Trash, Clear and the list after a quit; the Reading List's and Highlights' places. Unit: `LibraryUndoUnitTests`,
+  `DownloadListUnitTests`.
 - `LibraryE2ETests+Drawer.swift`:
   - the footer button (always there, left of +), the rail, titles and placeholders;
   - every close method animating before the drawer goes;
@@ -96,6 +127,5 @@ All of it runs in Core Animation on the render server: `CABasicAnimation` with s
 
 ## Not done / for the owner
 
-- **Reading List has no list view.** It left the Library as asked. Items can still be added (page menu, Command Bar) and are kept, but there is no place to browse them. Options: a sixth rail item, a filter inside History, or retire "Add to Reading List".
 - **Two History UIs.** ⌘Y still opens the History card; the drawer's History is the browsing view.
 - **The Library button is under the open drawer.** The drawer covers the sidebar column, so "click the Library button again" works by keyboard and accessibility. With the mouse, the back arrow sits about where the button was.

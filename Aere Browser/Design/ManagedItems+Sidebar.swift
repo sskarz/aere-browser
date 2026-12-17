@@ -61,29 +61,20 @@ nonisolated extension ManagedItems {
             opened: "Click its row or its card.",
             renamed: "Its name is the first line of its text.",
             closed: "⌘W or the × on its row. Closing one in Today archives it.",
-            removed: "Delete Note on right-click in the sidebar; × on its Library card, pressed twice.",
+            removed: "Delete Note on right-click, in the sidebar or the Library; × on its Library card; ⌫.",
             removal: .undo,
-            sources: [.sidebarRow("note"), .table("notes"), .library("notes"), .row("NoteRowView"), .row("LibraryNoteCardCell")],
-            gaps: [
-                .init(need: .menu, part: 3, auditRow: "Notes, Sketchbooks, Captures in Library"),
-                .init(need: .keys, part: 3, auditRow: "Library rows")
-            ]
+            sources: [.sidebarRow("note"), .table("notes"), .library("notes"), .row("NoteRowView"), .row("LibraryNoteCardCell")]
         ),
         .init(
             name: "Sketchbook",
             found: "The sidebar; the Library under Sketchbooks.",
             made: "New Sketchbook in the + menu, the Command Bar or the Library; Add to Sketchbook on a page.",
             opened: "Click its row or its tile.",
-            renamed: "Double-click its name in the sidebar, or Rename Sketchbook… on right-click there.",
+            renamed: "Double-click its name in the sidebar, or Rename Sketchbook… on right-click there or in the Library.",
             closed: "⌘W or the × on its row. Closing one in Today archives it.",
-            removed: "Delete Sketchbook on right-click in the sidebar; × on its Library tile, pressed twice.",
+            removed: "Delete Sketchbook on right-click, in the sidebar or the Library; × on its Library tile; ⌫.",
             removal: .undo,
-            sources: [.sidebarRow("easel"), .table("easels"), .library("easels"), .row("EaselRowView"), .row("LibrarySketchTile")],
-            gaps: [
-                .init(need: .rename, part: 3, auditRow: "Notes, Sketchbooks, Captures in Library"),
-                .init(need: .menu, part: 3, auditRow: "Notes, Sketchbooks, Captures in Library"),
-                .init(need: .keys, part: 3, auditRow: "Library rows")
-            ]
+            sources: [.sidebarRow("easel"), .table("easels"), .library("easels"), .row("EaselRowView"), .row("LibrarySketchTile")]
         ),
         .init(
             name: "Split View",

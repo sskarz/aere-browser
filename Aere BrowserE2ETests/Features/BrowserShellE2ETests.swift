@@ -1457,6 +1457,11 @@ final class BrowserShellE2ETests: AereE2ETestCase {
                                     nil, nil, nil), SQLITE_OK)
         sqlite3_close(db)
         let before = try digest(file)
+        let downloads = root.appendingPathComponent("Finished Downloads.json")
+        let finished = DownloadCenter.FinishedRecord(id: UUID(), sourceURL: nil, filename: "a.pdf", originalFilename: nil, destination: "/a.pdf",
+                                                     signature: nil, profileID: UUID(), startedAt: Date())
+        try JSONEncoder().encode([finished]).write(to: downloads)
+        let listed = try digest(downloads)
 
         let window = relaunchSession(storageID: storageID, arguments: ["-AppleInterfaceStyle", "Light"])
         let shown = await waitUntil { self.driver.findView(identifier: "aere.storeIssueCard", in: window) != nil }
@@ -1470,6 +1475,7 @@ final class BrowserShellE2ETests: AereE2ETestCase {
 
         teardownSession(removeStorage: false)
         XCTAssertEqual(try digest(file), before, "The newer file is byte-for-byte untouched")
+        XCTAssertEqual(try digest(downloads), listed, "and so is the list of downloads, whose profile wasn't known")
         let files = try FileManager.default.contentsOfDirectory(atPath: root.path)
         XCTAssertFalse(files.contains { $0.contains("corrupt") }, "Not mistaken for a damaged file: \(files)")
         _ = startSession()

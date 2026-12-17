@@ -16,7 +16,7 @@ import UniformTypeIdentifiers
 import WebKit
 
 /// (Tidy Downloads) Size, modification date and inode of a file: "the same file as before" for a rename that lands later.
-nonisolated struct FileSignature: Equatable, Sendable {
+nonisolated struct FileSignature: Equatable, Sendable, Codable {
     var size: Int64
     var modified: Date
     var fileNumber: UInt64
@@ -66,7 +66,7 @@ final class DownloadItem: Identifiable {
     var filename = ""
     var destination: URL?
     /// (Tidy Downloads) The name WebKit saved the file under, kept while a tidy name is in place so "Keep Original Name"
-    /// can put it back. Memory only: the Downloads list itself isn't saved, so nothing survives a relaunch.
+    /// can put it back.
     var originalFilename: String?
     /// (Tidy Downloads) The user picked the file in the "ask where to save" panel: they named it, nothing renames it.
     var askedWhereToSave = false
@@ -77,6 +77,8 @@ final class DownloadItem: Identifiable {
     /// (Tidy Downloads) A tidy pass already ran for this item (one try, no matter the outcome).
     var tidyAttempted = false
     var status = Status.inProgress
+    /// (Managing things) It finished before this launch: nothing announces it again.
+    var isFromEarlier = false
     /// 0…1, or -1 while the size is unknown.
     var progress: Double = 0
     /// (Decisions 2026-12-13) The address to ask again for Try Again / a Resume that can't carry on: the download's own
@@ -148,7 +150,19 @@ final class DownloadCenter: NSObject {
     @ObservationIgnored var webViewProvider: ((TabProfile?) -> WKWebView?)?
     /// (Decisions 2026-12-13) Where paused downloads are saved for the next launch (nil: not saved; tests of the model).
     @ObservationIgnored var pausedStoreURL: URL?
-    /// Pauses WebKit hasn't settled yet, and the Resume presses that came meanwhile.
+    /// (Managing things) Where the list of finished downloads is saved (nil: not saved).
+    @ObservationIgnored var finishedStoreURL: URL?
+    /// (Managing things) Off the list, with an Undo still offered (`takeOff`).
+    private struct TakenOff {
+        var item: DownloadItem
+        /// Its file goes to the Trash when the Undo is over. Until then it is saved with the list: after a crash it is listed.
+        var isTrashing: Bool
+        /// The list was cleared meanwhile: it can't be listed again, whatever becomes of the file.
+        var isForgotten = false
+    }
+    @ObservationIgnored private var takenOff: [UUID: TakenOff] = [:]
+    /// Tests: a file goes to the Trash here instead.
+    @ObservationIgnored var moveToTrash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
     /// Pauses and failures whose bytes are still being put aside, and the Resume / Try Again presses that came meanwhile.
     @ObservationIgnored private var settling: Set<UUID> = []
     /// (Review 2026-12-13) Carried-on downloads whose rest is being added to the kept bytes: a Pause that lands meanwhile
@@ -167,9 +181,12 @@ final class DownloadCenter: NSObject {
                                 pageTitle: download.webView?.title)
         item.pageURL = pageURL
         item.restartURL = Self.restartURL(of: download.originalRequest)
-        items.append(item)
+        list(item)
         attach(download, to: item)
     }
+
+    /// (Tests list one that no page started.)
+    func list(_ item: DownloadItem) { items.append(item) }
 
     /// (Decisions 2026-12-13) The address a download can be asked for again: a plain GET over http(s) only (a form's POST
     /// would be sent twice; `blob:` / `data:` files live only in their page).
@@ -274,7 +291,8 @@ final class DownloadCenter: NSObject {
                 reservedPaths.remove(destination.standardizedFileURL.path)
             }
             // Taken off the list while it settled (Remove / Clear / a private window closing): nothing can use the bytes.
-            if !keep || !items.contains(where: { $0 === item }) { forgetPausedBytes(item) }
+            // With its Undo still offered they wait for that.
+            if !keep || (takenOff[item.id] == nil && !items.contains { $0 === item }) { forgetPausedBytes(item) }
         }
         settling.remove(item.id)
         savePausedDownloads()
@@ -587,18 +605,8 @@ final class DownloadCenter: NSObject {
                                 askedWhereToSave: item.askedWhereToSave, replacesExisting: item.replacesExisting,
                                 pageTitle: item.pageTitle, validator: item.validator)
         }
-        if records.isEmpty {
-            try? FileManager.default.removeItem(at: pausedStoreURL)
-            return
-        }
-        guard let data = try? JSONEncoder().encode(records) else { return }
-        try? FileManager.default.createDirectory(at: pausedStoreURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        // (Review 2026-12-13) Written owner-only from the start (resume data can hold the request), then renamed over.
-        let temporary = pausedStoreURL.deletingLastPathComponent()
-            .appendingPathComponent(".\(pausedStoreURL.lastPathComponent).\(UUID().uuidString).tmp")
-        guard FileManager.default.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600])
-        else { return }
-        if rename(temporary.path, pausedStoreURL.path) != 0 { try? FileManager.default.removeItem(at: temporary) }
+        // (Review 2026-12-13) Owner-only: resume data can hold the request.
+        Self.save(records, to: pausedStoreURL)
     }
 
     /// At launch: the paused downloads of the last session come back as paused rows. A record whose profile is gone is
@@ -651,7 +659,8 @@ final class DownloadCenter: NSObject {
         // (Review 2026-12-13) A pause or failure still settling (waiting for the file's size to stop changing) is
         // settled now, without waiting: nothing incomplete stays under the real name. A paused one with a validator
         // keeps its bytes (Resume asks for the rest); anything else goes.
-        for item in items where settling.contains(item.id) && !assembling.contains(item.id) {
+        let all = items + takenOff.values.map(\.item)
+        for item in all where settling.contains(item.id) && !assembling.contains(item.id) {
             if let rest = item.restFile {
                 Self.removePartialFile(at: rest)
                 item.restFile = nil
@@ -671,7 +680,7 @@ final class DownloadCenter: NSObject {
                 item.replacesExisting = true
             }
         }
-        for item in items where item.status.isFailure || (item.status == .paused && item.isPrivate) {
+        for item in all where item.status.isFailure || (item.status == .paused && (item.isPrivate || pausedStoreURL == nil)) {
             forgetPausedBytes(item)
         }
         savePausedDownloads()
@@ -718,23 +727,167 @@ final class DownloadCenter: NSObject {
     }
 
     /// (M14 Library) Takes one download that isn't running off the list (the file stays on disk).
-    func remove(_ item: DownloadItem) {
-        guard !item.status.isActive else { return }
-        forgetPausedBytes(item)
-        items.removeAll { $0.id == item.id }
+    func remove(_ item: DownloadItem) { letGo(Set(takeOff([item]))) }
+
+    // MARK: Off the list, with Undo (Managing things)
+
+    /// Takes the ones that aren't running off the list at once and answers their ids. What they are made of stays until
+    /// `letGo`; `putBack` lists them again. `trashing`: their files go to the Trash then, not before. (Aere may not be let
+    /// back into the Trash, so a file that is already there couldn't come back.)
+    @discardableResult
+    func takeOff(_ leaving: [DownloadItem], trashing: Bool = false) -> [UUID] {
+        let ids = leaving.filter { item in !item.status.isActive && items.contains { $0 === item } }.map(\.id)
+        guard !ids.isEmpty else { return [] }
+        for item in items where ids.contains(item.id) {
+            takenOff[item.id] = TakenOff(item: item, isTrashing: trashing)
+            restartAfterSettling.remove(item.id)
+        }
+        items.removeAll { ids.contains($0.id) }
+        saveFinishedDownloads()
+        return ids
+    }
+
+    /// Undo. False: none of them may be listed any more (the list was cleared, or their profile went). Their files stay.
+    @discardableResult
+    func putBack(_ ids: some Sequence<UUID>) -> Bool {
+        let back = ids.compactMap { takenOff.removeValue(forKey: $0) }.filter { !$0.isForgotten }.map(\.item)
+        guard !back.isEmpty else { return false }
+        items = (items + back).sorted { $0.startedAt < $1.startedAt }
+        saveFinishedDownloads()
+        return true
+    }
+
+    /// The Undo is over. A file that should go to the Trash but is another one by now, or that can't be moved, stays and is
+    /// listed again (unless the list was cleared); those are answered.
+    @discardableResult
+    func letGo(_ ids: Set<UUID>) -> [DownloadItem] {
+        var kept: [DownloadItem] = []
+        for taken in ids.compactMap({ takenOff[$0] }) {
+            let item = taken.item
+            if taken.isTrashing, let file = item.destination {
+                guard fileIsUnchanged(item), (try? moveToTrash(file)) != nil else {
+                    kept.append(item)
+                    continue
+                }
+            }
+            forgetPausedBytes(item)
+            takenOff[item.id] = nil
+        }
+        if !putBack(kept.map(\.id)) { saveFinishedDownloads() }
+        return kept
+    }
+
+    /// Clearing beats Undo: what is off the list with an Undo still offered can't come back to it. A file on its way to the
+    /// Trash still goes there, and Undo can still keep it from that.
+    private func forgetTakenOff(where matches: (DownloadItem) -> Bool) {
+        for (id, taken) in takenOff where matches(taken.item) {
+            if taken.isTrashing {
+                takenOff[id]?.isForgotten = true
+            } else {
+                forgetPausedBytes(taken.item)
+                takenOff[id] = nil
+            }
+        }
+        saveFinishedDownloads()
+    }
+
+    // MARK: Finished downloads across a relaunch (Managing things)
+
+    /// One finished download as saved (`Finished Downloads.json` in the app's storage folder, owner-only).
+    nonisolated struct FinishedRecord: Codable, Equatable, Sendable {
+        var id: UUID
+        var sourceURL: URL?
+        var filename: String
+        var originalFilename: String?
+        var destination: String
+        var signature: FileSignature?
+        var profileID: UUID
+        var startedAt: Date
+    }
+
+    /// The newest this many are kept.
+    static let mostFinishedKept = 200
+
+    /// The profiles couldn't be read at launch: every saved download would look like one of a profile that is gone. The saved
+    /// lists (and the bytes of what is paused) stay as they are for the next launch, and this session adds nothing to them.
+    func leaveSavedListsAlone() {
+        pausedStoreURL = nil
+        finishedStoreURL = nil
+    }
+
+    /// Without it the list was empty after every quit, and the files could only be found in Finder. A private window's are
+    /// never saved.
+    func saveFinishedDownloads() {
+        guard let finishedStoreURL else { return }
+        let waiting = takenOff.values.filter { $0.isTrashing && !$0.isForgotten }.map(\.item)
+        let listed = waiting.isEmpty ? items : (items + waiting).sorted { $0.startedAt < $1.startedAt }
+        let records = listed.filter { $0.status == .finished && !$0.isPrivate }.compactMap { item -> FinishedRecord? in
+            guard let destination = item.destination, let profile = item.profile else { return nil }
+            // (A `data:` file's address is the whole file.)
+            let source = item.sourceURL.flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") && $0.absoluteString.utf8.count <= 4_096 ? $0 : nil }
+            return FinishedRecord(id: item.id, sourceURL: source, filename: item.filename, originalFilename: item.originalFilename,
+                                  destination: destination.path, signature: item.finishedSignature, profileID: profile.id,
+                                  startedAt: item.startedAt)
+        }.suffix(Self.mostFinishedKept)
+        Self.save(Array(records), to: finishedStoreURL)
+    }
+
+    /// At launch. Those of a profile that is gone are dropped.
+    func restoreFinishedDownloads(profile: (UUID) -> TabProfile?) {
+        guard let finishedStoreURL, let data = try? Data(contentsOf: finishedStoreURL),
+              let records = try? JSONDecoder().decode([FinishedRecord].self, from: data) else { return }
+        let restored = records.compactMap { record -> DownloadItem? in
+            guard !items.contains(where: { $0.id == record.id }), let tabProfile = profile(record.profileID), !tabProfile.isIncognito else { return nil }
+            let item = DownloadItem(sourceURL: record.sourceURL, profile: tabProfile, id: record.id, startedAt: record.startedAt)
+            item.filename = record.filename
+            item.originalFilename = record.originalFilename
+            item.destination = URL(fileURLWithPath: record.destination, isDirectory: false)
+            item.finishedSignature = record.signature
+            item.tidyAttempted = true
+            item.isFromEarlier = true
+            item.status = .finished
+            item.progress = 1
+            return item
+        }
+        items = (items + restored).sorted { $0.startedAt < $1.startedAt }
+        saveFinishedDownloads()
+    }
+
+    /// Clear Browsing Data and Forget This Site: the list says which sites were visited. The files stay.
+    func forgetFinished(profileID: UUID, since: Date? = nil, where matches: (DownloadItem) -> Bool = { _ in true }) {
+        func isCleared(_ item: DownloadItem) -> Bool {
+            item.profile?.id == profileID && !item.status.isActive && since.map { item.startedAt >= $0 } ?? true && matches(item)
+        }
+        forgetTakenOff(where: isCleared)
+        letGo(Set(takeOff(items.filter(isCleared))))
+    }
+
+    /// Written owner-only from the start, then renamed over. An empty list leaves no file.
+    private static func save<Record: Encodable>(_ records: [Record], to url: URL) {
+        guard !records.isEmpty else {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        guard let data = try? JSONEncoder().encode(records) else { return }
+        let folder = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let temporary = folder.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+        guard FileManager.default.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600])
+        else { return }
+        if rename(temporary.path, url.path) != 0 { try? FileManager.default.removeItem(at: temporary) }
     }
 
     /// Drops every download that isn't running from the list (files stay on disk); `matching` limits it to the
     /// items a window lists.
     func clearInactive(matching: (DownloadItem) -> Bool = { _ in true }) {
-        for item in items where !item.status.isActive && matching(item) { forgetPausedBytes(item) }
-        items.removeAll { !$0.status.isActive && matching($0) }
+        letGo(Set(takeOff(items.filter(matching))))
     }
 
     /// An incognito window closed: its downloads leave the list. Finished files stay on disk (the user saved
     /// them); running ones are cancelled and their partial files removed, like a closed incognito session in
     /// other browsers.
     func discardItems(ofProfiles profileIDs: Set<UUID>) {
+        forgetTakenOff { $0.profile.map { profileIDs.contains($0.id) } ?? false }
         let leaving = items.filter { $0.profile.map { profileIDs.contains($0.id) } ?? false }
         guard !leaving.isEmpty else { return }
         leaving.forEach(cancel)
@@ -742,6 +895,7 @@ final class DownloadCenter: NSObject {
         for item in leaving where !item.status.isActive { forgetPausedBytes(item) }
         let ids = Set(leaving.map(\.id))
         items.removeAll { ids.contains($0.id) }
+        saveFinishedDownloads()
     }
 
     /// (Decisions 2026-12-13) A deleted profile: its paused downloads are cancelled and its failed ones lose Try Again
@@ -784,6 +938,7 @@ final class DownloadCenter: NSObject {
         item.destination = target
         item.filename = target.lastPathComponent
         item.finishedSignature = FileSignature(of: target)
+        saveFinishedDownloads()
         return true
     }
 
@@ -795,6 +950,7 @@ final class DownloadCenter: NSObject {
             return false
         }
         item.originalFilename = nil
+        saveFinishedDownloads()
         return true
     }
 
@@ -1175,6 +1331,7 @@ extension DownloadCenter: WKDownloadDelegate {
         }
         // (Tidy Downloads) The file is complete and closed: remember what it looks like, then maybe tidy its name.
         item.finishedSignature = item.destination.flatMap(FileSignature.init(of:))
+        saveFinishedDownloads()
         tidier.consider(item)
     }
 

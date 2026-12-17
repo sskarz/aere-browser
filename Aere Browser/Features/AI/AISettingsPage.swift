@@ -12,6 +12,7 @@
 //                                          tests)
 //    `aere.settings.ai.feature.<id>`       one per `AIFeature` (key `aere.ai.feature.<id>`), disabled while the master
 //                                          switch is off (their values are kept)
+//    `aere.settings.ai.deleteHistoryIndex` "Delete History Index…" with how many pages it has (shown while it has any)
 //  AppKit like the other panes, so tests find and press everything.
 //
 
@@ -50,6 +51,11 @@ final class AISettingsPageView: NSView, AereSettingsPage, NSTextFieldDelegate {
     let askTemplateBox = ScribbleFieldBox(identifier: "aere.settings.ai.askCustomTemplate",
                                           placeholder: "https://example.com/chat?q=%s")
     let askProblemLabel = ScribbleLabels.body("", size: 12, swatch: .accent)
+    /// (Managing things) What "Search by meaning" keeps. No pages: neither is shown.
+    let indexLabel = ScribbleLabels.body("", size: 12, swatch: .inkSecondary)
+    private(set) var deleteIndexButton: ScribbleNSButton!
+    private var indexedPages = 0
+    private var countingPages: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
 
     override init(frame frameRect: NSRect) {
@@ -71,6 +77,10 @@ final class AISettingsPageView: NSView, AereSettingsPage, NSTextFieldDelegate {
         askProblemLabel.setAccessibilityElement(true)
         askProviderPicker.menuProvider = { [weak self] in self?.askMenu() ?? NSMenu() }
         askTemplateBox.field.delegate = self
+        deleteIndexButton = ScribbleNSButton.make("Delete History Index…", identifier: "aere.settings.ai.deleteHistoryIndex", target: self,
+                                                  action: #selector(deleteIndexClicked))
+        ScribbleLabels.identify(indexLabel, "aere.settings.ai.historyIndexCount")
+        [indexLabel, deleteIndexButton].forEach(addSubview)
         [askLabel, askNoteLabel, askProviderPicker, askTemplateBox, askProblemLabel].forEach(addSubview)
         addSubview(titleLabel)
         for view in [enabledToggle!, enabledLabel, noteLabel, statusLabel, systemSettingsButton!] as [NSView] {
@@ -185,7 +195,34 @@ final class AISettingsPageView: NSView, AereSettingsPage, NSTextFieldDelegate {
             }
             groupLabels[index].stringValue = title
         }
+        countIndexedPages()
         needsLayout = true
+    }
+
+    private func countIndexedPages() {
+        showIndexedPages(indexedPages)
+        countingPages?.cancel()
+        guard let store = AereAppController.shared.workspace?.store else { return }
+        countingPages = Task { [weak self] in
+            let count = await store.pageVectorCount()
+            if !Task.isCancelled { self?.showIndexedPages(count) }
+        }
+    }
+
+    private func showIndexedPages(_ count: Int) {
+        indexedPages = count
+        indexLabel.stringValue = count == 1 ? "1 page can be found by meaning." : "\(count.formatted()) pages can be found by meaning."
+        for view in [indexLabel, deleteIndexButton!] as [NSView] { view.isHidden = count == 0 }
+        needsLayout = true
+    }
+
+    @objc private func deleteIndexClicked() {
+        ItemDeleteConfirm.ask("Delete the history index? Your History stays, but the pages in it can’t be found by topic any more. They are "
+                                + "not added again, even if you turn “Search by meaning” on later. Only pages you visit from now on are, while it is on.",
+                              identifier: "aere.settings.ai.deleteHistoryIndexConfirm", at: deleteIndexButton) { [weak self] in
+            AereAppController.shared.workspace?.deleteHistoryIndex()
+            self?.countIndexedPages()
+        }
     }
 
     static func pausedReason(_ restriction: AIPowerRestriction?) -> String? {
@@ -307,6 +344,13 @@ final class AISettingsPageView: NSView, AereSettingsPage, NSTextFieldDelegate {
                 }
                 y += rowHeight + 12
                 rowStart += perRow
+            }
+            if group.features.contains(.historySearch), !applying || indexedPages > 0 {
+                let size = deleteIndexButton.intrinsicContentSize
+                let labelSize = indexLabel.fittingSize
+                put(indexLabel, NSRect(x: x + 28, y: y + (34 - labelSize.height) / 2, width: ceil(labelSize.width) + 2, height: labelSize.height))
+                put(deleteIndexButton, NSRect(x: x + 28 + ceil(labelSize.width) + 14, y: y, width: size.width + 6, height: 34))
+                y += 34 + 8
             }
         }
 

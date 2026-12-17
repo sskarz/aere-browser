@@ -19,6 +19,7 @@
 
 import AppKit
 import Foundation
+import os
 
 @MainActor
 final class HistoryVectorIndex {
@@ -39,6 +40,15 @@ final class HistoryVectorIndex {
     private var dwellTasks: [UUID: Task<Void, Never>] = [:]
     private var backfilled: Set<UUID> = []
     private var pending = 0
+    /// A job asked for before the last `deleteAll` adds nothing any more.
+    private let generation = OSAllocatedUnfairLock(initialState: 0)
+
+    /// How a job stores what it made: nothing once the index was deleted.
+    private func saver() -> @Sendable (@Sendable () -> Void) -> Void {
+        let generation = generation
+        let asked = generation.withLock { $0 }
+        return { save in generation.withLock { if $0 == asked { save() } } }
+    }
 
     // Counters for tests / diagnostics.
     private(set) var titleIndexedCount = 0
@@ -71,6 +81,18 @@ final class HistoryVectorIndex {
 
     /// The user pressed "Download" on the missing-assets notice (recorded, not run, under tests by the fake).
     func requestAssets() async -> Bool { await embedder.requestAssets() }
+
+    /// Delete History Index…: what every profile's History was found by. Pages visited from now on are added again while the
+    /// switch is on; the ones before never are (`pagesWithoutVectors` leaves them out).
+    func deleteAll() {
+        dwellTasks.values.forEach { $0.cancel() }
+        dwellTasks.removeAll()
+        let store = store
+        generation.withLock {
+            $0 += 1
+            store.deletePageVectors()
+        }
+    }
 
     // MARK: Indexing
 
@@ -117,6 +139,7 @@ final class HistoryVectorIndex {
         let hash = VectorMath.hash(text)
         let embedder = embedder
         let store = store
+        let save = saver()
         pending += 1
         Task { [weak self] in
             let info = await store.pageVectorInfo(profileID: profileID, url: url)
@@ -125,8 +148,10 @@ final class HistoryVectorIndex {
             guard let self else { return }
             self.submit(priority: .indexing) {
                 guard let vector = embedder.embed(text) else { return }
-                store.upsertPageVector(profileID: profileID, url: url, model: vector.model, titleHash: hash, hasText: false,
-                                       vector: VectorMath.encode(vector.values))
+                save {
+                    store.upsertPageVector(profileID: profileID, url: url, model: vector.model, titleHash: hash, hasText: false,
+                                           vector: VectorMath.encode(vector.values))
+                }
             } done: { [weak self] ok in
                 if ok { self?.titleIndexedCount += 1 }
                 self?.pending -= 1
@@ -152,11 +177,14 @@ final class HistoryVectorIndex {
         let hash = VectorMath.hash(text)
         let embedder = embedder
         let store = store
+        let save = saver()
         pending += 1
         submit(priority: .indexing) {
             guard let vector = embedder.embed(text) else { return }
-            store.upsertPageVector(profileID: profileID, url: url, model: vector.model, titleHash: hash, hasText: true,
-                                   vector: VectorMath.encode(vector.values))
+            save {
+                store.upsertPageVector(profileID: profileID, url: url, model: vector.model, titleHash: hash, hasText: true,
+                                       vector: VectorMath.encode(vector.values))
+            }
         } done: { [weak self] ok in
             if ok { self?.textIndexedCount += 1 }
             self?.pending -= 1
@@ -169,13 +197,14 @@ final class HistoryVectorIndex {
     private func isSelectedAndShown(itemID: UUID) -> Bool { isSelected(itemID) }
 
     /// Pages visited before the index existed (or while it was off) get a title vector, a bounded batch per profile per
-    /// launch, only when automatic work may run.
+    /// launch, only when automatic work may run. Not those visited before the index was deleted.
     private func scheduleBackfill(profileID: UUID) {
         guard !backfilled.contains(profileID),
               AIPolicy.powerRestriction(for: .automatic, ai().powerSnapshot) == nil else { return }
         backfilled.insert(profileID)
         let embedder = embedder
         let store = store
+        let save = saver()
         pending += 1
         Task { [weak self] in
             let pages = await store.pagesWithoutVectors(profileID: profileID, limit: Self.backfillBatch)
@@ -185,9 +214,11 @@ final class HistoryVectorIndex {
                     try Task.checkCancellation()
                     let text = HistoryIndexText.titleText(title: page.title, url: page.url)
                     guard !text.isEmpty, let vector = embedder.embed(text) else { continue }
-                    store.upsertPageVector(profileID: profileID, url: page.url, model: vector.model,
-                                           titleHash: VectorMath.hash(text), hasText: false,
-                                           vector: VectorMath.encode(vector.values))
+                    save {
+                        store.upsertPageVector(profileID: profileID, url: page.url, model: vector.model,
+                                               titleHash: VectorMath.hash(text), hasText: false,
+                                               vector: VectorMath.encode(vector.values))
+                    }
                 }
             } done: { [weak self] ok in
                 if ok { self?.titleIndexedCount += pages.count }

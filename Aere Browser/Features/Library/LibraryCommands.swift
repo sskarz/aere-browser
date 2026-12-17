@@ -11,6 +11,7 @@
 //  - Downloads: this window's `DownloadCenter` items, newest first.
 //  - History: the archive (tabs, Sketchbooks and Notes put away, newest first) and the profile's visited pages
 //    (`historyEntries`, the newest `historyLimit`).
+//  - Reading List and Highlights: the profile's, every page (`readingListItems`, `highlights(profileID:)`).
 //  - Sketchbooks: every Easel of the profile in Today or Pinned (in memory) and the archived ones (the archive table).
 //  - Notes: the same for Notes, with the start of their text (one read over `notes`).
 //  - Captures: `CaptureStore.list` (decoded thumbnails come later, off the main actor).
@@ -20,6 +21,12 @@
 //  The drawer opens at once with what is in memory (downloads, the live Easels and Notes by title) and fills in the
 //  stored lists when the store answers (`library.loadCount`); each answer replaces the drawer's content, minus anything
 //  the drawer already deleted. Nothing is read again until it is opened again or an action changes a list.
+//
+//  (Managing things) Removing is at once, with Undo. What goes when:
+//  - notes, Sketchbooks, tabs put away, captures, Reading List pages, downloads: off every list now, gone for good when the
+//    Undo is over, the window closes or Aere quits (`ItemDeletions`). After a crash they are back, or (a download) off
+//    the list with its file untouched.
+//  - pages in History, highlights: gone from the store now; Undo writes them again (`deletePages`, `removeHighlight`).
 //
 //  Incognito windows open the same drawer with only Downloads (this window's own).
 //
@@ -44,6 +51,9 @@ final class LibraryWindowState {
     /// What the open card's Easel / Note / Space lists were built from (ids, titles, places, Space names); a change in
     /// the workspace that alters it re-reads the stored lists (QA, #597).
     var listSignature = ""
+    /// The change of the highlights the open card's list has (`HighlightsController.revision`), and who tells about new ones.
+    var highlightsRevision = 0
+    var highlightsObserver: UUID?
 }
 
 extension BrowserWindowController {
@@ -107,7 +117,11 @@ extension BrowserWindowController {
         card.onSectionChange = { [weak self] section in
             if self?.isIncognito == false { AereSettings.shared.setLibrarySection(section.rawValue) }
         }
+        library.highlightsRevision = HighlightsController.shared.revision
+        library.highlightsObserver = HighlightsController.shared.addObserver { [weak self] in self?.libraryHighlightsDidChange() }
+        let observer = library.highlightsObserver
         card.onClosed = { [weak self, weak card] in
+            HighlightsController.shared.removeObserver(observer)
             guard let self, let card, self.capture.libraryNoticeOwner == ObjectIdentifier(card) else { return }
             self.capture.libraryNotice = nil
             self.capture.libraryNoticeOwner = nil
@@ -156,15 +170,22 @@ extension BrowserWindowController {
             async let captures: [CaptureRecord] = Task.detached(priority: .userInitiated) {
                 captureStore?.list(profileID: profileID) ?? []
             }.value
+            async let readings = store.readingListItems(profileID: profileID)
+            async let highlights = store.highlights(profileID: profileID)
             async let visits = self.workspace.historyEntries(profileID: profileID, limit: Self.libraryHistoryLimit)
             let (archivedRecords, noteSummaries, captureRecords, visitHits) = await (archived, summaries, captures, visits)
+            let (readingRecords, highlightRecords) = await (readings, highlights)
             guard let card, self.library.generation == generation, self.libraryCard === card else { return }
             card.hasStoredContent = true
             card.updateContent { content in
                 var next = self.libraryLiveContent(profileID: profileID)
                 self.mergeLibraryStored(into: &next, archived: archivedRecords, summaries: noteSummaries, captures: captureRecords,
                                         removed: card.removedIDs)
-                next.visits = visitHits.map(LibraryVisitEntry.init(hit:))
+                // What waits for its Undo to end is still in the store.
+                next.readings = readingRecords.filter { !card.removedIDs.contains($0.id) && !self.workspace.deletions.isPending($0.id) }
+                    .map(LibraryReadingEntry.init(record:))
+                next.highlights = highlightRecords.map(LibraryHighlightEntry.init(record:))
+                next.visits = visitHits.map { LibraryVisitEntry(hit: $0, profileID: profileID) }
                 content = next
             }
             self.library.lastLoadSeconds = CFAbsoluteTimeGetCurrent() - started
@@ -195,6 +216,19 @@ extension BrowserWindowController {
             }
             reloadLibrary(card, profileID: profileID)
         }
+    }
+
+    /// A page was added to the Reading List, read or removed, here or in another window.
+    func libraryReadingListDidChange() {
+        guard let card = libraryCard, !isIncognito else { return }
+        reloadLibrary(card, profileID: currentSpace.profileID)
+    }
+
+    private func libraryHighlightsDidChange() {
+        let revision = HighlightsController.shared.revision
+        guard revision != library.highlightsRevision, let card = libraryCard, !isIncognito else { return }
+        library.highlightsRevision = revision
+        reloadLibrary(card, profileID: currentSpace.profileID)
     }
 
     /// (Review) The profile's live tabs: a tab put away (or restored) while the drawer is open changes it, so History's
@@ -276,7 +310,7 @@ extension BrowserWindowController {
         }
         content.easels.sort { $0.updatedAt != $1.updatedAt ? $0.updatedAt > $1.updatedAt : $0.id.uuidString < $1.id.uuidString }
         content.notes.sort { $0.updatedAt != $1.updatedAt ? $0.updatedAt > $1.updatedAt : $0.id.uuidString < $1.id.uuidString }
-        content.captures = captures.filter { !removed.contains($0.id) }.map(LibraryCaptureEntry.init(record:))
+        content.captures = captures.filter { !removed.contains($0.id) && !workspace.deletions.isPending($0.id) }.map(LibraryCaptureEntry.init(record:))
         // History's "Tabs you put away": everything the archive holds (tabs, Sketchbooks, Notes), newest first.
         content.archived = archived.filter { !removed.contains($0.id) }.sorted { $0.archivedAt > $1.archivedAt }
             .map { record in
@@ -286,7 +320,7 @@ extension BrowserWindowController {
             }
     }
 
-    // MARK: Deleting notes and Sketchbooks
+    // MARK: Deleting
 
     /// The same delete as in the sidebar: at once, with Undo (`deleteItem`, `ItemDeletions`). (QA, #597) Where the item is
     /// NOW decides how, not where the row saw it when the card opened: an Easel archived elsewhere is in the archive, one
@@ -295,24 +329,114 @@ extension BrowserWindowController {
         if workspace.items[id]?.kind == kind {
             deleteItem(id)
         } else {
-            workspace.deletions.begin(id, kind: kind, profileID: currentSpace.profileID, in: window)
-            let toast = showUndoToast("Deleted “\(title)”") { [weak self] in
-                guard let self else { return true }
-                let isBack = self.workspace.deletions.cancel(id)
-                self.libraryItemIsBack(id)
-                return isBack || self.workspace.items[id] != nil
-            }
-            toast.itemID = id
+            let shown = libraryCard?.content.archived.first { $0.id == id }?.record.profileID
+            workspace.deletions.begin(id, kind: kind, profileID: shown ?? currentSpace.profileID, in: window)
+            offerLibraryUndo([id], message: "Deleted “\(title)”")
+            return
         }
-        libraryCard?.remove(id: id)
+        libraryCard?.remove([id])
         libraryCard?.setNotice("Deleted “\(title)”")
     }
 
-    /// Undo brought back a note or Sketchbook: an open drawer lists it again.
-    func libraryItemIsBack(_ id: UUID) {
+    /// `ids` wait in `workspace.deletions`: off the open drawer, with the Undo.
+    func offerLibraryUndo(_ ids: [UUID], message: String) {
+        let toast = showUndoToast(message) { [weak self] in
+            guard let self else { return true }
+            let isBack = self.workspace.deletions.cancel(ids)
+            self.libraryItemsAreBack(ids)
+            return isBack || ids.contains { self.workspace.items[$0] != nil }
+        }
+        if ids.count == 1 { toast.itemID = ids[0] }
+        libraryCard?.remove(Set(ids))
+        libraryCard?.setNotice(message)
+    }
+
+    /// Undo brought something back: an open drawer lists it again.
+    func libraryItemIsBack(_ id: UUID) { libraryItemsAreBack([id]) }
+
+    private func libraryItemsAreBack(_ ids: [UUID]) {
         guard let card = libraryCard, !isIncognito else { return }
-        card.putBack(id: id)
+        card.putBack(Set(ids))
         reloadLibrary(card, profileID: currentSpace.profileID)
+    }
+
+    /// "Remove from Reading List" (the row, and its saved copy when the Undo is over).
+    func removeFromReadingList(_ record: ReadingListRecord) {
+        workspace.deletions.begin([record.id], in: window) { _ in ReadingList.delete(record) }
+        let title = record.title.isEmpty ? record.host : record.title
+        offerLibraryUndo([record.id], message: "Removed “\(title.count > 60 ? "\(title.prefix(60))…" : title)” from Reading List")
+    }
+
+    static let historyToastIdentifier = "aere.historyUndo"
+
+    /// Pages leave History now. Undo writes them again with their titles, visit counts and times (and their place in the AI
+    /// history index), but not what was cleared meanwhile. `changed` runs each time History is different.
+    private func deletePages(_ pages: AereStore.HistoryPages, profileID: UUID, message: String, changed: @escaping () -> Void) {
+        let workspace = workspace
+        let taken = workspace.takeHistory(profileID: profileID, pages)
+        Task {
+            await taken.arrive()
+            changed()
+        }
+        showUndoToastAsync(message, identifier: Self.historyToastIdentifier) {
+            let isBack = await workspace.putBack(taken)
+            if isBack { changed() }
+            return isBack
+        }
+    }
+
+    /// One page, or every page of its site, from the History on screen (`profileID`'s; the window may show another Space by
+    /// now). `leave` takes the ones it is asked about off that list.
+    func deleteFromHistory(_ hit: HistoryHit, profileID: UUID, wholeSite: Bool,
+                           leave: (_ isDeleted: (HistoryHit) -> Bool, _ message: String) -> Void, changed: @escaping () -> Void) {
+        let url = hit.url
+        let site = Workspace.site(ofHost: url.host() ?? "")
+        let isWhole = wholeSite && !site.isEmpty
+        let title = hit.title.isEmpty ? (url.host() ?? url.absoluteString) : hit.title
+        let message = isWhole ? "Deleted every page of \(site) from History" : "Deleted “\(title.count > 60 ? "\(title.prefix(60))…" : title)” from History"
+        leave({ isWhole ? AereStore.host(of: $0.url, isWithin: site) : $0.url == url }, message)
+        deletePages(isWhole ? .site(site) : .page(url), profileID: profileID, message: message, changed: changed)
+    }
+
+    private func deleteFromHistory(_ entry: LibraryVisitEntry, wholeSite: Bool, card: LibraryCard?) {
+        library.generation += 1  // an answer already on its way still has them
+        deleteFromHistory(entry.hit, profileID: entry.profileID, wholeSite: wholeSite, leave: { isDeleted, message in
+            card?.updateContent { $0.visits.removeAll { isDeleted($0.hit) } }
+            card?.setNotice(message)
+        }) { [weak self, weak card] in
+            guard let self, let card, self.libraryCard === card else { return }
+            self.reloadLibrary(card, profileID: self.currentSpace.profileID)
+        }
+    }
+
+    /// Off the list with Undo; `trashing`: the file goes to the Trash when the Undo is over (see `DownloadCenter.letGo`). With
+    /// the list cleared meanwhile Undo only saves the file.
+    private func removeDownloads(_ items: [DownloadItem], trashing: Bool = false, message: String, card: LibraryCard?) {
+        let downloads = engine.downloads
+        if trashing, let item = items.first, !downloads.fileIsUnchanged(item) {
+            card?.setNotice("“\(item.displayName)” was changed or moved. Find it in Finder.")
+            AereSound.beep()
+            return
+        }
+        let ids = downloads.takeOff(items, trashing: trashing)
+        guard !ids.isEmpty else { return }
+        workspace.deletions.begin(ids, in: window) { [weak self] ids in
+            for item in downloads.letGo(ids) {
+                self?.rootView.pageNotice.show("“\(item.displayName)” couldn’t be moved to the Trash.", kind: .problem)
+            }
+        }
+        showUndoToast(message) { [weak self] in
+            let wasInTime = self?.workspace.deletions.cancel(ids) == true
+            let isBack = downloads.putBack(ids)
+            self?.libraryCard?.downloadsChanged()
+            if wasInTime, trashing, !isBack, let item = items.first {
+                self?.rootView.pageNotice.show("“\(item.displayName)” stays where it is. The list was cleared.", kind: .info)
+                return true
+            }
+            return isBack
+        }
+        card?.downloadsChanged()
+        card?.setNotice(message)
     }
 
     // MARK: Actions
@@ -321,7 +445,12 @@ extension BrowserWindowController {
         var actions = LibraryActions()
         actions.openDownload = { [weak self] item in self?.engine.downloads.open(item) }
         actions.revealDownload = { [weak self] item in self?.engine.downloads.reveal(item) }
-        actions.removeDownload = { [weak self] item in self?.engine.downloads.remove(item) }
+        actions.removeDownload = { [weak self, weak card] item in
+            self?.removeDownloads([item], message: "Removed “\(item.displayName)” from the list. The file stays.", card: card)
+        }
+        actions.trashDownload = { [weak self, weak card] item in
+            self?.removeDownloads([item], trashing: true, message: "Moved “\(item.displayName)” to the Trash", card: card)
+        }
         actions.cancelDownload = { [weak self] item in self?.engine.downloads.cancel(item) }
         actions.pauseDownload = { [weak self] item in self?.engine.downloads.pause(item) }
         actions.resumeDownload = { [weak self] item in self?.engine.downloads.resume(item) }
@@ -334,9 +463,10 @@ extension BrowserWindowController {
             card?.setNotice("Copied the download link")
         }
         actions.openDownloadsFolder = { [weak self] in self?.engine.downloads.openFolder() }
-        actions.clearDownloads = { [weak self] in
+        actions.clearDownloads = { [weak self, weak card] in
             guard let self else { return }
-            self.engine.downloads.clearInactive { self.listsDownload($0) }
+            self.removeDownloads(self.engine.downloads.items.filter { self.listsDownload($0) }, message: "Cleared the list. The files stay.",
+                                 card: card)
         }
         actions.markDownloadsSeen = { [weak self] ids in self?.markDownloadsSeen(ids) }
         actions.favicon = { [weak self] url in
@@ -361,7 +491,7 @@ extension BrowserWindowController {
                     if let card { self.reloadLibrary(card, profileID: self.currentSpace.profileID) }
                     return
                 }
-                card?.remove(id: entry.id)
+                card?.remove([entry.id])
                 if self.currentSpaceID != space.id, self.workspace.space(space.id) != nil {
                     // (Review) The slide lands on the Space's saved selection: make that the restored tab first, and
                     // put the tab list back at once so the outgoing list doesn't slide out empty.
@@ -378,11 +508,51 @@ extension BrowserWindowController {
         actions.clearArchive = { [weak self, weak card] in
             guard let self, let card else { return }
             // (LIB-1) Only what the link says: put-away Notes and Sketchbooks stay (they are deleted one at a time).
-            self.workspace.clearArchive(for: self.currentSpace.profileID, kinds: ["tab"])
-            card.updateContent { content in
-                content.archived.removeAll { $0.record.kind == "tab" }
+            let ids = card.content.archived.filter { $0.record.kind == "tab" }.map(\.id)
+            guard !ids.isEmpty else { return }
+            self.workspace.deletions.beginTabsPutAway(ids, in: self.window)
+            self.offerLibraryUndo(ids, message: "Cleared the tabs you put away")
+        }
+        actions.deleteArchived = { [weak self] entry in
+            guard let self else { return }
+            switch entry.record.kind {
+            case "note": self.deleteFromLibrary(entry.id, kind: .note, title: entry.title)
+            case "easel": self.deleteFromLibrary(entry.id, kind: .easel, title: entry.title)
+            default:
+                self.workspace.deletions.beginTabsPutAway([entry.id], in: self.window)
+                self.offerLibraryUndo([entry.id], message: "Deleted “\(entry.title)”")
             }
-            card.setNotice("Cleared the tabs you put away")
+        }
+        actions.deleteVisit = { [weak self, weak card] entry in self?.deleteFromHistory(entry, wholeSite: false, card: card) }
+        actions.deleteSite = { [weak self, weak card] entry in self?.deleteFromHistory(entry, wholeSite: true, card: card) }
+        actions.copyLink = { [weak card] address in
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(address, forType: .string)
+            card?.setNotice("Copied the link")
+        }
+        actions.openReading = { [weak self] entry in
+            guard let self else { return }
+            self.dismissOverlay()
+            ReadingList.open(entry.record, in: self)
+        }
+        actions.openSavedCopy = { [weak self] entry in
+            guard let self else { return }
+            self.dismissOverlay()
+            ReadingList.showSavedCopy(entry.record, in: self)
+        }
+        actions.setRead = { entry, isRead in ReadingList.setRead(isRead, id: entry.id) }
+        actions.removeReading = { [weak self] entry in self?.removeFromReadingList(entry.record) }
+        actions.openHighlight = { [weak self] entry in self?.openHighlight(entry.record) }
+        actions.editHighlight = { [weak self] entry in self?.showHighlightEditor(entry.record) }
+        actions.sendHighlightToNote = { [weak self, weak card] entry in
+            if let title = self?.sendHighlightsToNote([entry.record]) { card?.setNotice("Sent to the note “\(title)” in Today.") }
+        }
+        actions.addHighlightToEasel = { [weak self, weak card] entry in
+            if let title = self?.addHighlightsToEasel([entry.record]) { card?.setNotice("Added to the Sketchbook “\(title)”.") }
+        }
+        actions.removeHighlight = { [weak self, weak card] entry in
+            card?.updateContent { $0.highlights.removeAll { $0.id == entry.id } }
+            self?.removeHighlight(entry.record)
         }
         actions.openVisit = { [weak self] entry in
             guard let self else { return }
@@ -402,7 +572,7 @@ extension BrowserWindowController {
                 self.newEasel()
             case .captures:
                 self.captureRegion()  // closes the drawer itself before the picker comes up
-            case .downloads, .history, .artifacts:
+            case .downloads, .history, .readingList, .highlights, .artifacts:
                 break
             }
         }
@@ -410,6 +580,12 @@ extension BrowserWindowController {
         actions.openNote = { [weak self, weak card] entry in self?.openFromLibrary(id: entry.id, card: card) }
         actions.deleteEasel = { [weak self] entry in self?.deleteFromLibrary(entry.id, kind: .easel, title: entry.title) }
         actions.deleteNote = { [weak self] entry in self?.deleteFromLibrary(entry.id, kind: .note, title: entry.title) }
+        actions.renameEasel = { [weak self, weak card] entry, name in
+            guard let self else { return }
+            do { try self.workspace.renameEasel(entry.id, to: name) } catch { return AereSound.beep() }
+            // (A live one is told by the workspace; one put away only by the store.)
+            if let card, self.workspace.items[entry.id] == nil { self.reloadLibrary(card, profileID: self.currentSpace.profileID) }
+        }
         // (PR C) An artifact opens in its own tab: the Library isn't a project's page, so there may be no chat to open beside.
         actions.openArtifact = { [weak self] entry in
             guard let self else { return }
@@ -417,6 +593,7 @@ extension BrowserWindowController {
             self.openArtifactTab(entry.id)
         }
         actions.artifactMenu = { [weak self] entry in self?.artifactCardMenu(entry.id) }
+        actions.deleteArtifact = { [weak self] entry, place in self?.deleteArtifactAsking(entry.id, at: place) }
         actions.artifactPicture = { entry in AereArtifacts.artifact(entry.id).flatMap(ArtifactLook.picture) }
         actions.captureFile = { [weak self] record in
             self?.workspace.captures?.fileURL(profileID: record.profileID, id: record.id) ?? URL(fileURLWithPath: "/dev/null")
@@ -452,10 +629,18 @@ extension BrowserWindowController {
         }
         actions.deleteCapture = { [weak self, weak card] record in
             guard let self, let card else { return }
-            self.workspace.captures?.delete(profileID: record.profileID, id: record.id)
-            card.thumbnails.forgetPicture(named: "\(record.id.uuidString).png")
-            card.remove(id: record.id)
-            card.setNotice("Deleted the capture")
+            // The files stay until the Undo is over.
+            self.workspace.deletions.begin([record.id], in: self.window) { [captures = self.workspace.captures, thumbnails = card.thumbnails] _ in
+                captures?.delete(profileID: record.profileID, id: record.id)
+                thumbnails.forgetPicture(named: "\(record.id.uuidString).png")
+            }
+            self.offerLibraryUndo([record.id], message: record.title.isEmpty ? "Deleted the capture" : "Deleted “\(record.title)”")
+        }
+        actions.renameCapture = { [weak self, weak card] record, name in
+            let name = PageText.singleLine(name, limit: CaptureStore.maxTitleLength)
+            guard let self, let card, !name.isEmpty else { return AereSound.beep() }
+            self.workspace.captures?.rename(profileID: record.profileID, id: record.id, to: name)
+            self.reloadLibrary(card, profileID: self.currentSpace.profileID)
         }
         return actions
     }
@@ -477,7 +662,7 @@ extension BrowserWindowController {
                 return
             }
             guard let item else {
-                card?.remove(id: id)
+                card?.remove([id])
                 card?.setNotice("That item is gone: it expired or was deleted.")
                 return
             }
@@ -495,7 +680,7 @@ extension BrowserWindowController {
             let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
             guard let self else { return }
             guard let data, !data.isEmpty else {
-                card?.remove(id: record.id)
+                card?.remove([record.id])
                 card?.setNotice("The picture file is gone.")
                 return
             }

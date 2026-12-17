@@ -2,162 +2,112 @@
 //  ManagedItems+Library.swift
 //  Aere Browser
 //
-//  (Managing things) What the Library holds, or should hold. The gaps are part 3 of the audit.
+//  (Managing things) What the Library holds, and what Feed Folders and the AI history search keep.
 //
 
 nonisolated extension ManagedItems {
     static let library: [ManagedItem] = [
         .init(
             name: "Download",
-            found: "The Library under Downloads, until Aere quits.",
+            found: "The Library under Downloads, also after Aere was quit; Downloads in the Command Bar and the + menu.",
             made: "Any file a page gives.",
-            opened: "Click its row, or Open on right-click.",
+            opened: "Click its row, Return, or Open on right-click.",
             renamed: nil,
             closed: nil,
-            removed: "Remove from List, on its row or on right-click; Clear empties the list. The file stays where it is.",
+            removed: "Remove from List on its row, on right-click or with ⌫; Clear empties the list. The file stays where it is. Move to Trash on right-click takes the file.",
             removal: .undo,
-            sources: [.library("downloads")],
-            gaps: [
-                .init(need: .find, part: 3, auditRow: "Downloads"),
-                .init(need: .remove, part: 3, auditRow: "Downloads"),
-                .init(need: .undo, part: 3, auditRow: "Downloads"),
-                .init(need: .menu, part: 3, auditRow: "Downloads"),
-                .init(need: .keys, part: 3, auditRow: "Library rows")
-            ]
+            sources: [.library("downloads")]
         ),
         .init(
             name: "Page in History",
             found: "The Library under History; the History card (⌘Y); the Command Bar.",
             made: "Visiting a page.",
-            opened: "Click its row.",
+            opened: "Click its row, or Open in New Tab on right-click.",
             renamed: nil,
             closed: nil,
-            removed: "× on its row in the History card. Clear History… takes a whole stretch of time.",
+            removed: "Delete from History on right-click, or ⌫; × on its row in the History card. Delete All from This Site takes every page of its site, Clear History… a whole stretch of time.",
             removal: .undo,
-            sources: [.table("history"), .library("history"), .row("HistoryRowView")],
-            gaps: [
-                .init(need: .remove, part: 3, auditRow: "History visits (drawer)"),
-                .init(need: .menu, part: 3, auditRow: "History visits (drawer)"),
-                .init(need: .undo, part: 3, auditRow: "History ⌘Y card"),
-                .init(need: .keys, part: 3, auditRow: "Library rows")
-            ]
+            sources: [.table("history"), .library("history"), .row("HistoryRowView")]
         ),
         .init(
             name: "Tab put away",
             found: "The Library under History, “Tabs you put away”; Archived Tabs in the Command Bar.",
             made: "Archive Tab, or a Today tab left unused.",
-            opened: "Restore on its row.",
+            opened: "Restore on its row or on right-click.",
             renamed: nil,
             closed: nil,
-            removed: "Clear takes all of them at once; each one goes by itself after 30 days.",
+            removed: "Delete Tab on right-click, or ⌫. Clear takes all of them at once; each one goes by itself after 30 days.",
             removal: .undo,
-            sources: [.table("archived_tabs")],
-            gaps: [
-                .init(need: .remove, part: 3, auditRow: "Tabs put away"),
-                .init(need: .undo, part: 3, auditRow: "Tabs put away"),
-                .init(need: .menu, part: 3, auditRow: "Tabs put away"),
-                .init(need: .keys, part: 3, auditRow: "Library rows")
-            ]
+            sources: [.table("archived_tabs")]
         ),
         .init(
             name: "Capture",
             found: "The Library under Captures.",
             made: "Capture, of an area or a whole page.",
-            opened: "Click its picture; it shows larger beside the list.",
-            renamed: nil,
+            opened: "Click its picture; it shows larger below the list. Open Page on right-click goes to the page it was taken from.",
+            renamed: "Rename Capture… on right-click.",
             closed: nil,
-            removed: "Delete beside the picture, pressed twice.",
+            removed: "Delete below the list or on right-click, or ⌫.",
             removal: .undo,
-            sources: [.library("captures"), .row("LibraryCaptureCell")],
-            gaps: [
-                .init(need: .rename, part: 3, auditRow: "Notes, Sketchbooks, Captures in Library"),
-                .init(need: .menu, part: 3, auditRow: "Notes, Sketchbooks, Captures in Library"),
-                .init(need: .undo, part: 3, auditRow: "Notes, Sketchbooks, Captures in Library"),
-                .init(need: .keys, part: 3, auditRow: "Library rows")
-            ]
+            sources: [.library("captures"), .row("LibraryCaptureCell")]
         ),
         .init(
             name: "Reading List page",
-            found: "Nowhere: it is kept, but no screen lists it.",
+            found: "The Library under Reading List; Reading List in the Command Bar.",
             made: "Add to Reading List in the File menu, on right-click or in the Command Bar.",
-            opened: nil,
+            opened: "Click its row. Open Saved Copy on right-click shows the page as it was kept.",
             renamed: nil,
             closed: nil,
-            removed: "Nothing a person can press removes one.",
+            removed: "Remove from Reading List on right-click, or ⌫. Its saved copy goes too.",
             removal: .undo,
-            sources: [.table("reading_list")],
-            gaps: [
-                .init(need: .find, part: 3, auditRow: "Reading List"),
-                .init(need: .open, part: 3, auditRow: "Reading List"),
-                .init(need: .remove, part: 3, auditRow: "Reading List"),
-                .init(need: .undo, part: 3, auditRow: "Reading List"),
-                .init(need: .menu, part: 3, auditRow: "Reading List"),
-                .init(need: .keys, part: 3, auditRow: "Reading List")
-            ]
+            sources: [.table("reading_list"), .library("readingList")]
         ),
         .init(
             name: "Highlight",
-            found: "Its page; the Highlights card lists those of the page in front.",
+            found: "The Library under Highlights lists those of every page; the Highlights card those of the page in front.",
             made: "Highlight on selected text.",
-            opened: "Click its row on the card; the page scrolls to it.",
-            renamed: "Edit on the card changes its note and colour.",
+            opened: "Click its row; its page opens and scrolls to it.",
+            renamed: "It has no name; Edit Highlight… changes its note and colour.",
             closed: nil,
-            removed: "Remove on the card, or Remove Highlight on right-click on the page. In a Paper Plane it asks first.",
+            removed: "Remove Highlight on right-click on its row or on the page, or ⌫. In a Paper Plane it asks first.",
             removal: .undo,
-            sources: [.table("highlights")],
-            gaps: [
-                .init(need: .find, part: 3, auditRow: "Highlights"),
-                .init(need: .menu, part: 3, auditRow: "Highlights"),
-                .init(need: .keys, part: 3, auditRow: "Highlights")
-            ]
+            sources: [.table("highlights"), .library("highlights")]
         ),
         .init(
             name: "Feed Folder",
             found: "The sidebar, as a folder.",
             made: "New Feed Folder, or New Feed Folder from GitHub, in the Command Bar.",
             opened: "Click its row to unfold it.",
-            renamed: "Rename Folder… on right-click.",
+            renamed: "Double-click its name, or Rename Folder… on right-click. Edit Feed… changes its address.",
             closed: nil,
-            removed: "Delete Folder on right-click.",
+            removed: "Delete Folder on right-click, or ⌫. One item in it: Delete Tab; the feed doesn’t bring it back.",
             removal: .undo,
-            sources: [.table("live_folders"), .table("live_folder_items")],
-            gaps: [
-                .init(need: .rename, part: 3, auditRow: "Live Folders"),
-                .init(need: .remove, part: 3, auditRow: "Live Folders"),
-                .init(need: .undo, part: 3, auditRow: "Live Folders")
-            ]
+            sources: [.table("live_folders"), .table("live_folder_items")]
         ),
         .init(
             name: "GitHub token of a Feed Folder",
-            found: "Nowhere: nothing says one is saved.",
+            found: "The card of a Feed Folder from GitHub (New Feed Folder, or Edit Feed… on right-click) says when one is saved.",
             made: "Typed while making a Feed Folder from GitHub.",
             opened: nil,
             renamed: nil,
             closed: nil,
-            removed: "Typing another replaces it. It goes when its profile is deleted.",
+            removed: "Remove Token… on that card. Typing another replaces it. It goes when its profile is deleted.",
             removal: .confirm(because: "GitHub shows a token only once."),
             sources: [],
             noSource: "Kept in the Keychain, one for each profile.",
-            noRow: "One for each profile, on the card it is typed in.",
-            gaps: [
-                .init(need: .find, part: 3, auditRow: "GitHub token of a Feed Folder"),
-                .init(need: .remove, part: 3, auditRow: "GitHub token of a Feed Folder")
-            ]
+            noRow: "One for each profile, on the card it is typed in."
         ),
         .init(
             name: "AI history index",
-            found: "“Search by meaning” in Settings ▸ On-Device AI.",
+            found: "“Search by meaning” in Settings ▸ On-Device AI, with how many pages it has.",
             made: "Aere makes it while that switch is on.",
             opened: nil,
             renamed: nil,
             closed: nil,
-            removed: "It goes with the history it was made from.",
+            removed: "Delete History Index… there. A page’s part goes with the page.",
             removal: .confirm(because: "It has to be made again from History."),
             sources: [.table("page_vectors")],
-            noRow: "One for each profile, behind its switch in Settings.",
-            gaps: [
-                .init(need: .remove, part: 3, auditRow: "AI history index")
-            ]
+            noRow: "One for each profile, behind its switch in Settings."
         ),
     ]
 }

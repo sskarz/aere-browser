@@ -12,7 +12,8 @@
 //    (`aere.highlightEdit.<id>`) and Remove (`aere.highlightRemove.<id>`, at once with an Undo toast); for all: Send All to Note
 //    (`aere.highlightsSendAllToNote`) and Add All to Easel ▾ (`aere.highlightsAddAllToEasel`, a menu of New Easel and
 //    this Space's Easels: `aere.highlightsEasel.new`, `aere.highlightsEasel.<title>`). A notice line
-//    (`aere.highlightsNotice`) says what happened.
+//    (`aere.highlightsNotice`) says what happened. A row's right-click menu has the same (`aere.highlights.menu.*`); ↓, Return
+//    and ⌫ as in the Library. All Highlights (`aere.highlightsShowAll`) opens the Library's, with those of every page.
 //
 
 import AppKit
@@ -199,6 +200,8 @@ final class HighlightEditCard: OverlayCardView {
 /// What the page card asks of its window.
 struct HighlightsCardActions {
     var jump: (HighlightRecord) -> Void = { _ in }
+    /// The Library's Highlights.
+    var showAll: () -> Void = {}
     var edit: (HighlightRecord) -> Void = { _ in }
     var remove: (HighlightRecord) -> Void = { _ in }
     var sendToNote: ([HighlightRecord]) -> Void = { _ in }
@@ -213,6 +216,7 @@ final class HighlightsCard: OverlayCardView {
     private let emptyLabel = ScribbleLabels.body("No highlights on this page yet. Select text, then right-click ▸ Highlight.", size: 12.5)
     private let noticeLabel = ScribbleLabels.body("", size: 11.5, swatch: .inkSecondary, weight: .medium)
     private(set) var sendAllButton: ScribbleNSButton!
+    private(set) var showAllButton: ScribbleNSButton!
     let easelPicker = ScribbleMenuButton(identifier: "aere.highlightsAddAllToEasel", title: "Add All to Sketchbook ▾")
     var actions = HighlightsCardActions()
     /// Called once when the card leaves the window.
@@ -242,10 +246,25 @@ final class HighlightsCard: OverlayCardView {
         ScribbleLabels.identify(noticeLabel, "aere.highlightsNotice")
         noticeLabel.setAccessibilityElement(true)
         sendAllButton = .make("Send All to Note", identifier: "aere.highlightsSendAllToNote", target: self, action: #selector(sendAllPressed))
+        showAllButton = .make("All Highlights", identifier: "aere.highlightsShowAll", target: self, action: #selector(showAllPressed))
+        showAllButton.isHidden = isPrivate
         easelPicker.menuProvider = { [weak self] in self?.easelMenu() ?? NSMenu() }
+        list.makeCell = { [weak self] in self?.makeRow($0) ?? NSView() }
+        list.entryID = { [weak self] in self?.item(at: $0)?.record.id.uuidString }
+        list.keysForEntry = { [weak self] index in
+            guard let self, let item = self.item(at: index) else { return ItemRowKeys() }
+            return ItemRowKeys(open: { [weak self] in self?.open(item.record, placement: item.placement) },
+                               delete: { [weak self] in self?.actions.remove(item.record) })
+        }
+        list.keyboard.onEscape = { [weak self] in self?.onCancel?() }
+        list.keyboard.onLeave = { [weak self] in
+            guard let self else { return }
+            self.window?.makeFirstResponder(self)
+        }
+        focus(self)
         sendAllButton.isEnabled = !isPrivate
         easelPicker.button.isEnabled = !isPrivate
-        [subtitle, list, emptyLabel, noticeLabel, sendAllButton, easelPicker].forEach(addSubview)
+        [subtitle, list, emptyLabel, noticeLabel, showAllButton, sendAllButton, easelPicker].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -259,10 +278,9 @@ final class HighlightsCard: OverlayCardView {
         rows = shown.map { .item($0, placements[$0.id] ?? .pending) }
         if !missing.isEmpty { rows += [.missingHeader] + missing.map { .item($0, .missing) } }
         emptyLabel.isHidden = !records.isEmpty
-        list.isHidden = records.isEmpty
+        list.isHidden = records.isEmpty && !list.keyboard.isFocused
         sendAllButton.isEnabled = !isPrivate && !records.isEmpty
         easelPicker.button.isEnabled = !isPrivate && !records.isEmpty
-        list.makeCell = { [weak self] index in self?.makeRow(index) ?? NSView() }
         list.reload(count: rows.count, style: .rows(heights: Array(repeating: LibraryRowView.height, count: rows.count)), resetScroll: false)
         needsLayout = true
     }
@@ -278,6 +296,41 @@ final class HighlightsCard: OverlayCardView {
         noticeLabel.setAccessibilityValue(text)
         noticeLabel.toolTip = text
     }
+
+    private func item(at index: Int) -> (record: HighlightRecord, placement: HighlightPlacement)? {
+        guard rows.indices.contains(index), case .item(let record, let placement) = rows[index] else { return nil }
+        return (record, placement)
+    }
+
+    private func open(_ record: HighlightRecord, placement: HighlightPlacement) {
+        guard placement != .missing else { return setNotice("That text isn't on this page any more.") }
+        actions.jump(record)
+    }
+
+    private func menu(for record: HighlightRecord, placement: HighlightPlacement) -> NSMenu? {
+        var own: [ItemMenu.Entry] = [.action(.init("Edit Highlight…", "aere.highlights.menu.edit") { [weak self] in self?.actions.edit(record) })]
+        if !isPrivate {
+            own.append(.action(.init("Send to Note", "aere.highlights.menu.sendToNote") { [weak self] in self?.actions.sendToNote([record]) }))
+            own.append(.action(.init("Add to Sketchbook", "aere.highlights.menu.addToEasel") { [weak self] in
+                self?.actions.addToEasel([record], .lastUsed)
+            }))
+        }
+        return ItemMenu(open: [.init("Show on the Page", "aere.highlights.menu.open", isEnabled: placement != .missing) { [weak self] in
+                            self?.open(record, placement: placement)
+                        }],
+                        own: own,
+                        delete: [.init("Remove Highlight", "aere.highlights.menu.remove") { [weak self] in self?.actions.remove(record) }]).build()
+    }
+
+    /// There is no search field, so the card itself has the keyboard until ↓ takes it to the list.
+    override var acceptsFirstResponder: Bool { true }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 125, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, list.keyboard.focus() { return }
+        super.keyDown(with: event)
+    }
+
+    @objc private func showAllPressed() { actions.showAll() }
 
     private func makeRow(_ index: Int) -> NSView {
         guard rows.indices.contains(index) else { return NSView() }
@@ -319,13 +372,8 @@ final class HighlightsCard: OverlayCardView {
                                  leading: HighlightDotView(color: record.color), buttons: buttons,
                                  primaryLabel: placement == .missing ? "Not found on this page" : "Show on the Page")
         row.setAccessibilityValue(placement.rawValue)
-        row.onPrimary = { [weak self] in
-            guard placement != .missing else {
-                self?.setNotice("That text isn't on this page any more.")
-                return
-            }
-            self?.actions.jump(record)
-        }
+        row.onPrimary = { [weak self] in self?.open(record, placement: placement) }
+        row.contextMenu = { [weak self] in self?.menu(for: record, placement: placement) }
         return row
     }
 
@@ -367,6 +415,8 @@ final class HighlightsCard: OverlayCardView {
         sendAllButton.frame = NSRect(x: r.minX, y: footerY, width: send.width, height: send.height)
         let picker = easelPicker.intrinsicContentSize
         easelPicker.frame = NSRect(x: r.minX + send.width + 10, y: footerY, width: picker.width, height: picker.height)
+        let all = showAllButton.intrinsicContentSize
+        showAllButton.frame = NSRect(x: r.maxX - all.width, y: footerY, width: all.width, height: all.height)
         noticeLabel.frame = NSRect(x: r.minX, y: r.maxY - noticeHeight, width: r.width, height: noticeHeight)
     }
 }

@@ -170,7 +170,7 @@ extension LibraryE2ETests {
     /// [testEachSectionListsTheRightItemsWithCounts] 
     /// [testSearchFiltersAcrossSectionsWithRealTyping] 
     /// [testAnEaselInAnotherSpaceOpensThatSpaceAndAnArchivedOneComesBackWithItsContent] 
-    /// [testDeleteNeedsASecondPressAndRemovesLiveAndArchivedItems] 
+    /// [testDeleteTakesLiveAndArchivedItemsAndUndoBringsThemBack] 
     func testSectionsSearchAndDeletes() async throws {
         try await scenario("LibrarySmokeE2ETests.testEachSectionListsTheRightItemsWithCounts") {
             let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
@@ -278,7 +278,7 @@ extension LibraryE2ETests {
             XCTAssertEqual(workspace.noteDocument(note).plainText, "Kept Note\nthe body text")
         }
 
-        try await scenario("LibrarySmokeE2ETests.testDeleteNeedsASecondPressAndRemovesLiveAndArchivedItems") {
+        try await scenario("LibrarySmokeE2ETests.testDeleteTakesLiveAndArchivedItemsAndUndoBringsThemBack") {
             let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
             let workspace = try workspace
@@ -293,24 +293,14 @@ extension LibraryE2ETests {
             try await openLibrary(browser, in: window)
             choose(.easels, in: window)
             XCTAssertTrue(driver.pressElement(identifier: "aere.libraryDeleteButton.easels.\(easel.uuidString)", in: window))
-            XCTAssertNotNil(workspace.items[easel], "One press only arms")
-            XCTAssertNotNil(row(.easels, easel, in: window))
-            XCTAssertTrue(driver.pressElement(identifier: "aere.libraryDeleteButton.easels.\(easel.uuidString)", in: window))
             XCTAssertNil(workspace.items[easel])
             XCTAssertNil(row(.easels, easel, in: window))
             XCTAssertEqual(tabCount(.easels, in: window), 0)
 
             choose(.notes, in: window)
             XCTAssertTrue(driver.pressElement(identifier: "aere.libraryDeleteButton.notes.\(note.uuidString)", in: window))
-            // Changing section disarms.
-            choose(.easels, in: window)
-            choose(.notes, in: window)
-            XCTAssertTrue(driver.pressElement(identifier: "aere.libraryDeleteButton.notes.\(note.uuidString)", in: window))
-            XCTAssertNotNil(workspace.items[note], "Disarmed by the section change; this press only armed again")
-            XCTAssertTrue(driver.pressElement(identifier: "aere.libraryDeleteButton.notes.\(note.uuidString)", in: window))
             XCTAssertNil(workspace.items[note])
 
-            XCTAssertTrue(driver.pressElement(identifier: "aere.libraryDeleteButton.notes.\(archivedNote.uuidString)", in: window))
             XCTAssertTrue(driver.pressElement(identifier: "aere.libraryDeleteButton.notes.\(archivedNote.uuidString)", in: window))
             let gone = await waitUntilAsync { await workspace.archivedTabs(for: profileID).allSatisfy { $0.id != archivedNote } }
             XCTAssertTrue(gone, "An archived Note is deleted from the archive")
@@ -367,15 +357,21 @@ extension LibraryE2ETests {
             || workspace.easels.values.contains { !$0.document.clips.isEmpty } }
         XCTAssertTrue(added, "Add to Sketchbook makes or fills a Sketchbook")
 
-        // Delete: armed first, then gone with both files.
+        // Delete: off the list at once, both files stay until the Undo is over.
         try clickRow(.captures, second.id, in: window)
         XCTAssertTrue(driver.pressElement(identifier: "aere.libraryCaptureDeleteButton", in: window))
-        XCTAssertEqual(captureFiles(profileID: profileID).count, 4, "Armed only")
+        XCTAssertNil(row(.captures, second.id, in: window))
+        XCTAssertEqual(tabCount(.captures, in: window), 1)
+        XCTAssertEqual(captureFiles(profileID: profileID).count, 4, "Undo still needs them")
+        try XCTUnwrap(browser.undoToasts.last { $0.itemID == second.id }).onUndo?()
+        let listed = await waitUntil { self.row(.captures, second.id, in: window) != nil }
+        XCTAssertTrue(listed, "Undo lists it again")
+        try clickRow(.captures, second.id, in: window)
         XCTAssertTrue(driver.pressElement(identifier: "aere.libraryCaptureDeleteButton", in: window))
+        workspace.deletions.finishAll()
         let removed = await waitUntil { self.captureFiles(profileID: profileID).count == 2 }
         XCTAssertTrue(removed, "The picture and its sidecar are gone")
         XCTAssertNil(row(.captures, second.id, in: window))
-        XCTAssertEqual(tabCount(.captures, in: window), 1)
     }
 
     // MARK: Downloads

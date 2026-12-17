@@ -386,11 +386,11 @@ final class HistoryE2ETests: AereE2ETestCase {
         card.layoutSubtreeIfNeeded()
         let rows = card.rows
         XCTAssertEqual(rows.count, 4)
-        XCTAssertLessThan(headers[0].frame.minY, rows[0].frame.minY)
-        XCTAssertLessThan(rows[1].frame.minY, headers[1].frame.minY)
-        XCTAssertLessThan(headers[1].frame.minY, rows[2].frame.minY)
-        XCTAssertLessThan(rows[2].frame.minY, headers[2].frame.minY)
-        XCTAssertLessThan(headers[2].frame.minY, rows[3].frame.minY)
+        let list = try XCTUnwrap(rows[0].superview)
+        func top(_ view: NSView) -> CGFloat { view.convert(view.bounds, to: list).minY }
+        let tops = [headers[0], rows[0], rows[1], headers[1], rows[2], headers[2], rows[3]].map(top)
+        XCTAssertEqual(tops, tops.sorted(), "Each day above its rows")
+        XCTAssertEqual(Set(tops).count, tops.count)
         XCTAssertTrue(rows[0].detailLabel.stringValue.hasPrefix("127.0.0.1 · "), rows[0].detailLabel.stringValue)
         XCTAssertEqual(rows[0].accessibilityValue() as? String, pageURL("Quokka Notes").absoluteString)
 
@@ -524,6 +524,90 @@ final class HistoryE2ETests: AereE2ETestCase {
         try await scenario("HistorySmokeE2ETests.testOpeningAndDeletingRowsAndTheListCap") { try await caseOpeningAndDeletingRowsAndTheListCap() }
         try await scenario("AdversarialHistoryE2ETests.testDeletedRowsNeverComeBackAndRapidDeletesAllLand") { try await caseDeletedRowsNeverComeBackAndRapidDeletesAllLand() }
         try await scenario("AdversarialHistoryE2ETests.testReturnRightAfterTypingOpensTheMatchNotTheNewestPage") { try await caseReturnRightAfterTypingOpensTheMatchNotTheNewestPage() }
+    }
+
+    /// (Managing things) The History card: ⌫ on the marked row with Undo that brings it back whole, the menu with the whole
+    /// site, and an answer under way that doesn't bring a deleted page back.
+    func testDeletingAPageOrItsSiteWithUndo() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        ItemUndo.seconds = 1000
+        defer { ItemUndo.seconds = ItemUndo.standardSeconds }
+        let browser = try browser, store = try store, profileID = try profileID
+        let pages = ["https://a.example/1", "https://www.a.example/2", "https://b.example/3", "https://a.example/4"]
+        for (index, address) in pages.enumerated() {
+            for visit in 0...index {
+                store.recordVisit(profileID: profileID, url: URL(string: address)!, title: "Page \(index + 1)",
+                                  at: Date().addingTimeInterval(-Double(600 + index * 60 + visit)))
+            }
+        }
+        let recorded = try await waitForHistoryCount(4)
+        XCTAssertTrue(recorded)
+        let before = try await storedEntries()
+
+        browser.showHistory()
+        let card = try await loadedHistoryCard(in: window)
+        XCTAssertEqual(titles(card), ["Page 1", "Page 2", "Page 3", "Page 4"])
+        let rowMenu = try XCTUnwrap(card.rows[0].contextMenu?())
+        XCTAssertEqual(ItemMenuRule.problems(in: rowMenu, needs: [.delete]), [], "\(rowMenu.items.map(\.title))")
+
+        // ↓ ↓ ⌫: the second one.
+        driver.pressKey("\u{F701}", keyCode: 125, in: window)
+        driver.pressKey("\u{F701}", keyCode: 125, in: window)
+        driver.pressKey("\u{7F}", keyCode: 51, in: window)
+        XCTAssertEqual(titles(card), ["Page 1", "Page 3", "Page 4"])
+        let one = try await waitForHistoryCount(3)
+        XCTAssertTrue(one)
+        XCTAssertEqual(card.list.keyboard?.entryID, "https://b.example/3", "The mark is on the one that took its place")
+        XCTAssertEqual(browser.undoToasts.last?.message, "Deleted “Page 2” from History")
+        try XCTUnwrap(browser.undoToasts.last).onUndo?()
+        let isBack = await waitUntil { self.titles(card) == ["Page 1", "Page 2", "Page 3", "Page 4"] }
+        XCTAssertTrue(isBack, "\(titles(card))")
+        let after = try await storedEntries()
+        XCTAssertEqual(after, before, "Title, visits, time and rank")
+
+        // The whole site, from the menu; Undo with the card closed.
+        let menu = try XCTUnwrap(card.rows[0].contextMenu?())
+        try press("aere.history.menu.deleteSite", in: menu)
+        XCTAssertEqual(titles(card), ["Page 3"], "a.example and its subdomains")
+        let site = try await waitForHistoryCount(1)
+        XCTAssertTrue(site)
+        browser.dismissOverlay()
+        try XCTUnwrap(browser.undoToasts.last).onUndo?()
+        let all = try await waitForHistoryCount(4)
+        XCTAssertTrue(all)
+        let found = await store.searchHistory(profileID: profileID, text: "page")
+        XCTAssertEqual(found.count, 4, "Search finds them again")
+
+        // Clearing beats Undo: the site is forgotten while the Undo is still offered.
+        browser.showHistory()
+        let again = try await loadedHistoryCard(in: window)
+        try press("aere.history.menu.delete", in: try XCTUnwrap(again.rows[0].contextMenu?()))
+        XCTAssertEqual(titles(again), ["Page 2", "Page 3", "Page 4"])
+        await browser.workspace.forgetSite(host: "www.a.example", profileID: profileID)
+        try XCTUnwrap(browser.undoToasts.last).onUndo?()
+        let isSaid = await waitUntil { browser.rootView.pageNotice.message == "Already deleted" }
+        XCTAssertTrue(isSaid)
+        let left = try await storedEntries()
+        XCTAssertEqual(left.map(\.title), ["Page 3"])
+    }
+
+    /// A delete is about the History on screen, not that of the Space the window went to meanwhile.
+    func testADeleteIsAboutTheProfileTheCardShows() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser, store = try store, mine = try profileID
+        let work = try browser.workspace.createProfileWithSpace(name: "Work")
+        let url = try XCTUnwrap(URL(string: "https://a.example/1"))
+        for id in [mine, work.profile.id] { store.recordVisit(profileID: id, url: url, title: "Page", at: Date()) }
+        browser.showHistory()
+        let card = try await loadedHistoryCard(in: window)
+        let hit = try XCTUnwrap(card.rows.first?.hit)
+        browser.switchToSpace(work.space.id)
+        XCTAssertEqual(browser.currentSpace.profileID, work.profile.id)
+        card.onDelete?(hit)
+        let isGone = await waitUntilAsync { await store.historyCount(profileID: mine) == 0 }
+        XCTAssertTrue(isGone)
+        let others = await store.historyCount(profileID: work.profile.id)
+        XCTAssertEqual(others, 1)
     }
 
     // MARK: Card: open, delete, cap, Esc

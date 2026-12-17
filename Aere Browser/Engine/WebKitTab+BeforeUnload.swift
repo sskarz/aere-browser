@@ -28,9 +28,10 @@ import WebKit
 enum LeaveAnswer {
     /// The person chose Leave, or nobody had to be asked (no handler, a hung page).
     case leave
+    /// The person chose Stay, or another question took this one's place unanswered: the page is still there.
     case stay
     /// The tab closed some other way while it was asked (it moved to another profile, an extension or its Space's deletion
-    /// closed it), or the question went with its page. A quit may go on; nobody agreed to anything.
+    /// closed it), or its page crashed. A quit may go on; nobody agreed to anything.
     case gone
 
     var mayGo: Bool { self != .stay }
@@ -189,13 +190,17 @@ extension WebKitTab {
             request.timeout?.cancel()
             request.revealAll()
         }
+        leaveQuestionsShown += 1
+        let question = leaveQuestionsShown
         var prompt: TabPrompt!
         prompt = TabPrompt(kind: .beforeUnload, title: "Leave this page?",
                            message: "Changes you made may not be saved.") { [weak self] leave, _ in
             guard let self else { return completionHandler(leave) }
             self.finishPrompt(prompt)
-            // Without the person's answer (the tab closed, its page crashed) it isn't Stay.
-            let answer: LeaveAnswer = leave ? .leave : self.isClosed || !prompt.wasAnswered ? .gone : .stay
+            // Only a page that is gone (closed, crashed) is past asking. One whose question made room for another card (an
+            // extension's "Open App?", a permission) still holds what was typed.
+            let answer: LeaveAnswer = leave ? .leave : self.isClosed || prompt.wentWithItsPage ? .gone : .stay
+            if leave { self.lastLeave = (question, ProcessInfo.processInfo.systemUptime) }
             if let request, self.pendingCloseRequest === request {
                 self.pendingCloseRequest = nil
                 // No more `webViewDidClose` after Stay; after Leave it still comes and is swallowed (`awaitingTryClose`).
@@ -203,13 +208,12 @@ extension WebKitTab {
                 request.finish(answer)
             }
             // (Decisions 2026-12-13) A quit that joined this question (reload / navigation) goes on after Leave, or when
-            // the question went without the person's answer (the tab closed, its page crashed); only Stay cancels it.
+            // the page went (the tab closed, it crashed); Stay, or another question in its place, cancels it.
             let waiters = self.leaveAnswerWaiters
             self.leaveAnswerWaiters = []
             for waiter in waiters { waiter(answer) }
             completionHandler(leave)
         }
-        leaveQuestionsShown += 1
         present(prompt)
     }
 }
