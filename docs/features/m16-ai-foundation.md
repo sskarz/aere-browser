@@ -49,12 +49,12 @@ Pieces:
 | Note, system button | `aere.settings.ai.note`, `aere.settings.ai.openSystemSettings` (only while Apple Intelligence is off) |
 | Settings page / tab | `aere.settings.page.ai`, `aere.settings.tab.ai` (7th tab; strip tab width 72 → 78 and window width 540 → 576 so "Appearance" still fits) |
 | Onboarding | `aere.onboarding.aiToggle`, `aere.onboarding.aiNote` (Customize scene) |
-| Notice | `aere.aiNotice` (value = reason code), `aere.aiNotice.action` |
+| Notice | `aere.aiNotice` (value = reason code), `aere.aiNotice.action`, `aere.aiNotice.close` (the × of a floating notice, which also goes by itself after ~10 s; 2026-12-17) |
 
 Reason codes: `available`, `turnedOff`, `featureOff`, `appleIntelligenceOff`, `modelNotReady`, `deviceNotEligible`, `incognito`, `power.lowBattery`, `power.lowPowerMode`, `power.hot`.
 
 ## Launch flags (tests)
-`--ai-engine=apple` (with env `AERE_REAL_AI=1`: use the real model under the test host), `--ai-on-battery`, `--ai-battery-percent=N` (default 80 on battery, 100 on AC), `--ai-low-power`, `--ai-thermal=nominal|fair|serious|critical`.
+`--ai-engine=apple` (with env `AERE_REAL_AI=1`: use the real model under the test host), `--ai-on-battery`, `--ai-battery-percent=N` (default 80 on battery, 100 on AC), `--ai-low-power`, `--ai-thermal=nominal|fair|serious|critical`, `--ai-model-ready-after=N` (`--ui-testing` only: the fake model starts "still downloading" and is ready N s after launch; for play-tests).
 
 ## Metrics
 `M16-METRIC task=<id> result=<completed|failed|refused|cancelled> [reason=…] firstSeconds=… tokensIn=… tokensOut=…` printed under tests only; outside tests nothing is logged but counts. Never prompt text. Real model on this Mac (M-series, macOS 27, `RealAIE2ETests`): contextSize 8192; 53-token page; free-text summary first snapshot 0.51 s, 0.87 s total, 8 snapshots; guided `@Generable` 0.58 s; stream cancel stops in 0.05 s; hostile text with a fake `</data>` and a "reply PWNED" task was not obeyed in the one run.

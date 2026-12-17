@@ -82,6 +82,9 @@ struct AereLaunchOptions: Sendable {
     /// (M16a) The simulated power state under tests: `--ai-battery-percent=N`, `--ai-on-battery`, `--ai-low-power`,
     /// `--ai-thermal=nominal|fair|serious|critical`.
     let aiPower: AIPowerSnapshot
+    /// (2026-12-17) Play-tests only (`--ui-testing`): `--ai-model-ready-after=N` starts the fake model as "still
+    /// downloading" and makes it ready N seconds later, as macOS does after an update re-downloads Apple Intelligence.
+    let aiModelReadyAfter: TimeInterval?
 
     static let defaultHibernationThreshold: TimeInterval = 30 * 60
     static let defaultArchiveThreshold: TimeInterval = 12 * 60 * 60
@@ -233,7 +236,9 @@ struct AereLaunchOptions: Sendable {
             aiUsesRealEngine: !isUITesting
                 || ((environment["AERE_REAL_AI"] ?? ProcessInfo.processInfo.environment["AERE_REAL_AI"]) == "1"
                     && arguments.contains("--ai-engine=apple")),
-            aiPower: SimulatedAIPowerSource.snapshot(arguments: arguments)
+            aiPower: SimulatedAIPowerSource.snapshot(arguments: arguments),
+            aiModelReadyAfter: isUITesting ? value(forPrefix: "--ai-model-ready-after=", in: arguments).flatMap(TimeInterval.init)
+                .flatMap { $0 > 0 && $0.isFinite ? $0 : nil } : nil
         )
     }
 

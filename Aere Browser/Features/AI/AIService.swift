@@ -133,9 +133,12 @@ final class AIService {
         // Availability changes (the model finishes downloading, Apple Intelligence is switched on) arrive as events.
         let updates = engine.availabilityUpdates()
         watcher = Task { [weak self] in
-            for await availability in updates {
-                guard let self else { return }
-                self.engineAvailability = availability
+            for await _ in updates {
+                // Read the engine again: a queued event can be older than a refusal's fresh read (`refreshAvailability`).
+                guard let self, let engine = self.builtEngine else { return }
+                let live = engine.availability
+                guard live != self.engineAvailability else { continue }
+                self.engineAvailability = live
                 self.statusMayHaveChanged()
             }
         }
@@ -152,6 +155,11 @@ final class AIService {
             if options.aiUsesRealEngine { return AppleFoundationEngine() }
             let fake = FakeAIEngine()
             FakeTidyResponder.install(on: fake)  // (M16b) the fake's Tidy Tabs answers
+            // `--ai-model-ready-after=N` (play-tests): counted from when the engine is built (launch, under --ui-testing).
+            if let seconds = options.aiModelReadyAfter {
+                fake.availability = .unavailable(.modelNotReady)
+                DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { fake.availability = .available }
+            }
             return fake
         }
         let powerFactory: () -> AIPowerSource = {
@@ -191,6 +199,16 @@ final class AIService {
 
     var powerSnapshot: AIPowerSnapshot { power.snapshot }
 
+    /// (2026-12-17) Reads the model's availability again before saying no. The watcher's events can come late or not at
+    /// all (after a macOS update re-downloads the model), and a stale "still downloading" must never outlive the download.
+    private func refreshAvailability() {
+        guard !isShutDown, let builtEngine else { return }
+        let live = builtEngine.availability
+        guard live != engineAvailability else { return }
+        engineAvailability = live
+        statusMayHaveChanged()
+    }
+
     private func statusMayHaveChanged() {
         NotificationCenter.default.post(name: Self.statusDidChangeNotification, object: self)
     }
@@ -203,6 +221,7 @@ final class AIService {
         guard settings.aiEnabled else { return .unavailable(.turnedOff) }
         guard settings.aiFeatureSwitch(feature) else { return .unavailable(.featureOff) }
         activate()
+        refreshAvailability()
         if case .unavailable(let reason) = engineAvailability { return .unavailable(reason) }
         if let language, !language.isEmpty, !engine.supports(language: language) { return .unsupportedLanguage(language) }
         if let why = AIPolicy.powerRestriction(for: kind ?? feature.kind, power.snapshot) {

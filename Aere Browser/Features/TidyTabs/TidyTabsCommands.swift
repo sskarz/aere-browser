@@ -2,16 +2,17 @@
 //  TidyTabsCommands.swift
 //  Aere Browser
 //
-//  (M16b) Tidy Tabs in a browser window: the broom on the Today header, the command, the working state, cancelling, the
+//  (M16b) Tidy Tabs in a browser window: the Group Tabs button (Sort Lines mark) on the Today header, the command, the working state, cancelling, the
 //  notices and the undo.
 //
-//    aere.tidyTabsButton   the broom on the Today header (hidden in a private window and when Settings ▸ AI turns the
+//    aere.tidyTabsButton   the Group Tabs button (Sort Lines mark) on the Today header (hidden in a private window and when Settings ▸ AI turns the
 //                          feature's switch off)
 //    aere.tidyTabsStatus   "Tidying…" while the model works (its text, "Tidying…", is its accessibility value)
-//    aere.tidyTabsCancel   the × that stops it (so do Esc and pressing the broom's key again)
+//    aere.tidyTabsCancel   the × that stops it (so do Esc and pressing the button's key again)
 //    aere.tidyUndoNotice   "Tidied 9 tabs into 3 folders" for ~10 s, with
 //    aere.tidyUndo         Undo (also Edit ▸ Undo / ⌘Z through the window's undo manager)
-//    aere.aiNotice         when AI can't run (off, no Apple Intelligence, private window, …)
+//    aere.aiNotice         when AI can't run (off, no Apple Intelligence, private window, …); × or ~10 s hides it.
+//                          After "still downloading", a page notice says when Group Tabs works (even after it has gone).
 //
 //  The run: candidates (Today tabs only) → plan (model, off the main actor) → check nothing moved meanwhile → apply (one
 //  Workspace change, exact rollback when it fails) → undo notice. Anything that goes wrong leaves the sidebar as it was.
@@ -47,6 +48,10 @@ final class TidyTabsWindowState {
     static var defaultStrategy: TidyStrategy = .auto
     let undoManager = UndoManager()
     var settingsObserver: NSObjectProtocol?
+    /// (2026-12-17) Armed when Group Tabs was refused because the model was still downloading (or Apple Intelligence was
+    /// off): says "ready" once, when it is, even long after the notice has gone. Cleared then, on the next run, and with
+    /// the window.
+    var readyObserver: NSObjectProtocol?
 
     // Test hooks (reset per window).
     /// Overall time one run may take.
@@ -82,7 +87,7 @@ final class TidyTabsWindowState {
 extension BrowserWindowController {
     // MARK: Button state
 
-    /// The broom shows when Tidy Tabs is switched on and the window isn't private; it turns into "Tidying…" + × while a
+    /// The button shows when Tidy Tabs is switched on and the window isn't private; it turns into "Tidying…" + × while a
     /// run is going.
     func refreshTidyButton() {
         let available = !isIncognito && AereSettings.shared.aiFeatureSwitch(.tidyTabs)
@@ -102,11 +107,37 @@ extension BrowserWindowController {
         cancelTidy()
         if let observer = tidy.settingsObserver { NotificationCenter.default.removeObserver(observer) }
         tidy.settingsObserver = nil
+        stopWatchingForModelReady()
     }
+
+    /// After a "still downloading" refusal: when the model becomes ready (and Group Tabs is still switched on), the notice
+    /// goes if it is still up and a page notice says Group Tabs works now. Once.
+    private func watchUntilModelReady() {
+        stopWatchingForModelReady()
+        let service = AereAppController.shared.aiService
+        tidy.readyObserver = NotificationCenter.default.addObserver(
+            forName: AIService.statusDidChangeNotification, object: service, queue: .main) { [weak self, weak service] _ in
+            MainActor.assumeIsolated {
+                guard let self, let service, self.tidy.readyObserver != nil, service.status == .available,
+                      AereSettings.shared.aiFeatureSwitch(.tidyTabs), !self.isIncognito else { return }
+                self.stopWatchingForModelReady()
+                self.aiNoticeView?.dismiss()
+                self.rootView.pageNotice.show("Apple Intelligence is ready. Group Tabs works now.", kind: .saved)
+            }
+        }
+    }
+
+    func stopWatchingForModelReady() {
+        if let observer = tidy.readyObserver { NotificationCenter.default.removeObserver(observer) }
+        tidy.readyObserver = nil
+    }
+
+    /// True while a "ready" message is owed (test hook).
+    var isWatchingForModelReady: Bool { tidy.readyObserver != nil }
 
     // MARK: Command
 
-    /// The broom, ⌃⌘T, Tools ▸ Tidy Today Tabs and the Command Bar. Pressing it again while a run is going cancels it.
+    /// The button, ⌃⌘T, Tools ▸ Tidy Today Tabs and the Command Bar. Pressing it again while a run is going cancels it.
     func tidyToday() {
         commandBar.dismiss()
         if tidy.isRunning {
@@ -114,6 +145,7 @@ extension BrowserWindowController {
             return
         }
         hideTidyNotices()
+        stopWatchingForModelReady()
         let service = AereAppController.shared.aiService
         if let failure = service.refusal(for: .tidyTabs, isIncognito: isIncognito) {
             tidy.finish(.refused(AIService.code(failure)))
@@ -153,7 +185,7 @@ extension BrowserWindowController {
         }
     }
 
-    /// Esc, × or the broom's key while a run is going.
+    /// Esc, × or the button's key while a run is going.
     func cancelTidy() {
         guard tidy.isRunning else { return }
         tidy.token += 1
@@ -302,6 +334,9 @@ extension BrowserWindowController {
 
     private func showAINotice(_ failure: AIFailure) {
         presentAINotice(for: failure, fallback: "Group Tabs isn't available right now.", anchor: cardRectInRoot())
+        if case .unavailable(let reason) = failure, reason == .modelNotReady || reason == .appleIntelligenceOff {
+            watchUntilModelReady()
+        }
     }
 }
 
