@@ -226,6 +226,10 @@ extension SpaceSwitchE2ETests {
         workspace.setSelectedItem(easel.id, in: all[1])
         browser.warmNeighboursNow()
         assertNoPopIn(try await popInCheck(browser, window, to: all[1], "easel"), "Sketchbook")
+        // (2026-12-17) From a Sketchbook to the empty Space: the start page sits unseen under the canvas, and comes in
+        // with the slide (it used to be left there, and showed only after landing).
+        assertNoPopIn(try await popInCheck(browser, window, to: empty, "easel-to-empty"), "Sketchbook to empty Space")
+        XCTAssertGreaterThan(browser.rootView.container.spacePreviewsBorrowed, 0)
         browser.switchToSpace(all[0].id)
         let note = try XCTUnwrap(workspace.newNote(in: all[1]))
         workspace.setSelectedItem(note.id, in: all[1])

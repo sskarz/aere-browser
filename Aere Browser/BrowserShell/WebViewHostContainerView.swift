@@ -271,7 +271,7 @@ final class WebViewHostContainerView: NSView {
                 spacePreviewSplitWebViews.append(web)
             }
             spacePreviewSplitsBegun += 1
-        } else if let restView, restView.superview == nil {
+        } else if let restView, restView.superview == nil || restView.superview === primaryPane {
             // (2026-12-17, no pop-in) A target that isn't a page shows what it shows at rest (its Sketchbook's canvas, its
             // note, the start page): the window's own view for it, borrowed while nothing shows it, comes in with the push
             // and moves into the card when the slide lands (the same view: nothing new is built, nothing is drawn twice).
@@ -322,8 +322,12 @@ final class WebViewHostContainerView: NSView {
     /// The start page for the push to an empty Space; nil while the card shows it. `creating`: build it if it never was
     /// (neighbour warming does, for an empty Space beside this one; a window that never goes near one never builds it).
     func startPageForPush(creating: Bool) -> NSView? {
-        let page = creating ? primaryPane.makePlaceholderIfNeeded() : primaryPane.placeholder
-        return page?.superview == nil ? page : nil
+        guard let page = creating ? primaryPane.makePlaceholderIfNeeded() : primaryPane.placeholder else { return nil }
+        if page.superview == nil { return page }
+        // (2026-12-17) Under a Sketchbook, a note or a chat (or with a Split View in front) the primary pane keeps it
+        // attached though nothing shows it: it can come in with the push, and landing puts it back.
+        if page.superview === primaryPane, hostedEasel != nil || primaryPane.isHidden { return page }
+        return nil
     }
 
     /// (2026-12-17) The size of what the push brings in (the card's content).
