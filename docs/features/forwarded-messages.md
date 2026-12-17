@@ -36,4 +36,4 @@ No embedded resource (its title would be dropped). `read_thread` shows the forwa
 
 ## Trust
 
-A forwarded message counts as the person writing (`latestMessageIsThePersons`), so "Always allow in this project" is offered and the agent-exchange limit resets, because the rules above make sure it is their newest word to that thread, sent once. When "Always allow" is held back, the permission card says why ("Asked after a message from the coordinator, not you, …").
+A forwarded message counts as the person writing in that thread (`latestMessageIsThePersons`), so "Always allow in this project" is offered, because the rules above make sure it is their newest word to that thread, sent once. The limit on messages between agents was already reset when they wrote it in the coordinator chat; the forward doesn't reset it again. When "Always allow" is held back, the permission card says why ("Asked after a message from the coordinator, not you, …").
