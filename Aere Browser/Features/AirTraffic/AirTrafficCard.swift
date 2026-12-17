@@ -38,6 +38,7 @@ final class ATCRuleRowView: FlippedView {
         setAccessibilityRole(.group)
         setAccessibilityValue(rule.isEnabled ? "on" : "off")
         moveUpButton.isEnabled = index > 0
+        deleteButton.removesAtOnce = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }

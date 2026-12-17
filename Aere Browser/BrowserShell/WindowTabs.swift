@@ -16,7 +16,7 @@ protocol WindowTabsHost: AnyObject {
     /// Select an item ⇧⌘T brought back, and show it.
     func windowTabs(_ tabs: WindowTabs, showReopened itemID: UUID)
     /// ⇧⌘T is about to bring a deleted folder back.
-    func windowTabsWillRestoreFolder(_ tabs: WindowTabs)
+    func windowTabs(_ tabs: WindowTabs, willRestoreFolder id: UUID)
     /// `closedItems` changed (the menu's Reopen Closed Item).
     func windowTabsClosedItemsDidChange(_ tabs: WindowTabs)
 }
@@ -344,7 +344,7 @@ final class WindowTabs {
         case .archivedNote(let id):
             return await restoreClosed(id) { await self.workspace.restoreArchivedNote(id, into: $0) }
         case .folder(let deleted):
-            host?.windowTabsWillRestoreFolder(self)
+            host?.windowTabs(self, willRestoreFolder: deleted.id)
             return await workspace.restoreFolder(deleted) != nil
         case .pinnedEasel(let id), .pinnedNote(let id):
             let kind: SidebarItemKind

@@ -5574,3 +5574,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `InkFeedLayer` (new), `AgentPaneWorkingView`, `ArtifactTrailView`, `ProjectThreadsRowView.styleGlyph`.
 - **Fix / Mitigation:** "Paper Feed": the pen stays at the right and only moves up and down; the line slides left through a fixed fade mask. The writing is periodic (8.8 s, eight strokes with a slight drift), so sliding one long path by exactly one period lands on the same frame. Lesson: for an endless indicator, make the motion periodic and translate it, rather than replaying a one-shot animation.
 - **Verification:** `InkFeedLayerUnitTests`; mockup videos in the project's ink-trail-loop folder.
+
+### 2222. Things could be made but not removed (2026-12-16)
+- **Area:** Whole app, design process
+- **Symptom:** Reading List pages had no screen, a visit couldn't be deleted in the Library, an agent couldn't be disconnected, passwords couldn't be edited, and notes were deleted at once with no Undo. An audit of about 60 kinds of item found a gap in most of them (`docs/design/managing-things-audit.md`).
+- **Root Cause:** Each feature was reviewed and tested by itself, for what it does. Nothing listed what every item needs (find, open, rename, close, remove, undo), so nobody saw that a piece was missing, and each feature wrote its own menu, its own "press twice" and its own toast.
+- **Files / Symbols:** `ManagedItems`, `ItemMenu`, `ItemMenuRule`, `ItemRowKeys` (`Design/`); `tools/check-managed-items.sh`.
+- **Fix / Mitigation:** The rule is written down (`docs/design/managing-things.md`) and every item is in `ManagedItems` with its open gaps. `tools/unit.sh` fails on a table, sidebar row kind, Library section or list row that isn't there, and the list of open gaps can only shrink. The gaps themselves are fixed in the next parts. Lesson: when the same thing is missing in many features, write the list of what each needs and let a check compare it with the source.
+- **Verification:** `ManagedItemsUnitTests`, `ManagedItemsE2ETests.testSidebarMenusFollowTheRule`, `tools/check-managed-items.sh --self-test`.

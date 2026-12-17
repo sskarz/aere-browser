@@ -59,7 +59,7 @@ Two new `TabEngine` requirements, implemented on the profile's cached `WKWebsite
 ### Forget This Site (`PageTools/PageToolCards.swift`, `SitePermissionsCard`)
 
 - `aere.siteForgetButton` at the bottom of the site settings card, hidden in incognito windows.
-- The first press arms it ("Forget history and data?", accessibility value `armed`); the second closes the card and runs `Workspace.forgetSite(host:profileID:)` (`isForgettingSite` while it runs).
+- It asks first (`ItemDeleteConfirm`, `aere.siteForgetAsk`: what goes and what stays); Forget closes the card and runs `Workspace.forgetSite(host:profileID:)` (`isForgettingSite` while it runs).
 - It does not touch the site's remembered zoom and permissions (they have their own Reset / Revoke buttons in the same card) or its favicon.
 
 ### Entry points
@@ -93,8 +93,8 @@ Two new `TabEngine` requirements, implemented on the profile's cached `WKWebsite
 | `testSiteOfHostOnTrickyInputs` | `site(ofHost:)` on trailing dots, case, `co.uk` / `com.au`, empty, dots only, IPv4, IPv6 with and without brackets; `host(of:isWithin:)` on look-alikes, credentials, paths and `file:` URLs. |
 | `testClearingInOneWindowWhileAnotherShowsHistoryAndIncognitoStaysOut` | Clear in one window while another shows History; incognito ⌘Y ×3, both commands and a direct workspace clear. |
 | `testAfterAClearNewHistoryIsSearchableAndDeletionsHoldAcrossRelaunches` | Clear all, relaunch, new visits indexed, cleared ones not, × + relaunch, fresh row on revisit. |
-| `testKeyboardEscFocusAndTheForgetButtonResets` | Tab never moves focus into the page under the card, Esc returns focus to the page, Esc on both clear-card paths, Forget's armed state resets on reopen and fits in the card. |
-| `testCardsFitASmallWindowAndTheLastRowIsReachableInLightAndDark` | 240 pages at 560 × 420 in Light and Dark: cards inside the window, no truncated labels or clipped buttons, scroll to row 200 and click it, armed Forget; snapshots `m12a-qa-*`. |
+| `testKeyboardEscFocusAndTheForgetButtonResets` | Tab never moves focus into the page under the card, Esc returns focus to the page, Esc on both clear-card paths, Forget's question goes when the card closes, and reopening starts without one. |
+| `testCardsFitASmallWindowAndTheLastRowIsReachableInLightAndDark` | 240 pages at 560 × 420 in Light and Dark: cards inside the window, no truncated labels or clipped buttons, scroll to row 200 and click it, the Forget button; snapshots `m12a-qa-*`. |
 
 ### Tests (`Aere BrowserE2ETests/Smoke/HistorySmokeE2ETests.swift`, 9)
 
@@ -432,7 +432,7 @@ Per row:
   - Asks LocalAuthentication `.deviceOwnerAuthentication` (Touch ID or the login password) with the reason "copy the password for `<host>`".
   - Once confirmed, the card stays unlocked for 5 minutes (`PasswordsCard.unlockDuration`). Closing and reopening the card asks again.
   - If denied, nothing is copied and the status reads "Couldn't confirm it's you, so nothing was copied."
-- **Delete** (`aere.passwordDelete.<n>`): the first press arms it (the row reads "Press × again to delete this password" in red, and the button's value is "armed"); the second press deletes.
+- **Delete** (`aere.passwordDelete.<n>`): asks first (`ItemDeleteConfirm`, `aere.passwordDeleteAsk`: whose password, on which site).
 
 Pasteboard (`PasswordPasteboard`):
 - A copied password is written with the concealed type `org.nspasteboard.ConcealedType`, so clipboard managers skip it.
@@ -1092,7 +1092,7 @@ Only `<input type=text|email|tel>`, `<textarea>` and single `<select>` elements 
 - **Opening it:** Tools ▸ Addresses… or the Command Bar's "Addresses" (keywords "addresses", "saved addresses", "address book", "shipping address", "billing address", "autofill", "edit addresses"). It is not one of `pageCommands`, so incognito windows don't offer it. An incognito request is refused with a beep (`refusedAddressRequests`).
 - **List:**
   - Rows `aere.addressRow.<n>` show the name (or organisation), with "street, city, country" under it.
-  - Each row has an edit button (pen, `aere.addressEdit.<n>`) and a delete button (`aere.addressDelete.<n>`). The first press arms it (accessibility value "armed") and the second deletes; any other action disarms it.
+  - Each row has an edit button (pen, `aere.addressEdit.<n>`) and a delete button (`aere.addressDelete.<n>`). Deleting is instant, with the 8 s Undo toast; right-click has Edit… and Delete.
   - Below the list: Add Address (`aere.addressAddButton`), the empty label `aere.addressesEmptyLabel`, and the status `aere.addressesStatus`, which sits on the buttons' row.
 - **Editor** (`aere.addressEditor`, titled `aere.addressEditorTitle` "New address" / "Edit address"):
   - Fields in a two-column grid: `aere.addressField.{name, organization, line1, line2, city, region, postalCode, country, phone, email}`.

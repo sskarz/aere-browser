@@ -12,9 +12,7 @@ extension BrowserWindowController {
     /// (Tests) Answers the delete question instead of showing it.
     static var testArtifactDeleteAnswer: Bool?
     /// (Tests) The last delete question.
-    static var lastArtifactDeleteConfirm: ArtifactDeleteConfirm?
-    /// The Undo toast on screen.
-    static weak var artifactDeletedToast: ArtifactDeletedToast?
+    static var lastArtifactDeleteConfirm: ItemDeleteConfirm?
 
     /// A chat fills the window, so an artifact can show beside it.
     var showsArtifactsBesideChat: Bool {
@@ -102,7 +100,7 @@ extension BrowserWindowController {
     /// Asks in place ("Delete a4 and its 3 versions?"), hides it, and deletes it after the 8 s Undo.
     func deleteArtifactAsking(_ id: UUID, at place: NSRect? = nil) {
         guard let artifact = artifactForWindow(id) else { return }
-        let confirm = ArtifactDeleteConfirm(question: ArtifactDeleteConfirm.question(artifact))
+        let confirm = ItemDeleteConfirm(question: ArtifactDeletion.question(artifact), identifier: "aere.artifactDelete")
         confirm.onDelete = { [weak self] in self?.deleteArtifact(artifact) }
         Self.lastArtifactDeleteConfirm = confirm
         if let answer = Self.testArtifactDeleteAnswer {
@@ -125,14 +123,6 @@ extension BrowserWindowController {
 
     private func deleteArtifact(_ artifact: AereArtifact) {
         ArtifactDeletion.begin(artifact.id, in: window)
-        Self.artifactDeletedToast?.removeFromSuperview()
-        let toast = ArtifactDeletedToast()
-        toast.onUndo = { [weak toast] in
-            toast?.removeFromSuperview()
-            ArtifactDeletion.undo(artifact.id)
-        }
-        toast.present("Deleted \(artifact.title)", seconds: ArtifactDeletion.undoSeconds, in: rootView,
-                      anchor: rootView.container.convert(rootView.container.cardRect, to: rootView))
-        Self.artifactDeletedToast = toast
+        showUndoToast("Deleted \(artifact.title)", identifier: "aere.artifactDeletedToast") { ArtifactDeletion.undo(artifact.id) }
     }
 }

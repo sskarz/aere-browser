@@ -168,6 +168,30 @@ final class BrowserWindow: NSWindow {
         super.sendEvent(event)
     }
 
+    private var isDroppingClick = false
+    /// The last press answered a delete question: the rest of a double-click there is dropped too.
+    private var questionTookPress = false
+
+    /// (Managing things) The second click of a double-click on a button that removes at once (`removesAtOnce`), and the
+    /// click beside a delete question that closes it: true, and nothing sees it, neither its press nor its release.
+    private func dropsClick(_ event: NSEvent) -> Bool {
+        switch event.type {
+        case .leftMouseDown:
+            questionTookPress = ItemDeleteConfirm.takesClick(event, in: self) || (questionTookPress && event.clickCount > 1)
+            isDroppingClick = questionTookPress
+            if isDroppingClick { return true }
+            guard event.clickCount > 1, let content = contentView else { return false }
+            let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+            isDroppingClick = (content.hitTest(point) as? ScribbleDrawnButton)?.removesAtOnce == true
+            return isDroppingClick
+        case .leftMouseDragged, .leftMouseUp:
+            defer { if event.type == .leftMouseUp { isDroppingClick = false } }
+            return isDroppingClick
+        default:
+            return false
+        }
+    }
+
     override func sendEvent(_ event: NSEvent) {
         if event.type == .flagsChanged { tabSwitcherFlagsHandler?(event.modifierFlags) }
         if event.type == .keyDown, tabSwitcherKeyHandler?(event) == true { return }
@@ -181,6 +205,7 @@ final class BrowserWindow: NSWindow {
                 return
             }
         }
+        if dropsClick(event) { return }
         if event.type == .leftMouseDown || event.type == .rightMouseDown { mouseDownObserver?(event) }
         if event.type == .keyDown, event.keyCode == 53,
            event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,

@@ -213,14 +213,21 @@ final class ProfilesE2ETests: AereE2ETestCase {
         XCTAssertTrue(onDisk.contains(studioStoreID))
         XCTAssertTrue(driver.pressElement(identifier: "aere.spaceButton.Home", in: window))
 
-        // Delete (asks once more), which releases its tabs and removes its data store.
+        // Delete (asks first), which releases its tabs and removes its data store.
         XCTAssertTrue(openProfileSwitcher(in: window))
         XCTAssertTrue(driver.pressElement(identifier: "aere.manageProfilesButton", in: window))
         XCTAssertTrue(driver.pressElement(identifier: "aere.deleteProfileButton.Studio", in: window))
-        XCTAssertEqual(driver.findView(identifier: "aere.deleteProfileButton.Studio", in: window)?.accessibilityValue() as? String,
-                       "armed")
-        XCTAssertNotNil(workspace.profile(named: "Studio"), "First press only arms the button")
+        let ask = try XCTUnwrap(ItemDeleteConfirm.last)
+        XCTAssertTrue(ask.questionLabel.stringValue.hasPrefix("Delete the profile “Studio”? Everything in it goes for good, including its Space with its tabs, "), ask.questionLabel.stringValue)
+        let needed = ask.questionLabel.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: ask.questionLabel.frame.width, height: 1000)).height ?? 0
+        XCTAssertGreaterThanOrEqual(ask.questionLabel.frame.height, needed, "The whole question is shown")
+        XCTAssertLessThan(ask.questionLabel.frame.maxY, ask.deleteButton.frame.minY)
+        // (In its popover, Esc is the question's own: passed on, it would close the card under it.)
+        ask.view.cancelOperation(nil)
+        ask.confirm()
+        XCTAssertNotNil(workspace.profile(named: "Studio"), "Cancel deletes nothing")
         XCTAssertTrue(driver.pressElement(identifier: "aere.deleteProfileButton.Studio", in: window))
+        ItemDeleteConfirm.last?.confirm()
         XCTAssertNil(workspace.profile(named: "Studio"))
         XCTAssertNil(driver.findView(identifier: "aere.profileRow.Studio", in: window))
         XCTAssertFalse(workspace.spaces.contains { $0.profileID == studio.id }, "Its Spaces go with it")

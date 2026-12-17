@@ -115,9 +115,9 @@ final class ArtifactViewerUnitTests: AereUnitTestCase {
 
     func testDeleteHidesThenUndoOrGone() async throws {
         let artifact = try await make()
-        XCTAssertEqual(ArtifactDeleteConfirm.question(artifact), "Delete a1 · Pricing page?")
+        XCTAssertEqual(ArtifactDeletion.question(artifact), "Delete a1 · Pricing page?")
         try await update(artifact.id, "<h1>Two</h1>")
-        XCTAssertEqual(ArtifactDeleteConfirm.question(artifact), "Delete a1 and its 2 versions?")
+        XCTAssertEqual(ArtifactDeletion.question(artifact), "Delete a1 and its 2 versions?")
         let view = viewer()
         view.show(artifact.id)
         ArtifactDeletion.begin(artifact.id, in: nil)
@@ -127,7 +127,7 @@ final class ArtifactViewerUnitTests: AereUnitTestCase {
         XCTAssertTrue(ArtifactDeletion.undo(artifact.id))
         XCTAssertEqual(view.version, 2, "Undo shows it again")
 
-        ArtifactDeletion.undoSeconds = 0.05
+        ItemUndo.seconds = 0.05
         ArtifactDeletion.begin(artifact.id, in: nil)
         for _ in 0..<200 where AereArtifacts.all[artifact.id] != nil { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertNil(AereArtifacts.all[artifact.id])

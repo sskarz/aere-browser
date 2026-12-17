@@ -60,8 +60,8 @@ Zen (Firefox) lets you right-click an extension's toolbar button and choose Mana
   - Manage Extensions… (`aere.menu.manageExtensions`);
   - Disable Extension (`aere.menu.disableExtension`), not in incognito;
   - Remove Extension… (`aere.menu.removeExtension`), not in incognito.
-- **Remove confirmation.** Remove… opens `ExtensionRemoveCard` (`aere.extensionRemoveCard`), titled "Remove Extension?". It explains that the extension's data is deleted. Its buttons are Remove (`aere.extensionRemoveConfirm`) and Cancel (`aere.extensionRemoveCancel`). Removal goes through the existing `ExtensionRegistry` path (files and storage deleted, #1043).
-- **Extensions card.** Each row's tiny × is now a labelled "Remove" button (`aere.extensionRemove.<id>`, at least 78 pt wide). It takes two presses: the first press turns it into "Remove?" (accessibility value `armed`), and the second press removes.
+- **Remove confirmation.** Remove… asks in place (`ItemDeleteConfirm`, `aere.extensionRemoveAsk`, since 2026-12-16; before, a card of its own): the extension goes, with its settings and data in this profile. Removal goes through the existing `ExtensionRegistry.remove`.
+- **Extensions card.** Each row's tiny × is now a labelled "Remove…" button (`aere.extensionRemove.<id>`, at least 78 pt wide), which asks the same question at the button.
 - **Settings ▸ Browsing.** A new "Manage Extensions…" button (`aere.settings.manageExtensionsButton`) with the note "Turn extensions on or off, or remove them." It calls `AereAppController.showExtensionsManager()`. That opens the Extensions card in the front non-incognito window, or in a new window if there is none. It brings that window forward, except under the test host.
 - **Not built.** There is no full Extensions page inside Settings. The card is still where the list lives, as before.
 
@@ -106,7 +106,7 @@ On an ordinary page the pill now shows the lock and one glyph. `updateToolInsets
   - a pinch after a scroll `.mayBegin` resizes, and so does a pinch addressed to the panel;
   - Minimize keeps the video playing; × pauses it;
   - the top buttons are at least 24 pt, in order, with no overlap and the right tooltips.
-- `ExtensionsE2ETests.testToolbarMenuAndSettingsRemoveExtensions`: menu ids, Disable / re-enable, Remove… Cancel and Confirm (files deleted), Manage, the Settings button, and the card's two-press Remove.
+- `ExtensionsE2ETests.testToolbarMenuAndSettingsRemoveExtensions`: menu ids, Disable / re-enable, Remove… Cancel and Confirm (files deleted), Manage, the Settings button, and the card's Remove, which asks too.
 - `EaselsE2ETests.testAddToEaselAndBoostLiveInRightClickMenusNotThePill` (`EaselsE2ETests+AddToEaselMenus.swift`): no clip or bolt glyph in the pill; page menu → New Easel; row menu → the existing Easel; Boost This Site… opens the Boosts card.
 
 **Changed:**
