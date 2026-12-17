@@ -317,4 +317,19 @@ final class AgentSignInUnitTests: AereUnitTestCase {
             XCTAssertFalse(AgentSignInSheetController.intro(kind).lowercased().contains("terminal"), "\(kind)")
         }
     }
+
+    /// What agy 1.5.29 really lists (2026-12-16): its Gemini Enterprise way opens no page and fails without a Google Cloud
+    /// project, so it is a button only when the environment names one.
+    func testAntigravitysCloudProjectMethodNeedsAProject() {
+        let google = AgentSignInMethod(id: "oauth-personal", name: "Continue with Google", detail: "Log in with your Google account", kind: .agent)
+        let cloud = AgentSignInMethod(id: "agent-platform", name: "Gemini Enterprise Agent Platform",
+                                      detail: "Use Gemini Enterprise Agent Platform (formerly Vertex AI) with Application Default Credentials",
+                                      kind: .agent)
+        XCTAssertEqual(AgentSignInSheetController.usable([google, cloud]).map(\.id), ["oauth-personal"])
+        XCTAssertEqual(AgentSignInSheetController.usable([google, cloud], environment: ["GOOGLE_CLOUD_PROJECT": ""]).map(\.id), ["oauth-personal"])
+        XCTAssertEqual(AgentSignInSheetController.usable([google, cloud], environment: ["GOOGLE_CLOUD_PROJECT": "mine"]).map(\.id),
+                       ["oauth-personal", "agent-platform"])
+        XCTAssertEqual(AgentSignInSheetController.title(for: cloud, kind: .antigravity), "Gemini Enterprise Agent Platform",
+                       "a note inside the sentence isn't part of the button")
+    }
 }

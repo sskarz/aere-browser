@@ -8,7 +8,7 @@
 //
 //  The sheet (`aere.agentSignIn`, 420 pt, mockup /agent-sign-in/signin-*.png) goes through four stages, its accessibility
 //  value says which: `asking` ("Asking Antigravity how it signs in…"), `choose` (one button per way the agent offers,
-//  `aere.agentSignIn.method.<n>`, the first one primary), `waiting` ("Finish signing in in your browser", the agent's
+//  `aere.agentSignIn.method.<n>`, the first one primary), `waiting` ("Finish in your browser", the agent's
 //  one-time code when it printed one (`aere.agentSignIn.code`), "Open the sign-in page" (`aere.agentSignIn.openAgain`)
 //  once the address is known, and a "Paste a code" box (`aere.agentSignIn.paste` + `aere.agentSignIn.sendCode`) when the
 //  sign-in may give one), then `done` ("You're signed in", the account when the agent says it, `aere.agentSignIn.account`,
@@ -40,8 +40,9 @@ nonisolated enum AgentSignInRoute: Sendable {
 
 @MainActor
 final class AgentSignInSheetController: NSObject {
-    /// The sheet that is open (at most one), for tests and so a second press doesn't stack another.
-    private(set) static weak var current: AgentSignInSheetController?
+    /// The sheet that is open (at most one), so a second press doesn't stack another (and for tests). This is also what
+    /// keeps the controller alive while its sheet is open (its view and tasks hold it weakly); `finish` lets it go.
+    private(set) static var current: AgentSignInSheetController?
     /// (Tests) Addresses the sheet asked to open; in tests nothing is opened in a real browser.
     private(set) static var openedURLs: [URL] = []
     static func resetForTests() { openedURLs = [] }
@@ -110,9 +111,13 @@ final class AgentSignInSheetController: NSObject {
     /// Opens the sheet on `window` for `kind`; `done(signedIn)` when it closes. A sheet already open is brought forward.
     @discardableResult
     static func present(_ kind: AgentPaneAgentKind, in window: NSWindow, done: @escaping (Bool) -> Void) -> AgentSignInSheetController {
-        if let current, current.panel != nil {
-            current.panel?.makeKeyAndOrderFront(nil)
-            return current
+        if let current {
+            if let panel = current.panel, panel.sheetParent != nil {
+                panel.makeKeyAndOrderFront(nil)
+                return current
+            }
+            // Its Settings window closed under it: end that sign-in before starting another.
+            current.finish(signedIn: false)
         }
         let controller = AgentSignInSheetController(kind: kind)
         controller.begin(in: window, done: done)
@@ -168,7 +173,7 @@ final class AgentSignInSheetController: NSObject {
                 let offer = try await AgentACPSignIn.offer(launch: launch)
                 guard !Task.isCancelled else { return }
                 reportsAccount = offer.reportsAccount
-                let methods = Self.usable(offer.methods)
+                let methods = Self.usable(offer.methods, environment: launch.environment)
                 guard !methods.isEmpty else {
                     stage = .failed("\(agentName) didn't offer a way to sign in from Aere. Update it, then try again.")
                     return
@@ -206,9 +211,12 @@ final class AgentSignInSheetController: NSObject {
         }
     }
 
-    /// The methods worth a button: no API-key methods, ways that paste a code last.
-    static func usable(_ methods: [AgentSignInMethod]) -> [AgentSignInMethod] {
-        let kept = methods.filter { !$0.isKeyMethod }
+    /// The methods worth a button: no API-key methods, ways that paste a code last. Antigravity's Gemini Enterprise
+    /// method opens no page: it needs a Google Cloud project and credentials already on this Mac, and fails at once
+    /// without them (agy 1.5.29), so it is offered only when the person's environment names a project.
+    static func usable(_ methods: [AgentSignInMethod], environment: [String: String] = [:]) -> [AgentSignInMethod] {
+        let hasCloudProject = !(environment["GOOGLE_CLOUD_PROJECT"] ?? "").isEmpty
+        let kept = methods.filter { !$0.isKeyMethod && ($0.id != "agent-platform" || hasCloudProject) }
         let byCode = kept.filter { isPasteCode($0) }
         return kept.filter { !isPasteCode($0) } + byCode
     }
@@ -225,8 +233,9 @@ final class AgentSignInSheetController: NSObject {
         if isPasteCode(method) { return "Sign in with a code instead" }
         let detail = method.detail.flatMap { detail -> String? in
             // "Use Anthropic Console (API usage billing)" → "API usage billing".
-            guard let open = detail.firstIndex(of: "("), let close = detail.lastIndex(of: ")"), open < close else { return nil }
-            let inside = detail[detail.index(after: open)..<close].trimmingCharacters(in: .whitespaces)
+            // Only a note that ends the description ("… (formerly Vertex AI) with …" is part of a sentence).
+            guard detail.hasSuffix(")"), let open = detail.firstIndex(of: "(") else { return nil }
+            let inside = detail[detail.index(after: open)..<detail.index(before: detail.endIndex)].trimmingCharacters(in: .whitespaces)
             return inside.isEmpty || inside.count > 40 ? nil : inside
         }
         return detail.map { "\(method.name) · \($0)" } ?? method.name
@@ -283,7 +292,7 @@ final class AgentSignInSheetController: NSObject {
 
     /// The agent signs in by itself (`authenticate`): it opens its own page in the browser.
     private func runAgentMethod(_ method: AgentSignInMethod, launch: AgentChatLaunch) {
-        stage = .waiting(Waiting(text: "Finish signing in in your browser. \(agentName) opened its sign-in page.", hint: browserHint))
+        stage = .waiting(Waiting(text: "\(agentName) opened its sign-in page in your browser. Sign in there, then come back.", hint: browserHint))
         task = Task { [weak self] in
             do {
                 try await AgentACPSignIn.authenticate(launch: launch, methodID: method.id)
@@ -298,7 +307,7 @@ final class AgentSignInSheetController: NSObject {
     private func runCommand(executable: URL, arguments: [String], launch: AgentChatLaunch) {
         let command = AgentLoginCommand(executable: executable, arguments: arguments, base: launch)
         self.command = command
-        stage = .waiting(Waiting(text: "Finish signing in in your browser. If it didn't open by itself, press Open the sign-in page.",
+        stage = .waiting(Waiting(text: "Sign in on the page in your browser, then come back. If it didn't open by itself, press Open the sign-in page.",
                                  hint: browserHint, acceptsPaste: true))
         do {
             try command.start()
@@ -332,7 +341,7 @@ final class AgentSignInSheetController: NSObject {
     }
 
     private func runCodex(_ launch: AgentChatLaunch) {
-        stage = .waiting(Waiting(text: "Finish signing in with ChatGPT in your browser."))
+        stage = .waiting(Waiting(text: "Sign in with ChatGPT in your browser, then come back."))
         task = Task { [weak self] in
             do {
                 let account = try await CodexAccount.signInWithChatGPT(launch: launch, openURL: { url in
@@ -355,7 +364,7 @@ final class AgentSignInSheetController: NSObject {
                 guard let self, !Task.isCancelled else { return }
                 self.openCodeAttempt = attempt
                 Self.open(attempt.url)
-                self.stage = .waiting(Waiting(text: "Finish signing in in your browser.",
+                self.stage = .waiting(Waiting(text: "Sign in on the page in your browser, then come back.",
                                               hint: attempt.instructions.isEmpty ? nil : attempt.instructions,
                                               code: AgentLoginCommand.code(in: attempt.instructions), address: attempt.url,
                                               acceptsPaste: attempt.mode == .code || attempt.acceptsPaste))
@@ -531,9 +540,9 @@ final class AgentSignInSheetView: FlippedDrawnView, NSTextFieldDelegate {
         codeLabel.alignment = .center
         codeLabel.isSelectable = true
         AgentsLayout.wrap(trustLabel)
-        trustLabel.stringValue = "You sign in on the provider's own page. \(AereAgent(kind: kind).displayName) keeps the sign-in; Aere never sees your password."
+        trustLabel.stringValue = "You sign in on the provider's own page. \(AereAgent(kind: kind).displayName) keeps you signed in; Aere never sees your password."
         ScribbleLabels.identify(trustLabel, "aere.agentSignIn.trust")
-        ScribbleLabels.makePlain(pasteField, font: AereTheme.nsBodyFont(size: 13), multiline: false, placeholder: "Paste a code here if the page gave you one")
+        ScribbleLabels.makePlain(pasteField, font: AereTheme.nsBodyFont(size: 13), multiline: false, placeholder: "Got a code? Paste it here")
         ScribbleLabels.identify(pasteField, "aere.agentSignIn.paste", label: "Code from the sign-in page")
         pasteField.delegate = self
         pasteField.target = self
