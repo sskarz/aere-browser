@@ -300,7 +300,10 @@ final class AgentConnector: AgentConnecting {
         }
     }
 
-    func hasSkill(for target: AgentConnectTarget) async -> Bool {
+    func hasSkill(for target: AgentConnectTarget) async -> Bool { hasSkillNow(for: target) }
+
+    /// `hasSkill`, answered at once (two small file checks; `AgentToolRoute` asks when a chat's MCP server starts).
+    func hasSkillNow(for target: AgentConnectTarget) -> Bool {
         guard let relative = Self.skillFolder(for: target) else { return false }
         let folder = home.appendingPathComponent(relative, isDirectory: true)
         guard AgentConnectFiles.exists(folder.appendingPathComponent("SKILL.md")),
@@ -312,7 +315,7 @@ final class AgentConnector: AgentConnecting {
     }
 
     /// The registered key in the `aere` wrapper of a skill folder, or nil (no wrapper, or a key Aere doesn't know).
-    private static func wrapperEntry(_ folder: URL) -> AgentClientTokens.Entry? {
+    static func wrapperEntry(_ folder: URL) -> AgentClientTokens.Entry? {
         wrapperToken(folder).flatMap { AgentClientTokens.shared.entry(forToken: $0) }
     }
 

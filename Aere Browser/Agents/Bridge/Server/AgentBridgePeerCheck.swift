@@ -169,7 +169,8 @@ nonisolated struct AgentBridgeCaller: Equatable, Sendable {
 /// (2026-12-14, chat UI while agents work) The programs that used each bridge session (command line or MCP): the
 /// calling helper's parent and every process above it. An Agent pane chat's own agent that drives the browser through
 /// its `aere` skill (Antigravity does) opens a session of its own; this lets the pane tell that it is the chat's own
-/// work and not show it as "another agent" with Take over / Stop. Display only: grants, consent and safety don't use it.
+/// work and not show it as "another agent" with Take over / Stop. The latest-caller record is display only; (step 3)
+/// `chatSession(underCaller:)` uses the caller chain to give the command line under a chat's agent that chat's session.
 @MainActor
 enum AgentSessionCallers {
     /// The latest caller's process chain per session. (Review) Only the latest: a Connect key shared by the pane's agent
@@ -216,6 +217,27 @@ enum AgentSessionCallers {
             current = parent
         }
         return out
+    }
+
+    /// (Lean agent tools, step 3, 2026-12-17) The open browser session of the Aere chat whose agent program the helper
+    /// runs under (`parentPID` is the helper's parent, worked out by Aere, never told by the helper), or nil. The
+    /// command line and `aere script` run by a chat's own agent use it: the chat's tabs, grants and project, no card of
+    /// their own, and never another chat's session (the problem Ardia's shared CLI session has).
+    static func chatSession(underCaller parentPID: pid_t?) -> (any AgentSessionHandle)? {
+        guard let parentPID, parentPID > 1 else { return nil }
+        let chats = ProjectSpaces.allChats
+        guard let index = chatIndex(callerChain: chain(from: parentPID), agentPIDs: chats.map(\.agentProcessIdentifier)),
+              let id = chats[index].openSessionID else { return nil }
+        return AgentSessionManager.shared.sessions[id]
+    }
+
+    /// Which chat's agent program (by `agentPIDs`, nil = not running) the caller chain runs under: the nearest one,
+    /// so an agent started by another chat's agent counts as its own chat's.
+    nonisolated static func chatIndex(callerChain: [pid_t], agentPIDs: [pid_t?]) -> Int? {
+        for pid in callerChain where pid > 1 {
+            if let index = agentPIDs.firstIndex(where: { $0 == pid }) { return index }
+        }
+        return nil
     }
 
     /// (Nightly 2026-12-15, SEC-B3) Whether an `aere mcp` helper may use an Agent pane chat's key.
