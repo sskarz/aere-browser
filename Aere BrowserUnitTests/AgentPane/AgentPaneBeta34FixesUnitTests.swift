@@ -62,8 +62,8 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
     /// argument, or a new tool that falls back to another's definition, shows up in review.
     func testEveryAereToolArgumentIsKnown() {
         let expected: [String: Set<String>] = [
-            "list_threads": [], "read_thread": ["thread", "last"], "start_thread": ["agent", "title", "task", "workplace"],
-            "message_thread": ["thread", "text"], "read_reports": ["last"], "propose_threads": ["threads"],
+            "list_threads": [], "read_thread": ["thread", "last"], "start_thread": ["agent", "title", "task", "workplace", "pass_on"],
+            "message_thread": ["thread", "text", "pass_on"], "read_reports": ["last"], "propose_threads": ["threads"],
             "ask_coordinator": ["question"], "report": ["text", "done"],
             ProjectMCPTools.askTool: ["question", "options", "header", "multi_select"],
             "create_artifact": ["title", "kind", "content", "path", "summary", "open"],
