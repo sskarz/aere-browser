@@ -5,6 +5,17 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.34)</title>
+            <pubDate>Thu, 17 Dec 2026 02:49:01 +0000</pubDate>
+            <sparkle:version>940</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.34</link>
+            <description sparkle:format="markdown"><![CDATA[Agent projects work like Claude Projects: threads open in the panel, resolve themselves, and answers link to threads and pull requests. Plus a usage meter for agent chats, sidebar keys, and Undo for more things.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.34/Aere-Browser-1.0.0-940.dmg" length="25056977" type="application/octet-stream" sparkle:edSignature="nn+Fhfmi2yC5G7XTxLhji/dB9lJPs8vN6KjgQMZNNdVdKTjUd85c0VF7bReYBm+oTQwAIpSfwC2bh1hLsaFMDA=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.33)</title>
             <pubDate>Wed, 16 Dec 2026 19:36:50 +0000</pubDate>
             <sparkle:version>928</sparkle:version>
@@ -188,21 +199,6 @@
 - **A new back/forward swipe.** Swiping between pages shows an ink badge at the edge, and the page changes the moment you let go.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.25/Aere-Browser-1.0.0-830.dmg" length="23740232" type="application/octet-stream" sparkle:edSignature="lboBVKGmBjT7kT8xWNHrdQaq/SXR22qpNS++rxBQSxDRh0Kk8y6GY6E8Z4xNqnvVUQEhURRw4NUM2MeQ0BlGDg=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.24)</title>
-            <pubDate>Sun, 13 Dec 2026 00:56:56 +0000</pubDate>
-            <sparkle:version>818</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.24</link>
-            <description sparkle:format="markdown"><![CDATA[## Agents
-- **The agent monitor stays out of your way.** While you're on the page an agent is working in, its monitor hides. It comes back when you switch tabs, cover the window or the agent moves on.
-- **The monitor's working animation looks right again.** Its status mark (working, done, failed) no longer overlaps the Fold button.
-- **Codex uses the model the picker shows.** If your Codex settings name a model your account can't use, Aere now picks your account's default model, and that's the model it sends. Before, your first message could fail with a "model is not supported" error.
-- **Clearer agent errors.** When an agent reports an error, it appears once, in the agent's own words, instead of twice with a confusing wrapper.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.24/Aere-Browser-1.0.0-818.dmg" length="22707889" type="application/octet-stream" sparkle:edSignature="JYv2W2dk2qxaq9299mY/INuWMARSHjbfamQaEGZuQVD1yOIW089Thnfjb1u0xRPSJ2gXGhvzDBcEKbOYbCh5DQ=="/>
         </item>
     </channel>
 </rss>
