@@ -288,6 +288,8 @@ final class AgentPaneChat {
         case usage
         /// (Managing things) The person renamed it.
         case name
+        /// (2026-12-17) The person's queue changed, or text and files wait to go back into the box (`draftToRestore`).
+        case queue
     }
 
     /// How long the pane waits to gather chunks before redrawing (one 60 Hz frame).
@@ -583,6 +585,260 @@ final class AgentPaneChat {
         send(next.text, context: [], contextNames: nil, from: next.from, forward: next.forward)
     }
 
+    // MARK: The person's queue (2026-12-17, "Add message queueing and interrupt to agent chats")
+
+    /// What the person wrote while the agent worked and the agent hasn't read yet (shown above the box). See
+    /// `AgentPaneQueue.swift` for each harness's rules.
+    private(set) var personQueue = AgentPaneMessageQueue()
+    /// The rules of this chat's harness (read once per turn: Antigravity's setting can change between turns).
+    private(set) var queueStyle: AgentPaneQueueStyle
+    /// Text and files that go back into the box (Codex's Esc puts what was queued there, unsent); the pane takes them.
+    private(set) var draftToRestore: (text: String, files: [AgentPaneAttachment])?
+    /// The queued messages go right after this stop, whatever the harness does after a plain Esc (⌃Return / Send now).
+    private var sendsQueueAfterStop = false
+    /// A step ended (a tool call finished) after a message was handed over: the agent reads it with that step's results.
+    private var stepEndedSinceHandOver = false
+    // Counters (tests).
+    private(set) var steersSent = 0
+    private(set) var steersRefused = 0
+
+    /// The agent can take a message into the running turn (its protocol has a way).
+    var canSteer: Bool { (agentInfo?.steering ?? .none) != .none }
+
+    /// A message written now is queued (the agent works, starts, or waits for a slot), not sent.
+    var acceptsQueuedMessage: Bool {
+        guard !isSetAside, !holdsMessages else { return false }
+        switch phase {
+        case .idle, .starting, .waiting, .running: return true
+        case .ready, .resting, .failed, .closed: return false
+        }
+    }
+
+    /// The pane takes the text and files to put back into the box.
+    func takeDraftToRestore() -> (text: String, files: [AgentPaneAttachment])? {
+        defer { draftToRestore = nil }
+        return draftToRestore
+    }
+
+    /// The person wrote `text` while the agent works (or starts): it waits in the queue and reaches the agent the way
+    /// `delivery` says (into the turn, or after it). The files in the box go with it. False when the chat can't take it
+    /// (ended, failed, set aside, or 20 already wait).
+    @discardableResult
+    func queue(_ text: String, context: [AgentChatContent] = [], contextNames: String? = nil,
+               delivery: AgentPaneQueueDelivery) -> Bool {
+        guard !holdsMessages, !isSetAside else { return false }
+        switch phase {
+        case .failed, .closed, .ready, .resting: return false
+        case .idle, .starting, .waiting, .running: break
+        }
+        guard personQueue.count < AgentPaneMessageQueue.maxItems else { return false }
+        let files = attachments.takePending()
+        // Before the agent started, or while the message waits for a slot, nothing runs to steer: after the turn.
+        let way: AgentPaneQueueDelivery = phase == .running && canSteer ? delivery : (phase == .running ? .afterTurn : delivery)
+        personQueue.add(text, files: files, context: context, contextNames: contextNames, delivery: way)
+        hasUnseenFinish = false
+        if let project = projectSpaceID { ProjectMessageGuard.personWrote(in: project) }
+        onChange?(.queue)
+        handOverQueued()
+        return true
+    }
+
+    /// Hands the messages waiting for this turn to the agent (steering), when the harness takes them now. Claude Code
+    /// takes a message at its next step, after the tool calls that run: Aere holds it until a step runs (so it can
+    /// still be taken back while the agent only writes), as Claude Code's own queue does.
+    private func handOverQueued() {
+        guard phase == .running, canSteer, !stopAskedThisTurn, !sendsQueueAfterStop, let client else { return }
+        let waiting = personQueue.heldForTheTurn
+        guard !waiting.isEmpty else { return }
+        if queueStyle.waitsForAStep, !hasOpenStep { return }
+        personQueue.markHandedOver(waiting.map(\.id))
+        stepEndedSinceHandOver = false
+        onChange?(.queue)
+        Task { [weak self] in
+            for message in waiting {
+                let content = [AgentChatContent.text(message.text)] + message.files.map { $0.content() } + message.context
+                let outcome = await client.steer(content)
+                guard let self else { return }
+                switch outcome {
+                case .joinedTurn:
+                    self.steersSent += 1
+                case .noTurnRunning:
+                    // The turn ended meanwhile: it goes as the next message.
+                    self.personQueue.markHeld([message.id])
+                    self.onChange?(.queue)
+                    if self.phase == .ready, !self.holdQueueForNextMessage { self.sendPersonQueue() }
+                case .refused:
+                    // This turn can't take it (or the agent can't steer): after the turn, said on its row.
+                    self.steersRefused += 1
+                    self.personQueue.markHeld([message.id])
+                    self.personQueue.setDelivery(.afterTurn, for: [message.id])
+                    self.onChange?(.queue)
+                    if self.phase == .ready, !self.holdQueueForNextMessage { self.sendPersonQueue() }
+                }
+            }
+        }
+    }
+
+    /// The agent read the messages handed over to it (its next step came, it said so, or the turn ended): each shows as
+    /// the person's message where the agent took it.
+    private func markHandedOverRead(onlyOldest: Bool = false) {
+        var read = personQueue.handedOver
+        guard !read.isEmpty else { return }
+        if onlyOldest { read = [read[0]] }
+        personQueue.removeHandedOver(read.map(\.id))
+        finishActivity()
+        for message in read {
+            appendEntry(.user(text: message.text, context: message.contextNames))
+            entries[entries.count - 1].attachments = message.files
+            personWroteAt = Date()
+            personWroteEntry = entries.last?.id
+        }
+        stepEndedSinceHandOver = false
+        onChange?(.queue)
+        ProjectCoordinator.persist(self)
+    }
+
+    /// Takes queued messages back into the box (the harness's ↑ / ⌥↑ / ⌃U): every held one, or the last. Messages the
+    /// agent already has stay. Returns how many came back.
+    @discardableResult
+    func takeBackQueued(all: Bool? = nil, typed: String) -> Int {
+        let taken = personQueue.takeBack(all: all ?? queueStyle.takeBackTakesAll)
+        guard !taken.isEmpty else { return 0 }
+        draftToRestore = (AgentPaneMessageQueue.draft(taken, before: typed), taken.flatMap(\.files))
+        onChange?(.queue)
+        return taken.count
+    }
+
+    /// Takes one queued message back into the box (its row's Edit).
+    func editQueued(_ id: Int, typed: String) {
+        guard let message = personQueue.remove(id) else { return }
+        draftToRestore = (AgentPaneMessageQueue.draft([message], before: typed), message.files)
+        onChange?(.queue)
+    }
+
+    /// Removes one queued message before it went (its row's ×).
+    func removeQueued(_ id: Int) {
+        guard let message = personQueue.remove(id) else { return }
+        attachments.discard(message.files)
+        onChange?(.queue)
+    }
+
+    /// ⌃Return (Claude Code) / a row's Send now: what is queued goes now. A turn that runs stops first; the messages
+    /// (and what the agent hadn't read) go right after, whatever the harness does after a plain Esc.
+    func sendQueuedNow() {
+        guard !personQueue.isEmpty else { return }
+        holdQueueForNextMessage = false
+        switch phase {
+        case .running, .waiting:
+            sendsQueueAfterStop = true
+            cancel()
+        case .ready, .resting:
+            sendPersonQueue()
+        default:
+            break
+        }
+    }
+
+    /// Sends what is queued as the next message(s): all together (Claude Code, Antigravity) or the oldest (one per
+    /// turn: Codex, OpenCode, Copilot). Messages the agent had but never read go too (a stop dropped them).
+    private func sendPersonQueue() {
+        guard !holdsMessages, !isSetAside, phase == .ready && client != nil || phase == .resting else { return }
+        guard !personQueue.isEmpty else { return }
+        holdQueueForNextMessage = false
+        let all = personQueue.takeAll()
+        let going = queueStyle.sendsQueuedTogether ? all : [all[0]]
+        for rest in all.dropFirst(going.count).reversed() { personQueue.putFront(rest) }
+        let text = going.map(\.text).joined(separator: "\n\n")
+        let files = going.flatMap(\.files)
+        let context = going.flatMap(\.context)
+        let names = going.compactMap(\.contextNames).joined(separator: ", ")
+        onChange?(.queue)
+        if !send(text, context: context, contextNames: names.isEmpty ? nil : names, takesFiles: false, queuedFiles: files) {
+            // (Review) Couldn't go: back in the queue, nothing lost.
+            for message in going.reversed() { personQueue.putFront(message) }
+            onChange?(.queue)
+        }
+    }
+
+    /// The turn ended: what was queued goes on the way the harness does it.
+    private func settleQueueAfterTurn(_ outcome: TurnOutcome) {
+        sendsQueueAfterStop = sendsQueueAfterStop && outcome == .stopped
+        defer { sendsQueueAfterStop = false }
+        switch outcome {
+        case .finished:
+            // The agent read what it had (its turn waits for a steered message's answer).
+            markHandedOverRead()
+        case .stopped:
+            // A stop drops what the agent hadn't read yet: it is queued again, as typed.
+            personQueue.markHeld(personQueue.handedOver.map(\.id))
+            if !queueStyle.sendsQueuedAfterStop, !sendsQueueAfterStop {
+                // Codex: back into the box, unsent ("restore them into the composer").
+                let taken = personQueue.takeAll()
+                if !taken.isEmpty {
+                    let typed = draftToRestore?.text ?? ""
+                    draftToRestore = (AgentPaneMessageQueue.draft(taken, before: typed), taken.flatMap(\.files) + (draftToRestore?.files ?? []))
+                }
+            }
+        case .failed:
+            // Like Antigravity after an error: they wait for the person's next message (or Send now), so a failing turn
+            // isn't run again and again.
+            personQueue.markHeld(personQueue.handedOver.map(\.id))
+        }
+        personQueue.setDelivery(.afterTurn, for: personQueue.items.map(\.id))
+        onChange?(.queue)
+    }
+
+    /// The chat can't go on (the agent exited or failed, Agents turned off): nothing queued is lost, it goes back into
+    /// the box.
+    private func returnQueueToBox(saying why: String?) {
+        guard !personQueue.isEmpty else { return }
+        let taken = personQueue.takeAll()
+        let typed = draftToRestore?.text ?? ""
+        draftToRestore = (AgentPaneMessageQueue.draft(taken, before: typed), taken.flatMap(\.files) + (draftToRestore?.files ?? []))
+        let what = taken.count == 1 ? "Your queued message wasn't sent" : "Your \(taken.count) queued messages weren't sent"
+        appendEntry(.notice(text: "\(what)\(why.map { ": \($0)" } ?? ""). \(taken.count == 1 ? "It's" : "They're") back in the box.", isProblem: false))
+        onChange?(.queue)
+    }
+
+    /// A step started or changed: Claude Code's held messages go once a step runs; a message handed over (steering
+    /// request) is read with the results of the step that ends after it.
+    private func queueSawStep(_ call: AgentChatToolCall) {
+        guard phase == .running, !personQueue.isEmpty else { return }
+        if call.status == .completed || call.status == .failed {
+            if agentInfo?.steering == .steeringRequest, personQueue.handedOver.contains(where: { $0.handedOverAt != nil }) {
+                stepEndedSinceHandOver = true
+            }
+        } else if stepEndedSinceHandOver {
+            // The agent moved on to its next step: it read what it was handed with the last step's results.
+            markHandedOverRead()
+        }
+        handOverQueued()
+    }
+
+    /// The agent wrote again after a step ended: it read what it was handed.
+    private func queueSawAnswer() {
+        guard stepEndedSinceHandOver, !personQueue.handedOver.isEmpty else { return }
+        markHandedOverRead()
+    }
+
+    /// After a failed turn, queued messages wait for the person's next message (or Send now).
+    private var holdQueueForNextMessage = false
+
+    /// The person sends `text` from the box while the chat is ready. Messages still queued (after a failed turn) go
+    /// first, the way the harness sends queued ones.
+    @discardableResult
+    func sendFromPerson(_ text: String, context: [AgentChatContent], contextNames: String?) -> Bool {
+        holdQueueForNextMessage = false
+        guard !personQueue.isEmpty else { return send(text, context: context, contextNames: contextNames) }
+        let files = attachments.takePending()
+        guard personQueue.add(text, files: files, context: context, contextNames: contextNames, delivery: .afterTurn) != nil else {
+            attachments.putBack(files)
+            return false
+        }
+        sendPersonQueue()
+        return true
+    }
+
     // MARK: Set aside (managing things: deleted, while its Undo shows)
 
     /// The chat was deleted and its Undo still shows: its agent runs on (or goes on starting), but nothing is sent to it and
@@ -665,6 +921,7 @@ final class AgentPaneChat {
                                               isProjectChat: isProjectChat)
         self.reopenedName = reopenedName
         self.title = reopenedName
+        self.queueStyle = AgentPaneQueueStyle.of(choice.kind)
         AgentRunSlots.shared.chatOpened()
     }
 
@@ -719,7 +976,7 @@ final class AgentPaneChat {
     /// Who a reopened chat's summary comes from (Aere; it never reopens a resolved thread by itself).
     static let summarySource = "Aere · a summary of this chat so far"
     /// (Review) A message is on its way to the agent (kept for after a wake, or queued behind a turn).
-    var hasMessageWaiting: Bool { contentAfterWake != nil || !queuedMessages.isEmpty }
+    var hasMessageWaiting: Bool { contentAfterWake != nil || !queuedMessages.isEmpty || !personQueue.isEmpty }
 
     /// (2026-12-16) Instead of `start`: the chat rests until a message goes to it (the person's, the coordinator's, a
     /// comment). Only before it started.
@@ -1521,13 +1778,14 @@ final class AgentPaneChat {
     /// (2026-12-17) `forward`: a message of the person's that the coordinator forwarded (`from` `forwardedSource`): the
     /// coordinator's note and the person's files go with it (nothing is taken from this chat's composer then).
     func send(_ text: String, context: [AgentChatContent], contextNames: String?, from: String? = nil, takesFiles: Bool = true,
-              setsTitle: Bool = true, forward: AgentPaneForward? = nil, onSettled: ((Bool) -> Void)? = nil) -> Bool {
+              setsTitle: Bool = true, forward: AgentPaneForward? = nil, queuedFiles: [AgentPaneAttachment] = [],
+              onSettled: ((Bool) -> Void)? = nil) -> Bool {
         guard !holdsMessages else { return false }
         ProjectSpaces.numberIfNeeded(self)
         guard phase == .ready && client != nil || phase == .resting else { return false }
         hasUnseenFinish = false
         let isForwarded = from == Self.forwardedSource
-        let files = isForwarded ? forward?.files ?? [] : takesFiles ? attachments.takePending() : []
+        let files = isForwarded ? forward?.files ?? [] : (takesFiles ? attachments.takePending() : []) + queuedFiles
         self.onSettled = onSettled
         if var last = unsavedLastChat {
             // The agent writes the session with this first prompt: from now on it can be reopened.
@@ -1621,6 +1879,9 @@ final class AgentPaneChat {
             return
         }
         reportedThisTurn = false
+        // (Queueing) Antigravity's "Queued Messages" setting may have changed since the last turn.
+        queueStyle = AgentPaneQueueStyle.of(choice.kind)
+        stepEndedSinceHandOver = false
         // (Review) A `done` from a turn whose end was never told (its background work outlived it) isn't this turn's.
         resolvesWhenTurnEnds = false
         stopAskedThisTurn = false
@@ -1714,6 +1975,7 @@ final class AgentPaneChat {
             cancelCount += 1
             releaseSlot()
             appendEntry(.notice(text: "Stopped before it started.", isProblem: false))
+            settleQueueAfterTurn(.stopped)
             setPhase(.ready)
             // The thread still waits for what it left in the background.
             if holdBeforeMessage != .none {
@@ -1895,6 +2157,9 @@ final class AgentPaneChat {
         cancelAllPermissions(client)
         // (2026-12-13) The chooser's "2 h ago" counts from the last turn, not the chat's start.
         if !isSetAside, let agentSessionID, let last = AgentPaneLastChat.load(), last.sessionID == agentSessionID { AgentPaneLastChat.save(last) }
+        // (Queueing) What the person queued goes on the way their harness does it (sent once the chat is ready).
+        settleQueueAfterTurn(outcome)
+        if case .failed = outcome { holdQueueForNextMessage = true }
         if phase == .running { setPhase(.ready) }
         ProjectCoordinator.persist(self)
         if !waitsForBackground { ProjectInbox.turnEnded(self, outcome: outcome) }
@@ -2230,6 +2495,7 @@ final class AgentPaneChat {
         switch event {
         case .messageChunk(let raw):
             chunkCount += 1
+            queueSawAnswer()
             finishActivity()
             receiveReply(Self.displayText(raw))
         case .userMessageChunk(let raw):
@@ -2241,6 +2507,9 @@ final class AgentPaneChat {
         case .historyLoaded:
             historyLoadedSeen = true
             endReplay()
+        case .steerRead:
+            // (Queueing) The agent says it took a steered message in (codex `userMessage`, a merged ACP prompt).
+            markHandedOverRead(onlyOldest: true)
         case .thoughtChunk(let text):
             chunkCount += 1
             let replaying = isReplayingHistory
@@ -2255,7 +2524,7 @@ final class AgentPaneChat {
         case .toolCall(let raw):
             let call = Self.bounded(raw)
             if cardedCalls.contains(call.id) { return }
-            defer { claimAwaitingCards() }
+            defer { claimAwaitingCards(); queueSawStep(call) }
             // (2026-12-14) The same step sent again after the agent wrote more: updated where it is, not copied.
             if updateEarlierTool(call) { return }
             updateActivity { activity in
@@ -2269,7 +2538,7 @@ final class AgentPaneChat {
         case .toolCallUpdate(let raw):
             let call = Self.bounded(raw)
             if cardedCalls.contains(call.id) { return }
-            defer { claimAwaitingCards() }
+            defer { claimAwaitingCards(); queueSawStep(call) }
             // (2026-12-14) A step that finishes after the agent already wrote more (Antigravity does) is updated where it
             // is, in its own row: it used to start a new row with a copy of the step, and its first copy spun forever.
             if updateEarlierTool(call) { return }
@@ -2775,6 +3044,11 @@ final class AgentPaneChat {
         if phase == .ready, contentAfterWake != nil {
             Task { @MainActor [weak self] in self?.sendContentAfterWake() }
         }
+        // (2026-12-17) The person's queued messages go before the coordinator's (after a failed turn they wait for the
+        // person's next message instead).
+        if phase == .ready, !personQueue.isEmpty, !holdQueueForNextMessage {
+            Task { @MainActor [weak self] in self?.sendPersonQueue() }
+        }
         if phase == .ready, !queuedMessages.isEmpty {
             Task { @MainActor [weak self] in self?.sendQueuedMessage() }
         }
@@ -2962,6 +3236,7 @@ final class AgentPaneChat {
         contentAfterWake = nil
         startsWhenWoken = false
         dropQueuedMessages()
+        returnQueueToBox(saying: "this chat stopped")
         setPhase(.failed(reason))
         settleMessage(arrived: false)
         // (PR 97 review) A thread woken only to take a message, whose agent then couldn't start, goes back to sleep

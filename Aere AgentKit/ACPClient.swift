@@ -156,6 +156,12 @@ public actor ACPClient: AgentChatClient {
         agentInfo.acceptsAdditionalDirectories = sessionCapabilities?["additionalDirectories"] is [String: Any]
         // (2026-12-16) `sessionCapabilities.delete` is an object (`{}`) when supported; absent or null: never call it.
         agentInfo.canDeleteSessions = sessionCapabilities?["delete"] is [String: Any]
+        // (2026-12-17, queueing) The ACP steering extension: `_meta.steering.supported` (claude-agent-acp).
+        if ((object["_meta"] as? [String: Any])?["steering"] as? [String: Any])?["supported"] as? Bool == true {
+            agentInfo.steering = .steeringRequest
+        } else if Self.steersWithAPrompt(agentName: agent?["name"] as? String ?? agent?["title"] as? String) {
+            agentInfo.steering = .promptDuringTurn
+        }
         info = agentInfo
         reportsBackgroundWork = (agent?["name"] as? String)?.hasSuffix("claude-agent-acp") == true
         // (Inkwell) `quota: {}` / `auth: {status: {}}` (ACP RFDs "Quotas and Limits", "auth/status"): asked once a session
@@ -401,11 +407,25 @@ public actor ACPClient: AgentChatClient {
         guard let sessionID, let info else { throw AgentChatError.notReady("The chat hasn't started yet.") }
         guard !turnRunning else { throw AgentChatError.notReady("It's still answering. Wait for it to finish, or press Stop.") }
         turnRunning = true
-        defer { turnRunning = false }
+        cancelAsked = false
+        followUps = []
+        defer { turnRunning = false; followUps = [] }
         let blocks = content.map { Self.block($0, embedded: info.acceptsEmbeddedContext, images: info.acceptsImages) }
-        let answer: AgentJSON?
+        var answer: AgentJSON?
         do {
             answer = try await call("session/prompt", ["sessionId": sessionID, "prompt": blocks], timeout: nil)
+            // (2026-12-17, queueing) A message steered in with a second `session/prompt` (`promptDuringTurn`): the first
+            // answer came because the agent took it in; the turn goes on under its prompt, whose answer ends it.
+            while !followUps.isEmpty {
+                let next = followUps.removeFirst()
+                continuation.yield(.steerRead)
+                do {
+                    answer = try await next.value
+                } catch is AgentRPCError where cancelAsked {
+                    // Refused because the turn was being stopped ("the running prompt is being cancelled").
+                    answer = AgentJSON(["stopReason": "cancelled"])
+                }
+            }
         } catch let error as AgentRPCError {
             if Self.isAuthRequired(error) { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
             throw error.chatError
@@ -414,6 +434,60 @@ public actor ACPClient: AgentChatClient {
         if let object = answer?.object { changeUsage { AgentChatUsageParsing.applyPromptAnswer(object, to: &$0) } }
         continuation.yield(.turnEnded(reason))
         return reason
+    }
+
+    /// (2026-12-17, queueing) Messages steered in as a second `session/prompt` (`promptDuringTurn`), oldest first: each
+    /// one's answer, awaited by `prompt` in turn.
+    private var followUps: [Task<AgentJSON?, Error>] = []
+    /// `cancel()` came in this turn (a follow-up refused then ends the turn as stopped).
+    private var cancelAsked = false
+
+    /// Antigravity's `agy acp` takes a second `session/prompt` into the running turn (its changelog: "steering a running
+    /// turn by sending another prompt"; probed 2026-12-17). It advertises no `_session/steering`.
+    nonisolated static func steersWithAPrompt(agentName: String?) -> Bool {
+        guard let name = agentName?.lowercased() else { return false }
+        return name.contains("antigravity")
+    }
+
+    /// (2026-12-17, queueing) `_session/steering` {sessionId, prompt, _meta.steering.idleBehavior "promptRequired"}: the
+    /// agent answers `injected` (it reads the message at its next step) or `promptRequired` (no turn runs; nothing was
+    /// sent). Anything else (an error, an old adapter) is a refusal: the message waits for the turn's end.
+    public func steer(_ content: [AgentChatContent]) async -> AgentChatSteerOutcome {
+        guard let sessionID, let info, !closed else { return .refused(nil) }
+        guard info.steering == .steeringRequest || info.steering == .promptDuringTurn else { return .refused(nil) }
+        guard turnRunning else { return .noTurnRunning }
+        guard !cancelAsked else { return .noTurnRunning }
+        let blocks = content.map { Self.block($0, embedded: info.acceptsEmbeddedContext, images: info.acceptsImages) }
+        if info.steering == .promptDuringTurn {
+            let params: [String: Any] = ["sessionId": sessionID, "prompt": blocks]
+            let sending = AgentJSON(params)
+            followUps.append(Task { [weak self] in
+                guard let self else { return nil }
+                return try await self.followUp(sending)
+            })
+            return .joinedTurn
+        }
+        do {
+            let answer = try await call("_session/steering", [
+                "sessionId": sessionID, "prompt": blocks,
+                "_meta": ["steering": ["idleBehavior": "promptRequired"]],
+            ], timeout: Self.steerTimeout)
+            switch answer?.object?["outcome"] as? String {
+            case "injected": return .joinedTurn
+            case "promptRequired": return .noTurnRunning
+            default: return .refused(nil)
+            }
+        } catch let error as AgentRPCError {
+            return .refused(AgentChatText.line(error.message))
+        } catch {
+            return .refused(nil)
+        }
+    }
+
+    nonisolated static let steerTimeout: TimeInterval = 20
+
+    private func followUp(_ params: AgentJSON) async throws -> AgentJSON? {
+        try await channel.request("session/prompt", params.object ?? [:], timeout: nil)
     }
 
     public func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {
@@ -442,6 +516,7 @@ public actor ACPClient: AgentChatClient {
     }
 
     public func cancel() async {
+        if turnRunning { cancelAsked = true }
         for (key, waiting) in permissions {
             channel.reply(to: waiting.id, result: ["outcome": ["outcome": "cancelled"]])
             permissions[key] = nil

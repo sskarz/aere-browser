@@ -429,6 +429,8 @@ final class AgentPaneView: ScribbleDrawnView {
     private(set) var externalRows: [AgentPaneExternalRow] = []
     private let externalKeys = KeyedItemList(markIdentifier: "aere.agentPane.externalFocusMark")
     let composerCard = AgentPaneComposerView(frame: .zero)
+    /// (2026-12-17) Messages written while the agent works, above the box.
+    let queueView = AgentPaneQueueView(frame: .zero)
     /// The message field (`aere.agentPane.composer`).
     var composer: AgentPaneComposerTextView { composerCard.textView }
     var sendButton: AgentPaneRoundButton { composerCard.sendButton }
@@ -535,7 +537,8 @@ final class AgentPaneView: ScribbleDrawnView {
         ScribbleLabels.identify(changeInContextButton, "aere.project.empty.changeInContext", label: "Change in Context")
 
         [projectHero, folderLineLabel, changeInContextButton, headerLogo, titleLabel, workplaceButton, statusDot, statusLabel, usageButton, historyButton, placementButton, newChatButton, closeButton,
-         unavailableLabel, turnOnButton, transcript, empty, recentList, plan, composerCard].forEach(addSubview)
+         unavailableLabel, turnOnButton, transcript, empty, recentList, plan, composerCard, queueView].forEach(addSubview)
+        queueView.isHidden = true
         registerForDraggedTypes(AgentPaneAttachmentStore.pasteboardTypes)
     }
 
@@ -774,6 +777,14 @@ final class AgentPaneView: ScribbleDrawnView {
             let h = composerCard.height(forWidth: composerWidth)
             composerCard.frame = NSRect(x: composerX, y: bottom - h, width: composerWidth, height: h)
             bottom -= h + 8
+        }
+        // (2026-12-17) Queued messages right above the box.
+        let queueHeight = showsComposer && !isBox ? queueView.height(forWidth: composerWidth) : 0
+        queueView.isHidden = queueHeight == 0
+        if queueHeight > 0 {
+            queueView.frame = NSRect(x: composerX + 4, y: bottom - queueHeight, width: composerWidth - 8 - AereTheme.compactShadowOffset,
+                                     height: queueHeight)
+            bottom -= queueHeight + 6
         }
         // Permission card above the composer
         if let card = permissionCard {

@@ -204,6 +204,17 @@ final class AgentPaneAttachmentStore {
         try? FileManager.default.removeItem(at: gone.fileURL)
     }
 
+    /// (2026-12-17, queueing) The files of queued messages taken back into the box: waiting again, ahead of what waits.
+    func putBack(_ files: [AgentPaneAttachment]) {
+        guard !files.isEmpty else { return }
+        pending = Array((files + pending).prefix(Self.maxFiles))
+    }
+
+    /// (2026-12-17, queueing) A queued message was removed before it went: its copies go.
+    func discard(_ files: [AgentPaneAttachment]) {
+        for file in files where !pending.contains(where: { $0.id == file.id }) { try? FileManager.default.removeItem(at: file.fileURL) }
+    }
+
     /// The files go with a message: they stay on disk (the agent may read them later in the chat) but leave `pending`.
     func takePending() -> [AgentPaneAttachment] {
         defer { pending = [] }
