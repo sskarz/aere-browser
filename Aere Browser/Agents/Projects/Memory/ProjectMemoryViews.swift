@@ -62,8 +62,9 @@ final class ProjectMemoryRowView: KeyedItemView {
         lineLabel.stringValue = item.line
         deleteButton.isHidden = item.isIndex || !hovering
         setAccessibilityLabel(item.name)
-        setAccessibilityValue([item.isRule ? "Your rule" : nil, item.detail, item.line].compactMap { $0 }.filter { !$0.isEmpty }
-            .joined(separator: ", "))
+        // (The line already starts "Your rule" for the person's own rule: say it once.)
+        let rule = item.isRule && !item.line.hasPrefix("Your rule") ? "Your rule" : nil
+        setAccessibilityValue([rule, item.detail, item.line].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
         toolTip = item.isIndex ? "MEMORY.md: the index agents read first" : item.file
         needsLayout = true
         needsDisplay = true
@@ -91,6 +92,31 @@ final class ProjectMemoryRowView: KeyedItemView {
     func menu() -> NSMenu { rowMenu().build() ?? NSMenu() }
 
     @objc private func deletePressed() { onDelete?() }
+
+    // The row is one accessibility element (its × only shows on hover), so VoiceOver gets what a click and the menu do:
+    // press opens it, and the menu's commands are its actions.
+    override func accessibilityPerformPress() -> Bool {
+        guard let onOpen else { return false }
+        onOpen()
+        return true
+    }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        guard let menu = rowMenu().build() else { return nil }
+        return Self.actions(in: menu, prefix: "")
+    }
+
+    private static func actions(in menu: NSMenu, prefix: String) -> [NSAccessibilityCustomAction] {
+        menu.items.flatMap { item -> [NSAccessibilityCustomAction] in
+            if let submenu = item.submenu { return actions(in: submenu, prefix: item.title + ": ") }
+            guard !item.isSeparatorItem, item.isEnabled, item.action != nil else { return [] }
+            return [NSAccessibilityCustomAction(name: prefix + item.title) {
+                guard let index = menu.items.firstIndex(of: item) else { return false }
+                menu.performActionForItem(at: index)
+                return true
+            }]
+        }
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()

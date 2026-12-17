@@ -130,13 +130,15 @@ extension BrowserWindowController {
         }
     }
 
-    /// "Dec 17, 9:15 AM · saved by t3", newest first.
+    /// "As saved by t3 (Claude Code), replaced Dec 17, 9:15 AM", newest first. A version keeps who wrote that text and when
+    /// it was replaced (not who replaced it: "before a change by t3" read as if t3 had made the change).
     func projectNoteVersions(_ file: String) -> [(title: String, url: URL)] {
         guard let root = memoryFolder else { return [] }
         return ProjectMemoryStore.versions(of: file, in: root).map { version in
             let when = version.at.formatted(.dateTime.month(.abbreviated).day().hour().minute())
-            let who = version.by == ProjectMemoryAuthor.person.label ? "you" : version.by
-            return ("\(when) · before a change by \(who == "outside Aere" ? "someone outside Aere" : who)", version.url)
+            let who = version.by == ProjectMemoryAuthor.person.label ? "you"
+                : version.by == "outside Aere" ? "someone outside Aere" : version.by
+            return ("As saved by \(who), replaced \(when)", version.url)
         }
     }
 

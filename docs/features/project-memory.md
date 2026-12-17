@@ -142,3 +142,28 @@ Claude Code's dreaming, run by Aere (`ProjectMemoryTidy`, files in `ProjectMemor
   **Fix:** the role sentence now names `memory` against the harness's own memory files and says to load it if it is
   deferred (server instructions load at the start even when tools are deferred). Claude Code's `alwaysLoad` is a
   per-server setting that would load every Aere tool up front (~4k tokens a request), so it is not used.
+
+## Play-test of parts 2 and 3 (2026-12-17, Mac mini, launch args `-AereMemoryTidyHours 0.01 -AereMemoryTidyChats 1`)
+
+- **Claude Code coordinator.** It saved two notes on request; the Memory section listed them signed "Saved by
+  coordinator (Claude Code)". A note added with "+ New note" and "This is my rule" showed "· Rule" and "Your rule", and
+  the coordinator, asked whether a beta could ship on a Friday, quoted the rule and said no. Editing a note, rename,
+  delete with the 8 s Undo, putting back an earlier version, Turn off / Turn on and "Earlier sets…" all worked.
+- **The tidy.** A note written with "yesterday" was rewritten with the date by Tidy now ("Tidied … : updated 1 note."
+  with Undo, the note's line "Tidied in the background", and one quiet line in the coordinator chat); Undo put the
+  person's text back ("…, then put back as it was."). A background tidy fired a minute after a chat's turn; with nothing
+  to change it left no line.
+- **Antigravity coordinator.** Its memory calls asked first; Tidy now showed "The background tidy needs your OK…" and
+  "Allow and tidy", which added "Use the project's memory" to Allowed without asking and ran the tidy without cards
+  (about 2 minutes; it rewrote the same "yesterday" note).
+- **Fixed in the run:** the line before any tidy said "Tidied in the background after …" (read as done; now "Tidies
+  itself…", and "a minute" rather than "0 hours" under an hour); an earlier version was titled "before a change by
+  coordinator" when the coordinator had written that text (now "As saved by coordinator (Claude Code), replaced …");
+  a note's row had no accessibility actions (its × shows only on hover), so VoiceOver could not open, rename, delete or
+  put back a note: press now opens it and the row's menu commands are its actions; a rule's row said "Your rule" twice
+  to VoiceOver.
+- **Seen, not changed:** an agent in a chat that is already going doesn't know the person edited the memory until it
+  views it again (asked "where is staging?" right after the person added that note, the coordinator said there was no
+  note; told to look again, it found it and the person's edited answer style). A tidy can redo a change the person just
+  undid (with the play-test triggers, the next tidy rewrote the same note again). Undo of a deleted note signs it
+  "Saved by you", whoever wrote it. "Put Back the Memory of <time>" doesn't say what that set was.

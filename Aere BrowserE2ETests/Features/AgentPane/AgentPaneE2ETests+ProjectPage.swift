@@ -408,6 +408,19 @@ extension AgentPaneE2ETests {
         edit.saveClicked()
         XCTAssertEqual(ProjectMemoryStore.note("prefs.md", in: root)?.note.by, .person)
         XCTAssertEqual(controller.projectNoteVersions("prefs.md").count, 1)
+        // (Mac run) The kept version names who wrote that text, not who replaced it.
+        XCTAssertTrue(controller.projectNoteVersions("prefs.md")[0].title.hasPrefix("As saved by "), controller.projectNoteVersions("prefs.md")[0].title)
+
+        // (Mac run) VoiceOver: the row is one element (its × shows on hover), so press opens it and its menu is its actions.
+        controller.refreshProjectDesk()
+        let spoken = try XCTUnwrap(context.memoryRows.first { $0.item.file == "prefs.md" })
+        XCTAssertEqual(spoken.accessibilityCustomActions()?.map(\.name).contains("Delete Note"), true)
+        XCTAssertEqual(spoken.accessibilityCustomActions()?.contains { $0.name.hasPrefix("Put Back an Earlier Version: As saved by ") }, true)
+        XCTAssertTrue(spoken.accessibilityPerformPress())
+        XCTAssertTrue(controller.rootView.overlay?.card is ProjectMemoryEditorCard, "press opens the note")
+        controller.dismissOverlay()
+        let ruleRow = try XCTUnwrap(context.memoryRows.first { $0.item.file == "code-review.md" })
+        XCTAssertEqual((ruleRow.accessibilityValue() as? String)?.components(separatedBy: "Your rule").count, 2, "said once")
 
         // Delete with Undo.
         controller.refreshProjectDesk()
