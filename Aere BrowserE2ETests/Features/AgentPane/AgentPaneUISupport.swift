@@ -79,6 +79,14 @@ final class FakePaneChatClient: AgentChatClient {
 
     /// Thrown by `start()` (a signed-out agent: `.notSignedIn`).
     var startError: AgentChatError?
+    /// (PR agent commands) Commands ("compact") whose turn shows nothing, as OpenCode's and Antigravity's /compact; the
+    /// usage they report then (nil: none).
+    var silentCommands: Set<String> = []
+    var usageAfterCommand: AgentChatUsage?
+    /// (Second review) Its program ends right after it made a new session (nothing written to it yet).
+    var exitsAfterNewSession = false
+    /// (Second review) A reopened session lists its settings (Claude Code's adapter does).
+    var listsOptionsOnLoad = false
     /// `start()` waits until `releaseStart()` (a real agent's program takes a second or two to come up) or `close()`.
     var holdsStart = false
     private var startWaiter: CheckedContinuation<Void, Never>?
@@ -119,6 +127,7 @@ final class FakePaneChatClient: AgentChatClient {
         if !offeredOptions.isEmpty { emit(.configOptions(offeredOptions)) }
         if !offeredCommands.isEmpty { emit(.commands(offeredCommands)) }
         Self.sessionCounter += 1
+        if exitsAfterNewSession { emit(.exited(1)) }
         return history == nil ? "fake-session-1" : "fake-\(kind.rawValue)-new-\(Self.sessionCounter)"
     }
 
@@ -141,6 +150,8 @@ final class FakePaneChatClient: AgentChatClient {
         }
         sessionOptions = options
         loaded.append(id)
+        // (Second review) As the real adapters do: a reopened session lists its settings too (at the agent's defaults).
+        if listsOptionsOnLoad, !offeredOptions.isEmpty { emit(.configOptions(offeredOptions)) }
         for turn in replay[id] ?? [] {
             emit(.userMessageChunk(turn.user))
             emit(.messageChunk(turn.agent))
@@ -151,7 +162,10 @@ final class FakePaneChatClient: AgentChatClient {
         return id
     }
 
-    func sessionWorkingDirectory() async -> String? { history == nil ? nil : "/tmp" }
+    func sessionWorkingDirectory() async -> String? {
+        if exitsAfterNewSession { for _ in 0..<50 { await Task.yield() } }  // (the exit is handled meanwhile)
+        return history == nil ? nil : "/tmp"
+    }
 
     func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption] {
         try? await Task.sleep(nanoseconds: 30_000_000)
@@ -230,6 +244,11 @@ final class FakePaneChatClient: AgentChatClient {
         cancelled = false
         guard case .text(let message)? = content.first else { return .endTurn }
         if message.contains("[signed-out]") { throw AgentChatError.notSignedIn("Authentication required") }
+        if message.hasPrefix("/"), silentCommands.contains(String(message.dropFirst().prefix { !$0.isWhitespace })) {
+            if let usageAfterCommand { emit(.usage(usageAfterCommand)) }
+            await pause()
+            return .endTurn
+        }
         if message.contains("[markdown]") {
             let text = Self.sampleMarkdown
             var index = text.startIndex
@@ -520,6 +539,22 @@ final class FakePaneLauncher: AgentPaneLaunching {
     var optionsByKind: [AgentPaneAgentKind: [AgentChatConfigOption]] = [:]
     var imagesByKind: Set<AgentPaneAgentKind> = []
     var commandsByKind: [AgentPaneAgentKind: [AgentChatCommand]] = [:]
+    /// (PR agent commands) What each new client of a kind does: commands that show nothing, the usage they report, and
+    /// an error its start throws (an agent that doesn't answer in time).
+    var silentCommands: Set<String> = []
+    var usageAfterCommand: AgentChatUsage?
+    var startErrorsByKind: [AgentPaneAgentKind: AgentChatError] = [:]
+    /// (Second review) Reopened sessions list their settings.
+    var listsOptionsOnLoad = false
+    /// (Second review) Agents whose new clients end right after making a session.
+    var exitsAfterNewSessionByKind: Set<AgentPaneAgentKind> = []
+    /// (PR agent commands) Agents installed since the list was read: the picker's look finds them.
+    var installedLater: Set<AgentPaneAgentKind> = []
+    private(set) var programLooks = 0
+    func hasNewAgentPrograms(_ kinds: [AgentPaneAgentKind]) async -> Bool {
+        programLooks += 1
+        return !installedLater.isDisjoint(with: kinds)
+    }
 
     /// (Project Spaces, step 1) The working folder each client was made with (nil: none).
     private(set) var folders: [URL?] = []
@@ -533,6 +568,11 @@ final class FakePaneLauncher: AgentPaneLaunching {
         client.chunkDelay = chunkDelay
         client.holdsStart = holdsStart
         if signedOut.contains(kind) { client.startError = .notSignedIn("Not logged in. Run /login.") }
+        if let error = startErrorsByKind[kind] { client.startError = error }
+        client.exitsAfterNewSession = exitsAfterNewSessionByKind.contains(kind)
+        client.listsOptionsOnLoad = listsOptionsOnLoad
+        client.silentCommands = silentCommands
+        client.usageAfterCommand = usageAfterCommand
         client.offeredOptions = optionsByKind[kind] ?? []
         client.acceptsImages = imagesByKind.contains(kind)
         client.offeredCommands = commandsByKind[kind] ?? []

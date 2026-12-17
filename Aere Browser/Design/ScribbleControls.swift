@@ -51,6 +51,16 @@ class ScribbleNSButton: ScribbleDrawnButton {
 
     private var titleFont: NSFont { AereTheme.nsBodyFont(size: titleSize, weight: style == .primary ? .semibold : .medium) }
 
+    /// (PR agent commands) The button's size when it may be at most `maxWidth` wide: a title too long for one line wraps
+    /// and the button grows taller (a permission card's "Yes, and don't ask again for …" never gets cut off).
+    func fittingSize(maxWidth: CGFloat) -> NSSize {
+        let one = intrinsicContentSize
+        guard one.width > maxWidth else { return one }
+        let text = (title as NSString).boundingRect(with: NSSize(width: max(20, maxWidth - 30 - AereTheme.shadowOffset), height: 400),
+                                                    options: [.usesLineFragmentOrigin], attributes: [.font: titleFont])
+        return NSSize(width: maxWidth, height: max(one.height, ceil(text.height) + 14 + AereTheme.shadowOffset))
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         refreshHoverArea(&trackingArea, active: .activeInActiveApp)
@@ -120,6 +130,19 @@ class ScribbleNSButton: ScribbleDrawnButton {
         }()
         let attributes: [NSAttributedString.Key: Any] = [.font: titleFont, .foregroundColor: labelColor]
         let size = (title as NSString).size(withAttributes: attributes)
+        let room = faceRect.width - 24
+        if size.width > room, room > 20 {
+            // (PR agent commands) Too long for one line (`fittingSize`): wrapped, centred.
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .center
+            var wrapped = attributes
+            wrapped[.paragraphStyle] = paragraph
+            let text = (title as NSString).boundingRect(with: NSSize(width: room, height: 400), options: [.usesLineFragmentOrigin],
+                                                        attributes: wrapped)
+            let box = CGRect(x: faceRect.midX - room / 2, y: faceRect.midY - ceil(text.height) / 2, width: room, height: ceil(text.height))
+            (title as NSString).draw(with: box, options: [.usesLineFragmentOrigin], attributes: wrapped)
+            return
+        }
         let point = CGPoint(x: faceRect.midX - size.width / 2, y: faceRect.midY - size.height / 2)
         (title as NSString).draw(at: point, withAttributes: attributes)
     }

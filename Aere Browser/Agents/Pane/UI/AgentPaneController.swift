@@ -667,6 +667,7 @@ final class AgentPaneController {
             return true
         }
         pane.composer.onAttachShortcut = { [weak self] in self?.chooseFiles() }
+        pane.composer.onMenuKey = { [weak self] key in self?.commandMenuKey(key) ?? false }
         pane.composer.onPasteFiles = { [weak self] board in self?.attach(from: board) ?? false }
         pane.onDropFiles = { [weak self] board in self?.attach(from: board) ?? false }
         pane.onMenuClosed = { [weak self] in self?.openMenuName = nil }
@@ -692,6 +693,8 @@ final class AgentPaneController {
         pane.transcript.onCardAction = { [weak self] card, action in self?.cardAction(card, action) }
         pane.transcript.onCardWords = { [weak self] card, words in self?.cardWords(card, words) }
         pane.transcript.onNotes = { [weak self] threads, row in self?.notesArrived(threads, row) }
+        // (PR agent commands) Try again under a start that failed with the person's message (the main pane starts chats).
+        if !isThreadPane { pane.transcript.onTryAgain = { [weak self] in self?.retryFailedChat() } }
         // (Agent experience PR A) "Change in Context" under a new project's composer.
         pane.onChangeInContext = { [weak self] in self?.browser?.showProjectContext() }
         return pane
@@ -889,7 +892,8 @@ final class AgentPaneController {
         if chat == nil {
             scheduleAutoStart()
             refreshEmpty()
-            pane.status = readyChoices.isEmpty ? "no agent ready" : "new chat"
+            // (PR agent commands) A full window keeps saying so (this said "new chat" over it).
+            pane.status = isFull ? "\(Self.maxChats) chats open" : readyChoices.isEmpty ? "no agent ready" : "new chat"
             pane.needsLayout = true
         }
         refreshRecent()
@@ -944,6 +948,7 @@ final class AgentPaneController {
 
     private func refreshPhase() {
         guard let pane = view else { return }
+        syncTryAgain()
         let running = chat?.isRunning ?? false
         if wasRunning, !running, wasRunningChat === chat, let id = chat?.openSessionID {
             // The turn ended: the agent's tab stops saying it is browsing until the next call.
@@ -983,6 +988,7 @@ final class AgentPaneController {
         case .failed(let why):
             pane.status = AgentAttentionCaption.singleLine(why, limit: 60)
             pane.composer.placeholder = "Start a new chat to try again"
+            restoreUnsentText()
         case .closed:
             pane.status = "ended"
         }
@@ -1184,6 +1190,7 @@ final class AgentPaneController {
             chat.projectSpaceID = project.spaceID
             chat.isCoordinator = project.isCoordinator
             chat.startedByCoordinator = project.startedByCoordinator
+            chat.threadOrigin = project.origin ?? (project.startedByCoordinator ? .coordinator : .person)
             // (PR 2 review) A thread is numbered when its first message goes (`ProjectSpaces.numberIfNeeded`).
             if let first = project.firstMessage { chat.deliver(first.text, from: first.from, forward: project.firstForward) }
         } else if let firstMessage {
@@ -1775,6 +1782,7 @@ final class AgentPaneController {
             pane.transcript.setLinkContext(AgentPaneLinkContext.of(chat), updatingRows: true)
             pane.transcript.hidesRelays = !chat.isCoordinator
             pane.transcript.apply(chat.entries, changed: indexes)
+            syncTryAgain()
             refreshEmpty()
             refreshWorking()
         case .reloaded:
@@ -1812,7 +1820,7 @@ final class AgentPaneController {
             return
         }
         guard pane.permissionCard?.request.id != request.id else { return }
-        let card = AgentPanePermissionCard(request: request, agentName: chat.choice.displayName)
+        let card = AgentPanePermissionCard(request: request, agentName: chat.choice.displayName, cwd: chat.sessionWorkingFolder)
         // (#1739) The answer names its own question: a card that was replaced never answers the next one.
         let requestID = request.id
         card.onAnswer = { [weak self, weak chat] option in
@@ -1869,8 +1877,14 @@ final class AgentPaneController {
             // (2026-12-16, review) A project's page whose coordinator is in another window says so (it starts nothing).
             let elsewhere = coordinatorIsElsewhere && !threadBoxRequested
             saidElsewhere = elsewhere
-            pane.empty.show(noAgent: !elsewhere && choicesLoaded && readyChoices.isEmpty,
-                            heading: elsewhere ? "The coordinator is open in another window. Click the project to go there." : nil)
+            // (PR agent commands) A window with every chat taken says so, and how to make room, never a blank page.
+            let full = !elsewhere && isFull
+            let oldest = full ? oldestIdleChat : nil
+            pane.empty.onAction = { [weak self] in self?.closeOldestAndStart() }
+            pane.empty.show(noAgent: !elsewhere && !full && choicesLoaded && readyChoices.isEmpty,
+                            heading: elsewhere ? "The coordinator is open in another window. Click the project to go there."
+                                : full ? Self.fullHeading : nil,
+                            action: oldest.map { "Close “\(AgentAttentionCaption.singleLine(chatName(of: $0), limit: 40))” and start a new chat" })
             return
         }
         if isThreadPane {
@@ -1888,6 +1902,31 @@ final class AgentPaneController {
         // The + ▸ Folder choice and its menu are the new chat box's: they go with its first message.
         if wasEmpty != pane.showsEmpty { refreshChips() }
     }
+
+    /// (PR agent commands) Every chat this window holds is open (`maxChats`).
+    var isFull: Bool { AereSettings.shared.agentsEnabled && chats.count >= Self.maxChats }
+
+    static var fullHeading: String { "\(maxChats) chats are open. Close one to start another." }
+
+    /// The plain chat (not a project's) used longest ago that isn't doing anything: closing it loses nothing in flight.
+    /// (Review) Not one with commands still running in the background, or files waiting in its box.
+    var oldestIdleChat: AgentPaneChat? {
+        chats.filter {
+            $0.projectSpaceID == nil && !$0.isBusy && $0.pendingPermission == nil && !$0.hasMessageWaiting && $0.phase != .starting
+                && $0.phase != .idle && !$0.worksInBackground && $0.attachments.pending.isEmpty
+        }.min { ($0.lastTurnEndedAt ?? $0.personWroteAt ?? .distantPast) < ($1.lastTurnEndedAt ?? $1.personWroteAt ?? .distantPast) }
+    }
+
+    /// The full window's link: the oldest idle chat closes (asking about its own copy as Close does) and a new chat starts.
+    func closeOldestAndStart() {
+        guard isFull, let oldest = oldestIdleChat else { return }
+        closedForRoom += 1
+        closeChat(oldest, ask: true, reselect: false)
+        refreshPhase()
+        if chat == nil { scheduleAutoStart() }
+    }
+    /// Chats closed with the full window's link (tests).
+    private(set) var closedForRoom = 0
 
     /// A link in an answer opens in a new tab beside the chat (web and mail links only; the renderer drops the rest).
     func openLink(_ url: URL) {
@@ -1919,21 +1958,30 @@ final class AgentPaneController {
         var text = pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasFiles = !chat.attachments.pending.isEmpty
         guard !text.isEmpty || hasFiles, chat.phase == .ready || chat.phase == .resting else { return }
-        if text.isEmpty { text = chat.attachments.pending.count == 1 ? "Take a look at this file." : "Take a look at these files." }
+        if text.isEmpty { text = AgentPaneChat.filesOnlyText(chat.attachments.pending.count) }
         pane.closeMenu()
         // (2026-12-12) Only a picked selection goes with the message; the agent looks up the page, tabs and history
         // itself (MCP tools `page`, `browser`, `history`).
         let picked = chipsOn.contains(.selection) ? pickedSelection : nil
         let gathered = AgentPaneContext.gather(selection: picked, from: browser,
                                                embedded: chat.agentInfo?.acceptsEmbeddedContext ?? false)
-        guard chat.send(text, context: gathered.blocks, contextNames: gathered.names) else { return }
+        // (Review) The box is emptied before the message goes: a wake that fails inside `send` puts the words back in it
+        // (`restoreUnsentText`, from the phase change), and that must not be cleared afterwards. Refused: back as it was.
+        let typed = pane.composer.string
+        pane.composer.string = ""
+        pane.composer.needsDisplay = true
+        pane.composerDidChange()
+        guard chat.send(text, context: gathered.blocks, contextNames: gathered.names) else {
+            if pane.composer.string.isEmpty {
+                pane.composer.string = typed
+                pane.composerDidChange()
+            }
+            return
+        }
         sentMessages += 1
         if let session = chat.openSessionID {
             AgentPaneContext.audit(gathered, session: session, agentName: chat.choice.displayName)
         }
-        pane.composer.string = ""
-        pane.composer.needsDisplay = true
-        pane.composerDidChange()
         chipsOn = []
         if picked != nil { pickedSelection = nil }
         refreshChips()
@@ -2196,9 +2244,42 @@ final class AgentPaneController {
     // MARK: The agent chip (Agents redesign PR 2)
 
     @objc private func agentChipPressed() {
-        if !choicesLoaded { loadChoices() }
+        if !choicesLoaded { loadChoices() } else if openMenuName != "agent" { recheckAgents() }
         toggleMenu("agent")
     }
+
+    /// (PR agent commands) An agent installed while Aere runs shows in the picker without a relaunch: when the picker
+    /// opens or Aere comes to the front, the agents not found before are looked for again (a look at their programs'
+    /// files, no shell), and only when one is there now does detection run again. The open picker updates when it's done.
+    /// (Review) Only with Agents on and this pane open; one look at a time for every window (the last window's answer
+    /// reloads them all), at most every `agentRecheckInterval`.
+    func recheckAgents() {
+        guard AereSettings.shared.agentsEnabled, isOpen, choicesLoaded, !isThreadPane, Self.agentRecheckTask == nil,
+              Date().timeIntervalSince(Self.lastAgentRecheck) > Self.agentRecheckInterval else { return }
+        let missing = knownChoices.filter { !$0.isAvailable && $0.setupInstallsAgent }.map(\.kind)
+        guard !missing.isEmpty else { return }
+        Self.lastAgentRecheck = Date()
+        agentRechecks += 1
+        if let override = AgentPaneServices.testChoicesOverride {
+            for controller in Self.all where controller.choicesLoaded && override != controller.knownChoices { controller.loadChoices() }
+            return
+        }
+        guard let launcher = AgentPaneServices.launcher else { return }
+        Self.agentRecheckTask = Task { @MainActor in
+            defer { Self.agentRecheckTask = nil }
+            guard await launcher.hasNewAgentPrograms(missing), AereSettings.shared.agentsEnabled else { return }
+            launcher.forgetDetection()
+            for controller in Self.all where controller.choicesLoaded { controller.loadChoices() }
+        }
+    }
+    /// (Review) Shortest time between two looks (tests set 0, so Aere coming to the front during setup can't use it up).
+    static var agentRecheckInterval: TimeInterval = 2
+    private static var lastAgentRecheck = Date.distantPast
+    private static var agentRecheckTask: Task<Void, Never>?
+    /// (Tests) The next recheck may run at once.
+    static func resetAgentRecheck() { lastAgentRecheck = .distantPast }
+    /// Rechecks that ran (tests).
+    private(set) var agentRechecks = 0
 
     /// "Pick an agent" (before the first message) or "Switch agent" (after it): only agents ready to chat.
     private func agentMenuItems() -> [AgentPaneMenuItem] {
@@ -2361,12 +2442,127 @@ final class AgentPaneController {
                 return
             }
             if let spaceID = chat.projectSpaceID {
-                self.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: spaceID, firstMessage: (note, from)))
+                // (Review) The thread is still the one its starter made: who started it carries over.
+                self.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: spaceID, startedByCoordinator: chat.startedByCoordinator,
+                                                                                    origin: chat.threadOrigin, firstMessage: (note, from)))
             } else {
                 self.startChat(choice, workplace: place, firstMessage: (note, from))
             }
         }
     }
+
+    /// (PR agent commands) The person's words a failed start never sent go back in the box, ahead of anything typed
+    /// since (review: never held back for later), and their files show in it again.
+    private func restoreUnsentText() {
+        guard let pane = view, let chat, let text = chat.takeUnsentText() else {
+            refreshChips()
+            return
+        }
+        let typed = pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        pane.composer.string = typed.isEmpty ? text : text + "\n\n" + typed
+        pane.composerDidChange()
+        unsentRestores += 1
+        refreshChips()
+    }
+
+    /// (Review) Try again shows under the chat's newest "Your message wasn't sent" only, and only while it has failed.
+    private func syncTryAgain() {
+        view?.transcript.tryAgainNoticeID = isThreadPane ? nil : chat?.retryNoticeID
+    }
+    /// Words put back after a failed start (tests).
+    private(set) var unsentRestores = 0
+
+    /// (PR agent commands) Try again under "Your message wasn't sent": the same chat starts again. (Review) It is the
+    /// same conversation when the agent has one: its session reopens (as a relaunch reopens it), with its model; a
+    /// project's chat reopens from its own record (its rows, who started it). Then the words that didn't go, and the
+    /// files in the box, go as its message. If it can't start, the words stay in the box.
+    func retryFailedChat() {
+        guard !isThreadPane, let failed = chat, failed.hasFailed, let pane = view else { return }
+        let typed = pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        let unsent = failed.takeUnsentText()
+        let words = [unsent, typed.isEmpty ? nil : typed].compactMap { $0 }.joined(separator: "\n\n")
+        let choice = readyChoices.first { $0.kind == failed.choice.kind } ?? failed.choice
+        // (Review) Only a session the agent wrote (or one it listed and this chat reopened): one made just before the
+        // start failed isn't on disk, and reopening it would only fail again.
+        let session = failed.writtenSessionID ?? failed.resume?.id
+        let resume = session.map { AgentPaneResume(id: $0, cwd: failed.sessionWorkingFolder ?? failed.resume?.cwd, title: failed.title) }
+        var place: AgentChatWorkplace = .none
+        if let folder = failed.workplace.workingFolder, AgentWorkplaceMemory.isFolder(folder.path),
+           !AgentChatResumeFolder.isAereChatFolder(folder.standardizedFileURL) {
+            place = failed.workplace.mode == .ownCopy ? failed.workplace.folder.map { .ownCopy(of: $0) } ?? .sameFolder(folder)
+                : .sameFolder(folder)
+        }
+        retries += 1
+        // The files move out before the chat closes (closing removes its folder).
+        let files = failed.attachments.handOverPending()
+        let spaceID = failed.projectSpaceID
+        let key = failed.projectKey
+        let isCoordinator = failed.isCoordinator
+        let earlier = ProjectChatStore.stored(failed.entries)
+        let origin = failed.threadOrigin
+        let byCoordinator = failed.startedByCoordinator
+        let number = failed.projectThreadNumber
+        // (Review) Its own settings (model, Plan or ask-before-edits mode, thinking) go with it, not Settings' defaults.
+        let picks = failed.shownPicks
+        // It leaves the window but its folder stays until the next chat has it (a resumed session works on in its own
+        // copy: closing first could clean that copy away under it). A project chat's record is saved with its session.
+        let index = chats.firstIndex { $0 === failed } ?? chats.count
+        closeChat(failed, ask: false, reselect: false, setsAside: true)
+        var next: AgentPaneChat?
+        if let spaceID {
+            if var record = ProjectChatStore.record(key) {
+                // (Review) Always from its record when there is one (no session yet: a fresh one, with the same key,
+                // number and rows), so no second record of it is left behind. A session made just before the start
+                // failed isn't reopened: the one before it is (or none).
+                if failed.writtenSessionID == nil, record.sessionID == failed.agentSessionID { record.sessionID = failed.resume?.id }
+                next = reopenProjectChat(record, shows: true, model: failed.model)
+            } else {
+                // Never saved (it never took a message): the same key and number all the same.
+                let start = AgentProjectStart(spaceID: spaceID, isCoordinator: isCoordinator, startedByCoordinator: byCoordinator,
+                                              origin: isCoordinator ? nil : origin)
+                let startPlace = isCoordinator ? AereProjects.project(spaceID).flatMap { ProjectCoordinator.workplace(for: $0) } ?? place : place
+                next = startChat(choice, model: failed.model, workplace: startPlace, project: start, startsWhenWritten: true)
+                if let next {
+                    next.projectKey = key
+                    next.projectThreadNumber = number
+                    next.restoredEntries = ProjectChatStore.kinds(earlier)
+                    next.showSavedEntries(drawn: next === chat)
+                }
+            }
+        } else {
+            // (Play-test) It starts now, not when written: the reopened session's replay comes first, and the words go
+            // after it (a resting chat woken by them drew the replay into their bubble).
+            next = startChat(choice, model: failed.model, resume: resume, workplace: resume == nil ? place : nil)
+        }
+        guard let next else {
+            // It couldn't start (Agents off, an archived project…): the failed chat comes back as it was, words and files
+            // in its box.
+            chats.insert(failed, at: min(index, chats.count))
+            follow(failed)
+            if let files { failed.attachments.adopt(files) }
+            select(failed)
+            if let view, !words.isEmpty {
+                view.composer.string = words
+                view.composerDidChange()
+            }
+            refreshChips()
+            return
+        }
+        endSetAside(failed)
+        next.carryPicks(picks)
+        if let files { next.attachments.adopt(files) }
+        if !words.isEmpty || !next.attachments.pending.isEmpty {
+            let text = words.isEmpty ? AgentPaneChat.filesOnlyText(next.attachments.pending.count) : words
+            // Sent once it is ready (as the person's own message, with the files in its box).
+            _ = next.deliver(text, from: nil)
+        }
+        // The words went with it (also when it opened in the project's panel).
+        view?.composer.string = ""
+        view?.composerDidChange()
+        refreshChips()
+    }
+    /// Try again presses (tests).
+    private(set) var retries = 0
 
     static let toldAboutSwitchKey = "aere.agentPane.toldAboutSwitch"
     /// The provider line the last switch sheet showed (tests).
@@ -2488,20 +2684,77 @@ final class AgentPaneController {
         return String(text.dropFirst()).lowercased()
     }
 
+    /// (PR agent commands) Every command the agent lists, as its terminal does (the menu scrolls); the cap only guards
+    /// against an agent that lists thousands.
+    static let maxListedCommands = 500
+
     private var matchingCommands: [AgentChatCommand] {
         guard let query = commandQuery else { return [] }
-        return (chat?.commands ?? []).filter { query.isEmpty || $0.name.lowercased().hasPrefix(query) }.prefix(30).map { $0 }
+        return (chat?.commands ?? []).filter { query.isEmpty || $0.name.lowercased().hasPrefix(query) }
+            .prefix(Self.maxListedCommands).map { $0 }
     }
 
-    /// Typing "/" lists the agent's own commands above the composer; a click fills the command in.
+    /// (PR agent commands) The "/" menu row the arrow keys are on (a command's name; nil: none, so Return sends).
+    private(set) var keyedCommand: String?
+
+    /// Typing "/" lists the agent's own commands above the composer; a click, Tab or Return on a highlighted row fills
+    /// the command in.
     private func refreshCommandMenu() {
         guard let pane = view else { return }
         let matches = matchingCommands
         if matches.isEmpty {
             if openMenuName == "commands" { pane.closeMenu() }
+            keyedCommand = nil
             return
         }
-        if openMenuName == nil || openMenuName == "commands" { reopenMenu("commands") }
+        guard openMenuName == nil || openMenuName == "commands" else { return }
+        // A menu that opens now has nothing highlighted; one that stays keeps its row while that still matches.
+        if openMenuName != "commands" || !matches.contains(where: { $0.name == keyedCommand }) { keyedCommand = nil }
+        reopenMenu("commands")
+        showKeyedCommand()
+    }
+
+    private func showKeyedCommand() {
+        guard openMenuName == "commands", let menu = view?.popUpMenu else { return }
+        menu.setKeyed(keyedCommand.map { "aere.agentPane.command.\($0)" })
+    }
+
+    /// (PR agent commands) A key in the composer while the "/" menu is open: ↑ ↓ move the highlight, Tab fills in the
+    /// highlighted command (or the first), Return fills in a highlighted one (with none, Return sends as always), Esc
+    /// closes the menu. False: the key does what it always does.
+    func commandMenuKey(_ key: AgentPaneComposerTextView.MenuKey) -> Bool {
+        guard openMenuName == "commands", let pane = view, pane.popUpMenu != nil else { return false }
+        let names = matchingCommands.map(\.name)
+        guard !names.isEmpty else { return false }
+        let index = keyedCommand.flatMap { names.firstIndex(of: $0) }
+        switch key {
+        case .down:
+            keyedCommand = names[index.map { min(names.count - 1, $0 + 1) } ?? 0]
+            showKeyedCommand()
+        case .up:
+            keyedCommand = names[index.map { max(0, $0 - 1) } ?? names.count - 1]
+            showKeyedCommand()
+        case .fill:
+            fillCommand(keyedCommand ?? names[0])
+        case .accept:
+            guard let keyed = keyedCommand else { return false }
+            fillCommand(keyed)
+        case .close:
+            keyedCommand = nil
+            pane.closeMenu()
+        }
+        return true
+    }
+
+    /// Puts "/name " in the composer, ready for what goes after it.
+    private func fillCommand(_ name: String) {
+        guard let pane = view else { return }
+        keyedCommand = nil
+        pane.closeMenu()
+        pane.composer.string = "/\(name) "
+        pane.composer.needsDisplay = true
+        pane.composerDidChange()
+        browserWindowFocus(pane.composer)
     }
 
     private func commandMenuItems() -> [AgentPaneMenuItem] {
@@ -2620,12 +2873,7 @@ final class AgentPaneController {
                 return
             }
             if item.id.hasPrefix("aere.agentPane.command.") {
-                let name = String(item.id.dropFirst("aere.agentPane.command.".count))
-                pane.closeMenu()
-                pane.composer.string = "/\(name) "
-                pane.composer.needsDisplay = true
-                pane.composerDidChange()
-                browserWindowFocus(pane.composer)
+                fillCommand(String(item.id.dropFirst("aere.agentPane.command.".count)))
                 return
             }
             if let pick = menuChoices[item.id] {
@@ -3042,6 +3290,7 @@ final class AgentPaneController {
 @MainActor
 enum AgentPaneFeature {
     private static var observer: NSObjectProtocol?
+    private static var activeObserver: NSObjectProtocol?
     /// Under the XCTest host the monitor's Expand / Take over open the pane only when this is set.
     static var routesExpandUnderTests = false
 
@@ -3066,6 +3315,11 @@ enum AgentPaneFeature {
             }
         }
         ProjectSpaces.install()
+        // (PR agent commands) Back from installing an agent in Terminal: the pickers look for it.
+        activeObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
+                                                                queue: .main) { _ in
+            MainActor.assumeIsolated { for controller in AgentPaneController.all { controller.recheckAgents() } }
+        }
         observer = NotificationCenter.default.addObserver(forName: AereSettings.agentsEnabledDidChange, object: nil,
                                                           queue: .main) { note in
             let on = (note.userInfo?["enabled"] as? Bool) ?? AereSettings.shared.agentsEnabled

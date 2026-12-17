@@ -196,6 +196,10 @@ final class AgentPaneEmptyView: FlippedView {
     let title = AgentPaneRowView.label("What should we work on?", font: AereTheme.nsTitleFont(size: 19, weight: .bold), selectable: false)
     let noAgentLink = AgentPaneLinkButton(frame: .zero)
     var onOpenSettings: (() -> Void)?
+    /// (PR agent commands) A link under the heading that does what it says (the window is full: "Close … and start a new
+    /// chat", `aere.agentPane.closeOldest`).
+    let actionLink = AgentPaneLinkButton(frame: .zero)
+    var onAction: (() -> Void)?
     static let heading = "What should we work on?"
 
     override init(frame frameRect: NSRect) {
@@ -209,24 +213,38 @@ final class AgentPaneEmptyView: FlippedView {
         noAgentLink.action = #selector(settingsPressed)
         ScribbleLabels.identify(noAgentLink, "aere.agentPane.noAgent", label: AgentPaneAgentPicking.noAgentLine)
         noAgentLink.isHidden = true
-        [mark, title, noAgentLink].forEach(addSubview)
+        actionLink.target = self
+        actionLink.action = #selector(actionPressed)
+        actionLink.isHidden = true
+        [mark, title, noAgentLink, actionLink].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     /// `noAgent`: no agent is ready (the line to Settings shows). `heading`: said instead of the usual question.
-    func show(noAgent: Bool, heading: String? = nil) {
+    /// `action`: the words of a link under it (nil: none).
+    func show(noAgent: Bool, heading: String? = nil, action: String? = nil) {
         title.stringValue = heading ?? Self.heading
+        ScribbleLabels.identify(title, "aere.agentPane.heading", label: title.stringValue)
         noAgentLink.isHidden = !noAgent
+        actionLink.isHidden = action == nil || noAgent
+        if let action {
+            actionLink.title = action
+            ScribbleLabels.identify(actionLink, "aere.agentPane.closeOldest", label: action)
+        }
         needsLayout = true
     }
 
     @objc private func settingsPressed() { onOpenSettings?() }
+    @objc private func actionPressed() { onAction?() }
+
+    /// The link under the heading, if one shows.
+    private var link: AgentPaneLinkButton? { !noAgentLink.isHidden ? noAgentLink : !actionLink.isHidden ? actionLink : nil }
 
     func preferredHeight(width: CGFloat) -> CGFloat {
         let inner = max(40, width - 16)
         var h: CGFloat = 42 + 10 + AgentPaneRowView.textHeight(title, width: inner)
-        if !noAgentLink.isHidden { h += 10 + 18 }
+        if link != nil { h += 10 + 18 }
         return h
     }
 
@@ -240,9 +258,9 @@ final class AgentPaneEmptyView: FlippedView {
         let th = AgentPaneRowView.textHeight(title, width: inner)
         title.frame = NSRect(x: 8, y: y, width: inner, height: th)
         y += th + 10
-        if !noAgentLink.isHidden {
-            let w = min(inner, noAgentLink.textWidth + 4)
-            noAgentLink.frame = NSRect(x: (width - w) / 2, y: y, width: w, height: 18)
+        if let link {
+            let w = min(inner, link.textWidth + 4)
+            link.frame = NSRect(x: (width - w) / 2, y: y, width: w, height: 18)
         }
     }
 }

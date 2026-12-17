@@ -86,6 +86,9 @@ protocol AgentPaneLaunching: AnyObject {
     func mcpServer(for sessionID: AgentSessionID) throws -> AgentChatMCPServer
     /// (Agents redesign, PR 1) Forgets the cached detection (a default does nothing).
     func forgetDetection()
+    /// (PR agent commands) Whether a program of one of `kinds` (agents not found before) is on this Mac now: a cheap look
+    /// at files on the login PATH, no shell. A default says no.
+    func hasNewAgentPrograms(_ kinds: [AgentPaneAgentKind]) async -> Bool
 }
 
 extension AgentPaneLaunching {
@@ -94,6 +97,7 @@ extension AgentPaneLaunching {
     }
     /// (Agents redesign, PR 1) Settings ▸ AI Agents ▸ "Check again": the next `choices()` looks for the agents again.
     func forgetDetection() {}
+    func hasNewAgentPrograms(_ kinds: [AgentPaneAgentKind]) async -> Bool { false }
 
     func signInRoute(_ kind: AgentPaneAgentKind) async -> AgentSignInRoute? { AgentPaneServices.testSignInRoute?(kind) }
 

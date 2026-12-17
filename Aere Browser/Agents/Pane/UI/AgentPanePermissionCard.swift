@@ -37,7 +37,8 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
     private(set) var buttons: [(option: AgentChatPermissionRequest.Option, button: ScribbleNSButton)] = []
     private var cardRect: NSRect = .zero
 
-    init(request: AgentChatPermissionRequest, agentName: String) {
+    /// `cwd`: the chat's working folder, which a file's relative path ("../notes.md") is read against.
+    init(request: AgentChatPermissionRequest, agentName: String, cwd: String? = nil) {
         self.request = request
         super.init(frame: .zero)
         if let question = request.question {
@@ -45,7 +46,7 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
             return
         }
         // (2026-12-14) Aere's own tools (ask_person, start_thread…) and JSON arguments read as words, not raw JSON.
-        let shown = AgentPanePermissionText.present(request.toolCall, agentName: agentName)
+        let shown = AgentPanePermissionText.present(request.toolCall, agentName: agentName, cwd: cwd)
         let title = shown.title
         ScribbleLabels.identify(self, "aere.agentPane.permissionCard", label: title)
         setAccessibilityValue(title)
@@ -206,15 +207,21 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
 
     private var allButtons: [ScribbleNSButton] { buttons.map(\.button) + (sendButton.map { [$0] } ?? []) }
 
-    private func buttonRowsHeight(inner: CGFloat) -> CGFloat {
-        var rows: CGFloat = 1, x: CGFloat = 0
-        let height = buttons.first?.button.intrinsicContentSize.height ?? 28
+    private func buttonRowsHeight(inner: CGFloat) -> CGFloat { placedButtons(inner: inner).height }
+
+    /// (PR agent commands) Where the buttons go, rows from the left, from (0, 0): a button wider than the card wraps its
+    /// words onto more lines (`fittingSize`) rather than being cut off.
+    private func placedButtons(inner: CGFloat) -> (frames: [NSRect], height: CGFloat) {
+        var frames: [NSRect] = []
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
         for button in allButtons {
-            let w = button.intrinsicContentSize.width
-            if x > 0, x + w > inner { rows += 1; x = 0 }
-            x += w + 6
+            let size = button.fittingSize(maxWidth: inner)
+            if x > 0, x + size.width > inner { x = 0; y += rowHeight + 6; rowHeight = 0 }
+            frames.append(NSRect(x: x, y: y, width: size.width, height: size.height))
+            x += size.width + 6
+            rowHeight = max(rowHeight, size.height)
         }
-        return rows * height + (rows - 1) * 6
+        return (frames, frames.isEmpty ? 28 : y + rowHeight)
     }
 
     override func layout() {
@@ -243,12 +250,8 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
             otherField.frame = NSRect(x: 16, y: y, width: inner, height: 24)
             y += 24 + 8
         }
-        var x: CGFloat = 16
-        for button in allButtons {
-            let size = button.intrinsicContentSize
-            if x > 16, x + size.width > 16 + inner { x = 16; y += size.height + 6 }
-            button.frame = NSRect(x: x, y: y, width: size.width, height: size.height)
-            x += size.width + 6
+        for (button, frame) in zip(allButtons, placedButtons(inner: inner).frames) {
+            button.frame = frame.offsetBy(dx: 16, dy: y)
         }
         needsDisplay = true
     }
@@ -385,7 +388,7 @@ enum AgentPanePermissionText {
         return (tool, arguments)
     }
 
-    static func present(_ call: AgentChatToolCall, agentName: String) -> Shown {
+    static func present(_ call: AgentChatToolCall, agentName: String, cwd: String? = nil) -> Shown {
         let rawTitle = call.title.trimmingCharacters(in: .whitespacesAndNewlines)
         // Some agents put the arguments in the title ("ask_person({…})").
         let arguments = jsonObject(in: call.detail ?? "") ?? jsonObject(in: rawTitle)
@@ -398,12 +401,48 @@ enum AgentPanePermissionText {
         // (Review R3-1) Anything that isn't Aere's own tool shows its title as it is: a command's title is the command,
         // and dropping the JSON in it hid whatever came after (`echo {"a":1}; curl … | sh` read "echo"). A longer
         // title is cut here and whole in the card's tooltip.
-        let what = AgentAttentionCaption.singleLine(rawTitle, limit: 120)
+        // (PR agent commands) A file's path reads as people know it ("~/Documents/notes.md"), not as Antigravity writes
+        // it from its own folder ("../../../../../../../Users/…"); the raw title stays in the tooltip. (Review) Only a
+        // file's call: a command's title is the command that runs, word for word.
+        let what = AgentAttentionCaption.singleLine(isFileCall(call) ? readablePaths(rawTitle, cwd: cwd) : rawTitle, limit: 120)
         let title = "\(agentName) asks: \(what.isEmpty ? "may it go on?" : what)"
         if let arguments, !arguments.isEmpty, jsonObject(in: call.detail ?? "") != nil {
             return Shown(title: title, detail: readable(arguments, limit: 240), isProse: false)
         }
-        return Shown(title: title, detail: AgentAttentionCaption.singleLine(call.detail ?? "", limit: 240), isProse: false)
+        // (PR agent commands) No arguments ("{}", "[]", "null") show as nothing, not as code.
+        let detail = (call.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if ["{}", "[]", "null", "\"\""].contains(detail.replacingOccurrences(of: " ", with: "")) {
+            return Shown(title: title, detail: "", isProse: false)
+        }
+        return Shown(title: title, detail: AgentAttentionCaption.singleLine(detail, limit: 240), isProse: false)
+    }
+
+    /// (Review) A call about files (ACP `read`, `edit`, `delete`, `move`, `search`): its title names paths, not a command.
+    static func isFileCall(_ call: AgentChatToolCall) -> Bool {
+        ["read", "edit", "delete", "move", "search"].contains(call.kind.lowercased())
+    }
+
+    /// (PR agent commands) Paths in a file call's title as people read them. (Review) A path that climbs ("../../x") is
+    /// read against the chat's folder `cwd` (left as it is without one), and the home folder is "~" only where a path
+    /// starts with it ("/Volumes/b/Users/me/x" stays).
+    static func readablePaths(_ text: String, cwd: String? = nil) -> String {
+        let edge = #"(?<=^|[\s"'(\[`])"#
+        var text = text
+        if let cwd, cwd.hasPrefix("/"),
+           let climb = try? NSRegularExpression(pattern: edge + #"(?:\.\./)+[^\s"'`)\],;:]*"#) {
+            let base = URL(fileURLWithPath: cwd, isDirectory: true)
+            for match in climb.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
+                guard let range = Range(match.range, in: text) else { continue }
+                let resolved = URL(fileURLWithPath: String(text[range]), relativeTo: base).absoluteURL.standardized.path
+                text.replaceSubrange(range, with: resolved)
+            }
+        }
+        let home = NSHomeDirectory()
+        if !home.isEmpty, home != "/",
+           let atHome = try? NSRegularExpression(pattern: edge + NSRegularExpression.escapedPattern(for: home) + #"(?=/|$|[\s"'`)\],;:])"#) {
+            text = atHome.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "~")
+        }
+        return text
     }
 
     /// (2026-12-14) A step of the transcript that calls one of Aere's tools, in words ("open a page · https://…"),

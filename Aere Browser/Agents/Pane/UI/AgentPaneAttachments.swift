@@ -210,6 +210,15 @@ final class AgentPaneAttachmentStore {
         return pending
     }
 
+    /// (Review) Files `takePending` gave a message that never went (its chat couldn't start): back in the box, ahead of
+    /// any added since, while they are still on disk.
+    func giveBack(_ files: [AgentPaneAttachment]) {
+        let back = files.filter { file in
+            FileManager.default.fileExists(atPath: file.fileURL.path) && !pending.contains(where: { $0.id == file.id })
+        }
+        pending = Array((back + pending).prefix(Self.maxFiles))
+    }
+
     /// (Nightly review) A new chat box starting again hands its files to the next box without reading them: each moves
     /// (a rename, no copy) into a holding folder, keeping its thumbnail. Nil when there is nothing to hand over.
     func handOverPending() -> AgentPaneCarriedFiles? {

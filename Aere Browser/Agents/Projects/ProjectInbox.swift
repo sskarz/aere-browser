@@ -181,6 +181,10 @@ enum ProjectInbox {
                 }
             }
         }
+        // (PR agent commands, review) A housekeeping command the person typed in the thread ("/compact"), or a command that
+        // showed nothing, is theirs, not the work's: the coordinator isn't told (or woken). Only that turn's end, and
+        // only when it ended well (`endsQuietCommandTurn`).
+        if chat.endsQuietCommandTurn { awayDigestIfQuiet(project); return }
         // The person pressed Stop: they know. A report already said it.
         // (Review) Away and quiet now is worth one notification even when the last turn reported (the usual case).
         guard outcome != .stopped, !chat.reportedThisTurn else { awayDigestIfQuiet(project); return }
@@ -228,7 +232,7 @@ enum ProjectInbox {
         guard let project = thread.projectSpaceID, !thread.isCoordinator else { return }
         let waits = thread.pendingPermission != nil
         let line = noteLine(thread: ProjectCoordinator.threadLabel(thread), agent: thread.choice.displayName, what: what,
-                            waits: waits, outcome: text)
+                            waits: waits, outcome: text, origin: thread.threadOrigin)
         var list = notes[project] ?? []
         list.append(line)
         if list.count > maxNotes { list = ["- (older updates left out: list_threads shows every thread)"] + list.suffix(maxNotes - 1) }
@@ -261,11 +265,14 @@ enum ProjectInbox {
         saveSoon(project)
     }
 
-    /// One note line ("- t2 · Fix the CSS (Claude Code) reported. Outcome: …").
-    static func noteLine(thread label: String, agent: String, what: String, waits: Bool, outcome text: String) -> String {
+    /// One note line ("- t2 · Fix the CSS (Claude Code) reported. Outcome: …"). (PR agent commands) A thread the person
+    /// started (or handed over, or started from the plan) says so at the end, so the coordinator never takes it for one
+    /// of its own (or for a stranger's).
+    static func noteLine(thread label: String, agent: String, what: String, waits: Bool, outcome text: String,
+                         origin: ProjectThreadOrigin = .coordinator) -> String {
         let waits = waits ? " It is waiting for the person to answer a question." : ""
         let outcome = AgentAttentionCaption.singleLine(text, limit: noteCharacters)
-        return "- \(label) (\(agent)) \(what).\(waits) Outcome: \(outcome)"
+        return "- \(label) (\(agent)) \(what).\(waits) Outcome: \(outcome)\(origin.noteSuffix)"
     }
 
     /// How much longer the project's waiting notes should wait for its other threads, the ones they aren't about (nil:

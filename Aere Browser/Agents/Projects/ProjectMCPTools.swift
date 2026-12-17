@@ -293,7 +293,8 @@ enum ProjectMCPTools {
             var line = "- \(ProjectSpaces.threadID(of: chat) ?? "?") · \(chat.choice.displayName) · \(ProjectSpaces.title(of: chat))"
             line += " · \(status.line)"
             if let place = place(of: chat) { line += " · works in \(place)" }
-            if chat.startedByCoordinator { line += " · started by the coordinator" }
+            // (PR agent commands) Who made it, either way: a thread the person started isn't one the coordinator forgot.
+            line += " · " + chat.threadOrigin.listLabel
             if let report = reports.last(where: { $0.chatKey == chat.projectKey }) {
                 line += "\n  latest report: \(AgentAttentionCaption.singleLine(report.text, limit: 300))"
             }
@@ -410,7 +411,8 @@ enum ProjectMCPTools {
         // (Review) The task is the coordinator's words, even when the person pressed Start on its plan: it is labelled
         // so, and it doesn't count as the person writing.
         let from: String? = coordinator != nil ? "the coordinator" : fromPlan ? "the coordinator's plan" : nil
-        var start = AgentProjectStart(spaceID: space, startedByCoordinator: coordinator != nil, firstMessage: (task, from))
+        var start = AgentProjectStart(spaceID: space, startedByCoordinator: coordinator != nil,
+                                      origin: coordinator != nil ? .coordinator : fromPlan ? .plan : .person, firstMessage: (task, from))
         // (2026-12-17) The person's own message, forwarded: their words as theirs, the task as the coordinator's note.
         let forward = forwarding ? coordinator.flatMap { ProjectForwards.refusal(from: $0, to: nil) == nil ? ProjectForwards.forward(from: $0, note: task) : nil } : nil
         if forwarding, forward == nil {
