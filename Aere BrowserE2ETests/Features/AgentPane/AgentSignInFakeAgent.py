@@ -25,7 +25,8 @@
 #       completes on its 2nd status poll, as if the browser finished),
 #       "code-plan" (OAuth in code mode: complete {code: "good-code"} finishes it), "needs-account" (an OAuth method
 #       whose form has a required field with no default: left out), "keys-only" (key method only: left out), and
-#       "already" (signed in). Requests go to $OPENCODE_FAKE_LOG when set. /api/credential answers 500 and is logged:
+#       "already" (signed in). Like the real one, the list is empty the first time and one short the second, and a
+#       required field counts only when its "when" holds. Requests go to $OPENCODE_FAKE_LOG when set. /api/credential answers 500 and is logged:
 #       the tests check it is never called.
 import base64
 import json
@@ -157,7 +158,8 @@ INTEGRATIONS = [
     {"id": "fake-plan", "name": "Fake Plan", "methods": [
         {"type": "oauth", "id": "browser", "label": "Sign in with Fake (legacy)"},
         {"type": "oauth", "id": "browser2", "label": "Sign in with Fake",
-         "form": [{"key": "region", "options": [{"value": "us"}, {"value": "eu"}]}, {"key": "tier", "default": "pro"}]},
+         "form": [{"key": "region", "options": [{"value": "us"}, {"value": "eu"}]}, {"key": "tier", "default": "pro"},
+                  {"key": "address", "required": True, "when": [{"key": "region", "op": "eq", "value": "eu"}]}]},
         {"type": "key", "id": "key", "label": "API key"}], "connections": []},
     {"id": "code-plan", "name": "Code Plan", "methods": [{"type": "oauth", "id": "device", "label": "Device code"}],
      "connections": [{"type": "env", "method": "env", "label": "CODE_KEY", "status": "ok"}]},
@@ -168,6 +170,7 @@ INTEGRATIONS = [
      "connections": [{"type": "credential", "method": "oauth", "label": "me", "status": "ok"}]},
 ]
 ATTEMPTS = {}
+LISTED = [0]   # times the list was asked for
 LOCK = threading.Lock()
 
 
@@ -213,7 +216,10 @@ class Handler(BaseHTTPRequestHandler):
         if parts[:2] != ["api", "integration"]:
             return self.reply(404, {"message": "Not found"})
         if verb == "GET" and len(parts) == 2:
-            return self.reply(200, INTEGRATIONS)
+            with LOCK:
+                LISTED[0] += 1
+                asked = LISTED[0]
+            return self.reply(200, [] if asked == 1 else INTEGRATIONS[:-1] if asked == 2 else INTEGRATIONS)
         if len(parts) >= 5 and parts[3:5] == ["connect", "oauth"]:
             integration = parts[2]
             if verb == "POST" and len(parts) == 5:

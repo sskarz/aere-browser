@@ -72,6 +72,8 @@ nonisolated public enum OpenCodeSignInStatus: Sendable, Equatable {
 nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
     public static let startTimeout: TimeInterval = 20
     public static let requestTimeout: TimeInterval = 20
+    /// How long the provider list may take to fill in after a start.
+    public static let listTimeout: TimeInterval = 10
 
     private let process = AgentChatProcess()
     private let launch: AgentChatLaunch
@@ -164,11 +166,24 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
 
     // MARK: Questions
 
-    /// The providers with a browser sign-in, by name.
+    /// The providers with a browser sign-in, by name. OpenCode listens before its list is ready: 2.5.1 answers with an
+    /// empty list at first, then adds providers as they load. So this asks until the list stays the same for three
+    /// answers in a row (an empty one never counts), or `listTimeout` passes.
     public func integrations() async throws -> [OpenCodeIntegration] {
-        let data = try await send("GET", ["api", "integration"])
-        guard let list = data as? [[String: Any]] else { throw OpenCodeSignInError.badResponse("OpenCode's provider list wasn't readable.") }
-        return Self.integrations(list)
+        let deadline = Date().addingTimeInterval(Self.listTimeout)
+        var last: [String] = []
+        var same = 0
+        while true {
+            let data = try await send("GET", ["api", "integration"])
+            guard let list = data as? [[String: Any]] else {
+                throw OpenCodeSignInError.badResponse("OpenCode's provider list wasn't readable.")
+            }
+            let ids = list.compactMap { $0["id"] as? String }
+            same = !ids.isEmpty && ids == last ? same + 1 : 1
+            last = ids
+            if (!ids.isEmpty && same >= 3) || Date() >= deadline { return Self.integrations(list) }
+            try await Task.sleep(for: .milliseconds(250))
+        }
     }
 
     public func begin(_ choice: OpenCodeSignInChoice) async throws -> OpenCodeSignInAttempt {
@@ -269,12 +284,13 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
     }
 
     /// The answers a method's form needs: each field's default, else its first option; nil when a required field has
-    /// neither (Aere doesn't ask for typed answers here).
+    /// neither (Aere doesn't ask for typed answers here). A field whose `when` doesn't hold for the answers so far is
+    /// left out: GitHub Copilot requires an Enterprise address only once Enterprise is picked.
     static func answer(for form: Any?) -> [String: String]? {
         guard let fields = form as? [[String: Any]] else { return [:] }
         var answer: [String: String] = [:]
         for field in fields {
-            guard let key = field["key"] as? String, !key.isEmpty else { continue }
+            guard let key = field["key"] as? String, !key.isEmpty, applies(field["when"], to: answer) else { continue }
             if let value = field["default"] as? String {
                 answer[key] = value
             } else if let first = (field["options"] as? [[String: Any]])?.first?["value"] as? String {
@@ -284,6 +300,18 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
             }
         }
         return answer
+    }
+
+    /// Whether every condition of a field's `when` holds. A condition Aere doesn't know counts as holding.
+    private static func applies(_ when: Any?, to answer: [String: String]) -> Bool {
+        ((when as? [[String: Any]]) ?? []).allSatisfy { condition in
+            guard let key = condition["key"] as? String, let value = condition["value"] as? String else { return true }
+            switch condition["op"] as? String {
+            case "eq"?: return answer[key] == value
+            case "neq"?: return answer[key] != value
+            default: return true
+            }
+        }
     }
 
     static func attempt(_ object: [String: Any]?, integrationID: String) -> OpenCodeSignInAttempt? {

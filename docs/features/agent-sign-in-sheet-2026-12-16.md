@@ -36,6 +36,13 @@ OpenCode's server). Only a finished sign-in clears the row's "Signed out".
   The pane then says the same as for a failed start, with the Settings link; the row stays "Signed out" until a message is
   answered or the sheet finishes (`AgentPaneSignInMemory.messageNeedsSignIn`).
 - Both login programs work over pipes, without a terminal.
+- Copilot CLI 1.0.125 says it is signed out when a chat starts. Its one method is `copilot-login`, with an absolute path in
+  `_meta["terminal-auth"]`. `copilot login` opens github.com's authorize page and returns to 127.0.0.1; it showed no code.
+- Codex CLI 0.177.3 also says so when a chat starts; "Sign in with ChatGPT" opens auth.openai.com.
+- OpenCode 2.5.1 chats without an account, so its ready row always has "Sign in…" for adding one. Its provider list is
+  empty for about 0.3 s after the server listens and can still grow after that: Aere waits until it settles. GitHub
+  Copilot's form requires an Enterprise address only when Enterprise is picked (`when`): Aere leaves such fields out.
+- A chat that finds an agent signed out updates its row in a Settings window that is already open.
 
 ## Code and tests
 

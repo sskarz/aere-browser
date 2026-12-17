@@ -254,11 +254,12 @@ final class AgentSignInUnitTests: AereUnitTestCase {
 
         let integrations = try await server.integrations()
         XCTAssertEqual(integrations.map(\.name), ["Already", "Code Plan", "Fake Plan"],
-                       "by name; a required answer with no default and key-only providers are left out")
+                       "the whole list, though it starts empty; by name; a required answer with no default and key-only providers are left out")
         XCTAssertEqual(integrations.map(\.signedIn), [true, false, false], "an env key isn't a sign-in")
         let fake = try XCTUnwrap(integrations.last)
         XCTAssertEqual(fake.choices.map(\.methodID), ["browser", "browser2"])
-        XCTAssertEqual(fake.choices.last?.answer, ["region": "us", "tier": "pro"])
+        XCTAssertEqual(fake.choices.last?.answer, ["region": "us", "tier": "pro"],
+                       "a required field whose condition doesn't hold isn't asked for")
 
         let picks = AgentSignInSheetController.openCodePicks(integrations)
         XCTAssertEqual(picks.map(\.title), ["Already · Sign in ✓", "Code Plan · Device code", "Fake Plan · Sign in with Fake"],

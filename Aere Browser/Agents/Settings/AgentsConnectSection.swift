@@ -131,8 +131,12 @@ final class AgentsConnectSection: AgentsSectionView {
             connectButtons[agent] = connect
             [name, status, connect].forEach(addSubview)
         }
+        // A chat can find an agent signed out (or signed in) while this page is open.
+        NotificationCenter.default.addObserver(self, selector: #selector(signInMemoryChanged), name: AgentPaneSignInMemory.didChange, object: nil)
         render()
     }
+
+    @objc private func signInMemoryChanged() { render() }
 
     /// Shows `view` under `target`'s row whenever that agent is on this Mac.
     func setAccessory(_ view: NSView, for target: AgentConnectTarget, height: @escaping (CGFloat) -> CGFloat) {
@@ -485,7 +489,9 @@ final class AgentsConnectSection: AgentsSectionView {
             if AgentPaneSignInMemory.signedOutInSettings.contains(agent.paneKind) {
                 return ("Signed out · sign in to use it", "signedOut", .signIn)
             }
-            if agent.connectTarget == nil { return (readyLine(agent), "ready", nil) }
+            // OpenCode chats without an account (free and local models, the person's keys), so it never turns out signed
+            // out: its ready row offers the accounts it can add.
+            if agent.connectTarget == nil { return (readyLine(agent), "ready", agent == .opencode ? .signIn : nil) }
             if state.connected == true { return (readyLine(agent), "connected", nil) }
             return ("On this Mac · not connected to Aere yet", "notConnected", .connect)
         }

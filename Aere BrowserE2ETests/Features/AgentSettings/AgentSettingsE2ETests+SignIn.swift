@@ -214,6 +214,65 @@ extension AgentSettingsE2ETests {
         }
     }
 
+    /// (2026-12-16, real play-test) OpenCode never turns out signed out, so its ready row has "Sign in…" for adding an
+    /// account: its own providers, though its list starts empty. A chat that finds another agent signed out changes that
+    /// agent's row in a Settings window that is already open.
+    func testOpenCodeAddsAnAccountFromItsReadyRow() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        AgentSignInSheetController.resetForTests()
+        let connector = FakeAgentConnector()
+        connector.statuses = AgentConnectTarget.allCases.map { AgentConnectTargetStatus(target: $0, isInstalled: false, isConnected: false) }
+        AgentServices.shared.connectors = connector
+        let launcher = FakePaneLauncher()
+        launcher.choiceList = [
+            AgentPaneAgentChoice(kind: .copilot, displayName: "GitHub Copilot", isAvailable: true, unavailableReason: nil, models: []),
+            AgentPaneAgentChoice(kind: .opencode, displayName: "OpenCode", isAvailable: true, unavailableReason: nil, models: []),
+        ]
+        let folder = try signInFolder()
+        let script = try XCTUnwrap(Bundle(for: AgentSettingsE2ETests.self).url(forResource: "AgentSignInFakeAgent", withExtension: "py"))
+        let program = folder.appendingPathComponent("opencode")
+        try "#!/bin/sh\nexec /usr/bin/python3 '\(script.path)' --opencode \"$@\"\n".write(to: program, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+        launcher.signInRoutes[.opencode] = .openCode(program: program, environment: ["PATH": "/usr/bin:/bin", "HOME": folder.path],
+                                                     workingDirectory: folder)
+        let saved = AgentPaneServices.launcher
+        AgentPaneServices.launcher = launcher
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                AgentSignInSheetController.current?.finish(signedIn: false)
+                AgentPaneServices.launcher = saved
+                AgentPaneSignInMemory.clear()
+            }
+        }
+        AereSettings.shared.setAgentsEnabled(true)
+        let (window, _) = openAgentsSettings()
+
+        let row = "aere.settings.agents.connect.opencode"
+        let status = "aere.settings.agents.connectStatus.opencode"
+        let ready = await waitUntil(timeout: 5) { self.agentValue(status, in: window) == "ready" && self.isShown(row, in: window) }
+        XCTAssertTrue(ready, "value: \(agentValue(status, in: window) ?? "nil")")
+        XCTAssertEqual((driver.findView(identifier: row, in: window) as? NSButton)?.title, "Sign in…")
+        XCTAssertFalse(isShown("aere.settings.agents.connect.copilot", in: window), "Copilot says by itself when it is signed out")
+        AgentPaneSignInMemory.set(.copilot, needsSignIn: true)
+        XCTAssertEqual(agentValue("aere.settings.agents.connectStatus.copilot", in: window), "signedOut", "the open page follows the chat")
+        XCTAssertTrue(isShown("aere.settings.agents.connect.copilot", in: window))
+        saveSnapshot(window: window, "agent-settings-opencode-sign-in")
+
+        press(row, in: window)
+        let (controller, panel) = try await signInSheet("choose")
+        XCTAssertEqual(controller.view.methodButtons.map(\.title),
+                       ["Already · Sign in ✓", "Code Plan · Device code", "Fake Plan · Sign in with Fake"])
+        saveSnapshot(window: panel, "agent-sign-in-opencode")
+        press("aere.agentSignIn.method.2", in: panel)
+        _ = try await signInSheet("done")
+        XCTAssertEqual(AgentSignInSheetController.openedURLs.map(\.host), ["fake.example.test"])
+        press("aere.agentSignIn.done", in: panel)
+        let closed = await waitUntil(timeout: 3) { AgentSignInSheetController.current == nil }
+        XCTAssertTrue(closed)
+        XCTAssertEqual(agentValue("aere.settings.agents.connectMessage", in: window), "You're signed in to OpenCode. Start a new chat with it.")
+        XCTAssertEqual(agentValue(status, in: window), "ready")
+    }
+
     /// Dark mode: the sheet's card, ink and text follow the appearance.
     func testSignInSheetInDarkMode() async throws {
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Dark"])

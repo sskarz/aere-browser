@@ -34,7 +34,11 @@ import SwiftUI
 @MainActor
 enum AgentPaneSignInMemory {
     private static var kinds: Set<AgentPaneAgentKind> = []
-    private static var settingsKinds: Set<AgentPaneAgentKind> = []
+    private static var settingsKinds: Set<AgentPaneAgentKind> = [] {
+        didSet { if settingsKinds != oldValue { NotificationCenter.default.post(name: didChange, object: nil) } }
+    }
+    /// `signedOutInSettings` changed (an open Settings window draws its rows again).
+    static let didChange = Notification.Name("aere.agentPane.signInMemory.didChange")
     /// Agents whose MESSAGE failed because they're signed out.
     private static var failedOnMessage: Set<AgentPaneAgentKind> = []
 
