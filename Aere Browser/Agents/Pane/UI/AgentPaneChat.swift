@@ -433,7 +433,7 @@ final class AgentPaneChat {
     var projectKey = UUID()
     /// (PR 4) Rows to show instead of the agent's own replay (a saved project chat: its cards are Aere's, the agent
     /// doesn't know them); shown first in a chat that starts again.
-    var restoredEntries: [(kind: AgentPaneEntry.Kind, from: String?)]?
+    var restoredEntries: [(kind: AgentPaneEntry.Kind, from: String?, note: String?)]?
     /// (2026-12-16) The saved rows are in (`showSavedEntries`), before the agent started: nothing it replays is drawn.
     private var showsSavedEntries = false
     private var hadSavedEntries = false
@@ -518,6 +518,14 @@ final class AgentPaneChat {
         switch phase {
         case .failed, .closed: break
         default: ProjectSpaces.numberIfNeeded(self)
+        }
+        var forward = forward
+        switch phase {
+        case .failed, .closed: return false
+        default:
+            // (2026-12-17, review) The person's files are copied into this chat's own folder at once: the coordinator
+            // chat's folder goes when it closes, maybe before a queued forward is sent.
+            if let files = forward?.files, !files.isEmpty { forward?.files = attachments.copies(of: files) }
         }
         switch phase {
         case .failed, .closed: return false
@@ -627,14 +635,18 @@ final class AgentPaneChat {
     /// (PR 97 review) Whether the newest message in the chat is the person's own (not one from another agent).
     /// (2026-12-17) A message of the person's that the coordinator forwarded counts: their own words, sent on once
     /// (`ProjectMCPTools.forwardable`).
+    /// (Review) Only a forward with no note from the coordinator: a note is the agent's words in the same prompt, which
+    /// the person doesn't see, so it never runs under their trust (saved "allowed without asking" rules, Always allow).
     var latestMessageIsThePersons: Bool {
         guard let last = entries.last(where: { if case .user = $0.kind { true } else { false } }) else { return false }
-        return last.from == nil || last.from == Self.forwardedSource
+        return last.from == nil || last.from == Self.forwardedSource && last.note == nil
     }
 
     /// (2026-12-17, forwarded messages) When the person last wrote in this chat themselves (not forwarded), while Aere
     /// runs: a message of theirs is forwarded to a thread only when it's newer than what they last wrote there.
     private(set) var personWroteAt: Date?
+    /// (Review) Which message that was (an Inkwell `/context` Aere sends for them comes after it and isn't it).
+    private(set) var personWroteEntry: Int?
 
     /// (2026-12-17) The other threads a forwarded message went to, shown under its bubble ("also in t5, t6").
     func setAlsoIn(_ labels: [String], forEntry id: Int) {
@@ -828,6 +840,7 @@ final class AgentPaneChat {
         for item in restored {
             appendEntry(Self.settled(item.kind))
             entries[entries.count - 1].from = item.from
+            entries[entries.count - 1].note = item.note
         }
         savedEntryCount = entries.count
         lastRestoredEntry = entries.last?.id
@@ -1263,9 +1276,12 @@ final class AgentPaneChat {
     /// (2026-12-17) A message from another agent that a project chat doesn't show (the coordinator's brief or note, a
     /// thread's question): the agent gets it, the person sees the agent's answer. A thread the coordinator started
     /// with no message of the person's shows one line for its first one instead ("Started by the coordinator").
+    /// (Review) Exact senders only: a hand-off from a chat titled "thread pool fix" isn't hidden. The coordinator chat
+    /// hides nothing (a thread's question there stays a labelled bubble): `AgentPaneTranscript.hidesRelays`.
     static func isHiddenRelay(_ entry: AgentPaneEntry) -> Bool {
-        guard case .user = entry.kind else { return false }
-        return isAgentSource(entry.from)
+        guard case .user = entry.kind, let from = entry.from else { return false }
+        if from == "the coordinator" || from == "the coordinator's plan" { return true }
+        return from.range(of: #"^thread t[0-9]+$"#, options: .regularExpression) != nil
     }
 
     /// (2026-12-17) What goes after a forwarded message, in the same prompt: Aere's line saying whose words they are, and
@@ -1330,7 +1346,7 @@ final class AgentPaneChat {
         // (Sanskar: like Claude Projects, only the person's own words in the thread).
         var content: [AgentChatContent] = [.text(Self.sentText(text, from: from))] + files.map { $0.content() } + context
         if isForwarded { content.append(.text(Self.forwardedNote(forward?.note))) }
-        if from == nil, setsTitle { personWroteAt = Date() }  // (not a command Aere sends for them, Inkwell's `/context`)
+        if from == nil, setsTitle { personWroteAt = Date(); personWroteEntry = entries.last?.id }  // (not a command Aere sends for them, Inkwell's `/context`)
         if from == nil, let project = projectSpaceID { ProjectMessageGuard.personWrote(in: project) }
         if let key = forward?.key { ProjectForwards.refresh(key) }
         // (2026-12-16) Any message to a resolved thread (the person's, the coordinator's) opens it again. (A command Aere
@@ -2734,10 +2750,16 @@ final class AgentPaneChat {
         let first = queuedMessages.first?.from
         // (2026-12-17) The person's own forwarded message is named as theirs.
         let from = first == Self.forwardedSource ? "the coordinator (your forwarded message)" : first
+        forgetQueuedForwards()
         queuedMessages = []
         let what = count == 1 ? (from.map { "The message from \($0)" } ?? "A waiting message")
                               : "\(count) waiting messages" + (from.map { " from \($0)" } ?? "")
         appendEntry(.notice(text: "\(what) \(count == 1 ? "wasn't" : "weren't") sent: this chat stopped.", isProblem: true))
+    }
+
+    /// (Review) Forwards that never went aren't counted as this thread's ("already has it", "also in t3").
+    private func forgetQueuedForwards() {
+        for case let key? in queuedMessages.map({ $0.forward?.key }) { ProjectForwards.forget(key, thread: projectKey) }
     }
 
     /// Ends the chat: the agent's process, its MCP key, its session. Idempotent; the transcript stays readable.
@@ -2754,6 +2776,7 @@ final class AgentPaneChat {
             ProjectCoordinator.permissionsChanged(self)
         }
         contentAfterWake = nil
+        forgetQueuedForwards()
         queuedMessages = []
         releaseSlot()
         revealAll()

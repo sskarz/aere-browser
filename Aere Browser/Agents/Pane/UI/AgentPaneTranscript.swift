@@ -1183,9 +1183,17 @@ final class AgentPaneTranscriptView: NSScrollView {
         let sentNow = changed.contains { index in
             guard index >= rows.count, index < entries.count, case .user = entries[index].kind else { return false }
             // (Nobody sent Aere's note, and another agent's message isn't shown: they don't move the view.)
-            return entries[index].from != AgentPaneChat.aereNoteSource && !AgentPaneChat.isHiddenRelay(entries[index])
+            // (Review) Nor does a forward: the person didn't send it from here.
+            return entries[index].from != AgentPaneChat.aereNoteSource && entries[index].from != AgentPaneChat.forwardedSource
+                && !hides(entries[index])
         }
-        let firstMessage = entries.firstIndex { if case .user = $0.kind { true } else { false } }
+        // (Review) "Started by …" only for the chat's real first message: none once earlier ones were trimmed away.
+        let firstMessage = entries.firstIndex { if case .user = $0.kind { true } else { false } }.flatMap { first in
+            entries[..<first].contains { entry in
+                guard case .notice(let text, _) = entry.kind else { return false }
+                return text.hasPrefix(AgentPaneChat.trimmedNotePrefix) || text == ProjectChatStore.trimmedNotice
+            } ? nil : first
+        }
         let known = rows.count
         var notesChanged = false
         let follow = isAtBottom || rows.isEmpty || sentNow
@@ -1193,7 +1201,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         for index in changed.sorted() where index < entries.count {
             let entry = entries[index]
             if index >= rows.count || ProjectNoteLine.isNote(entry) { notesChanged = true }
-            if index < rows.count, Self.sameRow(rows[index].entry, entry) {
+            if index < rows.count, sameRow(rows[index].entry, entry) {
                 rows[index].update(entry)
             } else if index < rows.count {
                 rows[index].removeFromSuperview()
@@ -1238,10 +1246,14 @@ final class AgentPaneTranscriptView: NSScrollView {
         return arrived
     }
 
-    private static func sameRow(_ a: AgentPaneEntry, _ b: AgentPaneEntry) -> Bool {
-        sameKind(a.kind, b.kind) && ProjectNoteLine.isNote(a) == ProjectNoteLine.isNote(b)
-            && AgentPaneChat.isHiddenRelay(a) == AgentPaneChat.isHiddenRelay(b)
+    private func sameRow(_ a: AgentPaneEntry, _ b: AgentPaneEntry) -> Bool {
+        Self.sameKind(a.kind, b.kind) && ProjectNoteLine.isNote(a) == ProjectNoteLine.isNote(b) && hides(a) == hides(b)
     }
+
+    /// (2026-12-17, review) Whether messages between agents are left out: in threads and plain chats, not in the
+    /// coordinator's chat (a thread's question there stays a labelled bubble). Set before `reload` / `apply`.
+    var hidesRelays = true
+    private func hides(_ entry: AgentPaneEntry) -> Bool { hidesRelays && AgentPaneChat.isHiddenRelay(entry) }
 
     private static func sameKind(_ a: AgentPaneEntry.Kind, _ b: AgentPaneEntry.Kind) -> Bool {
         switch (a, b) {
@@ -1260,7 +1272,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             let note = ProjectNoteLineRow(entry: entry)
             note.onOpen = { [weak self] card in self?.onCardAction?(card, "open") }
             row = note
-        case _ where AgentPaneChat.isHiddenRelay(entry): row = AgentPaneRelayRow(entry: entry)
+        case _ where hides(entry): row = AgentPaneRelayRow(entry: entry)
         case .user: row = AgentPaneUserRow(entry: entry)
         case .agent: row = AgentPaneAgentRow(entry: entry, linkContext: linkContext)
         case .activity: row = AgentPaneActivityRow(entry: entry)

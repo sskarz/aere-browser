@@ -9,8 +9,9 @@
 //  thread's agent in the same prompt without being shown (`AgentPaneChat.forwardedNote`). Sanskar's call: the person sees
 //  their own words, not the coordinator's retelling.
 //
-//  A forwarded message counts as the person writing in that thread ("Always allow in this project", the limit on
-//  messages between agents), so only one that can't be replayed is forwarded:
+//  A forwarded message with no note from the coordinator counts as the person writing in that thread (saved "allowed
+//  without asking" rules, "Always allow in this project"); with a note it doesn't, since the person never sees the note.
+//  So that it can't be replayed, only this is forwarded:
 //    - the person's latest message in the coordinator chat, when nothing came after it there (the message that started
 //      the coordinator's turn), written since Aere started (`AgentPaneChat.personWroteAt`);
 //    - at most once to each thread;
@@ -33,9 +34,11 @@ enum ProjectForwards {
     /// The person's latest message in `coordinator`, when it is the newest message there and they wrote it since Aere
     /// started; nil otherwise.
     static func latest(in coordinator: AgentPaneChat) -> AgentPaneEntry? {
-        guard coordinator.isCoordinator, coordinator.personWroteAt != nil,
+        // (Review) Exactly the message `personWroteAt` dates, and only while nothing came after it (an Inkwell
+        // `/context` Aere sent for them, an Aere note).
+        guard coordinator.isCoordinator, coordinator.personWroteAt != nil, let wrote = coordinator.personWroteEntry,
               let last = coordinator.entries.last(where: { if case .user = $0.kind { true } else { false } }),
-              last.from == nil else { return nil }
+              last.id == wrote, last.from == nil else { return nil }
         return last
     }
 

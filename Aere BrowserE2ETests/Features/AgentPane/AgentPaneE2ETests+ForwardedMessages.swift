@@ -45,7 +45,12 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(first.from, AgentPaneChat.forwardedSource)
         XCTAssertEqual(first.kind, .user(text: asked, context: nil), "the person's words, exactly")
         XCTAssertEqual(first.note, "Research MLX runtimes; call report when done.")
-        XCTAssertTrue(t1.latestMessageIsThePersons, "their own words, forwarded once")
+        XCTAssertFalse(t1.latestMessageIsThePersons, "a note the person can't see came with it: not their trust")
+        XCTAssertTrue(started.text.contains("leave the note out when their words are enough"), started.text)
+        // The note is saved with the message (a restarted thread keeps its task, and its trust stays off).
+        let back = ProjectChatStore.kinds(ProjectChatStore.stored(t1.entries))
+        XCTAssertEqual(back.first?.from, AgentPaneChat.forwardedSource)
+        XCTAssertEqual(back.first?.note, "Research MLX runtimes; call report when done.")
         // The agent gets the words as shown, then Aere's line and the note, in the same prompt.
         let prompt = try XCTUnwrap(rig.launcher.clients.flatMap(\.prompts).first { $0.first == .text(asked) && $0.count == 2 })
         XCTAssertEqual(prompt.last, .text(AgentPaneChat.forwardedNote("Research MLX runtimes; call report when done.")))
@@ -135,8 +140,20 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 8) { !t3.entries.isEmpty }
         XCTAssertEqual(t3.entries.first?.from, "the coordinator")
         XCTAssertTrue(AgentPaneChat.isHiddenRelay(try XCTUnwrap(t3.entries.first)))
-        // The question from t1 isn't shown in the coordinator chat either.
+        // The question from t1 is still a labelled bubble in the coordinator chat: only threads leave relays out.
         XCTAssertTrue(AgentPaneChat.isHiddenRelay(try XCTUnwrap(coordinator.entries.first { $0.from == "thread t1" })))
+        XCTAssertTrue(controller.agentPaneController.chat === coordinator, "the project's page shows its coordinator")
+        window.layoutIfNeeded()
+        let coordinatorRows = await waitUntil(timeout: 3) {
+            controller.agentPaneController.view?.transcript.rows.contains { ($0 as? AgentPaneUserRow)?.entry.from == "thread t1" } == true
+        }
+        XCTAssertTrue(coordinatorRows, "the thread's question shows in the coordinator chat")
+        XCTAssertEqual(controller.agentPaneController.view?.transcript.hidesRelays, false)
+        // A thread may say pass_on "none" (agents fill every field), and null means not given.
+        let plain = await projectCall(threadMCP, "message_thread", ["thread": "t9", "text": "hi", "pass_on": "none"])
+        XCTAssertTrue(plain.text.contains("No such thread"), plain.text)
+        let null = await projectCall(threadMCP, "message_thread", ["thread": "t9", "text": "hi", "pass_on": NSNull()])
+        XCTAssertTrue(null.text.contains("No such thread"), null.text)
         _ = await waitUntil(timeout: 8) { t1.phase == .ready && t2.phase == .ready && t3.phase == .ready }
         _ = rig
     }
@@ -181,6 +198,23 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(offersAlways2)
         XCTAssertEqual(ProjectCoordinator.alwaysWithheld(thread: key2, requestID: requestID2),
                        "Asked after a message from the coordinator, not you, so there's no Always allow.")
+        thread.answerPermission(requestID: thread.pendingPermission?.id, optionID: "reject")
+        _ = await waitUntil(timeout: 8) { thread.phase == .ready && waitingCard() == nil }
+
+        // The person's words with a note from the coordinator: the note isn't theirs, so no Always allow either.
+        XCTAssertTrue(coordinator.send("[ask] the logs too", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 8) { coordinator.pendingPermission != nil }
+        coordinator.answerPermission(requestID: coordinator.pendingPermission?.id, optionID: "allow")
+        _ = await waitUntil(timeout: 8) { coordinator.phase == .ready }
+        let withNote = await projectCall(mcp, "message_thread", ["thread": "t1", "pass_on": "latest", "text": "Only the old logs."])
+        XCTAssertFalse(withNote.isError, withNote.text)
+        XCTAssertTrue(withNote.text.contains("Always allow don't apply"), withNote.text)
+        _ = await waitUntil(timeout: 8) { thread.pendingPermission != nil && waitingCard() != nil }
+        let third = try XCTUnwrap(waitingCard())
+        guard case .permission(let key3, _, let requestID3, _, _, let offersAlways3, nil) = third.kind else { return XCTFail("a question card") }
+        XCTAssertFalse(offersAlways3)
+        XCTAssertEqual(ProjectCoordinator.alwaysWithheld(thread: key3, requestID: requestID3),
+                       "Your message came with a note from the coordinator, so there's no Always allow.")
         thread.answerPermission(requestID: thread.pendingPermission?.id, optionID: "reject")
         _ = await waitUntil(timeout: 8) { thread.phase == .ready }
         _ = rig

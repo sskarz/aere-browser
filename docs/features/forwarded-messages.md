@@ -36,4 +36,12 @@ No embedded resource (its title would be dropped). `read_thread` shows the forwa
 
 ## Trust
 
-A forwarded message counts as the person writing in that thread (`latestMessageIsThePersons`), so "Always allow in this project" is offered, because the rules above make sure it is their newest word to that thread, sent once. The limit on messages between agents was already reset when they wrote it in the coordinator chat; the forward doesn't reset it again. When "Always allow" is held back, the permission card says why ("Asked after a message from the coordinator, not you, …").
+A forwarded message **with no note** counts as the person writing in that thread (`latestMessageIsThePersons`): saved "allowed without asking" rules answer for it and "Always allow in this project" is offered, because the rules above make sure it is their newest word to that thread, sent once. **With a note it doesn't** (code review): the note is the coordinator's words in the same prompt and the person never sees it, so it mustn't run under their trust. The tool result tells the coordinator so ("leave the note out when their words are enough"). The note is saved with the message (`ProjectChatRecord.Entry.note`), so this holds after a restart, and a thread that can't resume gets it in its summary. The limit on messages between agents was already reset when they wrote it in the coordinator chat; the forward doesn't reset it again. When "Always allow" is held back, the permission card says why ("Your message came with a note from the coordinator, …", "Asked after a message from the coordinator, not you, …").
+
+## Details
+
+- The person's files are copied into the thread's own attachment folder when the forward is handed over (the coordinator chat's folder goes when it closes).
+- A forward that never reaches its thread (the thread stopped or closed with it queued) is taken back, so it can be sent again and isn't listed under "also in".
+- Only exact senders are hidden ("the coordinator", "the coordinator's plan", "thread tN"), and only in threads: in the coordinator chat a thread's question stays a labelled bubble.
+- "Started by the coordinator" shows only for a chat's real first message, not once earlier lines were trimmed.
+- `pass_on: "none"` (or null) is accepted from threads too; only "latest" is coordinator-only.

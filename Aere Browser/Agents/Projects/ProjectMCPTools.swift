@@ -326,7 +326,8 @@ enum ProjectMCPTools {
         case .failure(let why): return error(why.text)
         case .success(let started):
             let first = started.forwarded
-                ? "It got the person's latest message, word for word, as theirs" + (task.isEmpty ? "." : ", and your task with it as a note (only its agent reads the note).")
+                ? "It got the person's latest message, word for word, as theirs" + (task.isEmpty ? "." : ", and your task with it as a note. "
+                    + Self.noteCaveat)
                 : "Your task is its first message."
             return text("Started thread \(started.id) with \(started.agent). It works in \(started.place). \(first) "
                         + "Check on it with read_thread or list_threads.")
@@ -335,7 +336,7 @@ enum ProjectMCPTools {
 
     /// (2026-12-17) `pass_on`: true for "latest", false for "none", nil when not given.
     private static func passOn(_ arguments: [String: Any]) -> Result<Bool?, Refusal> {
-        guard let raw = arguments["pass_on"] else { return .success(nil) }
+        guard let raw = arguments["pass_on"], !(raw is NSNull) else { return .success(nil) }
         switch (raw as? String)?.trimmingCharacters(in: .whitespaces).lowercased() {
         case "latest": return .success(true)
         case "none": return .success(false)
@@ -433,12 +434,12 @@ enum ProjectMCPTools {
         let message = (arguments["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         // (2026-12-17) The coordinator may forward the person's latest message (`pass_on` "latest"); `text` is then its note.
         var forwarding = false
-        if arguments["pass_on"] != nil {
-            guard sender.isCoordinator else { return error("Only the coordinator forwards the person's messages.") }
-            switch passOn(arguments) {
-            case .failure(let why): return error(why.text)
-            case .success(let asked): forwarding = asked == true
-            }
+        switch passOn(arguments) {
+        case .failure(let why): return error(why.text)
+        case .success(let asked):
+            // (Review) A thread may say "none" (agents fill every field); only the coordinator forwards.
+            if asked == true, !sender.isCoordinator { return error("Only the coordinator forwards the person's messages.") }
+            forwarding = asked == true
         }
         guard !message.isEmpty || forwarding else { return error("message_thread needs text (or, from the coordinator, pass_on \"latest\").") }
         guard message.count <= maxMessageCharacters else { return error("The message is too long (at most \(maxMessageCharacters) characters).") }
@@ -521,8 +522,14 @@ enum ProjectMCPTools {
                                             : .asked(thread: thread.projectKey, name: name, text: AgentAttentionCaption.singleLine(message, limit: 300))))
         }
         ProjectSpaces.changed()
-        return text(busy ? "Thread \(label) is busy; your message waits and goes when its turn ends." : "Sent to thread \(label).")
+        let caveat = forward?.forward.note != nil ? " " + Self.noteCaveat : ""
+        return text((busy ? "Thread \(label) is busy; your message waits and goes when its turn ends." : "Sent to thread \(label).") + caveat)
     }
+
+    /// (Review) What a note costs: the person never sees it, so the thread doesn't act on their trust after it.
+    static let noteCaveat = "Only its agent reads the note, so the person's saved permission rules and Always allow don't apply "
+        + "to what it does next; leave the note out when their words are enough."
+
 
     private static func askCoordinator(from thread: AgentPaneChat, in space: UUID, _ arguments: [String: Any]) async -> [String: Any] {
         let question = (arguments["question"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

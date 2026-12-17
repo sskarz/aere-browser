@@ -89,6 +89,9 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
         var from: String?
         var problem: Bool?
         var card: AgentPaneCard?
+        /// (2026-12-17, review) The coordinator's note with a forwarded message (agent-only; kept so a restarted thread
+        /// keeps its task and its trust: a forward with a note isn't the person's word).
+        var note: String?
     }
 
     /// The chat's `projectKey`.
@@ -269,7 +272,7 @@ enum ProjectChatStore {
         return head + kept.map { entry in
             func clip(_ text: String) -> String { String(text.prefix(ProjectChatRecord.maxEntryCharacters)) }
             switch entry.kind {
-            case .user(let text, _): return .init(type: "user", text: clip(text), from: entry.from)
+            case .user(let text, _): return .init(type: "user", text: clip(text), from: entry.from, note: entry.note.map(clip))
             case .agent(let text): return .init(type: "agent", text: clip(text))
             case .notice(let text, let problem): return .init(type: "notice", text: clip(text), problem: problem)
             case .activity(let activity): return .init(type: "activity", text: activity.summary)
@@ -279,14 +282,14 @@ enum ProjectChatStore {
     }
 
     /// Saved entries as transcript rows (a tool trail comes back as its one-line summary).
-    static func kinds(_ stored: [ProjectChatRecord.Entry]) -> [(kind: AgentPaneEntry.Kind, from: String?)] {
+    static func kinds(_ stored: [ProjectChatRecord.Entry]) -> [(kind: AgentPaneEntry.Kind, from: String?, note: String?)] {
         stored.compactMap { entry in
             switch entry.type {
-            case "user": return (.user(text: entry.text, context: nil), entry.from)
-            case "agent": return (.agent(text: entry.text), nil)
-            case "notice": return (.notice(text: entry.text, isProblem: entry.problem ?? false), nil)
-            case "activity": return entry.text.isEmpty ? nil : (.notice(text: "Earlier: \(entry.text)", isProblem: false), nil)
-            case "card": return entry.card.map { (.card($0), nil) }
+            case "user": return (.user(text: entry.text, context: nil), entry.from, entry.note)
+            case "agent": return (.agent(text: entry.text), nil, nil)
+            case "notice": return (.notice(text: entry.text, isProblem: entry.problem ?? false), nil, nil)
+            case "activity": return entry.text.isEmpty ? nil : (.notice(text: "Earlier: \(entry.text)", isProblem: false), nil, nil)
+            case "card": return entry.card.map { (.card($0), nil, nil) }
             default: return nil
             }
         }
@@ -458,6 +461,9 @@ enum ProjectCoordinator {
               let request = chat.permissionQueue.first(where: { $0.id == requestID }), request.question == nil,
               wouldHold(request, in: chat, whoeverWroteLast: true) else { return nil }
         let last = chat.entries.last { if case .user = $0.kind { true } else { false } }
+        if last?.from == AgentPaneChat.forwardedSource {
+            return "Your message came with a note from the coordinator, so there's no Always allow."
+        }
         return last?.from == "the coordinator"
             ? "Asked after a message from the coordinator, not you, so there's no Always allow."
             : "Asked after a message that wasn't yours, so there's no Always allow."
@@ -798,6 +804,9 @@ enum ProjectCoordinator {
                 line = AgentAttentionCaption.singleLine("(Aere passed on the person's pick on your question card: \(entry.text))", limit: 300)
             case "user" where entry.from == AgentPaneChat.forwardedSource:
                 line = AgentAttentionCaption.singleLine("The person (forwarded by the coordinator): " + entry.text, limit: 600)
+                if let note = entry.note {
+                    line += "\n" + AgentAttentionCaption.singleLine("(The coordinator's note with it, an agent, not the person: \(note))", limit: 600)
+                }
             case "user":
                 // (Nightly SEC-C3) Another agent's message keeps the label its bubble has.
                 let who = entry.from.map { AgentPaneChat.isAgentSource($0) ? "From \($0) (an agent, not the person): " : "From \($0): " }

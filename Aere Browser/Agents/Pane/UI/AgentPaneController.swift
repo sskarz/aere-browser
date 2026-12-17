@@ -780,6 +780,7 @@ final class AgentPaneController {
             guard let chat else { return }
             pane.mode = .chat
             pane.transcript.setLinkContext(AgentPaneLinkContext.of(chat), updatingRows: false)
+            pane.transcript.hidesRelays = !chat.isCoordinator
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
             pane.plan.show(chat.plan)
             refreshPhase()
@@ -807,6 +808,7 @@ final class AgentPaneController {
             pane.title = chatName(of: chat)
             pane.headerLogo.logo = AgentBrandLogo.forAgent(chat.choice.kind.rawValue)
             pane.transcript.setLinkContext(AgentPaneLinkContext.of(chat), updatingRows: false)
+            pane.transcript.hidesRelays = !chat.isCoordinator
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
             pane.plan.show(chat.plan)
             refreshEmpty()
@@ -922,9 +924,10 @@ final class AgentPaneController {
         guard openingRecord != pane.opening else { return }
         openingRecord = pane.opening
         var rows = ProjectChatStore.kinds(record?.entries ?? []).enumerated().map { index, item in
-            AgentPaneEntry(id: index, kind: AgentPaneChat.settled(item.kind), from: item.from)
+            AgentPaneEntry(id: index, kind: AgentPaneChat.settled(item.kind), from: item.from, note: item.note)
         }
         if let why { rows.append(AgentPaneEntry(id: rows.count, kind: .notice(text: why, isProblem: true))) }
+        pane.transcript.hidesRelays = record?.role != .coordinator
         pane.transcript.reload(rows)
     }
 
@@ -1776,11 +1779,13 @@ final class AgentPaneController {
         switch change {
         case .entries(let indexes):
             pane.transcript.setLinkContext(AgentPaneLinkContext.of(chat), updatingRows: true)
+            pane.transcript.hidesRelays = !chat.isCoordinator
             pane.transcript.apply(chat.entries, changed: indexes)
             refreshEmpty()
             refreshWorking()
         case .reloaded:
             pane.transcript.setLinkContext(AgentPaneLinkContext.of(chat), updatingRows: false)
+            pane.transcript.hidesRelays = !chat.isCoordinator
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
             refreshEmpty()
             refreshWorking()
