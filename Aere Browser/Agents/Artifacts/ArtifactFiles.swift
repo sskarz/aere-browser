@@ -14,6 +14,7 @@ import CryptoKit
 import Darwin
 import Foundation
 import ImageIO
+import os
 import UniformTypeIdentifiers
 
 /// What an artifact is (the `kind` argument and column).
@@ -314,7 +315,11 @@ nonisolated enum ArtifactFiles {
         let manager = FileManager.default
         let base = root(storage: storage)
         let destination = folder(artifactID, version: version, storage: storage)
-        let temporary = base.appendingPathComponent(".incoming-\(UUID().uuidString.lowercased())", isDirectory: true)
+        let name = ".incoming-\(UUID().uuidString.lowercased())"
+        let temporary = base.appendingPathComponent(name, isDirectory: true)
+        // (2026-12-16) Marked as being written before the folder exists, so the launch sweep never takes it.
+        writing.withLock { _ = $0.insert(name) }
+        defer { writing.withLock { _ = $0.remove(name) } }
         let owner: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
         try manager.createDirectory(at: base, withIntermediateDirectories: true, attributes: owner)
         try manager.createDirectory(at: temporary, withIntermediateDirectories: true, attributes: owner)
@@ -385,12 +390,27 @@ nonisolated enum ArtifactFiles {
         try? FileManager.default.removeItem(at: root(storage: storage).appendingPathComponent(artifactID.uuidString.lowercased(), isDirectory: true))
     }
 
-    /// Temporary folders a crash left behind (at launch).
-    static func sweepIncoming(storage: URL) {
+    /// The temporary folders this process is writing now (their names; tests mark one by hand).
+    static let writing = OSAllocatedUnfairLock<Set<String>>(initialState: [])
+
+    /// How old a temporary folder must be before the sweep takes it: a save in another process (a second copy of Aere
+    /// on the same storage) is never that slow.
+    static let leftoverAge: TimeInterval = 10 * 60
+
+    /// Temporary folders a crash left behind (at launch; one younger than `leftoverAge` waits for a later launch). (2026-12-16) Never one being written now: the sweep runs in
+    /// the background as the store opens, and an artifact saved right then lost its folder mid-write ("Aere couldn't
+    /// save index.html"). It skips this process's own saves, and any folder changed in the last `leftoverAge`.
+    static func sweepIncoming(storage: URL, now: Date = Date()) {
+        let manager = FileManager.default
         let base = root(storage: storage)
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return }
+        guard let names = try? manager.contentsOfDirectory(atPath: base.path) else { return }
         for name in names where name.hasPrefix(".incoming-") {
-            try? FileManager.default.removeItem(at: base.appendingPathComponent(name))
+            if writing.withLock({ $0.contains(name) }) { continue }
+            let url = base.appendingPathComponent(name)
+            // (Review) An age that can't be read keeps the folder: the next launch tries again.
+            guard let changed = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                  now.timeIntervalSince(changed) >= leftoverAge else { continue }
+            try? manager.removeItem(at: url)
         }
     }
 
