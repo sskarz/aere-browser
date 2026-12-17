@@ -29,7 +29,7 @@ ROOT="${0:A:h:h}"
 cd "$ROOT"
 
 # Left out of --quick: they start real child processes, draw artifacts or chew through huge inputs (over 1 s a class).
-slow_classes=(AgentPaneUnitTests AgentBridgeUnitTests ArtifactCommentsUnitTests ArtifactRenderUnitTests ArtifactToolsUnitTests)
+slow_classes=(AgentPaneUnitTests AgentBridgeUnitTests ArtifactCommentsUnitTests ArtifactRenderUnitTests ArtifactToolsUnitTests AgentPaneStreamingPerfUnitTests WebsitesListPerfUnitTests)
 
 # Left out unless --nightly (or named with -only-testing): huge or hostile inputs, 33 s of the tier's 77 s of test time.
 nightly_tests=(ArtifactCommentsUnitTests/testADiagramsNodeHasItsWordsAndAHugePageStillAnswers

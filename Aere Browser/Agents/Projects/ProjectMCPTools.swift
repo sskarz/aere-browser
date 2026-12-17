@@ -638,8 +638,16 @@ enum ProjectMCPTools {
             }
             let count = min(maxReadEntries, max(1, (arguments["last"] as? NSNumber)?.intValue ?? 10))
             let lines = record.entries.filter { $0.type != "card" }.suffix(count).map { entry -> String in
-                let line = entry.type == "user" ? sender(entry.from) + quoted(entry.text) + (entry.note.map { "\n    " + forwardNoteLine(quoted($0)) } ?? "")
-                    : entry.type == "agent" ? "\(AereAgent(kind: record.kind).displayName): " + quoted(entry.text) : "(\(quoted(entry.text)))"
+                let line: String
+                switch entry.type {
+                case "user":
+                    let note: String = entry.note.map { "\n    " + forwardNoteLine(quoted($0)) } ?? ""
+                    line = sender(entry.from) + quoted(entry.text) + note
+                case "agent":
+                    line = "\(AereAgent(kind: record.kind).displayName): " + quoted(entry.text)
+                default:
+                    line = "(\(quoted(entry.text)))"
+                }
                 return line.count > maxEntryCharacters ? String(line.prefix(maxEntryCharacters)) + " …(shortened)" : line
             }
             let header = "t\(number) · \(AereAgent(kind: record.kind).displayName) · \(record.title ?? "Thread") · asleep (a message wakes it)"
