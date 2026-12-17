@@ -665,8 +665,7 @@ final class AgentPaneController {
         pane.composer.onQueueKey = { [weak self] key in self?.queueKeyPressed(key) ?? false }
         pane.queueView.onSendNow = { [weak self] _ in self?.chat?.sendQueuedNow() }
         pane.queueView.onEdit = { [weak self] id in
-            guard let self, let chat = self.chat, let pane = self.view else { return }
-            chat.editQueued(id, typed: pane.composer.string)
+            self?.chat?.editQueued(id)
         }
         pane.queueView.onRemove = { [weak self] id in self?.chat?.removeQueued(id) }
         pane.composer.onLeaveDown = { [weak pane] in
@@ -1858,8 +1857,11 @@ final class AgentPaneController {
             return
         }
         if let restored = chat.takeDraftToRestore() {
-            pane.composer.string = restored.text
-            pane.composer.setSelectedRange(NSRange(location: (restored.text as NSString).length, length: 0))
+            // One per line, before what is typed (Claude Code's ↑, Codex's restore), the caret at the end.
+            let typed = pane.composer.string
+            let text = typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? restored.text : restored.text + "\n" + typed
+            pane.composer.string = text
+            pane.composer.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
             pane.composer.needsDisplay = true
             chat.attachments.putBack(restored.files)
             pane.composerDidChange()
@@ -1879,7 +1881,7 @@ final class AgentPaneController {
         let typed = pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
         // Take back: ↑ on the first line (Claude Code, Antigravity, Copilot), ⌥↑ (Codex), ⌃U (OpenCode).
         if key == style.takeBackKey, !chat.personQueue.held.isEmpty {
-            return chat.takeBackQueued(typed: pane.composer.string) > 0
+            return chat.takeBackQueued() > 0
         }
         // Send what is queued now (Claude Code's ⌃Return): the draft is queued behind them first.
         if key == style.sendNowKey, chat.isBusy || !chat.personQueue.isEmpty {

@@ -701,18 +701,26 @@ final class AgentPaneChat {
     /// Takes queued messages back into the box (the harness's ↑ / ⌥↑ / ⌃U): every held one, or the last. Messages the
     /// agent already has stay. Returns how many came back.
     @discardableResult
-    func takeBackQueued(all: Bool? = nil, typed: String) -> Int {
+    func takeBackQueued(all: Bool? = nil) -> Int {
         let taken = personQueue.takeBack(all: all ?? queueStyle.takeBackTakesAll)
         guard !taken.isEmpty else { return 0 }
-        draftToRestore = (AgentPaneMessageQueue.draft(taken, before: typed), taken.flatMap(\.files))
+        restoreToBox(taken)
         onChange?(.queue)
         return taken.count
     }
 
+    /// `taken` goes back into the box (after what already waits to go there); the pane puts it before what is typed.
+    private func restoreToBox(_ taken: [AgentPaneQueuedMessage]) {
+        guard !taken.isEmpty else { return }
+        let before = draftToRestore
+        draftToRestore = (AgentPaneMessageQueue.draft(taken, before: before?.text ?? "", typedLast: false),
+                          (before?.files ?? []) + taken.flatMap(\.files))
+    }
+
     /// Takes one queued message back into the box (its row's Edit).
-    func editQueued(_ id: Int, typed: String) {
+    func editQueued(_ id: Int) {
         guard let message = personQueue.remove(id) else { return }
-        draftToRestore = (AgentPaneMessageQueue.draft([message], before: typed), message.files)
+        restoreToBox([message])
         onChange?(.queue)
     }
 
@@ -773,11 +781,7 @@ final class AgentPaneChat {
             personQueue.markHeld(personQueue.handedOver.map(\.id))
             if !queueStyle.sendsQueuedAfterStop, !sendsQueueAfterStop {
                 // Codex: back into the box, unsent ("restore them into the composer").
-                let taken = personQueue.takeAll()
-                if !taken.isEmpty {
-                    let typed = draftToRestore?.text ?? ""
-                    draftToRestore = (AgentPaneMessageQueue.draft(taken, before: typed), taken.flatMap(\.files) + (draftToRestore?.files ?? []))
-                }
+                restoreToBox(personQueue.takeAll())
             }
         case .failed:
             // Like Antigravity after an error: they wait for the person's next message (or Send now), so a failing turn
@@ -793,8 +797,7 @@ final class AgentPaneChat {
     private func returnQueueToBox(saying why: String?) {
         guard !personQueue.isEmpty else { return }
         let taken = personQueue.takeAll()
-        let typed = draftToRestore?.text ?? ""
-        draftToRestore = (AgentPaneMessageQueue.draft(taken, before: typed), taken.flatMap(\.files) + (draftToRestore?.files ?? []))
+        restoreToBox(taken)
         let what = taken.count == 1 ? "Your queued message wasn't sent" : "Your \(taken.count) queued messages weren't sent"
         appendEntry(.notice(text: "\(what)\(why.map { ": \($0)" } ?? ""). \(taken.count == 1 ? "It's" : "They're") back in the box.", isProblem: false))
         onChange?(.queue)

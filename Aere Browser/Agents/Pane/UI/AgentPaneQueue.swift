@@ -272,9 +272,11 @@ struct AgentPaneMessageQueue: Equatable {
         return items.remove(at: index)
     }
 
-    /// The text taken-back messages put in the box: one per line, before what is typed there.
-    static func draft(_ taken: [AgentPaneQueuedMessage], before typed: String) -> String {
-        let lines = taken.map(\.text) + (typed.isEmpty ? [] : [typed])
+    /// The text taken-back messages put in the box: one per line, before what is typed there (`typedLast`), or after
+    /// what already waits to go back (`typedLast` false: `typed` is that earlier text).
+    static func draft(_ taken: [AgentPaneQueuedMessage], before typed: String, typedLast: Bool = true) -> String {
+        let mine = taken.map(\.text)
+        let lines = typed.isEmpty ? mine : (typedLast ? mine + [typed] : [typed] + mine)
         return lines.joined(separator: "\n")
     }
 }
@@ -292,7 +294,7 @@ final class AgentPaneQueueView: FlippedDrawnView {
         var held: Bool
     }
 
-    private final class RowView: NSView {
+    private final class QueuedMessageRowView: NSView {
         let badge = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10, weight: .semibold), swatch: .inkFaint, selectable: false)
         let text = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12), swatch: .inkSecondary, selectable: false)
         let sendNow = AgentPaneLinkButton(frame: .zero)
@@ -350,7 +352,7 @@ final class AgentPaneQueueView: FlippedDrawnView {
         }
     }
 
-    private var rowViews: [RowView] = []
+    private var rowViews: [QueuedMessageRowView] = []
     private(set) var rows: [Row] = []
     var onSendNow: ((Int) -> Void)?
     var onEdit: ((Int) -> Void)?
@@ -370,7 +372,7 @@ final class AgentPaneQueueView: FlippedDrawnView {
         if rowViews.count != rows.count {
             rowViews.forEach { $0.removeFromSuperview() }
             rowViews = rows.enumerated().map { index, row in
-                let view = RowView(row: row, index: index)
+                let view = QueuedMessageRowView(row: row, index: index)
                 view.sendNow.target = self
                 view.sendNow.action = #selector(sendNowPressed(_:))
                 view.edit.target = self
