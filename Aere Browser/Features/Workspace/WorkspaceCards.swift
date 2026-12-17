@@ -386,7 +386,7 @@ final class ProfilesManagerCard: OverlayCardView {
 
     let nameBox = ScribbleFieldBox(identifier: "aere.profileNameInput", placeholder: "New profile name")
     let errorLabel = ScribbleLabels.body("", size: 11.5, swatch: .warningText)
-    private let list = FlippedView()
+    private let list = ItemListView()
     private(set) var addButton: ScribbleNSButton!
     private(set) var saveButton: ScribbleNSButton!
     private(set) var incognitoButton: ScribbleNSButton!
@@ -419,7 +419,20 @@ final class ProfilesManagerCard: OverlayCardView {
         }
         [list, nameBox, errorLabel, addButton, saveButton, incognitoButton, doneButton].forEach(addSubview)
         setRows(rows)
+        list.menuForRow = { [weak self] point in
+            guard let self, case let index = Int(point.y / self.rowHeight), self.rows.indices.contains(index) else { return nil }
+            return self.menu(for: self.rows[index])
+        }
         focus(nameBox.field)
+    }
+
+    /// By id: the list may be made again while the menu is open.
+    private func menu(for row: Row) -> NSMenu? {
+        let id = row.id
+        return ItemMenu(
+            rename: .init("Rename…", "aere.menu.renameProfile") { [weak self] in self?.beginRename(id) },
+            delete: row.canDelete ? [.init("Delete…", "aere.menu.deleteProfile") { [weak self] in self?.askDelete(id) }] : []
+        ).build()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -465,9 +478,10 @@ final class ProfilesManagerCard: OverlayCardView {
         onRename?(renamingID, nameBox.field.stringValue)
     }
 
-    @objc private func renameClicked(_ sender: NSButton) {
-        guard rows.indices.contains(sender.tag) else { return }
-        let row = rows[sender.tag]
+    @objc private func renameClicked(_ sender: NSButton) { if rows.indices.contains(sender.tag) { beginRename(rows[sender.tag].id) } }
+
+    private func beginRename(_ id: UUID) {
+        guard let row = rows.first(where: { $0.id == id }) else { return }
         renamingID = row.id
         nameBox.field.stringValue = row.name
         saveButton.isHidden = false
@@ -476,10 +490,12 @@ final class ProfilesManagerCard: OverlayCardView {
         focus(nameBox.field)
     }
 
-    @objc private func deleteClicked(_ sender: NSButton) {
-        guard rows.indices.contains(sender.tag) else { return }
-        let row = rows[sender.tag]
-        ItemDeleteConfirm.ask(row.deleteQuestion, identifier: "aere.profileDeleteAsk", at: sender) { [weak self] in
+    @objc private func deleteClicked(_ sender: NSButton) { if rows.indices.contains(sender.tag) { askDelete(rows[sender.tag].id) } }
+
+    private func askDelete(_ id: UUID) {
+        guard let index = rows.firstIndex(where: { $0.id == id }), let button = rowViews[index].delete else { return }
+        let row = rows[index]
+        ItemDeleteConfirm.ask(row.deleteQuestion, identifier: "aere.profileDeleteAsk", at: button) { [weak self] in
             guard let self, self.rows.contains(where: { $0.id == row.id }) else { return }
             self.onDelete?(row.id)
         }
@@ -749,9 +765,10 @@ final class SpaceDeleteCard: OverlayCardView {
     private(set) var cancelButton: ScribbleNSButton!
     var onDelete: (() -> Void)?
 
-    init(name: String) {
-        message = ScribbleLabels.body("“\(name)” and everything in it (its tabs, pinned tabs, folders, notes and "
-                                      + "Sketchbooks) will be deleted. This can’t be undone.", size: 12.5)
+    init(name: String, isEmpty: Bool) {
+        message = ScribbleLabels.body(isEmpty ? "“\(name)” is empty. It goes with its colour and settings. This can’t be undone."
+                                          : "“\(name)” and everything in it (its tabs, pinned tabs, folders, notes and "
+                                              + "Sketchbooks) will be deleted. This can’t be undone.", size: 12.5)
         message.maximumNumberOfLines = 4
         message.lineBreakMode = .byWordWrapping
         super.init(identifier: "aere.spaceDeleteCard", title: "Delete Space?")

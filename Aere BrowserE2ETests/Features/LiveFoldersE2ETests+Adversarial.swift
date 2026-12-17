@@ -426,7 +426,7 @@ extension LiveFoldersE2ETests {
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/feed.xml") - requestsBefore, 1, "A refresh already running is left alone")
         // Deleting the folder while a refresh is in flight leaves nothing behind.
         workspace.liveFolders.refresh(folder.id)
-        workspace.deleteFolder(folder.id)
+        workspace.delete(folder.id)
         try await Task.sleep(nanoseconds: 500_000_000)
         XCTAssertTrue(workspace.liveFolders.folders.isEmpty)
         XCTAssertTrue(workspace.items.values.filter { $0.url?.path.hasPrefix("/story/") == true }.isEmpty)

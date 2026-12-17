@@ -132,11 +132,11 @@ final class FolderTabReopenUnitTests: WindowTabsTestCase {
         XCTAssertEqual(workspace.items[newBox.id]?.title, "Box")
     }
 
-    func testADeletedFolderComesBackFirstThenItsClosedTabInsideIt() async throws {
+    func testADeletedItemComesBackFirstThenItsClosedTabInsideIt() async throws {
         let made = makeFolder()
 
         window.close(made.tabs[0])
-        XCTAssertNotNil(window.tabs.deleteFolder(made.folder))
+        XCTAssertNotNil(window.tabs.delete(made.folder))
         XCTAssertNil(workspace.items[made.folder])
 
         // ⇧⌘T: the folder comes back with what it held when deleted; ⇧⌘T again: the tab closed before goes back in.

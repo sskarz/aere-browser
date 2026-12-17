@@ -34,7 +34,7 @@ extension BrowserShortcut {
         .selectSpace(7), .selectSpace(8), .selectSpace(9),
         .back, .forward, .reload, .stop, .copyURL, .captureRegion, .summarisePage, .showHistory, .print, .savePageAs, .reader, .toggleInspector,
         .find, .findNext, .findPrevious, .zoomIn, .zoomOut, .zoomReset,
-        .toggleSidebar, .addSplitPane, .removeSplitPane, .toggleAgentPane, .flipProjectSide,
+        .toggleSidebar, .goToSidebar, .addSplitPane, .removeSplitPane, .toggleAgentPane, .flipProjectSide,
         .toggleProjectPanel, .searchThreads,
     ]
 
@@ -55,7 +55,7 @@ extension BrowserShortcut {
         case .selectSpace: .selectSpace
         case .back, .forward, .reload, .stop, .copyURL, .captureRegion, .summarisePage, .showHistory, .print, .savePageAs, .reader, .toggleInspector: .page
         case .find, .findNext, .findPrevious, .zoomIn, .zoomOut, .zoomReset: .findAndZoom
-        case .toggleSidebar, .addSplitPane, .removeSplitPane, .toggleAgentPane, .flipProjectSide, .toggleProjectPanel, .searchThreads: .layout
+        case .toggleSidebar, .goToSidebar, .addSplitPane, .removeSplitPane, .toggleAgentPane, .flipProjectSide, .toggleProjectPanel, .searchThreads: .layout
         }
     }
 
@@ -71,6 +71,7 @@ extension BrowserShortcut {
         case .closeWindow: "closeWindow"
         case .reopenClosedTab: "reopenClosedTab"
         case .toggleSidebar: "toggleSidebar"
+        case .goToSidebar: "goToSidebar"
         case .reload: "reload"
         case .stop: "stop"
         case .back: "back"
@@ -120,6 +121,7 @@ extension BrowserShortcut {
         case .closeWindow: "Close Window"
         case .reopenClosedTab: "Reopen Closed Item"
         case .toggleSidebar: "Toggle Sidebar"
+        case .goToSidebar: "Go to Sidebar"
         case .reload: "Reload Page"
         case .stop: "Stop Loading"
         case .back: "Back"
@@ -173,6 +175,7 @@ extension BrowserShortcut {
         case .savePageAs: "Save Page As…"
         case .print: "Print…"
         case .toggleSidebar: "Toggle Sidebar"
+        case .goToSidebar: "Go to Sidebar"
         case .reload: "Reload Page"
         case .stop: "Stop Loading"
         case .back: "Back"
@@ -227,6 +230,7 @@ extension BrowserShortcut {
         case .showLibrary: return [KeyCombo("l", shiftCmd)]
         case .summarisePage: return [KeyCombo("s", optCmd)]
         case .toggleSidebar: return [KeyCombo("s", cmd)]
+        case .goToSidebar: return [KeyCombo("s", [.control, .command])]
         case .reload: return [KeyCombo("r", cmd)]
         case .stop: return [KeyCombo(".", cmd)]
         case .back: return [KeyCombo("[", cmd)]

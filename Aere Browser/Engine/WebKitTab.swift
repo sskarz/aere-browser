@@ -137,10 +137,12 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     var pendingCloseRequest: TabCloseRequest?
     /// (Decisions 2026-12-13) A quit or window close waiting on the "Leave this page?" that reload / navigation put on
     /// screen (no close request behind it): called with the answer (WebKitTab+BeforeUnload).
-    var leaveAnswerWaiters: [@MainActor (Bool) -> Void] = []
+    var leaveAnswerWaiters: [@MainActor (LeaveAnswer) -> Void] = []
     /// A `_tryClose` WebKit hasn't answered yet: its `webViewDidClose` is that answer, never the page's window.close(),
     /// even when the request already ended (timed out, or answered by "Leave").
     var awaitingTryClose = false
+    /// "Leave this page?" questions that came on screen: a Delete sees by it that a page asked again.
+    var leaveQuestionsShown = 0
     /// Close requests the page had to answer, and "Leave this page?" questions WebKit asked (tests).
     var closeRequestsAsked = 0
     var beforeUnloadAsks = 0
@@ -1343,7 +1345,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     }
 
     /// Answers the waiting prompt (if any) with Cancel and takes it down.
-    private func cancelPendingPrompt() {
+    func cancelPendingPrompt() {
         state.pendingPrompt?.resolve(accepted: false)
         state.pendingPrompt = nil
     }

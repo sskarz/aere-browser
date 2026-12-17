@@ -2,9 +2,9 @@
 //  TabTitleStore.swift
 //  Aere Browser
 //
-//  (AI extras, Tidy Tab Titles) Where shortened titles live between launches: one JSON file per profile,
-//  `<storage root>/TabTitles/<profile uuid>.json`, mapping a sidebar item's id to its `TabTitleOverride` (the short title
-//  and the page title it was made from). No schema change, nothing in SQLite. Folder 0700, files 0600, written atomically
+//  (AI extras, Tidy Tab Titles) Where shortened titles and the names people gave their tabs live between launches: one JSON
+//  file per profile, `<storage root>/TabTitles/<profile uuid>.json`, mapping a sidebar item's id to its `TabTitleOverride`
+//  (the short title and the page title it was made from, or the name). No schema change, nothing in SQLite. Folder 0700, files 0600, written atomically
 //  OFF the main actor by a serial queue, debounced (0.4 s); read off the main actor too. A file that is missing,
 //  unreadable, over 4 MB, or not the expected shape reads as empty. Incognito never has a file.
 //
@@ -19,6 +19,8 @@ nonisolated enum TabTitleFile {
     struct Entry: Codable, Equatable, Sendable {
         var title: String
         var source: String
+        /// True for a name the person gave; left out of the file otherwise.
+        var named: Bool?
     }
 
     private struct Document: Codable {
@@ -51,10 +53,22 @@ nonisolated enum TabTitleFile {
     /// Longest title or source a saved entry may hold (a page title longer than that is never matched).
     static let maxTextLength = 2000
 
+    /// What the person typed for a tab, cleaned. Page titles are long and Rename starts from one, so the limit is far above a
+    /// Space's or a folder's, and a longer name is cut, never refused.
+    static func tabName(_ typed: String) -> String {
+        var name = Workspace.cleanedName(String(Workspace.cleanedName(typed).prefix(maxNameLength)))
+        while name.utf16.count > maxTextLength { name = Workspace.cleanedName(String(name.dropLast())) }
+        return name
+    }
+
+    static let maxNameLength = 300
+
     /// A saved entry is only used when it is a one-line, bounded title (a hand-edited or damaged file can't put control or
     /// direction characters or megabytes into the sidebar).
     static func isUsable(_ entry: Entry) -> Bool {
         guard !entry.title.isEmpty, entry.title.utf16.count <= maxTextLength, entry.source.utf16.count <= maxTextLength else { return false }
+        // A name was cleaned when it was typed (it may hold a joined emoji): anything else came from elsewhere.
+        if entry.named == true { return entry.title == Workspace.cleanedName(entry.title) }
         return !entry.title.unicodeScalars.contains { scalar in
             switch scalar.properties.generalCategory {
             case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .privateUse, .unassigned: return true

@@ -118,10 +118,10 @@ enum StateDump {
 
     private static func kind(_ item: ClosedItem) -> String {
         switch item {
-        case .tab: "tab"
+        case .tab, .archivedTab: "tab"
         case .archivedEasel, .pinnedEasel: "easel"
         case .archivedNote, .pinnedNote: "note"
-        case .folder: "folder"
+        case .deleted(let deleted): deleted.kind.rawValue
         }
     }
 

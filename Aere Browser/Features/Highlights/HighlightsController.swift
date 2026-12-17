@@ -497,6 +497,8 @@ final class HighlightsController: AerePageFeature {
         guard menu.item(withIdentifier: "aere.menu.showHighlights") == nil, menu.item(withIdentifier: "aere.menu.highlight") == nil,
               let url = tab.webView?.url, HighlightPageKey.key(for: url) != nil else { return }
         let state = tabStates[tab.id]
+        // (Lesson #2224) nil in a Paper Plane, a web app's window and Settings' pages: none has a place for a card or a toast.
+        let window = Self.window(for: tab)
         var items: [NSMenuItem] = []
         if state?.hasSelection == true {
             let submenu = NSMenu()
@@ -513,12 +515,15 @@ final class HighlightsController: AerePageFeature {
             items.append(item)
         }
         if let id = state?.contextID, let record = record(id) {
-            items.append(ClosureMenuItem(title: "Edit Highlight…", identifier: "aere.menu.editHighlight") { [weak tab] in
-                guard let tab, let window = Self.window(for: tab) else { return }
-                window.showHighlightEditor(record)
-            })
-            // (A Paper Plane or a web app's window has no place for the Undo toast: it asks first, where the menu was.)
-            let asks = Self.window(for: tab) == nil
+            // The card opens in a browser window, so elsewhere the menu has no Edit: "Open in" a Space brings the page there.
+            if window != nil {
+                items.append(ClosureMenuItem(title: "Edit Highlight…", identifier: "aere.menu.editHighlight") { [weak tab] in
+                    guard let tab, let window = Self.window(for: tab) else { return }
+                    window.showHighlightEditor(record)
+                })
+            }
+            // (No place for the Undo toast either: it asks first, where the menu was.)
+            let asks = window == nil
             let pointer = tab.webView?.window?.mouseLocationOutsideOfEventStream
             items.append(ClosureMenuItem(title: asks ? "Remove Highlight…" : "Remove Highlight",
                                          identifier: "aere.menu.removeHighlight") { [weak self, weak tab] in
@@ -537,7 +542,7 @@ final class HighlightsController: AerePageFeature {
                 }
             })
         }
-        if let state, !(state.found.isEmpty && state.missing.isEmpty) {
+        if window != nil, let state, !(state.found.isEmpty && state.missing.isEmpty) {
             items.append(ClosureMenuItem(title: "Show Highlights…", identifier: "aere.menu.showHighlights") { [weak tab] in
                 guard let tab, let window = Self.window(for: tab) else { return }
                 window.showHighlights(for: tab)

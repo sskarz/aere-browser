@@ -403,6 +403,7 @@ enum AppCommand: String, CaseIterable, Equatable {
     case airTraffic
     case contentBlocking
     case boosts
+    case touchUps
     case extensions
     case newEasel
     /// (M14) A new Note in this Space (not offered in incognito windows).
@@ -466,6 +467,11 @@ enum AppCommand: String, CaseIterable, Equatable {
     case showLibrary
     /// (Separate profiles) A new profile with its own first Space (not offered in incognito windows).
     case newProfile
+    /// (Managing things) The Space in front, as on its dot's right-click menu.
+    case newSpace
+    case editSpace
+    case deleteSpace
+    case goToSidebar
     /// (2026-12-13 footer redesign) The footer lost its Archived Tabs button and profile pill, and Downloads shows only
     /// while something downloads: each is a command too (and in the + menu).
     case showDownloads
@@ -549,7 +555,7 @@ enum AppCommand: String, CaseIterable, Equatable {
     static var toolsMenuCommands: [AppCommand] {
         allCases.filter {
             ![.showHistory, .clearBrowsingData, .checkForUpdates, .previewUpdateCard, .showLibrary, .tidyTabs, .addToDock, .lockPrivateWindows,
-              .addToReadingList, .newProject, .newPrivateWindow].contains($0) && !pageCommands.contains($0) && !windowCommands.contains($0)
+              .addToReadingList, .newProject, .newPrivateWindow, .goToSidebar].contains($0) && !pageCommands.contains($0) && !windowCommands.contains($0)
                 && !captureMenuCommands.contains($0) && !pageToolCommands.contains($0)
         }
     }
@@ -580,6 +586,7 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .airTraffic: "Flight Paths"
         case .contentBlocking: "Content Blocking"
         case .boosts: "Touch Up This Site"
+        case .touchUps: "Manage Touch-ups"
         case .extensions: "Extensions"
         case .newEasel: "New Sketchbook"
         case .newNote: "New Note"
@@ -619,6 +626,10 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .markLiveFoldersRead: "Mark All Feed Folder Items Read"
         case .showLibrary: "Library"
         case .newProfile: "New Profile"
+        case .newSpace: "New Space"
+        case .editSpace: "Edit Space"
+        case .deleteSpace: "Delete Space"
+        case .goToSidebar: "Go to Sidebar"
         case .showDownloads: "Downloads"
         case .showArchivedTabs: "Archived Tabs"
         case .switchProfile: "Switch Profile"
@@ -656,7 +667,8 @@ enum AppCommand: String, CaseIterable, Equatable {
         switch self {
         case .airTraffic: ["flight paths", "flight path", "air traffic control", "atc", "traffic", "routing rules", "links from other apps"]
         case .contentBlocking: ["content blocking", "blocker", "block ads", "ad blocker", "trackers"]
-        case .boosts: ["touch up this site", "touch up", "touch-up", "touch-ups", "touchups", "boost", "boost this site", "zap", "custom css"]
+        case .boosts: ["touch up this site", "touch up", "touch-up", "boost", "boost this site", "zap", "custom css"]
+        case .touchUps: ["manage touch-ups", "manage touch ups", "touch-ups", "touch ups", "touchups", "all touch-ups"]
         case .extensions: ["extensions", "add-ons", "addons", "plugins", "load extension"]
         case .newEasel: ["new sketchbook", "sketchbook", "new easel", "easel", "canvas", "whiteboard"]
         case .newNote: ["new note", "note", "notes", "write", "notepad", "jot"]
@@ -709,6 +721,10 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .markLiveFoldersRead: ["mark all feed folder items read", "mark all live folder items read", "mark feeds read", "mark all read", "read all feeds"]
         case .showLibrary: ["library", "show library", "open library", "downloads", "captures", "screenshots", "my sketchbooks", "my easels", "my notes"]
         // (2026-12-13) A bare "profile" now switches (the footer's pill is gone); making one says "new".
+        case .newSpace: ["new space", "add space", "create space", "make a space"]
+        case .editSpace: ["edit space", "rename space", "space name", "space icon", "change space"]
+        case .deleteSpace: ["delete space", "remove space"]
+        case .goToSidebar: ["go to sidebar", "sidebar", "focus sidebar"]
         case .newProfile: ["new profile", "add profile", "create profile", "separate profile"]
         case .showDownloads: ["downloads", "show downloads", "downloaded files", "download list", "my downloads"]
         case .showArchivedTabs: ["archived tabs", "archive", "show archive", "closed tabs", "old tabs", "tab archive"]

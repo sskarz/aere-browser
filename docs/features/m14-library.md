@@ -34,7 +34,7 @@ Asking again while the card is open closes it. Esc and a click outside the card 
 
 ### Delete
 
-The sidebar's Delete Easel / Delete Note has no confirmation, and the Library sits one click from a list of dozens, so deletion takes two presses on the same button: the first arms (the row says "Delete “title”? Press × again."; the detail button says "Delete? Press again"), the second deletes. Changing section, searching or pressing anything else disarms. Easels and Notes go through the existing Workspace paths (`deleteEasel`, `deleteNote`); an archived one goes through `Workspace.deleteArchived(_:)` (takes the archive record, then the same delete, and removes an Easel's picture folder). A capture's PNG and sidecar are deleted through `CaptureStore.delete`.
+(2026-12-16: there is an Undo after it too, `folder-delete.md`.) The sidebar's Delete Easel / Delete Note has no confirmation, and the Library sits one click from a list of dozens, so deletion takes two presses on the same button: the first arms (the row says "Delete “title”? Press × again."; the detail button says "Delete? Press again"), the second deletes. Changing section, searching or pressing anything else disarms. Easels and Notes go through the existing Workspace paths (`deleteEasel`, `deleteNote`); an archived one goes through `Workspace.deletions` (`ItemDeletions`) (takes the archive record, then the same delete, and removes an Easel's picture folder). A capture's PNG and sidecar are deleted through `CaptureStore.delete`.
 
 ### Thumbnails
 

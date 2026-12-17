@@ -131,7 +131,7 @@ final class FolderDeleteE2ETests: AereE2ETestCase {
 
     /// (Owner 2026-12-12) A pinned tab of a deleted folder can come back from the archive after Undo is gone; a later
     /// Undo / ⇧⌘T then brings the folder back without it (never twice), and the archive keeps no copy.
-    func testAPinnedTabOfADeletedFolderComesBackFromTheArchive() async throws {
+    func testAPinnedTabOfADeletedItemComesBackFromTheArchive() async throws {
         _ = relaunchSession(storageID: nil, arguments: light)
         let browser = try browser
         let workspace = browser.workspace
@@ -279,7 +279,7 @@ final class FolderDeleteE2ETests: AereE2ETestCase {
         workspace.updateEasel(easel.id, document: document)
         XCTAssertEqual(workspace.easels[easel.id]?.document.texts.first?.text, "keep me")
 
-        incognito.deleteFolder(folder.id)
+        incognito.deleteItem(folder.id)
         XCTAssertNil(workspace.items[easel.id])
         let deleted = try XCTUnwrap(incognito.folderDeletedNotice, "Undo is offered")
         _ = deleted

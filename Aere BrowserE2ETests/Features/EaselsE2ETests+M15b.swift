@@ -43,13 +43,15 @@ extension EaselsE2ETests {
 
         // Rename from the row's context menu: the row, the canvas title and the store follow.
         try chooseMenuItem("aere.menu.renameEasel", for: .item(easelID), in: browser)
-        XCTAssertNotNil(driver.findView(identifier: "aere.renameCard", in: window))
-        driver.typeText("   ", into: try textField("aere.renameInput", in: window))
-        XCTAssertTrue(driver.pressElement(identifier: "aere.renameSaveButton", in: window))
-        XCTAssertNotNil(driver.findView(identifier: "aere.renameCard", in: window), "An empty name is refused")
-        driver.typeText("Trip Board", into: try textField("aere.renameInput", in: window))
-        XCTAssertTrue(driver.pressElement(identifier: "aere.renameSaveButton", in: window))
-        XCTAssertNil(driver.findView(identifier: "aere.renameCard", in: window))
+        var name = try textField(SidebarRowRename.fieldIdentifier, in: window)
+        XCTAssertEqual(name.stringValue, "Sketchbook", "It is typed over in its row")
+        driver.typeText("   ", into: name)
+        XCTAssertTrue(driver.performTextCommand(#selector(NSResponder.insertNewline(_:)), in: name))
+        XCTAssertEqual(workspace.items[easelID]?.title, "Sketchbook", "An empty name keeps the old one")
+        try chooseMenuItem("aere.menu.renameEasel", for: .item(easelID), in: browser)
+        name = try textField(SidebarRowRename.fieldIdentifier, in: window)
+        driver.typeText("Trip Board", into: name)
+        XCTAssertTrue(driver.performTextCommand(#selector(NSResponder.insertNewline(_:)), in: name))
         XCTAssertEqual(workspace.items[easelID]?.title, "Trip Board")
         XCTAssertNotNil(driver.findView(identifier: "aere.easelRow.Trip Board", in: window))
         XCTAssertNil(driver.findView(identifier: "aere.easelRow.Sketchbook", in: window))
@@ -192,7 +194,7 @@ extension EaselsE2ETests {
 
         // Deleting the Easel removes its picture folder.
         let folder = movedFile.deletingLastPathComponent()
-        browser.deleteEasel(legacyEasel.id)
+        workspace.deleteForGood(legacyEasel.id)
         try XCTUnwrap(workspace.easelImages).drain()
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path), "The Sketchbook's folder is gone")
     }

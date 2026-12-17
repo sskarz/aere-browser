@@ -7,6 +7,7 @@ Paths: `BWC` = `Aere Browser/BrowserShell/BrowserWindowController.swift`; `P/` =
 Rows added on 2026-12-16 while writing `ManagedItems`: the Feed Folder token, the lists in Settings, always-translated
 languages, the Agents side rows, and the activity log with the ChatGPT sign-out.
 Status: H = can't be done at all, M = possible but inconsistent, L = polish. Each row names the PR that fixes it.
+"Done" = fixed; the last column then says how.
 
 ## Patterns behind most gaps
 
@@ -29,6 +30,7 @@ Status: H = can't be done at all, M = possible but inconsistent, L = polish. Eac
 | Agent connections, Aere skills, MCP entry | No Disconnect; `AgentConnector.swift` has no remove | H | Disconnect in `S/AgentsConnectSection.swift`: remove only Aere's MCP entry (JSON/TOML, `claude mcp remove`) + `ProjectSkill.uninstall` (`ProjectSkill.swift:103`), `ArtifactSkill.uninstall` (`ArtifactSkill.swift:91`) |
 | Plain chat rename | `AgentPaneChat.rename` saves only when `projectSpaceID != nil` (`Pane/…/AgentPaneChat.swift:1326`) | H | Save to `AgentPaneRecentChats` too; Rename… in PR 155's `sidebarChatMenu` |
 | Recent chats / History menu | No right-click (`AgentPaneNewChat.swift:143`, `AgentPaneController.swift:2486`) | M | Open / Close / Delete… via PR 155's `deleteSidebarChat` |
+| Deleted chats in Earlier chats | An agent that can't delete its sessions (Antigravity) still lists a deleted chat under Earlier chats, because that list is the agent's own: “It goes from Aere” isn't true (play-test 2026-12-16) | M | Keep the ids of deleted chats and leave them out of every list in Aere, also after a relaunch |
 | Project thread ⌘W | Closes the whole project (`BWC:533`) | M | ⌘W on a thread → `projectPageBack()`; on an open artifact viewer → close viewer |
 | Thread menu | Sidebar `threadMenu` wired (`P/BWC+Projects.swift:34`) but never called by `ProjectSectionView.swift:43`; Hand to / End / Show Its Folder unreachable (`P/BWC+Projects.swift:348-398`) | M | One thread menu (`threadRowMenu` `P/BWC+ProjectPage.swift:330`) everywhere; delete dead wiring |
 | Thread rename | Two UIs (header in place vs `NSAlert` at `P/BWC+ProjectPage.swift:377`) | L | Header's in-place rename only |
@@ -40,7 +42,7 @@ Status: H = can't be done at all, M = possible but inconsistent, L = polish. Eac
 | Own copies / kept copies (`~/.aere/copies`, `~/.aere/kept`) | Listed nowhere after the toast (`ProjectDeletion.swift:339`) | M | "Saved copies" in Settings ▸ AI Agents: Show in Finder, Remove… (confirm) |
 | Site grants, API keys, allowed clients | Three confirm styles (`S/AgentsSitesSection.swift:221`, `S/Accounts/AgentKeysSection.swift:353`, `AgentsAllowedClientsSection.swift:65`) | L | Shared confirm, right-click |
 | "New chat ⌘N" label | ⌘N opens a window (`ProjectSectionView.swift:64,114`, `ShortcutBindings.swift:207`) | M | Show the real shortcut |
-| Chat as a tab row | No right-click (`Features/Sidebar/SidebarView.swift:713-718`, `BWC:2338`) | M | Close Chat / Delete… menu (PR 2, reusing PR 155's actions) |
+| Chat as a tab row | No right-click (`Features/Sidebar/SidebarView.swift:713-718`, `BWC:2338`) | Done | Open Chat, Close Chat, Delete Chat… (`agentChatTabItemMenu`), with PR 155's question and Undo |
 | Agents side rows | No ⌫ / Return on projects, threads, chats, artifacts, comments, project folders, rules, keys, sites, allowed agents, connected agents, agents at work; no right-click on comments, rules, connected agents, agents at work | M | `ItemRowKeys` + `ItemMenu` |
 | Activity log, ChatGPT sign-out | Their own "press twice" (`S/AgentsAuditSection.swift:76`, `S/Accounts/AgentAccountsSectionView.swift:267`) | L | Shared confirm |
 
@@ -48,16 +50,19 @@ Status: H = can't be done at all, M = possible but inconsistent, L = polish. Eac
 
 | Item | Gap | St | Where / fix |
 | --- | --- | --- | --- |
-| Paper Plane window ⌘W | Suspected: closes the main window's tab (`LittleArcWindowController.swift:31-42`, `closeTabOrFrontWindow` `Aere_BrowserApp.swift:1083-1090`, `:388-395`); no test | H? | Confirm by play-test; close the key Paper Plane; E2E |
-| Sidebar rows | No ⌫ / Return / double-click rename | M | `ItemRowKeys` on row classes in `SidebarComponents.swift`, `Features/Notes/NoteRowView.swift` (`GlyphItemRowView`), routed to existing menu actions |
-| Notes, Sketchbooks | Deleted at once, no confirm, no Undo (`NoteCommands.swift:111`, `BWC:2359`, :1931) | M | Soft delete + Undo toast |
-| Today / pinned tabs | No rename (only AI "Shorten Title", `TidyTitlesCommands.swift:91`); pinned delete = Unpin then Close | M | Rename Tab… (title override); pinned "Delete" archives to Tabs put away (`Workspace.swift:1620` path) |
-| Folders | Two rename UIs; rename card anchors only in `pinnedRows` (`BWC:2992`) | L | Inline rename for both |
-| Spaces | No AppCommands for new/edit/delete; the dot's menu has no Rename… and no separator before Delete Space (`BWC:2326`); no Undo (`SpaceDeleteCard` `WorkspaceCards.swift:744`, `BWC:2566`) | M | Commands in `CommandBarController.swift:402`; keep confirm |
-| Boosts | No list of all Boosts (`boosts(for:)` only used by `WebContentServices.swift:191`); delete no Undo (`BWC:2281`); no row, so no right-click and no ⌫ / Return | M | Boosts card listing all, edit/toggle/delete with Undo |
-| Profiles, Dock web apps | Remove only inside their manager, press twice (`WorkspaceCards.swift:470`, `WebAppCards.swift:297`) | L | Shared confirm, right-click |
-| Archive Tab | Not on the ⇧⌘T stack (`WindowTabs.swift:180`) | L | Push it |
-| Highlights in a Paper Plane | Edit Highlight… and Show Highlights… are on the right-click menu and do nothing (`HighlightsController.decoratePageMenu`); a Dock web app's window too | M | Make them work there, or leave them out of that menu |
+| Paper Plane window ⌘W | Suspected: closes the main window's tab (`LittleArcWindowController.swift:31-42`, `closeTabOrFrontWindow` `Aere_BrowserApp.swift:1083-1090`, `:388-395`); no test | Done | It did close the main window's tab. ⌘W and ⇧⌘W now close the Paper Plane (`LittleArcPanel.handle`), File ▸ Close Tab too (`closeTabOrFrontWindow`); lesson #2223 |
+| Sidebar rows | No ⌫ / Return / double-click rename | Done | Go to Sidebar (⌃⌘S) puts the keyboard on a marked row (`SidebarKeyboard`): arrows, Return, ⌫, ⌘↓, Space, Esc; double-click on a name renames. A click still gives the page the keyboard |
+| Notes, Sketchbooks | Deleted at once, no confirm, no Undo (`NoteCommands.swift:111`, `BWC:2359`, :1931) | Done | Deleted at once with Undo and ⇧⌘T, from the sidebar and the Library; final after 8 s, at window close and at quit (`ItemDeletions`) |
+| Today / pinned tabs | No rename (only AI "Shorten Title", `TidyTitlesCommands.swift:91`); pinned delete = Unpin then Close | Done | Rename Tab… and a double-click on the name; the name wins over the page's title until an empty one is typed (`TabTitleCenter.setName`, in the shortened titles' file). Pinned tabs and favorites have Delete Tab: to Tabs put away, with Undo and ⇧⌘T; a feed's rows don't (the feed would bring them back) |
+| Folders | Two rename UIs; rename card anchors only in `pinnedRows` (`BWC:2992`) | Done | One way: the name is typed over in the row (`SidebarRowRename`, `beginRenaming`), pinned or in Today, from the menu or a double-click; Sketchbooks too. The card is only for what has no row (Spaces, favorites) |
+| Spaces | No AppCommands for new/edit/delete; the dot's menu has no Rename… and no separator before Delete Space (`BWC:2326`); no Undo (`SpaceDeleteCard` `WorkspaceCards.swift:744`, `BWC:2566`) | Done | New Space, Edit Space and Delete Space in the Command Bar and the Tools menu; Rename Space… on right-click, in the standard order. Deleting always asks, an empty Space too (`SpaceDeleteCard`) |
+| Boosts | No list of all Boosts (`boosts(for:)` only used by `WebContentServices.swift:191`); delete no Undo (`BWC:2281`); no row, so no right-click and no ⌫ / Return | Done | Manage Touch-ups (`TouchUpsCard`): every site's, on/off, Edit…, Delete with Undo, right-click, keys; also from All Touch-ups… on a site's card |
+| Profiles, Dock web apps | Remove only inside their manager, press twice (`WorkspaceCards.swift:470`, `WebAppCards.swift:297`) | Done | Right-click on a row: Rename…, Delete… / Open, Change Icon…, Show in Finder, Rename…, Remove…; both ask first. ⌫ and Return come with part 4 |
+| Archive Tab | Not on the ⇧⌘T stack (`WindowTabs.swift:180`) | Done | On the stack; it comes back selected, in its Today folder (`ClosedItem.archivedTab`) |
+| Highlights in a Paper Plane | Edit Highlight… and Show Highlights… are on the right-click menu and do nothing (`HighlightsController.decoratePageMenu`); a Dock web app's window too | Done | Left out of that menu: the card and the list open in a browser window. Remove Highlight… stays, and asks first |
+
+Left: two windows show the same tabs and the one whose Delete is asking closes before the page has answered: "Leave this
+page?" can still come up in the other window. Nothing is deleted, whatever the answer.
 
 ## Library (PR 3)
 
@@ -66,7 +71,7 @@ Status: H = can't be done at all, M = possible but inconsistent, L = polish. Eac
 | Reading List | No screen since 12-14; `ReadingList.open/setRead/delete` have no UI caller (`ReadingList.swift:134`) | H | Reading List place in the Library rail (`LibraryModel.swift:23`), menu, ⌫, Undo; `showReadingList` command |
 | History visits (drawer) | No delete (`LibraryCard.swift:719-731`); `deleteHistory(host:)` has no UI caller (`AereStore.swift:1829`) | H | Right-click: Open, Open in New Tab, Copy Link, Delete from History, Delete All from This Site; ⌫; Undo re-inserts the `HistoryHit` |
 | History ⌘Y card | × deletes at once, no menu (`HistoryCards.swift:293`) | M | Same menu; Undo |
-| Tabs put away | No single delete; "Clear put-away tabs" runs at once (`LibraryCommands.swift:345`) | H | Restore / Delete on right-click (`workspace.deleteArchived`); Clear gets Undo |
+| Tabs put away | No single delete; "Clear put-away tabs" runs at once (`LibraryCommands.swift:345`) | H | Restore / Delete on right-click (as `deleteFromLibrary` does); Clear gets Undo |
 | Highlights | No list across pages (store only by page, `AereStore+Reading.swift:119`); the rows of the Highlights card have no right-click and no ⌫ / Return | H | `AereStore.highlights(profileID:)` + Highlights place in Library |
 | Downloads | No Move to Trash; Pause/Resume/Cancel/Retry not in menu (`LibraryCard.swift:682`); list is memory-only (`DownloadCenter.swift:69`) | H | Move to Trash (`FileManager.trashItem`, Undo = put back); full menu; persist finished downloads |
 | Notes, Sketchbooks, Captures in Library | No right-click (`LibraryViews.swift:781,847,1080,1143`); two-press × instead of Undo (`LibraryCard.swift:749,929`); Captures can't be renamed | M | Menus, Undo, Rename (capture title) |

@@ -95,26 +95,26 @@ extension BrowserWindowController {
         }
         card.onCancel = { [weak self] in self?.dismissOverlay() }
         presentCard(card, .centered)
-        // Launchers written since the list was built get their Show in Finder button.
+        // Launchers written since the list was built get their Show in Finder button. (The list isn't made again: a name being
+        // typed would be lost.)
         Task { [weak card] in
             await center.waitUntilIdle(timeout: 5)
-            guard card?.window != nil else { return }
-            reload()
+            card?.refreshRevealButtons()
         }
     }
 
     /// The tab row's "Add to Dock…" (web pages, never in incognito).
-    func addWebAppMenuItem(to menu: NSMenu, for item: SidebarItem) {
-        guard !isIncognito, item.kind == .tab, WebAppManifestParser.isWeb((item.tab?.state.url ?? item.url) ?? URL(fileURLWithPath: "/")) else {
-            return
-        }
+    func webAppMenuEntries(for item: SidebarItem) -> [ItemMenu.Entry] {
+        guard !isIncognito, let url = item.tab?.state.url ?? item.url, WebAppManifestParser.isWeb(url) else { return [] }
         let id = item.id
-        menu.addAction("Add to Dock…", "aere.menu.addToDock") { [weak self] in self?.addToDock(itemID: id) }
-        // (Round 2 2026-12-10) Reading List from the tab row too (the page's own menu has it from the reading area).
-        menu.addAction("Add to Reading List", "aere.menu.addToReadingList") { [weak self] in
-            guard let self else { return }
-            ReadingList.add(tabID: id, in: self)
-        }
+        return [
+            .action(.init("Add to Dock…", "aere.menu.addToDock") { [weak self] in self?.addToDock(itemID: id) }),
+            // (Round 2 2026-12-10) Reading List from the tab row too (the page's own menu has it from the reading area).
+            .action(.init("Add to Reading List", "aere.menu.addToReadingList") { [weak self] in
+                guard let self else { return }
+                ReadingList.add(tabID: id, in: self)
+            }),
+        ]
     }
 
     /// The page's own right-click menu: "Add to Dock…".

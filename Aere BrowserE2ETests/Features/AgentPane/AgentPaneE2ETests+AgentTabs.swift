@@ -472,7 +472,7 @@ extension AgentPaneE2ETests {
         let folder = controller.workspace.newTodayFolder(in: controller.currentSpace, containing: first.id)
         XCTAssertEqual(controller.workspace.items[first.id]?.parentID, folder.id)
         XCTAssertNotNil(controller.workspace.items[first.id]?.dataProfileID, "still on the agent's data inside the folder")
-        controller.deleteFolder(folder.id)
+        controller.deleteItem(folder.id)
         XCTAssertNil(controller.workspace.items[first.id])
         controller.reopenClosedTab()
         await controller.waitForReopens()

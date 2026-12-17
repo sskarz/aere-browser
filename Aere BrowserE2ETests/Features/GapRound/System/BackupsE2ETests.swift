@@ -149,7 +149,7 @@ final class BackupsE2ETests: AereE2ETestCase {
         browser.selectTab(id: noteID)
         driver.typeKeys(" and more", in: window)
         browser.flushNoteEdits()
-        workspace.deleteEasel(easelID)
+        workspace.deleteForGood(easelID)
         AereSettings.shared.setShowsEaselButton(true)
         try await waitForStore { store in
             let notes = await store.storedNotes()

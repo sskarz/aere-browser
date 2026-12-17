@@ -279,7 +279,40 @@ extension BrowserWindowController {
         content.captures = captures.filter { !removed.contains($0.id) }.map(LibraryCaptureEntry.init(record:))
         // History's "Tabs you put away": everything the archive holds (tabs, Sketchbooks, Notes), newest first.
         content.archived = archived.filter { !removed.contains($0.id) }.sorted { $0.archivedAt > $1.archivedAt }
-            .map { LibraryArchivedEntry(record: $0, spaceName: $0.spaceID.flatMap { names[$0] } ?? "") }
+            .map { record in
+                var record = record
+                if let name = titleCenter.name(of: record.id) { record.title = name }
+                return LibraryArchivedEntry(record: record, spaceName: record.spaceID.flatMap { names[$0] } ?? "")
+            }
+    }
+
+    // MARK: Deleting notes and Sketchbooks
+
+    /// The same delete as in the sidebar: at once, with Undo (`deleteItem`, `ItemDeletions`). (QA, #597) Where the item is
+    /// NOW decides how, not where the row saw it when the card opened: an Easel archived elsewhere is in the archive, one
+    /// restored elsewhere is live again.
+    private func deleteFromLibrary(_ id: UUID, kind: SidebarItemKind, title: String) {
+        if workspace.items[id]?.kind == kind {
+            deleteItem(id)
+        } else {
+            workspace.deletions.begin(id, kind: kind, profileID: currentSpace.profileID, in: window)
+            let toast = showUndoToast("Deleted “\(title)”") { [weak self] in
+                guard let self else { return true }
+                let isBack = self.workspace.deletions.cancel(id)
+                self.libraryItemIsBack(id)
+                return isBack || self.workspace.items[id] != nil
+            }
+            toast.itemID = id
+        }
+        libraryCard?.remove(id: id)
+        libraryCard?.setNotice("Deleted “\(title)”")
+    }
+
+    /// Undo brought back a note or Sketchbook: an open drawer lists it again.
+    func libraryItemIsBack(_ id: UUID) {
+        guard let card = libraryCard, !isIncognito else { return }
+        card.putBack(id: id)
+        reloadLibrary(card, profileID: currentSpace.profileID)
     }
 
     // MARK: Actions
@@ -375,28 +408,8 @@ extension BrowserWindowController {
         }
         actions.openEasel = { [weak self, weak card] entry in self?.openFromLibrary(id: entry.id, card: card) }
         actions.openNote = { [weak self, weak card] entry in self?.openFromLibrary(id: entry.id, card: card) }
-        // (QA, #597) Where the item is NOW decides how it is deleted, not where the row saw it when the card opened: an
-        // Easel archived elsewhere is still in the archive, one restored elsewhere is live again.
-        actions.deleteEasel = { [weak self, weak card] entry in
-            guard let self, let card else { return }
-            if self.workspace.items[entry.id]?.kind == .easel {
-                self.deleteEasel(entry.id)
-            } else {
-                Task { await self.workspace.deleteArchived(entry.id) }
-            }
-            card.remove(id: entry.id)
-            card.setNotice("Deleted “\(entry.title)”")
-        }
-        actions.deleteNote = { [weak self, weak card] entry in
-            guard let self, let card else { return }
-            if self.workspace.items[entry.id]?.kind == .note {
-                self.deleteNote(entry.id)
-            } else {
-                Task { await self.workspace.deleteArchived(entry.id) }
-            }
-            card.remove(id: entry.id)
-            card.setNotice("Deleted “\(entry.title)”")
-        }
+        actions.deleteEasel = { [weak self] entry in self?.deleteFromLibrary(entry.id, kind: .easel, title: entry.title) }
+        actions.deleteNote = { [weak self] entry in self?.deleteFromLibrary(entry.id, kind: .note, title: entry.title) }
         // (PR C) An artifact opens in its own tab: the Library isn't a project's page, so there may be no chat to open beside.
         actions.openArtifact = { [weak self] entry in
             guard let self else { return }

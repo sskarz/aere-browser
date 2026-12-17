@@ -378,6 +378,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         observeTidySettings()
         beginTidyTitles()
         sidebar.menuProvider = { [weak self] target in self?.menu(for: target) }
+        sidebar.keysProvider = { [weak self] target in self?.rowKeys(for: target) ?? ItemRowKeys() }
+        sidebar.keyboard.onLeave = { [weak self] in self?.focusSelectedContent() }
+        sidebar.keyboard.onFocusChange = { [weak self] isFocused in self?.sidebarKeyboardChanged(isFocused) }
         sidebar.onShowLibrary = { [weak self] in self?.showLibraryFromFooter() }
         sidebar.onToggleAgentPane = { [weak self] in _ = self?.toggleAgentPane() }
         installProjectSection()  // (Project Spaces, step 2) BrowserWindowController+Projects.swift
@@ -540,7 +543,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         // (M16b QA) Closing a Today folder row deletes the folder, with everything in it (as Delete Folder does).
         if let folder = workspace.items[id], folder.kind == .folder, folder.section == .today {
-            deleteFolder(id)
+            deleteItem(id)
             return
         }
         guard let item = workspace.items[id], item.kind == .tab || item.kind == .easel || item.kind == .note else { return }
@@ -560,8 +563,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         guard let tab = workspace.items[id]?.tab as? WebKitTab, workspace.items[id]?.kind == .tab else {
             return closeTab(id: id)
         }
-        tab.requestClose(reveal: { [weak self] in _ = self?.reveal(itemID: id) }) { [weak self, weak tab] allowed in
-            guard allowed, let self, let tab, !tab.isClosed, self.workspace.items[id]?.tab === tab else { return }
+        tab.requestClose(reveal: { [weak self] in _ = self?.reveal(itemID: id) }) { [weak self, weak tab] answer in
+            guard answer == .leave, let self, let tab, !tab.isClosed, self.workspace.items[id]?.tab === tab else { return }
             self.closeTab(id: id)
         }
     }
@@ -599,31 +602,149 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// moves as Close Tab's does (its opener, else its Today neighbour) and is saved.
     func archiveTab(id: UUID) {
         guard let item = workspace.items[id], item.section == .today, item.kind == .tab else { return }
-        windowTabs.archive(id)
-        reloadSidebar()
-        refreshSelection()
+        let archiveNow = { [weak self] in
+            guard let self, !self.isClosingWindow else { return }
+            self.windowTabs.archive(id)
+            self.reloadSidebar()
+            self.refreshSelection()
+        }
+        // Its page goes as with ⌘W, so it is asked as ⌘W does.
+        guard let tab = item.tab as? WebKitTab, !LeavePageGate.tabsThatMayAsk([tab]).isEmpty else { return archiveNow() }
+        tabsAskedToDelete.append(WeakTab(tab: tab))
+        LeavePageGate.askToDelete([(tab, { [weak self] in _ = self?.reveal(itemID: id) })],
+                                  while: { [weak self] in self?.isClosingWindow == false }) { [weak self] answer in
+            self?.tabsAskedToDelete.removeAll { $0.tab == nil || $0.tab === tab }
+            if answer == .leave { archiveNow() }
+        }
     }
 
-    /// Delete Folder: the folder goes with everything in it (Today tabs close; pinned tabs, Easels and notes go to the
-    /// archive, which keeps them for 30 days). A notice says what went, with Undo; ⇧⌘T ("Reopen Closed Item") brings it back too.
-    func deleteFolder(_ id: UUID) {
-        guard let folder = workspace.items[id], folder.kind == .folder else { return }
-        let inside = workspace.itemsInside(folder: id)
-        // (Review) Open Easels and notes inside save what they have first (as closing one does), in every window on this
-        // workspace: another window's editor may hold edits not yet written.
-        let windows = AereAppController.shared.browserControllers.filter { $0.workspace === workspace }
-        for window in windows.contains(where: { $0 === self }) ? windows : windows + [self] {
-            window.flushEditors(of: inside)
+    /// Delete Folder, Delete Tab (a pinned one or a favorite), Delete Note, Delete Sketchbook: instant, with a notice that says
+    /// what went and has Undo; ⇧⌘T ("Reopen Closed Item") brings it back too. A folder goes with everything in it (its Today
+    /// tabs close; pinned tabs, Easels and notes go to the archive, which keeps them for 30 days). A pinned tab goes to the
+    /// archive as well; a note or Sketchbook deleted by itself is gone for good once Undo is (`ItemDeletions`).
+    ///
+    /// A page with a `beforeunload` handler is asked first ("Leave this page?"), as ⌘W does; in a folder each one in turn. The
+    /// first Stay keeps everything, and so does a change made while it asks: the item was moved or unpinned, something was
+    /// put in the folder, a page closed some other way, the window closed.
+    func deleteItem(_ id: UUID) {
+        guard let item = workspace.items[id], canDelete(item) else { return }
+        askThenDelete(id, at: place(of: item), holding: contents(of: id), asked: [])
+    }
+
+    /// Asks one page, then looks at everything again: what is deleted may have changed, and so may a page that answered.
+    private func askThenDelete(_ id: UUID, at asking: [AnyHashable], holding before: Set<UUID>, asked: [AskedTab]) {
+        guard !isClosingWindow, let item = workspace.items[id] else { return }
+        guard canDelete(item), place(of: item) == asking, before.isSuperset(of: contents(of: id)) else { return sayItWasKept(id) }
+        let tabs = LeavePageGate.tabsThatMayAsk(([item] + workspace.itemsInside(folder: id)).compactMap { $0.tab as? WebKitTab })
+        guard let tab = tabs.first(where: { tab in asked.last { $0.tab === tab }?.isSettled != true }) else { return deleteNow(id) }
+        tabsAskedToDelete.append(WeakTab(tab: tab))
+        LeavePageGate.askToDelete([(tab, { [weak self] in _ = self?.reveal(itemID: tab.id) })],
+                                  while: { [weak self] in self?.isClosingWindow == false }) { [weak self] answer in
+            self?.tabsAskedToDelete.removeAll { $0.tab == nil || $0.tab === tab }
+            switch answer {
+            case .leave: self?.askThenDelete(id, at: asking, holding: before, asked: asked + [AskedTab(tab: tab)])
+            case .gone: self?.sayItWasKept(id)
+            case .stay: break
+            }
         }
-        guard let deleted = windowTabs.deleteFolder(id) else { return }
+    }
+
+    /// A page that may go, as it was when it said so. It is asked again when another question of its came on screen since (one
+    /// that hung wakes up) or the person typed in it. (Questions nobody saw don't count: two slow pages would go on forever.)
+    private struct AskedTab {
+        let tab: WebKitTab
+        let questions: Int
+        let at = ProcessInfo.processInfo.systemUptime
+
+        init(tab: WebKitTab) {
+            self.tab = tab
+            questions = tab.leaveQuestionsShown
+        }
+
+        var isSettled: Bool { tab.leaveQuestionsShown == questions && ((tab.webView as? AereWebView)?.lastUserInputAt ?? 0) <= at }
+    }
+
+    /// What a folder holds, without a feed's rows: those come and go by themselves.
+    private func contents(of id: UUID) -> Set<UUID> {
+        Set(workspace.itemsInside(folder: id).map(\.id).filter { !workspace.liveFolders.isLiveItem($0) })
+    }
+
+    /// Something else happened to it while its Delete asked. (A moment later: it may be in the middle of a move, or going.)
+    private func sayItWasKept(_ id: UUID) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isClosingWindow, let item = self.workspace.items[id] else { return }
+            self.rootView.pageNotice.show("“\(item.displayTitle)” changed, so it was kept.", kind: .info)
+        }
+    }
+
+    /// A Today tab is closed, never deleted.
+    private func canDelete(_ item: SidebarItem) -> Bool { item.kind != .tab || item.section != .today }
+
+    private func place(of item: SidebarItem) -> [AnyHashable] { [item.section, item.spaceID, item.profileID] }
+
+    private struct WeakTab { weak var tab: WebKitTab? }
+    /// The pages a Delete or Archive Tab of this window is asking.
+    private var tabsAskedToDelete: [WeakTab] = []
+
+    private func deleteNow(_ id: UUID) {
+        guard let item = workspace.items[id], canDelete(item) else { return }
+        flushEditorsEverywhere(of: [item] + workspace.itemsInside(folder: id))
+        let wasSelected = selectedItemID == id
+        guard let deleted = windowTabs.delete(id) else { return }
+        workspace.deletions.begin(id, kind: item.kind, profileID: item.profileID, in: window)
+        let next = selectedItemID
         updatePageMenu()
-        let toast = showUndoToastAsync(deleted.deletedMessage, identifier: Self.folderToastIdentifier,
-                                       undoIdentifier: "aere.folderDeletedUndo") { [weak self] in
-            await self?.undoDeleteFolder(deleted) ?? true
+        let isFolder = item.kind == .folder
+        let toast = showUndoToastAsync(deleted.deletedMessage,
+                                       identifier: isFolder ? Self.folderToastIdentifier : ItemUndoToast.standardIdentifier,
+                                       undoIdentifier: isFolder ? "aere.folderDeletedUndo" : nil) { [weak self] in
+            guard let self else { return true }
+            let isBack = await self.windowTabs.undoDelete(deleted)
+            self.reloadSidebar()
+            self.libraryItemIsBack(id)
+            // It was in front, and nothing else was chosen since: it is in front again.
+            if isBack, wasSelected, self.selectedItemID == next, let item = self.workspace.items[id],
+               self.workspace.isItem(item, visibleIn: self.currentSpace) { self.selectTab(id: id) }
+            if !isBack, await self.sayWhatIsKept(of: deleted) { return true }
+            return isBack
         }
         toast.itemID = deleted.id
         reloadSidebar()
         refreshSelection()
+    }
+
+    /// Undo had no place to put it: its Space is gone (a folder), or every Space of its profile. False: nothing of it is kept.
+    private func sayWhatIsKept(of deleted: DeletedItem) async -> Bool {
+        guard let store = workspace.store, let spaceID = deleted.rows.first?.record.spaceID, workspace.space(spaceID) == nil else { return false }
+        for row in deleted.rows where row.archived {
+            guard await store.archivedDate(row.record.id) != nil else { continue }
+            // Tabs put away shows the profile in front; another one's is named.
+            let own = row.record.profileID, isFolder = deleted.kind == .folder
+            let other = own == currentSpace.profileID ? nil : workspace.profile(own)?.name
+            var text = "The Space of “\(deleted.title)” is gone. "
+                + (isFolder ? "Its pinned tabs, notes and Sketchbooks are" : "It is") + " in Tabs put away"
+                + (other.map { " of the profile “\($0)”." } ?? ".")
+            if other != nil, !workspace.visibleSpaces.contains(where: { $0.profileID == own }) {
+                text += (isFolder ? " They" : " It") + " can come back once that profile has a Space."
+            }
+            rootView.pageNotice.show(text, kind: .info)
+            return true
+        }
+        return false
+    }
+
+    func windowTabs(_ tabs: WindowTabs, putBack id: UUID, in space: Space) {
+        guard let item = workspace.items[id] else { return }
+        rootView.pageNotice.show("“\(item.displayTitle)” is back in the Space “\(space.name)”.", kind: .info)
+    }
+
+    /// (Review) Open Easels and notes save what they have first (as closing one does), in every window on this workspace:
+    /// another window's editor may hold edits not yet written.
+    private func flushEditorsEverywhere(of items: [SidebarItem]) {
+        let windows = AereAppController.shared.browserControllers.filter { $0.workspace === workspace }
+        for window in windows.contains(where: { $0 === self }) ? windows : windows + [self] {
+            window.flushEditors(of: items)
+        }
     }
 
     /// Saves and lets go of this window's Easel canvases and note editors for `items` (before they are deleted).
@@ -640,14 +761,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// The newest "Deleted “Trips” and 3 tabs" on screen.
     var folderDeletedNotice: ItemUndoToast? { undoToasts.last { $0.identifier?.rawValue == Self.folderToastIdentifier } }
     private static let folderToastIdentifier = "aere.folderDeletedNotice"
-
-    /// The notice's Undo: the folder comes back where it was, with everything that was in it. False: it can't come back
-    /// (its Space is gone, or nothing that was in it would come with it).
-    func undoDeleteFolder(_ deleted: DeletedFolder) async -> Bool {
-        let restored = await workspace.restoreFolder(deleted) != nil
-        reloadSidebar()
-        return restored || workspace.items[deleted.id] != nil  // (back another way meanwhile)
-    }
 
     /// (M15a) Another window took this tab (a sidebar drag between windows): select its neighbour here.
     func releaseSelection(of itemID: UUID) {
@@ -839,12 +952,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     /// Esc closes the topmost transient surface (Peek or another overlay card, then the find bar).
     private func handleEscape() -> Bool {
-        // (2026-12-14) Naming a folder in its row: Esc belongs to the name box (it keeps the old name), not to the find
+        // (2026-12-14) Typing a name in a sidebar row: Esc belongs to the name box (it keeps the old name), not to the find
         // bar or a card that happens to be open.
-        if let editor = window?.firstResponder as? NSTextView,
-           (editor.delegate as? NSTextField)?.identifier?.rawValue == FolderRowView.renameFieldIdentifier {
-            return false
-        }
+        if SidebarRowRename.isTyping(in: window) { return false }
         // (2026-12-16) "Delete …?" at an item: Esc is its Cancel, whatever is open under it.
         if ItemDeleteConfirm.escape(in: window) { return true }
         // (Agent experience PR D) Commenting on an artifact: Esc is the note's or comment mode's, never Stop for the chat beside it.
@@ -1157,15 +1267,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     @discardableResult
     func newFolderNamingIt(containing itemID: UUID? = nil, parentID: UUID? = nil) -> SidebarItem {
         let folder = newFolder(containing: itemID, parentID: parentID)
-        beginRenamingFolder(folder.id)
+        beginRenaming(folder.id)
         return folder
     }
 
-    /// Names a folder in place in its sidebar row. Its parents open so the row is shown, the sidebar comes out if it
-    /// was hidden, and the row scrolls into view. A name that can't be used (too long) leaves the folder as it was.
-    func beginRenamingFolder(_ id: UUID) {
-        guard let folder = workspace.items[id], folder.kind == .folder else { return }
-        var parentID = folder.parentID
+    /// Rename… of anything in the sidebar: its name is typed over in its row. The folders it sits in open so the row is
+    /// shown, the sidebar comes out if it was hidden, and the row scrolls into view. Without a row to type in (a favorite
+    /// is a tile; the sidebar shows a project's agents) a card asks for the name.
+    func beginRenaming(_ id: UUID) {
+        guard let item = workspace.items[id], item.kind != .note else { return }
+        commandBar.dismiss()
+        var parentID = item.parentID
         while let pid = parentID, let parent = workspace.items[pid] {
             if !parent.isExpanded { workspace.setFolderExpanded(pid, true) }
             parentID = parent.parentID
@@ -1175,23 +1287,76 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if floats { rootView.floating.holdForOverlay() }
         reloadSidebar()
         rootView.sidebar.layoutSubtreeIfNeeded()
-        let sidebar = rootView.sidebar
-        guard let row = (sidebar.pinnedRows + sidebar.todayRows).lazy.compactMap({ $0 as? FolderRowView })
-            .first(where: { $0.itemID == id }) else {
+        guard let row = rootView.sidebar.row(for: id) as? SidebarRenamableRow, !row.isHiddenOrHasHiddenAncestor else {
             if floats { rootView.floating.overlayDidDismiss() }
+            let title = item.kind == .tab ? "Rename Tab" : item.kind == .folder ? "Rename Folder" : "Rename Sketchbook"
+            let place = rootView.sidebar.view(for: .item(id)) ?? rootView.sidebar
+            showRename(title, name: item.displayTitle, besides: place) { [weak self] in
+                try self?.renameItem(id, to: $0)
+            }
             return
         }
         row.scrollToVisible(row.bounds)
-        let original = folder.title
+        let original = item.displayTitle
+        let fromKeyboard = rootView.sidebar.keyboard.isFocused
         row.beginInlineRename { [weak self] typed in
             guard let self else { return }
             if floats { self.rootView.floating.overlayDidDismiss() }
+            self.giveKeyboardBackAfterRename(to: fromKeyboard ? id : nil)
             // Untouched (or Esc): nothing to do, and a rename made meanwhile some other way is kept.
-            guard let typed, self.workspace.items[id] != nil else { return }
-            let cleaned = Workspace.cleanedName(typed)
-            guard !cleaned.isEmpty, cleaned != Workspace.cleanedName(original),
-                  cleaned != self.workspace.items[id]?.title else { return }
-            do { try self.workspace.renameFolder(id, to: cleaned) } catch { NSSound.beep() }
+            guard let typed, let item = self.workspace.items[id], Workspace.cleanedName(typed) != Workspace.cleanedName(original)
+            else { return }
+            do {
+                try self.renameItem(id, to: typed)
+            } catch WorkspaceError.emptyName {
+                // Nothing typed keeps the name.
+            } catch {
+                self.rootView.pageNotice.show("“\(item.displayTitle)” kept its name. \(error.localizedDescription)", kind: .problem)
+            }
+        }
+    }
+
+    /// Return and Esc leave the keyboard nowhere: it goes back to the row it came from, or to the page. (A click somewhere
+    /// else took it there.)
+    private func giveKeyboardBackAfterRename(to id: UUID?) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window, window.firstResponder === window, self.rootView.overlay == nil else { return }
+            if let id { self.rootView.sidebar.keyboard.focus(on: .item(id)) }
+            if window.firstResponder === window { self.focusSelectedContent() }
+        }
+    }
+
+    /// Go to Sidebar (⌃⌘S): the keys act on its rows (`SidebarKeyboard`). Again: back to the page.
+    func goToSidebar() {
+        commandBar.dismiss()
+        guard rootView.overlay == nil else { return }
+        let keyboard = rootView.sidebar.keyboard
+        guard !keyboard.isFocused else { return focusSelectedContent() }
+        if rootView.floatsSidebar { rootView.floating.holdForOverlay() }
+        rootView.layoutSubtreeIfNeeded()
+        keyboard.enter()
+    }
+
+    /// A hidden sidebar stays out while it has the keyboard, or while a name is typed or a card is open after that.
+    private func sidebarKeyboardChanged(_ isFocused: Bool) {
+        guard rootView.floatsSidebar else { return }
+        if isFocused { return rootView.floating.holdForOverlay() }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.rootView.sidebar.keyboard.isFocused, self.rootView.overlay == nil,
+                  !SidebarRowRename.isTyping(in: self.window) else { return }
+            self.rootView.floating.overlayDidDismiss()
+        }
+    }
+
+    private func renameItem(_ id: UUID, to name: String) throws {
+        switch workspace.items[id]?.kind {
+        case .folder: try workspace.renameFolder(id, to: name)
+        case .easel: try workspace.renameEasel(id, to: name)
+        case .tab:
+            // Nothing typed gives the page's title back.
+            let name = TabTitleFile.tabName(name)
+            titleCenter.setName(name.isEmpty ? nil : name, of: id)
+        case .note, nil: break
         }
     }
 
@@ -1645,18 +1810,28 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
     }
 
+    /// The keyboard goes to what is in front. Whatever that is, the sidebar's rows don't keep it, or the next ⌫ would be about
+    /// one: with nothing that takes it (an empty Space, a chat that has no box to type in yet) nobody has it.
     func focusSelectedContent() {
-        if isShowingAgentChat {
-            agentPaneController.focusLastComposer()
-            return
-        }
-        if let note = selectedNoteID, let window {
+        focusContentInFront()
+        if rootView.sidebar.keyboard.isFocused { window?.makeFirstResponder(nil) }
+    }
+
+    private func focusContentInFront() {
+        guard let window else { return }
+        if isShowingAgentChat { return agentPaneController.focusLastComposer() }
+        if let note = selectedNoteID {
             let editor = noteEditor(for: note)
             if editor.window === window { window.makeFirstResponder(editor.textView) }
-            return
+        } else if let easel = selectedEaselID {
+            let canvas = easelCanvas(for: easel)
+            // (A text card being typed in keeps the keyboard.)
+            if canvas.window === window, (window.firstResponder as? NSView)?.isDescendant(of: canvas) != true {
+                window.makeFirstResponder(canvas)
+            }
+        } else if let content = selectedTab?.contentView, content.window === window {
+            window.makeFirstResponder(content)
         }
-        guard let window, let content = selectedTab?.contentView, content.window === window else { return }
-        window.makeFirstResponder(content)
     }
 
     // MARK: Command Bar
@@ -1805,6 +1980,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .airTraffic: showAirTrafficControl()
         case .contentBlocking: showContentBlocking()
         case .boosts: showBoosts()
+        case .touchUps: showTouchUps()
         case .extensions: showExtensions()
         case .newEasel: newEasel()
         case .newNote: newNote()
@@ -1820,6 +1996,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .showDownloads: showDownloads()
         case .showArchivedTabs: showArchiveDrawer()
         case .switchProfile: showProfileSwitcher()
+        case .newSpace: showSpaceEditor(editing: nil)
+        case .goToSidebar: goToSidebar()
+        case .editSpace: showSpaceEditor(editing: currentSpace.id)
+        case .deleteSpace:
+            commandBar.dismiss()
+            confirmDeleteSpace(currentSpace.id)
         case .shareSpace: showShareSpace(spaceID: currentSpace.id)
         case .openSharedSpace: openSharedSpace()
         case .clearBrowsingData: showClearBrowsingData()
@@ -1927,26 +2109,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         let item = workspace.newEasel(in: currentSpace)
         selectTab(id: item.id)
         return item.id
-    }
-
-    func deleteEasel(_ id: UUID) {
-        windowTabs.leaveBeforeDeleting(id)
-        easelCanvases[id] = nil
-        workspace.deleteEasel(id)
-        windowTabs.wakeSelection()
-        reloadSidebar()
-        refreshSelection()
-    }
-
-    /// A pinned note's "Delete Note": its text is gone for good.
-    func deleteNote(_ id: UUID) {
-        guard workspace.items[id]?.kind == .note else { return }
-        noteEditors[id] = nil
-        windowTabs.leaveBeforeDeleting(id)
-        workspace.deleteNote(id)
-        windowTabs.wakeSelection()
-        reloadSidebar()
-        refreshSelection()
     }
 
     /// Where a clip goes: the Space's most recently used Easel (a new one if none), a new Easel, or a chosen one.
@@ -2272,34 +2434,106 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         presentCard(card, placement)
     }
 
-    /// The Boost editor for the selected page's origin.
+    /// The Touch-up editor for the selected page's site.
     func showBoosts() {
         guard !isIncognito, let tab = selectedTab as? WebKitTab, let origin = Workspace.origin(of: tab.state.url),
-              let profileID = workspace.items[tab.id]?.profileID,
-              let services = AereAppController.shared.contentServices else { return AereSound.beep() }
+              let profileID = workspace.items[tab.id]?.profileID else { return AereSound.beep() }
         commandBar.dismiss()
+        showTouchUp(origin: origin, profileID: profileID, zapIn: tab, fromList: false)
+    }
+
+    /// The editor for any site's Touch-up; from the list of all of them, Save and Delete go back to it.
+    private func showTouchUp(origin: String, profileID: UUID, zapIn tab: WebKitTab?, fromList: Bool) {
+        guard let services = AereAppController.shared.contentServices else { return AereSound.beep() }
         let library: BoostLibrary = workspace.boosts
-        let card = BoostsCard(origin: origin, boost: library.boost(origin: origin, profileID: profileID))
-        card.onSave = { [weak self] css, js, enabled in
-            library.save(origin: origin, profileID: profileID, css: css, js: js, isEnabled: enabled)
-            self?.dismissOverlay()
+        let opened = library.boost(origin: origin, profileID: profileID)
+        let card = BoostsCard(origin: origin, boost: opened, canZap: tab != nil)
+        let finish = { [weak self] in
+            if fromList {
+                self?.showTouchUps(focusing: library.boost(origin: origin, profileID: profileID)?.id)
+            } else {
+                self?.dismissOverlay()
+            }
+        }
+        // Only what was changed here: the Touch-up may have been changed or deleted elsewhere while the card was open.
+        let save = { [weak card] (evenUntouched: Bool) in
+            guard let card else { return }
+            let typedCSS = card.cssBox.text != opened?.css ?? "", typedJS = card.jsBox.text != opened?.js ?? ""
+            let isOn = card.enabledToggle.isOn, flipped = isOn != opened?.isEnabled ?? true
+            guard evenUntouched || typedCSS || typedJS else { return }
+            let now = library.boost(origin: origin, profileID: profileID)
+            let css = typedCSS ? card.cssBox.text : now?.css ?? "", js = typedJS ? card.jsBox.text : now?.js ?? ""
+            guard now != nil || !css.isEmpty || !js.isEmpty else { return }
+            library.save(origin: origin, profileID: profileID, css: css, js: js, isEnabled: flipped ? isOn : now?.isEnabled ?? isOn)
+        }
+        card.onSave = { _, _, _ in
+            save(true)
+            finish()
         }
         card.onToggle = { enabled in
             if let boost = library.boost(origin: origin, profileID: profileID) { library.setEnabled(boost.id, enabled) }
         }
         card.onDelete = { [weak self] in
-            if let boost = library.boost(origin: origin, profileID: profileID) { library.delete(boost.id) }
-            self?.dismissOverlay()
+            finish()
+            if let boost = library.boost(origin: origin, profileID: profileID) { self?.deleteTouchUp(boost) }
+        }
+        // What was typed is never dropped on the way to the list or to the page.
+        card.onShowAll = { [weak self] in
+            save(false)
+            self?.showTouchUps(focusing: library.boost(origin: origin, profileID: profileID)?.id)
         }
         card.onZap = { [weak self, weak tab] in
+            save(false)
             self?.dismissOverlay()
             guard let tab else { return }
             services.pickElement(in: tab) { selector in
                 guard let selector else { return }
-                library.addZapRule(selector, origin: origin, profileID: profileID)
+                let record = library.addZapRule(selector, origin: origin, profileID: profileID)
+                if !record.isEnabled { self?.rootView.pageNotice.show("Saved. This site’s Touch-up is off.", kind: .info) }
             }
         }
-        presentCard(card, besides: rootView.sidebar.sitePermissionsButton)
+        if fromList { presentCard(card, .centered) } else { presentCard(card, besides: rootView.sidebar.sitePermissionsButton) }
+    }
+
+    /// (Managing things) Every Touch-up of the Space's profile, by site.
+    func showTouchUps(focusing id: UUID? = nil) {
+        guard !isIncognito else { return AereSound.beep() }
+        commandBar.dismiss()
+        let library: BoostLibrary = workspace.boosts
+        let profileID = currentSpace.profileID
+        let card = TouchUpsCard()
+        card.onOpenSite = { [weak self] record in
+            guard let self, let url = URL(string: record.origin) else { return }
+            self.dismissOverlay()
+            self.openTab(url: url)
+        }
+        card.onEdit = { [weak self] record in
+            let tab = (self?.selectedTab as? WebKitTab).flatMap { Workspace.origin(of: $0.state.url) == record.origin ? $0 : nil }
+            self?.showTouchUp(origin: record.origin, profileID: profileID, zapIn: tab, fromList: true)
+        }
+        card.onToggle = { [weak card] record, on in
+            library.setEnabled(record.id, on)
+            card?.reload(library.boosts(for: profileID))
+        }
+        card.onDelete = { [weak self] record in self?.deleteTouchUp(record) }
+        card.onCancel = { [weak self] in self?.dismissOverlay() }
+        presentCard(card, .centered)
+        card.reload(library.boosts(for: profileID), focusing: id)
+    }
+
+    /// Deletes it at once, with Undo.
+    private func deleteTouchUp(_ record: BoostRecord) {
+        let library: BoostLibrary = workspace.boosts
+        func reloadList(focusing id: UUID? = nil) {
+            (rootView.overlay?.card as? TouchUpsCard)?.reload(library.boosts(for: currentSpace.profileID), focusing: id)
+        }
+        guard let deleted = library.delete(record.id) else { return }
+        reloadList()
+        showUndoToast("Deleted the Touch-up for \(TouchUpRowView.name(of: deleted.origin))") { [weak self] in
+            guard let self, self.workspace.profiles.contains(where: { $0.id == deleted.profileID }), library.restore(deleted) else { return false }
+            reloadList(focusing: deleted.id)
+            return true
+        }
     }
 
     /// Content blocking for the current Space, and the custom rules.
@@ -2319,177 +2553,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         card.onCancel = { [weak self] in self?.dismissOverlay() }
         presentCard(card, .centered)
-    }
-
-    // MARK: Context menus
-
-    /// The context menu for a sidebar row, tile, folder or Space dot. Items carry `aere.menu.*` identifiers.
-    func menu(for target: SidebarMenuTarget) -> NSMenu? {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        switch target {
-        case .extensionAction(let id):
-            return extensionMenu(for: id)
-        case .space(let id):
-            guard let space = workspace.space(id), !isIncognito else { return nil }
-            menu.addAction("Edit Space…", "aere.menu.editSpace") { [weak self] in self?.showSpaceEditor(editing: space.id) }
-            menu.addAction("Change Icon…", "aere.menu.editSpaceIcon") { [weak self] in self?.showSpaceEditor(editing: space.id) }
-            menu.addAction("Edit Theme Colour…", "aere.menu.editSpaceColor") { [weak self] in
-                self?.showSpaceColorPicker(for: space.id)
-            }
-            menu.addAction("Share Space…", "aere.menu.shareSpace") { [weak self] in self?.showShareSpace(spaceID: space.id) }
-            if workspace.visibleSpaces.count > 1 {
-                menu.addAction("Delete Space", "aere.menu.deleteSpace") { [weak self] in
-                    self?.confirmDeleteSpace(space.id)
-                }
-            }
-        case .item(let id):
-            guard let item = workspace.items[id] else { return nil }
-            if item.kind == .easel {
-                menu.addAction("Rename Sketchbook…", "aere.menu.renameEasel") { [weak self] in self?.showRenameEasel(id) }
-                // Pinned or not, as a tab: the same ids, so the same tests and habits work.
-                if item.section == .today {
-                    menu.addAction("Pin Sketchbook", "aere.menu.pin") { [weak self] in self?.workspace.pin(id) }
-                    if workspace.store != nil, !isIncognito {
-                        menu.addAction("Archive Sketchbook", "aere.menu.archive") { [weak self] in
-                            self?.closeTab(id: id)
-                        }
-                    }
-                } else {
-                    menu.addAction("Unpin Sketchbook", "aere.menu.unpin") { [weak self] in
-                        guard let self else { return }
-                        self.workspace.unpin(id, to: self.currentSpace)
-                    }
-                }
-                menu.addItem(.separator())
-                menu.addAction(item.section == .today ? "Close Sketchbook" : "Unload Sketchbook", "aere.menu.close") { [weak self] in
-                    self?.closeTab(id: id)
-                }
-                menu.addAction("Delete Sketchbook", "aere.menu.deleteEasel") { [weak self] in self?.deleteEasel(id) }
-                return menu
-            }
-            if item.kind == .note { return noteMenu(for: item, menu: menu) }
-            if item.kind == .folder {
-                // (Tidy Tabs) A Today folder: rename or delete (its tabs move up into Today); no nesting, no feed.
-                let isPinned = item.section != .today
-                if isPinned { addLiveFolderMenuItems(to: menu, folderID: id) }
-                menu.addAction("Rename Folder…", "aere.menu.renameFolder") { [weak self] in self?.showRenameFolder(id) }
-                if !isIncognito, !workspace.liveFolders.isLiveFolder(id) {
-                    menu.addAction("Share Folder…", "aere.menu.shareFolder") { [weak self] in self?.showShareFolder(folderID: id) }
-                }
-                if isPinned, !workspace.liveFolders.isLiveFolder(id) {
-                    menu.addAction("New Folder Inside", "aere.menu.newSubfolder") { [weak self] in
-                        self?.newFolderNamingIt(parentID: id)
-                    }
-                }
-                menu.addItem(.separator())
-                if !workspace.liveFolders.isLiveFolder(id) {
-                    menu.addAction("Remove Folder, Keep Tabs", "aere.menu.ungroupFolder") { [weak self] in
-                        self?.workspace.ungroupFolder(id)
-                    }
-                }
-                menu.addAction("Delete Folder", "aere.menu.deleteFolder") { [weak self] in self?.deleteFolder(id) }
-                return menu
-            }
-            if let group = workspace.splitGroup(containing: id), group.spaceID == currentSpaceID {
-                menu.addAction("Remove from Split View", "aere.menu.removeFromSplit") { [weak self] in
-                    self?.workspace.removeFromSplit(id)
-                }
-                if !isIncognito {
-                    menu.addAction("Share Split View…", "aere.menu.shareSplit") { [weak self] in self?.showShareSplit(groupID: group.id) }
-                }
-                menu.addItem(.separator())
-            } else if let selectedItemID, selectedItemID != id, workspace.items[selectedItemID]?.kind == .tab {
-                let full = (currentSplitGroup?.itemIDs.count ?? 1) >= SplitGroup.maxPanes
-                menu.addAction("Add to Split View", "aere.menu.addToSplit") { [weak self] in _ = self?.addToSplit(id) }
-                menu.item(withIdentifier: "aere.menu.addToSplit")?.isEnabled = !full
-                menu.addItem(.separator())
-            }
-            addTabSoundAndHomeItems(to: menu, for: item)
-            addTidyTitleMenuItems(to: menu, for: item)
-            if item.kind == .tab {
-                menu.addAction("Duplicate Tab", "aere.menu.duplicateTab") { [weak self] in self?.duplicateTab(id: id) }
-                // (Playtest 2026-12-12) The same copy as ⇧⌘C (Edit ▸ Copy URL), for this row's tab.
-                menu.addAction("Copy URL", "aere.menu.copyURL") { [weak self] in self?.copyURL(ofItem: id) }
-                addWebAppMenuItem(to: menu, for: item)  // (Apps 2026-12-10) web apps
-            }
-            // (2026-12-09) Clip to Easel moved here (and to the page's menu) from the address pill.
-            if item.kind == .tab, !isIncognito, Workspace.origin(of: item.tab?.state.url ?? item.url) != nil {
-                menu.addSubmenu("Add to Sketchbook", "aere.menu.addToEasel", addToEaselSubmenu(itemID: id))
-            }
-            switch item.section {
-            case .today, .pinned:
-                let isToday = item.section == .today
-                if isToday {
-                    menu.addAction("Pin Tab", "aere.menu.pin") { [weak self] in self?.workspace.pin(id) }
-                } else {
-                    menu.addAction("Unpin Tab", "aere.menu.unpin") { [weak self] in
-                        guard let self else { return }
-                        self.workspace.unpin(id, to: self.currentSpace)
-                    }
-                }
-                menu.addAction("Add to Favorites", "aere.menu.addToFavorites") { [weak self] in
-                    self?.workspace.addToFavorites(id)
-                }
-                menu.addAction("New Folder with Tab", "aere.menu.newFolder") { [weak self] in
-                    self?.newFolderNamingIt(containing: id)
-                }
-                if isToday {
-                    // (Tidy Tabs) Folders in Today: a new one around this tab, and a list to move it between them.
-                    menu.addAction("New Folder in Today with Tab", "aere.menu.newTodayFolder") { [weak self] in
-                        guard let self else { return }
-                        let folder = self.workspace.newTodayFolder(in: self.currentSpace, containing: id)
-                        self.beginRenamingFolder(folder.id)
-                    }
-                }
-                let folders = isToday ? workspace.todayFolders(in: currentSpace).filter { $0.id != item.parentID }
-                    : workspace.pinnedTree(in: currentSpace, visibleOnly: false).map(\.item)
-                        .filter { $0.kind == .folder && $0.id != item.parentID }
-                if !folders.isEmpty || item.parentID != nil {
-                    let prefix = isToday ? "aere.menu.moveToTodayFolder" : "aere.menu.moveToFolder"
-                    let section = item.section
-                    let move: (UUID?, Int?) -> Void = { [weak self] parentID, index in
-                        guard let self else { return }
-                        self.workspace.move(id, to: section, parentID: parentID, index: index, in: self.currentSpace)
-                    }
-                    let submenu = NSMenu()
-                    if item.parentID != nil {
-                        // A Today tab goes back to the top of Today.
-                        submenu.addAction("Top Level", "\(prefix).top") { move(nil, isToday ? 0 : nil) }
-                    }
-                    for folder in folders {
-                        submenu.addAction(folder.title, "\(prefix).\(folder.title)") { move(folder.id, nil) }
-                    }
-                    menu.addSubmenu("Move to Folder", prefix, submenu)
-                }
-            case .favorite:
-                menu.addAction("Remove from Favorites", "aere.menu.removeFromFavorites") { [weak self] in
-                    guard let self else { return }
-                    self.workspace.removeFromFavorites(id, to: self.currentSpace)
-                }
-            }
-            let others = workspace.visibleSpaces.filter { $0.id != currentSpaceID }
-            if item.section != .favorite, !others.isEmpty {
-                let submenu = NSMenu()
-                for space in others {
-                    submenu.addAction(space.name, "aere.menu.moveToSpace.\(space.name)") { [weak self] in
-                        // (2026-12-14, owner's ask) The window follows the tab to its new Space, the tab selected.
-                        guard let self else { return }
-                        self.workspace.moveToSpace(id, spaceID: space.id)
-                        if self.workspace.items[id]?.spaceID == space.id { self.jumpToTab(id: id) }
-                    }
-                }
-                menu.addSubmenu("Move to Space", "aere.menu.moveToSpace", submenu)
-            }
-            if item.section == .today, workspace.store != nil, !isIncognito {
-                menu.addAction("Archive Tab", "aere.menu.archive") { [weak self] in self?.archiveTab(id: id) }
-            }
-            menu.addItem(.separator())
-            menu.addAction(item.section == .today ? "Close Tab" : "Unload Tab", "aere.menu.close") { [weak self] in
-                self?.requestCloseTab(id: id)
-            }
-        }
-        return menu
     }
 
     // MARK: Overlays
@@ -2570,16 +2633,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         presentCard(card, besides: spaceAnchor(spaceID))
     }
 
-    /// (Playtest 2026-12-12) Delete Space: a Space that holds anything (tabs, pinned tabs, folders, notes, Sketchbooks)
-    /// is deleted only after `SpaceDeleteCard`'s Delete; an empty one goes at once.
+    /// Delete Space always asks (`SpaceDeleteCard`), an empty one too: it can't be undone, and its name, colour, blocking
+    /// settings and link rules go with it.
     func confirmDeleteSpace(_ id: UUID) {
         guard !isIncognito, let space = workspace.space(id) else { return }
-        guard workspace.items.values.contains(where: { $0.spaceID == id }) else {
-            try? workspace.deleteSpace(id)
+        guard workspace.visibleSpaces.count > 1 else {
+            rootView.pageNotice.show("“\(space.name)” is the only Space, so it stays.", kind: .info)
             return
         }
         commandBar.dismiss()
-        let card = SpaceDeleteCard(name: space.name)
+        let card = SpaceDeleteCard(name: space.name, isEmpty: !workspace.items.values.contains { $0.spaceID == id })
         card.onDelete = { [weak self] in
             guard let self else { return }
             try? self.workspace.deleteSpace(id)
@@ -3004,26 +3067,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
     }
 
-    /// (M15b) Renames an Easel: its row, its canvas title (in every window) and the stored record.
-    func showRenameEasel(_ id: UUID) {
-        guard let easel = workspace.items[id], easel.kind == .easel else { return }
+    func showRenameSpace(_ id: UUID) {
+        guard !isIncognito, let space = workspace.space(id) else { return }
         commandBar.dismiss()
-        let anchorView = (rootView.sidebar.pinnedRows + rootView.sidebar.todayRows).first { ($0 as? EaselRowView)?.itemID == id } ?? rootView.sidebar
-        showRename("Rename Sketchbook", name: easel.title, besides: anchorView) { [weak self] in
-            try self?.workspace.renameEasel(id, to: $0)
-        }
-    }
-
-    func showRenameFolder(_ id: UUID) {
-        guard let folder = workspace.items[id], folder.kind == .folder else { return }
-        let anchorView = rootView.sidebar.pinnedRows.first { ($0 as? FolderRowView)?.itemID == id } ?? rootView.sidebar
-        showRename("Rename Folder", name: folder.title, besides: anchorView) { [weak self] in
-            try self?.workspace.renameFolder(id, to: $0)
+        showRename("Rename Space", name: space.name, besides: spaceAnchor(id)) { [weak self] name in
+            // As it is now: its look and profile may have changed while the card was up.
+            guard let space = self?.workspace.space(id) else { return }
+            try self?.workspace.updateSpace(id, name: name, theme: space.theme, profileID: space.profileID)
         }
     }
 
     /// A rename card beside `view`: closes once `rename` takes the name, else shows why it didn't.
-    private func showRename(_ title: String, name: String, besides view: NSView, rename: @escaping (String) throws -> Void) {
+    func showRename(_ title: String, name: String, besides view: NSView, rename: @escaping (String) throws -> Void) {
         let card = RenameCard(title: title, name: name)
         card.onSave = { [weak self, weak card] name in
             guard let self else { return }
@@ -3058,9 +3113,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     func windowWillClose(_ notification: Notification) {
         isClosingWindow = true
+        // A Delete still asking ends with its window: nothing is deleted.
+        tabsAskedToDelete.forEach { $0.tab?.withdrawCloseQuestion() }
         ArtifactCommentsController.keepNotes(in: window)
         // (Agent experience PR C) An artifact deleted here less than 8 s ago goes for good with the window.
         if let window { ArtifactDeletion.finishAll(in: window) }
+        // (Managing things) The same for a note or a Sketchbook.
+        if let window { workspace.deletions.finishAll(in: window) }
         // (Agent experience PR B) A project or thread deleted here is deleted for good when its window closes.
         if let window { ProjectDeletion.finishAll(in: window) }
         // (M18 Phase 5) The Agent pane's chat ends with its window (process, key, session; a watched page goes back).
@@ -3211,6 +3270,7 @@ extension BrowserWindowController: BrowserShortcutHandling {
         case .addSplitPane: showCommandBar(.splitPane)
         case .removeSplitPane: removeFocusedFromSplit()
         case .toggleSidebar: toggleSidebar()
+        case .goToSidebar: goToSidebar()
         case .reload: selectedTab?.reload()
         case .stop:
             // (M18) ⌘. on an agent-controlled tab stops the agent first (Agents/Sessions answers).
@@ -3401,7 +3461,7 @@ extension BrowserWindowController: WindowTabsHost {
     func windowTabs(_ tabs: WindowTabs, showReopened itemID: UUID) { selectTab(id: itemID) }
 
     /// ⇧⌘T brings a deleted folder back: there is nothing left to undo in its toast (the others stay).
-    func windowTabs(_ tabs: WindowTabs, willRestoreFolder id: UUID) {
+    func windowTabs(_ tabs: WindowTabs, willRestoreDeleted id: UUID) {
         undoToasts.filter { $0.itemID == id }.forEach { $0.removeFromSuperview() }
     }
 
