@@ -131,7 +131,7 @@ nonisolated enum HelperScript {
             if let text = object["text"] as? String, !text.isEmpty { output.append(text) }
             return (nil, 0)
         }
-        let message = object["message"] as? String ?? "unknown error"
+        let message = String((object["message"] as? String ?? "unknown error").prefix(outputLimit))
         let line = object["line"] as? Int ?? 0
         let exitCode = Int32(truncatingIfNeeded: object["exitCode"] as? Int ?? 1)
         let head = line > 0 ? "Script failed at line \(line):" : "Script failed:"

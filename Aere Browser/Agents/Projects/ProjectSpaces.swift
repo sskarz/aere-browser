@@ -591,10 +591,45 @@ enum ProjectSpaces {
 }
 
 /// (Project Spaces) How a chat starts as part of a project.
+/// (PR agent commands, review) Who started a project thread: the coordinator is told so, and `list_threads` says it.
+/// Kept with the thread's record and carried through an agent switch and Try again.
+nonisolated enum ProjectThreadOrigin: String, Codable, Sendable {
+    /// The person, from the panel, the sidebar or `@agent` in the Command Bar.
+    case person
+    /// The coordinator's `start_thread`.
+    case coordinator
+    /// The person pressed Start on the coordinator's plan card.
+    case plan
+    /// The person handed another thread over to a new agent (Hand to).
+    case handOff
+
+    /// The end of a note line about the thread ("" for the coordinator's own).
+    var noteSuffix: String {
+        switch self {
+        case .person: " (The person started this thread, not you.)"
+        case .plan: " (The person started this thread from your plan.)"
+        case .handOff: " (The person handed this thread over from another one, not you.)"
+        case .coordinator: ""
+        }
+    }
+
+    /// How `list_threads` says who started it.
+    var listLabel: String {
+        switch self {
+        case .person: "started by the person"
+        case .plan: "started by the person from your plan"
+        case .handOff: "handed over by the person"
+        case .coordinator: "started by the coordinator"
+        }
+    }
+}
+
 struct AgentProjectStart {
     var spaceID: UUID
     var isCoordinator = false
     var startedByCoordinator = false
+    /// (Review) Who started the thread; nil: the coordinator when `startedByCoordinator`, else the person.
+    var origin: ProjectThreadOrigin? = nil
     /// Sent as soon as the agent is ready ("From the coordinator" when `from` says so).
     var firstMessage: (text: String, from: String?)? = nil
     /// (2026-12-17) The first message is the person's own, forwarded by the coordinator: its note and files.

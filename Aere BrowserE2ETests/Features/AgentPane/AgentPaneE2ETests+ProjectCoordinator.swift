@@ -150,7 +150,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(startDescription.contains("Use it when a request has parts that can be done independently"), startDescription)
         let coordinatorsOwn = ProjectMCPTools.coordinatorTools + [ProjectMemoryTool.name] + ArtifactMCPTools.artifactTools
         XCTAssertEqual(Array(names.suffix(coordinatorsOwn.count)), coordinatorsOwn)
-        XCTAssertTrue(names.contains("navigate"), "the browser tools stay")
+        XCTAssertTrue(names.contains(AgentMCPTools.scriptTool) && names.contains(AgentMCPTools.actTool), "the browser tools stay")
         let empty = await projectCall(mcp, "list_threads")
         XCTAssertTrue(empty.text.hasPrefix("No threads yet"), empty.text)
 

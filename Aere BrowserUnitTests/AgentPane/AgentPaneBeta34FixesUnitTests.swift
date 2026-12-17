@@ -89,6 +89,7 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
             "edit_artifact": ["artifact", "edits", "file", "note"], "list_artifacts": ["query", "made_by", "last"],
             "read_artifact": ["artifact", "version", "file"], ArtifactMCPTools.statusTool: ["text"],
             "list_chats": ["since"], "search_chats": ["query", "chat"],
+            AgentMCPTools.scriptTool: ["code", "timeout"], AgentMCPTools.actTool: ["command", "args", "tab", "inline"],
         ]
         XCTAssertEqual(AgentPanePermissionText.aereToolArguments, expected)
     }

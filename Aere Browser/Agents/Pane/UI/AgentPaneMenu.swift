@@ -65,6 +65,15 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
         }
     }
     private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
+    /// (PR agent commands) The row the arrow keys are on (the "/" menu): drawn like a hovered row, and selected for
+    /// VoiceOver.
+    var isKeyed = false {
+        didSet {
+            guard isKeyed != oldValue else { return }
+            setAccessibilitySelected(isKeyed)
+            needsDisplay = true
+        }
+    }
     private var trackingArea: NSTrackingArea?
 
     init(item: AgentPaneMenuItem) {
@@ -145,7 +154,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
             drawMeter(ctx, dark: dark)
             return
         }
-        if (isHovering || isHighlighted) && isEnabled {
+        if (isHovering || isHighlighted || isKeyed) && isEnabled {
             let box = bounds.insetBy(dx: 3, dy: 1)
             ctx.addPath(CGPath(roundedRect: box, cornerWidth: 6, cornerHeight: 6, transform: nil))
             ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
@@ -320,6 +329,19 @@ final class AgentPaneMenuView: FlippedDrawnView {
 
     /// The row with identifier `id` (tests).
     func row(_ id: String) -> AgentPaneMenuRow? { rows.first { $0.item.id == id } }
+
+    /// (PR agent commands) The row the arrow keys are on (nil: none), scrolled into view.
+    private(set) var keyedID: String?
+
+    func setKeyed(_ id: String?) {
+        keyedID = id
+        for row in rows { row.isKeyed = id != nil && row.item.id == id }
+        guard let row = id.flatMap(row(_:)) else { return }
+        layoutSubtreeIfNeeded()
+        content.scrollToVisible(row.frame.insetBy(dx: 0, dy: -4))
+        // VoiceOver hears the row the keys moved to.
+        NSAccessibility.post(element: row, notification: .focusedUIElementChanged)
+    }
 
     @objc private func rowPressed(_ sender: AgentPaneMenuRow) { onPick?(sender.item) }
 
