@@ -16,6 +16,7 @@
 
 import AppKit
 import Foundation
+import SwiftUI
 
 /// One memory row: the index or a note.
 final class ProjectMemoryRowView: KeyedItemView {

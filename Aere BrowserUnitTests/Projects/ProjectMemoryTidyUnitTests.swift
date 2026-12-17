@@ -174,9 +174,11 @@ final class ProjectMemoryTidyUnitTests: AereUnitTestCase {
             seen["during"] = (ProjectMemoryStore.read("prefs.md", in: ProjectMemoryTool.folder(for: run.project)) ?? "", false)
             return true
         }
-        XCTAssertNil(await ProjectMemoryTidy.tidyNow(project.id))
+        let result1 = await ProjectMemoryTidy.tidyNow(project.id)
+        XCTAssertNil(result1)
         XCTAssertEqual(ProjectMemoryTidy.status(for: project.id, hasNotes: true).isRunning, true)
-        XCTAssertNotNil(await ProjectMemoryTidy.tidyNow(project.id), "one at a time")
+        let result2 = await ProjectMemoryTidy.tidyNow(project.id)
+        XCTAssertNotNil(result2, "one at a time")
         await ProjectMemoryTidy.current?.task?.value
 
         XCTAssertEqual(names, ProjectMemoryTidy.toolNames)
@@ -201,7 +203,8 @@ final class ProjectMemoryTidyUnitTests: AereUnitTestCase {
         XCTAssertTrue(status.canUndo)
         XCTAssertEqual(ProjectMemoryTool.personLine(ProjectMemoryStore.overview(of: memory).notes[0]).hasPrefix("Tidied in the background"), true)
 
-        XCTAssertNil(await ProjectMemoryTidy.undoLast(project.id))
+        let result3 = await ProjectMemoryTidy.undoLast(project.id)
+        XCTAssertNil(result3)
         XCTAssertTrue(ProjectMemoryStore.read("prefs.md", in: memory)?.contains("Said yesterday.") == true)
         XCTAssertTrue(ProjectMemoryTidy.status(for: project.id, hasNotes: true).line.contains("put back"))
         XCTAssertEqual(ProjectMemoryTidy.earlierSets(project.id).count, 1, "the tidied set is kept too")
@@ -217,7 +220,8 @@ final class ProjectMemoryTidyUnitTests: AereUnitTestCase {
             while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
             return true
         }
-        XCTAssertNil(await ProjectMemoryTidy.tidyNow(project.id))
+        let result4 = await ProjectMemoryTidy.tidyNow(project.id)
+        XCTAssertNil(result4)
         try await Task.sleep(for: .milliseconds(100))
         ProjectMemoryTidy.stop(why: "the Mac went to sleep")
         await ProjectMemoryTidy.current?.task?.value
@@ -237,7 +241,8 @@ final class ProjectMemoryTidyUnitTests: AereUnitTestCase {
             try? self.save("late.md", self.note("Late", "Saved by a thread meanwhile"))
             return true
         }
-        XCTAssertNil(await ProjectMemoryTidy.tidyNow(project.id))
+        let result5 = await ProjectMemoryTidy.tidyNow(project.id)
+        XCTAssertNil(result5)
         await ProjectMemoryTidy.current?.task?.value
         XCTAssertNotNil(ProjectMemoryStore.read("prefs.md", in: memory))
         XCTAssertNotNil(ProjectMemoryStore.read("late.md", in: memory))

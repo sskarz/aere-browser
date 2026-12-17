@@ -466,8 +466,10 @@ extension AgentPaneE2ETests {
             return result["isError"] as? Bool != true
         }
         context.tidyNowButton.performClick(nil)
-        XCTAssertTrue(await waitUntil(timeout: 5) { ProjectMemoryStore.read("prefs.md", in: root)?.contains("2026-12-16") == true })
-        XCTAssertTrue(await waitUntil(timeout: 5) { ProjectMemoryTidy.current == nil })
+        let tidied = await waitUntil(timeout: 5) { ProjectMemoryStore.read("prefs.md", in: root)?.contains("2026-12-16") == true }
+        XCTAssertTrue(tidied)
+        let finished = await waitUntil(timeout: 5) { ProjectMemoryTidy.current == nil }
+        XCTAssertTrue(finished)
         controller.refreshProjectDesk()
         window.layoutIfNeeded()
         XCTAssertEqual(context.tidyLine?.hasSuffix(": updated 1 note."), true, context.tidyLine ?? "none")
@@ -480,11 +482,13 @@ extension AgentPaneE2ETests {
 
         // Undo: the old set is back, and the tidied one is an earlier set.
         context.undoTidyButton.performClick(nil)
-        XCTAssertTrue(await waitUntil(timeout: 5) { ProjectMemoryStore.read("prefs.md", in: root)?.contains("Said yesterday.") == true })
-        XCTAssertTrue(await waitUntil(timeout: 5) {
+        let putBack = await waitUntil(timeout: 5) { ProjectMemoryStore.read("prefs.md", in: root)?.contains("Said yesterday.") == true }
+        XCTAssertTrue(putBack)
+        let saysPutBack = await waitUntil(timeout: 5) {
             controller.refreshProjectDesk()
             return context.tidyLine?.contains("then put back as it was") == true
-        }, context.tidyLine ?? "none")
+        }
+        XCTAssertTrue(saysPutBack, context.tidyLine ?? "none")
         XCTAssertEqual(ProjectMemoryTidy.earlierSets(space.id).count, 1)
 
         // Off for this project: the line says so; Tidy now still works.

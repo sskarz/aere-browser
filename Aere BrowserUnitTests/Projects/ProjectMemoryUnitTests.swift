@@ -204,10 +204,12 @@ final class ProjectMemoryUnitTests: AereUnitTestCase {
 
     func testThePersonsEditKeepsOtherFrontMatterAndItsIndexLineFollows() throws {
         let said = ["Ship one bundled beta a day, after my final OK."]
-        _ = try create("betas.md", note("Betas", "When betas ship", body: "Daily.\n",
+        // (Mac run) An agent's rule carries the person's words in the note itself too (testRulesAreThePersonsOwnWords).
+        let words = "Ship one bundled beta a day, after my final OK.\n"
+        _ = try create("betas.md", note("Betas", "When betas ship", body: words,
                                         extra: "type: rule\nsource: ship one bundled beta a day, after my final OK\n"), person: said).get()
         let old = try XCTUnwrap(ProjectMemoryStore.read("betas.md", in: root))
-        XCTAssertEqual(ProjectMemoryStore.body(of: old), "Daily.\n")
+        XCTAssertEqual(ProjectMemoryStore.body(of: old), words)
         let text = ProjectMemoryStore.compose(name: "Beta releases", description: "When betas ship", isRule: true, body: "Daily, after my OK.",
                                               keeping: old)
         XCTAssertTrue(text.contains("source: ship one bundled beta"), "the agent's quote stays: \(text)")
