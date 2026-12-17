@@ -154,8 +154,9 @@ extension AgentPaneE2ETests {
         let empty = await projectCall(mcp, "list_threads")
         XCTAssertTrue(empty.text.hasPrefix("No threads yet"), empty.text)
 
-        // start_thread: a thread from the coordinator, its task the first message; a chip in the coordinator chat.
-        let started = await projectCall(mcp, "start_thread", ["agent": "claude", "task": "Write the README"])
+        // start_thread: a thread from the coordinator, its task the first message (pass_on "none": not the person's
+        // message, see +ForwardedMessages); a chip in the coordinator chat.
+        let started = await projectCall(mcp, "start_thread", ["pass_on": "none", "agent": "claude", "task": "Write the README"])
         XCTAssertFalse(started.isError, started.text)
         XCTAssertTrue(started.text.hasPrefix("Started thread t1"), started.text)
         _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).first?.entries.count ?? 0 >= 2 }
@@ -211,7 +212,7 @@ extension AgentPaneE2ETests {
         let threadNames = await projectToolNames(threadMCP)
         let threadsOwn = ProjectMCPTools.threadTools + ArtifactMCPTools.artifactTools + [ArtifactMCPTools.statusTool]
         XCTAssertEqual(Array(threadNames.suffix(threadsOwn.count)), threadsOwn)
-        let refused = await projectCall(threadMCP, "start_thread", ["agent": "claude", "task": "spawn"])
+        let refused = await projectCall(threadMCP, "start_thread", ["pass_on": "none", "agent": "claude", "task": "spawn"])
         XCTAssertTrue(refused.isError)
         XCTAssertTrue(refused.text.contains("Only the project's coordinator"), refused.text)
 
@@ -266,11 +267,17 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(bar.titleLabel.stringValue.hasPrefix("t1 · "), bar.titleLabel.stringValue)
         XCTAssertTrue(bar.bounds.contains(bar.backButton.frame))
         XCTAssertTrue(desk.threadsPanel.searchBox.isHidden, "the thread is in the list's place")
-        // (PR 97 review) The bubble itself starts with Aere's "From …" line (no second one under it).
+        // (2026-12-17, forwarded messages) The coordinator's own messages aren't shown in the thread: its first one (it
+        // started the thread with nothing of the person's) leaves one line, the later ones nothing.
         let threadView = try XCTUnwrap(panes.threadPane?.view)
-        let shownRow = threadView.transcript.rows.first { $0.accessibilityIdentifier() == "aere.agentPane.message.\(first.id)" }
-        XCTAssertEqual(shownRow?.accessibilityLabel(), "From the coordinator")
-        XCTAssertEqual(shownRow?.accessibilityValue() as? String, "From the coordinator (an agent, not the person):\nWrite the README")
+        threadView.transcript.layoutSubtreeIfNeeded()
+        let relays = threadView.transcript.rows.compactMap { $0 as? AgentPaneRelayRow }
+        XCTAssertEqual(relays.map(\.entry.id), thread.entries.filter { $0.from == "the coordinator" }.map(\.id))
+        XCTAssertEqual(relays.first?.line, "Started by the coordinator")
+        XCTAssertEqual(relays.first?.accessibilityIdentifier(), "aere.agentPane.relay.\(first.id)")
+        XCTAssertEqual(relays.first?.height(forWidth: 300), 22)
+        XCTAssertEqual(relays.dropFirst().map { $0.height(forWidth: 300) }, [0, 0], "later notes take no room")
+        XCTAssertFalse(threadView.transcript.rows.contains { $0 is AgentPaneUserRow }, "no bubble of the coordinator's")
         XCTAssertTrue(controller.projectPageEscape(), "Esc in a thread goes back to the list")
         XCTAssertNil(panes.panelThread)
         XCTAssertFalse(desk.threadsPanel.showsThread)
@@ -296,7 +303,7 @@ extension AgentPaneE2ETests {
         let panes = controller.agentPaneController
         let coordinator = try await paneCoordinator(controller, space.id, message: "Remember the plan")
         let mcp = try projectMCP(coordinator)
-        let started = await projectCall(mcp, "start_thread", ["agent": "claude", "task": "Tidy the CSS"])
+        let started = await projectCall(mcp, "start_thread", ["pass_on": "none", "agent": "claude", "task": "Tidy the CSS"])
         XCTAssertFalse(started.isError, started.text)
         _ = await waitUntil(timeout: 8) { (ProjectSpaces.threads(in: space.id).first?.phase == .ready) && self.cards(coordinator).count == 2 }
         // (Coordinator inbox) Started chip, then the ended-without-report card (its turn ended with no report).
@@ -410,7 +417,7 @@ extension AgentPaneE2ETests {
         controller.projectDesk.threadsPanel.reduceMotion = { false }
         let mcp = try projectMCP(coordinator)
         for task in ["Write docs", "Fix the build", "[ask] delete old logs"] {
-            let started = await projectCall(mcp, "start_thread", ["agent": "claude", "task": task])
+            let started = await projectCall(mcp, "start_thread", ["pass_on": "none", "agent": "claude", "task": task])
             XCTAssertFalse(started.isError, started.text)
         }
         _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).count == 3 }
@@ -484,7 +491,7 @@ extension AgentPaneE2ETests {
         let names = await projectToolNames(mcp)
         XCTAssertFalse(names.contains { $0.contains("permission") || $0.contains("answer") || $0.contains("allow") }, "\(names)")
 
-        let started = await projectCall(mcp, "start_thread", ["agent": "claude", "task": "[ask] clean the build folder"])
+        let started = await projectCall(mcp, "start_thread", ["pass_on": "none", "agent": "claude", "task": "[ask] clean the build folder"])
         XCTAssertFalse(started.isError, started.text)
         _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).first?.pendingPermission != nil }
         let thread = try XCTUnwrap(ProjectSpaces.threads(in: space.id).first)
@@ -722,7 +729,7 @@ extension AgentPaneE2ETests {
         let coordinator = try await paneCoordinator(controller, space.id, message: "Go")
         let mcp = try projectMCP(coordinator)
         for task in ["API", "Client"] {
-            let started = await projectCall(mcp, "start_thread", ["agent": "claude", "task": task])
+            let started = await projectCall(mcp, "start_thread", ["pass_on": "none", "agent": "claude", "task": task])
             XCTAssertFalse(started.isError, started.text)
         }
         _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).count == 2 && ProjectSpaces.threads(in: space.id).allSatisfy { $0.phase == .ready } }

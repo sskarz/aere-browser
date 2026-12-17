@@ -40,7 +40,7 @@ extension AgentPaneE2ETests {
         linksRig()
         let (controller, window, space, _) = try coordinatorProject("thread-links-site")
         let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
-        let started = await projectCall(try projectMCP(coordinator), "start_thread", ["agent": "claude", "task": "Fix the footer",
+        let started = await projectCall(try projectMCP(coordinator), "start_thread", ["pass_on": "none", "agent": "claude", "task": "Fix the footer",
                                                                                          "title": "Fix the footer"])
         XCTAssertFalse(started.isError, started.text)
         _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).first?.phase == .ready && coordinator.phase == .ready }
@@ -82,7 +82,7 @@ extension AgentPaneE2ETests {
         linksRig()
         let (controller, window, space, _) = try coordinatorProject("thread-chips-site")
         let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
-        let started = await projectCall(try projectMCP(coordinator), "start_thread", ["agent": "claude", "task": "Opened PR #157"])
+        let started = await projectCall(try projectMCP(coordinator), "start_thread", ["pass_on": "none", "agent": "claude", "task": "Opened PR #157"])
         XCTAssertFalse(started.isError, started.text)
         _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).first?.phase == .ready }
         controller.refreshProjectDesk()

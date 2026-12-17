@@ -19,7 +19,7 @@ import Foundation
 
 struct ProjectNoteLine: Equatable {
     enum Kind: Equatable {
-        case started, asked, reported
+        case started, asked, forwarded, reported
         case ended(how: String)
         /// Aere told the coordinator about threads whose own line is further up (or that have none).
         case caughtUp
@@ -76,7 +76,7 @@ struct ProjectNoteLine: Equatable {
     /// Sent by this chat: from the coordinator to its threads, or a thread's report.
     var isOutgoing: Bool {
         switch kind {
-        case .started, .asked, .told: true
+        case .started, .asked, .forwarded, .told: true
         case .reported, .ended, .caughtUp: false
         }
     }
@@ -146,6 +146,7 @@ struct ProjectNoteLine: Equatable {
             switch card.kind {
             case .threadStarted(_, let label, _, let title): return line(.started, label.isEmpty ? title : "\(label) · \(title)", title)
             case .asked(_, let named, let text): return line(.asked, named, text)
+            case .forwarded(_, let named): return line(.forwarded, named, "")
             case .report(_, let named, let text): return line(.reported, named, text)
             case .ended(_, let named, let text, let how): return line(.ended(how: how), named, text)
             case .reportedBack(let date): return ProjectNoteLine(kind: .told(at: date), threads: [])
@@ -177,6 +178,8 @@ struct ProjectNoteLine: Equatable {
         case .asked:
             let words = one ? AgentAttentionCaption.singleLine(threads[0].words, limit: 200) : ""
             return [.text("Asked ")] + names() + (words.isEmpty ? [] : [.text(": \(words)")])
+        case .forwarded:
+            return [.text("Forwarded your message to ")] + names()
         case .reported:
             return names() + [.text(" reported back")]
         case .ended(let how):
@@ -235,7 +238,7 @@ extension AgentPaneCard {
     /// Drawn as a quiet line (`ProjectNoteLine`), not a card.
     var isNote: Bool {
         switch kind {
-        case .threadStarted, .asked, .report, .ended, .reportedBack: true
+        case .threadStarted, .asked, .forwarded, .report, .ended, .reportedBack: true
         default: false
         }
     }
@@ -243,7 +246,7 @@ extension AgentPaneCard {
     /// The thread a note is about.
     var noteThread: UUID? {
         switch kind {
-        case .threadStarted(let thread, _, _, _), .asked(let thread, _, _): thread
+        case .threadStarted(let thread, _, _, _), .asked(let thread, _, _), .forwarded(let thread, _): thread
         case .report(let thread, _, _), .ended(let thread, _, _, _): thread
         default: nil
         }

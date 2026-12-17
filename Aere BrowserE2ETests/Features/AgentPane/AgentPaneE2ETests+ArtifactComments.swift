@@ -69,7 +69,7 @@ extension AgentPaneE2ETests {
         let loaded = await waitUntil { AereArtifacts.isLoaded }
         XCTAssertTrue(loaded)
         let coordinator = try await paneCoordinator(controller, space.id, message: "Hello")
-        let started = await projectCall(try projectMCP(coordinator), "start_thread", ["agent": "claude", "title": "Pricing page", "task": "Make the pricing page"])
+        let started = await projectCall(try projectMCP(coordinator), "start_thread", ["pass_on": "none", "agent": "claude", "title": "Pricing page", "task": "Make the pricing page"])
         XCTAssertFalse(started.isError, started.text)
         let thread = try XCTUnwrap(ProjectSpaces.threads(in: space.id).first)
         let ready = await waitUntil(timeout: 8) { thread.phase == .ready }

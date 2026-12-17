@@ -86,6 +86,11 @@ final class AgentPaneCardRow: AgentPaneRowView {
             heading.stringValue = answer == nil ? "NEEDS YOU · \(thread)" : "\(answer!.uppercased()) · \(thread)"
             // (2026-12-14) An Aere tool already reads as a sentence ("Wants to ask you something: …").
             body.stringValue = tool.hasPrefix("Wants to ") ? tool : "\(ProjectCoordinator.kindName(kind)): \(tool)"
+            // (2026-12-17) Why there's no Always allow, when only another agent's message came after the person's.
+            if answer == nil, !always, case .permission(let key, _, let requestID, _, _, _, _) = card.kind,
+               let why = ProjectCoordinator.alwaysWithheld(thread: key, requestID: requestID) {
+                body.stringValue += "\n" + why
+            }
             if answer == nil {
                 add("Allow once", "allowOnce", primary: true)
                 if always { add("Always allow in this project", "allowAlways") }
@@ -157,7 +162,7 @@ final class AgentPaneCardRow: AgentPaneRowView {
             }
             if items.contains(where: { $0.started == nil }), items.count > 1 { add("Start all", "startAll", primary: true) }
             value = "plan"
-        case .artifact, .threadStarted, .asked, .report, .ended, .reportedBack:
+        case .artifact, .threadStarted, .asked, .forwarded, .report, .ended, .reportedBack:
             break  // ArtifactCardRow draws the first, ProjectNoteLineRow the rest
         }
         ScribbleLabels.identify(self, "aere.card.\(entry.id)", label: heading.stringValue.isEmpty ? body.stringValue : heading.stringValue)

@@ -241,6 +241,19 @@ final class AgentPaneAttachmentStore {
         carried.discard()
     }
 
+    /// (2026-12-17) Copies of files another chat sent (a message the coordinator forwards), in this chat's folder, so
+    /// they stay while this chat does. Not added to `pending`. A file that can't be copied is left out.
+    func copies(of files: [AgentPaneAttachment]) -> [AgentPaneAttachment] {
+        files.compactMap { file in
+            guard let url = try? freeURL(for: file.name),
+                  (try? FileManager.default.copyItem(at: file.fileURL, to: url)) != nil else { return nil }
+            var copy = file
+            copy.fileURL = url
+            copy.name = url.lastPathComponent
+            return copy
+        }
+    }
+
     /// The chat ended: its folder goes.
     func removeAll() {
         pending = []

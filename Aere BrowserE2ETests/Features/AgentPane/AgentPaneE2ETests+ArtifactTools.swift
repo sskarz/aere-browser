@@ -108,7 +108,7 @@ extension AgentPaneE2ETests {
         paneMakeProject(controller, space.id, folder: folder)
         let coordinator = try await paneCoordinator(controller, space.id, message: "Hello")
         let coordinatorMCP = try projectMCP(coordinator)
-        let started = await projectCall(coordinatorMCP, "start_thread", ["agent": "claude", "title": "Pricing  page\nwork", "task": "Make the pricing page"])
+        let started = await projectCall(coordinatorMCP, "start_thread", ["pass_on": "none", "agent": "claude", "title": "Pricing  page\nwork", "task": "Make the pricing page"])
         XCTAssertFalse(started.isError, started.text)
         let thread = try XCTUnwrap(ProjectSpaces.threads(in: space.id).first)
         XCTAssertEqual(thread.title, "Pricing page work")
