@@ -13,6 +13,19 @@ extension PageSafetyE2ETests {
         try await scenario("⌘R asking, ⌘Q, Stay then Leave") { try await caseQuitJoinsReloadQuestion() }
     }
 
+    /// Another card in the question's place is nobody's answer: the typing is still there, so nothing closes.
+    func testAReplacedLeaveQuestionKeepsThePage() async throws {
+        try await scenario("⌘Q, ⌘W or ⌘R asking") { try await caseReplacedQuestionCancelsTheQuit() }
+        try await scenario("window closing") { try await caseReplacedQuestionKeepsTheWindow() }
+        try await scenario("Delete") { try await caseReplacedQuestionKeepsWhatIsDeleted() }
+    }
+
+    /// Delete asks about each page once, however late the page or whoever else asked.
+    func testDeleteAsksEachPageOnce() async throws {
+        try await scenario("a hung page wakes up") { try await caseHungPageIsAskedOnce() }
+        try await scenario("⌘Q while a folder's Delete asks") { try await caseQuitWhileAFolderDeleteAsks() }
+    }
+
     // MARK: Cases
 
     private func caseQuitJoinsCloseQuestionStay() async throws {
@@ -120,6 +133,202 @@ extension PageSafetyE2ETests {
                       + "prompt \(String(describing: tab.state.pendingPrompt?.kind)), waiters \(tab.leaveAnswerWaiters.count), "
                       + "request \(tab.pendingCloseRequest != nil), asks \(tab.beforeUnloadAsks), closeAsks \(tab.closeRequestsAsked), "
                       + "awaiting \(tab.awaitingTryClose), tabs \(tabs))")
+    }
+
+    /// What an extension's "Open App?" or an iframe's permission question does: it takes the card's place.
+    private func replaceQuestion(of tab: WebKitTab) {
+        XCTAssertEqual(tab.state.pendingPrompt?.kind, .beforeUnload)
+        tab.present(TabPrompt(kind: .permission, title: "Open “Notes”?", message: "An extension wants to open a link.") { _, _ in })
+        XCTAssertEqual(tab.state.pendingPrompt?.kind, .permission)
+    }
+
+    private func askingTab(_ query: String = "", in window: NSWindow) async throws -> WebKitTab {
+        let opened = try await openTabAndWait(fixtureURL("/unload" + query))
+        let tab = try XCTUnwrap(opened as? WebKitTab)
+        try await touch(tab, in: window)
+        return tab
+    }
+
+    private func caseReplacedQuestionCancelsTheQuit() async throws {
+        for (key, code) in [(nil, 0), ("w", 13), ("r", 15)] as [(String?, UInt16)] {
+            let name = key ?? "⌘Q alone"
+            let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+            registerUnloadRoutes()
+            let tab = try await askingTab(in: window)
+            let answers = installQuitHook()
+            if let key {
+                driver.sendKeyEquivalent(characters: key, modifierFlags: .command, keyCode: code, in: window)
+                let asked = await waitUntil(timeout: 5) { tab.state.pendingPrompt?.kind == .beforeUnload }
+                XCTAssertTrue(asked, name)
+            }
+            try pressQuit(in: window)
+            let asked = await waitUntil(timeout: 5) { tab.state.pendingPrompt?.kind == .beforeUnload }
+            XCTAssertTrue(asked, name)
+            XCTAssertEqual(answers.values, [], name)
+            replaceQuestion(of: tab)
+            XCTAssertEqual(answers.values, [false], "\(name): the quit is off")
+            XCTAssertFalse(tab.isClosed, name)
+            XCTAssertNil(tab.pendingCloseRequest, name)
+            XCTAssertTrue(tab.leaveAnswerWaiters.isEmpty, name)
+            let typed = try await js("document.getElementById('f').value", in: tab) as? String
+            XCTAssertEqual(typed, "x", name)
+        }
+    }
+
+    private func caseReplacedQuestionKeepsTheWindow() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        registerUnloadRoutes()
+        let tab = try await askingTab(in: window)
+        window.performClose(nil)
+        let asked = await waitUntil(timeout: 5) { tab.state.pendingPrompt?.kind == .beforeUnload }
+        XCTAssertTrue(asked)
+        replaceQuestion(of: tab)
+        XCTAssertTrue(window.isVisible)
+        XCTAssertFalse(tab.isClosed)
+        // It isn't stuck: closing asks again, and Leave closes.
+        tab.cancelPendingPrompt()
+        window.performClose(nil)
+        let again = await waitUntil(timeout: 5) { tab.state.pendingPrompt?.kind == .beforeUnload && self.promptShown(in: window) }
+        XCTAssertTrue(again)
+        try realPress("aere.leavePageLeaveButton", in: window)
+        let closed = await waitUntil(timeout: 5) { !window.isVisible }
+        XCTAssertTrue(closed)
+    }
+
+    private func caseReplacedQuestionKeepsWhatIsDeleted() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        registerUnloadRoutes()
+        let browser = try browser, workspace = browser.workspace
+        let tab = try await askingTab(in: window)
+        workspace.pin(tab.id)
+        // A quit waits on the same question: neither goes on.
+        let answers = installQuitHook()
+        try chooseMenuItem("aere.menu.deleteTab", for: .item(tab.id), in: browser)
+        let asked = await waitUntil(timeout: 5) { tab.state.pendingPrompt?.kind == .beforeUnload }
+        XCTAssertTrue(asked)
+        try pressQuit(in: window)
+        replaceQuestion(of: tab)
+        XCTAssertEqual(answers.values, [false])
+        XCTAssertNotNil(workspace.items[tab.id])
+        XCTAssertFalse(tab.isClosed)
+        XCTAssertTrue(browser.undoToasts.isEmpty)
+    }
+
+    /// A folder with two pages, both typed in; the first one hangs for `hang` ms when it is first asked.
+    private func askingFolder(hang: Int = 0, in window: NSWindow) async throws -> (folder: UUID, first: WebKitTab, second: WebKitTab) {
+        fixtureServer.registerRoute("/unload-late") { _ in
+            .html("""
+            <!doctype html><title>Late</title><input id=f autocomplete=off>
+            <script>
+            let asked = 0;
+            addEventListener('beforeunload', e => {
+                if (asked++) { e.preventDefault(); e.returnValue = 'x'; return; }
+                const end = performance.now() + Number(new URLSearchParams(location.search).get('ms'));
+                while (performance.now() < end) {}
+                e.preventDefault(); e.returnValue = 'x';
+            });
+            </script>
+            """)
+        }
+        registerUnloadRoutes()
+        let browser = try browser, workspace = browser.workspace
+        let folder = workspace.newFolder(in: browser.currentSpace, containing: nil, name: "Trips").id
+        for path in ["/unload-late?ms=\(hang)", "/unload"] {
+            let opened = try await openTabAndWait(fixtureURL(path))
+            let tab = try XCTUnwrap(opened as? WebKitTab)
+            workspace.pin(tab.id)
+            workspace.move(tab.id, to: .pinned, parentID: folder, index: nil, in: browser.currentSpace)
+            try await touch(tab, in: window)
+        }
+        let tabs = workspace.itemsInside(folder: folder).compactMap { $0.tab as? WebKitTab }
+        let first = try XCTUnwrap(tabs.first { $0.state.url?.path == "/unload-late" })
+        let second = try XCTUnwrap(tabs.first { $0.state.url?.path == "/unload" })
+        XCTAssertTrue(tabs.first === first, "It is asked first")
+        return (folder, first, second)
+    }
+
+    /// The first page doesn't answer in time (it may go), then wakes up and asks after all, while the second one's question is
+    /// up. The person's Leave is the answer, unless they typed in it since.
+    private func caseHungPageIsAskedOnce() async throws {
+        for typesAgain in [false, true] {
+            let name = typesAgain ? "typed again" : "left alone"
+            let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+            let (folder, hung, other) = try await askingFolder(hang: 1_500, in: window)
+            let browser = try browser, workspace = browser.workspace
+            try chooseMenuItem("aere.menu.deleteFolder", for: .item(folder), in: browser)
+            let otherAsks = await waitUntil(timeout: 5) { other.state.pendingPrompt?.kind == .beforeUnload }
+            XCTAssertTrue(otherAsks, name)
+            XCTAssertEqual(hung.leaveQuestionsShown, 0, "\(name): the first one timed out")
+            let wokeUp = await waitUntil(timeout: 5) { hung.state.pendingPrompt?.kind == .beforeUnload }
+            XCTAssertTrue(wokeUp, name)
+            XCTAssertNotNil(workspace.items[folder], name)
+
+            browser.selectTab(id: hung.id)
+            let hungIsUp = await waitUntil(timeout: 5) { self.promptShown(in: window) }
+            XCTAssertTrue(hungIsUp, name)
+            try realPress("aere.leavePageLeaveButton", in: window)
+            let hungAnswered = await waitUntil(timeout: 5) { hung.state.pendingPrompt == nil && !self.promptShown(in: window) }
+            XCTAssertTrue(hungAnswered, name)
+            XCTAssertNotNil(workspace.items[folder], "\(name): the other page hasn't answered")
+            if typesAgain {
+                window.makeFirstResponder(try webView(of: hung))
+                driver.typeKeys("y", in: window)
+            }
+
+            browser.selectTab(id: other.id)
+            let otherIsUp = await waitUntil(timeout: 5) { self.promptShown(in: window) }
+            XCTAssertTrue(otherIsUp, name)
+            try realPress("aere.leavePageLeaveButton", in: window)
+            if typesAgain {
+                let asksAgain = await waitUntil(timeout: 8) { hung.state.pendingPrompt?.kind == .beforeUnload }
+                XCTAssertTrue(asksAgain, name)
+                XCTAssertNotNil(workspace.items[folder], name)
+                continue
+            }
+            let gone = await waitUntil(timeout: 5) { workspace.items[folder] == nil }
+            XCTAssertTrue(gone, name)
+            XCTAssertEqual([hung, other].map(\.leaveQuestionsShown), [1, 1], name)
+            XCTAssertEqual([hung, other].map(\.closeRequestsAsked), [1, 1], name)
+        }
+    }
+
+    /// The first page said Leave, the second is asking, and the person quits. The quit asks in its own order (the first page
+    /// may be asked for it); once every page said Leave, the folder is gone before the quit goes on.
+    private func caseQuitWhileAFolderDeleteAsks() async throws {
+        for round in 1...4 {
+            let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+            let (folder, first, second) = try await askingFolder(in: window)
+            let browser = try browser, workspace = browser.workspace
+            let answers = installQuitHook()
+            try chooseMenuItem("aere.menu.deleteFolder", for: .item(folder), in: browser)
+            let firstAsks = await waitUntil(timeout: 5) { first.state.pendingPrompt != nil && self.promptShown(in: window) }
+            XCTAssertTrue(firstAsks, "\(round)")
+            try realPress("aere.leavePageLeaveButton", in: window)
+            let secondAsks = await waitUntil(timeout: 5) { second.state.pendingPrompt != nil }
+            XCTAssertTrue(secondAsks, "\(round)")
+
+            var isGoneAtQuit: Bool?
+            AereAppDelegate.quitAnswersForTests = { allowed in
+                answers.values.append(allowed)
+                isGoneAtQuit = workspace.items[folder] == nil
+            }
+            try pressQuit(in: window)
+            // Whichever it asks first, its question comes forward.
+            for tab in first.pendingCloseRequest == nil ? [second] : [first, second] {
+                let asks = await waitUntil(timeout: 5) {
+                    browser.selectedItemID == tab.id && tab.state.pendingPrompt != nil && self.promptShown(in: window)
+                }
+                XCTAssertTrue(asks, "\(round)")
+                XCTAssertNotNil(workspace.items[folder], "\(round)")
+                XCTAssertEqual(answers.values, [], "\(round)")
+                try realPress("aere.leavePageLeaveButton", in: window)
+                let answered = await waitUntil(timeout: 5) { tab.state.pendingPrompt == nil }
+                XCTAssertTrue(answered, "\(round)")
+            }
+            let quits = await waitUntil(timeout: 5) { answers.values == [true] }
+            XCTAssertTrue(quits, "\(round): \(answers.values)")
+            XCTAssertEqual(isGoneAtQuit, true, "\(round): asked \([first, second].map(\.leaveQuestionsShown))")
+        }
     }
 
     // MARK: Helpers

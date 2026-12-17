@@ -117,15 +117,11 @@ nonisolated final class CaptureStore: @unchecked Sendable {
             guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: privateFolder)) != nil,
                   (try? png.write(to: fileURL(profileID: profileID, id: id), options: .atomic)) != nil else { return }
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL(profileID: profileID, id: id).path)
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .millisecondsSince1970
-            guard let sidecar = try? encoder.encode(record),
-                  (try? sidecar.write(to: sidecarURL(profileID: profileID, id: id), options: .atomic)) != nil else {
+            guard writeSidecar(record) else {
                 // No sidecar, no capture: the picture alone can't be listed.
                 try? FileManager.default.removeItem(at: fileURL(profileID: profileID, id: id))
                 return
             }
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: sidecarURL(profileID: profileID, id: id).path)
             if var known = tracked[profileID] {
                 known.count += 1
                 known.bytes += png.count
@@ -138,6 +134,26 @@ nonisolated final class CaptureStore: @unchecked Sendable {
             }
         }
         return record
+    }
+
+    /// (Managing things) Gives a capture another name. One that was deleted stays deleted.
+    func rename(profileID: UUID, id: UUID, to title: String) {
+        queue.async { [self] in
+            guard var record = listNow(profileID: profileID).first(where: { $0.id == id }) else { return }
+            record.title = PageText.singleLine(title, limit: Self.maxTitleLength)
+            writeSidecar(record)
+        }
+    }
+
+    /// On the queue.
+    @discardableResult
+    private func writeSidecar(_ record: CaptureRecord) -> Bool {
+        let file = sidecarURL(profileID: record.profileID, id: record.id)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        guard let sidecar = try? encoder.encode(record), (try? sidecar.write(to: file, options: .atomic)) != nil else { return false }
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        return true
     }
 
     // MARK: Reading (the Library's API)

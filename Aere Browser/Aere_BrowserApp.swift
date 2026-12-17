@@ -403,6 +403,7 @@ final class AereAppController {
         engine.downloads.asksWhereToSave = { AereSettings.shared.askWhereToSaveDownloads }
         // (Decisions 2026-12-13) Paused downloads come back after a relaunch (restored once the workspace is open).
         engine.downloads.pausedStoreURL = options.isolatedStorageRoot.appendingPathComponent("Paused Downloads.json")
+        engine.downloads.finishedStoreURL = options.isolatedStorageRoot.appendingPathComponent("Finished Downloads.json")
         // (M17 pass 2) Read for each new web view; open ones follow a change through `settingsObserver`.
         engine.matchesDisplayRefreshRate = { AereSettings.shared.matchDisplayRefreshRate }
         // (M12d) Apple's on-device Translation framework in the app; never under the test host or `--ui-testing`,
@@ -598,7 +599,9 @@ final class AereAppController {
     /// (Decisions 2026-12-13) The last session's paused downloads, in the profiles that still exist.
     func restorePausedDownloads() {
         guard let workspace else { return }
+        guard store != nil else { return engine.downloads.leaveSavedListsAlone() }
         engine.downloads.restorePausedDownloads { [weak workspace] id in workspace?.profile(id)?.tabProfile }
+        engine.downloads.restoreFinishedDownloads { [weak workspace] id in workspace?.profile(id)?.tabProfile }
     }
 
     func prepareForTermination() {

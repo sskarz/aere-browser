@@ -420,9 +420,9 @@ One line per test of the base (main `b76938f`, 1,391 tests in 151 classes), grou
 - `testAnEaselArchivedElsewhereIsNotReportedDeletedWhileStillInTheArchive` → merged `LibraryE2ETests.testArchivedAndRestoredItemsKeepTheirRowsHonest`
 - `testAnArchivedRowWhoseItemWasRestoredElsewhereStillOpensIt` → merged `LibraryE2ETests.testArchivedAndRestoredItemsKeepTheirRowsHonest`
 - `testDeletingARowWhoseItemWasRestoredElsewhereDeletesTheLiveItem` → merged `LibraryE2ETests.testArchivedAndRestoredItemsKeepTheirRowsHonest`
-- `testItemsCreatedRenamedAndDeletedWhileOpenAreFollowed` → merged `LibraryE2ETests.testTheCardFollowsCreatesRenamesAndDeletesAndArmedDeletesStayOnTheirItem`
-- `testArmedDeleteStillTargetsTheSameItemWhenTheListReordersUnderIt` → merged `LibraryE2ETests.testTheCardFollowsCreatesRenamesAndDeletesAndArmedDeletesStayOnTheirItem`
-- `testARowForADeletedEaselDoesNotActOnAnything` → merged `LibraryE2ETests.testTheCardFollowsCreatesRenamesAndDeletesAndArmedDeletesStayOnTheirItem`
+- `testItemsCreatedRenamedAndDeletedWhileOpenAreFollowed` → merged `LibraryE2ETests.testTheCardFollowsCreatesRenamesAndDeletesAndTheMarkStaysOnItsItem`
+- `testArmedDeleteStillTargetsTheSameItemWhenTheListReordersUnderIt` → merged `LibraryE2ETests.testTheCardFollowsCreatesRenamesAndDeletesAndTheMarkStaysOnItsItem`
+- `testARowForADeletedEaselDoesNotActOnAnything` → merged `LibraryE2ETests.testTheCardFollowsCreatesRenamesAndDeletesAndTheMarkStaysOnItsItem`
 - `testDeletingTheProfileUnderTheCardClosesItAndNothingIsListedAfterwards` → merged `LibraryE2ETests.testDeletesAndProfileDeletionUnderTheCard`
 - `testSearchSurvivesHostileTextAndFoldsCaseAndDiacritics` → merged `LibraryE2ETests.testSearchSurvivesHostileTextAndReturnWithNoMatches`
 - `testReturnWithNoMatchesDoesNothingAndTheFilterSurvivesASectionChange` → merged `LibraryE2ETests.testSearchSurvivesHostileTextAndReturnWithNoMatches`
@@ -2212,7 +2212,7 @@ Lesson numbers from `docs/bugs-and-lessons.md` that a base test guarded (in its 
 | #587 | `CaptureE2ETests.testOddPagesCrashesAndNavigationsMidCaptureAreRefusedNotHungAndLeaveNothingBehind` |
 | #588 | `CaptureE2ETests.testIncognitoKeepsNothingAndADeletedProfileLeavesNoFilesBehind`, `CaptureE2ETests.testTheCaptureStoreKeepsFilesAndSidecarsHoldsItsCapsAndNeverKeepsCredentials` |
 | #595 | `LibraryE2ETests.testAThousandItemsOpenFastBuildOnlyVisibleRowsAndRapidTypingKeepsTheFinalAnswer` |
-| #597 | `LibraryE2ETests.testArchivedAndRestoredItemsKeepTheirRowsHonest`, `LibraryE2ETests.testTheCardFollowsCreatesRenamesAndDeletesAndArmedDeletesStayOnTheirItem` |
+| #597 | `LibraryE2ETests.testArchivedAndRestoredItemsKeepTheirRowsHonest`, `LibraryE2ETests.testTheCardFollowsCreatesRenamesAndDeletesAndTheMarkStaysOnItsItem` |
 | #610 | `PrintSaveE2ETests.testUnsavablePagesUnwritableDestinationsAndHostileTitles` |
 | #611 | `EaselsE2ETests.testClosingAnEaselArchivesOrFreesItAndRestoreKeepsTheDrawing`, `EaselsE2ETests.testEaselsLiveInTodayPinLikeTabsAndTheSettingsSwitchHidesTheButton` |
 | #612 | `PrintSaveE2ETests.testIncognitoSplitPeekAndLittleArcTargets` |

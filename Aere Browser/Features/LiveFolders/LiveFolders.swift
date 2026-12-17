@@ -12,6 +12,9 @@
 //    more than 25 rows, oldest first.
 //  - A row the user dragged out of the folder is an ordinary pinned tab: it is never removed, never shows a dot, and its
 //    guid is remembered so the item isn't added again while it is in the feed.
+//  - (Managing things) A row the user closed or deleted doesn't come back: its guid is remembered (`dismiss`, the newest
+//    `LiveFolderPolicy.maxDismissed` for each folder). When the row itself is back (Undo, ⇧⌘T, Restore) it is the feed's again.
+//  - A deleted folder comes back with its feed, its rows and what was read (`backup(of:)`, `putBack`).
 //  - Incognito windows have no live folders.
 //
 
@@ -22,6 +25,17 @@ nonisolated enum LiveFolderPolicy {
     static let refreshInterval: TimeInterval = 30 * 60
     static let folderPlaceholderName = "Feed Folder"
     static let maxRows = LiveFeedLimits.maxItemsKept
+    /// A feed shows its newest 25, so an item closed this many closings ago has left it.
+    static let maxDismissed = 200
+}
+
+/// (Managing things) What a deleted Feed Folder needs to come back as one (Undo, ⇧⌘T).
+struct LiveFolderBackup: Equatable {
+    var folderID: UUID
+    fileprivate(set) var folder: LiveFolderModel.Folder
+    var items: [LiveFolderItemRecord]
+    /// The feed's rows in it, with each tab's back/forward list.
+    var rows: [SidebarItemRecord]
 }
 
 /// What the sidebar and the context menu show about a folder.
@@ -50,7 +64,7 @@ struct LiveFolderStatus: Equatable {
 
 @MainActor
 final class LiveFolderModel {
-    struct Folder {
+    struct Folder: Equatable {
         var feedURL: URL
         var etag: String?
         var lastModified: String?
@@ -63,6 +77,10 @@ final class LiveFolderModel {
         var autoNamed = false
         /// (#1234) The profile a GitHub folder's token is saved under, kept so the token can follow a deleted profile.
         var profileID: UUID?
+        /// The hashes of the guids the user closed, oldest first.
+        var dismissed: [Int64] = []
+        /// The address was changed and the new one hasn't answered yet: where the rows are from.
+        var rowsFrom: URL?
 
         init(record: LiveFolderRecord, feedURL: URL, profileID: UUID?) {
             self.profileID = profileID
@@ -83,6 +101,8 @@ final class LiveFolderModel {
     private(set) var folders: [UUID: Folder] = [:]
     /// Feed-item rows by sidebar item id.
     private(set) var itemRecords: [UUID: LiveFolderItemRecord] = [:]
+    /// The records of rows closed since launch, for when one comes back.
+    private var dismissedRecords: [UUID: LiveFolderItemRecord] = [:]
     let refreshInterval: TimeInterval
     let fetchTimeout: TimeInterval
     /// Fetches that finished (any outcome) this session; tests wait on it.
@@ -97,7 +117,7 @@ final class LiveFolderModel {
     /// Profiles of GitHub folders that went away: checked on each change, their token is removed once the profile is gone.
     private var tokenProfilesToCheck: Set<UUID> = []
 
-    init(workspace: Workspace, folders records: [LiveFolderRecord], items: [LiveFolderItemRecord],
+    init(workspace: Workspace, folders records: [LiveFolderRecord], items: [LiveFolderItemRecord], meta: [String: String] = [:],
          refreshInterval: TimeInterval, fetchTimeout: TimeInterval) {
         self.workspace = workspace
         self.refreshInterval = refreshInterval
@@ -109,6 +129,16 @@ final class LiveFolderModel {
                LiveFeedText.link(record.feedURL, relativeTo: nil) != nil || GitHubSource(stored: url) != nil {
                 folders[record.folderID] = Folder(record: record, feedURL: url,
                                                   profileID: workspace.items[record.folderID]?.profileID)
+                folders[record.folderID]?.dismissed = (meta[Self.dismissedKey(record.folderID)] ?? "").split(separator: " ")
+                    .compactMap { Int64($0) }
+                folders[record.folderID]?.rowsFrom = meta[Self.rowsFromKey(record.folderID)].flatMap { URL(string: $0) }
+            }
+        }
+        for prefix in [Self.dismissedPrefix, Self.rowsFromPrefix] {
+            for key in meta.keys where key.hasPrefix(prefix) {
+                if UUID(uuidString: String(key.dropFirst(prefix.count))).map({ folders[$0] == nil }) ?? true {
+                    workspace.store?.setMeta(key, nil)
+                }
             }
         }
         for item in items where folders[item.folderID] != nil && workspace.items[item.itemID] != nil {
@@ -211,6 +241,52 @@ final class LiveFolderModel {
         workspace.notify()
     }
 
+    // MARK: Rows the user closed
+
+    private static let dismissedPrefix = "feed_dismissed_"
+    private static func dismissedKey(_ folderID: UUID) -> String { dismissedPrefix + folderID.uuidString }
+    private static let rowsFromPrefix = "feed_rows_from_"
+    private static func rowsFromKey(_ folderID: UUID) -> String { rowsFromPrefix + folderID.uuidString }
+
+    /// (Hashes: a guid is mostly an address, and this outlives History being cleared.)
+    private func setDismissed(_ guid: String, _ isDismissed: Bool, in folderID: UUID) {
+        guard var folder = folders[folderID] else { return }
+        let hash = VectorMath.hash(guid)
+        folder.dismissed.removeAll { $0 == hash }
+        if isDismissed { folder.dismissed.append(hash) }
+        folder.dismissed = Array(folder.dismissed.suffix(LiveFolderPolicy.maxDismissed))
+        guard folder.dismissed != folders[folderID]?.dismissed else { return }
+        folders[folderID] = folder
+        saveDismissed(of: folderID)
+    }
+
+    /// (It outlives a quit before the new address answers.)
+    private func saveRowsFrom(of folderID: UUID) {
+        workspace.store?.setMeta(Self.rowsFromKey(folderID), folders[folderID]?.rowsFrom?.absoluteString)
+    }
+
+    private func saveDismissed(of folderID: UUID) {
+        let dismissed = folders[folderID]?.dismissed ?? []
+        workspace.store?.setMeta(Self.dismissedKey(folderID), dismissed.isEmpty ? nil : dismissed.map(String.init).joined(separator: " "))
+    }
+
+    /// A row that is gone was closed, deleted or archived (`merge` and `willDelete` forget the record of a row they take away
+    /// themselves). One that is back gets its record back.
+    private func followClosedRows() {
+        for (id, record) in itemRecords where workspace.items[id] == nil {
+            itemRecords[id] = nil
+            dismissedRecords[id] = record
+            setDismissed(record.guid, true, in: record.folderID)
+        }
+        for (id, record) in dismissedRecords where workspace.items[id] != nil {
+            dismissedRecords[id] = nil
+            guard folders[record.folderID] != nil else { continue }
+            itemRecords[id] = record
+            workspace.store?.saveLiveFolderItems([record])
+            setDismissed(record.guid, false, in: record.folderID)
+        }
+    }
+
     private func rememberTokenProfile(of folderID: UUID) {
         guard let folder = folders[folderID], let profileID = folder.profileID, GitHubSource(stored: folder.feedURL) != nil else { return }
         tokenProfilesToCheck.insert(profileID)
@@ -220,7 +296,102 @@ final class LiveFolderModel {
         folders[folderID]?.autoNamed = false
     }
 
+    // MARK: Another address
+
+    /// Edit Feed…: the folder keeps its name and what was opened in it; the rest comes from the new address. False: not a web
+    /// address. `token`: a new one for its profile.
+    @discardableResult
+    func setSource(_ folderID: UUID, to url: URL, token: String? = nil) -> Bool {
+        guard isEnabled, isLiveFolder(folderID), var folder = folders[folderID],
+              GitHubSource(stored: url) != nil || LiveFeedText.link(url.absoluteString, relativeTo: nil) != nil else { return false }
+        let profileID = workspace.items[folderID]?.profileID
+        if let token, let profileID {
+            GitHubTokens.store.setToken(token, for: profileID)
+            githubBackoffUntil = nil  // it was the old one's limit
+        }
+        guard url != folder.feedURL || token != nil else { return true }
+        tasks[folderID]?.cancel()
+        tasks[folderID] = nil
+        if url != folder.feedURL { folder.rowsFrom = folder.rowsFrom ?? folder.feedURL }
+        folder.feedURL = url
+        folder.profileID = profileID
+        folder.etag = nil
+        folder.lastModified = nil
+        folder.lastRefreshAt = nil
+        folder.lastError = nil
+        folder.partial = false
+        folder.isRefreshing = false
+        folders[folderID] = folder
+        saveRowsFrom(of: folderID)
+        workspace.store?.saveLiveFolder(record(folderID))
+        refresh(folderID)
+        return true
+    }
+
+    /// The new address answered. Guids are only unique in their own feed ("1", "github-pr-12"), so nothing known from the old
+    /// one is matched with this one's items: not its rows, and not what was closed.
+    private func forgetOldFeed(of folderID: UUID) {
+        guard var folder = folders[folderID], let old = folder.rowsFrom else { return }
+        folder.rowsFrom = nil
+        let isSameFeed = Self.isSameFeed(old, folder.feedURL)
+        if !isSameFeed { folder.dismissed = [] }
+        folders[folderID] = folder
+        defer { saveRowsFrom(of: folderID) }
+        guard !isSameFeed else { return }
+        saveDismissed(of: folderID)
+        func rename(_ record: inout LiveFolderItemRecord) { record.guid = "\(old.absoluteString) \(record.guid)" }
+        for id in itemRecords.filter({ $0.value.folderID == folderID }).keys { rename(&itemRecords[id]!) }
+        for id in dismissedRecords.filter({ $0.value.folderID == folderID }).keys { rename(&dismissedRecords[id]!) }
+        workspace.store?.saveLiveFolderItems(itemRecords.values.filter { $0.folderID == folderID })
+    }
+
+    /// Other pull requests of the same repository, or the same address over https.
+    private static func isSameFeed(_ old: URL, _ new: URL) -> Bool {
+        if let old = GitHubSource(stored: old), let new = GitHubSource(stored: new) {
+            return old.slug.lowercased() == new.slug.lowercased()
+        }
+        func address(_ url: URL) -> String { url.absoluteString.replacingOccurrences(of: "^https?://", with: "", options: .regularExpression) }
+        return address(old) == address(new)
+    }
+
     // MARK: Deleting
+
+    /// Taken before `willDelete`.
+    func backup(of folderID: UUID) -> LiveFolderBackup? {
+        guard var folder = folders[folderID] else { return nil }
+        folder.isRefreshing = false
+        let rows = liveItemIDs(in: folderID).compactMap { workspace.items[$0] }.map { row in
+            var record = row.record
+            record.interactionState = row.tab?.captureInteractionState() ?? row.interactionState
+            return record
+        }
+        return LiveFolderBackup(folderID: folderID, folder: folder, items: itemRecords.values.filter { $0.folderID == folderID }, rows: rows)
+    }
+
+    /// Undo of Delete Folder: the folder's row is back in the sidebar (and saved); now its feed is too.
+    func putBack(_ backup: LiveFolderBackup) {
+        guard isEnabled, let folder = workspace.items[backup.folderID], folder.kind == .folder, folders[backup.folderID] == nil else { return }
+        folders[backup.folderID] = backup.folder
+        folders[backup.folderID]?.profileID = folder.profileID
+        workspace.store?.saveLiveFolder(record(backup.folderID))
+        saveDismissed(of: backup.folderID)
+        saveRowsFrom(of: backup.folderID)
+        var rows: [SidebarItem] = []
+        for var record in backup.rows where workspace.items[record.id] == nil {
+            record.profileID = folder.profileID
+            record.spaceID = folder.spaceID
+            let row = SidebarItem(record: record)
+            row.savedPlacement = nil
+            workspace.addLiveRow(row)
+            rows.append(row)
+        }
+        workspace.saveLiveRows(rows)
+        for row in rows where row.interactionState != nil { workspace.store?.saveInteractionState(row.interactionState, for: row.id) }
+        let items = backup.items.filter { workspace.items[$0.itemID] != nil }
+        for item in items { itemRecords[item.itemID] = item }
+        workspace.store?.saveLiveFolderItems(items)
+        if backup.folder.lastRefreshAt == nil { refresh(backup.folderID) }
+    }
 
     /// Called before a folder is deleted: its feed rows go with it (rows the user moved out stay, as pinned tabs).
     func willDelete(folder folderID: UUID) {
@@ -232,6 +403,8 @@ final class LiveFolderModel {
         for row in rows { itemRecords[row.id] = nil }
         for (id, record) in itemRecords where record.folderID == folderID { itemRecords[id] = nil }
         folders[folderID] = nil
+        saveDismissed(of: folderID)
+        saveRowsFrom(of: folderID)
         workspace.removeLiveRows(rows)
     }
 
@@ -261,6 +434,7 @@ final class LiveFolderModel {
             let result = await FeedFetcher.fetch(url, etag: etag, lastModified: lastModified, userAgent: agent,
                                                  timeout: timeout)
             guard let self, !self.isShutDown else { return }
+            guard !Task.isCancelled else { return self.completedRefreshes += 1 }
             self.apply(result, to: folderID)
         }
     }
@@ -283,6 +457,8 @@ final class LiveFolderModel {
             let token = await Task.detached { profileID.flatMap { GitHubTokens.store.token(for: $0) } }.value
             let result = await GitHubPullFetcher.fetch(source, token: token, etag: etag, timeout: timeout)
             guard let self, !self.isShutDown else { return }
+            // Its folder went, or has another address since (or is back from Undo, with a fetch of its own).
+            guard !Task.isCancelled else { return self.completedRefreshes += 1 }
             switch result {
             case .updated(let feed, let etag): self.apply(.updated(feed, etag: etag, lastModified: nil), to: folderID)
             case .notModified: self.apply(.notModified, to: folderID)
@@ -337,8 +513,11 @@ final class LiveFolderModel {
             tasks[id]?.cancel()
             tasks[id] = nil
             folders[id] = nil
+            saveDismissed(of: id)
+            saveRowsFrom(of: id)
         }
         for (id, record) in itemRecords where folders[record.folderID] == nil { itemRecords[id] = nil }
+        followClosedRows()
     }
 
     func shutDown() {
@@ -348,7 +527,7 @@ final class LiveFolderModel {
         tasks.removeAll()
     }
 
-    private func apply(_ result: FeedFetchResult, to folderID: UUID) {
+    func apply(_ result: FeedFetchResult, to folderID: UUID) {
         tasks[folderID] = nil
         completedRefreshes += 1
         guard var folder = folders[folderID], isLiveFolder(folderID) else { return }
@@ -372,6 +551,8 @@ final class LiveFolderModel {
             folder.etag = etag
             folder.lastModified = lastModified
             folders[folderID] = folder
+            followClosedRows()
+            forgetOldFeed(of: folderID)
             merge(feed, into: folderID)
             workspace.store?.saveLiveFolder(record(folderID))
             if folders[folderID]?.autoNamed == true, let title = feed.title,
@@ -390,8 +571,8 @@ final class LiveFolderModel {
         guard let folderItem = workspace.items[folderID] else { return }
         let selected = workspace.selectedItemIDs
         let feedGUIDs = Set(feed.items.map(\.guid))
-        // A record whose row is gone (a row taken out and then closed) must not shadow the item's new row.
-        for (id, record) in itemRecords where record.folderID == folderID && workspace.items[id] == nil { itemRecords[id] = nil }
+        followClosedRows()
+        let dismissed = Set(folders[folderID]?.dismissed ?? [])
         var byGUID: [String: LiveFolderItemRecord] = [:]
         for record in itemRecords.values where record.folderID == folderID { byGUID[record.guid] = record }
 
@@ -411,6 +592,7 @@ final class LiveFolderModel {
                 }
                 continue
             }
+            guard !dismissed.contains(VectorMath.hash(entry.guid)) else { continue }
             let row = SidebarItem(profileID: folderItem.profileID, spaceID: folderItem.spaceID, section: .pinned,
                                   kind: .tab, parentID: folderID, url: entry.url, title: entry.title)
             workspace.addLiveRow(row)

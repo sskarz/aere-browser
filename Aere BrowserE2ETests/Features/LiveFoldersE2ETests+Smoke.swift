@@ -321,9 +321,24 @@ extension LiveFoldersE2ETests {
             XCTAssertTrue(filled)
             let rows = try liveRows(folder.id)
             let kept = rows[1]
-            // The feed would only bring a deleted row back: no Delete, and ⌫ does nothing on it.
-            XCTAssertFalse(menuIdentifiers(for: .item(kept.id), in: browser).contains("aere.menu.deleteTab"))
-            XCTAssertNil(browser.rowKeys(for: .item(kept.id)).delete)
+            // Delete Tab on a row, the feed read again: it stays away. Undo: it is the feed's row again.
+            try chooseMenuItem("aere.menu.deleteTab", for: .item(rows[3].id), in: browser)
+            XCTAssertNil(workspace.items[rows[3].id])
+            var before = workspace.liveFolders.completedRefreshes
+            feed.set(stories(5))
+            workspace.liveFolders.refresh(folder.id)
+            var read = await waitForRefresh(after: before)
+            XCTAssertTrue(read)
+            XCTAssertEqual(try liveRows(folder.id).map(\.title), ["Story 1", "Story 2", "Story 3", "Story 5"], "It stays away")
+            try XCTUnwrap(browser.undoToasts.last).onUndo?()
+            let isBack = await waitUntil { workspace.items[rows[3].id] != nil }
+            XCTAssertTrue(isBack)
+            XCTAssertTrue(workspace.liveFolders.isUnread(rows[3].id), "With its dot")
+            before = workspace.liveFolders.completedRefreshes
+            workspace.liveFolders.refresh(folder.id)
+            read = await waitForRefresh(after: before)
+            XCTAssertTrue(read)
+            XCTAssertEqual(try liveRows(folder.id).map(\.id), rows.map(\.id), "Once, in its place")
 
             // Drag one out to the top level of Pinned: an ordinary pinned tab, no dot, never touched by refreshes.
             XCTAssertTrue(workspace.drop(kept.id, on: .section(.pinned, index: nil), in: browser.currentSpace))
@@ -333,7 +348,7 @@ extension LiveFoldersE2ETests {
             var items = stories(5).filter { $0.title != kept.title }
             items.append(FixtureFeedItem("Brand New", age: -10))
             feed.set(items)
-            let before = workspace.liveFolders.completedRefreshes
+            before = workspace.liveFolders.completedRefreshes
             workspace.liveFolders.refresh(folder.id)
             let done = await waitForRefresh(after: before)
             XCTAssertTrue(done)

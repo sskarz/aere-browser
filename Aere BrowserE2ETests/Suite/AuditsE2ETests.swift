@@ -244,10 +244,13 @@ final class AuditsE2ETests: AereE2ETestCase {
         press("aere.settings.askDownloadLocationToggle", in: again)
         XCTAssertFalse(AereSettings.shared.askWhereToSaveDownloads)
         let relaunched = try XCTUnwrap(try browser.engine as? WebKitTabEngine)
+        // The first one is still in the list after the relaunch.
+        XCTAssertEqual(relaunched.downloads.items.map(\.destination?.lastPathComponent), [picked.lastPathComponent])
         try browser.openTab(url: fixtureURL("/download/sample.txt"))
-        let plain = await waitUntil(timeout: 10) { relaunched.downloads.items.first?.status == .finished }
+        func second() -> DownloadItem? { relaunched.downloads.items.first { $0.destination?.lastPathComponent != picked.lastPathComponent } }
+        let plain = await waitUntil(timeout: 10) { second()?.status == .finished }
         XCTAssertTrue(plain)
-        XCTAssertEqual(relaunched.downloads.items.first?.destination?.deletingLastPathComponent().standardizedFileURL,
+        XCTAssertEqual(second()?.destination?.deletingLastPathComponent().standardizedFileURL,
                        AereAppController.shared.launchOptions.downloadsDirectory.standardizedFileURL, "Off: the Downloads folder")
         XCTAssertTrue(relaunched.savePanelRequests.isEmpty, "Off: no panel")
     }

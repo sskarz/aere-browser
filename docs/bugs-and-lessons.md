@@ -5638,3 +5638,59 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `WebKitTab.leaveQuestionsShown`, `BrowserWindowController.askThenDelete`.
 - **Fix / Mitigation:** Only questions that came on screen count. Lesson: a loop that repeats "until nothing changed" must look at what the person can see or do, never at a counter the loop itself moves.
 - **Verification:** `PageSafetyE2ETests.testLeavePagePrompt` ("folder: two slow pages nobody touched").
+
+### 2250. A closed feed item came back at the next refresh (2026-12-16)
+- **Area:** Feed Folders
+- **Symptom:** Delete a feed's row, or move it out of its folder and close it: half an hour later it is there again, unread.
+- **Root Cause:** What the feed had already given was remembered in the rows' own records, which go with the row, so a closed item looked like a new one.
+- **Files / Symbols:** `LiveFolderModel.followClosedRows`, `LiveFolderPolicy.maxDismissed`.
+- **Fix / Mitigation:** A row the person closed is remembered per folder (a hash, the newest 200); one that went because the feed dropped it isn't. Undo, ⇧⌘T and Restore bring it back with its record. Lesson: when something outside fills a list again, "removed" has to be written down, not only done.
+- **Verification:** `LiveFolderUndoUnitTests`, `LiveFoldersE2ETests+Smoke`.
+
+### 2251. Undo of Delete Folder lost the feed (2026-12-16)
+- **Area:** Feed Folders, Undo
+- **Symptom:** Delete a Feed Folder, press Undo: a plain folder with only the person's own tabs comes back. The feed's rows, what was read and the subscription are gone.
+- **Root Cause:** Undo kept the sidebar's rows. The feed's records hang on them in other tables and went with the delete (cascade).
+- **Files / Symbols:** `LiveFolderBackup`, `DeletedItem.feeds`, `Workspace.restoreDeleted`.
+- **Fix / Mitigation:** The deleted item carries its feeds and puts them back. Lesson: for each Undo, list every table that cascades from the row; a row that is back isn't the thing that is back.
+- **Verification:** `LiveFolderUndoUnitTests.testUndoOfDeleteFolderBringsTheFeedBack`, `FolderDeleteE2ETests`.
+
+### 2252. The Downloads list was empty after every quit (2026-12-16)
+- **Area:** Downloads, Library
+- **Symptom:** A file downloaded yesterday isn't in Library ▸ Downloads, though the section has an "Earlier" heading.
+- **Root Cause:** Only paused downloads were saved; the rest lived in memory.
+- **Files / Symbols:** `DownloadCenter.saveFinishedDownloads`, `restoreFinishedDownloads`, `forgetFinished`.
+- **Fix / Mitigation:** The newest 200 finished ones are saved, without private windows, and go with Clear Browsing Data, Forget This Site and their profile. Lesson: what starts to be saved must join every "clear" and "forget" on the same day.
+- **Verification:** `DownloadListUnitTests`, `LibraryE2ETests.testMoveToTrashClearAndTheListAfterAQuit`.
+
+### 2253. Undo brought back history that had just been cleared (2026-12-16)
+- **Area:** History, Downloads, Undo, privacy
+- **Symptom:** Delete a page (or a site) from History, choose Clear History… ▸ All History or Forget This Site within 8 s, press Undo: the page is in History again. The same with a download removed from the list; and one that couldn't go to the Trash listed itself again. Found in review, before a release.
+- **Root Cause:** The deleted rows waited inside the Undo's closure (or in `takenOff`), where clearing couldn't see them. Each half was right alone.
+- **Files / Symbols:** `TakenPages`, `Workspace.forgetTakenPages`, `Workspace.deleteHistoryIndex`, `DownloadCenter.forgetTakenOff`.
+- **Fix / Mitigation:** What waits for an Undo is kept where clearing reaches it, and is dropped before the store clears, also for an Undo that still waits for its rows. Lesson: clearing beats Undo (the rule and the list of every Undo are in `docs/design/managing-things.md`). For each Undo ask who else may delete the thing meanwhile.
+- **Verification:** `LibraryUndoUnitTests.testUndoDoesNotBringBackWhatWasClearedMeanwhile`, `testAClearReachesAnUndoThatStillWaitsForItsPages`, `DownloadListUnitTests.testAFileOnItsWayToTheTrashStillGoesThereAfterAClear`.
+
+### 2254. A launch without the database emptied the saved lists of downloads (2026-12-16)
+- **Area:** Downloads, launch
+- **Symptom:** The database can't be opened once (a newer version's file, no access). Aere says that nothing is saved this time, but at the next good launch the finished and paused downloads are gone too, with the bytes of the paused ones.
+- **Root Cause:** "Its profile is gone" was decided by asking a workspace that had no profiles because they couldn't be read.
+- **Files / Symbols:** `AereAppController.restorePausedDownloads`, `DownloadCenter.leaveSavedListsAlone`.
+- **Fix / Mitigation:** Without a store the lists are neither read nor written in that session. Lesson: before cleaning up what looks orphaned, know that the list of owners was really read.
+- **Verification:** `DownloadListUnitTests.testASessionWithoutItsDatabaseLeavesTheSavedListAlone`.
+
+### 2255. A quit took a page with typing along when another card replaced its question (2026-12-16)
+- **Area:** Leave this page?, quit, window close
+- **Symptom:** ⌘Q (or closing the window) asks "Leave this page?", and an extension's "Open App?" or an iframe's permission question takes the card's place: the quit went on and what was typed was lost, unasked. (Found in review.)
+- **Root Cause:** Every question that ended without a button counted as "the page is gone".
+- **Files / Symbols:** `LeaveAnswer.gone`, `TabPrompt.wentWithItsPage`, `WebKitTab.cancelPendingPrompt(withItsPage:)`.
+- **Fix / Mitigation:** Only a tab that closed or a page that crashed is gone; everything else without a Leave is Stay. Lesson: list the reasons that let something go, and let every other one keep it.
+- **Verification:** `PageSafetyE2ETests.testAReplacedLeaveQuestionKeepsThePage`.
+
+### 2256. Delete Folder asked about the same page twice (2026-12-16)
+- **Area:** Sidebar, Leave this page?
+- **Symptom:** A page that hung wakes up while a folder's Delete asks about the next one and asks "Leave this page?" late; the person says Leave, and Delete asks about it again. The same when the person quits meanwhile and the quit asks that page: Aere quit before Delete had its third answer, so the folder stayed.
+- **Root Cause:** Delete asks again when a question came up since, without looking at its answer.
+- **Files / Symbols:** `WebKitTab.lastLeave`, `AskedTab.isSettled` in `BrowserWindowController`.
+- **Fix / Mitigation:** A Leave the person gave since counts, unless they typed in the page after it.
+- **Verification:** `PageSafetyE2ETests.testDeleteAsksEachPageOnce`.

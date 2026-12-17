@@ -289,6 +289,53 @@ final class GitHubLiveFoldersE2ETests: AereE2ETestCase {
         XCTAssertTrue(apiRequests("/gh/search/issues").isEmpty)
     }
 
+    /// (Managing things) Edit Feed…: the same folder for another repository. It says that a token is saved, never which, and
+    /// Remove Token… takes it away.
+    func testEditFeedAndRemoveToken() async throws {
+        let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
+        startAPI(GitHubFixtureAPI.prs(3))
+        let browser = try browser, workspace = try workspace
+        let profileID = browser.currentSpace.profileID
+        let folder = try XCTUnwrap(workspace.liveFolders.createGitHub(try XCTUnwrap(GitHubSource(typed: "acme/widgets")), token: "github_pat_TESTTOKEN",
+                                                                      in: browser.currentSpace))
+        await expectRefresh(workspace.liveFolders)
+        try workspace.renameFolder(folder.id, to: "Mine")
+
+        try chooseMenuItem("aere.menu.liveFolderEdit", for: .item(folder.id), in: browser)
+        let card = try XCTUnwrap(driver.findView(identifier: "aere.liveFolderCard", in: window) as? LiveFolderCard)
+        window.layoutIfNeeded()
+        XCTAssertFalse(card.removeTokenButton.isHidden)
+        XCTAssertTrue(card.bounds.contains(card.removeTokenButton.frame))
+        saveSnapshot(window: window, "feed-folder-edit-token")
+        func texts(_ view: NSView) -> [String] {
+            [(view as? NSTextField)?.stringValue, view.accessibilityLabel(), view.accessibilityValue() as? String, view.toolTip].compactMap(\.self)
+                + view.subviews.flatMap(texts)
+        }
+        XCTAssertFalse(texts(card).contains { $0.contains("TESTTOKEN") }, "The token itself is never shown")
+
+        press("aere.liveFolderRemoveToken", in: window)
+        XCTAssertNotNil(GitHubTokens.store.token(for: profileID), "It asks first: Aere can't bring it back")
+        try XCTUnwrap(ItemDeleteConfirm.last).confirm()
+        XCTAssertNil(GitHubTokens.store.token(for: profileID))
+        window.layoutIfNeeded()
+        XCTAssertTrue(card.removeTokenButton.isHidden)
+
+        // Another repository: the same folder under its own name.
+        fixtureServer.registerRoute("/gh/repos/acme/other/pulls") { [api] in api!.respond($0) }
+        let before = workspace.liveFolders.completedRefreshes
+        let field = try textField("aere.liveFolderURLField", in: window)
+        window.makeFirstResponder(field)
+        field.currentEditor()?.selectAll(nil)
+        driver.typeKeys("acme/other", in: window)
+        press("aere.liveFolderCreateButton", in: window)
+        XCTAssertNil(driver.findView(identifier: "aere.liveFolderCard", in: window), "Saved")
+        await expectRefresh(workspace.liveFolders, after: before)
+        XCTAssertEqual(workspace.liveFolders.folders.count, 1)
+        XCTAssertEqual(workspace.liveFolders.githubSource(of: folder.id)?.slug, "acme/other")
+        XCTAssertEqual(workspace.items[folder.id]?.title, "Mine")
+        XCTAssertNil(apiRequests("/gh/repos/acme/other/pulls").last?.headers["authorization"], "Without the token")
+    }
+
     // MARK: User story 4: GitHub says no
 
     /// User story: "GitHub starts refusing me (the free limit is 60 requests an hour). The folder says when Aere will try

@@ -410,7 +410,7 @@ extension LiveFoldersE2ETests {
     /// [testDroppingARowBackIntoItsFolderMakesItLiveAgainWithoutADuplicate] 
     /// Lessons guarded: #570.
     func testRowsTakenOutOrDroppedBackNeverMultiply() async throws {
-        try await scenario("AdversarialLiveFoldersQAE2ETests.testAClosedRowThatWasTakenOutNeverMultipliesRowsOnLaterRefreshes (#570)") {
+        try await scenario("AdversarialLiveFoldersQAE2ETests.testAClosedRowThatWasTakenOutStaysAwayOnLaterRefreshes (#570, #2250)") {
             _ = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
             let feed = serve(FixtureFeed(), at: "/feed.xml")
             feed.set(stories(4))
@@ -435,7 +435,7 @@ extension LiveFoldersE2ETests {
                 let urls = try liveRows(folder.id).compactMap { $0.url?.absoluteString }
                 XCTAssertEqual(urls.count, Set(urls).count, "Round \(round): no row appears twice: \(urls)")
             }
-            XCTAssertEqual(try liveRows(folder.id).filter { $0.title == taken.title }.count, 1, "It came back once, as documented")
+            XCTAssertEqual(try liveRows(folder.id).filter { $0.title == taken.title }.count, 0, "Closed, so it stays away")
             let storedItems = await (try XCTUnwrap(workspace.store)).storedLiveFolders().items
             XCTAssertEqual(storedItems.count, Set(storedItems.map(\.guid)).count, "One stored record per guid")
         }

@@ -73,7 +73,6 @@ extension LibraryE2ETests {
 
             if row(.easels, easel, in: window) != nil {
                 _ = pressDelete(.easels, easel, in: window)
-                _ = pressDelete(.easels, easel, in: window)
             }
             _ = await waitUntil(timeout: 1) { false }
             let archived = try await isArchived(easel, in: browser)
@@ -123,7 +122,6 @@ extension LibraryE2ETests {
 
             if row(.notes, note, in: window) != nil {
                 _ = pressDelete(.notes, note, in: window)
-                _ = pressDelete(.notes, note, in: window)
             }
             _ = await waitUntil(timeout: 1) { false }
             let listed = row(.notes, note, in: window) != nil
@@ -135,10 +133,10 @@ extension LibraryE2ETests {
     }
 
     /// [testItemsCreatedRenamedAndDeletedWhileOpenAreFollowed] 
-    /// [testArmedDeleteStillTargetsTheSameItemWhenTheListReordersUnderIt] 
+    /// [testBackspaceStillTargetsTheSameItemWhenTheListReordersUnderIt] 
     /// [testARowForADeletedEaselDoesNotActOnAnything] 
     /// Lessons guarded: #597.
-    func testTheCardFollowsCreatesRenamesAndDeletesAndArmedDeletesStayOnTheirItem() async throws {
+    func testTheCardFollowsCreatesRenamesAndDeletesAndTheMarkStaysOnItsItem() async throws {
         try await scenario("AdversarialLibraryQAE2ETests.testItemsCreatedRenamedAndDeletedWhileOpenAreFollowed (#597)") {
             let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
@@ -172,7 +170,7 @@ extension LibraryE2ETests {
             browser.dismissOverlay()
         }
 
-        try await scenario("AdversarialLibraryQAE2ETests.testArmedDeleteStillTargetsTheSameItemWhenTheListReordersUnderIt") {
+        try await scenario("AdversarialLibraryQAE2ETests.testBackspaceStillTargetsTheSameItemWhenTheListReordersUnderIt") {
             let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
             let workspace = try workspace
@@ -180,13 +178,15 @@ extension LibraryE2ETests {
             let keep = try seedEasel("Keeper", in: browser)
             try await openLibrary(browser, in: window)
             choose(.easels, in: window)
-            XCTAssertTrue(pressDelete(.easels, doomed, in: window), "armed")
+            let list = try XCTUnwrap(browser.libraryCard).list
+            list.keyboard?.focus(on: list.index(ofEntry: doomed.uuidString))
             // A newer Easel arrives and the list re-sorts (the newest edit first).
             let newcomer = workspace.newEasel(in: browser.currentSpace)
             try workspace.renameEasel(newcomer.id, to: "Newcomer")
             _ = await waitUntil(timeout: 2) { self.row(.easels, newcomer.id, in: window) != nil }
-            XCTAssertTrue(pressDelete(.easels, doomed, in: window))
-            XCTAssertNil(workspace.items[doomed], "The armed item is deleted")
+            XCTAssertEqual(list.keyboard?.isFocused, true)
+            driver.pressKey("\u{7F}", keyCode: 51, in: window)
+            XCTAssertNil(workspace.items[doomed], "⌫ deletes the marked item, wherever it is now")
             XCTAssertNotNil(workspace.items[keep])
             XCTAssertNotNil(workspace.items[newcomer.id])
             browser.dismissOverlay()
@@ -262,14 +262,11 @@ extension LibraryE2ETests {
                 choose(.easels, in: window)
                 for id in [liveEasel, archivedEasel] {
                     XCTAssertTrue(pressDelete(.easels, id, in: window))
-                    XCTAssertTrue(pressDelete(.easels, id, in: window))
                 }
                 choose(.notes, in: window)
                 XCTAssertTrue(pressDelete(.notes, archivedNote, in: window))
-                XCTAssertTrue(pressDelete(.notes, archivedNote, in: window))
                 choose(.captures, in: window)
                 card.selectCapture(capture.id)
-                XCTAssertTrue(driver.pressElement(identifier: "aere.libraryCaptureDeleteButton", in: window))
                 XCTAssertTrue(driver.pressElement(identifier: "aere.libraryCaptureDeleteButton", in: window))
                 browser.dismissOverlay()
             }

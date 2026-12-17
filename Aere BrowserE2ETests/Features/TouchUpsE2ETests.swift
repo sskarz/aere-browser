@@ -147,13 +147,14 @@ final class TouchUpsE2ETests: AereE2ETestCase {
             browser.run(.boosts)
             let card = try XCTUnwrap(browser.rootView.overlay?.card as? BoostsCard)
             card.cssBox.text = "h1 { color: green; }"
-            library.save(origin: record.origin, profileID: record.profileID, css: "h1 { color: red; }", js: "let new = 1", isEnabled: flips)
+            // The switch is stored as it is pressed; then it is switched on elsewhere, so the two differ when Save comes.
             if flips { XCTAssertTrue(driver.pressElement(identifier: "aere.boostsToggle", in: window)) }
+            library.save(origin: record.origin, profileID: record.profileID, css: "h1 { color: red; }", js: "let new = 1", isEnabled: flips)
             XCTAssertTrue(driver.pressElement(identifier: "aere.boostsSaveButton", in: window))
             let merged = library.boost(origin: record.origin, profileID: record.profileID)
             XCTAssertEqual(merged?.css, "h1 { color: green; }")
             XCTAssertEqual(merged?.js, "let new = 1")
-            XCTAssertEqual(merged?.isEnabled, false)
+            XCTAssertEqual(merged?.isEnabled, false, flips ? "Pressed here: the card's" : "Not pressed here: the stored one")
         }
 
         // Zap leaves a Touch-up that is off, off.

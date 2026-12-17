@@ -214,8 +214,8 @@ final class FolderDeleteE2ETests: AereE2ETestCase {
         XCTAssertNotNil(browser.folderDeletedNotice)
     }
 
-    /// (Review) A live folder in the tree: its feed rows go for good, but the user's own tabs in it and around it come
-    /// back with Undo (the live folder as a plain folder holding them), instead of being deleted with no Undo.
+    /// (Review) A live folder in the tree: Undo brings back the user's own tabs in it and around it, and the
+    /// feed itself.
     func testAFolderHoldingALiveFolderStillComesBackWithTheUsersTabs() async throws {
         _ = relaunchSession(storageID: nil, arguments: light)
         let browser = try browser
@@ -239,7 +239,7 @@ final class FolderDeleteE2ETests: AereE2ETestCase {
         XCTAssertTrue(back)
         XCTAssertEqual(workspace.items[mine.id]?.parentID, live.id, "Back inside the folder it was in")
         XCTAssertEqual(workspace.items[live.id]?.kind, .folder)
-        XCTAssertFalse(workspace.liveFolders.isLiveFolder(live.id), "It comes back as a plain folder (the feed is gone)")
+        XCTAssertTrue(workspace.liveFolders.isLiveFolder(live.id), "It follows its feed again")
 
         // A live folder nested in a normal folder that also holds a tab of the user's.
         let outer = workspace.newFolder(in: space, name: "Reading")
@@ -261,6 +261,7 @@ final class FolderDeleteE2ETests: AereE2ETestCase {
         XCTAssertEqual(workspace.items[beside.id]?.parentID, outer.id)
         XCTAssertEqual(workspace.items[nested.id]?.parentID, outer.id)
         XCTAssertEqual(workspace.items[inLive.id]?.parentID, nested.id)
+        XCTAssertTrue(workspace.liveFolders.isLiveFolder(nested.id))
     }
 
     /// (Review) A private window has no store to archive into: Undo still brings a Sketchbook back with its drawing.

@@ -170,16 +170,20 @@ final class LibraryTabButton: ScribbleDrawnButton {
         setAccessibilityValue("\(count)")
     }
 
+    /// The shortest windows leave no room for the glyph at its size with the label under it.
+    var isShort: Bool { bounds.height < 52 }
+
     /// Where the glyph sits (the loop is drawn round it).
     var glyphRect: NSRect {
-        NSRect(x: (bounds.width - Self.glyphSide) / 2, y: 8, width: Self.glyphSide, height: Self.glyphSide)
+        let side = isShort ? 18 : Self.glyphSide
+        return NSRect(x: (bounds.width - side) / 2, y: isShort ? 3 : 8, width: side, height: side)
     }
 
     override func layout() {
         super.layout()
         ink.frame = bounds
         glyphShape.path = section.glyph.path(in: glyphRect, seed: seed)
-        label.frame = NSRect(x: 0, y: glyphRect.maxY + 6, width: bounds.width, height: 15)
+        label.frame = NSRect(x: 0, y: glyphRect.maxY + (isShort ? 3 : 6), width: bounds.width, height: 15)
     }
 
     override func keyDown(with event: NSEvent) {
@@ -246,7 +250,7 @@ final class LibraryRailView: FlippedDrawnView {
 
     /// The loop's path round `tab`'s glyph, in this view's coordinates.
     func loopPath(around tab: LibraryTabButton) -> CGPath {
-        let glyph = convert(tab.glyphRect, from: tab).insetBy(dx: -9, dy: -8)
+        let glyph = convert(tab.glyphRect, from: tab).insetBy(dx: tab.isShort ? -7 : -9, dy: tab.isShort ? -4 : -8)
         return ScribblePen.loop(in: glyph, seed: seed &+ (tab.section.rawValue.count * 7), extraTurn: 0.14).cgPath
     }
 
@@ -254,7 +258,7 @@ final class LibraryRailView: FlippedDrawnView {
         super.layout()
         var size = LibraryTabButton.size
         var gap: CGFloat = 6
-        // (PR C) Six sections in the shortest window: they close up, so none sits under the back arrow.
+        // (PR C) Too many sections for a short window: they close up, so none sits under the back arrow.
         let room = bounds.height - 8 - 48
         if tabs.count > 0, CGFloat(tabs.count) * (size.height + gap) - gap > room {
             gap = 0
@@ -492,11 +496,19 @@ final class LibraryListView: NSScrollView {
     /// Cells built since the list was created (tests: proves only the visible ones exist).
     private(set) var builtCellCount = 0
     private var lastWidth: CGFloat = -1
+    /// (Managing things) What entry `index` is, the same after every reload; nil for a heading. With `keysForEntry` it lets the
+    /// keyboard in (`LibraryListKeyboard`).
+    var entryID: ((Int) -> String?)?
+    /// What ⌫ and Return do on entry `index`.
+    var keysForEntry: ((Int) -> ItemRowKeys)?
+    private(set) var keyboard: LibraryListKeyboard!
     /// Top of each row (rows style), plus the total height at the end.
     private var offsets: [CGFloat] = [0]
 
     /// Screens of cells kept built above and below the visible area.
     static let overscan: CGFloat = 0.5
+    /// A list with a cap of its own builds every cell (the History card).
+    var buildsEveryCell = false
 
     init(identifier: String) {
         super.init(frame: .zero)
@@ -508,6 +520,8 @@ final class LibraryListView: NSScrollView {
         borderType = .noBorder
         self.identifier = NSUserInterfaceItemIdentifier(identifier)
         setAccessibilityIdentifier(identifier)
+        keyboard = LibraryListKeyboard(list: self, identifier: identifier)
+        content.addSubview(keyboard)
         contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification,
                                                object: contentView)
@@ -521,7 +535,7 @@ final class LibraryListView: NSScrollView {
 
     private var width: CGFloat { max(0, contentSize.width) }
 
-    private var columns: Int {
+    var columns: Int {
         switch style {
         case .rows: 1
         case .grid(let columns, _, _): max(1, columns)
@@ -559,19 +573,83 @@ final class LibraryListView: NSScrollView {
                 offsets.append(running)
             }
         }
-        cells.values.forEach { $0.removeFromSuperview() }
-        cells = [:]
+        dropCells()
         resizeDocument()
         if resetScroll { contentView.scroll(to: .zero) }
         reflectScrolledClipView(contentView)
+        keyboard.entriesDidChange()
         buildVisibleCells()
     }
 
     /// Rebuilds the cells in view (an entry changed).
     func refreshVisible() {
-        cells.values.forEach { $0.removeFromSuperview() }
-        cells = [:]
+        dropCells()
         buildVisibleCells()
+    }
+
+    /// Every cell is built again, but the one whose name is being typed over: what is typed stays.
+    private func dropCells() {
+        let typing = cells.values.first { ($0 as? LibraryRenamableEntry)?.rename.isActive == true }
+        for cell in cells.values where cell !== typing { cell.removeFromSuperview() }
+        cells = [:]
+        guard let typing else { return }
+        if let index = typingEntryID.flatMap(index(ofEntry:)) {
+            typing.frame = frame(forIndex: index)
+            cells[index] = typing
+        } else {
+            typing.removeFromSuperview()
+        }
+    }
+
+    // MARK: Entries
+
+    /// The entry whose name is being typed over.
+    private var typingEntryID: String?
+
+    func index(ofEntry id: String) -> Int? { (0..<count).first { entryID?($0) == id } }
+
+    /// The first entry from `index` on in steps of `step`, past headings.
+    func entry(from index: Int, by step: Int) -> Int? {
+        var index = index
+        while index >= 0, index < count {
+            if entryID?(index) != nil { return index }
+            index += step
+        }
+        return nil
+    }
+
+    /// Scrolls entry `index` into view and builds it.
+    func scrollToEntry(_ index: Int) {
+        var target = frame(forIndex: index)
+        // The first entry brings the heading above it along.
+        if entry(from: 0, by: 1) == index { target = target.union(NSRect(x: target.minX, y: 0, width: 1, height: 1)) }
+        content.scrollToVisible(target)
+        buildVisibleCells()
+    }
+
+    /// Types over the name of the entry `id` in its place. `done` gets nil for Escape. The keyboard then goes to the entry.
+    func beginRename(_ id: String, name: String, _ done: @escaping (String?) -> Void) {
+        guard let index = index(ofEntry: id) else { return }
+        scrollToEntry(index)
+        guard let cell = cells[index] as? LibraryRenamableEntry, !cell.rename.isActive else { return }
+        typingEntryID = id
+        cell.beginRename(name) { [weak self] typed in
+            let goesToEntry = self?.typingEntryID == id
+            self?.typingEntryID = nil
+            done(typed)
+            guard goesToEntry else { return }
+            // A turn later: a click or Tab that ended it has put the keyboard where it goes by then.
+            DispatchQueue.main.async {
+                guard let self, let window = self.window, window.firstResponder === window, let index = self.index(ofEntry: id) else { return }
+                self.keyboard.focus(on: index)
+            }
+        }
+    }
+
+    /// What is being typed is kept (another section, the drawer closes).
+    func endRename() {
+        typingEntryID = nil
+        for cell in cells.values { (cell as? LibraryRenamableEntry)?.rename.end(commit: true) }
     }
 
     private var documentHeight: CGFloat {
@@ -592,8 +670,7 @@ final class LibraryListView: NSScrollView {
         if abs(width - lastWidth) > 0.5 {
             lastWidth = width
             resizeDocument()
-            cells.values.forEach { $0.removeFromSuperview() }
-            cells = [:]
+            dropCells()
         }
         buildVisibleCells()
     }
@@ -601,6 +678,7 @@ final class LibraryListView: NSScrollView {
     /// Indices whose cells should exist: the visible rows plus half a screen each side.
     var wantedRange: Range<Int> {
         guard count > 0 else { return 0..<0 }
+        if buildsEveryCell { return 0..<count }
         let visible = contentView.bounds
         let margin = visible.height * Self.overscan
         let top = visible.minY - margin, bottom = visible.maxY + margin
@@ -627,7 +705,7 @@ final class LibraryListView: NSScrollView {
     private func buildVisibleCells() {
         guard let makeCell, width > 0 else { return }
         let wanted = wantedRange
-        for (index, cell) in cells where !wanted.contains(index) {
+        for (index, cell) in cells where !wanted.contains(index) && (cell as? LibraryRenamableEntry)?.rename.isActive != true {
             cell.removeFromSuperview()
             cells[index] = nil
         }
@@ -639,6 +717,7 @@ final class LibraryListView: NSScrollView {
             builtCellCount += 1
             onCellBuilt?(cell, index)
         }
+        keyboard.cellsDidChange()
     }
 
     /// The built cells, top to bottom (the drawer's row motion).
@@ -1080,7 +1159,7 @@ final class LibraryFaviconView: ScribbleDrawnView {
     }
 }
 
-/// A Note as a small card: its title in bold, its first line, and "Space · date". A × on the card deletes (two presses).
+/// A Note as a small card: its title in bold, its first line, and "Space · date". A × on the card deletes it, with Undo.
 final class LibraryNoteCardCell: PressableRowView {
     let titleLabel: NSTextField
     let snippetLabel: NSTextField
@@ -1088,7 +1167,8 @@ final class LibraryNoteCardCell: PressableRowView {
     let deleteButton: ScribbleIconButton
     var onPrimary: (() -> Void)?
     var onDelete: (() -> Void)?
-    var isArmed = false { didSet { needsDisplay = true } }
+    /// What a right-click shows.
+    var contextMenu: (() -> NSMenu?)?
 
     static let height: CGFloat = 86
 
@@ -1107,6 +1187,7 @@ final class LibraryNoteCardCell: PressableRowView {
         [titleLabel, snippetLabel, metaLabel].forEach { $0.lineBreakMode = .byTruncatingTail }
         deleteButton.target = self
         deleteButton.action = #selector(deletePressed)
+        deleteButton.removesAtOnce = true
         [titleLabel, snippetLabel, metaLabel, deleteButton].forEach(addSubview)
     }
 
@@ -1115,6 +1196,7 @@ final class LibraryNoteCardCell: PressableRowView {
     @objc private func deletePressed() { onDelete?() }
     override func passesClick(to view: NSView) -> Bool { view === deleteButton }
     override func activate(byPointer pointer: Bool) { onPrimary?() }
+    override func menu(for event: NSEvent) -> NSMenu? { contextMenu?() ?? super.menu(for: event) }
 
     override func layout() {
         super.layout()
@@ -1133,24 +1215,20 @@ final class LibraryNoteCardCell: PressableRowView {
         let face = NSRect(x: card.minX, y: card.minY, width: card.width - 3, height: card.height - 3)
         ScribbleCardPainter.drawCard(ctx, rect: face, seed: seed, dark: dark, radius: 9, offset: isHovering ? 3 : 0, face: .card,
                                      lineWidth: AereTheme.hairline * 1.2, wobble: 0.45)
-        if isArmed {
-            ctx.addPath(ScribblePen.roughRoundedRect(face.insetBy(dx: 1, dy: 1), radius: 9, seed: seed &+ 1, wobble: 0.4, outline: true).cgPath)
-            ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
-            ctx.setLineWidth(1.6)
-            ctx.strokePath()
-        }
     }
 }
 
-/// A Sketchbook as a tile: its drawing small, its name and "Space · date". A × on the tile deletes (two presses).
-final class LibrarySketchTile: PressableRowView {
+/// A Sketchbook as a tile: its drawing small, its name and "Space · date". A × on the tile deletes it, with Undo.
+final class LibrarySketchTile: PressableRowView, LibraryRenamableEntry {
     let thumb: EaselThumbView
     let titleLabel: NSTextField
     let metaLabel: NSTextField
     let deleteButton: ScribbleIconButton
     var onPrimary: (() -> Void)?
     var onDelete: (() -> Void)?
-    var isArmed = false { didSet { needsDisplay = true } }
+    /// What a right-click shows.
+    var contextMenu: (() -> NSMenu?)?
+    let rename = SidebarRowRename()
 
     static let height: CGFloat = 150
 
@@ -1168,14 +1246,25 @@ final class LibrarySketchTile: PressableRowView {
         [titleLabel, metaLabel].forEach { $0.lineBreakMode = .byTruncatingTail }
         deleteButton.target = self
         deleteButton.action = #selector(deletePressed)
+        deleteButton.removesAtOnce = true
         [thumb, titleLabel, metaLabel, deleteButton].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     @objc private func deletePressed() { onDelete?() }
-    override func passesClick(to view: NSView) -> Bool { view === deleteButton }
-    override func activate(byPointer pointer: Bool) { onPrimary?() }
+    override func passesClick(to view: NSView) -> Bool { view === deleteButton || rename.takes(view) }
+    override func activate(byPointer pointer: Bool) { if !rename.isActive { onPrimary?() } }
+    override func menu(for event: NSEvent) -> NSMenu? { contextMenu?() ?? super.menu(for: event) }
+
+    func beginRename(_ name: String, _ done: @escaping (String?) -> Void) {
+        rename.begin(on: self, name: name, placeholder: "Name", covering: [titleLabel, metaLabel], done)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        rename.rowWillMove(to: newWindow)
+    }
 
     override func layout() {
         super.layout()
@@ -1183,32 +1272,30 @@ final class LibrarySketchTile: PressableRowView {
         deleteButton.frame = NSRect(x: bounds.width - 36, y: 8, width: 28, height: 28)
         titleLabel.frame = NSRect(x: 8, y: thumb.frame.maxY + 6, width: bounds.width - 16, height: 17)
         metaLabel.frame = NSRect(x: 8, y: thumb.frame.maxY + 24, width: bounds.width - 16, height: 15)
+        rename.box?.frame = NSRect(x: 4, y: thumb.frame.maxY + 6, width: bounds.width - 8, height: 28)
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard isHovering || isArmed, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard isHovering, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let shape = ScribblePen.roughRoundedRect(bounds.insetBy(dx: 1, dy: 1), radius: 9,
                                                  seed: AereTheme.seed(for: identifier?.rawValue ?? "sketchTile"),
-                                                 wobble: 0.5, outline: isArmed).cgPath
+                                                 wobble: 0.5, outline: false).cgPath
         ctx.addPath(shape)
-        if isArmed {
-            ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
-            ctx.setLineWidth(1.6)
-            ctx.strokePath()
-        } else {
-            ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.3)!)
-            ctx.fillPath()
-        }
+        ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.3)!)
+        ctx.fillPath()
     }
 }
 
 /// One capture in the grid: its thumbnail and its title or date. A press selects it (the detail pane shows it larger).
-final class LibraryCaptureCell: PressableRowView {
+final class LibraryCaptureCell: PressableRowView, LibraryRenamableEntry {
     let picture: LibraryPictureView
     private let caption: NSTextField
     var isSelected = false { didSet { needsDisplay = true } }
     var onSelect: (() -> Void)?
+    /// What a right-click shows.
+    var contextMenu: (() -> NSMenu?)?
+    let rename = SidebarRowRename()
 
     static let height: CGFloat = 104
 
@@ -1230,12 +1317,24 @@ final class LibraryCaptureCell: PressableRowView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    override func activate(byPointer pointer: Bool) { onSelect?() }
+    override func passesClick(to view: NSView) -> Bool { rename.takes(view) }
+    override func activate(byPointer pointer: Bool) { if !rename.isActive { onSelect?() } }
+    override func menu(for event: NSEvent) -> NSMenu? { contextMenu?() ?? super.menu(for: event) }
+
+    func beginRename(_ name: String, _ done: @escaping (String?) -> Void) {
+        rename.begin(on: self, name: name, placeholder: "Name", covering: [caption], done)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        rename.rowWillMove(to: newWindow)
+    }
 
     override func layout() {
         super.layout()
         picture.frame = NSRect(x: 4, y: 4, width: bounds.width - 8, height: bounds.height - 32)
         caption.frame = NSRect(x: 6, y: bounds.height - 24, width: bounds.width - 12, height: 16)
+        rename.box?.frame = NSRect(x: 2, y: bounds.height - 30, width: bounds.width - 4, height: 28)
     }
 
     override func draw(_ dirtyRect: NSRect) {

@@ -127,6 +127,8 @@ struct DeletedItem: Equatable {
     var leftOutAgentTabs = false
     /// What the sidebar called it (a tab's own name, not its page's title).
     var title: String
+    /// The feeds of the Feed Folders in it.
+    var feeds: [LiveFolderBackup] = []
 
     var id: UUID { rows[0].record.id }
     var kind: SidebarItemKind { rows[0].record.kind }

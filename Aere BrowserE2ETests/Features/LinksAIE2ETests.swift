@@ -479,6 +479,45 @@ final class LinksAIE2ETests: AereE2ETestCase {
         }
     }
 
+    /// (Managing things) Settings ▸ AI says how many pages the history index has and deletes it; History stays.
+    func testDeleteHistoryIndexInSettings() async throws {
+        resetLinksAI()
+        fixtureServer.clearRequests()
+        _ = hiStart()
+        try await seed(sample)
+        AereSettings.shared.setSelectedSettingsTab("ai")
+        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.size(for: "ai")))
+        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.animationBehavior = .none
+        window.contentView = view
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        view.layoutSubtreeIfNeeded()
+        let count = try XCTUnwrap(driver.findView(identifier: "aere.settings.ai.historyIndexCount", in: window) as? NSTextField)
+        let counted = await waitUntil { !count.isHidden && count.stringValue == "3 pages can be found by meaning." }
+        XCTAssertTrue(counted, count.stringValue)
+        view.layoutSubtreeIfNeeded()
+        saveSnapshot(window: window, "settings-ai-history-index")
+        XCTAssertTrue(driver.pressElement(identifier: "aere.settings.ai.deleteHistoryIndex", in: window))
+        let untouched = try await vectors()
+        XCTAssertEqual(untouched, 3, "It asks first")
+        try XCTUnwrap(ItemDeleteConfirm.last).confirm()
+        let store = try store
+        let gone = await waitUntilAsync { await store.pageVectorCount() == 0 }
+        XCTAssertTrue(gone)
+        let hidden = await waitUntil { count.isHidden }
+        XCTAssertTrue(hidden)
+        let pages = await store.historyCount(profileID: try profileID)
+        XCTAssertEqual(pages, 3, "History stays")
+        let hits = await (try index()).search(profileID: try profileID, text: "bike paths", limit: 3)
+        XCTAssertTrue(hits.isEmpty)
+        // What is visited from now on is indexed again.
+        try await seed([("/new", "New page")])
+        let again = try await waitForVectors(1)
+        XCTAssertTrue(again)
+    }
+
     /// Every visit is indexed by title and address words only, page text only after the dwell and with the switch, the battery rule blocks page text but not titles.
     ///
     /// Merged from: HistoryIndexSmokeE2ETests.testEveryVisitIsIndexedByTitleAndAddressWordsOnly, HistoryIndexSmokeE2ETests.testPageTextOnlyAfterTheDwellAndOnlyWithTheSwitch, HistoryIndexSmokeE2ETests.testBatteryRuleBlocksPageTextButNotTitles.

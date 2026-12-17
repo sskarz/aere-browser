@@ -649,8 +649,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
     }
 
-    /// A page that may go, as it was when it said so. It is asked again when another question of its came on screen since (one
-    /// that hung wakes up) or the person typed in it. (Questions nobody saw don't count: two slow pages would go on forever.)
+    /// A page that may go, as it was when it said so. It is asked again when the person typed in it since, or when another
+    /// question of its came on screen (one that hung wakes up) and the answer wasn't Leave. (Questions nobody saw don't count:
+    /// two slow pages would go on forever.)
     private struct AskedTab {
         let tab: WebKitTab
         let questions: Int
@@ -661,7 +662,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             questions = tab.leaveQuestionsShown
         }
 
-        var isSettled: Bool { tab.leaveQuestionsShown == questions && ((tab.webView as? AereWebView)?.lastUserInputAt ?? 0) <= at }
+        var isSettled: Bool {
+            let shown = tab.leaveQuestionsShown, left = tab.lastLeave.flatMap { $0.question == shown ? $0.at : nil }
+            guard shown == questions || left != nil else { return false }
+            return ((tab.webView as? AereWebView)?.lastUserInputAt ?? 0) <= max(at, left ?? at)
+        }
     }
 
     /// What a folder holds, without a feed's rows: those come and go by themselves.
@@ -1068,10 +1073,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     func refreshDownloadActivity() {
         let all = engine.downloads.items
         let listed = all.filter { listsDownload($0) }
+        seenDownloadIDs.formUnion(all.lazy.filter(\.isFromEarlier).map(\.id))
         let activity = DownloadActivity.summarize(listed, seenIDs: seenDownloadIDs)
         // (2026-12-11) Downloads new to this window: the listed ones are announced (flight + tag). Those of another
         // profile are only remembered, so a later switch to that profile's Space announces nothing.
-        let fresh = all.filter { !announcedDownloadIDs.contains($0.id) }
+        let fresh = all.filter { !announcedDownloadIDs.contains($0.id) && !$0.isFromEarlier }
         announcedDownloadIDs.formUnion(fresh.map(\.id))
         let started = downloadAnnouncementsPrimed
             ? fresh.filter { listsDownload($0) && ($0.status == .inProgress || $0.status == .finished) } : []
@@ -1995,6 +2001,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .newProfile: showNewProfile()
         case .showDownloads: showDownloads()
         case .showArchivedTabs: showArchiveDrawer()
+        case .showReadingList: showLibrary(section: .readingList)
+        case .showAllHighlights: showLibrary(section: .highlights)
         case .switchProfile: showProfileSwitcher()
         case .newSpace: showSpaceEditor(editing: nil)
         case .goToSidebar: goToSidebar()
@@ -2840,10 +2848,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             _ = self.openTab(url: hit.url)
             self.focusSelectedContent()
         }
-        card.onDelete = { [weak self, weak card] hit in
-            guard let self else { return }
-            card?.remove(hit)
-            Task { await self.workspace.deleteHistory(profileID: profileID, urls: [hit.url]) }
+        let delete: (HistoryHit, Bool) -> Void = { [weak self, weak card] hit, wholeSite in
+            self?.deleteFromHistory(hit, profileID: profileID, wholeSite: wholeSite,
+                                    leave: { isDeleted, _ in card?.remove(where: isDeleted) }, changed: { card?.showDeletedAgain() })
+        }
+        card.onDelete = { delete($0, false) }
+        card.onDeleteSite = { delete($0, true) }
+        card.onCopyLink = { hit in
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(hit.url.absoluteString, forType: .string)
         }
         card.onClear = { [weak self] in self?.showClearBrowsingData(returnToHistory: true) }
         let meaningAvailable = !workspace.isIncognito && AereSettings.shared.aiFeatureEnabled(.historySearch) && workspace.historyIndex != nil

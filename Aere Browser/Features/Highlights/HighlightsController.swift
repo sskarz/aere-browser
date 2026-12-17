@@ -52,6 +52,8 @@ final class HighlightsController: AerePageFeature {
     private var pages: [PageID: [HighlightRecord]] = [:]
     private var loading: [PageID: Task<[HighlightRecord], Never>] = [:]
     private(set) var tabStates: [UUID: TabState] = [:]
+    /// Counts the changes to any highlight (observers also hear about every page that loads).
+    private(set) var revision = 0
     private var observers: [UUID: () -> Void] = [:]
 
     /// Refusals shown to the user (tests read the last one).
@@ -202,6 +204,7 @@ final class HighlightsController: AerePageFeature {
         pages[page] = list
         if profile.isIncognito { incognitoProfiles.insert(profile.id) }
         store(for: profile)?.saveHighlight(record)
+        revision += 1
         pushToTabs(page)
         notify()
         return true
@@ -220,7 +223,19 @@ final class HighlightsController: AerePageFeature {
         if !incognitoProfiles.contains(record.profileID) {
             (storeOverride ?? AereAppController.shared.workspace?.store)?.saveHighlight(cleaned)
         }
+        revision += 1
         if colourChanged { pushToTabs(page) }
+        notify()
+    }
+
+    /// The same for a highlight that may be known only from the store (its page isn't loaded). One that was removed meanwhile
+    /// stays removed, and a private window's never gets into the store.
+    func updateStored(_ record: HighlightRecord) {
+        if pages[page(of: record)] != nil { return update(record) }
+        guard !incognitoProfiles.contains(record.profileID) else { return }
+        (storeOverride ?? AereAppController.shared.workspace?.store)?
+            .updateHighlight(id: record.id, color: record.color, note: Self.cleanNote(record.note))
+        revision += 1
         notify()
     }
 
@@ -235,6 +250,7 @@ final class HighlightsController: AerePageFeature {
             state.missing.remove(record.id)
             if state.contextID == record.id { state.contextID = nil }
         }
+        revision += 1
         pushToTabs(page)
         notify()
     }
@@ -249,6 +265,7 @@ final class HighlightsController: AerePageFeature {
             pages[page] = ((pages[page] ?? []) + [record]).sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
             pushToTabs(page)
         }
+        revision += 1
         notify()
     }
 
@@ -258,6 +275,7 @@ final class HighlightsController: AerePageFeature {
             remove(record)
         } else {
             (storeOverride ?? AereAppController.shared.workspace?.store)?.deleteHighlight(id: record.id)
+            revision += 1
             notify()
         }
     }

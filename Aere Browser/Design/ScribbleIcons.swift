@@ -50,6 +50,8 @@ nonisolated enum ScribbleGlyph: String {
     // (2026-12-14, Library drawer) The footer's Library button (three book spines on a shelf, the third leaning), a
     // Sketchbook (an easel with a squiggle on its board) and Captures (four corner brackets round a circle).
     case library, sketchbook, captures
+    // (Managing things) The Library's Reading List (a pair of glasses) and Highlights (a marker over the line it drew).
+    case glasses, marker
     // (2026-12-16, project page) Put back beside the chat: two arrows pointing at each other (`expand` points out).
     case collapse
     // ⋯, a thread's menu: three dots.
@@ -638,6 +640,34 @@ nonisolated enum ScribbleGlyph: String {
                 points.append(CGPoint(x: box.midX + cos(a) * radius * k, y: box.midY + sin(a) * radius * k))
             }
             path.addPath(ScribblePen.curve(through: points).cgPath)
+        case .glasses:
+            let s = min(r.width, r.height)
+            let radius = s * 0.16, y = r.midY + s * 0.08
+            for side in [-1.0, 1.0] as [CGFloat] {
+                let center = CGPoint(x: r.midX + side * s * 0.22, y: y)
+                var points: [CGPoint] = []
+                for i in 0...24 {
+                    let a = CGFloat(i) / 24 * 2 * .pi
+                    let k = 1 + CGFloat(ScribbleNoise.wobble(Double(a), seed: seed &+ Int(side))) * 0.05
+                    points.append(CGPoint(x: center.x + cos(a) * radius * k, y: center.y + sin(a) * radius * k))
+                }
+                path.addPath(ScribblePen.curve(through: points).cgPath)
+                ScribblePen.stroke(path, CGPoint(x: center.x + side * radius, y: y - s * 0.02),
+                                   CGPoint(x: center.x + side * s * 0.1, y: y - s * 0.26), seed: seed &+ 3 &+ Int(side), wobble: 0.15)
+            }
+            path.move(to: CGPoint(x: r.midX - s * 0.06, y: y - s * 0.02))
+            path.addQuadCurve(to: CGPoint(x: r.midX + s * 0.06, y: y - s * 0.02), control: CGPoint(x: r.midX, y: y - s * 0.09))
+        case .marker:
+            let s = min(r.width, r.height)
+            // The marker, leaning right, its tip on the line.
+            let body = [CGPoint(x: -0.1, y: 0.02), CGPoint(x: 0.16, y: -0.34), CGPoint(x: 0.32, y: -0.22), CGPoint(x: 0.06, y: 0.14),
+                        CGPoint(x: -0.1, y: 0.02)].map { CGPoint(x: r.midX + $0.x * s, y: r.midY + $0.y * s) }
+            for (i, (a, b)) in zip(body, body.dropFirst()).enumerated() { ScribblePen.stroke(path, a, b, seed: seed &+ i, wobble: 0.2) }
+            path.move(to: body[0])
+            path.addLine(to: CGPoint(x: r.midX - s * 0.14, y: r.midY + s * 0.2))
+            path.addLine(to: body[3])
+            ScribblePen.stroke(path, CGPoint(x: r.midX - s * 0.34, y: r.midY + s * 0.32), CGPoint(x: r.midX + s * 0.3, y: r.midY + s * 0.32),
+                               seed: seed &+ 7)
         case .clock:
             let s = min(r.width, r.height)
             let center = CGPoint(x: r.midX, y: r.midY)
