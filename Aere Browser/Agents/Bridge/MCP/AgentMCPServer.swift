@@ -34,20 +34,17 @@ final class AgentMCPServer {
 
     /// (Context budget, 2026-12-15) Every tool this connection offers: the browser's, then the project's (a project chat) and the
     /// artifact tools (any Agent pane chat).
-    static func toolDefinitions(for paneSession: AgentSessionID?, commandLine: Bool? = nil) -> [[String: Any]] {
+    static func toolDefinitions(for paneSession: AgentSessionID?) -> [[String: Any]] {
         // (Project memory, part 3) The background tidy gets only its own three tools: no browser, no artifacts.
         if ProjectMemoryTidy.isTidy(paneSession) { return ProjectMCPTools.definitions(for: paneSession) }
-        // (Lean agent tools, step 3) A chat on the command line gets the browser from its skill, not here.
-        let browser = (commandLine ?? AgentToolRoute.usesCommandLine(paneSession)) ? [] : AgentMCPTools.definitions()
-        return browser + ProjectMCPTools.definitions(for: paneSession) + ArtifactMCPTools.definitions(for: paneSession)
+        return AgentMCPTools.definitions() + ProjectMCPTools.definitions(for: paneSession) + ArtifactMCPTools.definitions(for: paneSession)
     }
 
     /// `instructions`, with a project chat's role after it (`ProjectMCPTools.roleInstructions`).
-    static func instructions(for paneSession: AgentSessionID?, commandLine: Bool? = nil) -> String {
+    static func instructions(for paneSession: AgentSessionID?) -> String {
         if ProjectMemoryTidy.isTidy(paneSession) { return ProjectMemoryTidy.role }
-        let base = (commandLine ?? AgentToolRoute.usesCommandLine(paneSession)) ? AgentToolRoute.commandLineInstructions : instructions
-        guard let role = ProjectMCPTools.roleInstructions(for: paneSession) else { return base }
-        return base + "\n\n" + role
+        guard let role = ProjectMCPTools.roleInstructions(for: paneSession) else { return instructions }
+        return instructions + "\n\n" + role
     }
 
     static var serverVersion: String {
@@ -87,21 +84,10 @@ final class AgentMCPServer {
     /// `tools/list` requests answered (tests: harnesses list once).
     private(set) var toolListCount = 0
 
-    /// (Lean agent tools, step 3) Whether this connection's chat drives the browser through the command line: worked
-    /// out once Aere knows the chat, then kept, so the instructions and the tool list always agree.
-    private var commandLineRoute: Bool?
-
-    private func usesCommandLine() -> Bool {
-        if let commandLineRoute { return commandLineRoute }
-        let answer = AgentToolRoute.usesCommandLine(paneSessionID)
-        if paneSessionID.map({ ProjectSpaces.chat(withSession: $0) != nil }) == true { commandLineRoute = answer }
-        return answer
-    }
-
     private func listedTools() -> [[String: Any]] {
         toolListCount += 1
         if let offeredTools { return offeredTools }
-        let tools = Self.toolDefinitions(for: paneSessionID, commandLine: usesCommandLine())
+        let tools = Self.toolDefinitions(for: paneSessionID)
         // A pane chat's list is kept once Aere knows the chat (before that, its project tools can't be known yet).
         if paneSessionID.map({ ProjectSpaces.chat(withSession: $0) != nil || ProjectMemoryTidy.isTidy($0) }) ?? true { offeredTools = tools }
         return tools
@@ -224,7 +210,7 @@ final class AgentMCPServer {
             "protocolVersion": version,
             "capabilities": ["tools": ["listChanged": false], "resources": [:] as [String: Any]],
             "serverInfo": ["name": "aere", "version": Self.serverVersion],
-            "instructions": Self.instructions(for: paneSessionID, commandLine: usesCommandLine()),
+            "instructions": Self.instructions(for: paneSessionID),
         ])
         startConsent()
     }
