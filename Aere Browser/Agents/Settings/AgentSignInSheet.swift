@@ -342,6 +342,7 @@ final class AgentSignInSheetController: NSObject {
         do {
             try command.start()
         } catch {
+            self.command = nil
             stage = .failed("\(agentName)'s sign-in couldn't start. Try again.")
             return
         }
@@ -449,7 +450,15 @@ final class AgentSignInSheetController: NSObject {
         if let command {
             waiting.hint = "Checking the code…"   // then the agent's own answer, when it keeps waiting
             stage = .waiting(waiting)
-            if !command.send(code: text) { stage = .failed("\(agentName)'s sign-in stopped before the code arrived. Try again.") }
+            // (Nightly review) Never on the main actor: the pipe write blocks while the program doesn't read its stdin
+            // (`AgentChatProcess.queueWrite`), and only `stop` from here could end that. A cancel ends the program, and
+            // the write with it.
+            codeTask?.cancel()
+            codeTask = Task { [weak self] in
+                let sent = await Task.detached { command.send(code: text) }.value
+                guard !sent, let self, self.command === command, case .waiting = self.stage else { return }
+                self.stage = .failed("\(self.agentName)'s sign-in stopped before the code arrived. Try again.")
+            }
             return
         }
         if let server = openCode, let attempt = openCodeAttempt {
