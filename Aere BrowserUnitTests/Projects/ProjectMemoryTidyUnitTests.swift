@@ -217,12 +217,15 @@ final class ProjectMemoryTidyUnitTests: AereUnitTestCase {
         }
         ProjectMemoryTidy.agentOverride = { run in
             _ = await self.call(run, "memory", ["command": "delete", "path": "/memories/prefs.md"])
-            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
+            let neverEnds = AsyncStream(Void.self) { _ in }
+            for await _ in neverEnds {}   // until the tidy is stopped: the stream ends on cancellation
             return true
         }
         let result4 = await ProjectMemoryTidy.tidyNow(project.id)
         XCTAssertNil(result4)
-        try await Task.sleep(for: .milliseconds(100))
+        let staged = ProjectMemoryTidyStore.stagedFolder(tidyFolder).appendingPathComponent("prefs.md").path
+        let deletedInStaged = await waitUntil { !FileManager.default.fileExists(atPath: staged) }
+        XCTAssertTrue(deletedInStaged, "the tidy's agent got as far as its delete")
         ProjectMemoryTidy.stop(why: "the Mac went to sleep")
         await ProjectMemoryTidy.current?.task?.value
 
