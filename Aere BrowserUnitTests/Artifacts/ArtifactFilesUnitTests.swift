@@ -116,6 +116,47 @@ final class ArtifactFilesUnitTests: AereUnitTestCase {
         for bad in ["", "/etc/passwd", "../x", "a/../../x", "a//b", "./a", "a\\b"] { XCTAssertFalse(ArtifactFiles.isSafeRelative(bad), bad) }
     }
 
+    /// (2026-12-16) The launch sweep takes what a crash left, never a save being written (its folder vanished mid-write:
+    /// "Aere couldn't save index.html"), nor a recent folder another process may be writing.
+    func testTheLaunchSweepNeverTakesASaveInProgress() throws {
+        let base = ArtifactFiles.root(storage: scratch)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        func incoming(_ name: String, age: TimeInterval) throws -> URL {
+            let url = base.appendingPathComponent(".incoming-\(name)", isDirectory: true)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-age)], ofItemAtPath: url.path)
+            return url
+        }
+        let leftover = try incoming("crash", age: ArtifactFiles.leftoverAge + 60)
+        let recent = try incoming("other-process", age: 5)
+        ArtifactFiles.sweepIncoming(storage: scratch)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: leftover.path), "a crash's leftover goes")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: recent.path), "a folder written moments ago stays")
+
+        // Saves racing the sweep: every one lands, whole.
+        let ids = (0..<40).map { _ in UUID() }
+        let payload = ArtifactPayload(files: ["index.html": Data("<p>saved</p>".utf8), "a/b.css": Data("p{}".utf8)], entry: "index.html")
+        let failures = Self.raceSavesAgainstSweeps(payload, ids: ids, storage: scratch)
+        XCTAssertEqual(failures, [], "no save lost its folder to the sweep")
+        for id in ids { XCTAssertEqual(ArtifactFiles.text(id, version: 1, file: "index.html", storage: scratch), "<p>saved</p>") }
+    }
+
+    /// Saves and sweeps (as if every folder were old) at once, off the main thread; the errors the saves threw.
+    nonisolated private static func raceSavesAgainstSweeps(_ payload: ArtifactPayload, ids: [UUID], storage: URL) -> [String] {
+        let failures = NSLock()
+        nonisolated(unsafe) var errors: [String] = []
+        DispatchQueue.concurrentPerform(iterations: ids.count * 2) { n in
+            if n % 2 == 0 {
+                do { try ArtifactFiles.write(payload, artifactID: ids[n / 2], version: 1, storage: storage) } catch {
+                    failures.withLock { errors.append("\(error)") }
+                }
+            } else {
+                ArtifactFiles.sweepIncoming(storage: storage, now: Date().addingTimeInterval(ArtifactFiles.leftoverAge * 2))
+            }
+        }
+        return errors
+    }
+
     func testVersionWriteIsWholeAndHashIsStable() throws {
         let id = UUID()
         let payload = ArtifactPayload(files: ["index.html": Data("<p>1</p>".utf8), "css/a.css": Data("p{}".utf8)], entry: "index.html")
