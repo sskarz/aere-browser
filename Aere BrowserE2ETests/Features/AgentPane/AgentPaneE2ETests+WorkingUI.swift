@@ -247,9 +247,9 @@ extension AgentPaneE2ETests {
         let actNavigate = AgentChatToolCall(id: "13b", title: "MCP Tool browser_act", kind: "execute", status: .pending,
                                             detail: #"{"Arguments":{"command":"navigate https://example.com"},"ServerName":"aere","ToolName":"browser_act"}"#)
         XCTAssertEqual(AgentPanePermissionText.present(actNavigate, agentName: "Antigravity").title, "Antigravity wants to open a page in Aere")
-        let script = AgentChatToolCall(id: "14", title: "aere: browser_script", kind: "other", status: .pending,
+        let browserScript = AgentChatToolCall(id: "14", title: "aere: browser_script", kind: "other", status: .pending,
                                        detail: #"{"code":"aere.navigate(\"https://example.com\");\nconst t = aere.read();\naere.click(\"b3\");\nreturn t.length"}"#)
-        let shownScript = AgentPanePermissionText.present(script, agentName: "Claude Code")
+        let shownScript = AgentPanePermissionText.present(browserScript, agentName: "Claude Code")
         XCTAssertEqual(shownScript.title, "Claude Code wants to run a 3-step script in Aere")
         XCTAssertTrue(shownScript.detail.hasPrefix(#"aere.navigate("https://example.com");"#), shownScript.detail)
         XCTAssertFalse(shownScript.isProse)
