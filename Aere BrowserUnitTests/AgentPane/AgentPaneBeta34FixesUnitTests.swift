@@ -29,6 +29,10 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
         // The coordinator chat's Needs you line says the same in words.
         XCTAssertEqual(AgentPanePermissionText.aereSummary(call),
                        "Wants to report back to the coordinator and finish: Fixed the export button; PR 12 is open.")
+        // The threads panel's line says it in words too, not "MCP Tool report".
+        XCTAssertEqual(AgentPaneChatStatus.needsYouWhat(call), "Report back to the coordinator and finish")
+        XCTAssertEqual(AgentPaneChatStatus.needsYouWhat(AgentChatToolCall(id: "x", title: "Run npm test?", kind: "execute",
+                                                                         status: .pending, detail: "npm test")), "Run npm test?")
         // An argument the tool doesn't take still isn't Aere's (shown as it is).
         let odd = AgentChatToolCall(id: "r3", title: "MCP Tool report", kind: "execute", status: .pending,
                                     detail: #"{"Arguments":{"text":"x","command":"rm -rf ~"},"ServerName":"aere","ToolName":"report"}"#)

@@ -35,6 +35,18 @@ struct AgentPaneChatStatus: Equatable {
 
     var word: String { kind.rawValue }
 
+    /// What a waiting question asks, in a few words: the tool call's title ("Run npm test?"), or for one of Aere's own
+    /// tools its sentence ("Report back to the coordinator", not Antigravity's "MCP Tool report"). (Beta 34 fix)
+    @MainActor
+    static func needsYouWhat(_ call: AgentChatToolCall) -> String {
+        if AgentPanePermissionText.aereTool(call) != nil {
+            var what = AgentPanePermissionText.present(call, agentName: "").title.trimmingCharacters(in: .whitespaces)
+            if what.hasPrefix("wants to ") { what.removeFirst("wants to ".count) }
+            if !what.isEmpty { return AgentAttentionCaption.singleLine(what.prefix(1).uppercased() + what.dropFirst(), limit: 50) }
+        }
+        return AgentAttentionCaption.singleLine(call.title, limit: 50)
+    }
+
     @MainActor
     static func of(_ chat: AgentPaneChat, needsYou: Bool, now: Date = Date()) -> AgentPaneChatStatus {
         switch chat.phase {
@@ -43,7 +55,7 @@ struct AgentPaneChatStatus: Equatable {
         case .ready where chat.pendingPermission != nil, .resting where chat.pendingPermission != nil:
             // (Decision cards) A question Aere asked for the agent (`ask_person`) waits between turns.
             let question = chat.pendingPermission!
-            return AgentPaneChatStatus(kind: .needsYou, line: "Needs you · " + AgentAttentionCaption.singleLine(question.toolCall.title, limit: 50))
+            return AgentPaneChatStatus(kind: .needsYou, line: "Needs you · " + needsYouWhat(question.toolCall))
         case .ready where chat.isWorkingInBackground:
             return AgentPaneChatStatus(kind: .working, line: "Working in the background")
         case .ready:
@@ -54,7 +66,7 @@ struct AgentPaneChatStatus: Equatable {
             return AgentPaneChatStatus(kind: .waiting, line: why + place)
         case .running:
             if let question = chat.pendingPermission {
-                return AgentPaneChatStatus(kind: .needsYou, line: "Needs you · " + AgentAttentionCaption.singleLine(question.toolCall.title, limit: 50))
+                return AgentPaneChatStatus(kind: .needsYou, line: "Needs you · " + needsYouWhat(question.toolCall))
             }
             if needsYou { return AgentPaneChatStatus(kind: .needsYou, line: "Needs you") }
             let minutes = chat.turnStartedAt.map { max(0, Int(now.timeIntervalSince($0) / 60)) } ?? 0
