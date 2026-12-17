@@ -60,6 +60,9 @@ Status: H = can't be done at all, M = possible but inconsistent, L = polish. Eac
 | Archive Tab | Not on the ⇧⌘T stack (`WindowTabs.swift:180`) | Done | On the stack; it comes back selected, in its Today folder (`ClosedItem.archivedTab`) |
 | Highlights in a Paper Plane | Edit Highlight… and Show Highlights… are on the right-click menu and do nothing (`HighlightsController.decoratePageMenu`); a Dock web app's window too | Done | Left out of that menu: the card and the list open in a browser window. Remove Highlight… stays, and asks first |
 
+Left: two windows show the same tabs and the one whose Delete is asking closes before the page has answered: "Leave this
+page?" can still come up in the other window. Nothing is deleted, whatever the answer.
+
 ## Library (PR 3)
 
 | Item | Gap | St | Where / fix |

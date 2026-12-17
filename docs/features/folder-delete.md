@@ -31,7 +31,9 @@ contents up to the folder's parent, so a Tidy Tabs folder's tabs stayed behind a
   `LeavePageGate`); Stay on any of them keeps the whole folder. Delete Tab on a pinned tab or a favorite asks the same way.
 - A feed's rows have no Delete Tab: the feed would bring them back at its next refresh.
 - A change made while it asks ends the Delete and keeps everything: the item was moved or unpinned, something was put in the
-  folder, a page closed some other way (`LeaveAnswer.gone`), the window closed. Archive Tab asks as well.
+  folder, a page closed some other way (`LeaveAnswer.gone`), the window closed. A notice says "“Trips” changed, so it was
+  kept." (A feed's own new rows don't count.) A page that asks once more after its Leave, or was typed in since, is asked
+  again. Archive Tab asks as well.
 - Its Space is gone: a pinned tab, note or Sketchbook comes back (Undo, ⇧⌘T) in the Space in front, or, when that is another
   profile's, in a Space of its own profile, and a notice says which (`WindowTabs.undoDelete`). Without a Space of its profile
   it stays in Tabs put away, and the notice says so. A folder doesn't come back then: its pinned tabs, notes and Sketchbooks

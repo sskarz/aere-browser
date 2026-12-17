@@ -128,6 +128,18 @@ final class TouchUpsE2ETests: AereE2ETestCase {
         XCTAssertEqual((browser.rootView.overlay?.card as? TouchUpsCard)?.rows.isEmpty, true)
         XCTAssertNil(library.boost(origin: record.origin, profileID: record.profileID))
 
+        // Typed in one box, deleted elsewhere: the other box's old text doesn't come back with it.
+        library.save(origin: record.origin, profileID: record.profileID, css: "h1 { color: red; }", js: "let old = 1")
+        browser.dismissOverlay()
+        browser.run(.boosts)
+        let open = try XCTUnwrap(browser.rootView.overlay?.card as? BoostsCard)
+        open.cssBox.text = "h1 { color: blue; }"
+        library.delete(try XCTUnwrap(library.boost(origin: record.origin, profileID: record.profileID)).id)
+        XCTAssertTrue(driver.pressElement(identifier: "aere.boostsAllButton", in: window))
+        let saved = library.boost(origin: record.origin, profileID: record.profileID)
+        XCTAssertEqual(saved?.css, "h1 { color: blue; }")
+        XCTAssertEqual(saved?.js, "")
+
         // Zap leaves a Touch-up that is off, off.
         library.save(origin: record.origin, profileID: record.profileID, css: "h1 { color: red; }", js: "", isEnabled: false)
         XCTAssertFalse(library.addZapRule("#ad", origin: record.origin, profileID: record.profileID).isEnabled)

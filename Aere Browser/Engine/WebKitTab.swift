@@ -141,7 +141,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// A `_tryClose` WebKit hasn't answered yet: its `webViewDidClose` is that answer, never the page's window.close(),
     /// even when the request already ended (timed out, or answered by "Leave").
     var awaitingTryClose = false
-    /// Close requests the page had to answer, and "Leave this page?" questions WebKit asked (tests).
+    /// Close requests the page had to answer (tests), and "Leave this page?" questions WebKit asked (a Delete sees by it that
+    /// a page asked again).
     var closeRequestsAsked = 0
     var beforeUnloadAsks = 0
     /// Questions let through without asking because nobody pressed or typed in the page (tests).

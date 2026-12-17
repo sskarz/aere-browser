@@ -610,8 +610,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         // Its page goes as with ⌘W, so it is asked as ⌘W does.
         guard let tab = item.tab as? WebKitTab, !LeavePageGate.tabsThatMayAsk([tab]).isEmpty else { return archiveNow() }
-        LeavePageGate.askToDelete([(tab, { [weak self] in _ = self?.reveal(itemID: id) })], while: { [weak self] in self?.isClosingWindow == false }) {
-            if $0 == .leave { archiveNow() }
+        tabsAskedToDelete = [WeakTab(tab: tab)]
+        LeavePageGate.askToDelete([(tab, { [weak self] in _ = self?.reveal(itemID: id) })],
+                                  while: { [weak self] in self?.isClosingWindow == false }) { [weak self] answer in
+            self?.tabsAskedToDelete = []
+            if answer == .leave { archiveNow() }
         }
     }
 
@@ -625,22 +628,52 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// put in the folder, a page closed some other way, the window closed.
     func deleteItem(_ id: UUID) {
         guard let item = workspace.items[id], canDelete(item) else { return }
-        askThenDelete(id, at: place(of: item), holding: Set(workspace.itemsInside(folder: id).map(\.id)), asked: [])
+        askThenDelete(id, at: place(of: item), holding: contents(of: id), asked: [])
     }
 
-    private func askThenDelete(_ id: UUID, at asking: [AnyHashable], holding contents: Set<UUID>, asked: [WebKitTab]) {
-        guard !isClosingWindow, let item = workspace.items[id], canDelete(item), place(of: item) == asking else { return }
-        let inside = workspace.itemsInside(folder: id)
-        guard contents.isSuperset(of: inside.map(\.id)) else { return }
-        // (Read again after each round: a tab in the folder may have loaded its page meanwhile.)
-        let tabs = LeavePageGate.tabsThatMayAsk(([item] + inside).compactMap { $0.tab as? WebKitTab })
-            .filter { tab in !asked.contains { $0 === tab } }
-        guard !tabs.isEmpty else { return deleteNow(id) }
-        tabsAskedToDelete = tabs.map { WeakTab(tab: $0) }
-        LeavePageGate.askToDelete(tabs.map { tab in (tab, { [weak self] in _ = self?.reveal(itemID: tab.id) }) },
+    /// Asks one page, then looks at everything again: what is deleted may have changed, and so may a page that answered.
+    private func askThenDelete(_ id: UUID, at asking: [AnyHashable], holding before: Set<UUID>, asked: [AskedTab]) {
+        guard !isClosingWindow, let item = workspace.items[id] else { return }
+        guard canDelete(item), place(of: item) == asking, before.isSuperset(of: contents(of: id)) else { return sayItWasKept(id) }
+        let tabs = LeavePageGate.tabsThatMayAsk(([item] + workspace.itemsInside(folder: id)).compactMap { $0.tab as? WebKitTab })
+        guard let tab = tabs.first(where: { tab in asked.last { $0.tab === tab }?.isSettled != true }) else { return deleteNow(id) }
+        tabsAskedToDelete = [WeakTab(tab: tab)]
+        LeavePageGate.askToDelete([(tab, { [weak self] in _ = self?.reveal(itemID: tab.id) })],
                                   while: { [weak self] in self?.isClosingWindow == false }) { [weak self] answer in
             self?.tabsAskedToDelete = []
-            if answer == .leave { self?.askThenDelete(id, at: asking, holding: contents, asked: asked + tabs) }
+            switch answer {
+            case .leave: self?.askThenDelete(id, at: asking, holding: before, asked: asked + [AskedTab(tab: tab)])
+            case .gone: self?.sayItWasKept(id)
+            case .stay: break
+            }
+        }
+    }
+
+    /// A page that may go, as it was when it said so. It is asked again when it put up another question since (one that hung
+    /// wakes up) or the person typed in it.
+    private struct AskedTab {
+        let tab: WebKitTab
+        let asks: Int
+        let at = ProcessInfo.processInfo.systemUptime
+
+        init(tab: WebKitTab) {
+            self.tab = tab
+            asks = tab.beforeUnloadAsks
+        }
+
+        var isSettled: Bool { tab.beforeUnloadAsks == asks && ((tab.webView as? AereWebView)?.lastUserInputAt ?? 0) <= at }
+    }
+
+    /// What a folder holds, without a feed's rows: those come and go by themselves.
+    private func contents(of id: UUID) -> Set<UUID> {
+        Set(workspace.itemsInside(folder: id).map(\.id).filter { !workspace.liveFolders.isLiveItem($0) })
+    }
+
+    /// Something else happened to it while its Delete asked. (A moment later: it may be in the middle of a move, or going.)
+    private func sayItWasKept(_ id: UUID) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isClosingWindow, let item = self.workspace.items[id] else { return }
+            self.rootView.pageNotice.show("“\(item.displayTitle)” changed, so it was kept.", kind: .info)
         }
     }
 
@@ -650,7 +683,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     private func place(of item: SidebarItem) -> [AnyHashable] { [item.section, item.spaceID, item.profileID] }
 
     private struct WeakTab { weak var tab: WebKitTab? }
-    /// The pages a Delete of this window is asking.
+    /// The page a Delete or Archive Tab of this window is asking.
     private var tabsAskedToDelete: [WeakTab] = []
 
     private func deleteNow(_ id: UUID) {
@@ -685,9 +718,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         guard let store = workspace.store, let spaceID = deleted.rows.first?.record.spaceID, workspace.space(spaceID) == nil else { return false }
         for row in deleted.rows where row.archived {
             guard await store.archivedDate(row.record.id) != nil else { continue }
-            rootView.pageNotice.show(deleted.kind == .folder
-                ? "The Space of “\(deleted.title)” is gone. Its pinned tabs, notes and Sketchbooks are in Tabs put away."
-                : "The Space of “\(deleted.title)” is gone. It is in Tabs put away.", kind: .info)
+            // Tabs put away shows the profile in front; another one's is named.
+            let own = row.record.profileID, isFolder = deleted.kind == .folder
+            let other = own == currentSpace.profileID ? nil : workspace.profile(own)?.name
+            var text = "The Space of “\(deleted.title)” is gone. "
+                + (isFolder ? "Its pinned tabs, notes and Sketchbooks are" : "It is") + " in Tabs put away"
+                + (other.map { " of the profile “\($0)”." } ?? ".")
+            if other != nil, !workspace.visibleSpaces.contains(where: { $0.profileID == own }) {
+                text += (isFolder ? " They" : " It") + " can come back once that profile has a Space."
+            }
+            rootView.pageNotice.show(text, kind: .info)
             return true
         }
         return false
@@ -2433,8 +2473,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             let typedCSS = card.cssBox.text != opened?.css ?? "", typedJS = card.jsBox.text != opened?.js ?? ""
             guard typedCSS || typedJS else { return }
             let now = library.boost(origin: origin, profileID: profileID)
-            library.save(origin: origin, profileID: profileID, css: typedCSS ? card.cssBox.text : now?.css ?? card.cssBox.text,
-                         js: typedJS ? card.jsBox.text : now?.js ?? card.jsBox.text, isEnabled: card.enabledToggle.isOn)
+            library.save(origin: origin, profileID: profileID, css: typedCSS ? card.cssBox.text : now?.css ?? "",
+                         js: typedJS ? card.jsBox.text : now?.js ?? "", isEnabled: now?.isEnabled ?? card.enabledToggle.isOn)
         }
         card.onShowAll = { [weak self] in
             saveEdits()
