@@ -172,7 +172,10 @@ async function runSession(name, variant, { model, work }) {
   const bin = join(dir, '.bin');
   mkdirSync(bin);
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config',
-    '--disallowedTools', 'WebFetch,WebSearch,Task,Agent', '--allowedTools', 'Bash,Skill,ToolSearch,mcp__aere'];
+    '--disallowedTools', 'WebFetch,WebSearch,Task,Agent', '--allowedTools', 'Bash,Skill,ToolSearch,mcp__aere',
+    // The person's own settings and skills stay out of every variant: Connect's real `aere` skill calls the real
+    // wrapper by its absolute path, which would reach the real Aere app (and its approval card) instead of the fake.
+    '--setting-sources', 'project,local'];
   const env = { ...process.env };
   if (variant === 'cli-skill') {
     const command = join(bin, 'aere');
@@ -274,7 +277,7 @@ async function main() {
   const only = opt('--only')?.split(',');
   mkdirSync(out, { recursive: true });
   const userSkill = join(homedir(), '.claude', 'skills', 'aere', 'SKILL.md');
-  if (existsSync(userSkill)) console.error(`Note: ${userSkill} exists (Connect's skill), so every session also sees it; the fake aere is first on PATH only in cli-skill.`);
+  if (existsSync(userSkill)) console.error(`Note: ${userSkill} exists (Connect's skill); --setting-sources project,local keeps it out.`);
   const work = mkdtempSync(join(tmpdir(), 'aere-cli-vs-mcp-'));
   const results = [];
   try {
