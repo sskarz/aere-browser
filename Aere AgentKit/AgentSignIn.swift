@@ -330,6 +330,8 @@ nonisolated public enum AgentLoginCommandUpdate: Sendable, Equatable {
     case address(URL)
     /// A one-time code it asks the person to enter on the provider's page ("ABCD-1234").
     case code(String)
+    /// What it said after it was handed a pasted code, while it keeps waiting ("That doesn't look like the full code…").
+    case reply(String)
 }
 
 /// One login command (`claude-agent-acp --cli auth login --claudeai`, `copilot login`), run as a hidden child in its own
@@ -344,6 +346,8 @@ nonisolated public final class AgentLoginCommand: @unchecked Sendable {
     private var address: URL?
     private var code: String?
     private var lastLine = ""
+    /// Set by `send` until the next line it prints: what its stderr held then (older lines aren't an answer).
+    private var stderrAtSend: String?
     private var exitStatus: Int32??
     private var exitWaiters: [CheckedContinuation<Int32?, Never>] = []
     private var pump: Task<Void, Never>?
@@ -373,7 +377,10 @@ nonisolated public final class AgentLoginCommand: @unchecked Sendable {
             for await item in items {
                 guard let self else { return }
                 switch item {
-                case .line(let data): self.read(String(decoding: data, as: UTF8.self))
+                case .line(let data):
+                    let text = String(decoding: data, as: UTF8.self)
+                    self.read(text)
+                    self.answered(text)
                 case .oversize: break
                 case .exited(let status): self.exited(status)
                 }
@@ -384,7 +391,11 @@ nonisolated public final class AgentLoginCommand: @unchecked Sendable {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(300))
                 guard let self, !self.process.hasExited else { return }
-                for line in self.process.stderrTail.split(separator: "\n").suffix(20) { self.read(String(line), keepLine: false) }
+                let tail = self.process.stderrTail
+                for line in tail.split(separator: "\n").suffix(20) { self.read(String(line), keepLine: false) }
+                if let before = self.lock.withLock({ self.stderrAtSend }), tail != before, let last = tail.split(separator: "\n").last {
+                    self.answered(String(last))
+                }
             }
         }
         lock.withLock {
@@ -398,7 +409,20 @@ nonisolated public final class AgentLoginCommand: @unchecked Sendable {
     public func send(code text: String) -> Bool {
         let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !line.isEmpty, line.count <= 4096, !line.contains("\n"), !line.contains("\r") else { return false }
+        let before = process.stderrTail
+        lock.withLock { stderrAtSend = before }
         return process.send(line: Data(line.utf8))
+    }
+
+    /// Reports `text` as the answer to a pasted code, once per code.
+    private func answered(_ text: String) {
+        let line = String(AgentChatText.line(text).prefix(200))
+        guard !line.isEmpty else { return }
+        let waited = lock.withLock {
+            defer { stderrAtSend = nil }
+            return stderrAtSend != nil
+        }
+        if waited { continuation.yield(.reply(line)) }
     }
 
     /// Waits for the command to exit; its status (nil when a signal ended it). Cancelling the task ends the command.

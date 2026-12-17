@@ -70,6 +70,10 @@ def login():
     print("Enter code ABCD-1234 on that page.", flush=True)
     print("Paste code here if prompted > ", flush=True)
     line = sys.stdin.readline().strip()
+    while line == "half":
+        # As Claude Code does: says so and keeps waiting.
+        print("That doesn't look like the full code.", file=sys.stderr, flush=True)
+        line = sys.stdin.readline().strip()
     if line == "good-code":
         open(marker(), "w").close()
         print("Login successful.", flush=True)

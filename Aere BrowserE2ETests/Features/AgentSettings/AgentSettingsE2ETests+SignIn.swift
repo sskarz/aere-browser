@@ -148,6 +148,13 @@ extension AgentSettingsE2ETests {
             XCTAssertEqual(AgentSignInSheetController.openedURLs, [URL(string: "https://fake.example.test/oauth/authorize?client_id=fake&state=xyz")!])
 
             let field = try XCTUnwrap(driver.findView(identifier: "aere.agentSignIn.paste", in: panel) as? NSTextField)
+            field.stringValue = "half"
+            press("aere.agentSignIn.sendCode", in: panel)
+            XCTAssertEqual(sheetText("aere.agentSignIn.hint", panel), "Checking the code…")
+            let answered = await waitUntil(timeout: 5) { self.sheetText("aere.agentSignIn.hint", panel) == "That doesn't look like the full code." }
+            XCTAssertTrue(answered, "the agent keeps waiting, and the sheet says why: \(controller.stage)")
+            XCTAssertTrue(sheetShows("aere.agentSignIn.hint", panel))
+            saveSnapshot(window: panel, "agent-sign-in-half-code")
             field.stringValue = "wrong"
             press("aere.agentSignIn.sendCode", in: panel)
             _ = try await signInSheet("failed")

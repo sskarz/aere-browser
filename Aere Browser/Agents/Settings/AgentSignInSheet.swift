@@ -339,6 +339,7 @@ final class AgentSignInSheetController: NSObject {
                 switch update {
                 case .address(let url): waiting.address = url
                 case .code(let code): waiting.code = code
+                case .reply(let words): waiting.hint = words
                 }
                 self.stage = .waiting(waiting)
             }
@@ -422,7 +423,9 @@ final class AgentSignInSheetController: NSObject {
     private func sendCode(_ code: String) {
         guard case .waiting = stage else { return }
         let text = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty, case .waiting(var waiting) = stage else { return }
+        waiting.hint = "Checking the code…"   // then the agent's own answer, when it keeps waiting
+        stage = .waiting(waiting)
         if let command {
             if !command.send(code: text) { stage = .failed("\(agentName)'s sign-in stopped before the code arrived. Try again.") }
             return
