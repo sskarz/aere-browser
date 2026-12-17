@@ -59,12 +59,39 @@ final class AgentPaneUserRow: AgentPaneRowView {
     private var bubbleRect: NSRect = .zero
     static let maxBubbleFraction: CGFloat = 0.86
     static let pad: CGFloat = 12
+    /// (2026-12-17) "Show all 87 lines" / "Show less" under a long message (`AgentPastedText.folded`).
+    let moreButton = NSButton(title: "", target: nil, action: nil)
+    static let moreHeight: CGFloat = 18
+    /// Whether the message shows folded (false: short, or the person opened it).
+    private(set) var isFolded = false
+    private var isLong = false
+    /// Which long messages the person opened, so a row made again keeps it.
+    var memory: AgentPaneExpansionMemory? {
+        didSet { apply() }
+    }
 
     override init(entry: AgentPaneEntry) {
         super.init(entry: entry)
-        [text, context].forEach(addSubview)
+        moreButton.isBordered = false
+        moreButton.alignment = .left
+        moreButton.target = self
+        moreButton.action = #selector(morePressed)
+        moreButton.refusesFirstResponder = true
+        moreButton.isHidden = true
+        [text, context, moreButton].forEach(addSubview)
         apply()
     }
+
+    @objc private func morePressed() {
+        let open = isFolded
+        if open { memory?.openMessages.insert(entry.id) } else { memory?.openMessages.remove(entry.id) }
+        openedHere = open
+        apply()
+        onHeightChange?()
+    }
+
+    /// Opened without a memory (tests make rows alone).
+    private var openedHere = false
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
@@ -74,7 +101,21 @@ final class AgentPaneUserRow: AgentPaneRowView {
         guard case .user(let message, let names) = entry.kind else { return }
         // (PR 97 review) Exactly the text the agent got (an agent's message starts with Aere's "From …" line).
         // (Aere's thread updates are a quiet line: `ProjectNoteLineRow`.)
-        text.stringValue = AgentPaneChat.sentText(message, from: entry.from)
+        let full = AgentPaneChat.sentText(message, from: entry.from)
+        // (2026-12-17) A long message (a pasted terminal output, a log) shows its first lines and "Show all".
+        let fold = AgentPastedText.folded(full)
+        isLong = fold != nil
+        isFolded = fold != nil && !(memory?.openMessages.contains(entry.id) ?? openedHere)
+        text.stringValue = isFolded ? fold?.shown ?? full : full
+        moreButton.isHidden = !isLong
+        if isLong {
+            let lines = full.components(separatedBy: "\n").count
+            let title = isFolded ? (lines > 1 ? "Show all \(lines) lines" : "Show all") : "Show less"
+            moreButton.attributedTitle = NSAttributedString(string: title, attributes: [
+                .font: AereTheme.nsBodyFont(size: 11.5, weight: .semibold), .foregroundColor: AereTheme.Swatch.accent.nsColor,
+            ])
+            ScribbleLabels.identify(moreButton, "aere.agentPane.message.\(entry.id).more", label: title)
+        }
         // (Project Spaces, step 3) Who sent it, under the bubble, when the bubble doesn't already start with it.
         // (2026-12-17) The person's own message forwarded by the coordinator: "Forwarded by the coordinator · also in t5".
         let fromLine: String? = isForwarded
@@ -95,7 +136,8 @@ final class AgentPaneUserRow: AgentPaneRowView {
         // (PR 97 review) A message from another agent (or Aere) isn't the person's: its own look and label.
         ScribbleLabels.identify(self, "aere.agentPane.message.\(entry.id)",
                                 label: isForwarded ? message : entry.from.map { "From \($0)" } ?? message)
-        setAccessibilityValue(text.stringValue)
+        setAccessibilityValue(full)
+        needsLayout = true
     }
 
     /// (2026-12-17) The person's own words, forwarded by the coordinator: drawn as theirs.
@@ -109,7 +151,8 @@ final class AgentPaneUserRow: AgentPaneRowView {
         // The cell's own one-line width (its insets and line padding included), so a short message stays on one line.
         let unbounded = NSRect(x: 0, y: 0, width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         let natural = ceil(text.cell?.cellSize(forBounds: unbounded).width ?? text.attributedStringValue.size().width) + 1
-        return max(20, min(maxText, natural))
+        let button = isLong ? ceil(moreButton.attributedTitle.size().width) + 8 : 0
+        return max(20, min(maxText, max(natural, button)))
     }
 
     private func filesHeight(_ width: CGFloat) -> CGFloat {
@@ -120,7 +163,9 @@ final class AgentPaneUserRow: AgentPaneRowView {
     override func height(forWidth width: CGFloat) -> CGFloat {
         let tw = textWidth(width)
         var h = filesHeight(width)
-        if !text.stringValue.isEmpty { h += 9 + Self.textHeight(text, width: tw) + 9 + AereTheme.compactShadowOffset }
+        if !text.stringValue.isEmpty {
+            h += 9 + Self.textHeight(text, width: tw) + 9 + AereTheme.compactShadowOffset + (isLong ? Self.moreHeight : 0)
+        }
         if !context.isHidden { h += 4 + 14 }
         return h
     }
@@ -140,8 +185,10 @@ final class AgentPaneUserRow: AgentPaneRowView {
         let th = Self.textHeight(text, width: tw)
         if !text.stringValue.isEmpty {
             let bw = tw + 2 * Self.pad
-            bubbleRect = NSRect(x: isFromAgent ? 0 : width - off - bw, y: y, width: bw, height: th + 18)
+            let more = isLong ? Self.moreHeight : 0
+            bubbleRect = NSRect(x: isFromAgent ? 0 : width - off - bw, y: y, width: bw, height: th + 18 + more)
             text.frame = NSRect(x: bubbleRect.minX + Self.pad, y: y + 9, width: tw, height: th)
+            moreButton.frame = NSRect(x: bubbleRect.minX + Self.pad - 2, y: y + 9 + th + 1, width: tw + 4, height: Self.moreHeight)
             y = bubbleRect.maxY + off
         } else {
             bubbleRect = .zero
@@ -228,16 +275,16 @@ final class AgentPaneFileChip: FlippedDrawnView {
     init(attachment: AgentPaneAttachment, identifier: String, removable: Bool) {
         self.attachment = attachment
         super.init(frame: .zero)
-        ScribbleLabels.identify(self, identifier, label: attachment.name)
+        ScribbleLabels.identify(self, identifier, label: attachment.chipTitle)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityValue(attachment.name)
-        name.stringValue = attachment.name
+        setAccessibilityValue(attachment.isPastedText ? "\(attachment.chipTitle), \(attachment.chipDetail)" : attachment.name)
+        name.stringValue = attachment.chipTitle
         name.lineBreakMode = .byTruncatingMiddle
         name.maximumNumberOfLines = 1
-        detail.stringValue = "\(attachment.kindText) · \(attachment.sizeText)"
+        detail.stringValue = attachment.chipDetail
         detail.maximumNumberOfLines = 1
-        toolTip = attachment.name
+        toolTip = attachment.isPastedText ? Self.pastedPreview(attachment) : attachment.name
         if !attachment.isImage || attachment.thumbnail == nil { [name, detail].forEach(addSubview) }
         if removable {
             removeButton.isBordered = false
@@ -250,7 +297,7 @@ final class AgentPaneFileChip: FlippedDrawnView {
             removeButton.wantsLayer = true
             removeButton.layer?.cornerRadius = 8
             removeButton.layer?.backgroundColor = AereTheme.Swatch.ink.nsColor.cgColor
-            ScribbleLabels.identify(removeButton, identifier + ".remove", label: "Remove \(attachment.name)")
+            ScribbleLabels.identify(removeButton, identifier + ".remove", label: "Remove \(attachment.chipTitle)")
             addSubview(removeButton)
         }
     }
@@ -264,6 +311,15 @@ final class AgentPaneFileChip: FlippedDrawnView {
     }
 
     @objc private func removePressed() { onRemove?(attachment.id) }
+
+    /// (2026-12-17) A pasted text's first lines, for its chip's tooltip.
+    static func pastedPreview(_ file: AgentPaneAttachment) -> String {
+        guard let handle = try? FileHandle(forReadingFrom: file.fileURL) else { return file.chipTitle }
+        defer { try? handle.close() }
+        let head = String(decoding: (try? handle.read(upToCount: 2000)) ?? Data(), as: UTF8.self)
+        let lines = head.components(separatedBy: "\n").prefix(8).map { String($0.prefix(120)) }
+        return lines.joined(separator: "\n") + ((file.pastedLines ?? 0) > 8 ? "\n…" : "")
+    }
 
     override func layout() {
         super.layout()
@@ -308,6 +364,13 @@ final class AgentPaneFileChip: FlippedDrawnView {
             page.move(to: CGPoint(x: 17, y: 9))
             page.addLine(to: CGPoint(x: 17, y: 13))
             page.addLine(to: CGPoint(x: 21, y: 13))
+            if attachment.isPastedText {
+                // Lines of text on the page.
+                for y in [17.0, 21.0, 25.0] {
+                    page.move(to: CGPoint(x: 12.5, y: y))
+                    page.addLine(to: CGPoint(x: y == 25 ? 16.5 : 18.5, y: y))
+                }
+            }
             ctx.addPath(page)
             ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
             ctx.setLineWidth(1.3)
@@ -514,7 +577,9 @@ final class AgentPaneSpinnerView: NSView {
 final class AgentPaneExpansionMemory {
     var activities: [Int: Bool] = [:]
     var openSteps: Set<String> = []
-    func clear() { activities = [:]; openSteps = [] }
+    /// (2026-12-17) Long messages of the person's opened with "Show all".
+    var openMessages: Set<Int> = []
+    func clear() { activities = [:]; openSteps = []; openMessages = [] }
 }
 
 /// One step of the trail: a dot on the dashed line (red ring while it runs, a tick when done, a red cross when it
@@ -1296,6 +1361,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             if follow { self.scrollToBottom() }
         }
         (row as? AgentPaneActivityRow)?.memory = expansion
+        (row as? AgentPaneUserRow)?.memory = expansion
         if let agent = row as? AgentPaneAgentRow {
             agent.onOpenLink = { [weak self] url in self?.onOpenLink?(url) }
         }

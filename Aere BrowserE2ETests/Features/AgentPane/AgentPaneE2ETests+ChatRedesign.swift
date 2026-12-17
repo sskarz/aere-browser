@@ -363,21 +363,58 @@ extension AgentPaneE2ETests {
         pane.composer.paste(nil)
         XCTAssertEqual(pane.composer.string, "plain words")
         XCTAssertEqual(pane.composerCard.fileChips.count, 2)
-        pane.composer.pasteboardOverride = nil
         pane.composer.string = ""
+
+        // (2026-12-17, Sanskar's bug) ⌘V through the real Edit menu: a screenshot alone on the clipboard used to leave
+        // Paste off, so nothing happened. Now it attaches. (The remove × takes it off again.)
+        board.clearContents()
+        board.setData(Self.tinyPNG(side: 12), forType: .png)
+        let commandV = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                                                      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                      context: nil, characters: "v", charactersIgnoringModifiers: "v",
+                                                      isARepeat: false, keyCode: 9))
+        window.makeFirstResponder(pane.composer)
+        XCTAssertTrue(NSApp.mainMenu?.performKeyEquivalent(with: commandV) == true, "Edit ▸ Paste is on for a picture")
+        XCTAssertEqual(pane.composerCard.fileChips.count, 3, "⌘V of a screenshot attached it")
+        window.layoutIfNeeded()
+        paneClick(try paneFind("aere.agentPane.file.2.remove", in: window), in: window)
+        window.layoutIfNeeded()
+        XCTAssertEqual(pane.composerCard.fileChips.count, 2)
+
+        // (2026-12-17) Long pasted text (a terminal's output) folds into a "Pasted text · 30 lines" chip, like Claude Code.
+        let output = (1...30).map { "FAIL: test_number_\($0) (tests.PortalTest)" }.joined(separator: "\n")
+        board.clearContents()
+        board.setString(output, forType: .string)
+        pane.composer.paste(nil)
+        XCTAssertEqual(pane.composer.string, "", "the box doesn't fill with it")
+        XCTAssertEqual(pane.composerCard.fileChips.count, 3)
+        let pastedChip = try XCTUnwrap(pane.composerCard.fileChips.last)
+        XCTAssertTrue(pastedChip.attachment.isPastedText)
+        XCTAssertEqual(pastedChip.attachment.chipTitle, "Pasted text")
+        XCTAssertTrue(pastedChip.attachment.chipDetail.hasPrefix("30 lines"))
+        pane.composer.pasteboardOverride = nil
         window.layoutIfNeeded()
         await paneSnapshot(window, "agent-pane-composer-files-light")
 
-        // Sent: pictures as pictures, the copies stay until the chat ends.
+        // Sent: pictures as pictures, the copies stay until the chat ends; the pasted words join the message's text.
         try await paneSend("look at these", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
         let sent = try XCTUnwrap(client.prompts.last)
         let files = sent.compactMap { if case .attachment(let file) = $0 { file } else { nil } }
         XCTAssertEqual(files.count, 2)
         XCTAssertTrue(files.allSatisfy { $0.imageData != nil }, "pictures go with their bytes to an agent that takes them")
+        guard case .text(let sentText)? = sent.first else { return XCTFail("the message's text goes first") }
+        XCTAssertEqual(sentText, "look at these\n\n" + output, "every pasted word reaches the agent")
         XCTAssertTrue(pane.composerCard.fileChips.isEmpty, "the composer is empty again")
-        let userRow = try XCTUnwrap(pane.transcript.rows.last { $0 is AgentPaneUserRow })
+        let userRow = try XCTUnwrap(pane.transcript.rows.last { $0 is AgentPaneUserRow } as? AgentPaneUserRow)
         XCTAssertNotNil(driver.findView(identifier: "aere.agentPane.sentFile.\(userRow.entry.id).0", in: window), "the message shows its files")
+        // The long message shows folded in the chat; Show all opens it.
+        XCTAssertTrue(userRow.isFolded)
+        let foldedHeight = userRow.frame.height
+        paneClick(try paneFind("aere.agentPane.message.\(userRow.entry.id).more", in: window), in: window)
+        window.layoutIfNeeded()
+        XCTAssertFalse(userRow.isFolded)
+        XCTAssertGreaterThan(userRow.frame.height, foldedHeight + 100)
         XCTAssertTrue(FileManager.default.fileExists(atPath: copied.path))
         // New Chat keeps a chat that was talked in (Project Spaces, step 1); closing the chat itself ends it.
         paneCloseChat(controller)

@@ -668,6 +668,7 @@ final class AgentPaneController {
         }
         pane.composer.onAttachShortcut = { [weak self] in self?.chooseFiles() }
         pane.composer.onPasteFiles = { [weak self] board in self?.attach(from: board) ?? false }
+        pane.composer.onPasteLongText = { [weak self] text in self?.attachPastedText(text) ?? false }
         pane.onDropFiles = { [weak self] board in self?.attach(from: board) ?? false }
         pane.onMenuClosed = { [weak self] in self?.openMenuName = nil }
         pane.usageButton.onPress = { [weak self] view in self?.toggleUsageMenu(from: view) }
@@ -1919,7 +1920,10 @@ final class AgentPaneController {
         var text = pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasFiles = !chat.attachments.pending.isEmpty
         guard !text.isEmpty || hasFiles, chat.phase == .ready || chat.phase == .resting else { return }
-        if text.isEmpty { text = chat.attachments.pending.count == 1 ? "Take a look at this file." : "Take a look at these files." }
+        // (2026-12-17) Only pasted text: the pasted words are the message (`AgentPaneChat.send` puts them in).
+        if text.isEmpty, !chat.attachments.pending.allSatisfy(\.isPastedText) {
+            text = chat.attachments.pending.count == 1 ? "Take a look at this file." : "Take a look at these files."
+        }
         pane.closeMenu()
         // (2026-12-12) Only a picked selection goes with the message; the agent looks up the page, tabs and history
         // itself (MCP tools `page`, `browser`, `history`).
@@ -2681,6 +2685,15 @@ final class AgentPaneController {
 
     /// A paste or a drop: file URLs, else a picture. True when something was attached.
     @discardableResult
+    /// (2026-12-17) Long pasted text becomes a "Pasted text" chip (false: it pastes as text, e.g. the chat is closed or
+    /// already carries the most files a message can).
+    func attachPastedText(_ text: String) -> Bool {
+        guard let chat, chat.phase != .closed else { return false }
+        guard (try? chat.attachments.addPastedText(text)) != nil else { return false }
+        refreshChips()
+        return true
+    }
+
     func attach(from board: NSPasteboard) -> Bool {
         guard let chat, chat.phase != .closed else { return false }
         let found = AgentPaneAttachmentStore.readFiles(from: board)

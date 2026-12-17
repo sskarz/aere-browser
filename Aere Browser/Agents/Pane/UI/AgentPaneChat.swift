@@ -1527,7 +1527,11 @@ final class AgentPaneChat {
         guard phase == .ready && client != nil || phase == .resting else { return false }
         hasUnseenFinish = false
         let isForwarded = from == Self.forwardedSource
-        let files = isForwarded ? forward?.files ?? [] : takesFiles ? attachments.takePending() : []
+        // (2026-12-17) Pasted text chips go into the message's own text, after what the person typed, like Claude
+        // Code's `[Pasted text #1]`: every harness gets the words, and the chat shows the message folded.
+        let inlined = AgentPastedText.inline(text, files: isForwarded ? forward?.files ?? [] : takesFiles ? attachments.takePending() : [])
+        let text = inlined.text
+        let files = inlined.files
         self.onSettled = onSettled
         if var last = unsavedLastChat {
             // The agent writes the session with this first prompt: from now on it can be reopened.
