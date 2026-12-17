@@ -23,7 +23,8 @@
 //  (Agent setup, beta 20) Each program is looked up on the login PATH first, then in Aere's own folder
 //  (`AgentAdapterInstaller`). An agent that is on neither is offered as "Press to install it": one press installs it there
 //  (with Aere's own Node.js when the Mac has none new enough), then the chat starts. A program Aere installed runs with
-//  Aere's Node first on its PATH. When such an agent says it isn't signed in, the pane opens Terminal with its sign-in.
+//  Aere's Node first on its PATH. (2026-12-16) An agent that isn't signed in signs in from Aere's own sheet
+//  (`signInRoute`, `AgentSignInSheetController`), never in Terminal.
 //
 //  (Owner, 2026-12-12: "full for all agents … 1:1 parity" with the harness in a terminal.) The child gets the person's
 //  whole login environment, as their Terminal has it (`AgentDetector.readLoginEnvironment`: `$SHELL -l -i -c`, read once
@@ -184,24 +185,29 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         for watcher in (progressWatchers[kind] ?? [:]).values { watcher(line) }
     }
 
-    /// (Agent setup) Opens Terminal to sign in to an agent Aere installed. False when there is nothing to open.
-    func openSignIn(_ kind: AgentPaneAgentKind) -> Bool {
-        guard let detection else { return false }
-        // The person's own copy signs in the way they already know; only Aere's copies need this.
-        let ownProgram: String? = switch kind {
-        case .claude: detection.program("claude")?.path
-        case .codex: detection.program("codex")?.path
-        case .copilot: detection.program("copilot")?.path
-        // OpenCode needs no sign-in of its own (local models, or keys from Settings); its sign-in is only for a provider
-        // account, which the person's own copy already knows how to add.
-        case .opencode: detection.program(AgentOpenCodeRuntime.programName)?.path
-        // Antigravity always signs in with `agy login` (a Google sign-in in the browser), whichever copy it is: people
-        // who installed it themselves may never have signed in, and the chat can't start until they do.
-        case .antigravity: nil
+    /// (2026-12-16) How the sign-in sheet reaches `kind`: the program its chats run, with the same full login
+    /// environment, in the home folder. Codex signs in through `codex app-server`'s account calls, OpenCode through its
+    /// own local server (`OpenCodeSignInServer`), every other agent through ACP (`AgentACPSignIn`). Nil when the agent
+    /// isn't on this Mac.
+    func signInRoute(_ kind: AgentPaneAgentKind) async -> AgentSignInRoute? {
+        if let override = AgentPaneServices.testSignInRoute { return override(kind) }
+        let detection = await cachedDetection()
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        switch kind {
+        case .codex:
+            return await codexAccountLaunch().map { .codex($0) }
+        case .opencode:
+            guard let path = AgentOpenCodeRuntime.programPath(detection) else { return nil }
+            let plan = Plan(kind: kind, protocolKind: .acp, executable: URL(fileURLWithPath: path), arguments: [],
+                            keyVariable: nil, loginPath: detection.loginPath,
+                            environment: Self.agentEnvironment(login: loginEnvironment, loginPath: detection.loginPath))
+            guard let launch = try? Self.launch(plan: plan, credential: nil, workingDirectory: home) else { return nil }
+            return .openCode(program: launch.executable, environment: launch.environment, workingDirectory: home)
+        case .claude, .antigravity, .copilot:
+            guard var plan = programPlan(for: kind, detection) else { return nil }
+            plan.environment = Self.agentEnvironment(login: loginEnvironment, loginPath: detection.loginPath)
+            return (try? Self.launch(plan: plan, credential: nil, workingDirectory: home)).map { .acp($0) }
         }
-        guard ownProgram == nil else { return false }
-        return AgentAdapterInstaller.openSignIn(kind, displayName: Self.displayNames[kind] ?? kind.rawValue,
-                                                loginPath: detection.loginPath, detection: detection)
     }
 
     /// (2026-12-13) `codex app-server` for Codex's own account calls (Settings' "ChatGPT plan" line): the `codex` program
@@ -233,12 +239,36 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     /// couldn't be read, this app's own environment with the login PATH. Never trimmed (owner: "1:1 parity" with the
     /// harness in a terminal).
     nonisolated static func agentEnvironment(login: [String: String]?, loginPath: String?) -> [String: String] {
-        if let login { return login }
-        var env = AgentDetector.appEnvironment()
-        for name in AgentDetector.sessionOnlyVariables { env[name] = nil }
-        if let loginPath { env["PATH"] = loginPath }
-        if env["HOME"] == nil { env["HOME"] = NSHomeDirectory() }
+        var env: [String: String]
+        if let login {
+            env = login
+        } else {
+            env = AgentDetector.appEnvironment()
+            for name in AgentDetector.sessionOnlyVariables { env[name] = nil }
+            if let loginPath { env["PATH"] = loginPath }
+            if env["HOME"] == nil { env["HOME"] = NSHomeDirectory() }
+        }
+        return playtestHome(env)
+    }
+
+    /// (Debug builds only, play-tests of the sign-in sheet) `AERE_PLAYTEST_AGENT_HOME` in Aere's own environment gives
+    /// every agent that folder as its home (and Claude Code / Codex their config folders in it), so a real sign-in can
+    /// be tested end to end without touching the Mac's own agent accounts. Release builds never read it.
+    nonisolated static func playtestHome(_ env: [String: String]) -> [String: String] {
+        #if DEBUG
+        guard let home = ProcessInfo.processInfo.environment["AERE_PLAYTEST_AGENT_HOME"], home.hasPrefix("/tmp/") else { return env }
+        var env = env
+        env["HOME"] = home
+        env["CLAUDE_CONFIG_DIR"] = home + "/.claude"
+        env["CODEX_HOME"] = home + "/.codex"
+        env["XDG_CONFIG_HOME"] = nil
+        env["XDG_DATA_HOME"] = nil
+        env["XDG_STATE_HOME"] = nil
+        env["XDG_CACHE_HOME"] = nil
         return env
+        #else
+        return env
+        #endif
     }
 
     // MARK: Clients

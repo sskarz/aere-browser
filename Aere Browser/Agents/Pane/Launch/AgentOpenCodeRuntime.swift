@@ -100,12 +100,6 @@ nonisolated enum AgentOpenCodeRuntime {
         detection.program(programName)?.path ?? installedProgram()
     }
 
-    /// What Terminal runs so the person can add a provider account (OpenCode's own picker: a key, or a sign-in).
-    static func signInCommand(_ detection: AgentDetection?) -> [String]? {
-        let path = detection.flatMap { programPath($0) } ?? installedProgram()
-        return path.map { [$0, "auth", "login"] }
-    }
-
     // MARK: Installing
 
     private static let log = Logger(subsystem: "com.aere.browser", category: "agent-setup")

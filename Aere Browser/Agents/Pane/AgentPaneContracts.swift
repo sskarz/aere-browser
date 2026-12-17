@@ -74,8 +74,9 @@ protocol AgentPaneLaunching: AnyObject {
     /// The same, with plain one-line progress ("Downloading Node.js… 40%", "Downloading Antigravity… 40%"). A setup already
     /// running for `kind` is joined, not started twice.
     func setUp(_ kind: AgentPaneAgentKind, progress: @escaping @MainActor (String) -> Void) async throws
-    /// (Agent setup) Opens Terminal with the sign-in of an agent Aere installed. False when there's nothing to open.
-    func openSignIn(_ kind: AgentPaneAgentKind) -> Bool
+    /// (2026-12-16) How `kind` signs in from Aere's sign-in sheet (`AgentSignInSheetController`): its own program, as its
+    /// chats run it. Nil when it isn't on this Mac.
+    func signInRoute(_ kind: AgentPaneAgentKind) async -> AgentSignInRoute?
     /// A new, not yet started client for `kind`. Throws `AgentChatError.launchFailed` with a one-line reason.
     /// `profileID` is the chat's own profile: saved keys are read from it only (none when it's nil), never from the
     /// front window's.
@@ -94,7 +95,7 @@ extension AgentPaneLaunching {
     /// (Agents redesign, PR 1) Settings ▸ AI Agents ▸ "Check again": the next `choices()` looks for the agents again.
     func forgetDetection() {}
 
-    func openSignIn(_ kind: AgentPaneAgentKind) -> Bool { false }
+    func signInRoute(_ kind: AgentPaneAgentKind) async -> AgentSignInRoute? { AgentPaneServices.testSignInRoute?(kind) }
 
     /// (Agent setup, onboarding) Finishes, in the background, the setup of every agent this Mac already has that isn't
     /// fully set up (Claude Code without its chat adapter, and Node.js when it's missing). Never installs a new agent.
@@ -128,11 +129,14 @@ enum AgentPaneServices {
     static var testChoicesOverride: [AgentPaneAgentChoice]?
     /// (Tests) Runs instead of a real setup (no npm); throw to test the failure path.
     static var testSetUpOverride: (@MainActor (AgentPaneAgentKind) async throws -> Void)?
+    /// (Tests) How the sign-in sheet reaches an agent (the fake sign-in agent), instead of the real program.
+    static var testSignInRoute: (@MainActor (AgentPaneAgentKind) -> AgentSignInRoute?)?
 
     static func resetForTests() {
         testLaunchOverride = nil
         testChoicesOverride = nil
         testSetUpOverride = nil
+        testSignInRoute = nil
         AereAgentRoster.lastSeen = nil
         // (Session history) No test reopens another test's chat.
         AgentPaneLastChat.clear()

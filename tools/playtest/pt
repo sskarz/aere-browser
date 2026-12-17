@@ -13,6 +13,8 @@
 #                                 --keep: keep the last session's data (relaunch test). --wait: queue behind another
 #                                 checkout's play-test or a running tools/e2e.sh instead of failing (one pointer per
 #                                 Mac; tools/e2e.sh in turn waits for a play-test). --with-e2e: overlap anyway.
+#                                 AERE_PLAYTEST_AGENT_HOME=/tmp/… pt start: the agents use that folder as their home, so
+#                                 signing one in or out doesn't touch this Mac's own accounts.
 #   pt stop [--keep]              quit the app, wipe its data (unless --keep), park the pointer, free the lock
 #   pt restart                    quit and relaunch keeping the data (session restore, relaunch flows)
 #   pt status                     what is running, from which checkout

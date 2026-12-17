@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+# (2026-12-16, agent sign-in without Terminal) A fake agent for the sign-in sheet tests. Python 3 standard library only.
+#
+#   AgentSignInFakeAgent.py --acp --state DIR [--deny] [--no-status] [--methods agent,key,terminal,meta,env]
+#       An ACP agent that only knows how to sign in. `initialize` lists the methods asked for (default: all five):
+#         agent     "Continue with Fake" (no type): `authenticate` signs in (writes DIR/signed-in) and answers {}; with
+#                   --deny it answers an error "Fake said no" instead.
+#         key       "fake-api-key" (an API-key method the sheet leaves out).
+#         terminal  type "terminal", args ["--login"]: this script again, as the login program below.
+#         meta      the older _meta["terminal-auth"] {command: /usr/bin/python3, args: [this script, --login, --state DIR]}.
+#         env       type "env_var" (skipped by Aere).
+#       agentCapabilities.auth = {logout: {}, status: {}} (status left out with --no-status). `auth/status` answers
+#       authenticated (label "Fake Pro", email you@example.test) once DIR/signed-in exists; `logout` removes it. Every
+#       request Aere sends is appended to DIR/requests.log (method names only).
+#
+#   AgentSignInFakeAgent.py ... --login [--state DIR]
+#       The login program: prints the sign-in address and a one-time code like the real ones do, then waits for a pasted
+#       code on stdin. "good-code" signs in (DIR/signed-in) and exits 0; anything else prints "That code didn't work."
+#       on stderr and exits 1. Its pid goes to DIR/login.pid.
+#
+#   AgentSignInFakeAgent.py --opencode serve --hostname 127.0.0.1 --port 0     (OPENCODE_SERVER_PASSWORD required)
+#       OpenCode's local server, as far as the sheet uses it: prints "server listening on http://127.0.0.1:PORT" and
+#       answers /api/integration (Basic auth "opencode:<password>", else 401). Providers: "fake-plan" (a "legacy" OAuth
+#       method, then "Sign in with Fake" with a form answered by its first option and default; automatic: the attempt
+#       completes on its 2nd status poll, as if the browser finished),
+#       "code-plan" (OAuth in code mode: complete {code: "good-code"} finishes it), "needs-account" (an OAuth method
+#       whose form has a required field with no default: left out), "keys-only" (key method only: left out), and
+#       "already" (signed in). Like the real one, the list is empty the first time and one short the second, and a
+#       required field counts only when its "when" holds. Requests go to $OPENCODE_FAKE_LOG when set. /api/credential answers 500 and is logged:
+#       the tests check it is never called.
+import base64
+import json
+import os
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ARGS = sys.argv[1:]
+
+
+def arg(name, default=None):
+    if name in ARGS:
+        i = ARGS.index(name)
+        if i + 1 < len(ARGS):
+            return ARGS[i + 1]
+    return default
+
+
+STATE = arg("--state", os.environ.get("HOME", "/tmp"))
+
+
+def note(line):
+    try:
+        with open(os.path.join(STATE, "requests.log"), "a") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
+
+
+def marker():
+    return os.path.join(STATE, "signed-in")
+
+
+# MARK: login program
+
+def login():
+    with open(os.path.join(STATE, "login.pid"), "w") as f:
+        f.write(str(os.getpid()))
+    print("Opening browser to sign in…", flush=True)
+    print("If the browser didn't open, visit: https://fake.example.test/oauth/authorize?client_id=fake&state=xyz.", flush=True)
+    print("Enter code ABCD-1234 on that page.", flush=True)
+    print("Paste code here if prompted > ", flush=True)
+    line = sys.stdin.readline().strip()
+    while line == "half":
+        # As Claude Code does: says so and keeps waiting.
+        print("That doesn't look like the full code.", file=sys.stderr, flush=True)
+        line = sys.stdin.readline().strip()
+    if line == "good-code":
+        open(marker(), "w").close()
+        print("Login successful.", flush=True)
+        sys.exit(0)
+    print("That code didn't work.", file=sys.stderr, flush=True)
+    sys.exit(1)
+
+
+# MARK: ACP
+
+def send(obj):
+    obj["jsonrpc"] = "2.0"
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def methods():
+    wanted = (arg("--methods") or "agent,key,terminal,meta,env").split(",")
+    me = os.path.abspath(__file__)
+    table = {
+        "agent": {"id": "fake-oauth", "name": "Continue with Fake", "description": "Sign in with your Fake account"},
+        "key": {"id": "fake-api-key", "name": "Use a Fake API key", "description": "Needs FAKE_API_KEY"},
+        "terminal": {"id": "terminal-login", "name": "Sign in from a terminal", "description": "Paste a code (no browser needed)",
+                     "type": "terminal", "args": ["--login"]},
+        "meta": {"id": "meta-login", "name": "Fake Account", "description": "Use your Fake account (Pro plan)",
+                 "_meta": {"terminal-auth": {"command": "/usr/bin/python3", "args": [me, "--login", "--state", STATE], "label": "Fake login"}}},
+        "env": {"id": "fake-env", "name": "From the environment", "type": "env_var", "varName": "FAKE_TOKEN"},
+    }
+    return [table[w] for w in wanted if w in table]
+
+
+def acp():
+    auth = {"logout": {}}
+    if "--no-status" not in ARGS:
+        auth["status"] = {}
+    for raw in sys.stdin:
+        try:
+            msg = json.loads(raw)
+        except ValueError:
+            continue
+        method = msg.get("method")
+        mid = msg.get("id")
+        if method is None:
+            continue
+        note(method)
+        if method == "initialize":
+            caps = (msg.get("params") or {}).get("clientCapabilities") or {}
+            with open(os.path.join(STATE, "client-capabilities.json"), "w") as f:
+                json.dump(caps, f)
+            send({"id": mid, "result": {"protocolVersion": 1, "agentInfo": {"name": "Fake", "version": "1"},
+                                        "agentCapabilities": {"auth": auth}, "authMethods": methods()}})
+        elif method == "authenticate":
+            which = (msg.get("params") or {}).get("methodId")
+            if "--deny" in ARGS:
+                send({"id": mid, "error": {"code": -32000, "message": "Fake said no"}})
+            elif which == "fake-oauth":
+                open(marker(), "w").close()
+                send({"id": mid, "result": {}})
+            else:
+                send({"id": mid, "error": {"code": -32602, "message": "Unknown method " + str(which)}})
+        elif method == "auth/status":
+            if os.path.exists(marker()):
+                send({"id": mid, "result": {"state": "authenticated", "accounts": [
+                    {"label": "Old", "email": "old@example.test", "active": False},
+                    {"label": "Fake Pro", "email": "you@example.test", "active": True}]}})
+            else:
+                send({"id": mid, "result": {"state": "unauthenticated", "accounts": []}})
+        elif method == "logout":
+            try:
+                os.remove(marker())
+            except OSError:
+                pass
+            send({"id": mid, "result": {}})
+        elif mid is not None:
+            send({"id": mid, "error": {"code": -32601, "message": "Method not found"}})
+
+
+# MARK: OpenCode
+
+INTEGRATIONS = [
+    {"id": "fake-plan", "name": "Fake Plan", "methods": [
+        {"type": "oauth", "id": "browser", "label": "Sign in with Fake (legacy)"},
+        {"type": "oauth", "id": "browser2", "label": "Sign in with Fake",
+         "form": [{"key": "region", "options": [{"value": "us"}, {"value": "eu"}]}, {"key": "tier", "default": "pro"},
+                  {"key": "address", "required": True, "when": [{"key": "region", "op": "eq", "value": "eu"}]}]},
+        {"type": "key", "id": "key", "label": "API key"}], "connections": []},
+    {"id": "code-plan", "name": "Code Plan", "methods": [{"type": "oauth", "id": "device", "label": "Device code"}],
+     "connections": [{"type": "env", "method": "env", "label": "CODE_KEY", "status": "ok"}]},
+    {"id": "needs-account", "name": "Needs Account", "methods": [
+        {"type": "oauth", "id": "sso", "label": "SSO", "form": [{"key": "account", "required": True}]}], "connections": []},
+    {"id": "keys-only", "name": "Keys Only", "methods": [{"type": "key", "id": "key", "label": "API key"}], "connections": []},
+    {"id": "already", "name": "Already", "methods": [{"type": "oauth", "id": "browser", "label": "Already · Sign in"}],
+     "connections": [{"type": "credential", "method": "oauth", "label": "me", "status": "ok"}]},
+]
+ATTEMPTS = {}
+LISTED = [0]   # times the list was asked for
+LOCK = threading.Lock()
+
+
+def oc_log(line):
+    path = os.environ.get("OPENCODE_FAKE_LOG")
+    if path:
+        with LOCK, open(path, "a") as f:
+            f.write(line + "\n")
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def reply(self, code, data=None):
+        body = b"" if code == 204 else json.dumps({"location": {}, "data": data} if code < 300 else data).encode()
+        self.send_response(code)
+        if code != 204:
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def authorized(self):
+        want = "Basic " + base64.b64encode(("opencode:" + os.environ.get("OPENCODE_SERVER_PASSWORD", "")).encode()).decode()
+        if self.headers.get("Authorization") != want:
+            self.reply(401, {"message": "Unauthorized"})
+            return False
+        return True
+
+    def body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        return json.loads(self.rfile.read(n) or b"{}")
+
+    def handle_any(self, verb):
+        oc_log(verb + " " + self.path)
+        if not self.authorized():
+            return
+        parts = [p for p in self.path.split("?")[0].split("/") if p]
+        if parts[:2] == ["api", "credential"]:
+            return self.reply(500, {"message": "never call this"})
+        if parts[:2] != ["api", "integration"]:
+            return self.reply(404, {"message": "Not found"})
+        if verb == "GET" and len(parts) == 2:
+            with LOCK:
+                LISTED[0] += 1
+                asked = LISTED[0]
+            return self.reply(200, [] if asked == 1 else INTEGRATIONS[:-1] if asked == 2 else INTEGRATIONS)
+        if len(parts) >= 5 and parts[3:5] == ["connect", "oauth"]:
+            integration = parts[2]
+            if verb == "POST" and len(parts) == 5:
+                body = self.body()
+                with LOCK:
+                    attempt = "att_" + str(len(ATTEMPTS) + 1)
+                    ATTEMPTS[attempt] = {"integration": integration, "polls": 0, "status": "pending",
+                                         "method": body.get("methodID"), "answer": body.get("answer")}
+                oc_log("BODY " + json.dumps(body, sort_keys=True))
+                if integration == "redirects":
+                    self.send_response(302)
+                    self.send_header("Location", "/api/credential")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if integration == "code-plan":
+                    return self.reply(200, {"attemptID": attempt, "url": "https://fake.example.test/device",
+                                            "instructions": "Enter code WXYZ-9876 on the page", "mode": "code", "time": {}})
+                return self.reply(200, {"attemptID": attempt, "url": "https://fake.example.test/oauth?attempt=" + attempt,
+                                        "instructions": "", "mode": "auto", "time": {}})
+            attempt = parts[5] if len(parts) > 5 else ""
+            with LOCK:
+                found = ATTEMPTS.get(attempt)
+            if not found:
+                return self.reply(404, {"message": "No such attempt"})
+            if verb == "GET" and len(parts) == 6:
+                with LOCK:
+                    found["polls"] += 1
+                    if found["integration"] == "fake-plan" and found["polls"] >= 2 and found["status"] == "pending":
+                        found["status"] = "complete"
+                    status = found["status"]
+                out = {"status": status, "time": {"created": 0, "expires": 0}}
+                if status == "failed":
+                    out["message"] = "Fake said no"
+                return self.reply(200, out)
+            if verb == "POST" and len(parts) == 7 and parts[6] == "complete":
+                code = self.body().get("code")
+                with LOCK:
+                    found["status"] = "complete" if code == "good-code" else "failed"
+                return self.reply(204)
+            if verb == "DELETE" and len(parts) == 6:
+                with LOCK:
+                    ATTEMPTS.pop(attempt, None)
+                return self.reply(204)
+        return self.reply(405, {"message": "No"})
+
+    def do_GET(self):
+        self.handle_any("GET")
+
+    def do_POST(self):
+        self.handle_any("POST")
+
+    def do_DELETE(self):
+        self.handle_any("DELETE")
+
+
+def opencode():
+    if "serve" not in ARGS or not os.environ.get("OPENCODE_SERVER_PASSWORD"):
+        print("usage: --opencode serve (with OPENCODE_SERVER_PASSWORD)", file=sys.stderr)
+        sys.exit(2)
+    server = ThreadingHTTPServer((arg("--hostname", "127.0.0.1"), int(arg("--port", "0"))), Handler)
+    with open(os.path.join(os.environ.get("HOME", "/tmp"), "opencode.pid"), "w") as f:
+        f.write(str(os.getpid()))
+    print("Warning: some unrelated line", flush=True)
+    print("opencode server listening on http://127.0.0.1:%d" % server.server_address[1], flush=True)
+    server.serve_forever()
+
+
+if "--login" in ARGS:
+    login()
+elif "--opencode" in ARGS:
+    opencode()
+else:
+    acp()

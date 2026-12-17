@@ -29,11 +29,18 @@ import SwiftUI
 /// (`offerAgain`), so an agent is never hidden for good. (Nightly review) Not when the pane looks for agents again (New
 /// Chat, the pane opening): a signed-out agent used last would start, and fail, again every time.
 /// Settings ▸ AI Agents shows each of them as signed out, with "Sign in…" (`signedOutInSettings`), until a chat with it
-/// starts or the person presses Sign in.
+/// starts or the person signs in. (2026-12-16, real play-test) Claude Code starts a chat while signed out and only says so
+/// when it gets a message, so for an agent that failed that way a start proves nothing: an answered message does.
 @MainActor
 enum AgentPaneSignInMemory {
     private static var kinds: Set<AgentPaneAgentKind> = []
-    private static var settingsKinds: Set<AgentPaneAgentKind> = []
+    private static var settingsKinds: Set<AgentPaneAgentKind> = [] {
+        didSet { if settingsKinds != oldValue { NotificationCenter.default.post(name: didChange, object: nil) } }
+    }
+    /// `signedOutInSettings` changed (an open Settings window draws its rows again).
+    static let didChange = Notification.Name("aere.agentPane.signInMemory.didChange")
+    /// Agents whose MESSAGE failed because they're signed out.
+    private static var failedOnMessage: Set<AgentPaneAgentKind> = []
 
     static func load() -> Set<AgentPaneAgentKind> { kinds }
 
@@ -47,7 +54,19 @@ enum AgentPaneSignInMemory {
         } else {
             kinds.remove(kind)
             settingsKinds.remove(kind)
+            failedOnMessage.remove(kind)
         }
+    }
+
+    /// A message to `kind` failed because it isn't signed in.
+    static func messageNeedsSignIn(_ kind: AgentPaneAgentKind) {
+        set(kind, needsSignIn: true)
+        failedOnMessage.insert(kind)
+    }
+
+    /// A chat with `kind` started: it is signed in, unless it is an agent that only says so at the first message.
+    static func chatStarted(_ kind: AgentPaneAgentKind) {
+        if !failedOnMessage.contains(kind) { set(kind, needsSignIn: false) }
     }
 
     /// Settings ▸ AI Agents opened: the agent menu offers every agent again (Settings still shows who is signed out).
@@ -56,6 +75,7 @@ enum AgentPaneSignInMemory {
     static func clear() {
         kinds = []
         settingsKinds = []
+        failedOnMessage = []
     }
 }
 

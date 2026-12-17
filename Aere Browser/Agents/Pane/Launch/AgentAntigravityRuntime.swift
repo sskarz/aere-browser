@@ -100,12 +100,6 @@ nonisolated enum AgentAntigravityRuntime {
         detection.program(programName)?.path ?? installedProgram()
     }
 
-    /// What Terminal runs so the person can sign in (a Google sign-in in their browser).
-    static func signInCommand(_ detection: AgentDetection?) -> [String]? {
-        let path = detection.flatMap { programPath($0) } ?? installedProgram()
-        return path.map { [$0, "login"] }
-    }
-
     // MARK: Installing
 
     private static let log = Logger(subsystem: "com.aere.browser", category: "agent-setup")
