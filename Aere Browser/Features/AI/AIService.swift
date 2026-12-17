@@ -133,9 +133,12 @@ final class AIService {
         // Availability changes (the model finishes downloading, Apple Intelligence is switched on) arrive as events.
         let updates = engine.availabilityUpdates()
         watcher = Task { [weak self] in
-            for await availability in updates {
-                guard let self else { return }
-                self.engineAvailability = availability
+            for await _ in updates {
+                // Read the engine again: a queued event can be older than a refusal's fresh read (`refreshAvailability`).
+                guard let self, let engine = self.builtEngine else { return }
+                let live = engine.availability
+                guard live != self.engineAvailability else { continue }
+                self.engineAvailability = live
                 self.statusMayHaveChanged()
             }
         }
