@@ -152,6 +152,10 @@ final class AIService {
             if options.aiUsesRealEngine { return AppleFoundationEngine() }
             let fake = FakeAIEngine()
             FakeTidyResponder.install(on: fake)  // (M16b) the fake's Tidy Tabs answers
+            if let seconds = options.aiModelReadyAfter {
+                fake.availability = .unavailable(.modelNotReady)
+                DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { fake.availability = .available }
+            }
             return fake
         }
         let powerFactory: () -> AIPowerSource = {
