@@ -190,15 +190,40 @@ final class ContentBlockingSettings {
         }
     }
 
-    func removeCustomFilterListURL(_ urlString: String) {
-        let before = customFilterListURLs.count
+    /// A removed custom list, with whether it was switched on or off by hand.
+    struct RemovedList {
+        let url: String
+        let override: Bool?
+    }
+
+    /// Answers the removed list, for `putBack`.
+    @discardableResult
+    func removeCustomFilterListURL(_ urlString: String) -> RemovedList? {
+        guard customFilterListURLs.contains(urlString) else { return nil }
+        listPlaces.note(urlString, in: customFilterListURLs)
         customFilterListURLs.removeAll { $0 == urlString }
-        guard customFilterListURLs.count != before else { return }
-        if listOverrides.removeValue(forKey: urlString) != nil {
+        let override = listOverrides.removeValue(forKey: urlString)
+        if override != nil { persistListOverrides() }
+        persistCustomListURLs()
+        onFilterListConfigChange?()
+        return RemovedList(url: urlString, override: override)
+    }
+
+    private var listPlaces = RemovedPlaces<String>()
+
+    /// Undo of `removeCustomFilterListURL`: in its old place, on or off as it was. False when there is no room any more. (One
+    /// added again meanwhile stays as it is.)
+    func putBack(_ list: RemovedList) -> Bool {
+        guard !customFilterListURLs.contains(list.url) else { return true }
+        guard customFilterListURLs.count < Self.maxCustomLists else { return false }
+        customFilterListURLs.insert(list.url, at: listPlaces.place(of: list.url, in: customFilterListURLs))
+        if let override = list.override {
+            listOverrides[list.url] = override
             persistListOverrides()
         }
         persistCustomListURLs()
         onFilterListConfigChange?()
+        return true
     }
 
     private func persistListOverrides() { persist(listOverrides, key: Self.listOverridesKey, isEmpty: listOverrides.isEmpty) }

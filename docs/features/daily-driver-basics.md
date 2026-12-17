@@ -24,7 +24,7 @@ The Workspace stays the single mutation point. Every wrapper returns at once (`[
 - `ClearRange` (`lastHour`, `today`, `todayAndYesterday`, `all`) with `since(now:calendar:)`: now − 3600 s, the start of today, the start of yesterday, `nil`.
 - `clearBrowsingData(profileID:since:history:siteData:cache:) async`: history through the store, then `engine.clearWebsiteData(for:siteData:cache:since:)` on the profile's data store.
 - `forgetSite(host:profileID:) async`: `site = Workspace.site(ofHost:)`, then `deleteHistory(host: site)` and `engine.forgetWebsiteData(for:site:)`.
-- `Workspace.site(ofHost:)`: the registrable domain by the same heuristic as the address pill (`URLDisplay.registrableLabelCount`: two labels, three under `co.uk`-style second levels), or the host itself for IP addresses (`127.0.0.1`, `::1`) and single labels (`localhost`). That is how WebKit names its data records (`WKWebsiteDataRecord.displayName`). It is not the Public Suffix List, so a site such as `user.github.io` is forgotten as `github.io`.
+- `Workspace.site(ofHost:)` (`SiteIdentity.site(ofHost:)`): the registrable domain of the Public Suffix List, or the host itself for IP addresses (`127.0.0.1`, `::1`) and single labels (`localhost`). That is how WebKit names its data records (`WKWebsiteDataRecord.displayName`), so `alice.github.io` and `bob.github.io` are two sites (2026-12-16; before, a heuristic took both for `github.io`). `SiteIdentity.host(_:isWithin:)` is the one rule for which hosts forgetting a site takes.
 
 ### Engine (`Engine/TabEngine.swift`, `Engine/WebKitTabEngine.swift`)
 
@@ -34,7 +34,7 @@ Two new `TabEngine` requirements, implemented on the profile's cached `WKWebsite
 |---|---|---|
 | "Cookies and site data" | `removeData(ofTypes:modifiedSince:)` | `WebKitTabEngine.siteDataTypes` = `WKWebsiteDataStore.allWebsiteDataTypes()` minus the cache types: cookies, local and session storage, IndexedDB, WebSQL, service worker registrations, file system, media keys, hash salt, search field recent searches, Screen Time data. |
 | "Cached files" | `removeData(ofTypes:modifiedSince:)` | `WebKitTabEngine.cacheDataTypes` = disk cache, memory cache, offline web application cache, fetch cache. With "All History" the profile's site icons (`FaviconStore.removeAll(for:)`) go too: they are a cache with no per-entry dates. |
-| Forget This Site | `dataRecords(ofTypes: allWebsiteDataTypes())`, keep records whose `displayName` is the site or ends in `.site`, then `removeData(ofTypes:for:)` | all types |
+| Forget This Site | `dataRecords(ofTypes: allWebsiteDataTypes())`, keep records whose `displayName` is the site or a subdomain of it, then `removeData(ofTypes:for:)` | all types |
 
 `since == nil` passes `Date.distantPast`. Live pages see the change at once: after a clear, a reload sends no cookie and `localStorage` is empty (tested).
 
@@ -53,14 +53,16 @@ Two new `TabEngine` requirements, implemented on the profile's cached `WKWebsite
 
 - Centered, id `aere.clearDataCard` in `aere.clearDataOverlay`.
 - "Clear [range ▾]": a `ScribbleMenuButton` `aere.clearDataRange` with items `aere.clearDataRange.lastHour` / `.today` / `.todayAndYesterday` / `.all`. Last Hour is the default. The button's accessibility value is the range's raw value.
-- Three `ScribbleToggle`s, all on: `aere.clearDataHistory` ("Browsing history"), `aere.clearDataSiteData` ("Cookies and site data", "Signs you out of most sites"), `aere.clearDataCache` ("Cached files"). Clear (`aere.clearDataConfirmButton`) is disabled while none is on. Cancel is `aere.clearDataCancelButton`.
+- Three `ScribbleToggle`s, all on: `aere.clearDataHistory` ("Browsing history", "Pages in History and the Command Bar, closed tabs"), `aere.clearDataSiteData` ("Cookies and site data", "Signs you out of most sites"), `aere.clearDataCache` ("Cached files"). Clear (`aere.clearDataConfirmButton`) is disabled while none is on. Cancel is `aere.clearDataCancelButton`.
 - Clear sets `BrowserWindowController.isClearingBrowsingData`, shows "Clearing…" and runs `Workspace.clearBrowsingData` for the current Space's profile. When it is done the card closes, or returns to the History card (refreshed) if it was opened from there. Cancel and a click outside also go back to History in that case. A click outside while clearing is ignored. While busy (`isBusy`) the toggles, the range picker, Cancel and Clear are all disabled (#116). Esc closes the card even mid-clear (the clear still finishes and `isClearingBrowsingData` drops) and, opened from the History card, closes it without going back to History: the window's Esc handler dismisses the overlay directly instead of calling the card's cancel path.
+
+- (Owner 2026-12-16) With "Browsing history" ticked, ⇧⌘T can't reopen a page closed before the clear: closed and archived tabs, deleted pinned tabs, Favorites and folders, closed in the range, of that profile, in every window. An Undo for one still on screen says why and where it is ("The history was cleared, so “News” stays in Tabs put away."), also when the clear came while the Undo waited for the database; a folder comes back with its notes and Sketchbooks alone ("“Trips” is back without its tabs: the history was cleared."), a Feed Folder among them with its feed but without its rows and what was read. Notes, Sketchbooks and agent chats are no browsing history and can still be reopened. Tabs put away in the Library stays as it was. The list was never saved, so a relaunch starts with an empty one anyway. Lesson #2280.
 
 ### Forget This Site (`PageTools/PageToolCards.swift`, `SitePermissionsCard`)
 
 - `aere.siteForgetButton` at the bottom of the site settings card, hidden in incognito windows.
 - It asks first (`ItemDeleteConfirm`, `aere.siteForgetAsk`: what goes and what stays); Forget closes the card and runs `Workspace.forgetSite(host:profileID:)` (`isForgettingSite` while it runs).
-- It does not touch the site's remembered zoom and permissions (they have their own Reset / Revoke buttons in the same card) or its favicon.
+- (2026-12-16) It also clears every answer for the site: notifications, camera, microphone, location, pop-ups, auto-play, dark look, zoom, blocking switched off, HTTPS, links, cookie banners, the developer bar (before, some stayed: #2240). Saved passwords and the favicon stay. The same question is in Settings ▸ Websites (`docs/features/settings-tabs.md`).
 
 ### Entry points
 
@@ -77,7 +79,7 @@ Two new `TabEngine` requirements, implemented on the profile's cached `WKWebsite
 - **Fixed:** × pressed while a search was in flight: the answer put the deleted row back in the card (#115).
 - **Fixed:** ticking a box while clearing re-enabled Clear, so a second clear could start and the first one's end reset `isClearingBrowsingData` early (#116).
 - **WebKit limit:** Forget This Site on an IPv6-literal host (`[::1]`) removes history and cookies but not localStorage: WebKit lists only a cookie record for that origin. Clear Browsing Data removes it (#117).
-- **Observed, not changed:** a History card open in another window keeps showing rows cleared elsewhere until its search changes (× on such a row deletes nothing, a click just opens the URL). A zero-width space alone counts as an empty search (Foundation trims it). The `github.io` over-reach in Forget This Site (see Workspace above) is still there: forgetting `alice.github.io` deletes `bob.github.io`'s history too.
+- **Observed, not changed:** a History card open in another window keeps showing rows cleared elsewhere until its search changes (× on such a row deletes nothing, a click just opens the URL). A zero-width space alone counts as an empty search (Foundation trims it).
 - **Held up:** hostile titles set from script (10 000 characters, bidi override, zero-width space, quotes / `*` / `NEAR(` / `AND OR` / `-` / `:`, SQL text, newlines and tabs, Arabic and Hebrew) are stored single-line and bounded, render on one line, and each searches to exactly its page; punctuation-only queries match nothing; a 100 KB query answers in under 3 s. ⌘Y five times gives one card. Fast real typing and backspacing always end on the answer for the final text. Range boundaries ±30 s are exact (and a visit exactly at `since` is inside). Clears and Forget never touch another profile's history, cookies or localStorage. Incognito refuses ⌘Y and both commands, and its workspace's clear is a no-op for the persistent profile. A clear survives relaunches; new visits afterwards are indexed and searchable, cleared ones are not, and a page deleted with × comes back as a fresh row (visit count 1). The cards fit the smallest window (560 × 420) in Light and Dark, and the 200th row is reachable by scroll-wheel events and opens with a real click.
 
 | Test | What it tries |
@@ -118,7 +120,7 @@ The fixture route `/m12/site?t=<title>&set=<value>` (registered by the test) set
 
 - History keeps one row per page (latest visit), so there is no per-visit timeline: a page appears once, under the day of its last visit.
 - Clearing history does not touch archived tabs, Today tabs' back/forward lists or "Reopen Closed Tab".
-- Forget This Site leaves the site's remembered zoom/permissions and favicon; the registrable domain is a heuristic, not the Public Suffix List.
+- Forget This Site leaves the site's favicon.
 - Cached-file clearing with a range keeps favicons (they have no dates).
 - Forget This Site can't remove localStorage of an IPv6-literal host (WebKit reports no storage record for it, #117); Clear Browsing Data can.
 
@@ -414,6 +416,7 @@ A dismissed layer hides itself at once (#128). A click on the focused field brin
 ### The Passwords card (`aere.passwordsCard`)
 
 **Opening it:**
+- From Settings ▸ Privacy & Security: **Passwords…** (`aere.settings.passwordsButton`) and **Never-Saved Sites…** (`aere.settings.neverSavedButton`, the same card scrolled to that list).
 - From the Command Bar: "Passwords" (`AppCommand.passwords`; keywords passwords, logins, saved passwords, keychain, password manager).
 - From Tools ▸ Saved Passwords… (the Tools menu lists `toolsMenuCommands`, titled by `AppCommand.menuTitle`). It isn't called "Passwords…" because macOS adds its own Edit ▸ AutoFill ▸ Passwords…, which opens the system Passwords app (#130).
 - No shortcut: browsers have no conventional one (Safari and Chrome open passwords from Settings), and none of the free combinations is obvious.
@@ -432,7 +435,9 @@ Per row:
   - Asks LocalAuthentication `.deviceOwnerAuthentication` (Touch ID or the login password) with the reason "copy the password for `<host>`".
   - Once confirmed, the card stays unlocked for 5 minutes (`PasswordsCard.unlockDuration`). Closing and reopening the card asks again.
   - If denied, nothing is copied and the status reads "Couldn't confirm it's you, so nothing was copied."
-- **Delete** (`aere.passwordDelete.<n>`): asks first (`ItemDeleteConfirm`, `aere.passwordDeleteAsk`: whose password, on which site).
+- **Edit** (`aere.passwordEdit.<n>`, Return, right-click): the same identity check as copying (the same 5 minutes; asked again at Save if they ran out), then site address, user name and a new password in `aere.passwordEditor`. The saved password is never put into the field: empty keeps it. **Add Password…** (`aere.passwordAddButton`) uses the same form.
+- **Delete** (`aere.passwordDelete.<n>`, ⌫, right-click): after Touch ID (the same five minutes as copying), then at once, with Undo (2026-12-16; before, a question). The password leaves the Keychain at once and waits in memory only, held by the Undo message (`RemovedLogin`); Undo writes it back with its dates, unless the same login was saved again meanwhile; if the Keychain refuses, Aere says so and offers Undo again, and the password isn't lost. Quitting or a crash leaves it deleted. If the Keychain won't hand the password over, Aere asks first instead (`aere.passwordDeleteAsk`), because then there is nothing to undo with.
+- Removing a "Never saved" site has Undo too.
 
 Pasteboard (`PasswordPasteboard`):
 - A copied password is written with the concealed type `org.nspasteboard.ConcealedType`, so clipboard managers skip it.
@@ -448,6 +453,8 @@ Pasteboard (`PasswordPasteboard`):
   - In a `PasswordSaveOffer` until it is answered.
   - In the fill call's arguments.
   - On the pasteboard after an authenticated copy.
+  - In the editor's secure field until Save or Cancel (only what was typed, never the saved one).
+  - In a `RemovedLogin` while Undo is offered after a delete (about 8 s; gone with the message or the window; longer only when the Keychain refused the Undo, while it is offered again).
 - **Where they never go:** SQLite, logs (`events` holds origins and outcomes only, capped at 200), accessibility values, labels, tooltips, snapshots, or test output. `testTypingAndSubmittingALoginOffersToSaveAndSaveStoresIt` walks every view's exposed text and the event log for the typed password.
 - **Origin:** always WebKit's frame origin, compared exactly. There is no "same site" or subdomain matching.
 - **Page reach:** the page can't call `__aerePasswords` (isolated world). A page that posts fake `loginSubmitted` messages can't: only the `"aere"` world has the handler.
@@ -556,7 +563,7 @@ Snapshots: `m12c-qa-suggestions-corner-{light,dark}`, `m12c-qa-suggestions-zoome
 
 A page in another language can be translated in place, on this Mac. The text is replaced where it is, the layout and links stay, and Show Original brings back the exact original. Aere detects the page's language. When it isn't the language you read, a translate glyph appears over the address pill. The glyph opens a card that says "Translate from French to English", with a target picker, Translate and Show Original. The Command Bar's "Translate Page" and View ▸ Translate Page / Show Original toggle the page directly. Translation runs through Apple's Translation framework (`AppleTranslator`); no page text leaves the Mac. **Under the test host the real framework is never called:** every test runs `FakePageTranslator`, so nothing is downloaded and no system sheet appears. **The real Translation framework path is untested** (see "Not done / limits").
 
-No schema change. Two `AereSettings` keys: `aere.translation.target` (the chosen target; unset means the preferred language) and `aere.translation.alwaysTranslate` (languages translated as they load).
+No schema change. Two `AereSettings` keys: `aere.translation.target` (the chosen target; unset means the preferred language) and `aere.translation.alwaysTranslate` (languages translated as they load). (2026-12-16) Settings ▸ Browsing ▸ **Always-Translated Languages…** lists them (`aere.alwaysTranslateCard`, rows `aere.alwaysTranslate.<code>`), each removed with × or ⌫ and Undo; before, one could only be switched off from a page in that language.
 
 ### Detection (`PageTranslationManager.tabDidFinishLoading`)
 
@@ -883,7 +890,7 @@ An inline `<head>` script reads `Notification.permission` before any message cou
 ### Clearing
 
 - **Clear Browsing Data** with "Cookies and site data" clears the answers given in the range (`Workspace.clearNotificationDecisions(profileID:since:)`, by `notifications_at`); history or cache alone keep them.
-- **Forget This Site** clears the answers of every origin of the site and its subdomains, any scheme or port (`forgetNotificationDecisions(profileID:site:)`).
+- **Forget This Site** clears the answers of every origin of the site and its subdomains, any scheme or port (`Workspace.forgetSite`, with every other answer).
 - **Deleting a profile** drops its in-memory site settings (rows go with the store's profile cascade) and its shown notifications.
 - (#157) `WebKitTabEngine.clearWebsiteData` now clamps `since` to now: WebKit aborts the process for a future `modifiedSince` on a persistent data store.
 

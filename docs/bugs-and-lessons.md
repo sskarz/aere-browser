@@ -2417,7 +2417,7 @@ the web view's window-space rect with the card's, and the page's `innerWidth`, a
 ### 400. Closing a Today Easel Must Not Delete It; Archiving Needs the Document to Outlive the Sidebar Row
 
 - **What would have happened.** `Workspace.closeItem` removes a Today item (`remove([item])`) and a pinned Easel went through `deleteEasel`, which deletes the `easels` row and the picture folder. Giving Easels the × a tab has, and letting new Easels start in Today, meant a single click on the × could have destroyed a drawing.
-- **Fix.** A Today Easel is archived instead. `archive` deletes only the `sidebar_items` row and writes an `archived_tabs` row with `kind = 'easel'` (schema v16); the `easels` row and `EaselImages/<profile>/<easel>/` stay. `restoreArchived` reads the record back with `AereStore.storedEasel` (an archived Easel isn't loaded with the sidebar: `Workspace.init` only keeps easels whose item exists), puts the row at the top of Today with the same id (so pictures and undo history still match) and saves the record under the new Space. `clearArchive` is the only thing that deletes an archived Easel's document (SQL in the same transaction) and pictures (the workspace, from the archived list it read first). A restore into another profile is refused and re-archived, because pictures are filed per profile.
+- **Fix.** A Today Easel is archived instead. `archive` deletes only the `sidebar_items` row and writes an `archived_tabs` row with `kind = 'easel'` (schema v16); the `easels` row and `EaselImages/<profile>/<easel>/` stay. `restoreArchived` reads the record back with `AereStore.storedEasel` (an archived Easel isn't loaded with the sidebar: `Workspace.init` only keeps easels whose item exists), puts the row at the top of Today with the same id (so pictures and undo history still match) and saves the record under the new Space. deleting it there for good (`deleteArchivedItems`) and the archive's own expiry are the only things that delete an archived Easel's document (SQL in the same transaction) and pictures (the workspace, from the archived list it read first). A restore into another profile is refused and re-archived, because pictures are filed per profile.
 - **Lesson:** "close" and "delete" must be different code paths for anything whose content isn't recoverable from a URL. A tab can be closed because its URL is its content; an Easel can't.
 
 ### 401. A Pinned Easel's × Is Unload, Which Is Nothing but Deselect and Free the Canvas
@@ -5639,6 +5639,62 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Only questions that came on screen count. Lesson: a loop that repeats "until nothing changed" must look at what the person can see or do, never at a counter the loop itself moves.
 - **Verification:** `PageSafetyE2ETests.testLeavePagePrompt` ("folder: two slow pages nobody touched").
 
+### 2241. Esc in a card's form closed the whole card (2026-12-16)
+- **Area:** Cards with a list and a form (Passwords, Flight Paths, Profiles)
+- **Symptom:** Editing a rule or a name, Esc closed the card and threw away what was typed, instead of leaving the form.
+- **Root Cause:** `BrowserWindow.sendEvent` gives Esc to `handleEscape` before the field sees it, so a card's own `cancelOperation` never ran. Only the address editor had a special case there.
+- **Files / Symbols:** `OverlayCardView.leaveForm`, `BrowserWindowController.handleEscape`.
+- **Fix / Mitigation:** The window asks the open card to leave its form first; each card says whether it has one. Lesson: test keys through `window.sendEvent`, not by calling the field's command: the window may take them first.
+- **Verification:** `SettingsTabsE2ETests.testFlightPathsAreEditedMovedAndDeletedWithUndo`, `testFilterListsLanguagesAndProfilesHaveTheKeys`, `PasswordsE2ETests.testPasswordsAreEditedAddedAndDeletedOnTheCard`.
+
+### 2240. Forget This Site remembered the site (2026-12-16)
+- **Area:** Site settings, privacy
+- **Symptom:** After Forget This Site, the site could still use the camera, the microphone or the location without asking, kept its zoom, and stayed unblocked.
+- **Root Cause:** Each kind of answer had its own clearing function, and forgetting called only those someone had remembered to add.
+- **Files / Symbols:** `Workspace.forgetSite`, `WebsiteAnswers`.
+- **Fix / Mitigation:** Forgetting goes through `WebsiteAnswers`, the same list of kinds Settings ▸ Websites shows. Lesson: what forgets and what shows read one list; then a kind that is missing from it is missing on screen too, where someone sees it.
+- **Verification:** `WebsiteAnswersUnitTests`, `SettingsTabsE2ETests.testWebsitesPageListsChangesRemovesAndForgets`.
+
+### 2242. An Undo the Keychain refused lost the password (2026-12-16)
+- **Area:** Passwords
+- **Symptom:** Delete a password, then Undo while the Keychain refuses (locked, say): Aere said a newer password was saved and kept nothing. (Found in review, never released.)
+- **Root Cause:** Putting it back answered yes or no, and every no was taken for "one was saved meanwhile"; the only copy was let go either way.
+- **Files / Symbols:** `LoginPutBackResult`, `PasswordManager.putBack`, `BrowserWindowController.offerUndo`.
+- **Fix / Mitigation:** done, taken or failed; the copy is let go only on the first two, and after a failure Undo is offered again. Lesson: an Undo that holds the only copy needs to know why it failed before it drops it. Test it with a store that can refuse (`InMemoryPasswordStore.refusesWrites`).
+- **Verification:** `PasswordsUnitTests.testAFailedUndoKeepsThePasswordForAnotherTry`.
+
+### 2243. Taking the camera back left it running (2026-12-16)
+- **Area:** Site settings
+- **Symptom:** Remove, Block or Forget This Site changed what the site may do next time; a page already recording went on.
+- **Root Cause:** The answer was only read when a page asks. WebKit also remembers for the open page that it was allowed, so it wouldn't even ask again.
+- **Files / Symbols:** `TabEngine.withdraw`, `WebKitTab.withdraw`, `Workspace.setPermissionDecision`.
+- **Fix / Mitigation:** `setCameraCaptureState(.none)` / `setMicrophoneCaptureState(.none)` in open pages of that site and profile ends the recording and makes the page ask again, without a reload. There is nothing like it for the location, so Aere says the page has to be reloaded. Lesson: taking a permission back is about now, not only about the next question.
+- **Verification:** `WebsiteAnswersUnitTests.testARemovedOrBlockedCameraStopsInOpenPages` (what the engine is asked); WebKit's part was measured once with its mock camera.
+
+### 2244. A removed answer came back from a reading of the database (2026-12-16)
+- **Area:** Site settings, privacy
+- **Symptom:** An answer (dark look, auto-play, …) removed right after Forget This Site on another site was there again until the next launch.
+- **Root Cause:** `PrivacySiteSettings.reload` replaced everything in memory with what it had read, also what had changed while it was reading.
+- **Files / Symbols:** `PrivacySiteSettings.reload`.
+- **Fix / Mitigation:** It reads again when something changed meanwhile. Lesson: a reload that awaits must not overwrite newer answers.
+- **Verification:** `WebsiteAnswersUnitTests.testAnAnswerRemovedWhileTheStoredOnesAreReadStaysRemoved`, `testASiteOnASharedDomainIsItsOwn`.
+
+### 2245. Undo of a deleted backup needed the Trash to give it back (2026-12-16)
+- **Area:** Backups
+- **Symptom:** Delete a backup, then Undo: without Full Disk Access macOS may refuse to let Aere take it out of the Trash again; Aere only said "Already deleted". (Found in review, never released.)
+- **Root Cause:** The folder was moved to the Trash at once and Undo moved it back, with the error dropped.
+- **Files / Symbols:** `BackupCenter.takeOff`, `putBack`, `letGo`, `BackupsTakenOff`, `BackupFiles.rotate`.
+- **Fix / Mitigation:** As with downloads: off the list at once, to the Trash when the Undo is over. Lesson: what waits for its Undo is still on disk, so whatever else deletes there (here the pruning after a new backup) has to know about it.
+- **Verification:** `BackupDeletionUnitTests`, `BackupsE2ETests.testBackupsMoveToTheTrashWithUndo`, `testABackupThatCannotBeDeletedOnQuitIsToldAtTheNextStart`.
+
+### 2246. Forget This Site left the agents' own permissions (2026-12-16)
+- **Area:** Agents, privacy
+- **Symptom:** After Forget This Site, an agent that doesn't use signed-in sessions could go on there without asking. (Found in review, never released.)
+- **Root Cause:** Grants were matched by the forgotten profile, but such an agent works in the hidden Agent profile. The test had a second profile and asserted that its grants stay, without asking whose it is.
+- **Files / Symbols:** `AgentOrigin.isForgotten`, `Workspace.forgetAgentGrants`, `AgentSafety.forgetSite`.
+- **Fix / Mitigation:** The Agent profile's grants for the site go whichever profile forgets it. Lesson: what is stored per profile has a third case next to "this one" and "another one": the hidden Agent profile.
+- **Verification:** `WebsiteAnswersUnitTests.testForgetThisSiteAlsoTakesWhatAgentsMayDoThere`.
+
 ### 2250. A closed feed item came back at the next refresh (2026-12-16)
 - **Area:** Feed Folders
 - **Symptom:** Delete a feed's row, or move it out of its folder and close it: half an hour later it is there again, unread.
@@ -5694,3 +5750,83 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `WebKitTab.lastLeave`, `AskedTab.isSettled` in `BrowserWindowController`.
 - **Fix / Mitigation:** A Leave the person gave since counts, unless they typed in the page after it.
 - **Verification:** `PageSafetyE2ETests.testDeleteAsksEachPageOnce`.
+
+### 2257. A page added to the Reading List again lost its saved copy, or went (2026-12-16)
+- **Area:** Reading List, Undo
+- **Symptom:** Remove a page from the Reading List, add it again just as the 8 s Undo ends: it is listed without its saved copy, or not at all. (Found in review.)
+- **Root Cause:** The add read the database first and called the removal off after that. The timer could end in between, and its delete looked to the add like a person's.
+- **Files / Symbols:** `ReadingList.remove`, `ReadingList.add`, `removing`.
+- **Fix / Mitigation:** The add calls the removal off before anything waits, also when an earlier add of the page is still running. Once the Undo is over, the deletion ends an add that still runs (`addsInFlight`), so the next one isn't taken for it. Lesson: what cancels a timer does it before the first `await`.
+- **Verification:** `LibraryUndoUnitTests.testAPageAddedAgainOutlivesItsUndo` (both orders), `testAPageAddedAgainAfterItsUndoIsKeptWhileAnEarlierAddRuns`.
+
+### 2258. A list that couldn't be read for a moment was treated as damaged (2026-12-16)
+- **Area:** Downloads, saved lists
+- **Symptom:** A launch that can't read `Paused Downloads.json` or `Finished Downloads.json` (permissions, too many open files) sets a healthy list aside for good, and the next clearing deletes the bytes kept for Resume. After a list cut off inside a text, some of those bytes stay on disk for ever. (Found in review.)
+- **Root Cause:** One `guard` for reading and decoding. What a replaced copy named was added to the end of damaged text, behind its open quote.
+- **Files / Symbols:** `DownloadCenter.readList`, `unreadLists`, `keptBytes(namedIn:)`, `damagedParts(of:)`.
+- **Fix / Mitigation:** Only a list that was read and doesn't decode is damaged. Any other error leaves the file alone: what is new is saved beside it (`.next`) until it can be read. The kept bytes are noted in a small file of their own. Lesson: "can't read" and "read, and it is broken" are two answers; only the second may change the file.
+- **Verification:** `DownloadListUnitTests.testAListThatCannotBeReadNowIsLeftAlone`, `testBytesAreFoundAfterACutInsideAText`.
+
+### 2259. Reading List: an add lost its page to the tab it was opened in, or outlived its profile (2026-12-16)
+- **Area:** Reading List
+- **Symptom:** With "Remove Reading List items after reading" on, a page opened from the list and added again goes when its tab closes. A profile deleted while a page is added leaves a saved copy on disk. (Found in review.)
+- **Root Cause:** The watch on the tab didn't know the page was added again, and deleting a profile didn't end its adds.
+- **Files / Symbols:** `ReadingList.add`, `ReadingListWatch.keepsPage`, `profileWasDeleted`.
+- **Fix / Mitigation:** The watch goes on (offline the tab still shows the saved copy) but no longer removes the page; the adds end.
+- **Verification:** `LibraryUndoUnitTests.testAPageAddedAgainStaysWhenItsTabCloses`, `testADeletedProfileEndsItsAdds`.
+
+### 2280. ⇧⌘T reopened pages after the history was cleared (2026-12-16)
+- **Area:** History, closed items, Undo
+- **Symptom:** After Clear Browsing Data, ⇧⌘T still brought back the tabs closed before it, with their back/forward lists, and so did the Undo of a deleted pinned tab or folder.
+- **Root Cause:** The list of closed items is in each window, and clearing only knew the database and what other Undos keep. An entry didn't say when it was closed.
+- **Files / Symbols:** `ClosedItemsStack.clear`, `ClosedItem.withoutPages`, `WindowTabs.clearClosedPages`, `Workspace.afterClearing`, `ClearedLog.history`.
+- **Fix / Mitigation:** Every window's tabs register with the workspace, and clearing takes the pages of that profile and time out of each. A reopen or an Undo that is under way asks `ClearedLog` again after it waited. Lesson: what is kept in memory to bring pages back is browsing history too; "clear" has to reach every window, not only the one that shows the card.
+- **Verification:** `ClearClosedPagesUnitTests`, `HistoryE2ETests.testClearingTheHistoryEmptiesWhatReopenClosedItemBringsBack`.
+
+### 2281. A clear during Undo's database read still let a page back, and a Feed Folder kept what was read (2026-12-16)
+- **Area:** History, closed items, Undo
+- **Symptom:** Clear Browsing Data while an Undo or ⇧⌘T waited for the database: a deleted pinned tab or Favorite came back in Today, a tab put away came back, and a folder with a note in it didn't come back at all. A Feed Folder brought back for its note came with its rows, which were read and where each tab had gone. An Undo that the clear beat said "Already deleted" of a tab that was still in Tabs put away. (Found in review.)
+- **Root Cause:** The second way back (into the Space in front, when its own is gone) and ⇧⌘T's restore from the archive didn't ask again after their own read; the restore refused a whole folder instead of keeping its notes. The test that was meant to show it cleared before anything waited.
+- **Files / Symbols:** `Workspace.restoreDeleted`, `restoreArchived(unlessCleared:)`, `archivedTabWasTaken`, `WindowTabs.undoDelete`, `reopenClosed`, `clearedNote(on:isBack:)`, `LiveFolderBackup.withoutPages`, `ClosedItemsStack.clear`.
+- **Fix / Mitigation:** Every restore asks again after each wait and gives back, unchanged, what it took out. A folder is trimmed to its notes and Sketchbooks then, a Feed Folder to its feed. The history is the one of the profile the item was closed in. Lesson: a test of a race has to put the other side inside the wait (a hook where the wait ends), or it tests the easy order.
+- **Verification:** `ClearClosedPagesUnitTests.testAClearWhileUndoReadsTheDatabaseKeepsThePageAway`, `testAClearWhileReopenReadsTheDatabaseKeepsAnArchivedTabPutAway`, `testAMixedFolderCaughtByAClearComesBackWithItsNotes`, `testAFeedFolderWithANote`, `testThePageIsInTheHistoryOfTheProfileItWasClosedIn`.
+
+### 2282. A right-click on a card opened the menu of the page behind it (2026-12-16)
+- **Area:** Cards over the window (`OverlayView`), right-click
+- **Symptom:** Right-click a card over the window (the Content Blocking card: a built-in filter list, an empty part of the card) or the scrim around it: the page's own menu opened (Reload, Add Page to Sketchbook…). Beside an anchored card or the Library drawer, the menu of the sidebar row or page behind opened. (Found by hand.)
+- **Root Cause:** The card kept `mouseDown` only. AppKit gives a right-click that the view under the pointer has no menu for to the next view under the pointer that isn't inside it; the overlay is a sibling of the page, so that was the page. A ⌃-click comes as `mouseDown`, which the card and the overlay already keep.
+- **Files / Symbols:** `OverlayCardView.rightMouseDown`, `OverlayView.rightMouseDown`.
+- **Fix / Mitigation:** The overlay keeps right-clicks and ⌃-clicks: on the card or beside it one does nothing (owner: it doesn't close the card, so a stray two-finger tap keeps what is half typed; a left click beside it still closes it). The card keeps them too, for a card shown without the overlay; with the overlay under it that override can't be told apart by a test. Rows and fields with a menu of their own show it first. Lesson: a view laid over another one stops every kind of press it doesn't want passed on, not only the left one.
+- **Verification:** `OverlayRightClickUnitTests` (fails without the overlay's override; a row's own menu opens through the real path), `ContentBlockingE2ETests.testRightAndControlClicksOnTheCardNeverOpenThePagesMenu` (real window, a row's menu and WebKit's menu).
+
+### 2283. Esc did nothing in the Edit form of a search keyword (2026-12-16)
+- **Area:** Settings ▸ Search Keywords
+- **Symptom:** Return on a row opens its Edit form; Esc there did nothing, so only the Cancel button left it. (Found by hand.)
+- **Root Cause:** The Settings window has no card around the form to take Esc (cards do it in `OverlayCardView`), and the fields had no delegate. Search Keywords is the only Settings page with a form that edits a row in place.
+- **Files / Symbols:** `SiteSearchEditorView.control(_:textView:doCommandBy:)`.
+- **Fix / Mitigation:** Esc in the form while a keyword is being edited is Cancel. Adding a new one, Esc leaves the typed text alone. Lesson: every form that Return opens is left with Esc too, also outside a card.
+- **Verification:** `SiteSearchEditorEscapeUnitTests.testEscInTheEditFormCancels`.
+
+### 2284. An error stayed on the card after its form was left (2026-12-16)
+- **Area:** Profiles card (Settings ▸ General ▸ Profiles…), Passwords card
+- **Symptom:** Rename a profile to a name in use and press Return: "“Personal” is already taken." Esc ends the rename, but the error stays, also over the delete question of a row. In Passwords, what the editor said (a save that was refused) stayed after Esc, though Cancel cleared it. (Found by hand; Passwords in the check of the other cards.)
+- **Root Cause:** The error was cleared only by the next answer of the form; Esc left the form by another way than Cancel.
+- **Files / Symbols:** `ProfilesManagerCard.endRename`, `beginRename`, `askDelete`; `PasswordsCard.leaveForm`.
+- **Fix / Mitigation:** Leaving the form (Esc, Cancel), starting another rename and asking to delete clear it; Esc in Passwords is Cancel. Flight Paths, Addresses and Search Keywords already cleared theirs. Lesson: Esc and Cancel are one way out, written once.
+- **Verification:** `FormErrorsUnitTests` (each part fails without its line).
+
+### 2285. ⇧⌘T took a tab closed after a clear for a cleared one (2026-12-16)
+- **Area:** History, closed items
+- **Symptom:** ⇧⌘T waits for the database, the history is cleared, and then a tab is closed or a folder deleted. The first entry was cleared, so ⇧⌘T goes on to the next one, and that counted as cleared too: the tab left the list for good, and a Today folder came back without its tabs, which were then lost; its Undo had nothing left to bring back. (Found in review.)
+- **Root Cause:** Every entry ⇧⌘T went on to was asked with the mark of the key press. `ClearedLog` only says what was cleared after a mark, not whether that was before or after the page closed.
+- **Files / Symbols:** `WindowTabs.reopenClosed`.
+- **Fix / Mitigation:** Each entry is asked with the mark of when it left the list. Lesson: a mark is a moment; a thing that joins later needs its own.
+- **Verification:** `ClearClosedPagesUnitTests.testWhatIsClosedAfterAClearThatAReopenWaitedThroughIsKept` (fails with the press's mark).
+
+### 2290. A test of Pause and Resume read the kept bytes before the rest was added (2026-12-16)
+- **Area:** Downloads, E2E tests
+- **Symptom:** `BrowserShellE2ETests.testPauseAndResumeCarryOnFromTheBytesSoFar` fails: the second Resume asks for more bytes than the test saw on disk.
+- **Root Cause:** The test waits until one hidden file is left. `isPartialFileName` was made exact and no longer counted the rest of a resumed download (`.rest.partial`), so the test read the size while that rest was still being added. Aere asked for the right range.
+- **Files / Symbols:** `BrowserShellE2ETests.hiddenPartials(in:)`, `DownloadCenter.isPartialFileName(_:orRest:)`.
+- **Fix / Mitigation:** The test counts both kinds again. Lesson: when a check gets stricter, look at every caller, the tests' too.
+- **Verification:** `BrowserShellE2ETests` on slot 67.

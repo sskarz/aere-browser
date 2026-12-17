@@ -227,9 +227,39 @@ final class AirTrafficControl {
         save()
     }
 
-    func deleteRule(_ id: UUID) {
-        guard rules.contains(where: { $0.id == id }) else { return }
+    /// Moves a rule one place down.
+    func moveDown(_ id: UUID) {
+        guard let index = rules.firstIndex(where: { $0.id == id }), index < rules.count - 1 else { return }
+        rules.swapAt(index, index + 1)
+        save()
+    }
+
+    /// Changes what a rule matches and where it sends links. It keeps its place and stays on or off.
+    func updateRule(_ id: UUID, kind: ATCMatchKind, pattern: String, targetSpaceID: UUID?) throws {
+        let normalized = try Self.validated(pattern, kind: kind)
+        guard let index = rules.firstIndex(where: { $0.id == id }) else { throw ATCError.notFound }
+        rules[index].kind = kind
+        rules[index].pattern = normalized
+        rules[index].targetSpaceID = targetSpaceID
+        save()
+    }
+
+    /// Answers the deleted rule, for `restoreRule`.
+    @discardableResult
+    func deleteRule(_ id: UUID) -> ATCRuleRecord? {
+        guard let rule = rules.first(where: { $0.id == id }) else { return nil }
+        places.note(id, in: rules.map(\.id))
         rules.removeAll { $0.id == id }
+        save()
+        return rule
+    }
+
+    private var places = RemovedPlaces<UUID>()
+
+    /// Undo of `deleteRule`: the same rule in its old place (the first match wins, so the place matters).
+    func restoreRule(_ rule: ATCRuleRecord) {
+        guard !rules.contains(where: { $0.id == rule.id }) else { return }
+        rules.insert(rule, at: places.place(of: rule.id, in: rules.map(\.id)))
         save()
     }
 

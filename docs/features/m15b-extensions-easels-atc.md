@@ -19,7 +19,7 @@ Lessons: `docs/bugs-and-lessons.md` #330–#343. Schema: v15 (v14 is a no-op res
 **Which links are never routed:**
 - a plain same-tab click;
 - script `window.open`, so OAuth popups keep their `window.opener`;
-- a link to the same site (`Workspace.site(ofHost:)`, the registrable-domain heuristic);
+- a link to the same site (`Workspace.site(ofHost:)`, the registrable domain);
 - a link whose matching rule targets the Space the link was clicked in;
 - anything in incognito, which would carry a private link into a persistent Space;
 - a non-http(s) link.
@@ -299,7 +299,7 @@ Smoke tests changed: `ExtensionEventsSmokeE2ETests.runPopup` now waits out the s
 
 - ~~**Damaged Easel documents.**~~ Fixed in the M15 follow-ups (#362, below).
 - ~~**ATC and `rel="opener"`.**~~ Fixed in the M15 follow-ups (#363, below).
-- **ATC site matching.** It uses `Workspace.site(ofHost:)`, the registrable-domain heuristic (not the Public Suffix List). `a.github.io` and `b.github.io` count as one site.
+- **ATC site matching.** It uses `Workspace.site(ofHost:)`, the registrable domain of the Public Suffix List. `a.github.io` and `b.github.io` are two sites (since 2026-12-16).
 - **Tabs in two windows.** Two windows on the same Space list the same tabs, and a tab's `window(for:)` is the first window that lists it.
 - **Wrapped toolbar.** The wrapped toolbar has no overflow menu: with very many extensions it grows tall and pushes the sidebar content down.
 - **Site answers.** Allow Once and Don't Allow are remembered per site for 30 s (Allow Once until it expires). After that the record's patterns, or a new card, decide.

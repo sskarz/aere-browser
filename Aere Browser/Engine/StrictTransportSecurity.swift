@@ -188,7 +188,7 @@ final class StrictTransportHosts {
     func forgetSite(_ site: String, profileID: UUID) {
         guard let site = Self.normalized(site), var hosts = entries[profileID] else { return }
         let before = hosts.count
-        hosts = hosts.filter { $0.key != site && !$0.key.hasSuffix("." + site) }
+        hosts = hosts.filter { !SiteIdentity.host($0.key, isWithin: site) }
         guard hosts.count != before else { return }
         entries[profileID] = hosts.isEmpty ? nil : hosts
         if !memoryOnlyProfiles.contains(profileID) { save() }

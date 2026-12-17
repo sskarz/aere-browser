@@ -32,8 +32,9 @@ extension BrowserShellE2ETests {
         pressWithMouse(view, file: file, line: line)
     }
 
+    /// The kept bytes and the rest of a download carried on (`.rest.partial`), which is added to them when it stops.
     func hiddenPartials(in folder: URL) -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { DownloadCenter.isPartialFileName($0) }
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { DownloadCenter.isPartialFileName($0, orRest: true) }
     }
 
     /// Pause from the tag and from the Downloads card, Resume from the card: the bytes so far wait under a hidden name

@@ -277,6 +277,9 @@ final class TabSwitcherCard: OverlayCardView {
 
     override func overlayDidDismiss() { onDidDismiss?() }
 
+    /// Shown only while ⌃ is held, so a click beside it (which carries ⌃) cancels it, as it always did.
+    override var controlClickIsRightClick: Bool { false }
+
     func setEntries(_ entries: [TabSwitcherEntry]) {
         self.entries = entries
         rebuildRows()

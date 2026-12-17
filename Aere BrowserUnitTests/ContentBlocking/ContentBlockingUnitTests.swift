@@ -74,4 +74,20 @@ final class ContentBlockingUnitTests: AereUnitTestCase {
         XCTAssertNil(FilterListConverter.siteHidingKeys(in: nil), "Unknown address: every shard")
         XCTAssertNil(FilterListConverter.siteHidingKeys(in: URL(string: "https://b%C3%BCcher.example/")), "Encoded host: every shard")
     }
+
+    func testARemovedListComesBackInItsPlaceSwitchedAsItWas() throws {
+        let urls = ["a", "b", "c"].map { "https://lists.example/\($0).txt" }
+        let json = String(decoding: try JSONEncoder().encode(urls), as: UTF8.self)
+        let settings = ContentBlockingSettings(meta: [ContentBlockingSettings.customListURLsKey: json,
+                                                      ContentBlockingSettings.listOverridesKey: "{\"\(urls[1])\":false}"], store: nil)
+        XCTAssertEqual(settings.customFilterListURLs, urls)
+        let second = try XCTUnwrap(settings.removeCustomFilterListURL(urls[1])), first = try XCTUnwrap(settings.removeCustomFilterListURL(urls[0]))
+        XCTAssertNil(settings.removeCustomFilterListURL(urls[0]))
+        XCTAssertNil(settings.listOverrides[urls[1]])
+        XCTAssertTrue(settings.putBack(second))
+        XCTAssertTrue(settings.putBack(first))
+        XCTAssertTrue(settings.putBack(first), "Already back")
+        XCTAssertEqual(settings.customFilterListURLs, urls)
+        XCTAssertEqual(settings.listOverrides[urls[1]], false)
+    }
 }

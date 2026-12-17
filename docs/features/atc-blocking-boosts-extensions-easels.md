@@ -98,14 +98,15 @@ When a Space is deleted, `spaceWasDeleted` resets a fallback that pointed at it 
 
 ### Editor
 
-`AirTrafficCard` (`aere.atcRulesCard`) opens with the Command Bar command "Air Traffic Control".
+`AirTrafficCard` (`aere.atcRulesCard`) opens with Settings ▸ Browsing ▸ **Flight Paths…** or the Command Bar command "Air Traffic Control".
 
 - New-rule controls:
   - kind picker: `aere.atcMatchKindPicker`, items `aere.atcKind.{host,prefix,regex}`;
   - pattern field: `aere.atcPatternInput`;
   - target picker: `aere.atcTargetPicker`, items `aere.atcTarget.littleArc` / `aere.atcTarget.<Space name>`;
   - Add button: `aere.atcAddButton`.
-- Each rule gets a row `aere.atcRuleRow.<i>` with a toggle (`aere.atcRuleToggle.<i>`), Move Up (`aere.atcRuleMoveUp.<i>`) and Delete (`aere.atcRuleDelete.<i>`).
+- Each rule gets a row `aere.atcRuleRow.<i>` with a toggle (`aere.atcRuleToggle.<i>`), Move Up (`aere.atcRuleMoveUp.<i>`), Move Down (`aere.atcRuleMoveDown.<i>`), Edit (`aere.atcRuleEdit.<i>`) and Delete (`aere.atcRuleDelete.<i>`).
+- (2026-12-16) Edit (or Return) puts the rule in the form; the button says Save and `aere.atcCancelButton` leaves it, and a new rule you were typing comes back. Delete (or ⌫) runs at once with Undo, which puts the rule back at its place. The same acts are on the right-click menu.
 - The fallback picker is `aere.atcFallbackPicker`, with items `aere.atcFallback.littleArc` / `aere.atcFallback.<Space name>`.
 
 The pickers are `ScribbleMenuButton`s. Tests run their items with `choose(_:inPicker:in:)` and never pop a real menu.
@@ -246,7 +247,7 @@ WebKit can't scope a user script to an origin, so every script starts with `if (
 - **Sidebar toolbar.** `aere.extensionsToolbar` sits under the address pill and appears when the profile has enabled extensions. It has one button per extension, `aere.extensionAction.<uuid>`. A click calls `context.performAction(for: selectedTab)`, and WebKit then asks for the popup.
 - **Manager card.** `aere.extensionsManager` opens with the "Extensions" command. It has:
   - `aere.extensionLoadButton`, which uses `NSOpenPanel.begin` in the app; tests set `sourceResponder` instead;
-  - one row per extension (`aere.extensionRow.<uuid>`) with a toggle (`aere.extensionToggle.<uuid>`) and Remove (`aere.extensionRemove.<uuid>`);
+  - one row per extension (`aere.extensionRow.<uuid>`) with a toggle (`aere.extensionToggle.<uuid>`) and Remove (`aere.extensionRemove.<uuid>`); (2026-12-16) right-click, Space for the switch, ⌫ for the Remove question;
   - the error banner `aere.extensionErrorBanner`.
 
 ### Extension API limits (what works, what doesn't)

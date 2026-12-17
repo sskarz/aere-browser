@@ -18,6 +18,225 @@ final class LibraryUndoUnitTests: WindowTabsTestCase {
         try super.tearDownWithError()
     }
 
+    // MARK: Tabs put away
+
+    /// All of the profile's, not only what a drawer had read, and nothing else.
+    func testClearPutAwayTabsTakesAllOfThisProfileAndNothingElse() async throws {
+        let other = try workspace.createProfileWithSpace(name: "Work").profile
+        func putAway(_ kind: String, in profile: UUID, _ title: String) -> UUID {
+            let id = UUID()
+            store.archive(ArchivedTabRecord(id: id, profileID: profile, spaceID: nil, url: "https://a.example/", title: title, interactionState: nil,
+                                            archivedAt: Date(), lastActiveAt: Date(), kind: kind))
+            return id
+        }
+        let listed = putAway("tab", in: profileID, "Listed"), deleted = putAway("tab", in: profileID, "Deleted just before")
+        let read = await workspace.archivedTabs(for: profileID, limit: 1)
+        XCTAssertEqual(read.count, 1, "a list that doesn't hold them all")
+        workspace.deletions.beginTabsPutAway([deleted], in: nil)
+        let late = putAway("tab", in: profileID, "Put away later")
+        let note = putAway("note", in: profileID, "Note"), easel = putAway("easel", in: profileID, "Sketchbook")
+        let others = putAway("tab", in: other.id, "Other profile's")
+
+        var ids = await workspace.clearTabsPutAway(for: profileID, in: nil) { true }
+        XCTAssertEqual(Set(ids), [listed, late], "each delete has its own Undo")
+        var left = await workspace.archivedTabs(for: profileID)
+        XCTAssertEqual(Set(left.map(\.id)), [note, easel])
+        XCTAssertTrue(workspace.deletions.cancel(ids))
+        left = await workspace.archivedTabs(for: profileID)
+        XCTAssertEqual(Set(left.map(\.id)), [note, easel, listed, late])
+
+        ids = await workspace.clearTabsPutAway(for: profileID, in: nil) { true }
+        workspace.deletions.finishAll()
+        let stored = await store.archivedTabs(profileID: profileID), storedOthers = await store.archivedTabs(profileID: other.id)
+        XCTAssertEqual(Set(stored.map(\.id)), [note, easel])
+        XCTAssertEqual(storedOthers.map(\.id), [others])
+        ids = await workspace.clearTabsPutAway(for: profileID, in: nil) { true }
+        XCTAssertEqual(ids, [])
+    }
+
+    /// The archive is read first: the window may have closed, or the profile gone, when the answer comes.
+    func testClearPutAwayTabsNeedsAWindowForItsUndo() async throws {
+        let work = try workspace.createProfileWithSpace(name: "Work").profile
+        func putAway(in profile: UUID) -> UUID {
+            let id = UUID()
+            store.archive(ArchivedTabRecord(id: id, profileID: profile, spaceID: nil, url: "https://a.example/", title: "Tab", interactionState: nil,
+                                            archivedAt: Date(), lastActiveAt: Date(), kind: "tab"))
+            return id
+        }
+        let tab = putAway(in: profileID), workTab = putAway(in: work.id)
+        let gate = DispatchSemaphore(value: 0)
+        var isOpen = true, hasAsked = false
+        store.write("hold") { _ in gate.wait() }
+        let clearing = Task {
+            hasAsked = true
+            return await self.workspace.clearTabsPutAway(for: self.profileID, in: nil) { isOpen }
+        }
+        let isReading = await waitUntil { hasAsked }
+        isOpen = false
+        gate.signal()
+        XCTAssertTrue(isReading)
+        let cleared = await clearing.value
+        // (It is asked once the archive was read, so the profile goes right then.)
+        let clearedWork = await workspace.clearTabsPutAway(for: work.id, in: nil) {
+            (try? self.workspace.deleteProfile(work.id)) != nil
+        }
+        XCTAssertEqual(cleared, [], "nobody could undo it")
+        XCTAssertEqual(clearedWork, [], "its profile is gone")
+        XCTAssertFalse(workspace.deletions.isPending(tab) || workspace.deletions.isPending(workTab))
+        let left = await workspace.archivedTabs(for: profileID)
+        XCTAssertEqual(left.map(\.id), [tab])
+    }
+
+    // MARK: Reading List
+
+    /// Added again while its Undo runs out: the timer ends just as the add reads the list.
+    func testAPageAddedAgainOutlivesItsUndo() async throws {
+        ReadingList.workspaceForTests = workspace
+        defer { ReadingList.resetForTests() }
+        let id = UUID(), url = try XCTUnwrap(URL(string: "https://a.example/story"))
+        let copy = ReadingListArchiveStore.relativePath(profileID: profileID, id: id)
+        _ = await ReadingList.archives.write(Data("copy".utf8), profileID: profileID, id: id, maxItemBytes: 1_000, maxTotalBytes: 1_000_000)
+        defer { ReadingList.archives.removeProfile(profileID) }
+        let record = ReadingListRecord(id: id, profileID: profileID, url: url.absoluteString, title: "Story", excerpt: "It begins", addedAt: visited,
+                                       readAt: nil, archivePath: copy)
+        store.saveReadingListItem(record)
+
+        // Removed before the add, or while an earlier add of the page still runs (that one can't know).
+        for isAddRunning in [false, true] {
+            let name = isAddRunning ? "removed while an add runs" : "removed before the add"
+            let gate = DispatchSemaphore(value: 0)
+            if !isAddRunning { ReadingList.remove(record, from: workspace, in: nil) }
+            store.write("hold") { _ in gate.wait() }
+            let adding = Task { await ReadingList.add(url: url, title: "Story", profileID: self.profileID, tab: nil, in: nil) }
+            let hasStarted = await waitUntil { !ReadingList.addsInFlight.isEmpty }
+            if isAddRunning {
+                ReadingList.remove(record, from: workspace, in: nil)
+                _ = await ReadingList.add(url: url, title: "Story", profileID: profileID, tab: nil, in: nil)
+            }
+            workspace.deletions.finishAll()
+            gate.signal()
+            XCTAssertTrue(hasStarted, name)
+            let added = await adding.value
+            XCTAssertEqual(added?.id, id, name)
+            let items = await store.readingListItems(profileID: profileID)
+            XCTAssertEqual(items.map(\.id), [id], name)
+            XCTAssertEqual(items.first?.excerpt, "It begins", name)
+            let data = await ReadingList.archives.read(profileID: profileID, id: id, maxBytes: 1_000)
+            XCTAssertEqual(data, Data("copy".utf8), "\(name): with its saved copy")
+        }
+
+        // Not added again: it goes with its copy when the Undo is over.
+        ReadingList.remove(record, from: workspace, in: nil)
+        workspace.deletions.finishAll()
+        let left = await store.readingListItems(profileID: profileID)
+        XCTAssertTrue(left.isEmpty)
+        let gone = await ReadingList.archives.read(profileID: profileID, id: id, maxBytes: 1_000)
+        XCTAssertNil(gone)
+    }
+
+    /// The Undo ended while an add from before it still runs: the next add isn't taken for the same one.
+    func testAPageAddedAgainAfterItsUndoIsKeptWhileAnEarlierAddRuns() async throws {
+        ReadingList.workspaceForTests = workspace
+        defer { ReadingList.resetForTests() }
+        let url = try XCTUnwrap(URL(string: "https://a.example/story"))
+        let record = ReadingListRecord(id: UUID(), profileID: profileID, url: url.absoluteString, title: "Story", excerpt: "", addedAt: visited,
+                                       readAt: nil, archivePath: nil)
+        store.saveReadingListItem(record)
+        let gate = DispatchSemaphore(value: 0)
+        store.write("hold") { _ in gate.wait() }
+        let earlier = Task { await ReadingList.add(url: url, title: "Story", profileID: self.profileID, tab: nil, in: nil) }
+        let hasStarted = await waitUntil { !ReadingList.addsInFlight.isEmpty }
+        let first = ReadingList.addsInFlight
+        ReadingList.remove(record, from: workspace, in: nil)
+        workspace.deletions.finishAll()
+        let again = Task { await ReadingList.add(url: url, title: "Story again", profileID: self.profileID, tab: nil, in: nil) }
+        let hasStartedAgain = await waitUntil { !ReadingList.addsInFlight.isEmpty && ReadingList.addsInFlight != first }
+        gate.signal()
+        XCTAssertTrue(hasStarted)
+        XCTAssertTrue(hasStartedAgain, "its own add")
+        let ended = await earlier.value, added = await again.value
+        XCTAssertNil(ended, "deleted meanwhile")
+        XCTAssertNotNil(added)
+        let items = await store.readingListItems(profileID: profileID)
+        XCTAssertEqual(items.map(\.id), [added?.id])
+        XCTAssertEqual(items.map(\.title), ["Story again"])
+        XCTAssertTrue(ReadingList.addsInFlight.isEmpty)
+    }
+
+    /// "Remove Reading List items after reading": what is added again stays when the tab it was opened in closes, during the add or after.
+    func testAPageAddedAgainStaysWhenItsTabCloses() async throws {
+        ReadingList.workspaceForTests = workspace
+        ReadingList.attach(workspace)
+        AereSettings.shared.setReadingListRemovesAfterReading(true)
+        defer {
+            AereSettings.shared.setReadingListRemovesAfterReading(false)
+            ReadingList.resetForTests()
+        }
+        for (number, when) in [(1, "never"), (2, "during"), (3, "after")] {
+            let address = "https://site.example/\(number)", url = try XCTUnwrap(URL(string: address))
+            let tab = open(number)
+            let record = ReadingListRecord(id: UUID(), profileID: profileID, url: address, title: "Story", excerpt: "", addedAt: visited, readAt: visited,
+                                           archivePath: nil)
+            store.saveReadingListItem(record)
+            ReadingList.watch(try XCTUnwrap(workspace.items[tab]?.tab), record: record, of: workspace, in: nil)
+            if when != "never" {
+                await ReadingList.add(url: url, title: "Story", profileID: profileID, in: nil) { _ in
+                    if when == "during" { self.workspace.closeItem(tab) }
+                    return nil
+                }
+            }
+            if when != "during" { workspace.closeItem(tab) }
+            XCTAssertNil(workspace.items[tab], when)
+            let items = await store.readingListItems(profileID: profileID)
+            XCTAssertEqual(items.contains { $0.id == record.id }, when != "never", "added again: \(when)")
+        }
+    }
+
+    /// Added again, the tab it was opened in still shows the saved copy, the new one, when it can't reach the site.
+    func testAPageAddedAgainStillShowsItsCopyOffline() async throws {
+        ReadingList.workspaceForTests = workspace
+        defer { ReadingList.resetForTests() }
+        let personal = profileID
+        defer { ReadingList.archives.removeProfile(personal) }
+        let address = "https://site.example/1", url = try XCTUnwrap(URL(string: address)), id = open(1)
+        let tab = try XCTUnwrap(workspace.items[id]?.tab)
+        let record = ReadingListRecord(id: UUID(), profileID: profileID, url: address, title: "Story", excerpt: "", addedAt: visited, readAt: visited,
+                                       archivePath: nil)
+        store.saveReadingListItem(record)
+        ReadingList.watch(tab, record: record, of: workspace, in: nil)
+        await ReadingList.add(url: url, title: "Story", profileID: profileID, in: nil) { _ in
+            .init(title: nil, excerpt: nil, archive: Data("copy".utf8))
+        }
+        let watch = try XCTUnwrap(ReadingList.watches[id])
+        XCTAssertEqual(watch.record.archivePath, ReadingListArchiveStore.relativePath(profileID: profileID, id: record.id))
+        tab.state.navigationFailure = NavigationFailure(title: "", message: "", failingURL: url, domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet)
+        let isAsked = await waitUntil { watch.viewerShown }
+        XCTAssertTrue(isAsked, "it asks for the copy")
+    }
+
+    /// Its copy would stay on disk with no row and no profile.
+    func testADeletedProfileEndsItsAdds() async throws {
+        ReadingList.workspaceForTests = workspace
+        defer { ReadingList.resetForTests() }
+        let work = try workspace.createProfileWithSpace(name: "Work").profile.id, personal = profileID
+        defer { ReadingList.archives.removeProfile(personal) }
+        let url = try XCTUnwrap(URL(string: "https://a.example/story"))
+        let added = await ReadingList.add(url: url, title: "Story", profileID: work, in: nil) { _ in
+            try? self.workspace.deleteProfile(work)
+            return .init(title: nil, excerpt: nil, archive: Data("copy".utf8))
+        }
+        XCTAssertNil(workspace.profile(work))
+        XCTAssertNil(added)
+        ReadingList.archives.drain()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ReadingList.archives.folder(profileID: work).path))
+        let other = await ReadingList.add(url: url, title: "Story", profileID: personal, in: nil) { _ in
+            let doomed = try? self.workspace.createProfileWithSpace(name: "Third").profile.id
+            if let doomed { try? self.workspace.deleteProfile(doomed) }
+            return .init(title: nil, excerpt: nil, archive: Data("copy".utf8))
+        }
+        XCTAssertNotNil(other?.archivePath, "another profile's add goes on")
+    }
+
     // MARK: History
 
     private func visit(_ address: String, _ title: String, at date: Date) -> URL {
@@ -137,6 +356,25 @@ final class LibraryUndoUnitTests: WindowTabsTestCase {
             XCTAssertEqual(left.map(\.title), way == .site ? ["Other new"] : [], "\(way)")
             _ = await store.deleteHistory(profileID: profileID, since: nil)
         }
+    }
+
+    /// Sites on a shared domain are their own sites here too: for "Delete All from This Site", and for what clearing drops.
+    func testASiteOnASharedDomainTakesNoNeighbourWithIt() async throws {
+        let alice = visit("https://alice.github.io/", "Alice", at: visited), bob = visit("https://bob.github.io/", "Bob", at: visited)
+        _ = visit("https://www.alice.github.io/", "Alice's other", at: visited)
+        let site = workspace.takeHistory(profileID: profileID, .site(Workspace.site(ofHost: "www.alice.github.io")))
+        await site.arrive()
+        var left = await store.historyEntries(profileID: profileID)
+        XCTAssertEqual(left.map(\.title), ["Bob"])
+        _ = await workspace.putBack(site)
+
+        let deleted = [alice, bob].map { workspace.takeHistory(profileID: profileID, .page($0)) }
+        await workspace.forgetSite(host: "alice.github.io", profileID: profileID)
+        var answers: [Bool] = []
+        for pages in deleted { answers.append(await workspace.putBack(pages)) }
+        XCTAssertEqual(answers, [false, true])
+        left = await store.historyEntries(profileID: profileID)
+        XCTAssertEqual(left.map(\.title), ["Bob"])
     }
 
     func testAnotherProfilesClearLeavesTheUndoAlone() async throws {

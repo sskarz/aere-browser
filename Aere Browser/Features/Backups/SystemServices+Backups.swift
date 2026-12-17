@@ -29,7 +29,9 @@ extension SystemServices {
 
     /// Settings ▸ General "Restore…": the list of backups in the front window.
     static func showRestoreBackups() {
-        Task { await BackupCenter.shared.presentRestoreCard() }
+        AereAppController.shared.showFromSettings { controller in
+            Task { await BackupCenter.shared.presentRestoreCard(in: controller) }
+        }
     }
 
     /// "Last backup: …" / "Backing up…" / "No backups yet".

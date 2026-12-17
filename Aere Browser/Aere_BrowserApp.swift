@@ -679,7 +679,12 @@ final class AereAppController {
     /// (2026-12-09) Settings ▸ Browsing "Manage Extensions…": the Extensions card (turn on / off, remove) in the front
     /// non-private browser window, opening one if there is none. Returns the window that shows it.
     @discardableResult
-    func showExtensionsManager() -> BrowserWindowController? {
+    func showExtensionsManager() -> BrowserWindowController? { showFromSettings { $0.showExtensions() } }
+
+    /// (Managing things) Settings' buttons that open a card: in the front browser window that isn't private, opening one if
+    /// there is none.
+    @discardableResult
+    func showFromSettings(_ show: (BrowserWindowController) -> Void) -> BrowserWindowController? {
         guard let controller = orderedBrowserControllers.first(where: { !$0.isIncognito }) ?? openBrowserWindow() else {
             return nil
         }
@@ -687,7 +692,7 @@ final class AereAppController {
             NSApp.activate()
             controller.window?.makeKeyAndOrderFront(nil)
         }
-        controller.showExtensions()
+        show(controller)
         return controller
     }
 

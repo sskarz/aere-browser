@@ -49,6 +49,15 @@ class OverlayCardView: ScribbleDrawnView, NSTextFieldDelegate {
     override var mouseDownCanMoveWindow: Bool { false }
     // Clicks on the card never fall through to the page.
     override func mouseDown(with event: NSEvent) {}
+    /// (2026-12-16) Nor do right-clicks. AppKit gives a right-click that nothing under the pointer has a menu for to the view
+    /// beneath, and that was the page: its menu (Reload, Add Page to Sketchbook) opened over the card. A row or a field
+    /// with a menu of its own shows it before the click gets here. (The overlay under the card keeps them too; this one is
+    /// for a card shown without it.)
+    override func rightMouseDown(with event: NSEvent) {}
+
+    /// A ⌃-click beside the card is a right-click on a Mac, so it does nothing (`OverlayView.mouseDown`). Not for a card shown only
+    /// while ⌃ is held (the ⌃Tab switcher): there every click carries ⌃, and a click beside it cancels it.
+    var controlClickIsRightClick: Bool { true }
 
     /// Called once when the card leaves the window (dismissed, replaced, or the Space changed).
     func overlayDidDismiss() {}
@@ -92,12 +101,16 @@ class OverlayCardView: ScribbleDrawnView, NSTextFieldDelegate {
         }
     }
 
-    override func cancelOperation(_ sender: Any?) { onCancel?() }
+    /// Esc while the card has something half typed in its form (a rename, an edit): leaves the form and answers true; the card
+    /// stays. The window asks this first, because its Esc comes before the field's.
+    func leaveForm() -> Bool { false }
+
+    override func cancelOperation(_ sender: Any?) { if !leaveForm() { onCancel?() } }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         switch commandSelector {
         case #selector(NSResponder.cancelOperation(_:)):
-            onCancel?()
+            if !leaveForm() { onCancel?() }
             return true
         case #selector(NSResponder.insertNewline(_:)):
             onSubmit?()
@@ -169,9 +182,16 @@ final class OverlayView: ScribbleDrawnView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
+        // A ⌃-click is a right-click on a Mac: beside the card it does nothing either (see `rightMouseDown`).
+        if event.modifierFlags.contains(.control), card.controlClickIsRightClick { return }
         let point = convert(event.locationInWindow, from: nil)
         if !card.frame.contains(point) { onDismiss?() }
     }
+
+    /// (2026-12-16) A right-click on the card or beside it does nothing: it never opens the menu of what is behind (the page, a
+    /// sidebar row), which AppKit would hand it to, and (owner) it doesn't close the card either, so a stray two-finger tap keeps
+    /// what is half typed. An Undo toast over the card that has no menu ends here too. A ⌃-click comes as `mouseDown`, which does the same.
+    override func rightMouseDown(with event: NSEvent) {}
 
     override func layout() {
         super.layout()

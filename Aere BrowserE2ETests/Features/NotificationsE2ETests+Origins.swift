@@ -332,7 +332,8 @@ extension NotificationsE2ETests {
         await workspace.forgetSite(host: "127.0.0.1", profileID: profileID)
         XCTAssertNil(workspace.permissionDecision(.notifications, origin: first, profileID: profileID))
         XCTAssertEqual(workspace.permissionDecision(.notifications, origin: second, profileID: profileID), true)
-        XCTAssertEqual(workspace.forgetNotificationDecisions(profileID: profileID, site: "localhost"), [second])
+        await workspace.forgetSite(host: "localhost", profileID: profileID)
+        XCTAssertNil(workspace.permissionDecision(.notifications, origin: second, profileID: profileID))
 
         // Deleting a profile: its answers (store rows) and its notifications go.
         let made = try makeWorkSpace(in: browser)

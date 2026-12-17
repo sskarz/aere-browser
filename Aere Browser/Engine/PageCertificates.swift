@@ -179,6 +179,13 @@ enum CertificateExceptions {
     /// A profile (a private window's) went away.
     static func forget(profileID: UUID) { allowed[profileID] = nil }
 
+    /// Forget This Site.
+    static func forget(site: String, profileID: UUID) {
+        allowed[profileID] = allowed[profileID]?.filter { key, _ in
+            !SiteIdentity.host(String(key[..<(key.lastIndex(of: ":") ?? key.endIndex)]), isWithin: site)
+        }
+    }
+
     /// Tests: every exception goes, as at quit.
     static func removeAll() { allowed.removeAll() }
 

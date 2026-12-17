@@ -386,14 +386,17 @@ final class ProfilesManagerCard: OverlayCardView {
 
     let nameBox = ScribbleFieldBox(identifier: "aere.profileNameInput", placeholder: "New profile name")
     let errorLabel = ScribbleLabels.body("", size: 11.5, swatch: .warningText)
-    private let list = ItemListView()
+    private let list = FlippedView()
+    private let keyed = KeyedItemList(markIdentifier: "aere.profiles.focusMark")
     private(set) var addButton: ScribbleNSButton!
     private(set) var saveButton: ScribbleNSButton!
     private(set) var incognitoButton: ScribbleNSButton!
     private(set) var doneButton: ScribbleNSButton!
     private var rows: [Row] = []
-    private var rowViews: [(label: NSTextField, detail: NSTextField, rename: ScribbleNSButton, delete: ScribbleNSButton?)] = []
+    private var rowViews: [(view: KeyedItemView, label: NSTextField, detail: NSTextField, rename: ScribbleNSButton, delete: ScribbleNSButton?)] = []
     private var renamingID: UUID?
+    /// What was typed for a new profile before Rename took the field: it comes back afterwards.
+    private var draft = ""
 
     var onCreate: ((String) -> Void)?
     var onRename: ((UUID, String) -> Void)?
@@ -418,51 +421,65 @@ final class ProfilesManagerCard: OverlayCardView {
             if self.renamingID != nil { self.saveClicked() } else { self.addClicked() }
         }
         [list, nameBox, errorLabel, addButton, saveButton, incognitoButton, doneButton].forEach(addSubview)
+        keyed.onEscape = { [weak self] in self?.onCancel?() }
         setRows(rows)
-        list.menuForRow = { [weak self] point in
-            guard let self, case let index = Int(point.y / self.rowHeight), self.rows.indices.contains(index) else { return nil }
-            return self.menu(for: self.rows[index])
-        }
         focus(nameBox.field)
-    }
-
-    /// By id: the list may be made again while the menu is open.
-    private func menu(for row: Row) -> NSMenu? {
-        let id = row.id
-        return ItemMenu(
-            rename: .init("Rename…", "aere.menu.renameProfile") { [weak self] in self?.beginRename(id) },
-            delete: row.canDelete ? [.init("Delete…", "aere.menu.deleteProfile") { [weak self] in self?.askDelete(id) }] : []
-        ).build()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func setRows(_ rows: [Row]) {
+    /// `keepsRename`: another profile changed, so a rename being typed goes on.
+    func setRows(_ rows: [Row], keepsRename: Bool = false) {
         self.rows = rows
+        keyed.update {
+            makeRows()
+            return rowViews.map(\.view)
+        }
+        if let id = renamingID, !keepsRename || !rows.contains(where: { $0.id == id }) {
+            endRename()
+            keyed.focus(id.uuidString)
+        }
+        needsLayout = true
+    }
+
+    /// (2026-12-16) What the form said ("… is already taken.") goes with the rename.
+    private func endRename() {
+        showError(nil)
+        renamingID = nil
+        nameBox.field.stringValue = draft
+        draft = ""
+        saveButton.isHidden = true
+        addButton.isHidden = false
+        needsLayout = true
+    }
+
+    private func makeRows() {
         list.subviews.forEach { $0.removeFromSuperview() }
-        rowViews = rows.enumerated().map { index, row in
+        rowViews = rows.map { row in
+            let view = KeyedItemView(itemID: row.id.uuidString)
+            view.onRename = { [weak self] in self?.beginRename(row.id) }
+            if row.canDelete { view.onDelete = { [weak self] in self?.askDelete(row.id) } }
+            view.itemMenu = { [weak self] in
+                ItemMenu(rename: .init("Rename…", "aere.menu.renameProfile") { self?.beginRename(row.id) },
+                         delete: row.canDelete ? [.init("Delete…", "aere.menu.deleteProfile") { self?.askDelete(row.id) }] : [])
+            }
             let label = ScribbleLabels.body(row.name, size: 14, swatch: .ink, weight: .semibold)
             ScribbleLabels.identify(label, "aere.profileRow.\(row.name)", label: row.name)
             label.setAccessibilityElement(true)
             let detail = ScribbleLabels.body(row.spaceCount == 1 ? "1 Space" : "\(row.spaceCount) Spaces", size: 11.5)
             let rename = ScribbleNSButton.make("Rename", identifier: "aere.renameProfileButton.\(row.name)", target: self,
                                                action: #selector(renameClicked(_:)))
-            rename.tag = index
             var delete: ScribbleNSButton?
             if row.canDelete {
                 let button = ScribbleNSButton.make("Delete…", identifier: "aere.deleteProfileButton.\(row.name)", target: self,
                                                    action: #selector(deleteClicked(_:)))
-                button.tag = index
                 delete = button
             }
-            [label, detail, rename].forEach(list.addSubview)
-            if let delete { list.addSubview(delete) }
-            return (label, detail, rename, delete)
+            [label, detail, rename].forEach(view.addSubview)
+            if let delete { view.addSubview(delete) }
+            list.addSubview(view)
+            return (view, label, detail, rename, delete)
         }
-        renamingID = nil
-        saveButton.isHidden = true
-        addButton.isHidden = false
-        needsLayout = true
     }
 
     func showError(_ message: String?) {
@@ -478,11 +495,15 @@ final class ProfilesManagerCard: OverlayCardView {
         onRename?(renamingID, nameBox.field.stringValue)
     }
 
-    @objc private func renameClicked(_ sender: NSButton) { if rows.indices.contains(sender.tag) { beginRename(rows[sender.tag].id) } }
+    private func id(of sender: NSView) -> UUID? { (sender.superview as? KeyedItemView).flatMap { UUID(uuidString: $0.itemID) } }
+
+    @objc private func renameClicked(_ sender: NSButton) { id(of: sender).map(beginRename) }
 
     private func beginRename(_ id: UUID) {
         guard let row = rows.first(where: { $0.id == id }) else { return }
-        renamingID = row.id
+        if renamingID == nil { draft = nameBox.field.stringValue }
+        showError(nil)
+        renamingID = id
         nameBox.field.stringValue = row.name
         saveButton.isHidden = false
         addButton.isHidden = true
@@ -490,11 +511,19 @@ final class ProfilesManagerCard: OverlayCardView {
         focus(nameBox.field)
     }
 
-    @objc private func deleteClicked(_ sender: NSButton) { if rows.indices.contains(sender.tag) { askDelete(rows[sender.tag].id) } }
+    /// Esc while a profile is renamed keeps its name, and the card.
+    override func leaveForm() -> Bool {
+        guard let id = renamingID else { return false }
+        endRename()
+        keyed.focus(id.uuidString)
+        return true
+    }
+
+    @objc private func deleteClicked(_ sender: NSButton) { id(of: sender).map(askDelete) }
 
     private func askDelete(_ id: UUID) {
-        guard let index = rows.firstIndex(where: { $0.id == id }), let button = rowViews[index].delete else { return }
-        let row = rows[index]
+        guard let row = rows.first(where: { $0.id == id }), let button = rowViews.first(where: { $0.view.itemID == id.uuidString })?.delete else { return }
+        showError(nil)
         ItemDeleteConfirm.ask(row.deleteQuestion, identifier: "aere.profileDeleteAsk", at: button) { [weak self] in
             guard let self, self.rows.contains(where: { $0.id == row.id }) else { return }
             self.onDelete?(row.id)
@@ -521,8 +550,9 @@ final class ProfilesManagerCard: OverlayCardView {
         var y = r.minY
         list.frame = NSRect(x: r.minX, y: y, width: r.width, height: CGFloat(rows.count) * rowHeight)
         for (index, view) in rowViews.enumerated() {
-            let top = CGFloat(index) * rowHeight
-            var right = r.width
+            view.view.frame = NSRect(x: 0, y: CGFloat(index) * rowHeight, width: r.width, height: rowHeight)
+            let top: CGFloat = 0
+            var right = r.width - 4
             if let delete = view.delete {
                 let size = delete.intrinsicContentSize
                 delete.frame = NSRect(x: right - size.width, y: top + 2, width: size.width, height: size.height)
@@ -532,8 +562,8 @@ final class ProfilesManagerCard: OverlayCardView {
             view.rename.frame = NSRect(x: right - renameSize.width, y: top + 2, width: renameSize.width,
                                        height: renameSize.height)
             let textWidth = view.rename.frame.minX - 8
-            view.label.frame = NSRect(x: 0, y: top + 2, width: textWidth, height: 18)
-            view.detail.frame = NSRect(x: 0, y: top + 20, width: textWidth, height: 16)
+            view.label.frame = NSRect(x: 8, y: top + 2, width: textWidth - 8, height: 18)
+            view.detail.frame = NSRect(x: 8, y: top + 20, width: textWidth - 8, height: 16)
         }
         y += list.frame.height + 12
         let primary = addButton.isHidden ? saveButton! : addButton!

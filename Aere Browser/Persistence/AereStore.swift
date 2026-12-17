@@ -1943,12 +1943,9 @@ nonisolated final class AereStore: @unchecked Sendable {
         }
     }
 
-    /// True when `url`'s host is `site` or ends in ".site" (case-insensitive; IPv6 brackets ignored).
+    /// True when `url`'s host is `site` or a subdomain of the same site (case-insensitive; IPv6 brackets ignored).
     nonisolated static func host(of url: URL, isWithin site: String) -> Bool {
-        guard let host = url.host()?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[].")),
-              !host.isEmpty else { return false }
-        let site = site.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
-        return host == site || host.hasSuffix("." + site)
+        url.host().map { SiteIdentity.host($0, isWithin: site) } ?? false
     }
 
     func historyCount(profileID: UUID? = nil) async -> Int {
@@ -1988,6 +1985,13 @@ nonisolated final class AereStore: @unchecked Sendable {
                 SELECT id, profile_id, space_id, url, title, NULL, archived_at, last_active_at, kind
                 FROM archived_tabs WHERE profile_id = ? ORDER BY archived_at DESC LIMIT ?
                 """, [.uuid(profileID), .int(limit)], ArchivedTabRecord.init(row:))
+        }
+    }
+
+    /// Everything of this kind ("tab", "note", "easel") the profile's archive holds.
+    func archivedIDs(profileID: UUID, kind: String) async -> [UUID] {
+        await read([]) { db in
+            try db.rows("SELECT id FROM archived_tabs WHERE profile_id = ? AND kind = ?", [.uuid(profileID), .text(kind)]) { $0.uuid(0) }
         }
     }
 
@@ -2055,33 +2059,6 @@ nonisolated final class AereStore: @unchecked Sendable {
     struct ExpiredEasel: Sendable {
         let profileID: UUID
         let easelID: UUID
-    }
-
-    /// `kinds`: only the put-away items of these kinds ("tab", "note", "easel"); nil: all of them.
-    func clearArchive(profileID: UUID, kinds: Set<String>? = nil) {
-        write("clearArchive") { db in
-            try db.transaction {
-                // An archived Easel's document (and, M14, an archived note's text) is only kept for its restore:
-                // clearing the archive ends it.
-                if kinds?.contains("note") ?? true {
-                    try db.run("""
-                        DELETE FROM notes WHERE id IN (SELECT id FROM archived_tabs WHERE profile_id = ? AND kind = 'note')
-                        """, [.uuid(profileID)])
-                }
-                if kinds?.contains("easel") ?? true {
-                    try db.run("""
-                        DELETE FROM easels WHERE id IN (SELECT id FROM archived_tabs WHERE profile_id = ? AND kind = 'easel')
-                        """, [.uuid(profileID)])
-                }
-                if let kinds {
-                    for kind in kinds.sorted() {
-                        try db.run("DELETE FROM archived_tabs WHERE profile_id = ? AND kind = ?", [.uuid(profileID), .text(kind)])
-                    }
-                } else {
-                    try db.run("DELETE FROM archived_tabs WHERE profile_id = ?", [.uuid(profileID)])
-                }
-            }
-        }
     }
 
     // MARK: Diagnostics (tests, debugging)

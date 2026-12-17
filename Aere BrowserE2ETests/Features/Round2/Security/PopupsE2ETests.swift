@@ -258,7 +258,9 @@ final class PopupsE2ETests: AereE2ETestCase {
             try await Task.sleep(for: .milliseconds(300))
             XCTAssertNil(notice(in: window), "Block refuses without a banner")
 
-            XCTAssertTrue(PopupSitePolicy.handleSiteSettingsAction("popups.reset", profile: tab.profile, url: url))
+            browser.showSiteSettings()
+            XCTAssertTrue(driver.pressElement(identifier: "aere.sitePermissionRevoke.popups", in: window))
+            browser.dismissOverlay()
             XCTAssertEqual(PopupSiteSettings.current.answer(profile: tab.profile, url: url), .blockAndNotify)
         }
         try await scenario("Forget This Site drops the answer (stored row too)") {

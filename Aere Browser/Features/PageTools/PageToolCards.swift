@@ -23,12 +23,16 @@ final class SitePermissionsCard: OverlayCardView {
         /// (M12e) A second button left of the first ("Reset" beside "Block" / "Allow"); its key is "<key>.reset".
         var secondaryTitle: String? = nil
         var secondaryIdentifier: String? = nil
+        /// (Managing things) There is an answer to remove. "Revoke" and "Reset" do it, and the row's menu and ⌫.
+        var isRemovable = false
     }
 
     private var rows: [Row] = []
-    private var rowViews: [(label: NSTextField, value: NSTextField, button: ScribbleNSButton, secondary: ScribbleNSButton?)] = []
+    private let keyed = KeyedItemList(markIdentifier: "aere.sitePermissions.focusMark")
+    private var rowViews: [(view: KeyedItemView, label: NSTextField, value: NSTextField, button: ScribbleNSButton, secondary: ScribbleNSButton?)] = []
     private let emptyLabel = ScribbleLabels.body("Nothing remembered for this site.", size: 12)
     var onAction: ((String) -> Void)?
+    var onRemove: ((String) -> Void)?
     /// (M6) Content blocking for this site.
     let blockerToggle = ScribbleToggle(identifier: "aere.contentBlockerToggle", label: "Block ads and trackers on this site")
     private let blockerLabel = ScribbleLabels.body("Block ads and trackers", size: 13, swatch: .ink, weight: .medium)
@@ -42,6 +46,7 @@ final class SitePermissionsCard: OverlayCardView {
 
     init(host: String) {
         super.init(identifier: "aere.sitePermissionsCard", title: host.isEmpty ? "This Site" : host)
+        keyed.onEscape = { [weak self] in self?.onCancel?() }
         blockerToggle.target = self
         blockerToggle.action = #selector(blockerToggled)
         forgetButton = .make("Forget This Site…", identifier: "aere.siteForgetButton", target: self,
@@ -59,13 +64,10 @@ final class SitePermissionsCard: OverlayCardView {
         needsLayout = true
     }
 
-    /// What goes and what stays: see `Workspace.forgetSite` (it leaves zoom and the camera, microphone and location answers).
+    /// What goes and what stays: see `Workspace.forgetSite`.
     @objc private func forgetClicked() {
         guard let forgettableSite else { return }
-        ItemDeleteConfirm.ask("Forget \(forgettableSite)? Its history, cookies and website data go from this profile, so you'll be signed out. "
-                                  + "Your choices for it go too: notifications, pop-ups, auto-play, dark look, HTTPS, links and cookie banners. "
-                                  + "Saved passwords, ad blocking, zoom, and camera, microphone and location answers stay.",
-                              identifier: "aere.siteForgetAsk", deleteTitle: "Forget", at: forgetButton) { [weak self] in
+        ItemDeleteConfirm.ask(WebsiteAnswers.forgetQuestion(forgettableSite), identifier: "aere.siteForgetAsk", deleteTitle: "Forget", at: forgetButton) { [weak self] in
             self?.onForget?()
         }
     }
@@ -201,43 +203,54 @@ final class SitePermissionsCard: OverlayCardView {
 
     func setRows(_ rows: [Row]) {
         self.rows = rows
-        rowViews.forEach {
-            $0.label.removeFromSuperview(); $0.value.removeFromSuperview(); $0.button.removeFromSuperview()
-            $0.secondary?.removeFromSuperview()
-        }
-        rowViews = rows.enumerated().map { index, row in
-            let label = ScribbleLabels.body(row.label, size: 13, swatch: .ink, weight: .medium)
-            let value = ScribbleLabels.body(row.value, size: 12)
-            ScribbleLabels.identify(value, "aere.sitePermissionValue.\(row.key)", label: row.label)
-            value.setAccessibilityValue(row.value)
-            let button = ScribbleNSButton.make(row.actionTitle, identifier: row.actionIdentifier, target: self,
-                                               action: #selector(rowAction(_:)))
-            button.tag = index
-            [label, value, button].forEach(addSubview)
-            var secondary: ScribbleNSButton?
-            if let title = row.secondaryTitle, let identifier = row.secondaryIdentifier {
-                let extra = ScribbleNSButton.make(title, identifier: identifier, target: self,
-                                                  action: #selector(rowSecondaryAction(_:)))
-                extra.tag = index
-                addSubview(extra)
-                secondary = extra
-            }
-            return (label, value, button, secondary)
+        keyed.update {
+            makeRows()
+            return rowViews.map(\.view)
         }
         emptyLabel.isHidden = !rows.isEmpty
         superview?.needsLayout = true
         needsLayout = true
     }
 
-    @objc private func rowAction(_ sender: NSButton) {
-        guard rows.indices.contains(sender.tag) else { return }
-        onAction?(rows[sender.tag].key)
+    private func makeRows() {
+        rowViews.forEach { $0.view.removeFromSuperview() }
+        rowViews = rows.map { row in
+            let view = KeyedItemView(itemID: row.key)
+            if row.isRemovable { view.onDelete = { [weak self] in self?.onRemove?(row.key) } }
+            view.itemMenu = { [weak self] in
+                // (Revoke is the removal; Allow and Block change the answer.)
+                let changes = !row.isRemovable || row.secondaryTitle != nil
+                return ItemMenu(own: changes ? [.action(.init(row.actionTitle, "aere.menu.sitePermission.change") { self?.onAction?(row.key) })] : [],
+                                delete: row.isRemovable ? [.init("Remove This Answer", "aere.menu.sitePermission.remove") { self?.onRemove?(row.key) }] : [])
+            }
+            addSubview(view)
+            let label = ScribbleLabels.body(row.label, size: 13, swatch: .ink, weight: .medium)
+            let value = ScribbleLabels.body(row.value, size: 12)
+            ScribbleLabels.identify(value, "aere.sitePermissionValue.\(row.key)", label: row.label)
+            value.setAccessibilityValue(row.value)
+            let button = ScribbleNSButton.make(row.actionTitle, identifier: row.actionIdentifier, target: self,
+                                               action: #selector(rowAction(_:)))
+            [label, value, button].forEach(view.addSubview)
+            var secondary: ScribbleNSButton?
+            if let title = row.secondaryTitle, let identifier = row.secondaryIdentifier {
+                let extra = ScribbleNSButton.make(title, identifier: identifier, target: self,
+                                                  action: #selector(rowSecondaryAction(_:)))
+                view.addSubview(extra)
+                secondary = extra
+            }
+            return (view, label, value, button, secondary)
+        }
     }
 
-    @objc private func rowSecondaryAction(_ sender: NSButton) {
-        guard rows.indices.contains(sender.tag) else { return }
-        onAction?(rows[sender.tag].key + ".reset")
+    private func row(of sender: NSButton) -> Row? { (sender.superview as? KeyedItemView).flatMap { view in rows.first { $0.key == view.itemID } } }
+
+    /// Revoke, or Allow / Block where there is a Reset beside it or nothing to remove.
+    @objc private func rowAction(_ sender: NSButton) {
+        guard let row = row(of: sender) else { return }
+        if row.isRemovable, row.secondaryTitle == nil { onRemove?(row.key) } else { onAction?(row.key) }
     }
+
+    @objc private func rowSecondaryAction(_ sender: NSButton) { row(of: sender).map { onRemove?($0.key) } }
 
     private let rowHeight: CGFloat = 40
 
@@ -282,18 +295,19 @@ final class SitePermissionsCard: OverlayCardView {
         }
         emptyLabel.frame = NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: emptyLabel.fittingSize.height)
         for (index, views) in rowViews.enumerated() {
-            let y = rect.minY + CGFloat(index) * rowHeight
+            views.view.frame = NSRect(x: rect.minX - 8, y: rect.minY + CGFloat(index) * rowHeight - 2, width: rect.width + 16, height: rowHeight)
+            let y: CGFloat = 2, minX: CGFloat = 8, maxX = rect.width + 8
             let size = views.button.intrinsicContentSize
-            views.button.frame = NSRect(x: rect.maxX - size.width, y: y, width: size.width, height: size.height)
+            views.button.frame = NSRect(x: maxX - size.width, y: y, width: size.width, height: size.height)
             var leftmost = views.button.frame.minX
             if let secondary = views.secondary {
                 let extra = secondary.intrinsicContentSize
                 secondary.frame = NSRect(x: leftmost - 6 - extra.width, y: y, width: extra.width, height: extra.height)
                 leftmost = secondary.frame.minX
             }
-            let width = leftmost - 8 - rect.minX
-            views.label.frame = NSRect(x: rect.minX, y: y + 2, width: width, height: views.label.fittingSize.height)
-            views.value.frame = NSRect(x: rect.minX, y: views.label.frame.maxY, width: width,
+            let width = leftmost - 8 - minX
+            views.label.frame = NSRect(x: minX, y: y + 2, width: width, height: views.label.fittingSize.height)
+            views.value.frame = NSRect(x: minX, y: views.label.frame.maxY, width: width,
                                        height: views.value.fittingSize.height)
         }
         if !forgetButton.isHidden {

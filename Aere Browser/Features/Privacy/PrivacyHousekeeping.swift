@@ -70,7 +70,7 @@ extension HTTPSUpgradePolicy {
             }
             let kept = fallbackHosts(profileID: profile).filter { authority in
                 let name = authority.split(separator: ":").first.map(String.init) ?? authority
-                return name != host && !name.hasSuffix("." + host)
+                return !SiteIdentity.host(name, isWithin: host)
             }
             replaceFallbacks(kept, profileID: profile)
         }

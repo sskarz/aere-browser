@@ -33,8 +33,8 @@ Settings ▸ General: "Show New Easel button in the sidebar" (`aere.settings.sho
 
 ## Code
 
-- `Workspace.newEasel` → `placeToday`; `pin`/`unpin`/`move`/`resolveDrop` accept Easels; `closeItem`: Today Easel → `archive`, Pinned Easel → notify only; `archive` / `restoreArchived` / `clearArchive` handle `kind == "easel"`.
-- `AereStore` schema v16 `archived_tabs.kind`; `storedEasel(id)`; `clearArchive` also deletes archived Easels' `easels` rows. `ArchivedTabRecord.kind`.
+- `Workspace.newEasel` → `placeToday`; `pin`/`unpin`/`move`/`resolveDrop` accept Easels; `closeItem`: Today Easel → `archive`, Pinned Easel → notify only; `archive` / `restoreArchived` / `ItemDeletions.begin(_:kind:profileID:in:)` handle `kind == "easel"`.
+- `AereStore` schema v16 `archived_tabs.kind`; `storedEasel(id)`; deleting an archived Easel (`deleteArchivedItems`) also deletes its `easels` row. `ArchivedTabRecord.kind`.
 - `SidebarContent.today: [PinnedRow]`, `SidebarView.todayRows`, `EaselRowView` (`onClose`, `closeButton`, hover wash, `configure(isPinned:)`), `BrowserWindowController.closeTab` (tabs and Easels), easel context menu (Pin/Unpin, Archive, Close/Unload, Delete).
 - `AereSettings.showsEaselButton`, `AereSettingsPaneView.showEaselButtonToggle`.
 

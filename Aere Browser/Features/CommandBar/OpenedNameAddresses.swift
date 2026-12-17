@@ -80,12 +80,11 @@ enum OpenedNameAddresses {
 
     /// Forget This Site: `site` and its subdomains.
     static func forgetSite(_ site: String, profileID: UUID) {
-        let site = site.lowercased()
         var all = table()
         guard let names = all[profileID.uuidString] else { return }
         all[profileID.uuidString] = names.filter { origin, _ in
-            guard let host = URL(string: origin)?.host()?.lowercased() else { return false }
-            return host != site && !host.hasSuffix("." + site)
+            guard let host = URL(string: origin)?.host() else { return false }
+            return !SiteIdentity.host(host, isWithin: site)
         }
         save(all)
     }

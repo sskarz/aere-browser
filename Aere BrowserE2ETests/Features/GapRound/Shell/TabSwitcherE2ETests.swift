@@ -154,7 +154,9 @@ final class TabSwitcherE2ETests: AereE2ETestCase {
         tabKey(in: window)
         shown = await waitUntil { self.card(in: window) != nil }
         XCTAssertTrue(shown)
-        driver.clickInWindow(at: NSPoint(x: window.contentLayoutRect.maxX - 40, y: window.contentLayoutRect.midY), in: window)
+        // With ⌃ held, as a real click is while the card shows.
+        driver.clickInWindow(at: NSPoint(x: window.contentLayoutRect.maxX - 40, y: window.contentLayoutRect.midY), in: window,
+                             modifiers: .control)
         gone = await waitUntil { self.card(in: window) == nil }
         XCTAssertTrue(gone, "A click outside closes it")
         controlUp(in: window)

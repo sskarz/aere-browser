@@ -364,11 +364,20 @@ nonisolated enum URLDisplay {
         guard let url else { return "" }
         if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
            let host = components.encodedHost, !host.isEmpty {
-            let lower = host.lowercased()
+            let lower = asciiHost(host.lowercased())
             return lower.hasPrefix("www.") ? String(lower.dropFirst(4)) : lower
         }
         let text = url.absoluteString
         return text.count > excerptLength ? String(text.prefix(excerptLength)) + "…" : text
+    }
+
+    /// A name with letters outside ASCII, also when they are percent-encoded (as `URL.host()` gives them), in punycode:
+    /// "b%C3%BCcher.de" → "xn--bcher-kva.de". Anything else, and what would no longer be one name once decoded, stays as it is.
+    static func asciiHost(_ host: String) -> String {
+        guard !host.contains(":"), !host.allSatisfy(\.isASCII) || host.contains("%"),
+              let decoded = host.removingPercentEncoding,
+              decoded.allSatisfy({ !$0.isASCII || $0.isLetter || $0.isNumber || "-._".contains($0) }) else { return host }
+        return URL(string: "https://" + decoded)?.host(percentEncoded: false)?.lowercased() ?? host
     }
 
     /// (M10) `host` shortened to fit (`fits` measures a candidate): whole labels are dropped from the front

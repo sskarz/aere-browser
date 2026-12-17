@@ -462,6 +462,17 @@ final class WebAppsE2ETests: AereE2ETestCase {
             XCTAssertTrue(ItemDeleteConfirm.last?.questionLabel.stringValue.hasPrefix("Remove “") ?? false)
             ItemDeleteConfirm.last?.cancel()
             XCTAssertNotNil(center.app(app.id))
+            // (Managing things) The keys on the row: ⌫ asks, Return goes to the name.
+            let row = manage.rows[0].view
+            XCTAssertTrue(window.makeFirstResponder(row))
+            let askedBefore = ItemDeleteConfirm.last
+            driver.pressKey("\u{7F}", keyCode: 51, in: window)
+            XCTAssertFalse(ItemDeleteConfirm.last === askedBefore, "⌫ asks")
+            ItemDeleteConfirm.last?.cancel()
+            XCTAssertTrue(window.makeFirstResponder(row))
+            driver.pressKey("\r", keyCode: 36, in: window)
+            let typing = await waitUntil { name.currentEditor() != nil }
+            XCTAssertTrue(typing, "Return puts the cursor in its name")
         }
 
         try await scenario("rename with Return: window strip and launcher follow") {

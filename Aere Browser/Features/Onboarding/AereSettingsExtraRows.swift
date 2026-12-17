@@ -82,8 +82,12 @@ enum AereSettingsExtraRows {
             .buttons(.general, [
                 .init(identifier: "aere.settings.backupNowButton", title: "Back Up Now",
                       action: { SystemServices.backUpNow() }),
-                .init(identifier: "aere.settings.restoreBackupButton", title: "Restore from Backup…",
+                .init(identifier: "aere.settings.restoreBackupButton", title: "Backups…",
                       action: { SystemServices.showRestoreBackups() }),
+            ]),
+            // (Managing things) Everything a person can make has a plainly named way in from here.
+            .buttons(.general, [
+                .init(identifier: "aere.settings.profilesButton", title: "Profiles…", action: { open { $0.showProfilesManager() } }),
             ]),
             .note(.general, identifier: "aere.settings.backupStatusLabel", text: { SystemServices.backupStatusText }),
             .toggle(.init(identifier: "aere.settings.spotlightToggle",
@@ -109,7 +113,18 @@ enum AereSettingsExtraRows {
                           set: { AereSettings.shared.setPrivateLockEnabled($0) })),
             .buttons(.browsing, [
                 .init(identifier: "aere.settings.manageWebAppsButton", title: "Manage Web Apps…",
-                      action: { AereAppController.shared.currentBrowser?.run(.manageWebApps) }),
+                      action: { open { $0.showWebApps() } }),
+                .init(identifier: "aere.settings.flightPathsButton", title: "Flight Paths…", action: { open { $0.showAirTrafficControl() } }),
+                .init(identifier: "aere.settings.alwaysTranslateButton", title: "Always-Translated Languages…", action: {
+                    open { $0.presentCard(AlwaysTranslateCard(), .centered) }
+                }),
+            ]),
+            .buttons(.privacy, [
+                .init(identifier: "aere.settings.passwordsButton", title: "Passwords…", action: { open { $0.showPasswords() } }),
+                .init(identifier: "aere.settings.neverSavedButton", title: "Never-Saved Sites…",
+                      action: { open { $0.showPasswords(atNeverSaved: true) } }),
+                .init(identifier: "aere.settings.addressesButton", title: "Addresses…", action: { open { $0.showAddresses() } }),
+                .init(identifier: "aere.settings.filterListsButton", title: "Filter Lists…", action: { open { $0.showContentBlocking() } }),
             ]),
             // Privacy (2026-12-10)
             .toggle(.init(identifier: "aere.settings.passwordsCheckCompromisedToggle",
@@ -133,6 +148,8 @@ enum AereSettingsExtraRows {
             }),
         ]
     }
+
+    private static func open(_ show: (BrowserWindowController) -> Void) { AereAppController.shared.showFromSettings(show) }
 
     static func rows(for group: AereSettingsPaneView.Group) -> [AereSettingsExtraRow] {
         all.filter { $0.group == group }

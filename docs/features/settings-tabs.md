@@ -4,6 +4,8 @@ The Settings window (⌘,) used to be one long General page plus Shortcuts and S
 
 ## Grouping
 
+(2026-12-16: "no buttons that open Passwords or Addresses" below no longer holds. Every list a person can manage has a button in Settings; see "Lists and Websites" at the end.)
+
 Approved by the owner on 2026-12-05 as listed below, including refresh rate under Browsing, the Reset Sidebar Width button under Appearance, and no buttons that open Clear Browsing Data, Passwords or Addresses from Settings.
 
 | Tab (`aere.settings.tab.<id>`) | Page id | Setting | Control id | Key / store |
@@ -111,3 +113,25 @@ Asked by the owner: the window was too tall and narrow, and Settings ▸ Agents 
 - **"Block ads and trackers" switched off** in Settings or Onboarding now also covers Spaces made afterwards (`ContentBlockingSettings.setEnabledEverywhere`, meta key `content_blocking_new_spaces_off`). A Space's own switch is still per Space and doesn't change what new Spaces get.
 - **Menu bar with no browser window:** the page items (Reload, Print, Copy URL, Split…) are off once the last browser window closes, and a closing private window no longer leaves New Note switched off. The window in front afterwards sets them again.
 - Tests: `SettingsTabsE2ETests.testCloseTabWithSettingsInFrontClosesSettingsNotATab`, `testBlockingSwitchedOffCoversSpacesMadeLater`, `testPageMenuItemsAreOffWithNoBrowserWindow`.
+
+## Lists and Websites (2026-12-16)
+
+Part 4 of [managing things](../design/managing-things.md): whatever is kept has a plainly named row in Settings.
+
+**Buttons** (`AereSettingsExtraRows.swift`). Each opens the list in the front browser window that isn't private, or in a new one (`AereAppController.showFromSettings`).
+
+| Page | Buttons (`aere.settings.…`) |
+|---|---|
+| General | Profiles… (`profilesButton`), Backups… (`restoreBackupButton`) |
+| Browsing | Manage Extensions…, Web Apps… (`manageWebAppsButton`), Flight Paths… (`flightPathsButton`), Always-Translated Languages… (`alwaysTranslateButton`) |
+| Privacy & Security | Passwords… (`passwordsButton`), Never-Saved Sites… (`neverSavedButton`), Addresses… (`addressesButton`), Filter Lists… (`filterListsButton`) |
+
+**Websites** (tab `websites`, `WebsitesSettingsView`, after Privacy). Every site with a saved answer or with data on this Mac, per profile (`aere.websites.profile`), with a search over names and answers ("camera", "zoom"). Sites with an answer come first. Show (or Return) opens one: each answer by address, with a menu to change it and × / ⌫ to remove it (Undo), "Delete Its Data…" and "Forget This Site…", both of which ask. Removing an answer means the site follows Settings again, or asks again. Taking the camera or the microphone back (remove, Block, Forget) also stops it in open pages at once, and they have to ask again; WebKit has no such thing for the location, so Aere says that an open page keeps it until it is reloaded. Forget This Site also takes what agents may do there, in that profile and in the hidden Agent profile, where they work without signed-in sessions (so it goes for every profile); grants of the person's other profiles stay, and a running agent's next call asks again. Clearing beats Undo: after Forget This Site (or Clear Browsing Data, for notifications) an Undo from before brings nothing back.
+
+- It reads `Workspace.allSiteSettings` and `TabEngine.websiteDataSites`; opening it stores nothing and creates no website data store.
+- The agents' profile isn't listed, and nor is anything from a private window. "Never saved" password sites are on the Passwords card.
+- `WebsiteAnswers` holds the kinds and their words, so a new kind of site answer is one case there.
+
+**The lists** (`Design/KeyedItemList.swift`). One way to pick a row everywhere: a click or Tab, arrows, Return opens or edits, ⌫ removes, right-click for the rest. Only while the list has the keyboard, never while typing. After a removal the keyboard goes to the neighbour of the same kind, or nowhere. Undo shows in the window where it happened, the Settings window too, and stays when you change tabs.
+
+Tests: `SettingsTabsE2ETests+Lists.swift`, `WebsiteAnswersUnitTests`, `KeyedItemListUnitTests`.

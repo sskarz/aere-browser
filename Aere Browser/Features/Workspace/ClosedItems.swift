@@ -15,7 +15,10 @@
 //  Whatever is deleted (`WindowTabs.delete(_:)`: a folder with its contents, a pinned tab, a favorite, a note, a Sketchbook)
 //  pushes `.deleted`, so ⇧⌘T brings it back (as the Undo button on its notice does).
 //
-//  Adding a kind: add a case, push it from the place that closes it, and handle it in
+//  (Owner 2026-12-16) Clear Browsing Data with history empties it too, of the profile and for the time that is cleared
+//  (`clear(since:)`). A note or a Sketchbook is no browsing history: it stays.
+//
+//  Adding a kind: add a case, say in `withoutPages` whether it is browsing history, push it from the place that closes it, and handle it in
 //  `WindowTabs.reopen(_:)` (return false when it can't come back any more, so the next entry is tried).
 //
 
@@ -42,13 +45,23 @@ enum ClosedItem: Equatable {
     /// A folder (with everything in it), a pinned tab, a favorite, a note or a Sketchbook that was deleted: it comes back
     /// where it was.
     case deleted(DeletedItem)
+
+    /// What is left of it once browsing history is cleared: nil for pages, a note or a Sketchbook as it is.
+    var withoutPages: ClosedItem? {
+        switch self {
+        case .tab, .archivedTab: nil
+        case .archivedEasel, .pinnedEasel, .archivedNote, .pinnedNote: self
+        case .deleted(let deleted): deleted.withoutPages.map { .deleted($0) }
+        }
+    }
 }
 
 struct ClosedItemsStack: Equatable {
     /// Oldest first. (Separate profiles) Each entry remembers the profile it was closed in: ⇧⌘T only brings back
     /// what was closed in the profile of the Space in front, so a tab or drawing of one profile never opens in
     /// another. Entries of the other profiles wait until you are back in theirs.
-    private var entries: [(item: ClosedItem, profileID: UUID?)] = []
+    typealias Entry = (item: ClosedItem, profileID: UUID?, closedAt: Date)
+    private var entries: [Entry] = []
     static let limit = 50
     /// (Playtest review) Only the newest closed tabs keep their back / forward list (it can be large); older ones keep
     /// their address and reopen without it.
@@ -63,8 +76,8 @@ struct ClosedItemsStack: Equatable {
     var isEmpty: Bool { entries.isEmpty }
     var count: Int { entries.count }
 
-    mutating func push(_ item: ClosedItem, profileID: UUID? = nil) {
-        entries.append((item, profileID))
+    mutating func push(_ item: ClosedItem, profileID: UUID? = nil, at date: Date = Date()) {
+        entries.append((item, profileID, date))
         if entries.count > Self.limit { entries.removeFirst(entries.count - Self.limit) }
         var kept = 0
         for index in entries.indices.reversed() {
@@ -77,12 +90,22 @@ struct ClosedItemsStack: Equatable {
     /// The most recently closed entry of `profileID` (entries pushed without a profile belong to every profile),
     /// removed. What still has a place belongs to the profile of that place (`currentProfile`): a deleted folder to its
     /// Space's, a pinned note or Sketchbook to its row's. Either may have changed since it was closed.
-    mutating func pop(profileID: UUID, currentProfile: (ClosedItem) -> UUID? = { _ in nil }) -> ClosedItem? {
+    mutating func pop(profileID: UUID, currentProfile: (ClosedItem) -> UUID? = { _ in nil }) -> Entry? {
         guard let index = entries.lastIndex(where: { entry in
             guard let profile = currentProfile(entry.item) ?? entry.profileID else { return true }
             return profile == profileID
         }) else { return nil }
-        return entries.remove(at: index).item
+        return entries.remove(at: index)
+    }
+
+    /// The pages of `profileID` closed at or after `since` (nil: all) go. A page is in the history of the profile it was closed
+    /// in, also when its Space belongs to another one by now.
+    mutating func clear(profileID: UUID, since: Date?) {
+        entries = entries.compactMap { entry in
+            guard entry.profileID ?? profileID == profileID, since.map({ entry.closedAt >= $0 }) ?? true
+            else { return entry }
+            return entry.item.withoutPages.map { ($0, entry.profileID, entry.closedAt) }
+        }
     }
 
     /// The web addresses of the closed tabs, oldest first.
@@ -119,16 +142,33 @@ struct DeletedItem: Equatable {
         var easel: EaselRecord? = nil
         var note: NoteRecord? = nil
     }
-    let rows: [Row]
+    private(set) var rows: [Row]
     /// When it was deleted: an archive row written after that (the tab was restored and archived again) is not the
     /// folder's any more.
     var deletedAt = Date()
+    /// `ClearedLog.mark` when it was deleted: what is cleared after that doesn't come back with it.
+    var clearedMark = 0
     /// Agent tabs were in it that aren't kept in `rows`: with nothing else in it, it wasn't an empty folder.
     var leftOutAgentTabs = false
     /// What the sidebar called it (a tab's own name, not its page's title).
     var title: String
     /// The feeds of the Feed Folders in it.
     var feeds: [LiveFolderBackup] = []
+
+    /// Only its notes and Sketchbooks, in the folders they sat in. Nil: there are none.
+    var withoutPages: DeletedItem? {
+        let parents = Dictionary(uniqueKeysWithValues: rows.map { ($0.record.id, $0.record.parentID) })
+        var kept: Set<UUID> = []
+        for row in rows where row.record.kind == .note || row.record.kind == .easel {
+            var next: UUID? = row.record.id
+            while let id = next, let parent = parents[id], kept.insert(id).inserted { next = parent }
+        }
+        guard !kept.isEmpty else { return nil }
+        var left = self
+        left.rows.removeAll { !kept.contains($0.record.id) }
+        left.feeds = feeds.filter { kept.contains($0.folderID) }.map(\.withoutPages)
+        return left
+    }
 
     var id: UUID { rows[0].record.id }
     var kind: SidebarItemKind { rows[0].record.kind }

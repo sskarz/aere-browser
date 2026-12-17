@@ -210,11 +210,39 @@ final class PasswordManager {
         notifyChange()
     }
 
-    func removeException(profileID: UUID, origin: String) {
-        exceptions[profileID]?[origin] = nil
+    /// What Forget This Site cleared in this run, so an Undo from before doesn't bring it back.
+    private(set) var cleared = ClearedLog()
+
+    /// Forget This Site: its "never saved" answers. (Saved passwords stay.)
+    func forgetExceptions(of site: String, profileID: UUID) {
+        cleared.note(.site(site), profileID: profileID)
+        for record in exceptions(profileID: profileID) where PasswordPolicy.host(ofOrigin: record.origin).map({ SiteIdentity.host($0, isWithin: site) }) == true {
+            removeException(profileID: profileID, origin: record.origin)
+        }
+    }
+
+    @discardableResult
+    func removeException(profileID: UUID, origin: String) -> PasswordExceptionRecord? {
+        guard let createdAt = exceptions[profileID]?.removeValue(forKey: origin) else { return nil }
         store?.removePasswordException(profileID: profileID, origin: origin)
         record("removed never \(origin)")
         notifyChange()
+        return PasswordExceptionRecord(profileID: profileID, origin: origin, createdAt: createdAt)
+    }
+
+    /// (Managing things) Undo of a removed "never saved" site, with the `cleared.mark` of its removal. False: the site was
+    /// forgotten since, so it stays removed. (One chosen again meanwhile is the same answer.)
+    @discardableResult
+    func putBackException(_ exception: PasswordExceptionRecord, removedAt mark: Int) -> Bool {
+        // (Not `exception.host`: that is for showing, with the port.)
+        let host = PasswordPolicy.host(ofOrigin: exception.origin) ?? ""
+        guard !cleared.hasForgotten(host: host, profileID: exception.profileID, after: mark) else { return false }
+        guard exceptions[exception.profileID]?[exception.origin] == nil else { return true }
+        exceptions[exception.profileID, default: [:]][exception.origin] = exception.createdAt
+        store?.addPasswordException(exception)
+        record("put back never \(exception.origin)")
+        notifyChange()
+        return true
     }
 
     // MARK: Logins
@@ -233,6 +261,89 @@ final class PasswordManager {
         notifyChange()
         return removed
     }
+
+    /// (Managing things) Deletes a login that Undo can bring back. Its password leaves the store now and is held in memory by
+    /// the answer until it is back (`putBack`) or let go. nil: nothing was deleted (it is gone, or its password can't be read).
+    func take(_ login: SavedLogin, profileID: UUID) async -> RemovedLogin? {
+        guard let removed = await backend.take(profileID: profileID, origin: login.origin, username: login.username) else { return nil }
+        record("deleted \(login.origin)")
+        notifyChange()
+        return removed
+    }
+
+    /// Undo. When the Keychain refuses (`.failed`), `removed` keeps the password, or it would be lost: Undo can be offered again.
+    func putBack(_ removed: RemovedLogin, profileID: UUID) async -> LoginPutBackResult {
+        let result = await backend.putBack(removed, profileID: profileID)
+        if result != .failed { removed.forget() }
+        record("put back \(result) \(removed.login.origin)")
+        if result == .done { notifyChange() }
+        return result
+    }
+
+    /// Why what was typed in the card's form can't be saved, in words for the person.
+    enum EditProblem: Equatable {
+        case site, insecureSite, username, noPassword, passwordTooLong
+        case taken(site: String, username: String)
+        case gone, failed, notConfirmed
+
+        var message: String {
+            switch self {
+            case .site: "Type the site’s address, such as github.com."
+            case .insecureSite: "Aere only saves passwords for https sites."
+            case .username: "That user name is too long."
+            case .noPassword: "Type the password."
+            case .passwordTooLong: "That password is too long."
+            case .taken(let site, let username):
+                username.isEmpty ? "A password for \(site) without a user name is saved already." : "A password for \(username) on \(site) is saved already."
+            case .gone: "That password isn’t saved any more."
+            case .failed: "Your Mac’s Keychain didn’t save it. Try again."
+            case .notConfirmed: "Couldn't confirm it's you, so nothing was saved."
+            }
+        }
+    }
+
+    /// "github.com", "https://github.com/login" → "https://github.com".
+    nonisolated static func origin(typed: String) -> String? {
+        let typed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty, !typed.contains(where: \.isWhitespace) else { return nil }
+        guard let url = URL(string: typed.contains("://") ? typed : "https://" + typed), url.user() == nil else { return nil }
+        return PasswordPolicy.origin(of: url)
+    }
+
+    /// Saves what was typed for `login` (nil: a new one). An empty password keeps the saved one. The caller has confirmed it's
+    /// the user when `login` is a saved one.
+    func save(site: String, username: String, password: String, editing login: SavedLogin?, profileID: UUID) async -> Result<SavedLogin, EditFailure> {
+        func fail(_ problem: EditProblem) -> Result<SavedLogin, EditFailure> { .failure(EditFailure(problem: problem)) }
+        guard let origin = Self.origin(typed: site) else { return fail(.site) }
+        guard PasswordPolicy.allowsPasswords(origin: origin) else { return fail(.insecureSite) }
+        guard let username = PasswordPolicy.cleanUsername(username) else { return fail(.username) }
+        guard login != nil || !password.isEmpty else { return fail(.noPassword) }
+        guard password.count <= PasswordPolicy.maxPasswordLength else { return fail(.passwordTooLong) }
+        let key = PasswordPolicy.key(origin: origin, username: username)
+        let taken = EditProblem.taken(site: PasswordPolicy.displayHost(ofOrigin: origin), username: username)
+        if let login {
+            switch await backend.edit(profileID: profileID, login, origin: origin, username: username, password: password.isEmpty ? nil : password) {
+            case .saved: break
+            case .taken: return fail(taken)
+            case .gone: return fail(.gone)
+            case .failed: return fail(.failed)
+            }
+            if password.isEmpty { moveHealthMark(from: login.id, to: key, profileID: profileID) }
+            record("edited \(origin)")
+        } else {
+            switch await backend.add(profileID: profileID, origin: origin, username: username, password: password) {
+            case .saved: break
+            case .taken: return fail(taken)
+            case .gone, .failed: return fail(.failed)
+            }
+            record("added \(origin)")
+        }
+        notifyChange()
+        guard let saved = await backend.logins(profileID: profileID).first(where: { $0.id == key }) else { return fail(.gone) }
+        return .success(saved)
+    }
+
+    struct EditFailure: Error { let problem: EditProblem }
 
     func copyUsername(_ login: SavedLogin) {
         pasteboard.copy(username: login.username)

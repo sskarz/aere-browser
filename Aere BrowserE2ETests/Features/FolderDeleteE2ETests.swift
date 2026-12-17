@@ -168,7 +168,7 @@ final class FolderDeleteE2ETests: AereE2ETestCase {
         let profileID = browser.currentSpace.profileID
         let ids = try await makeNestedFolders(in: browser)
         try chooseMenuItem("aere.menu.deleteFolder", for: .item(ids.outer), in: browser)
-        workspace.clearArchive(for: profileID)
+        await workspace.deleteEverythingPutAway(in: profileID)
         let cleared = await waitUntilAsync { await workspace.archivedTabs(for: profileID).isEmpty }
         XCTAssertTrue(cleared)
         browser.reopenClosedTab()

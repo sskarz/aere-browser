@@ -110,6 +110,51 @@ nonisolated protocol PasswordStore: AnyObject, Sendable {
     func markUsed(profileID: UUID, origin: String, username: String) async
     /// Deletes every login of the profile (profile deleted).
     func removeAll(profileID: UUID) async
+    /// (Managing things) Deletes the login and answers it with its password, for Undo. nil: it isn't there, or its password
+    /// couldn't be read; then nothing was deleted.
+    func take(profileID: UUID, origin: String, username: String) async -> RemovedLogin?
+    /// Puts a taken login back as it was, dates and all.
+    func putBack(_ removed: RemovedLogin, profileID: UUID) async -> LoginPutBackResult
+    /// Saves a new login; never replaces one (`.taken`).
+    func add(profileID: UUID, origin: String, username: String, password: String) async -> LoginEditResult
+    /// Changes a login's site, user name or password (nil: the password stays, and isn't read).
+    func edit(profileID: UUID, _ login: SavedLogin, origin: String, username: String, password: String?) async -> LoginEditResult
+}
+
+nonisolated enum LoginEditResult: Equatable, Sendable {
+    case saved
+    /// Another login has that site and user name already; nothing changed.
+    case taken
+    /// It isn't saved any more.
+    case gone
+    case failed
+}
+
+nonisolated enum LoginPutBackResult: Equatable, Sendable {
+    case done
+    /// One with its site and user name was saved meanwhile; that one stays.
+    case taken
+    /// It couldn't be written. The taken login still holds its password, for another try.
+    case failed
+}
+
+/// A deleted login while its Undo is offered. The one place its password is held: in memory, never on disk, gone with the
+/// Undo (`forget`). Prints and mirrors redacted.
+nonisolated final class RemovedLogin: @unchecked Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    let login: SavedLogin
+    private let held: OSAllocatedUnfairLock<String?>
+
+    init(login: SavedLogin, password: String) {
+        self.login = login
+        held = OSAllocatedUnfairLock(initialState: password)
+    }
+
+    var password: String? { held.withLock { $0 } }
+    func forget() { held.withLock { $0 = nil } }
+
+    var description: String { "RemovedLogin(\(login.origin), password: <redacted>)" }
+    var debugDescription: String { description }
+    var customMirror: Mirror { Mirror(self, children: ["origin": login.origin, "password": "<redacted>"], displayStyle: .class) }
 }
 
 // MARK: - In-memory store (tests)
@@ -126,6 +171,12 @@ nonisolated final class InMemoryPasswordStore: PasswordStore, @unchecked Sendabl
 
     private let entries = OSAllocatedUnfairLock<[UUID: [String: Entry]]>(initialState: [:])
     private static let registry = OSAllocatedUnfairLock<[String: InMemoryPasswordStore]>(initialState: [:])
+    private let refusing = OSAllocatedUnfairLock(initialState: false)
+    /// Tests: every write fails, as with a locked Keychain. Reading goes on.
+    var refusesWrites: Bool {
+        get { refusing.withLock { $0 } }
+        set { refusing.withLock { $0 = newValue } }
+    }
 
     init() {}
 
@@ -152,6 +203,7 @@ nonisolated final class InMemoryPasswordStore: PasswordStore, @unchecked Sendabl
     }
 
     func save(profileID: UUID, origin: String, username: String, password: String) async -> Bool {
+        guard !refusesWrites else { return false }
         let now = Date()
         entries.withLock { all in
             let key = PasswordPolicy.key(origin: origin, username: username)
@@ -170,8 +222,20 @@ nonisolated final class InMemoryPasswordStore: PasswordStore, @unchecked Sendabl
         return true
     }
 
+    func add(profileID: UUID, origin: String, username: String, password: String) async -> LoginEditResult {
+        guard !refusesWrites else { return .failed }
+        let now = Date(), key = PasswordPolicy.key(origin: origin, username: username)
+        return entries.withLock { all in
+            guard all[profileID]?[key] == nil else { return .taken }
+            all[profileID, default: [:]][key] = Entry(login: SavedLogin(origin: origin, username: username, created: now, modified: now,
+                                                                        lastUsed: now), password: password)
+            return .saved
+        }
+    }
+
     func delete(profileID: UUID, origin: String, username: String) async -> Bool {
-        entries.withLock { $0[profileID]?.removeValue(forKey: PasswordPolicy.key(origin: origin, username: username)) != nil }
+        guard !refusesWrites else { return false }
+        return entries.withLock { $0[profileID]?.removeValue(forKey: PasswordPolicy.key(origin: origin, username: username)) != nil }
     }
 
     func markUsed(profileID: UUID, origin: String, username: String) async {
@@ -180,6 +244,39 @@ nonisolated final class InMemoryPasswordStore: PasswordStore, @unchecked Sendabl
 
     func removeAll(profileID: UUID) async {
         _ = entries.withLock { $0.removeValue(forKey: profileID) }
+    }
+
+    func take(profileID: UUID, origin: String, username: String) async -> RemovedLogin? {
+        guard !refusesWrites else { return nil }
+        return entries.withLock { $0[profileID]?.removeValue(forKey: PasswordPolicy.key(origin: origin, username: username)) }
+            .map { RemovedLogin(login: $0.login, password: $0.password) }
+    }
+
+    func putBack(_ removed: RemovedLogin, profileID: UUID) async -> LoginPutBackResult {
+        guard !refusesWrites, let password = removed.password else { return .failed }
+        return entries.withLock { all in
+            guard all[profileID]?[removed.login.id] == nil else { return .taken }
+            all[profileID, default: [:]][removed.login.id] = Entry(login: removed.login, password: password)
+            return .done
+        }
+    }
+
+    func edit(profileID: UUID, _ login: SavedLogin, origin: String, username: String, password: String?) async -> LoginEditResult {
+        guard !refusesWrites else { return .failed }
+        return entries.withLock { all in
+            guard var entry = all[profileID]?[login.id] else { return .gone }
+            let key = PasswordPolicy.key(origin: origin, username: username)
+            guard key == login.id || all[profileID]?[key] == nil else { return .taken }
+            entry.login.origin = origin
+            entry.login.username = username
+            if let password, password != entry.password {
+                entry.password = password
+                entry.login.modified = Date()
+            }
+            all[profileID]?[login.id] = nil
+            all[profileID]?[key] = entry
+            return .saved
+        }
     }
 }
 
@@ -271,16 +368,7 @@ nonisolated final class KeychainPasswordStore: PasswordStore, @unchecked Sendabl
     }
 
     func password(profileID: UUID, origin: String, username: String) async -> String? {
-        await run(nil) {
-            var query = Self.query(profileID, account: PasswordPolicy.key(origin: origin, username: username))
-            query[kSecMatchLimit as String] = kSecMatchLimitOne
-            query[kSecReturnData as String] = true
-            var result: CFTypeRef?
-            guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else {
-                return nil
-            }
-            return String(data: data, encoding: .utf8)
-        }
+        await run(nil) { Self.secret(profileID: profileID, account: PasswordPolicy.key(origin: origin, username: username)) }
     }
 
     func save(profileID: UUID, origin: String, username: String, password: String) async -> Bool {
@@ -296,12 +384,7 @@ nonisolated final class KeychainPasswordStore: PasswordStore, @unchecked Sendabl
                 status = SecItemUpdate(Self.query(profileID, account: account) as CFDictionary,
                                        [kSecValueData as String: secret, kSecAttrGeneric as String: metaData] as CFDictionary)
             } else {
-                var item = Self.query(profileID, account: account)
-                item[kSecValueData as String] = secret
-                item[kSecAttrGeneric as String] = metaData
-                item[kSecAttrLabel as String] = "\(PasswordPolicy.displayHost(ofOrigin: origin)) (Aere)"
-                item[kSecAttrDescription as String] = "\(AereBuildIdentity.current.appName) password"
-                status = SecItemAdd(item as CFDictionary, nil)
+                status = Self.add(meta, secret: password, profileID: profileID)
             }
             if status != errSecSuccess { Self.log.error("Keychain save failed: \(status, privacy: .public)") }
             return status == errSecSuccess
@@ -323,6 +406,96 @@ nonisolated final class KeychainPasswordStore: PasswordStore, @unchecked Sendabl
             guard let data = try? JSONEncoder().encode(meta) else { return }
             SecItemUpdate(Self.query(profileID, account: account) as CFDictionary,
                           [kSecAttrGeneric as String: data] as CFDictionary)
+        }
+    }
+
+    private static func secret(profileID: UUID, account: String) -> String? {
+        var query = query(profileID, account: account)
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        query[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private static func add(_ meta: Meta, secret: String, profileID: UUID) -> OSStatus {
+        guard let metaData = try? JSONEncoder().encode(meta) else { return errSecParam }
+        var item = query(profileID, account: PasswordPolicy.key(origin: meta.origin, username: meta.username))
+        item[kSecValueData as String] = Data(secret.utf8)
+        item[kSecAttrGeneric as String] = metaData
+        item[kSecAttrLabel as String] = label(origin: meta.origin)
+        item[kSecAttrDescription as String] = "\(AereBuildIdentity.current.appName) password"
+        return SecItemAdd(item as CFDictionary, nil)
+    }
+
+    private static func label(origin: String) -> String { "\(PasswordPolicy.displayHost(ofOrigin: origin)) (Aere)" }
+
+    func take(profileID: UUID, origin: String, username: String) async -> RemovedLogin? {
+        await run(nil) {
+            let account = PasswordPolicy.key(origin: origin, username: username)
+            guard let meta = Self.attributes(profileID: profileID, account: account).flatMap(Self.meta(of:)),
+                  let secret = Self.secret(profileID: profileID, account: account) else { return nil }
+            let status = SecItemDelete(Self.query(profileID, account: account) as CFDictionary)
+            guard status == errSecSuccess else {
+                Self.log.error("Keychain delete failed: \(status, privacy: .public)")
+                return nil
+            }
+            return RemovedLogin(login: SavedLogin(origin: meta.origin, username: meta.username, created: meta.created,
+                                                  modified: meta.modified, lastUsed: meta.lastUsed), password: secret)
+        }
+    }
+
+    func putBack(_ removed: RemovedLogin, profileID: UUID) async -> LoginPutBackResult {
+        await run(.failed) {
+            guard let secret = removed.password else { return .failed }
+            let login = removed.login
+            let status = Self.add(Meta(origin: login.origin, username: login.username, created: login.created,
+                                       modified: login.modified, lastUsed: login.lastUsed), secret: secret, profileID: profileID)
+            switch status {
+            case errSecSuccess: return .done
+            case errSecDuplicateItem: return .taken
+            default:
+                Self.log.error("Keychain put back failed: \(status, privacy: .public)")
+                return .failed
+            }
+        }
+    }
+
+    func add(profileID: UUID, origin: String, username: String, password: String) async -> LoginEditResult {
+        await run(.failed) {
+            let now = Date()
+            switch Self.add(Meta(origin: origin, username: username, created: now, modified: now, lastUsed: now), secret: password, profileID: profileID) {
+            case errSecSuccess: return .saved
+            case errSecDuplicateItem: return .taken
+            case let status:
+                Self.log.error("Keychain add failed: \(status, privacy: .public)")
+                return .failed
+            }
+        }
+    }
+
+    func edit(profileID: UUID, _ login: SavedLogin, origin: String, username: String, password: String?) async -> LoginEditResult {
+        await run(.failed) {
+            let account = PasswordPolicy.key(origin: origin, username: username)
+            guard var meta = Self.attributes(profileID: profileID, account: login.id).flatMap(Self.meta(of:)) else { return .gone }
+            guard account == login.id || Self.attributes(profileID: profileID, account: account) == nil else { return .taken }
+            meta.origin = origin
+            meta.username = username
+            var changes: [String: Any] = [kSecAttrAccount as String: account, kSecAttrLabel as String: Self.label(origin: origin)]
+            if let password {
+                changes[kSecValueData as String] = Data(password.utf8)
+                meta.modified = Date()
+            }
+            guard let metaData = try? JSONEncoder().encode(meta) else { return .failed }
+            changes[kSecAttrGeneric as String] = metaData
+            // One update of the item itself: it is never missing, nor there twice.
+            let status = SecItemUpdate(Self.query(profileID, account: login.id) as CFDictionary, changes as CFDictionary)
+            if status == errSecDuplicateItem { return .taken }
+            guard status == errSecSuccess, Self.attributes(profileID: profileID, account: account) != nil else {
+                Self.log.error("Keychain edit failed: \(status, privacy: .public)")
+                return .failed
+            }
+            return .saved
         }
     }
 

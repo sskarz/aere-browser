@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (Gap round 2026-12-10, local backups) The two in-window cards: the restore list (`aere.backupRestoreCard`, rows
-//  `aere.backupRow.<n>`, `aere.backupRestoreConfirm`, `aere.backupRestoreStatus`) and the one-button notice
+//  `aere.backupRow.<n>`, `aere.backupReveal.<n>`, `aere.backupDelete.<n>`, `aere.backupRestoreConfirm`, `aere.backupRestoreStatus`) and the one-button notice
 //  (`aere.backupNoticeCard`, `aere.backupNoticeMessage`, `aere.backupNoticeOK`) used for "restore scheduled",
 //  "backup restored" and "backup refused".
 //
@@ -52,23 +52,82 @@ final class BackupNoticeCard: OverlayCardView {
     }
 }
 
-/// The list of backups, newest first (at most 8), one pressed row chosen, then Restore. Restoring never happens in
-/// this session: it is checked now and swapped in at the next launch, with the current data kept in `Replaced-*`.
-final class BackupRestoreCard: OverlayCardView {
-    static let maxRows = 8
+/// One backup: its date, size and what is inside (press to pick it for Restore), Show in Finder, Delete.
+final class BackupRowView: KeyedItemView {
+    let listing: BackupListing
+    let pickButton: ScribbleNSButton
+    private let finderButton: ScribbleIconButton
+    private let deleteButton: ScribbleIconButton
+    var onPick: (() -> Void)?
+    var onShowInFinder: (() -> Void)?
 
-    let listings: [BackupListing]
-    private let intro = ScribbleLabels.body("Pick a backup. Aere checks it now and swaps it in the next time it starts; your current data is moved aside, never deleted.",
+    static let height: CGFloat = 38
+
+    init(index: Int, listing: BackupListing) {
+        self.listing = listing
+        let title = BackupRestoreCard.rowTitle(listing)
+        pickButton = .make(title, identifier: "aere.backupRow.\(index)", target: nil, action: nil)
+        pickButton.setAccessibilityLabel(title)
+        pickButton.setAccessibilityValue(listing.isDamaged ? "damaged" : "")
+        pickButton.isEnabled = !listing.isDamaged
+        finderButton = ScribbleIconButton(glyph: .folder, identifier: "aere.backupReveal.\(index)", label: "Show in Finder")
+        deleteButton = ScribbleIconButton(glyph: .close, identifier: "aere.backupDelete.\(index)", label: "Move Backup to Trash")
+        super.init(itemID: listing.name)
+        ScribbleLabels.identify(self, "aere.backupItem.\(index)", label: title)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        deleteButton.removesAtOnce = true
+        for (button, action) in [(pickButton, #selector(pickClicked)), (finderButton, #selector(finderClicked)),
+                                 (deleteButton, #selector(deleteClicked))] as [(NSButton, Selector)] {
+            button.target = self
+            button.action = action
+            addSubview(button)
+        }
+        onOpen = { [weak self] in self?.onPick?() }
+        itemMenu = { [weak self] in
+            ItemMenu(own: [.action(.init("Pick for Restore", "aere.menu.backup.pick", isEnabled: !listing.isDamaged) { self?.onPick?() }),
+                           .action(.init("Show in Finder", "aere.menu.backup.reveal") { self?.onShowInFinder?() })],
+                     delete: [.init("Move to Trash", "aere.menu.backup.delete") { self?.onDelete?() }])
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    @objc private func pickClicked() { onPick?() }
+    @objc private func finderClicked() { onShowInFinder?() }
+    @objc private func deleteClicked() { onDelete?() }
+
+    override func layout() {
+        super.layout()
+        deleteButton.frame = NSRect(x: bounds.width - 32, y: 5, width: 28, height: 28)
+        finderButton.frame = NSRect(x: deleteButton.frame.minX - 30, y: 5, width: 28, height: 28)
+        pickButton.frame = NSRect(x: 4, y: 4, width: finderButton.frame.minX - 10, height: Self.height - 8)
+    }
+}
+
+/// The list of backups, newest first, one of them picked, then Restore. Restoring never happens in
+/// this session: it is checked now and swapped in at the next launch, with the current data kept in `Replaced-*`.
+/// (Managing things) Each can be shown in Finder and moved to the Trash (with Undo), by button, right-click and keys.
+final class BackupRestoreCard: OverlayCardView {
+    private static let visibleRows = 8
+
+    private(set) var listings: [BackupListing] = []
+    private let intro = ScribbleLabels.body("Pick a backup to restore. Aere checks it now and swaps it in the next time it starts; your current data is moved aside, never deleted.",
                                             size: 12)
     private let emptyLabel = ScribbleLabels.body("No backups yet. Use Back Up Now in Settings.", size: 12)
     private let statusLabel = ScribbleLabels.body("", size: 12, swatch: .ink)
-    private var rows: [ScribbleNSButton] = []
+    private let scrollView = NSScrollView()
+    private let list = FlippedView()
+    private(set) var rows: [BackupRowView] = []
+    private let keyed = KeyedItemList(markIdentifier: "aere.backups.focusMark")
     private(set) var restoreButton: ScribbleNSButton!
-    private(set) var selectedIndex: Int?
+    private var selectedName: String?
     /// (#1214) Presses before this moment are ignored, like every card that does something that can't be undone.
     private var ignoresPressesUntil: Date
     private var isBusy = false
     var onRestore: ((BackupListing) -> Void)?
+    var onShowInFinder: ((BackupListing) -> Void)?
+    var onDelete: ((BackupListing) -> Void)?
 
     static func rowTitle(_ listing: BackupListing) -> String {
         let date = listing.created.formatted(date: .abbreviated, time: .shortened)
@@ -81,63 +140,93 @@ final class BackupRestoreCard: OverlayCardView {
     }
 
     init(listings: [BackupListing], guardsFor seconds: TimeInterval = 0.5) {
-        self.listings = Array(listings.prefix(Self.maxRows))
         ignoresPressesUntil = Date().addingTimeInterval(seconds)
-        super.init(identifier: "aere.backupRestoreCard", title: "Restore a Backup")
+        super.init(identifier: "aere.backupRestoreCard", title: "Backups")
         for label in [intro, statusLabel, emptyLabel] {
             label.lineBreakMode = .byWordWrapping
             label.maximumNumberOfLines = 0
         }
         ScribbleLabels.identify(statusLabel, "aere.backupRestoreStatus")
         ScribbleLabels.identify(emptyLabel, "aere.backupEmptyLabel")
-        emptyLabel.isHidden = !self.listings.isEmpty
-        rows = self.listings.enumerated().map { index, listing in
-            let title = Self.rowTitle(listing)
-            let row = ScribbleNSButton.make(title, identifier: "aere.backupRow.\(index)", target: self, action: #selector(rowPressed(_:)))
-            row.tag = index
-            row.setAccessibilityLabel(title)
-            row.setAccessibilityValue(listing.isDamaged ? "damaged" : "")
-            row.isEnabled = !listing.isDamaged
-            return row
-        }
+        scrollView.drawsBackground = false
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+        scrollView.documentView = list
+        ScribbleLabels.identify(scrollView, "aere.backupList", label: "Backups")
         restoreButton = .make("Restore", identifier: "aere.backupRestoreConfirm", style: .primary, target: self,
                               action: #selector(restorePressed))
-        let fixed: [NSView] = [intro, statusLabel, emptyLabel, restoreButton]
-        (fixed + rows).forEach(addSubview)
-        restoreButton.isHidden = self.listings.isEmpty
+        [intro, statusLabel, emptyLabel, scrollView, restoreButton].forEach(addSubview)
         restoreButton.keyEquivalent = ""
+        keyed.onEscape = { [weak self] in self?.onCancel?() }
+        reload(listings)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// Lists them anew (one was deleted or came back). The picked one stays picked.
+    func reload(_ listings: [BackupListing]) {
+        self.listings = listings
+        keyed.update {
+            rows.forEach { $0.removeFromSuperview() }
+            rows = listings.enumerated().map { index, listing in
+                let row = BackupRowView(index: index, listing: listing)
+                row.onPick = { [weak self] in self?.pick(listing) }
+                row.onShowInFinder = { [weak self] in self?.onShowInFinder?(listing) }
+                row.onDelete = { [weak self] in
+                    guard let self, !self.isBusy else { return }
+                    self.onDelete?(listing)
+                }
+                list.addSubview(row)
+                return row
+            }
+            return rows
+        }
+        if !listings.contains(where: { $0.name == selectedName }) { selectedName = nil }
+        showPicked()
+        emptyLabel.isHidden = !listings.isEmpty
+        scrollView.isHidden = listings.isEmpty
+        restoreButton.isHidden = listings.isEmpty
+        resize()
+    }
+
     func setStatus(_ text: String) {
         statusLabel.stringValue = text
         statusLabel.setAccessibilityLabel(text)
+        resize()
+    }
+
+    /// The card's height depends on its rows and its status text.
+    private func resize() {
         needsLayout = true
-        // The card's height depends on the status text.
-        if let overlay = superview as? OverlayView { overlay.needsLayout = true }
+        (superview as? OverlayView)?.needsLayout = true
     }
 
     func setBusy(_ busy: Bool) { isBusy = busy }
 
-    @objc private func rowPressed(_ sender: NSButton) {
-        guard !isBusy, listings.indices.contains(sender.tag), !listings[sender.tag].isDamaged else { return }
-        selectedIndex = sender.tag
-        for (index, row) in rows.enumerated() {
-            row.isCircled = index == sender.tag
-            row.setAccessibilityValue(index == sender.tag ? "selected" : (listings[index].isDamaged ? "damaged" : ""))
-        }
+    private func pick(_ listing: BackupListing) {
+        guard !isBusy, !listing.isDamaged else { return }
+        selectedName = listing.name
+        showPicked()
         setStatus("")
+    }
+
+    private func showPicked() {
+        for row in rows {
+            let isPicked = row.listing.name == selectedName
+            row.pickButton.isCircled = isPicked
+            row.pickButton.setAccessibilityValue(isPicked ? "selected" : (row.listing.isDamaged ? "damaged" : ""))
+        }
     }
 
     @objc private func restorePressed() {
         guard Date() >= ignoresPressesUntil, !isBusy else { return }
-        guard let selectedIndex else { return setStatus("Pick a backup first.") }
-        onRestore?(listings[selectedIndex])
+        guard let listing = listings.first(where: { $0.name == selectedName }) else { return setStatus("Pick a backup first.") }
+        onRestore?(listing)
     }
 
-    private let width: CGFloat = 440
-    private let rowHeight: CGFloat = 34
+    private let width: CGFloat = 480
+    private var listHeight: CGFloat { listings.isEmpty ? 24 : CGFloat(min(listings.count, Self.visibleRows)) * BackupRowView.height }
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
         let cardWidth = min(width, maxWidth)
@@ -145,7 +234,7 @@ final class BackupRestoreCard: OverlayCardView {
         intro.preferredMaxLayoutWidth = inner
         statusLabel.preferredMaxLayoutWidth = inner
         var h = 16 + titleLabel.fittingSize.height + 14 + intro.fittingSize.height + 12
-        h += listings.isEmpty ? 24 : CGFloat(listings.count) * rowHeight + 8
+        h += listHeight + 8
         h += (statusLabel.stringValue.isEmpty ? 0 : statusLabel.fittingSize.height + 8)
         h += restoreButton.intrinsicContentSize.height + Self.padding + AereTheme.shadowOffset + 2
         return NSSize(width: cardWidth, height: h)
@@ -160,15 +249,13 @@ final class BackupRestoreCard: OverlayCardView {
         let introHeight = intro.fittingSize.height
         intro.frame = NSRect(x: rect.minX, y: y, width: rect.width, height: introHeight)
         y += introHeight + 12
-        if listings.isEmpty {
-            emptyLabel.frame = NSRect(x: rect.minX, y: y, width: rect.width, height: 18)
-            y += 24
+        emptyLabel.frame = NSRect(x: rect.minX, y: y, width: rect.width, height: 18)
+        scrollView.frame = NSRect(x: rect.minX - 4, y: y, width: rect.width + 8, height: listHeight)
+        list.frame = NSRect(x: 0, y: 0, width: scrollView.contentSize.width, height: CGFloat(rows.count) * BackupRowView.height)
+        for (index, row) in rows.enumerated() {
+            row.frame = NSRect(x: 0, y: CGFloat(index) * BackupRowView.height, width: list.frame.width, height: BackupRowView.height)
         }
-        for row in rows {
-            row.frame = NSRect(x: rect.minX, y: y, width: rect.width, height: rowHeight - 4)
-            y += rowHeight
-        }
-        y += 8
+        y += listHeight + 8
         if !statusLabel.stringValue.isEmpty {
             let h = statusLabel.fittingSize.height
             statusLabel.frame = NSRect(x: rect.minX, y: y, width: rect.width, height: h)

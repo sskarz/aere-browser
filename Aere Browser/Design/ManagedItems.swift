@@ -36,7 +36,7 @@ nonisolated enum ManagedRemoval: Equatable, Sendable {
     case undo
     /// After `ItemDeleteConfirm`, because it can't be taken back: why.
     case confirm(because: String)
-    /// After Touch ID (passwords).
+    /// After Touch ID, then at once with Undo (passwords).
     case touchID
     /// At once and with no toast, because nothing is lost: why. The unit test lists every item that may say this.
     case nothingLost(because: String)

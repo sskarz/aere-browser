@@ -190,6 +190,10 @@ final class LiveFolderUndoUnitTests: WindowTabsTestCase {
             XCTAssertEqual(workspace.items[mine]?.parentID, folder, when)
         }
         check("after Undo")
+        let key = await store.storedMeta("feed_dismissed_\(folder.uuidString)")
+        XCTAssertNotNil(key, "written again")
+        answer(1...4, to: folder)
+        check("after a refresh")
         try await relaunch()
         check("after a relaunch")
         answer(1...4, to: folder)

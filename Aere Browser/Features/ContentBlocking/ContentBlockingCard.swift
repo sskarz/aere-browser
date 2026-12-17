@@ -59,7 +59,8 @@ final class ContentBlockingCard: OverlayCardView {
 
     // Per-list toggles.
     private let perListCaption = ScribbleLabels.body("Filter lists", size: 11, weight: .semibold)
-    private var perListRows: [FilterListRowView] = []
+    private(set) var perListRows: [FilterListRowView] = []
+    private let keyed = KeyedItemList(markIdentifier: "aere.contentBlocker.focusMark")
     private var renderedSourceIDs: [String] = []
 
     // Custom subscription URLs.
@@ -140,6 +141,7 @@ final class ContentBlockingCard: OverlayCardView {
             label.maximumNumberOfLines = 3
         }
 
+        keyed.onEscape = { [weak self] in self?.onCancel?() }
         customListBox.field.delegate = self
         addCustomListButton = .make("Add List", identifier: "aere.contentBlockerCustomListAddButton", target: self,
                                     action: #selector(addCustomListClicked))
@@ -254,25 +256,18 @@ final class ContentBlockingCard: OverlayCardView {
         let all = manager.allSources
         let ids = all.map(\.id)
         if ids != renderedSourceIDs {
-            perListRows.forEach { $0.removeFromSuperview() }
-            perListRows = []
             renderedSourceIDs = ids
-            var customIndex = 0
-            for source in all {
-                let row = FilterListRowView(source: source, customIndex: source.isCustom ? customIndex : nil)
-                if source.isCustom { customIndex += 1 }
-                let sourceID = source.id
-                let urlString = source.url.absoluteString
-                row.onToggle = { [weak self] enabled in
-                    self?.settings.setSourceEnabled(enabled, id: sourceID)
-                    self?.showStatus()
+            keyed.update {
+                perListRows.forEach { $0.removeFromSuperview() }
+                var customIndex = 0
+                perListRows = all.map { source in
+                    let row = FilterListRowView(source: source, customIndex: source.isCustom ? customIndex : nil)
+                    if source.isCustom { customIndex += 1 }
+                    connect(row, source)
+                    bodyView.addSubview(row)
+                    return row
                 }
-                row.onRemove = { [weak self] in
-                    self?.settings.removeCustomFilterListURL(urlString)
-                    self?.showStatus()
-                }
-                perListRows.append(row)
-                bodyView.addSubview(row)
+                return perListRows
             }
         }
         perListCaption.isHidden = all.isEmpty
@@ -280,6 +275,35 @@ final class ContentBlockingCard: OverlayCardView {
             let isOn = settings.isSourceEnabled(source)
             let state = manager.isEnabled && isOn ? manager.states[source.url.absoluteString] : nil
             row.update(isOn: isOn, detail: Self.detailText(for: source, state: state))
+        }
+    }
+
+    private func connect(_ row: FilterListRowView, _ source: FilterListManager.Source) {
+        let id = source.id, url = source.url.absoluteString
+        let turn = { [weak self] (on: Bool) in
+            self?.settings.setSourceEnabled(on, id: id)
+            self?.showStatus()
+        }
+        row.onToggle = turn
+        row.onSpace = { [weak self] in self.map { turn(!$0.settings.isSourceEnabled(source)) } }
+        if source.isCustom { row.onDelete = { [weak self] in self?.removeList(url, name: source.name) } }
+        row.itemMenu = { [weak self] in
+            let isOn = self?.settings.isSourceEnabled(source) == true
+            return ItemMenu(
+                own: [.action(.init("Use This List", "aere.menu.filterList.on", isOn: isOn) { turn(!isOn) })],
+                // (The lists Aere comes with can only be switched off.)
+                delete: source.isCustom ? [.init("Remove List", "aere.menu.filterList.remove") { self?.removeList(url, name: source.name) }] : [])
+        }
+    }
+
+    /// At once, with Undo.
+    private func removeList(_ url: String, name: String) {
+        guard let removed = settings.removeCustomFilterListURL(url) else { return showStatus() }
+        showStatus()
+        ItemUndoToast.show("Removed the list \(name)", in: window, failure: "There is no room for another list") { [settings, weak window] in
+            guard settings.putBack(removed) else { return false }
+            ((window?.windowController as? BrowserWindowController)?.rootView.overlay?.card as? ContentBlockingCard)?.showStatus()
+            return true
         }
     }
 
@@ -509,7 +533,7 @@ final class ContentBlockingCard: OverlayCardView {
     }
 }
 
-private final class FilterListRowView: FlippedView {
+final class FilterListRowView: KeyedItemView {
     static let height: CGFloat = 28
 
     let toggle: ScribbleToggle
@@ -517,7 +541,6 @@ private final class FilterListRowView: FlippedView {
     private let detailLabel: NSTextField
     private var removeButton: ScribbleIconButton?
     var onToggle: ((Bool) -> Void)?
-    var onRemove: (() -> Void)?
 
     init(source: FilterListManager.Source, customIndex: Int?) {
         toggle = ScribbleToggle(identifier: "aere.contentBlockerListToggle.\(source.id)",
@@ -525,7 +548,11 @@ private final class FilterListRowView: FlippedView {
                                 isOn: source.enabledByDefault)
         nameLabel = ScribbleLabels.body(source.name, size: 12.5, swatch: .ink, weight: .medium)
         detailLabel = ScribbleLabels.body("", size: 11, swatch: .inkSecondary)
-        super.init(frame: .zero)
+        // (The focus line must not go from a list of your own to one of Aere's by itself.)
+        super.init(itemID: source.id, kind: source.isCustom ? "custom" : "builtIn")
+        ScribbleLabels.identify(self, "aere.contentBlockerList.\(source.id)", label: source.name)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
         toggle.target = self
         toggle.action = #selector(toggled)
         detailLabel.alignment = .right
@@ -554,7 +581,7 @@ private final class FilterListRowView: FlippedView {
     }
 
     @objc private func toggled() { onToggle?(toggle.isOn) }
-    @objc private func removeClicked() { onRemove?() }
+    @objc private func removeClicked() { onDelete?() }
 
     override func layout() {
         super.layout()

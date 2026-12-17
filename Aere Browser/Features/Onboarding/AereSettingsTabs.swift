@@ -4,7 +4,7 @@
 //
 //  The Settings window's pages: a sidebar of hand-drawn tabs down the left (glyph beside label, `aere.settings.tab.<id>`)
 //  beside the selected page (`aere.settings.page.<id>` for the grouped settings panes). Pages: General, Appearance, Browsing,
-//  Privacy, Shortcuts (`ShortcutsEditorView`), Site Search (`SiteSearchEditorView`) and (M16a) AI (`AISettingsPageView`); which setting is on which
+//  Privacy, Websites (`WebsitesSettingsView`), Shortcuts (`ShortcutsEditorView`), Site Search (`SiteSearchEditorView`) and (M16a) AI (`AISettingsPageView`); which setting is on which
 //  page is in docs/features/settings-tabs.md.
 //
 //  The window is as tall as the selected page needs. Switching tabs crossfades the pages and animates the
@@ -161,6 +161,8 @@ final class AereSettingsTabsView: NSView {
         Page(id: "privacy", title: "Privacy", glyph: .lock, height: { AereSettingsPaneView.height(for: .privacy) }) {
             AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: pageWidth, height: AereSettingsPaneView.height(for: .privacy)), group: .privacy)
         },
+        // (Managing things) What is remembered about each website (Features/Websites).
+        Page(id: "websites", title: "Websites", glyph: .sliders, height: { 600 }) { WebsitesSettingsView(frame: .zero) },
         Page(id: "shortcuts", title: "Shortcuts", glyph: .keyboard, height: { 600 }) { ShortcutsEditorView(frame: .zero) },
         Page(id: "siteSearch", title: "Search Keywords", glyph: .magnifier, height: { 600 }) { SiteSearchEditorView(frame: .zero) },
         Page(id: "ai", title: "On-Device AI", glyph: .sparkle, height: { AISettingsPageView.height() }) {
@@ -341,7 +343,12 @@ final class AereSettingsTabsView: NSView {
         updateTabs()
         let newScroller = scroller(for: id, page: view)
         let oldScroller = old.flatMap { $0 === view ? nil : $0.enclosingScrollView }
-        addSubview(newScroller)
+        // (Under an Undo toast: changing the page doesn't take it away.)
+        if let toast = subviews.first(where: { $0 is ItemUndoToast }) {
+            addSubview(newScroller, positioned: .below, relativeTo: toast)
+        } else {
+            addSubview(newScroller)
+        }
         view.refresh()
         view.frame = pageFrame(id)
         newScroller.frame = scrollerFrame

@@ -601,7 +601,7 @@ extension EaselCanvasE2ETests {
         XCTAssertEqual(browser.closedItems.count, 4)
         XCTAssertEqual(browser.closedItems.items.last, .archivedEasel(id: e2))
         // The drawer is cleared: both archived Easels are gone for good.
-        workspace.clearArchive(for: browser.currentSpace.profileID)
+        await workspace.deleteEverythingPutAway(in: browser.currentSpace.profileID)
         let cleared = await waitUntilAsync(timeout: 5) { await workspace.archivedTabs(for: browser.currentSpace.profileID).isEmpty }
         XCTAssertTrue(cleared)
         key_QA("t", [.command, .shift], in: window)

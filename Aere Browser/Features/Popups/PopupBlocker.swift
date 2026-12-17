@@ -195,9 +195,6 @@ enum PopupSitePolicy {
             let next: PopupSiteSettings.Answer = settings.answer(profile: profile, url: url) == .allow ? .block : .allow
             settings.set(next, profile: profile, url: url)
             return true
-        case rowKey + ".reset":
-            settings.set(.blockAndNotify, profile: profile, url: url)
-            return true
         default:
             return false
         }

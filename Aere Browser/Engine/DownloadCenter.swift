@@ -14,6 +14,7 @@ import Darwin
 import Observation
 import UniformTypeIdentifiers
 import WebKit
+import os
 
 /// (Tidy Downloads) Size, modification date and inode of a file: "the same file as before" for a rename that lands later.
 nonisolated struct FileSignature: Equatable, Sendable, Codable {
@@ -148,6 +149,12 @@ final class DownloadCenter: NSObject {
     /// (Decisions 2026-12-13) A web view in the profile's website data store, to start a download again (Try Again) or
     /// carry one on (Resume) with that profile's cookies. Set by the engine.
     @ObservationIgnored var webViewProvider: ((TabProfile?) -> WKWebView?)?
+    private static let log = Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "downloads")
+    /// The saved lists that are there but couldn't be read: not written until they are (`readUnreadLists`).
+    @ObservationIgnored private var unreadLists: Set<URL> = []
+    /// Those of them that were read, are damaged, and couldn't be copied.
+    @ObservationIgnored private var uncopiedLists: Set<URL> = []
+    @ObservationIgnored private var profileLookup: ((UUID) -> TabProfile?)?
     /// (Decisions 2026-12-13) Where paused downloads are saved for the next launch (nil: not saved; tests of the model).
     @ObservationIgnored var pausedStoreURL: URL?
     /// (Managing things) Where the list of finished downloads is saved (nil: not saved).
@@ -509,7 +516,7 @@ final class DownloadCenter: NSObject {
 
     /// Deletes the kept bytes of a paused or failed download (only the hidden files Aere made).
     private func forgetPausedBytes(_ item: DownloadItem) {
-        for file in [item.partialFile, item.restFile].compactMap({ $0 }) where Self.isPartialFileName(file.lastPathComponent) {
+        for file in [item.partialFile, item.restFile].compactMap({ $0 }) where Self.isPartialFileName(file.lastPathComponent, orRest: true) {
             Self.removePartialFile(at: file)
         }
         item.partialFile = nil
@@ -526,7 +533,22 @@ final class DownloadCenter: NSObject {
         return destination.deletingLastPathComponent().appendingPathComponent(name, isDirectory: false)
     }
 
-    nonisolated static func isPartialFileName(_ name: String) -> Bool { name.hasPrefix(".") && name.hasSuffix(".partial") }
+    /// Exactly that. (A long name loses its beginning, never its end.) `orRest`: also the rest of a download carried on.
+    nonisolated static func isPartialFileName(_ name: String, orRest: Bool = false) -> Bool {
+        // (By bytes: a name may begin with an accent that joins the dot.)
+        var rest = Substring(name).utf8
+        func drop(_ end: String) -> Bool {
+            guard rest.suffix(end.utf8.count).elementsEqual(end.utf8) else { return false }
+            rest = rest.dropLast(end.utf8.count)
+            return true
+        }
+        guard drop(".partial") else { return false }
+        if orRest { _ = drop(".rest") }
+        let tag = rest.suffix(8)
+        guard tag.count == 8, tag.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) || (UInt8(ascii: "a")...UInt8(ascii: "f")).contains($0) }) else { return false }
+        rest = rest.dropLast(8)
+        return rest.first == UInt8(ascii: ".") && rest.last == UInt8(ascii: ".") && rest.count > 1
+    }
 
     nonisolated static func isRegularFile(_ url: URL) -> Bool {
         guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else { return false }
@@ -595,8 +617,11 @@ final class DownloadCenter: NSObject {
 
     /// Paused downloads of a normal profile are saved, so Resume works after a relaunch; a private window's never are
     /// (they go with the window, as other browsers do).
-    func savePausedDownloads() {
-        guard let pausedStoreURL else { return }
+    /// False: nothing on disk can name them.
+    @discardableResult
+    func savePausedDownloads() -> Bool {
+        guard let pausedStoreURL else { return false }
+        readUnreadLists()
         let records = items.filter { $0.status == .paused && !$0.isPrivate }.compactMap { item -> PausedRecord? in
             guard let url = item.restartURL, let destination = item.destination, let profile = item.profile else { return nil }
             return PausedRecord(id: item.id, url: url, sourceURL: item.sourceURL, filename: item.filename,
@@ -606,17 +631,22 @@ final class DownloadCenter: NSObject {
                                 pageTitle: item.pageTitle, validator: item.validator)
         }
         // (Review 2026-12-13) Owner-only: resume data can hold the request.
-        Self.save(records, to: pausedStoreURL)
+        return save(records, toList: pausedStoreURL)
     }
 
     /// At launch: the paused downloads of the last session come back as paused rows. A record whose profile is gone is
     /// dropped with its kept bytes; kept bytes that are missing, or resume data that names another file, mean Resume
     /// starts again from the beginning.
-    func restorePausedDownloads(profile: (UUID) -> TabProfile?) {
-        guard let pausedStoreURL, let data = try? Data(contentsOf: pausedStoreURL),
-              let records = try? JSONDecoder().decode([PausedRecord].self, from: data) else { return }
+    func restorePausedDownloads(profile: @escaping (UUID) -> TabProfile?) {
+        profileLookup = profile
+        if let pausedStoreURL { restorePausedDownloads(from: Self.files(ofList: pausedStoreURL), profile: profile) }
+    }
+
+    private func restorePausedDownloads(from files: [URL], profile: (UUID) -> TabProfile?) {
+        let lists = files.compactMap { readList(PausedRecord.self, at: $0) }
+        guard !lists.isEmpty else { return }
         var restored: [DownloadItem] = []
-        for record in records where !items.contains(where: { $0.id == record.id }) {
+        for record in lists.joined() where !(items + restored).contains(where: { $0.id == record.id }) {
             let destination = URL(fileURLWithPath: record.destination, isDirectory: false)
             // Only a hidden partial Aere named, next to the destination, is ever touched.
             let partial = record.partial.map { URL(fileURLWithPath: $0, isDirectory: false) }.flatMap { url -> URL? in
@@ -680,10 +710,11 @@ final class DownloadCenter: NSObject {
                 item.replacesExisting = true
             }
         }
-        for item in all where item.status.isFailure || (item.status == .paused && (item.isPrivate || pausedStoreURL == nil)) {
+        let isSaved = savePausedDownloads()
+        for item in all where item.status.isFailure || (item.status == .paused && (item.isPrivate || !isSaved)) {
             forgetPausedBytes(item)
         }
-        savePausedDownloads()
+        if !unreadLists.isEmpty { saveFinishedDownloads() }
     }
 
     /// Removes what an unfinished download left at `url`: a regular file only, never a folder chosen as the
@@ -819,6 +850,7 @@ final class DownloadCenter: NSObject {
     /// never saved.
     func saveFinishedDownloads() {
         guard let finishedStoreURL else { return }
+        readUnreadLists()
         let waiting = takenOff.values.filter { $0.isTrashing && !$0.isForgotten }.map(\.item)
         let listed = waiting.isEmpty ? items : (items + waiting).sorted { $0.startedAt < $1.startedAt }
         let records = listed.filter { $0.status == .finished && !$0.isPrivate }.compactMap { item -> FinishedRecord? in
@@ -829,15 +861,21 @@ final class DownloadCenter: NSObject {
                                   destination: destination.path, signature: item.finishedSignature, profileID: profile.id,
                                   startedAt: item.startedAt)
         }.suffix(Self.mostFinishedKept)
-        Self.save(Array(records), to: finishedStoreURL)
+        save(Array(records), toList: finishedStoreURL)
     }
 
     /// At launch. Those of a profile that is gone are dropped.
-    func restoreFinishedDownloads(profile: (UUID) -> TabProfile?) {
-        guard let finishedStoreURL, let data = try? Data(contentsOf: finishedStoreURL),
-              let records = try? JSONDecoder().decode([FinishedRecord].self, from: data) else { return }
-        let restored = records.compactMap { record -> DownloadItem? in
-            guard !items.contains(where: { $0.id == record.id }), let tabProfile = profile(record.profileID), !tabProfile.isIncognito else { return nil }
+    func restoreFinishedDownloads(profile: @escaping (UUID) -> TabProfile?) {
+        profileLookup = profile
+        if let finishedStoreURL { restoreFinishedDownloads(from: Self.files(ofList: finishedStoreURL), profile: profile) }
+    }
+
+    private func restoreFinishedDownloads(from files: [URL], profile: (UUID) -> TabProfile?) {
+        let lists = files.compactMap { readList(FinishedRecord.self, at: $0) }
+        guard !lists.isEmpty else { return }
+        var listed = Set(items.map(\.id))
+        let restored = lists.joined().compactMap { record -> DownloadItem? in
+            guard listed.insert(record.id).inserted, let tabProfile = profile(record.profileID), !tabProfile.isIncognito else { return nil }
             let item = DownloadItem(sourceURL: record.sourceURL, profile: tabProfile, id: record.id, startedAt: record.startedAt)
             item.filename = record.filename
             item.originalFilename = record.originalFilename
@@ -853,8 +891,159 @@ final class DownloadCenter: NSObject {
         saveFinishedDownloads()
     }
 
+    // MARK: A saved list that can't be read
+
+    /// A list, and the file beside it that takes what is saved while it can't be read. The next time it can be, they are one again.
+    private static func files(ofList list: URL) -> [URL] { [list, list.appendingPathExtension("next")] }
+
+    /// False: neither file may be written, or the second couldn't be.
+    @discardableResult
+    private func save<Record: Encodable>(_ records: [Record], toList list: URL) -> Bool {
+        let next = Self.files(ofList: list)[1]
+        if unreadLists.contains(list) { return !unreadLists.contains(next) && Self.save(records, to: next) }
+        if Self.save(records, to: list), !unreadLists.contains(next) { try? FileManager.default.removeItem(at: next) }
+        return true
+    }
+
+    /// What couldn't be read before, if it can be now: its downloads are listed, and saved with the others.
+    private func readUnreadLists() {
+        guard !unreadLists.isEmpty, let profileLookup else { return }
+        if let pausedStoreURL { restorePausedDownloads(from: Self.files(ofList: pausedStoreURL).filter(unreadLists.contains), profile: profileLookup) }
+        if let finishedStoreURL { restoreFinishedDownloads(from: Self.files(ofList: finishedStoreURL).filter(unreadLists.contains), profile: profileLookup) }
+    }
+
+    private func leaveUnread(_ list: URL, isDamaged: Bool) {
+        if isDamaged { uncopiedLists.insert(list) } else { uncopiedLists.remove(list) }
+        guard unreadLists.insert(list).inserted else { return }
+        // (It names files and sites: none of it in the log.)
+        Self.log.error("A saved list of downloads \(isDamaged ? "is damaged and no copy could be kept" : "can't be read now", privacy: .public); it is left alone")
+    }
+
+    private static func damagedCopy(of list: URL) -> URL { list.appendingPathExtension("bad") }
+    /// The kept bytes that damaged lists named: an owner-only list of paths, read without the damaged copy.
+    private static func damagedParts(of list: URL) -> URL { damagedCopy(of: list).appendingPathExtension("parts") }
+
+    /// Nil when there is none, or none that can be used:
+    /// - It can't be read now (the disk, permissions, too many open files): it may be fine, so it stays as it is, and nothing is
+    ///   saved over it (`unreadLists`).
+    /// - It was read, and is damaged: the next save would write over it, so a copy is kept beside it, the last one only.
+    private func readList<Record: Decodable>(_: Record.Type, at url: URL) -> [Record]? {
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            isNoLongerUnread(url)
+            return nil
+        } catch {
+            leaveUnread(url, isDamaged: false)
+            return nil
+        }
+        if let records = try? JSONDecoder().decode([Record].self, from: data) {
+            isNoLongerUnread(url)
+            return records
+        }
+        // Nothing is replaced before what it is needed for is written.
+        guard let earlier = Self.readParts(of: url),
+              Self.save(Set(earlier + Self.keptBytes(namedIn: data)).sorted(), to: Self.damagedParts(of: url)),
+              Self.write(data, to: Self.damagedCopy(of: url)) else {
+            leaveUnread(url, isDamaged: true)
+            return nil
+        }
+        try? FileManager.default.removeItem(at: url)
+        isNoLongerUnread(url)
+        Self.log.error("A saved list of downloads is damaged; a copy was kept")
+        return nil
+    }
+
+    private func isNoLongerUnread(_ list: URL) {
+        unreadLists.remove(list)
+        uncopiedLists.remove(list)
+    }
+
+    /// Nil: there is a list, and it can't be read now.
+    private static func readParts(of list: URL) -> [String]? {
+        do {
+            let data = try Data(contentsOf: damagedParts(of: list))
+            return (try? JSONDecoder().decode([String].self, from: data)) ?? []
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return []
+        } catch {
+            return nil
+        }
+    }
+
+    /// Most of a damaged list that is looked through, on the main thread (again at a save, when no copy could be kept). A real one is a few KB for each
+    /// paused download; what a longer one names after this stays on disk.
+    nonisolated static let mostDamagedBytesRead = 8 * 1_024 * 1_024
+
+    /// The hidden files of kept bytes a damaged list names, as far as it can be made out: only ones Aere named, in the folder of a
+    /// download on the list. Each string is read on its own, so an open quote before it doesn't hide it.
+    nonisolated static func keptBytes(namedIn list: Data) -> [String] {
+        let list = Data(list.prefix(mostDamagedBytesRead))
+        func strings(_ name: String) -> [String] {
+            let key = Data("\"\(name)\":\"".utf8)
+            var found: [String] = [], next = list.startIndex
+            while let hit = list.range(of: key, in: next..<list.endIndex) {
+                next = hit.upperBound
+                var end = next
+                // (Longer than any path: its end is lost.)
+                let last = min(list.endIndex, next + 8_192)
+                while end < last, list[end] != UInt8(ascii: "\"") { end += list[end] == UInt8(ascii: "\\") ? 2 : 1 }
+                guard end < last, let text = try? JSONDecoder().decode(String.self, from: Data(list[(next - 1)...end])) else { continue }
+                found.append(text)
+            }
+            return found
+        }
+        func folder(_ path: String) -> String { (path as NSString).deletingLastPathComponent }
+        let folders = Set(strings("destination").map(folder))
+        return strings("partial").filter { folders.contains(folder($0)) && isKeptBytesPath($0) }
+    }
+
+    /// An absolute path, spelled out, with exactly the name Aere gives kept bytes.
+    nonisolated static func isKeptBytesPath(_ path: String) -> Bool {
+        let parts = path.components(separatedBy: "/")
+        return parts.first == "" && !parts.contains("..") && !parts.contains(".") && isPartialFileName(parts.last ?? "")
+    }
+
+    /// Any clearing: whose history they hold, and from when, can't be told from damaged text, so it is all of it, with the bytes only
+    /// they name (nobody can resume those once the copy is gone, whichever profile they were of).
+    private func forgetUnreadableLists() {
+        // A list that couldn't be read before: if it can be now, its downloads are cleared like the others.
+        let wasUnread = !unreadLists.isEmpty
+        readUnreadLists()
+        let finished = finishedStoreURL.map(Self.files(ofList:)) ?? [], files = (pausedStoreURL.map(Self.files(ofList:)) ?? []) + finished
+        // Else the finished ones go unread: they say which sites were visited. (A clearing keeps paused downloads, and those of a
+        // deleted profile go with their bytes when the list is read.) A damaged one goes like its copy would.
+        var bytes: [String] = []
+        for list in files where unreadLists.contains(list) && (finished.contains(list) || uncopiedLists.contains(list)) {
+            if let data = try? Data(contentsOf: list) { bytes += Self.keptBytes(namedIn: data) }
+            if (try? FileManager.default.removeItem(at: list)) != nil { isNoLongerUnread(list) }
+        }
+        if wasUnread {
+            saveFinishedDownloads()
+            savePausedDownloads()
+        }
+        let inUse = Set((items + takenOff.values.map(\.item)).compactMap { $0.partialFile?.standardizedFileURL })
+        func forget(_ paths: [String]) {
+            for path in paths where Self.isKeptBytesPath(path) {
+                let file = URL(fileURLWithPath: path, isDirectory: false)
+                if !inUse.contains(file.standardizedFileURL) { Self.removePartialFile(at: file) }
+            }
+        }
+        forget(bytes)
+        for list in files {
+            // The copy has the addresses: it goes first, and needn't be read for it.
+            try? FileManager.default.removeItem(at: Self.damagedCopy(of: list))
+            // It says no more than the hidden files' own names do: kept for the next clearing when it can't be read now.
+            guard let paths = Self.readParts(of: list) else { continue }
+            forget(paths)
+            try? FileManager.default.removeItem(at: Self.damagedParts(of: list))
+        }
+    }
+
     /// Clear Browsing Data and Forget This Site: the list says which sites were visited. The files stay.
     func forgetFinished(profileID: UUID, since: Date? = nil, where matches: (DownloadItem) -> Bool = { _ in true }) {
+        forgetUnreadableLists()
         func isCleared(_ item: DownloadItem) -> Bool {
             item.profile?.id == profileID && !item.status.isActive && since.map { item.startedAt >= $0 } ?? true && matches(item)
         }
@@ -862,25 +1051,41 @@ final class DownloadCenter: NSObject {
         letGo(Set(takeOff(items.filter(isCleared))))
     }
 
-    /// Written owner-only from the start, then renamed over. An empty list leaves no file.
-    private static func save<Record: Encodable>(_ records: [Record], to url: URL) {
+    /// An empty list leaves no file.
+    @discardableResult
+    private static func save<Record: Encodable>(_ records: [Record], to url: URL) -> Bool {
         guard !records.isEmpty else {
             try? FileManager.default.removeItem(at: url)
-            return
+            return true
         }
-        guard let data = try? JSONEncoder().encode(records) else { return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys  // a download's `destination` comes before its `partial` (`keptBytes(namedIn:)`)
+        guard let data = try? encoder.encode(records) else { return false }
+        return write(data, to: url)
+    }
+
+    /// Written owner-only from the start, then renamed over.
+    private static func write(_ data: Data, to url: URL) -> Bool {
         let folder = url.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let temporary = folder.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
         guard FileManager.default.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600])
-        else { return }
-        if rename(temporary.path, url.path) != 0 { try? FileManager.default.removeItem(at: temporary) }
+        else { return false }
+        if rename(temporary.path, url.path) == 0 { return true }
+        try? FileManager.default.removeItem(at: temporary)
+        return false
     }
 
     /// Drops every download that isn't running from the list (files stay on disk); `matching` limits it to the
     /// items a window lists.
     func clearInactive(matching: (DownloadItem) -> Bool = { _ in true }) {
         letGo(Set(takeOff(items.filter(matching))))
+    }
+
+    /// Its downloads leave the list.
+    func profileWasDeleted(_ id: UUID) {
+        forgetUnreadableLists()
+        discardItems(ofProfiles: [id])
     }
 
     /// An incognito window closed: its downloads leave the list. Finished files stay on disk (the user saved

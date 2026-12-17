@@ -426,6 +426,37 @@ final class ShortcutBindings {
         changed()
     }
 
+    /// (Managing things) What one removal or reset changed: every shortcut it touched (a reset can take keys back from others),
+    /// before and after. nil in `before` or `after`: its own default keys.
+    struct Change {
+        fileprivate var before: [BrowserShortcut: [KeyCombo]?]
+        fileprivate var after: [BrowserShortcut: [KeyCombo]?]
+    }
+
+    /// Runs `body` and answers what it changed (nil: nothing), for `undo`.
+    func recordingChange(_ body: () -> Void) -> Change? {
+        let old = overrides
+        body()
+        let touched = BrowserShortcut.all.filter { old[$0] != overrides[$0] }
+        guard !touched.isEmpty else { return nil }
+        return Change(before: Dictionary(uniqueKeysWithValues: touched.map { ($0, old[$0]) }),
+                      after: Dictionary(uniqueKeysWithValues: touched.map { ($0, overrides[$0]) }))
+    }
+
+    /// Puts all of it back. False, and nothing changes, when one of those shortcuts was changed again since, or the keys now
+    /// belong to another.
+    func undo(_ change: Change) -> Bool {
+        for (shortcut, combos) in change.after where overrides[shortcut] != combos { return false }
+        for (shortcut, combos) in change.before {
+            for combo in combos ?? shortcut.defaultCombos {
+                if let owner = lookup[combo], change.before[owner] == nil, overrides[owner] != nil { return false }
+            }
+        }
+        for (shortcut, combos) in change.before { overrides[shortcut] = combos }
+        changed()
+        return true
+    }
+
     private func store(_ combos: [KeyCombo], for shortcut: BrowserShortcut) {
         overrides[shortcut] = combos == shortcut.defaultCombos ? nil : combos
     }

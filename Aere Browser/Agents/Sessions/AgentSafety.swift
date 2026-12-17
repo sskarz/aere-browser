@@ -52,6 +52,13 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         AereSettings.shared.setAgentsEnabled(false)
     }
 
+    /// Unit tests: one of their own in place of the app's, with no hook installed. Put the answer back afterwards.
+    static func swapForTests() -> AgentSafety? {
+        defer { shared = AgentSafety() }
+        return shared
+    }
+    static func putBackForTests(_ safety: AgentSafety?) { shared = safety }
+
     /// The user typed `url` into an agent tab (the address pill / Command Bar): read for the session on that origin.
     static func userTyped(_ url: URL, in tab: WebKitTab) { shared?.userTyped(url, in: tab) }
     /// (Review round, #1688) `AgentProfileHooks.profileWasDeleted` (through Agents/Settings): its cached folder grants go.
@@ -388,6 +395,20 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     func removeStoredGrant(origin: String, profileID: UUID) async {
         await grants.ensureFolderLoaded()
         grants.removeFolderGrant(origin: AgentOrigin.normalized(origin) ?? origin, profileID: profileID)
+    }
+
+    /// Forget This Site. A running task isn't stopped: its next call on the site shows the card again.
+    func forgetSite(_ site: String, profileID: UUID, agentProfileID: UUID?) async {
+        await grants.ensureFolderLoaded()
+        let sessions = AgentSessionDirectory.sessions()
+        grants.forgetSite(site, profileID: profileID, agentProfileID: agentProfileID, sessions: sessions)
+        for session in sessions {
+            leases[session.id] = leases[session.id]?.filter { origin, _ in
+                !AgentOrigin.isForgotten(key: origin, heldIn: session.profileID, site: site, profileID: profileID,
+                                         agentProfileID: agentProfileID)
+            }
+            strictRefreshIfNeeded(session)
+        }
     }
 
     func auditEntries(profileID: UUID?, before: Date?, limit: Int) async -> [AgentAuditEntry] {

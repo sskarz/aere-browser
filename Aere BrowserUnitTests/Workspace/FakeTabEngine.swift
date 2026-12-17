@@ -176,7 +176,22 @@ final class FakeTabEngine: TabEngine {
 
     func favicon(for url: URL?, profile: TabProfile) -> NSImage? { nil }
     func clearWebsiteData(for profile: TabProfile, siteData: Bool, cache: Bool, since: Date?) async {}
-    func forgetWebsiteData(for profile: TabProfile, site: String) async -> [String] { [] }
+    /// Sites with data, by profile.
+    var dataSites: [UUID: [String]] = [:]
+    func forgetWebsiteData(for profile: TabProfile, site: String) async -> [String] {
+        let gone = dataSites[profile.id, default: []].filter { SiteIdentity.host($0, isWithin: site) }
+        dataSites[profile.id]?.removeAll(where: gone.contains)
+        return gone
+    }
+    /// What was taken back from open pages, and the origins whose open page has the location.
+    private(set) var withdrawn: [String] = []
+    var usesLocation: Set<String> = []
+    func clearWithdrawn() { withdrawn = [] }
+    func withdraw(_ permission: SitePermission, origin: String, profileID: UUID) { withdrawn.append("\(permission.rawValue) \(origin)") }
+    func pageUses(_ permission: SitePermission, origin: String, profileID: UUID) -> Bool {
+        permission == .location && usesLocation.contains(origin)
+    }
+    func websiteDataSites(for profile: TabProfile) async -> [String] { dataSites[profile.id] ?? [] }
 }
 
 /// A browser window without its views: the real `WindowTabs` (its Space, selection and closed items) and the calls

@@ -81,12 +81,30 @@ Those keep only Cancel, as before.
 progress, profile. At launch (`AereAppController.restorePausedDownloads`, after the workspace opens) they come back as
 paused rows in the Downloads card and Library. Safety rules at restore:
 
-- only a hidden `.….partial` file in the destination's own folder is ever touched or deleted;
+- only a hidden `.<name>.<8 hex>.partial` file in the destination's own folder is ever touched or deleted;
 - resume data is used only if it names the destination file; otherwise (or with the partial file gone) the row is still
   "Paused" and Resume starts again from the beginning;
 - a record whose profile no longer exists is dropped with its partial file; a deleted profile's paused downloads are
   cancelled (`forgetProfile`) so Resume can never bring its data store back;
-- private windows' paused downloads are never saved (they go with the window, and at quit).
+- private windows' paused downloads are never saved (they go with the window, and at quit);
+- a list that can't be read *now* (the disk, permissions, too many open files) may be fine: it stays as it is and nothing is
+  saved over it. What is new is saved beside it, in `Paused Downloads.json.next` (the finished ones in `Finished
+  Downloads.json.next`). It is tried again at every save, clearing, quit and launch, and once it can be read the two are one again;
+- a list that was read and is damaged is set aside as `Paused Downloads.json.bad` (owner-only, the last one only). The partial
+  files it names stay, and are noted in `Paused Downloads.json.bad.parts`, with those of a copy it replaces. Only the first 8 MB
+  of a damaged list are looked through: partial files that a longer one names after that, or whose own path was cut off, stay on
+  disk as hidden files.
+
+Clearing (Clear Browsing Data with History, Forget This Site, a deleted profile) and these lists:
+
+- the `.bad` copy goes, with every partial file noted, **also those of other profiles**: damaged text doesn't say reliably whose a
+  download was, and once the copy is gone nobody can resume them. Finished files are never touched;
+- only a file with exactly the name Aere gives (`.<name>.<8 hex>.partial`), in the folder of a download on that list, is deleted;
+- a damaged list that couldn't be copied (a full disk) goes itself, with the partial files it names;
+- when the note can't be read, the copy still goes (it has the addresses) and the note waits for the next clearing;
+- a list that couldn't be read at launch is read again, and then cleared like any other. If it still can't be, the list of finished
+  downloads goes as a whole, also other profiles'; the list of paused ones stays, as clearing keeps what is paused, and a deleted
+  profile's downloads leave it with their partial files as soon as it can be read.
 
 At quit (`prepareForTermination`) the kept bytes of failed downloads are deleted (only Try Again in that session could use
 them). The finished ones stay on the list since 2026-12-16 (`Finished Downloads.json`, `library-drawer-2026-12-14.md`).

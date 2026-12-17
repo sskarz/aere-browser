@@ -146,10 +146,8 @@ final class PopupSiteSettings {
 
     /// Forget This Site: the answers of `site` (a registrable domain) and its subdomains in one profile.
     func forgetSite(_ site: String, profileID: UUID) {
-        let site = site.lowercased()
         for key in values.keys where key.profileID == profileID {
-            guard let host = PasswordPolicy.host(ofOrigin: key.site)?.lowercased(),
-                  host == site || host.hasSuffix("." + site) else { continue }
+            guard let host = PasswordPolicy.host(ofOrigin: key.site), SiteIdentity.host(host, isWithin: site) else { continue }
             values[key] = nil
             if !memoryOnlyProfiles.contains(profileID) { store?.savePopupAnswer(nil, profileID: profileID, site: key.site) }
         }

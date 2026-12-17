@@ -78,15 +78,6 @@ struct ItemMenu {
     }
 }
 
-/// A list whose rows are only labels and buttons side by side (the Profiles and Web Apps cards): a right-click anywhere on
-/// one asks for that row's menu.
-final class ItemListView: FlippedView {
-    /// The menu of the row at a point of this view.
-    var menuForRow: ((NSPoint) -> NSMenu?)?
-
-    override func menu(for event: NSEvent) -> NSMenu? { menuForRow?(convert(event.locationInWindow, from: nil)) }
-}
-
 /// What the rule asks of a right-click menu, read from the menu itself (so it holds for menus built without `ItemMenu`).
 @MainActor
 enum ItemMenuRule {
@@ -103,7 +94,7 @@ enum ItemMenuRule {
         if title.hasPrefix("Rename") { return .rename }
         // "Unload Tab" is how a pinned tab closes: its page goes, its row stays.
         if title == "Close" || title.hasPrefix("Close ") || title.hasPrefix("Unload ") { return .close }
-        if title == "Open" || title.hasPrefix("Open ") || title == "Restore" { return .open }
+        if title == "Open" || title.hasPrefix("Open ") || ["Restore", "Show"].contains(title) { return .open }
         if deleteWords.contains(where: title.hasPrefix), !keepsTheItem.contains(where: title.hasPrefix) { return .delete }
         return .own
     }

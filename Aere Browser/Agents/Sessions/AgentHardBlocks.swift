@@ -58,6 +58,16 @@ nonisolated enum AgentOrigin {
         return rest.firstIndex(of: " ").flatMap { UUID(uuidString: String(rest[..<$0])) }
     }
 
+    /// Whether a grant held in `holder` goes when `site` is forgotten in `profileID`: the site's own, and one to read the
+    /// person's page there, which goes by the profile of that page. What the hidden Agent profile holds goes whichever profile
+    /// forgets the site: agents that don't use signed-in sessions work there for all of them. (The history key is about no site.)
+    static func isForgotten(key: String, heldIn holder: UUID, site: String, profileID: UUID, agentProfileID: UUID?) -> Bool {
+        let isPage = key.hasPrefix(pagePrefix)
+        guard holder == agentProfileID || (isPage ? self.profileID(ofKey: key) ?? holder : holder) == profileID,
+              let host = URL(string: isPage ? pageOrigin(ofKey: key) : key)?.host() else { return false }
+        return SiteIdentity.host(host, isWithin: site)
+    }
+
     /// A reserved (non-web) grant key such as a `history` or a `page` key.
     static func isReserved(_ key: String) -> Bool { isHistoryKey(key) || key.hasPrefix(pagePrefix) }
 

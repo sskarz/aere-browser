@@ -405,7 +405,9 @@ final class BackupsE2ETests: AereE2ETestCase {
         let ran = await driver.waitForCondition(timeout: 10) { !BackupFiles.listBackups(in: elsewhere).isEmpty }
         XCTAssertTrue(ran, "A backup is made by itself")
         XCTAssertGreaterThanOrEqual(BackupCenter.shared.automaticRuns, 1)
-        XCTAssertTrue(BackupCenter.shared.statusText.hasPrefix("Last backup"), BackupCenter.shared.statusText)
+        // (The folder is there a moment before the status says so.)
+        let said = await driver.waitForCondition(timeout: 10) { BackupCenter.shared.statusText.hasPrefix("Last backup") }
+        XCTAssertTrue(said, BackupCenter.shared.statusText)
         XCTAssertFalse(FileManager.default.fileExists(atPath: backupsDirectory.path), "…in the folder the flag names")
         AereSettings.shared.setBackupsAutomatic(false)
         let runs = BackupCenter.shared.automaticRuns
@@ -738,5 +740,81 @@ final class BackupsE2ETests: AereE2ETestCase {
         XCTAssertGreaterThan(listing.bytes, 40_000_000)
         XCTAssertEqual(listing.manifest?.counts.notes, 8000)
         XCTAssertLessThan(longestGap, 0.5, "The window kept answering while the backup ran")
+    }
+
+    // MARK: Deleting (Managing things)
+
+    /// ⌫ and × take a backup off the list, Undo brings it back, and it goes to the Trash when the Undo is over; one that waits
+    /// to be restored stays. The Trash here is a folder of the test.
+    func testBackupsMoveToTheTrashWithUndo() async throws {
+        let window = launch(UUID())
+        let browser = try browser, center = BackupCenter.shared
+        let trash = FileManager.default.temporaryDirectory.appendingPathComponent("trash-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        temporaryFolders.append(trash)
+        let moveToTrash = center.moveToTrash
+        defer { center.moveToTrash = moveToTrash }
+        center.moveToTrash = { try FileManager.default.moveItem(at: $0, to: trash.appendingPathComponent($0.lastPathComponent)) }
+        let older = try await backUp(Date().addingTimeInterval(-86_400)), newer = try await backUp()
+        func names() -> Set<String> { Set(BackupFiles.listBackups(in: backupsDirectory).map(\.name)) }
+        func status() -> String { (driver.findView(identifier: "aere.backupRestoreStatus", in: window) as? NSTextField)?.stringValue ?? "" }
+        let presented = await center.presentRestoreCard()
+        let card = try XCTUnwrap(presented)
+        XCTAssertEqual(card.rows.map(\.itemID), [newer.name, older.name])
+        let menu = try rightClickMenu(on: card.rows[0])
+        XCTAssertEqual(ItemMenuRule.problems(in: menu, needs: [.delete]), [], "\(menu.items.map(\.title))")
+        saveSnapshot(window: window, "manage-backups")
+
+        XCTAssertTrue(window.makeFirstResponder(card.rows[0]))
+        driver.pressKey("\u{7F}", keyCode: 51, in: window)
+        let gone = await waitUntil {
+            card.rows.map(\.itemID) == [older.name] && browser.undoToasts.count == 1
+                && center.lastBackupDate.map { abs($0.timeIntervalSince(older.created)) < 1 } == true
+        }
+        XCTAssertTrue(gone, "Settings says when the last one left was made")
+        XCTAssertEqual(names(), [newer.name, older.name], "Not in the Trash while the Undo is offered")
+        XCTAssertTrue(driver.pressElement(identifier: "aere.undoToast.undo", in: window))
+        let isBack = await waitUntil {
+            card.rows.map(\.itemID) == [newer.name, older.name] && center.lastBackupDate.map { abs($0.timeIntervalSince(newer.created)) < 1 } == true
+        }
+        XCTAssertTrue(isBack)
+        XCTAssertNoThrow(try BackupFiles.verify(newer.url))
+
+        try writePendingMarker(older.name, in: backupsDirectory)
+        XCTAssertTrue(driver.pressElement(identifier: "aere.backupDelete.1", in: window))
+        let refused = await waitUntil { status().hasPrefix("This backup wasn’t deleted") }
+        XCTAssertTrue(refused)
+        XCTAssertEqual(names(), [newer.name, older.name])
+        try FileManager.default.removeItem(at: backupsDirectory.appendingPathComponent(BackupFiles.pendingMarkerName))
+
+        // The Trash refuses it: it is listed again, and the list says why.
+        struct Refused: LocalizedError { var errorDescription: String? { "the disk is full." } }
+        let works = center.moveToTrash
+        center.moveToTrash = { _ in throw Refused() }
+        XCTAssertTrue(driver.pressElement(identifier: "aere.backupDelete.1", in: window))
+        XCTAssertEqual(card.rows.map(\.itemID), [newer.name])
+        browser.workspace.deletions.finishAll()
+        let isListed = await waitUntil { card.rows.map(\.itemID) == [newer.name, older.name] && status().hasSuffix("the disk is full.") }
+        XCTAssertTrue(isListed, status())
+        XCTAssertEqual(center.notDeleted, [])
+
+        center.moveToTrash = works
+        XCTAssertTrue(driver.pressElement(identifier: "aere.backupDelete.1", in: window))
+        browser.workspace.deletions.finishAll()
+        XCTAssertEqual(names(), [newer.name])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: trash.appendingPathComponent(older.name).path))
+    }
+
+    /// Quitting moves it to the Trash. When that fails it is still there at the next start, and the first window says so.
+    func testABackupThatCannotBeDeletedOnQuitIsToldAtTheNextStart() async throws {
+        let id = UUID()
+        var window = launch(id)
+        let backup = try await backUp()
+        XCTAssertNotNil(try BackupCenter.shared.takeOff(backup, until: try browser.workspace.deletions, in: window))
+        window = launch(id)  // (the real Trash refuses under tests)
+        let shown = await shownNotice(in: window)
+        XCTAssertNotNil(shown, "Backup not deleted")
+        XCTAssertEqual(BackupFiles.listBackups(in: backupsDirectory).map(\.name), [backup.name])
+        XCTAssertEqual(BackupCenter.shared.notDeleted, [])
     }
 }
