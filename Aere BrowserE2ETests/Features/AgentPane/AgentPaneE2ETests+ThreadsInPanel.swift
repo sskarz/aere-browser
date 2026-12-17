@@ -125,6 +125,54 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(panes.chat === coordinator)
     }
 
+    /// A thread that marks itself done while it is open in the panel stays there to be read, its program ended. A reply
+    /// opens it again in place. Left for the list it ends: it doesn't keep one of the window's places.
+    func testAThreadResolvedInThePanelStaysToBeReadAndEndsWhenLeft() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []
+        let (controller, _, space, coordinator, thread) = try await pageWithThread("panel-done-site")
+        let panes = controller.agentPaneController, key = thread.projectKey
+        controller.openProjectThread(ObjectIdentifier(thread))
+        let threadPane = try XCTUnwrap(panes.threadPane), view = try XCTUnwrap(threadPane.view)
+        let programs = rig.launcher.clients.filter(\.isAlive).count
+
+        func finishDone(_ message: String) async throws {
+            view.composer.string = message
+            threadPane.sendFromComposer()
+            let running = await waitUntil(timeout: 8) { thread.phase == .running }
+            XCTAssertTrue(running)
+            XCTAssertFalse(ProjectCoordinator.isResolved(thread), "a message opens it")
+            let done = await projectCall(try projectMCP(thread), "report", ["text": "It is blue.", "done": true])
+            XCTAssertFalse(done.isError, done.text)
+            rig.launcher.clients.filter(\.isAlive).forEach { $0.endSlowTurn() }
+            let resolved = await waitUntil(timeout: 8) { thread.phase == .resting && ProjectCoordinator.isResolved(thread) }
+            XCTAssertTrue(resolved)
+        }
+        try await finishDone("[slow] Make it blue")
+        XCTAssertTrue(panes.panelThread === thread, "still there to read")
+        XCTAssertTrue(panes.chat === coordinator)
+        XCTAssertEqual(view.transcript.rows.count, thread.entries.count)
+        let ended = await waitUntil(timeout: 5) { rig.launcher.clients.filter(\.isAlive).count == programs - 1 }
+        XCTAssertTrue(ended, "its program ended")
+        XCTAssertTrue(ProjectSpaces.activeThreads(in: space.id).isEmpty)
+
+        // A reply there opens it again, in place.
+        try await finishDone("[slow] And the header")
+        XCTAssertTrue(panes.panelThread === thread)
+
+        XCTAssertTrue(controller.projectPageBack())
+        XCTAssertNil(panes.panelThread)
+        XCTAssertFalse(panes.chats.contains { $0 === thread }, "it keeps no place in the window")
+        XCTAssertEqual(ProjectChatStore.record(key)?.resolved, true)
+        controller.refreshProjectDesk()
+        XCTAssertEqual(controller.projectDesk.threadsPanel.model.rows.first { $0.id.key == key }?.line, "Resolved · Marked done")
+        // Opened again it is read, not started, and stays resolved.
+        controller.openThreadsPanelRow(.saved(key))
+        XCTAssertEqual(panes.panelThread?.projectKey, key)
+        XCTAssertEqual(panes.panelThread?.phase, .resting)
+        XCTAssertEqual(ProjectChatStore.record(key)?.resolved, true)
+    }
+
     func testAThreadFillsThePageAndGoesBack() async throws {
         _ = paneRig()
         let (controller, window, space, coordinator, thread) = try await pageWithThread("expand-site")

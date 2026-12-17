@@ -99,8 +99,14 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
     var title: String?
     var number: Int?
     var startedByCoordinator = false
-    /// The person ended it (a thread): listed under Resolved.
+    /// The person ended it, or (2026-12-16) it marked itself done or its pull request merged (a thread): listed under
+    /// Resolved. A message to it reopens it.
     var resolved = false
+    /// (2026-12-16) Why it is resolved, as its row says it ("Marked done", "PR #158 merged"); nil: the person resolved it.
+    var resolvedNote: String?
+    /// (2026-12-16, review) Pull requests (their URLs) that already resolved it once: reopened, it isn't resolved for
+    /// them again.
+    var settledPulls: [String]?
     var updatedAt: Date
     var entries: [Entry] = []
 
@@ -711,18 +717,53 @@ enum ProjectCoordinator {
                                        cwd: chat.sessionWorkingFolder ?? old?.cwd, title: ProjectSpaces.title(of: chat),
                                        number: chat.projectThreadNumber, startedByCoordinator: chat.startedByCoordinator,
                                        resolved: old?.resolved ?? false, updatedAt: Date())
+        record.resolvedNote = old?.resolvedNote
+        record.settledPulls = old?.settledPulls
         record.entries = ProjectChatStore.stored(chat.entries)
         ProjectChatStore.save(record)
     }
 
-    /// The person ended a thread: it is listed under Resolved (its history stays).
-    static func resolve(_ chat: AgentPaneChat) {
+    /// A thread ended: it is listed under Resolved (its history stays). `note`: why, when it wasn't the person.
+    static func resolve(_ chat: AgentPaneChat, note: String? = nil) {
         saveNow(chat)
         guard var record = ProjectChatStore.record(chat.projectKey) else { return }
         record.resolved = true
+        record.resolvedNote = note
         ProjectChatStore.save(record)
         ThreadStatusLines.forget(chat.projectKey)  // a finished thread isn't still "running the tests"
         ProjectSpaces.changed()
+    }
+
+    /// (2026-12-16) Whether `chat` is a resolved thread (shown to be read, resting with no agent).
+    static func isResolved(_ chat: AgentPaneChat) -> Bool {
+        !chat.isCoordinator && chat.projectSpaceID != nil && ProjectChatStore.record(chat.projectKey)?.resolved == true
+    }
+
+    /// (2026-12-16) A message went to a resolved thread: it is open again (as in Claude Projects).
+    static func reopenIfResolved(_ chat: AgentPaneChat) {
+        guard isResolved(chat), var record = ProjectChatStore.record(chat.projectKey) else { return }
+        record.resolved = false
+        record.resolvedNote = nil
+        ProjectChatStore.save(record)
+        ProjectSpaces.changed()
+    }
+
+    /// (2026-12-16) Resolves a saved thread that has no chat (its pull request merged while it slept). `note`: why.
+    static func resolve(record key: UUID, note: String?, pulls: [String] = []) {
+        guard var record = ProjectChatStore.record(key), record.role == .thread, !record.resolved else { return }
+        record.resolved = true
+        record.resolvedNote = note
+        record.settledPulls = Array(Set((record.settledPulls ?? []) + pulls)).sorted()
+        ProjectChatStore.save(record)
+        ThreadStatusLines.forget(key)
+        ProjectSpaces.changed()
+    }
+
+    /// (Review) Remembers the pull requests that resolved a live thread (see `settledPulls`).
+    static func settle(pulls: [String], of key: UUID) {
+        guard !pulls.isEmpty, var record = ProjectChatStore.record(key) else { return }
+        record.settledPulls = Array(Set((record.settledPulls ?? []) + pulls)).sorted()
+        ProjectChatStore.save(record)
     }
 
     // MARK: Summaries
