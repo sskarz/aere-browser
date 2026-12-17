@@ -94,6 +94,14 @@ final class AutoPictureInPicture {
         miniplayer.onVideoOnlyPresentationEnded = { [weak self] in self?.retryLeftDuringOwnClose() }
     }
 
+    /// (2026-12-17) Whether leaving `id`, shown now, pops its video into Aere's miniplayer at once: the Space slide's
+    /// preview shows the mini-player as it will be in the frame the slide lands (with Close Miniplayer).
+    func popsIntoMiniplayer(whenLeaving id: UUID, workspace: Workspace, enabled: Bool) -> Bool {
+        guard enabled, !Self.useNativePiP, displayed.contains(id), !poppedOut.contains(id),
+              let tab = workspace.items[id]?.tab as? WebKitTab, !tab.isInElementFullscreen else { return false }
+        return Self.shouldPopOut(tab.state.media, ownPictureInPicture: miniplayer.pictureInPictureIsOurs(of: tab))
+    }
+
     /// Whether a tab's media should pop out when it is switched away from.
     /// `ownPictureInPicture`: the page's picture in picture is (or was a moment ago) the miniplayer's own
     /// video-only presentation, which doesn't count as "already in picture in picture" (#965).

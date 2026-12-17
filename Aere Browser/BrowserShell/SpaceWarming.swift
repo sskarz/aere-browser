@@ -83,7 +83,10 @@ extension BrowserWindowController {
         guard SpaceWarming.isEnabled, !isIncognito || workspace.visibleSpaces.count > 1 else { return }
         if AereAppController.shared.memoryPressure.level != .normal { return }
         for direction in [-1, 1] {
-            if let space = swipeTarget(direction) { warmSelectedTab(of: space) }
+            guard let space = swipeTarget(direction) else { continue }
+            warmSelectedTab(of: space)
+            // (2026-12-17) A neighbour showing a Sketchbook or a note has its view ready for the push.
+            _ = restView(of: space, creating: true)
         }
     }
 
@@ -92,13 +95,48 @@ extension BrowserWindowController {
         guard SpaceWarming.isEnabled else { return }
         // The live page when the target has one, else the paper face (Easel, Note, Split View, start page): the push
         // always has something to bring in.
-        let tab = warmSelectedTab(of: space)
+        // (2026-12-17) A project's page shows there, not its selected tab: no page comes in (and none is woken for it).
+        let tab = showsProjectPage(space) ? nil : warmSelectedTab(of: space)
         // (Round 3 QA) An Easel's canvas and the start page (an empty Space) are drawn on the paper, not the card: the
         // blank face that comes in is that colour, so landing swaps nothing but the content.
         let kind = space.selectedItemID.flatMap { workspace.items[$0] }?.kind
         let onPaper = kind == .easel || (kind == nil && workspace.todayItems(in: space).isEmpty)
-        if rootView.container.beginSpacePush(tab: tab, direction: direction, face: onPaper ? AereTheme.Swatch.paper : AereTheme.Swatch.card) {
+        // (2026-12-17, no pop-in) Not a page: the push brings in what the Space shows at rest (its Sketchbook's canvas, its
+        // note, the start page), so the card changes nothing when the slide lands.
+        let rest = tab == nil ? restView(of: space, creating: false) : nil
+        if rootView.container.beginSpacePush(tab: tab, direction: direction,
+                                             face: onPaper ? AereTheme.Swatch.paper : AereTheme.Swatch.card, borrowing: rest) {
             pagePreviewCount += 1
         }
+    }
+
+    /// (2026-12-17) The view `space` shows in the card at rest when that isn't a page: its selected Sketchbook's canvas,
+    /// its selected note's editor, or (nothing to select) the start page. nil for a page, a Split View, a project's
+    /// Agents side, or a view this window hasn't made yet (`creating` makes a Sketchbook's or a note's, as selecting it
+    /// would; the start page is always made, once per window).
+    /// (2026-12-17) `space` opens on its Agents side with a project open: switching there shows the project's page.
+    func showsProjectPage(_ space: Space) -> Bool {
+        guard !isIncognito, AereSettings.shared.agentsEnabled, ProjectSides.side(of: space.id) == .agents,
+              let project = AereProjects.project(AereProjects.openProject(in: space.id)) else { return false }
+        return project.profileID == space.profileID
+    }
+
+    func restView(of space: Space, creating: Bool) -> NSView? {
+        if !isIncognito, AereSettings.shared.agentsEnabled, ProjectSides.side(of: space.id) == .agents { return nil }
+        if let id = space.selectedItemID, let item = workspace.items[id], item.isSelectable,
+           workspace.isItem(item, visibleIn: space) {
+            switch item.kind {
+            case .easel:
+                return creating ? easelCanvas(for: id) : easelCanvases[id]
+            case .note:
+                guard let editor = creating ? noteEditor(for: id) : noteEditors[id] else { return nil }
+                editor.reloadIfStale(workspace.noteDocument(id))  // what selecting it shows
+                return editor
+            default:
+                return nil
+            }
+        }
+        guard workspace.todayItems(in: space).isEmpty else { return nil }
+        return rootView.container.startPageForPush()
     }
 }

@@ -222,11 +222,19 @@ extension SpaceSwitchE2ETests {
         let (browser, all, _) = try await popInSpaces()
         let workspace = try workspace
         let empty = try workspace.createSpace(name: "Empty", theme: .paper)
+        // As a second after any switch: the neighbours are made ready (pages woken, views made).
+        browser.warmNeighboursNow()
         assertNoPopIn(try await popInCheck(browser, window, to: empty, "empty-space"), "empty Space")
         browser.switchToSpace(all[0].id)
         let easel = workspace.newEasel(in: all[1])
         workspace.setSelectedItem(easel.id, in: all[1])
+        browser.warmNeighboursNow()
         assertNoPopIn(try await popInCheck(browser, window, to: all[1], "easel"), "Sketchbook")
+        browser.switchToSpace(all[0].id)
+        let note = try XCTUnwrap(workspace.newNote(in: all[1]))
+        workspace.setSelectedItem(note.id, in: all[1])
+        browser.warmNeighboursNow()
+        assertNoPopIn(try await popInCheck(browser, window, to: all[1], "note"), "Note")
     }
 
     /// The probe (2026-12-17): every case above in one test, so one run lists every pop-in.

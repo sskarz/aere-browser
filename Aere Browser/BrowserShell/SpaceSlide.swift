@@ -97,7 +97,7 @@ final class SpaceSlideController: NSObject {
     /// Where the last `buildPreview` spent its time (seconds): inputs + validation, making the views (0 when prepared),
     /// putting them in the window, waking / attaching the target's page.
     private(set) var lastBuild = BuildBreakdown()
-    struct BuildBreakdown { var inputs = 0.0, make = 0.0, attach = 0.0, page = 0.0, usedPrepared = false }
+    struct BuildBreakdown { var inputs = 0.0, make = 0.0, chrome = 0.0, attach = 0.0, page = 0.0, usedPrepared = false }
     private(set) var startedCount = 0
     private(set) var completedCount = 0
     private(set) var cancelledCount = 0
@@ -401,6 +401,12 @@ final class SpaceSlideController: NSObject {
             lap(&breakdown.make)
         }
         mark = CACurrentMediaTime()
+        // (2026-12-17) The chrome the real sidebar will show there (the Group Tabs mark, the mini-player, the pill's glyphs,
+        // the extension buttons…), laid out while the preview is still hidden: nothing pops in when the slide lands. Put on
+        // here, not in the stock: a hidden stock would keep the mini-player's clock running for nothing.
+        made.ghost.applyChrome(owner.sidebarChrome(for: space, selected: inputs.selected), updateCardLike: root.sidebar.updateCard)
+        made.ghost.layoutSubtreeIfNeeded()
+        lap(&breakdown.chrome)
 
         targetSpaceID = space.id
         onTargetChosen?(space.id)

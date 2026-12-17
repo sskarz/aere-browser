@@ -1483,18 +1483,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// Shows the mini-player for the most recent tab with media that this window isn't displaying (playing tabs
     /// first). Hidden when there is none.
     func updateMediaControls() {
-        let displayed = Set(displayedItemIDs)
         mediaRecency.removeAll { workspace.items[$0]?.tab?.state.media == nil }
-        let candidates = workspace.items.values.filter { item in
-            !displayed.contains(item.id) && item.tab?.state.media != nil
-        }
-        let playing = candidates.filter { $0.tab?.state.media?.isPlaying == true }
-        let ranked = (playing.isEmpty ? candidates : playing).sorted {
-            (mediaRecency.firstIndex(of: $0.id) ?? -1) > (mediaRecency.firstIndex(of: $1.id) ?? -1)
-        }
         let controls = rootView.sidebar.mediaControls
-        guard let item = ranked.first, let tab = item.tab, let media = tab.state.media,
-              media.isPlaying || mediaRecency.contains(item.id) || media.isInPictureInPicture else {
+        guard let card = mediaCard(displayed: Set(displayedItemIDs)) else {
             mediaItemID = nil
             if !controls.isHidden {
                 controls.isHidden = true
@@ -1502,24 +1493,42 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
             return
         }
-        mediaItemID = item.id
-        // (M13a QA, #201) The row's mute (WebKit's page mute) silences the tab too: show it as muted.
-        var shown = media
-        if tab.state.isAudioMuted { shown.isMuted = true }
+        mediaItemID = card.itemID
         let heightBefore = controls.preferredHeight
-        controls.apply(title: tab.state.displayTitle, media: shown,
-                       pictureInPictureIsOurs: (tab as? WebKitTab).map {
-                           // Also just after ours ended, while the page's flag hasn't caught up (#965).
-                           autoPictureInPicture.miniplayer.ownsPictureInPicture(of: $0)
-                               || autoPictureInPicture.miniplayer.pictureInPictureIsOurs(of: $0)
-                       } ?? false,
-                       inMiniplayer: autoPictureInPicture.miniplayer.activeOrPendingItemID == item.id)
+        controls.apply(title: card.title, media: card.media, pictureInPictureIsOurs: card.pictureInPictureIsOurs,
+                       inMiniplayer: card.inMiniplayer)
         if controls.isHidden {
             controls.isHidden = false
             rootView.sidebar.needsLayout = true
         } else if controls.preferredHeight != heightBefore {
             rootView.sidebar.needsLayout = true
         }
+    }
+
+    /// What the mini-player shows while the window displays `displayed` (nil: hidden): the most recent tab with media
+    /// that isn't displayed, playing ones first. `poppingOut`: a tab whose video is about to pop out into the miniplayer
+    /// (the Space slide's preview asks for the card as it will be once the slide lands and that video has popped out).
+    func mediaCard(displayed: Set<UUID>, poppingOut: UUID? = nil) -> SidebarChrome.MediaCard? {
+        let candidates = workspace.items.values.filter { item in
+            !displayed.contains(item.id) && item.tab?.state.media != nil
+        }
+        let playing = candidates.filter { $0.tab?.state.media?.isPlaying == true }
+        let ranked = (playing.isEmpty ? candidates : playing).sorted {
+            (mediaRecency.firstIndex(of: $0.id) ?? -1) > (mediaRecency.firstIndex(of: $1.id) ?? -1)
+        }
+        guard let item = ranked.first, let tab = item.tab, let media = tab.state.media,
+              media.isPlaying || mediaRecency.contains(item.id) || media.isInPictureInPicture else { return nil }
+        // (M13a QA, #201) The row's mute (WebKit's page mute) silences the tab too: show it as muted.
+        var shown = media
+        if tab.state.isAudioMuted { shown.isMuted = true }
+        let miniplayer = autoPictureInPicture.miniplayer
+        return SidebarChrome.MediaCard(
+            itemID: item.id, title: tab.state.displayTitle, media: shown,
+            pictureInPictureIsOurs: (tab as? WebKitTab).map {
+                // Also just after ours ended, while the page's flag hasn't caught up (#965).
+                miniplayer.ownsPictureInPicture(of: $0) || miniplayer.pictureInPictureIsOurs(of: $0)
+            } ?? false,
+            inMiniplayer: miniplayer.activeOrPendingItemID == item.id || poppingOut == item.id)
     }
 
     /// The mini-player's title: go to the tab (switching Space if it lives in another one).

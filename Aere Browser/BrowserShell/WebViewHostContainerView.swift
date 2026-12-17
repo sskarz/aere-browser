@@ -228,7 +228,8 @@ final class WebViewHostContainerView: NSView {
     /// Starts a push towards the Space whose selected tab is `tab` (nil = no live page: the paper face only). True when
     /// the live page went in. Nothing is moved from another window's card or a Peek.
     @discardableResult
-    func beginSpacePush(tab: BrowserTabHandle?, direction: Int, face: AereTheme.Swatch = AereTheme.Swatch.card) -> Bool {
+    func beginSpacePush(tab: BrowserTabHandle?, direction: Int, face: AereTheme.Swatch = AereTheme.Swatch.card,
+                        borrowing restView: NSView? = nil) -> Bool {
         endSpacePreview()
         finishTabBlend()
         hasSpacePush = true
@@ -253,9 +254,29 @@ final class WebViewHostContainerView: NSView {
             let cold = web.isLoading || web.url == nil
             web.beginBackdrop(fallback: cold ? face.resolved(dark: dark) : nil)
             live = true
+        } else if let restView, restView.superview == nil {
+            // (2026-12-17, no pop-in) A target that isn't a page shows what it shows at rest (its Sketchbook's canvas, its
+            // note, the start page): the window's own view for it, borrowed while nothing shows it, comes in with the push
+            // and moves into the card when the slide lands (the same view: nothing new is built, nothing is drawn twice).
+            restView.frame = previewPane.bounds
+            restView.autoresizingMask = [.width, .height]
+            previewPane.addSubview(restView)
+            spacePreviewBorrowed = restView
+            spacePreviewsBorrowed += 1
         }
         applyPush(0)
         return live
+    }
+
+    /// (2026-12-17) The view a non-page target lent the push (nil: the plain face or a live page).
+    private(set) weak var spacePreviewBorrowed: NSView?
+    /// Pushes that brought a borrowed view in (tests).
+    private(set) var spacePreviewsBorrowed = 0
+
+    /// The start page, built now if it never was (the push borrows it for an empty Space); nil while the card shows it.
+    func startPageForPush() -> NSView? {
+        let page = primaryPane.makePlaceholderIfNeeded()
+        return page?.superview == nil ? page : nil
     }
 
     /// (Round 3) The card's width in points: what a push crosses.
@@ -322,6 +343,9 @@ final class WebViewHostContainerView: NSView {
         setContentFrame(primaryPane, content)
         setContentFrame(splitView, content)
         hostedEasel?.frame = content
+        // A borrowed view the landing didn't take into the card goes back to nowhere (its owner keeps it).
+        if let borrowed = spacePreviewBorrowed, borrowed.superview === previewPane { borrowed.removeFromSuperview() }
+        spacePreviewBorrowed = nil
         previewPane.detachAll()
         previewPane.isHidden = true
         previewPane.alphaValue = 1
@@ -572,6 +596,19 @@ final class TabPaneView: FlippedView {
     }
     /// Makes `placeholder` when it is first needed (used once).
     var placeholderFactory: (() -> NSView)?
+
+    /// (2026-12-17) The placeholder, made now if it wasn't yet, without showing it.
+    func makePlaceholderIfNeeded() -> NSView? {
+        if placeholder == nil, let make = placeholderFactory {
+            placeholderFactory = nil
+            let view = make()
+            let wasActive = isActive
+            isActive = false  // only make it: `placeholder`'s didSet would attach it
+            placeholder = view
+            isActive = wasActive
+        }
+        return placeholder
+    }
 
     /// (#668) A pane that only shows its page (the Space slide's incoming page): clicks pass through it.
     var isPassive = false
