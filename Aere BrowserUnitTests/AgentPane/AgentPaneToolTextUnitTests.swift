@@ -87,6 +87,11 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
         XCTAssertNil(AgentPaneToolText.summary(of: [], dropped: 0))
         XCTAssertEqual(AgentPaneToolText.summary(of: [call("/bin/zsh -lc 'aere read'", "execute"), call("ls", "execute")], dropped: 0),
                        "Used the browser, ran a command", "codex's wrapped aere command is the browser")
+        // (Project memory, play-test) Memory calls aren't the browser.
+        let memory = [call(#"mcp__aere__memory {"command":"view","path":"/memories"}"#, "other"),
+                      call(#"mcp__aere__memory {"command":"create","path":"/memories/a.md","file_text":"x"}"#, "other"),
+                      call("/bin/zsh -lc 'aere read'", "execute")]
+        XCTAssertEqual(AgentPaneToolText.summary(of: memory, dropped: 0), "Used the project's memory 2 times, used the browser")
         var failed = AgentPaneActivity(tools: [call("npm test", "execute", .failed, summary: "Run the tests")])
         failed.isRunning = false
         XCTAssertEqual(failed.summary, "Couldn't run the tests", "one failed step isn't counted twice")

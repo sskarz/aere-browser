@@ -274,6 +274,15 @@ nonisolated enum ProjectMemoryStore {
                            source: fields["source"].flatMap { $0.isEmpty ? nil : $0 })
     }
 
+    /// (Play-test) A note's text after its front matter (the permission card shows what is saved, not the `---` block).
+    static func withoutFrontMatter(_ raw: String) -> String {
+        let text = raw.replacingOccurrences(of: "\r\n", with: "\n")
+        guard text.hasPrefix("---\n") else { return raw }
+        let lines = text.components(separatedBy: "\n")
+        guard let end = lines.dropFirst().firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "---" }) else { return raw }
+        return lines[(end + 1)...].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static let frontMatterExample = "---\nname: Release flow\ndescription: How betas are released; read before release work\n---"
 
     /// The line the index gets for a note.
