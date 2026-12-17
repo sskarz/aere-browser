@@ -39,6 +39,25 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
         XCTAssertNil(AgentPanePermissionText.aereTool(odd))
     }
 
+    /// Claude Code (Manual mode) asks for Aere's tools titled "aere: start_thread", with the arguments as JSON: a
+    /// sentence too, as Antigravity's cards are.
+    func testClaudeCodesTitleFormReadsAsASentence() {
+        let call = AgentChatToolCall(id: "c1", title: "aere: start_thread", kind: "other", status: .pending,
+                                     detail: #"{"agent":"antigravity","task":"Say hi, then report","title":"Say hi"}"#)
+        XCTAssertEqual(AgentPanePermissionText.aereTool(call), "start_thread")
+        let shown = AgentPanePermissionText.present(call, agentName: "Claude Code")
+        XCTAssertEqual(shown.title, "Claude Code wants to start a thread")
+        XCTAssertEqual(shown.detail, "antigravity: Say hi, then report")
+        // Only that exact form: one space at most, and still only Aere's tools with their own arguments.
+        for title in ["aere:  start_thread", "aere: rm", "other: start_thread"] {
+            XCTAssertNil(AgentPanePermissionText.aereTool(AgentChatToolCall(id: "c2", title: title, kind: "other", status: .pending,
+                                                                            detail: #"{"agent":"claude","task":"x"}"#)), title)
+        }
+        XCTAssertNil(AgentPanePermissionText.aereTool(AgentChatToolCall(id: "c3", title: "aere: start_thread", kind: "execute",
+                                                                        status: .pending, detail: #"{"agent":"claude","task":"x"}"#)),
+                     "a command is never an Aere tool")
+    }
+
     /// The arguments Aere accepts are the tools' own. Pinned here as written (not re-derived), so a tool that gains an
     /// argument, or a new tool that falls back to another's definition, shows up in review.
     func testEveryAereToolArgumentIsKnown() {

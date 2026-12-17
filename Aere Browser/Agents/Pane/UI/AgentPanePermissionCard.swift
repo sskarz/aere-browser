@@ -300,7 +300,7 @@ enum AgentPanePermissionText {
     private static let aereKinds: Set<String> = ["", "other", "mcp", "think"]
 
     /// The Aere tool `call` is: its whole title is the tool's name, maybe with Aere's prefix ("mcp_aere_ask_person",
-    /// "mcp__aere__ask_person", "aere.ask_person", "aere/ask_person") and its arguments in brackets or braces after it,
+    /// "mcp__aere__ask_person", "aere.ask_person", "aere/ask_person", Claude Code's "aere: ask_person") and its arguments in brackets or braces after it,
     /// its kind is an MCP call's, and its arguments are only ones that tool takes. Anything else: nil (the card shows
     /// the title and input as they are).
     static func aereTool(_ call: AgentChatToolCall) -> String? {
@@ -338,7 +338,7 @@ enum AgentPanePermissionText {
 
     /// (Perf) Compiled once: `aereTool` runs on every redraw of the working line and for every tool step shown.
     private nonisolated static let aereTitlePattern = try? NSRegularExpression(
-        pattern: #"^(?:mcp_+aere_+|aere[./:])?([a-z_]+)(?:\s*\((.*)\)|\s*(\{.*\}))?$"#,
+        pattern: #"^(?:mcp_+aere_+|aere[./]|aere:\s?)?([a-z_]+)(?:\s*\((.*)\)|\s*(\{.*\}))?$"#,
         options: [.caseInsensitive, .dotMatchesLineSeparators])
 
     /// `tool` when it is one of Aere's (project or browser tools) and `arguments` are only ones it takes.
