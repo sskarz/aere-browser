@@ -164,6 +164,9 @@ Claude Code's dreaming, run by Aere (`ProjectMemoryTidy`, files in `ProjectMemor
   to VoiceOver.
 - **Seen, not changed:** an agent in a chat that is already going doesn't know the person edited the memory until it
   views it again (asked "where is staging?" right after the person added that note, the coordinator said there was no
-  note; told to look again, it found it and the person's edited answer style). A tidy can redo a change the person just
-  undid (with the play-test triggers, the next tidy rewrote the same note again). Undo of a deleted note signs it
+  note; told to look again, it found it and the person's edited answer style).
+  Fixed after the play-test: a tidy could redo a change the person just undid (with the play-test triggers, the next
+  tidy rewrote the same note again): Undo now restarts the chat count and the next tidy's prompt names the undone notes.
+  Each tidy left a chat in the agent's own history (Claude Code's resume list): it is now deleted when the tidy ends,
+  where the agent can delete sessions. Undo of a deleted note signs it
   "Saved by you", whoever wrote it. "Put Back the Memory of <time>" doesn't say what that set was.

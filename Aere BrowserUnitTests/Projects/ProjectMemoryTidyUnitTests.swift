@@ -208,6 +208,9 @@ final class ProjectMemoryTidyUnitTests: AereUnitTestCase {
         XCTAssertTrue(ProjectMemoryStore.read("prefs.md", in: memory)?.contains("Said yesterday.") == true)
         XCTAssertTrue(ProjectMemoryTidy.status(for: project.id, hasNotes: true).line.contains("put back"))
         XCTAssertEqual(ProjectMemoryTidy.earlierSets(project.id).count, 1, "the tidied set is kept too")
+        // (Play-test) Undo sticks: the next tidy's prompt names what was undone.
+        XCTAssertTrue(ProjectMemoryTidy.prompt(for: project.id).contains("undid the last tidy, which changed these notes: Preferences"))
+        XCTAssertFalse(ProjectMemoryTidy.prompt(for: UUID()).contains("undid"))
     }
 
     func testAStoppedTidyChangesNothingAndTriesAgainLater() async throws {
