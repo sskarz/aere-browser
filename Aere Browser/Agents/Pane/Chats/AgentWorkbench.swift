@@ -19,6 +19,11 @@ nonisolated enum AgentWorkbench {
 
     static var root: URL { AgentWorktrees.root.appendingPathComponent(folderName, isDirectory: true) }
 
+    /// Whether `folder` is a workbench.
+    static func holds(_ folder: URL) -> Bool {
+        folder.standardizedFileURL.deletingLastPathComponent().deletingLastPathComponent().path == root.standardizedFileURL.path
+    }
+
     /// Makes the workbench of `workplace` (a `.workbench` not made yet) for an agent named `agent`.
     static func make(_ workplace: AgentChatWorkplace, agent: String) async throws -> AgentChatWorkplace {
         guard workplace.mode == .workbench, var parts = workplace.parts, !parts.isEmpty else { return workplace }
@@ -88,31 +93,39 @@ nonisolated enum AgentWorkbench {
         var removed: Bool
         var keptCopies: [URL] = []
         var branchesWithCommits: [String] = []
+        /// Other branches its copies were on (`CopyState.otherBranch`).
+        var otherBranches: [String] = []
     }
 
     /// Removes the workbench: each clean copy (its branch too when it has no commits), each link, then the folder.
-    /// A copy with uncommitted changes is kept (unless `discardChanges`), and so is the workbench around it.
+    /// With a copy that holds work, or files of its own, all of it is kept (unless `discardChanges`): it is looked through
+    /// before anything goes.
     @discardableResult
     static func remove(_ workplace: AgentChatWorkplace, discardChanges: Bool) async throws -> Removal {
         guard workplace.mode == .workbench, let bench = workplace.workbench, AgentWorktrees.isAereCopy(bench) else {
             return Removal(removed: false)
         }
         var result = Removal(removed: true)
-        for part in workplace.parts ?? [] where part.ownCopy {
-            guard let entry = part.entry else { continue }
-            var copy = AgentChatWorkplace.ownCopy(of: part.folder)
-            copy.copy = entry
-            copy.branch = part.branch
-            copy.baseCommit = part.baseCommit
-            let state = await AgentWorktrees.state(of: copy)
-            if state.hasCommits, let branch = part.branch { result.branchesWithCommits.append(branch) }
+        var states: [(copy: AgentChatWorkplace, state: AgentWorktrees.CopyState)] = []
+        for copy in copies(of: workplace) { states.append((copy, await AgentWorktrees.state(of: copy))) }
+        if !discardChanges, states.contains(where: \.state.holdsWork) || !looseFiles(in: workplace).isEmpty {
+            return Removal(removed: false, keptCopies: states.filter(\.state.exists).compactMap(\.copy.copy))
+        }
+        for (copy, state) in states {
+            guard let entry = copy.copy else { continue }
+            result.branchesWithCommits += state.branches
+            result.otherBranches += [state.otherBranch].compactMap { $0 }
             if (try? await AgentWorktrees.removeCopy(copy, discardChanges: discardChanges)) != true, state.exists {
                 result.keptCopies.append(entry)
             }
         }
         let fm = FileManager.default
         // (Review) Links go only when the workbench goes: a kept workbench still reaches its folders.
-        if result.keptCopies.isEmpty { removeLinks(in: bench) }
+        if result.keptCopies.isEmpty {
+            removeLinks(in: bench)
+            if discardChanges { looseFiles(in: workplace).forEach { try? fm.removeItem(at: $0) } }
+            removeAgentsOwn(in: bench)
+        }
         // Removing the last copy may already have taken the (then empty) workbench with it.
         // (PR 3 review) `rmdir` only removes an empty folder: nothing put there meanwhile can go with it.
         if !fm.fileExists(atPath: bench.path) || Darwin.rmdir(bench.path) == 0 {
@@ -121,6 +134,52 @@ nonisolated enum AgentWorkbench {
             result.removed = false
         }
         return result
+    }
+
+    /// Files and folders right in the workbench that Aere didn't put there.
+    static func looseFiles(in workplace: AgentChatWorkplace) -> [URL] {
+        workplace.workbench.map { looseFiles(in: $0, besides: copies(of: workplace).compactMap(\.copy)) } ?? []
+    }
+
+    /// What is in `bench` besides its links and `copies`. Finder's `.DS_Store` is nobody's work, and neither is an agent's
+    /// settings folder that holds only its settings (`isAgentsOwn`): Claude Code writes `.claude/settings.local.json` where
+    /// it starts when a tool is allowed for good.
+    static func looseFiles(in bench: URL, besides copies: [URL]) -> [URL] {
+        let own = Set(copies.map(\.standardizedFileURL.path))
+        let found = (try? FileManager.default.contentsOfDirectory(at: bench, includingPropertiesForKeys: [.isSymbolicLinkKey])) ?? []
+        return found.filter {
+            $0.lastPathComponent != ".DS_Store" && !isAgentsOwn($0) && !own.contains($0.standardizedFileURL.path)
+                && (try? $0.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink != true
+        }.sorted { $0.path < $1.path }
+    }
+
+    /// The folders agents keep their settings in, in the folder they start in, and the files that are only settings.
+    static let agentsOwn: Set<String> = [".claude", ".codex", ".gemini"]
+    static let settingsFiles: Set<String> = ["settings.json", "settings.local.json", ".DS_Store"]
+
+    /// An agent's settings folder with nothing in it but settings (a plan, a command or anything else in it is the
+    /// person's: then all of it is asked about).
+    static func isAgentsOwn(_ item: URL) -> Bool {
+        guard agentsOwn.contains(item.lastPathComponent),
+              (try? item.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])).map({ $0.isSymbolicLink == false && $0.isDirectory == true }) == true,
+              let found = FileManager.default.enumerator(at: item, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { return false }
+        for case let inside as URL in found {
+            let values = try? inside.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            if values?.isSymbolicLink == true { return false }
+            if values?.isDirectory == true { continue }
+            if !settingsFiles.contains(inside.lastPathComponent) { return false }
+        }
+        return true
+    }
+
+    /// Takes the agents' settings folders (`isAgentsOwn`) and Finder's file out of a workbench that goes.
+    private static func removeAgentsOwn(in bench: URL) {
+        let fm = FileManager.default
+        for name in agentsOwn where isAgentsOwn(bench.appendingPathComponent(name)) {
+            try? fm.removeItem(at: bench.appendingPathComponent(name))
+        }
+        let finder = bench.appendingPathComponent(".DS_Store")
+        if (try? finder.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == false { try? fm.removeItem(at: finder) }
     }
 
     /// Unlinks the links right inside `bench` (never what they point at, never anything else).
@@ -149,14 +208,15 @@ nonisolated enum AgentWorkbench {
         return lines.isEmpty ? nil : lines.joined(separator: " ")
     }
 
-    /// Any uncommitted changes in the workbench's copies.
-    static func hasUncommittedChanges(_ workplace: AgentChatWorkplace) async -> Bool {
-        for part in workplace.parts ?? [] where part.ownCopy {
-            guard let entry = part.entry else { continue }
+    /// The workbench's git copies, each as a chat's own copy.
+    static func copies(of workplace: AgentChatWorkplace) -> [AgentChatWorkplace] {
+        (workplace.parts ?? []).filter(\.ownCopy).compactMap { part in
+            guard let entry = part.entry else { return nil }
             var copy = AgentChatWorkplace.ownCopy(of: part.folder)
             copy.copy = entry
-            if await AgentWorktrees.state(of: copy).hasUncommittedChanges { return true }
+            copy.branch = part.branch
+            copy.baseCommit = part.baseCommit
+            return copy
         }
-        return false
     }
 }

@@ -3,17 +3,12 @@
 //  Aere Browser
 //
 //  (Agent experience PR C) The window's side of artifacts: the viewer beside the chat, the artifact's own tab, and
-//  deleting one (asked in place, then 8 s to undo: `ArtifactDeletion`).
+//  deleting one (at once, with 8 s to undo: `ArtifactDeletion`).
 //
 
 import AppKit
 
 extension BrowserWindowController {
-    /// (Tests) Answers the delete question instead of showing it.
-    static var testArtifactDeleteAnswer: Bool?
-    /// (Tests) The last delete question.
-    static var lastArtifactDeleteConfirm: ItemDeleteConfirm?
-
     /// A chat fills the window, so an artifact can show beside it.
     var showsArtifactsBesideChat: Bool {
         isShowingAgentChat && showsProjectDesk && projectDeskStorage?.superview != nil
@@ -95,34 +90,19 @@ extension BrowserWindowController {
         return true
     }
 
-    // MARK: Deleting
+    // MARK: Renaming and deleting
 
-    /// Asks in place ("Delete a4 and its 3 versions?"), hides it, and deletes it after the 8 s Undo.
-    func deleteArtifactAsking(_ id: UUID, at place: NSRect? = nil) {
-        guard let artifact = artifactForWindow(id) else { return }
-        let confirm = ItemDeleteConfirm(question: ArtifactDeletion.question(artifact), identifier: "aere.artifactDelete")
-        confirm.onDelete = { [weak self] in self?.deleteArtifact(artifact) }
-        Self.lastArtifactDeleteConfirm = confirm
-        if let answer = Self.testArtifactDeleteAnswer {
-            if answer { confirm.confirm() }
-            return
-        }
-        guard !isTesting else { return }
-        // At the card whose menu it was (`place`, in the window), under the ··· of the viewer showing it, or over the page card.
-        let viewer = [artifactViewer, (selectedTab as? ArtifactTab)?.viewer].compactMap { $0 }.first { $0.artifactID == id && $0.window != nil }
-        let asked = place.map { rootView.container.convert($0, from: nil) }
-        if let asked, rootView.container.bounds.contains(asked) {
-            confirm.show(relativeTo: asked, of: rootView.container)
-        } else if let viewer {
-            confirm.show(relativeTo: viewer.moreButton.bounds, of: viewer.moreButton)
-        } else {
-            let card = rootView.container.cardRect
-            confirm.show(relativeTo: NSRect(x: card.midX - 1, y: card.midY - 1, width: 2, height: 2), of: rootView.container)
-        }
+    /// An empty name changes nothing.
+    func renameArtifact(_ id: UUID, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let artifact = artifactForWindow(id), !name.isEmpty, name != artifact.title else { return }
+        AereArtifacts.rename(id, to: name)
     }
 
-    private func deleteArtifact(_ artifact: AereArtifact) {
-        ArtifactDeletion.begin(artifact.id, in: window)
-        showUndoToast("Deleted \(artifact.title)", identifier: "aere.artifactDeletedToast") { ArtifactDeletion.undo(artifact.id) }
+    /// It leaves every list and view at once, with Undo; its versions and files go when the Undo is over.
+    func deleteArtifact(_ id: UUID) {
+        guard let artifact = artifactForWindow(id) else { return }
+        ArtifactDeletion.begin(id, in: window)
+        showUndoToast("Deleted \(artifact.title)", identifier: "aere.artifactDeletedToast") { ArtifactDeletion.undo(id) }
     }
 }

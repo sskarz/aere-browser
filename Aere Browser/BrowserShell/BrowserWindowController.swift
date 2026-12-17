@@ -43,6 +43,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// (Flip side) A thread's chat with its "Pages it opened" column, filling the page card on a project's Agents side
     /// (BrowserWindowController+ProjectSides).
     var projectDeskStorage: ProjectDeskView?
+    /// Where a project's removed folders and "without asking" rules were, for Undo.
+    var removedFolders: [UUID: RemovedPlaces<String>] = [:]
+    var removedRules: [UUID: RemovedPlaces<String>] = [:]
     /// (2026-12-16) This window had its look at whether it opened on a project's page.
     var showedFirstProjectPage = false
     /// (2026-12-16) Which wait to show a project's page is the newest (`showProjectPageSoon`; selecting a tab ends it).
@@ -1317,7 +1320,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         row.beginInlineRename { [weak self] typed in
             guard let self else { return }
             if floats { self.rootView.floating.overlayDidDismiss() }
-            self.giveKeyboardBackAfterRename(to: fromKeyboard ? id : nil)
+            self.giveKeyboardBackAfterRename(to: fromKeyboard ? .item(id) : nil)
             // Untouched (or Esc): nothing to do, and a rename made meanwhile some other way is kept.
             guard let typed, let item = self.workspace.items[id], Workspace.cleanedName(typed) != Workspace.cleanedName(original)
             else { return }
@@ -1333,10 +1336,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     /// Return and Esc leave the keyboard nowhere: it goes back to the row it came from, or to the page. (A click somewhere
     /// else took it there.)
-    private func giveKeyboardBackAfterRename(to id: UUID?) {
+    func giveKeyboardBackAfterRename(to target: SidebarMenuTarget?) {
         DispatchQueue.main.async { [weak self] in
             guard let self, let window = self.window, window.firstResponder === window, self.rootView.overlay == nil else { return }
-            if let id { self.rootView.sidebar.keyboard.focus(on: .item(id)) }
+            if let target { self.rootView.sidebar.keyboard.focus(on: target) }
             if window.firstResponder === window { self.focusSelectedContent() }
         }
     }
@@ -3298,6 +3301,12 @@ extension BrowserWindowController: BrowserShortcutHandling {
         // Agents side a plain chat closes for real (it leaves the sidebar's Chats; nothing is deleted).
         if case .closeTab = shortcut, isShowingAgentChat, rootView.overlay == nil {
             if !showsProjectPage, hasAgentPaneController, agentPaneController.closeShownChat() { return true }
+            // (Managing things) The innermost thing closes first: an open artifact, then a thread (back to the project's
+            // page), then the project.
+            if showsProjectPage {
+                if artifactViewer != nil { closeArtifactViewer(); return true }
+                if projectPageBack() { return true }
+            }
             closeTab(id: agentChatRowID)
             return true
         }

@@ -11,7 +11,7 @@ import AppKit
 import Foundation
 import SwiftUI
 
-final class AgentsSideRowView: FlippedDrawnView {
+final class AgentsSideRowView: FlippedDrawnView, InlineRenamableRow {
     enum Leading: Equatable {
         case plus
         case icon(ProjectIcon)
@@ -23,6 +23,11 @@ final class AgentsSideRowView: FlippedDrawnView {
 
     var onSelect: (() -> Void)?
     var menuProvider: (() -> NSMenu?)?
+    var keysProvider: (() -> ItemRowKeys)?
+    private let rename = SidebarRowRename()
+    var isRenaming: Bool { rename.isActive }
+    /// A rename ended (the section shows what changed meanwhile).
+    var onRenameEnd: (() -> Void)?
     /// The open project's ··· button (nil on other rows).
     private(set) var moreButton: NSButton?
     var onMore: ((NSView) -> Void)?
@@ -84,7 +89,20 @@ final class AgentsSideRowView: FlippedDrawnView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, frame.contains(point) else { return nil }
         if let moreButton, moreButton.frame.contains(convert(point, from: superview)) { return moreButton }
+        if let hit = super.hitTest(point), rename.takes(hit) { return hit }
         return self
+    }
+
+    func beginInlineRename(_ done: @escaping (String?) -> Void) {
+        rename.begin(on: self, name: title, placeholder: "Name", covering: [titleLabel]) { [weak self] typed in
+            done(typed)
+            self?.onRenameEnd?()
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        rename.rowWillMove(to: newWindow)
+        super.viewWillMove(toWindow: newWindow)
     }
 
     override func updateTrackingAreas() {
@@ -100,7 +118,10 @@ final class AgentsSideRowView: FlippedDrawnView {
     override func mouseExited(with event: NSEvent) { pointerInside = false; refreshHoverForCapture() }
     func refreshHoverForCapture() { hovering = pointerInside && !CaptureOverlayView.isPicking(in: window) }
     override func mouseUp(with event: NSEvent) {
-        guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        guard !rename.isActive, bounds.contains(point) else { return }
+        // The first click of a double-click has opened it already.
+        if titleLabel.frame.contains(point), keysProvider?().handleDoubleClick(event) == true { return }
         onSelect?()
     }
     override func accessibilityPerformPress() -> Bool {
@@ -132,6 +153,8 @@ final class AgentsSideRowView: FlippedDrawnView {
         detailLabel.frame = NSRect(x: right - detailWidth, y: (bounds.height - 15) / 2, width: detailWidth, height: 15)
         if detailWidth > 0 { right -= detailWidth + 6 }
         titleLabel.frame = NSRect(x: 34, y: (bounds.height - 17) / 2, width: max(0, right - 34), height: 17)
+        let box: CGFloat = 26
+        rename.box?.frame = NSRect(x: 26, y: (bounds.height - box) / 2, width: max(60, bounds.width - 32), height: box)
         iconView.frame = NSRect(x: 6, y: (bounds.height - 22) / 2, width: 22, height: 22)
     }
 

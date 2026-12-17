@@ -57,6 +57,7 @@ extension AgentPaneController {
                 // (Review) The old record goes only once the new chat is there.
                 if let next {
                     showSaved(record.entries, in: next)
+                    next.earlierSessions = record.allSessions
                     ProjectChatStore.remove(record.key)
                 } else {
                     select(nil)  // (2026-12-16) the window is full: the project's page says so, never over another chat
@@ -97,6 +98,13 @@ extension AgentPaneController {
         showCoordinator(of: project)
     }
 
+    private func choiceToReopen(_ kind: AgentPaneAgentKind) -> AgentPaneAgentChoice? {
+        readyChoices.first { $0.kind == kind } ?? knownChoices.first { $0.kind == kind && $0.isAvailable }
+    }
+
+    /// Whether a saved chat of this agent could be opened here now.
+    func canOpen(_ kind: AgentPaneAgentKind) -> Bool { choiceToReopen(kind) != nil }
+
     /// Reopens a saved project chat (the coordinator, or a thread asleep since Aere restarted). Nil: its agent isn't set
     /// up here (any more), or the window is full. (2026-12-16) `shows`: the person opened it to read: it rests (no agent
     /// program) until a message goes to it. Out of sight (a message or comment on its way to it) it starts at once.
@@ -105,8 +113,7 @@ extension AgentPaneController {
         // (Agent experience PR B) A thread being deleted (its Undo is still offered) is never woken.
         guard !ProjectDeletion.isHidden(thread: record.key),
               !ProjectSpaces.allChats.contains(where: { $0.projectKey == record.key && $0.phase != .closed }),
-              let project = AereProjects.project(record.projectID),
-              let choice = readyChoices.first(where: { $0.kind == record.kind }) ?? knownChoices.first(where: { $0.kind == record.kind && $0.isAvailable })
+              let project = AereProjects.project(record.projectID), let choice = choiceToReopen(record.kind)
         else { return nil }
         let place: AgentChatWorkplace
         if record.role == .coordinator {
@@ -130,6 +137,7 @@ extension AgentPaneController {
         // (Review) A coordinator opened to read is the project's coordinator all the same: cards kept for it and the
         // threads' waiting questions show in it now (notes waiting for it wake it: that is work for it to do).
         if chat.startsWhenWoken, chat.isCoordinator { ProjectInbox.coordinatorReady(chat) }
+        if ProjectDeletion.giveUnsentFiles(to: chat), chat === self.chat { view?.composerCard.setFiles(chat.attachments.pending) }
         ProjectSpaces.changed()
         return chat
     }
@@ -166,11 +174,12 @@ extension AgentPaneController {
         } else {
             return nil
         }
-        guard let record = ProjectChatStore.coordinatorRecord(in: project.id), !record.entries.isEmpty else {
+        guard var record = ProjectChatStore.coordinatorRecord(in: project.id), !record.entries.isEmpty else {
             if project.isArchived { return nil }
             if let block { return .history(nil, why: block) }
             return why == nil ? .empty : nil
         }
+        record.entries.removeAll { $0.card?.thread.map(ProjectDeletion.isHidden(thread:)) ?? false }
         return .history(record, why: why)
     }
 

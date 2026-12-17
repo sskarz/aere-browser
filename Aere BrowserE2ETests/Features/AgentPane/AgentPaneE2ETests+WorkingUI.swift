@@ -61,8 +61,12 @@ extension AgentPaneE2ETests {
         XCTAssertLessThanOrEqual(row.line.frame.height, 22)
         await paneSnapshot(window, "agent-pane-external-row-working")
 
-        // Stop works with or without a tab.
-        paneClick(row.stopButton, in: window)
+        // The row's menu has the same three, in the standard order; ⌫ on the row is Stop.
+        let menu = try rightClickMenu(on: row.line)
+        XCTAssertEqual(ItemMenuRule.problems(in: menu, needs: []), [])
+        XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title), ["Watch", "Take Over", "Show Its Steps", "Stop"])
+        XCTAssertTrue(window.makeFirstResponder(row))
+        driver.pressKey("\u{7F}", keyCode: 51, in: window)
         _ = await waitUntil(timeout: 2) { tab.state.agentControl?.isPaused == true }
         XCTAssertEqual(tab.state.agentControl?.isPaused, true)
     }

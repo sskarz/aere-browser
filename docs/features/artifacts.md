@@ -125,7 +125,7 @@ Tests: `ArtifactCommentsUnitTests`, `AgentPaneE2ETests+ArtifactComments.swift`.
 - **Toolbar:** kind glyph, title (double-click renames), versions (who, note, time, "Make this the latest"), page width (pages only, while the viewer is under 1280 pt), Open in tab, Share, ···, ×.
 - **Share:** Copy, Save as HTML / Markdown / Mermaid / SVG / image, PDF or PNG as the kind allows, Show in Finder. Several files save as a folder, never over one already there (Aere says to pick another name).
 - **A new version** reloads in place, keeps the scroll position and says "Updated to v4 · Undo". Undo shows the version before, in that view only.
-- **Delete** asks in place, hides the artifact for 8 s with Undo, then removes it and its files. Closing the window or quitting makes it final; after a crash the artifact is back.
+- **Delete** (right-click, ··· or ⌫; no question) hides the artifact for 8 s with Undo, then removes it and its files. Closing the window or quitting makes it final; after a crash the artifact is back.
 
 ## Tab
 
@@ -143,7 +143,7 @@ Drawn offscreen in the same sandbox, always light, 1200 × 750 scaled to a 480 �
 
 - Shelf: `aere.artifacts.shelf`, `.heading`, `.all` (`.showAll` while a chip filters), `.previous`, `.next`; cards `aere.artifacts.card.a4`. A card reads "Artifact a4, Pricing page, page, version 3, by t3".
 - Grid: `aere.artifacts.grid.back`, `.summary`, `.kind`, `.madeBy`, `.order`; cards `aere.artifacts.grid.card.a4`. Menu items `aere.menu.artifacts.kind.<all|page|doc|diagram|image>`, `aere.menu.artifacts.madeBy.<anyone|t3>`.
-- Thread chip: `aere.threads.chip.artifacts`. Card menu: `aere.menu.artifact.open`, `.openInTab`, `.delete`.
+- Thread chip: `aere.threads.chip.artifacts`. Card menu, also on the cards in a chat: `aere.menu.artifact.open`, `.openInTab`, `.duplicate`, `.reveal`, `.rename`, `.delete`.
 - Library: `aere.library.section.artifacts`, `aere.library.header.artifacts.<project id|chats>`, `aere.libraryRow.artifacts.<id>`.
 - Chat cards: `aere.card.<entry id>` (value `making`, `saved`, `updated`, `refused`, `deleted`), `.open`, `.openTab`, `.manage`.
 - Viewer: `aere.artifact.viewer`, `.title`, `.versions`, `.width`, `.back`, `.openInTab`, `.share`, `.more`, `.close`; menus `aere.menu.artifact.…`; toasts `aere.artifactUpdatedToast`, `aere.artifactDeletedToast` (each with `.undo`).

@@ -31,6 +31,8 @@ import SwiftUI
 /// attaches them instead of pasting text.
 final class AgentPaneComposerTextView: NSTextView {
     var onSubmit: (() -> Void)?
+    /// ↓ in the empty field: to the Recent chats under it (false: there are none).
+    var onLeaveDown: (() -> Bool)?
     /// Files or a picture pasted (the pasteboard is handed over; true when it was used).
     var onPasteFiles: ((NSPasteboard) -> Bool)?
     /// ⌘U: Photos and files…
@@ -50,6 +52,7 @@ final class AgentPaneComposerTextView: NSTextView {
             insertNewlineIgnoringFieldEditor(nil)
             return
         }
+        if event.keyCode == 125, modifiers.isEmpty, string.isEmpty, !hasMarkedText(), onLeaveDown?() == true { return }
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "u", let onAttachShortcut {
             onAttachShortcut()
             return

@@ -445,7 +445,8 @@ extension AgentPaneE2ETests {
         _ = try git(["add", "-A"], in: copy2)
         _ = try git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "Draft"], in: copy2)
         let state = await AgentWorktrees.state(of: withCommit)
-        XCTAssertEqual(state, AgentWorktrees.CopyState(hasUncommittedChanges: false, hasCommits: true, exists: true))
+        XCTAssertEqual(state, AgentWorktrees.CopyState(hasUncommittedChanges: false, hasCommits: true, exists: true,
+                                                       branches: [try XCTUnwrap(withCommit.branch)]))
         try await AgentWorktrees.removeCopy(withCommit, discardChanges: false)
         XCTAssertFalse(FileManager.default.fileExists(atPath: copy2.path))
         XCTAssertTrue(try git(["branch", "--list", withCommit.branch ?? "-"], in: project).contains(withCommit.branch ?? "-"),

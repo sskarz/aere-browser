@@ -38,7 +38,6 @@ final class CountingAuthorizer: AgentSecretAuthorizer, @unchecked Sendable {
 extension AgentSettingsE2ETests {
     func resetCredentialsStreamHooks() {
         AgentCredentials.shared.resetForTests()
-        AgentAccountsSectionView.armSeconds = 4
         AgentAccountsSectionView.codexRefreshInterval = 5
         CredentialsTestState.fixture = nil
         for directory in CredentialsTestState.tempDirectories { try? FileManager.default.removeItem(at: directory) }

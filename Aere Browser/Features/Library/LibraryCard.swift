@@ -32,7 +32,7 @@
 //    Captures: three columns of thumbnails with the detail pane's Copy, Add to Sketchbook, Show in Finder, Open Page,
 //    Delete.
 //  - Artifacts (agent experience PR C): what agents made, by project (the chats outside projects last); a click opens
-//    the artifact's tab; right-click: Open, Open in Tab, Delete artifact…
+//    the artifact's tab; right-click: Open, Open in Tab, Rename…, Delete Artifact (with Undo)
 //  Incognito windows list Downloads only (their own).
 //
 //  The drawer never reads a store or deletes anything itself: `LibraryCommands.swift` hands it content and runs the
@@ -49,7 +49,7 @@
 //
 //  (Managing things) Every section's entries work the same: the right-click menu (`menu(for:)`) is in the standard order, ↓
 //  from the search field goes into the list (`LibraryListKeyboard`), Return opens, ⌫ removes at once with Undo, and the ×
-//  on a card does the same. Sketchbooks and captures are renamed in their place; a note's name is its first line.
+//  on a card does the same. Sketchbooks, captures and artifacts are renamed in their place; a note's name is its first line.
 //
 
 import AppKit
@@ -115,9 +115,9 @@ struct LibraryActions {
     var renameCapture: (CaptureRecord, String) -> Void = { _, _ in }
     /// (Agent experience PR C) Open an artifact, its right-click menu, its thumbnail.
     var openArtifact: (LibraryArtifactEntry) -> Void = { _ in }
-    var artifactMenu: (LibraryArtifactEntry) -> NSMenu? = { _ in nil }
-    /// Asks first: an artifact has no Undo.
-    var deleteArtifact: (LibraryArtifactEntry, NSRect?) -> Void = { _, _ in }
+    var artifactMenu: (LibraryArtifactEntry, @escaping () -> Void) -> NSMenu? = { _, _ in nil }
+    var renameArtifact: (LibraryArtifactEntry, String) -> Void = { _, _ in }
+    var deleteArtifact: (LibraryArtifactEntry) -> Void = { _ in }
     var artifactPicture: (LibraryArtifactEntry) -> NSImage? = { _ in nil }
     /// The picture file of a capture.
     var captureFile: (CaptureRecord) -> URL = { _ in URL(fileURLWithPath: "/dev/null") }
@@ -864,7 +864,7 @@ final class LibraryCard: OverlayCardView {
                                  accessory: LibraryFormat.shortDay(entry.updatedAt), leading: leading, buttons: [], primaryLabel: "Open in a Tab")
         row.setAccessibilityLabel("Artifact \(entry.title)")
         row.onPrimary = { [weak self] in self?.actions.openArtifact(entry) }
-        row.contextMenu = { [weak self] in self?.actions.artifactMenu(entry) }
+        row.contextMenu = { [weak self] in self?.menu(for: .artifact(entry)) }
         return row
     }
 
@@ -951,11 +951,7 @@ final class LibraryCard: OverlayCardView {
             return ItemRowKeys(open: Self.isWeb(record.sourceURL.flatMap(URL.init(string:))) ? { actions.openCapturePage(record) } : nil,
                                delete: { actions.deleteCapture(record) })
         case .artifact(let entry):
-            return ItemRowKeys(open: { actions.openArtifact(entry) }, delete: { [weak self] in
-                guard let self else { return }
-                let cell = self.list.index(ofEntry: entry.id.uuidString).flatMap { self.list.cells[$0] }
-                actions.deleteArtifact(entry, cell.map { $0.convert($0.bounds, to: nil) })
-            })
+            return ItemRowKeys(open: { actions.openArtifact(entry) }, delete: { actions.deleteArtifact(entry) })
         }
     }
 
@@ -1019,7 +1015,11 @@ final class LibraryCard: OverlayCardView {
                             },
                             delete: [.init("Delete Capture", id("delete")) { actions.deleteCapture(record) }]).build()
         case .artifact(let entry):
-            return actions.artifactMenu(entry)
+            return actions.artifactMenu(entry) { [weak self] in
+                self?.list.beginRename(entry.id.uuidString, name: entry.title) { typed in
+                    if let typed { actions.renameArtifact(entry, typed) }
+                }
+            }
         }
     }
 

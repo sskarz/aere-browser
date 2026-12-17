@@ -50,6 +50,8 @@ final class ArtifactCommentTray: FlippedDrawnView {
     var onClear: (() -> Void)?
     var onOpen: ((UUID) -> Void)?
     var onRemove: ((UUID) -> Void)?
+    /// The keyboard on the rows: Return opens a comment's note, ⌫ removes it.
+    let keyed = KeyedItemList(markIdentifier: "aere.artifact.comments.focusMark")
 
     init() {
         clearButton = .make("Clear", identifier: "aere.artifact.comments.clear", target: nil, action: nil)
@@ -97,18 +99,22 @@ final class ArtifactCommentTray: FlippedDrawnView {
         look = next
         // A row that stays keeps its view: one replaced under a pressed mouse button would lose the click.
         let old = Dictionary(uniqueKeysWithValues: rows.map { ($0.row.id, $0) })
-        for view in rows where !next.rows.contains(where: { $0.id == view.row.id }) { view.removeFromSuperview() }
-        rows = next.rows.map { row in
-            if let view = old[row.id] {
-                view.row = row
+        keyed.update {
+            rows = next.rows.map { row in
+                if let view = old[row.id] {
+                    view.row = row
+                    return view
+                }
+                let view = ArtifactCommentRowView(row)
+                view.onOpen = { [weak self] in self?.onOpen?(row.id) }
+                view.onDelete = { [weak self] in self?.onRemove?(row.id) }
+                list.addSubview(view)
                 return view
             }
-            let view = ArtifactCommentRowView(row)
-            view.onOpen = { [weak self] in self?.onOpen?(row.id) }
-            view.onRemove = { [weak self] in self?.onRemove?(row.id) }
-            list.addSubview(view)
-            return view
+            return rows
         }
+        let kept = Set(rows.map(ObjectIdentifier.init))
+        for view in old.values where !kept.contains(ObjectIdentifier(view)) { view.removeFromSuperview() }
         captionLabel.stringValue = next.caption
         captionLabel.toolTip = next.caption
         captionLabel.textColor = (next.isProblem ? AereTheme.Swatch.accent : .inkSecondary).nsColor
@@ -167,19 +173,21 @@ final class ArtifactCommentTray: FlippedDrawnView {
     }
 }
 
-/// "② On “Start free”: say “Download free” since it’s an app." A click opens its note; × removes it.
+/// "② On “Start free”: say “Download free” since it’s an app." A click or Return opens its note; × or ⌫ removes it.
 @MainActor
-final class ArtifactCommentRowView: FlippedDrawnView {
+final class ArtifactCommentRowView: KeyedItemView {
     var row: ArtifactCommentTray.Row { didSet { if row != oldValue { refresh() } } }
     let label = ScribbleLabels.body("", size: 13)
     let removeButton: ScribbleIconButton
-    var onOpen: (() -> Void)?
-    var onRemove: (() -> Void)?
 
     init(_ row: ArtifactCommentTray.Row) {
         self.row = row
         removeButton = ScribbleIconButton(glyph: .close, identifier: "", label: "")
-        super.init(frame: .zero)
+        super.init(itemID: row.id.uuidString)
+        itemMenu = { [weak self] in
+            ItemMenu(open: [.init("Open Comment", "aere.menu.artifact.comment.open") { self?.onOpen?() }],
+                     delete: [.init("Remove Comment", "aere.menu.artifact.comment.remove") { self?.onDelete?() }])
+        }
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         removeButton.target = self
@@ -224,10 +232,10 @@ final class ArtifactCommentRowView: FlippedDrawnView {
         return place.hasSuffix("”") && cut.contains("“") ? cut + "”" : cut
     }
 
-    @objc private func removePressed() { onRemove?() }
-    override var mouseDownCanMoveWindow: Bool { false }
+    @objc private func removePressed() { onDelete?() }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) {}
+    /// (A click opens it, so a double-click is nothing more.)
+    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
     override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onOpen?() } }
     override func accessibilityPerformPress() -> Bool { onOpen?(); return true }
     override func accessibilityChildren() -> [Any]? { [removeButton] }

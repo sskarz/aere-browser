@@ -168,7 +168,7 @@ final class ArtifactGridRowView: FlippedView {
     static func cardWidth(_ width: CGFloat) -> CGFloat { floor((width - 2 * padding - CGFloat(columns - 1) * gap) / CGFloat(columns)) }
     static func height(width: CGFloat) -> CGFloat { ArtifactCardView.gridHeight(width: cardWidth(width)) + gap }
 
-    func configure(_ items: [ArtifactListItem], query: String, onOpen: @escaping (UUID) -> Void, menu: @escaping (UUID) -> NSMenu?) {
+    func configure(_ items: [ArtifactListItem], query: String, onOpen: @escaping (UUID) -> Void, menu: @escaping (UUID, NSView) -> NSMenu?) {
         for (index, view) in views.enumerated() {
             view.isHidden = index >= items.count
             guard index < items.count else { continue }

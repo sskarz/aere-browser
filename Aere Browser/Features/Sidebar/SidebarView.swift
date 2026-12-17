@@ -77,6 +77,9 @@ enum SidebarMenuTarget: Equatable {
     case space(UUID)
     /// (2026-12-09) An extension's toolbar button (its record id).
     case extensionAction(UUID)
+    /// The Agents side: a project, and a chat outside projects (`ChatRow.key`).
+    case project(UUID)
+    case chat(String)
 }
 
 final class SidebarView: FlippedDrawnView {
@@ -720,6 +723,7 @@ final class SidebarView: FlippedDrawnView {
         case .item(let id): row(for: id) ?? favoritesGrid.tiles.first { $0.dragItemID == id }
         case .space(let id): spaceDots.first { $0.entry.id == id }
         case .extensionAction: nil
+        case .project, .chat: projectSection.row(for: target)
         }
     }
 

@@ -143,6 +143,15 @@ struct AgentPaneRecentItem: Equatable {
     var state: String
     var target: Target
 
+    /// The same for the same chat when the list is made again.
+    @MainActor var key: String {
+        let id: ProjectSectionModel.ChatRow.ID = switch target {
+        case .open(let chat): .open(chat)
+        case .saved(let saved): .recent(saved)
+        }
+        return ProjectSectionModel.ChatRow(id: id, kind: kind, title: title, at: .distantPast, needsYou: false, isSelected: false).key
+    }
+
     /// "Today", "Yesterday", "3 days ago", "12 Dec" for a saved chat.
     static func day(_ date: Date?, now: Date = Date(), calendar: Calendar = .current) -> String {
         guard let date else { return "Earlier" }
@@ -160,8 +169,11 @@ struct AgentPaneRecentItem: Equatable {
 }
 
 /// A Recent row: the agent's logo, the chat's title and its state on the right. The whole row is the button.
-final class AgentPaneRecentRow: ScribbleDrawnButton {
+/// (Managing things) A click opens it; ↓ from the empty box comes here, then Return renames, ⌫ deletes and ⌘↓ or Space opens,
+/// as in the sidebar.
+final class AgentPaneRecentRow: KeyedItemView {
     let item: AgentPaneRecentItem
+    private var isPressed = false { didSet { if isPressed != oldValue { needsDisplay = true } } }
     private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
     private var trackingArea: NSTrackingArea?
     static let height: CGFloat = 32
@@ -170,12 +182,9 @@ final class AgentPaneRecentRow: ScribbleDrawnButton {
 
     init(item: AgentPaneRecentItem, index: Int) {
         self.item = item
-        super.init(frame: .zero)
-        isBordered = false
-        title = ""
-        setButtonType(.momentaryChange)
-        focusRingType = .none
-        refusesFirstResponder = true
+        super.init(itemID: item.key)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
         ScribbleLabels.identify(self, "aere.agentPane.recent.\(index)", label: item.title)
         setAccessibilityValue(item.state)
         setAccessibilityHelp("Open this chat")
@@ -184,8 +193,15 @@ final class AgentPaneRecentRow: ScribbleDrawnButton {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    override var isFlipped: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { isPressed = true }
+    override func mouseDragged(with event: NSEvent) { isPressed = bounds.contains(convert(event.locationInWindow, from: nil)) }
+    override func mouseUp(with event: NSEvent) {
+        isPressed = false
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onOpen?() }
+    }
+    override func accessibilityPerformPress() -> Bool { onOpen?(); return true }
+    func performClick(_ sender: Any?) { onOpen?() }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -201,7 +217,7 @@ final class AgentPaneRecentRow: ScribbleDrawnButton {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        if isHovering || isHighlighted {
+        if isHovering || isPressed {
             let box = bounds.insetBy(dx: 0, dy: 1)
             let path = ScribblePen.roughRoundedRect(box, radius: 8, seed: AereTheme.seed(for: identifier?.rawValue ?? "recent"),
                                                     wobble: 0.4, outline: false).cgPath
@@ -236,6 +252,9 @@ final class AgentPaneRecentList: FlippedView {
                                          selectable: false)
     private(set) var rows: [AgentPaneRecentRow] = []
     var onPick: ((AgentPaneRecentItem) -> Void)?
+    /// What can be done with a row's chat (its right-click menu and its keys).
+    var itemMenu: ((AgentPaneRecentRow) -> ItemMenu?)?
+    let keyed = KeyedItemList(markIdentifier: "aere.agentPane.recentFocusMark")
     /// Rows that fit (the rest aren't shown).
     var maxRows = 5 { didSet { if maxRows != oldValue { needsLayout = true } } }
 
@@ -256,18 +275,22 @@ final class AgentPaneRecentList: FlippedView {
         caption.stringValue = projectName.map { "RECENT IN \($0.uppercased())" } ?? "RECENT"
         setAccessibilityLabel(projectName.map { "Recent in \($0)" } ?? "Recent chats")
         guard items != self.items else { return }
-        rows.forEach { $0.removeFromSuperview() }
-        rows = items.enumerated().map { index, item in
-            let row = AgentPaneRecentRow(item: item, index: index)
-            row.target = self
-            row.action = #selector(rowPressed(_:))
-            addSubview(row)
-            return row
+        keyed.update {
+            rows.forEach { $0.removeFromSuperview() }
+            rows = items.enumerated().map { index, item in
+                let row = AgentPaneRecentRow(item: item, index: index)
+                row.onOpen = { [weak self] in self?.onPick?(item) }
+                row.onSpace = row.onOpen
+                row.itemMenu = { [weak self, weak row] in row.flatMap { self?.itemMenu?($0) } ?? ItemMenu() }
+                row.onRename = { [weak row] in row?.itemMenu?().rename?.handler() }
+                row.onDelete = { [weak row] in row?.itemMenu?().delete.last?.handler() }
+                addSubview(row)
+                return row
+            }
+            return rows
         }
         needsLayout = true
     }
-
-    @objc private func rowPressed(_ sender: AgentPaneRecentRow) { onPick?(sender.item) }
 
     func height(forRows count: Int) -> CGFloat {
         count == 0 ? 0 : 20 + CGFloat(count) * AgentPaneRecentRow.height

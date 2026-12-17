@@ -85,6 +85,8 @@ enum ProjectInbox {
     /// Puts `card` in the project's coordinator chat, its saved transcript, or keeps it until there is one.
     static func post(_ card: AgentPaneCard, in project: UUID) {
         if let coordinator = liveCoordinator(in: project) {
+            // About a thread being deleted: it waits aside with the thread's other cards (Undo brings them all back).
+            defer { if let thread = card.thread, ProjectDeletion.isHidden(thread: thread) { coordinator.setCardsAside(of: thread) } }
             // (Review) Live before its first message went (queued): older kept cards go in first, in order.
             if let older = kept.removeValue(forKey: project), !older.isEmpty {
                 for card in older { coordinator.appendCard(card) }
@@ -139,8 +141,10 @@ enum ProjectInbox {
         guard chat.isCoordinator, let project = chat.projectSpaceID else { return }
         if let cards = kept.removeValue(forKey: project), !cards.isEmpty {
             for card in cards { chat.appendCard(card) }
+            ProjectDeletion.pendingThreads.keys.forEach(chat.setCardsAside)
             saveSoon(project)
         }
+        ProjectDeletion.coordinatorStarted(chat)
         // After this turn of the main actor: the chat counts as talked in by then (its first message is in).
         Task { @MainActor in
             for thread in ProjectSpaces.threads(in: project) where !thread.permissionQueue.isEmpty {
@@ -305,23 +309,46 @@ enum ProjectInbox {
         }
     }
 
+    /// Whether a note line is about the thread `label` ("t3").
+    private static func isLine(_ line: String, about label: String) -> Bool { line.hasPrefix("- \(label) ") }
+
+    /// The project's waiting notes: those that may go, and those about a thread being deleted, which wait for its Undo (they
+    /// go with the thread, or after Undo).
+    static func sortedNotes(_ project: UUID) -> (go: [String], held: [String]) {
+        let lines = notes[project] ?? []
+        let labels = ProjectDeletion.pendingThreads.values.filter { $0.projectID == project }.compactMap(\.label)
+        let held = lines.filter { line in labels.contains { isLine(line, about: $0) } }
+        guard !held.isEmpty else { return (lines, []) }
+        let go = lines.filter { !held.contains($0) }
+        // "(older updates left out …)" says nothing by itself.
+        return go.contains { !$0.hasPrefix("- (older") } ? (go, held) : ([], lines)
+    }
+
+    /// A thread's delete was undone: what was held about it may go.
+    static func threadCameBack(in project: UUID) { scheduleDelivery(project, after: batchDelay) }
+
     /// Sends the waiting notes as one message when the coordinator is idle (else they wait for its turn to end).
     @discardableResult
     static func deliverNotes(_ project: UUID) -> Bool {
-        guard let lines = notes[project], !lines.isEmpty,
+        let (lines, held) = sortedNotes(project)
+        guard !lines.isEmpty,
               let coordinator = liveCoordinator(in: project),
               coordinator.phase == .ready || coordinator.phase == .resting,
               coordinator.queuedMessages.isEmpty, coordinator.pendingPermission == nil,
               (notesSincePerson[project] ?? 0) < maxNotesWithoutPerson else { return false }
         guard coordinator.deliver(noteMessage(lines), from: AgentPaneChat.aereNoteSource) else { return false }
-        notes[project] = nil
-        heldSince[project] = nil
-        heldFrom[project] = nil
-        urgent.remove(project)
+        notes[project] = held.isEmpty ? nil : held
+        noNotesWait(project)
         notesSincePerson[project, default: 0] += 1
         saveSoon(project)
         AgentPaneLog.notice("told the coordinator about \(lines.count) thread update(s)")
         return true
+    }
+
+    private static func noNotesWait(_ project: UUID) {
+        heldSince[project] = nil
+        heldFrom[project] = nil
+        urgent.remove(project)
     }
 
     /// The person wrote in one of the project's chats: notes may go again.
@@ -486,14 +513,23 @@ enum ProjectInbox {
         }
     }
 
+    /// (Managing things) A thread was deleted for good: what was kept about it for the coordinator goes with it.
+    static func forget(thread key: UUID, label: String?, in project: UUID) {
+        kept[project]?.removeAll { $0.thread == key }
+        if let label, let lines = notes[project] {
+            let left = lines.filter { !isLine($0, about: label) }
+            notes[project] = left.contains { !$0.hasPrefix("- (older") } ? left : nil
+            if notes[project] == nil { noNotesWait(project) }
+        }
+        saveSoon(project)
+    }
+
     /// The project was deleted: its inbox goes with it.
     static func forget(_ project: UUID) {
         forgotten.insert(project)
         kept[project] = nil
         notes[project] = nil
-        heldSince[project] = nil
-        heldFrom[project] = nil
-        urgent.remove(project)
+        noNotesWait(project)
         deliveries.removeValue(forKey: project)?.cancel()
         deadlines[project] = nil
         let file = folder.appendingPathComponent("\(project.uuidString).json")

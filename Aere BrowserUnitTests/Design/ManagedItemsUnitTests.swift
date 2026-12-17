@@ -198,6 +198,10 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
         "Extension", "Backup", "What a site may do", "Always-translated language", "Profile", "Dock web app",
         // In the Library they act on the entry with the mark (`LibraryListKeyboard`).
         "Note", "Sketchbook", "Download", "Page in History", "Tab put away", "Capture", "Reading List page", "Highlight",
+        // The Agents side and Settings ▸ AI Agents.
+        "Project", "Thread", "Agent chat", "Artifact", "Comment on an artifact", "Folder of a project", "What a project’s agents may do without asking",
+        "Copy of a folder an agent worked in", "Connection to an agent", "API key", "Site an agent may use",
+        "Agent that connects without asking", "Agent at work",
     ]
 
     /// The items with a right-click menu on every row that shows them.
@@ -207,6 +211,10 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
         "Keyboard shortcut", "Password", "Site whose passwords are never saved", "Flight Path", "Search keyword", "Filter list",
         "Extension", "Backup", "What a site may do", "Always-translated language",
         "Note", "Sketchbook", "Download", "Page in History", "Tab put away", "Capture", "Reading List page", "Highlight",
+        // The Agents side and Settings ▸ AI Agents.
+        "Thread", "Agent chat", "Artifact", "Comment on an artifact", "What a project’s agents may do without asking",
+        "Copy of a folder an agent worked in", "Connection to an agent", "API key", "Site an agent may use",
+        "Agent that connects without asking", "Agent at work",
     ]
 
     /// Each item has the menu and the keys, has a gap that says they are missing, or says why they make no sense for it
@@ -260,24 +268,7 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
     /// Every gap that is still open. Fixed one: take it out here and in ManagedItems. A new thing with a gap doesn't go in
     /// here: it is made whole first (docs/design/managing-things.md).
     private let openGaps = """
-    5 Project: remove, keys
-    5 Thread: close, menu, rename, remove, keys
-    5 Coordinator chat: remove
-    5 Agent chat: rename, menu, keys
-    5 Report of a thread: find, remove
-    5 Artifact: rename, menu, keys
     5 Version of an artifact: remove
-    5 Comment on an artifact: menu, keys
-    5 Folder of a project: undo, keys
-    5 What a project’s agents may do without asking: undo, menu, keys
-    5 Copy of a folder an agent worked in: find, remove, menu, keys
-    5 Connection to an agent: remove, menu, keys
-    5 ChatGPT sign-in: undo
-    5 API key: undo, menu, keys
-    5 Site an agent may use: undo, menu, keys
-    5 Agent that connects without asking: undo, menu, keys
-    5 Agent at work: menu, keys
-    5 Activity log: undo
     """
 
     func testOpenGapsOnlyShrink() {

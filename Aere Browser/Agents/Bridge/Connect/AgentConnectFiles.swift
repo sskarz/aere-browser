@@ -161,14 +161,34 @@ nonisolated enum AgentConnectFiles {
         }
     }
 
+    /// What a file an edit was made from held: `write` looks again right before it replaces the file.
+    enum Expected {
+        case anything
+        /// These bytes (nil: no file).
+        case bytes(Data?)
+    }
+
+    /// (Tests) Runs between writing the new file and the last look at the old one.
+    nonisolated(unsafe) static var beforeReplaceForTests: ((URL) -> Void)?
+
+    static func changedJustNow(_ url: URL) -> AgentError {
+        AgentError(code: .invalidArguments, message: "\(url.lastPathComponent) changed just now, so Aere didn't write to it.",
+                   nextStep: "Try again.")
+    }
+
     /// Writes `data` to `url` (through a symlink), atomically, keeping the file's permissions (new: 0600).
-    /// With `insideHome` the real folder it lands in must be inside the real home.
-    static func write(_ data: Data, to url: URL, home: URL, backup: Bool, insideHome: Bool = false) throws {
+    /// With `insideHome` the real folder it lands in must be inside the real home. With `expecting` a file that says something
+    /// else by now (the agent wrote it meanwhile) is left as it is, and this throws.
+    /// Returns the `.aere-backup` copy when this call made it.
+    @discardableResult
+    static func write(_ data: Data, to url: URL, home: URL, backup: Bool, insideHome: Bool = false,
+                      expecting: Expected = .anything) throws -> URL? {
         let fm = FileManager.default
         let target = try resolveStrict(url)
         if insideHome { try checkInside(target.deletingLastPathComponent(), home: home) }
         try makeDirectories(target.deletingLastPathComponent(), below: home)
         var permissions: Int = 0o600
+        var madeBackup: URL?
         if fm.fileExists(atPath: target.path) {
             if let mode = (try? fm.attributesOfItem(atPath: target.path))?[.posixPermissions] as? NSNumber {
                 permissions = mode.intValue & 0o7777
@@ -178,18 +198,23 @@ nonisolated enum AgentConnectFiles {
             var info = stat()
             if backup, lstat(backupURL.path, &info) != 0, let old = try? Data(contentsOf: target) {
                 try create(old, at: backupURL, mode: permissions)
+                madeBackup = backupURL
             }
         }
         let temporary = target.deletingLastPathComponent().appendingPathComponent(".aere-tmp-\(UUID().uuidString)")
         do {
             try create(data, at: temporary, mode: permissions)
+            beforeReplaceForTests?(target)
+            if case .bytes(let old) = expecting, try read(target) != old { throw changedJustNow(url) }
             guard rename(temporary.path, target.path) == 0 else {
                 throw AgentError(code: .internalError, message: "Couldn't replace \(target.path) (error \(errno)).",
                                  nextStep: "Check the file's permissions and connect again.")
             }
         } catch {
             try? fm.removeItem(at: temporary)
+            if let madeBackup { try? fm.removeItem(at: madeBackup) }
             throw error
         }
+        return madeBackup
     }
 }

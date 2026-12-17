@@ -114,7 +114,12 @@ extension AgentSettingsE2ETests {
         // Revoke takes back run and every folder of that session.
         AgentSafety.setRunAllowed(true, for: first)
         try page(in: window).activeSessions.render()
-        press("aere.settings.agents.sessionRevoke.0", in: window)
+        let row = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.sessionRow.0", in: window) as? KeyedItemView)
+        let menu = try XCTUnwrap(row.itemMenu?().build())
+        XCTAssertEqual(ItemMenuRule.problems(in: menu, needs: [.own, .delete]), [])
+        XCTAssertNotNil(menu.item(withIdentifier: "aere.menu.agentSession.addFolder"))
+        XCTAssertTrue(window.makeFirstResponder(row))
+        driver.pressKey("\u{7F}", keyCode: 51, in: window)
         XCTAssertTrue(AgentSafety.uploadFolders(forSession: first).isEmpty)
         XCTAssertFalse(AgentSafety.isRunAllowed(for: first))
         XCTAssertEqual(agentValue("aere.settings.agents.sessionFolders.0", in: window), "")

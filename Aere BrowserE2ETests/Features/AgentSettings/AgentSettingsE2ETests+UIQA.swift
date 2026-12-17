@@ -8,10 +8,17 @@ import XCTest
 /// the master switch flipped mid-operation, a slow or failing connector, a connector swapped under an open card, double
 /// Agree, huge and hostile audit / grant data, export failure. Real `Process` runs and real presses.
 extension AgentSettingsE2ETests {
-    /// Every visible subview of `view` (recursively) stays inside `width`.
+    /// Every visible subview of `view` stays inside `width`. A row reaches 8 pt past its list on both sides, for the focus line
+    /// (`KeyedItemView.cover`): what is in it stays inside `width`, and the row itself inside the page.
     private func framesStayInside(_ view: NSView, width: CGFloat) -> [String] {
         var problems: [String] = []
         for sub in view.subviews where !sub.isHidden {
+            if sub is KeyedItemView {
+                problems += framesStayInside(sub, width: width)
+                let page = view.superview.map { $0.bounds.contains($0.convert(sub.frame, from: view)) } ?? false
+                if !page || sub.frame.minX < -8 || sub.frame.maxX > width + 8 { problems.append("row \(sub.frame)") }
+                continue
+            }
             if sub.frame.maxX > width + 1 || sub.frame.minX < -4 {
                 problems.append("\(sub.identifier?.rawValue ?? String(describing: type(of: sub))) \(sub.frame)")
             }
@@ -348,19 +355,23 @@ extension AgentSettingsE2ETests {
         await pause(0.3)
         XCTAssertEqual(source.added.map(\.0), ["https://xn--mnchen-3ya.de"])
 
-        // Armed states don't survive Agents going off and on.
+        // A question left open when Agents go off does nothing any more, and a press alone never removes.
         press("aere.settings.agents.grantRemove.0", in: window)
-        XCTAssertEqual(agentValue("aere.settings.agents.grantRemove.0", in: window), "armed")
-        press("aere.settings.agents.auditClear", in: window)
-        XCTAssertEqual(agentValue("aere.settings.agents.auditClear", in: window), "armed")
+        let remove = try XCTUnwrap(ItemDeleteConfirm.last)
+        XCTAssertTrue(remove.questionLabel.stringValue.hasPrefix("Remove "), remove.questionLabel.stringValue)
         await agents(false)
-        XCTAssertNotEqual(agentValue("aere.settings.agents.grantRemove.0", in: window), "armed")
-        XCTAssertNotEqual(agentValue("aere.settings.agents.auditClear", in: window), "armed")
+        remove.confirm()
+        await agents(true)
+        press("aere.settings.agents.auditClear", in: window)
+        let clear = try XCTUnwrap(ItemDeleteConfirm.last)
+        XCTAssertFalse(clear === remove)
+        await agents(false)
+        clear.confirm()
         await agents(true)
         press("aere.settings.agents.grantRemove.0", in: window)
         press("aere.settings.agents.auditClear", in: window)
         await pause(0.3)
-        XCTAssertTrue(source.removed.isEmpty, "The first press after off/on only arms")
+        XCTAssertTrue(source.removed.isEmpty, "A press only asks")
         XCTAssertEqual(source.cleared, 0)
     }
 }

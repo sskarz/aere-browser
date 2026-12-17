@@ -191,10 +191,12 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(section.openProjectRow?.title, "Menu site")
         XCTAssertNotNil(section.openProjectRow?.moreButton, "the open project has its ··· button")
 
-        // (Agent experience PR A) Rename…, Change Icon…, Folders…, Mute Notifications, Archive.
+        // The standard order (docs/design/managing-things.md): Open, its own actions, Rename…, Delete….
+        // (Review 5) Close Project only while the project's page shows.
         let menu = try XCTUnwrap(controller.projectMenu(project.id))
         XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
-                       ["Rename…", "Change Icon…", "Folders…", "Mute Notifications", "Archive", "Delete Project…"])
+                       ["Open Project", "Start a New Coordinator Chat", "Change Icon…", "Folders…", "Mute Notifications", "Archive", "Rename…"]
+                       + (controller.showsProjectPage ? ["Close Project"] : []) + ["Delete Project…"])
         await paneSnapshot(window, "agents-redesign-pr3-project-page-light")
         await paneSnapshot(window, "agents-redesign-pr3-project-page-dark")
 

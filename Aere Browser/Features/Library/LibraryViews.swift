@@ -835,7 +835,7 @@ final class LibraryPictureView: ScribbleDrawnView {
 /// icon buttons. Pressing anywhere but a button runs the row's main action (open). (2026-12-14, Library drawer) A row
 /// can also carry a red progress line (a running download), a quiet pill shown while pointed at (History's Restore),
 /// a right-click menu, and a file to drag out to Finder; an inert row (a running download) has no main action.
-class LibraryRowView: PressableRowView, NSDraggingSource {
+class LibraryRowView: PressableRowView, NSDraggingSource, LibraryRenamableEntry {
     struct ButtonSpec {
         var glyph: ScribbleGlyph
         var identifier: String
@@ -860,6 +860,7 @@ class LibraryRowView: PressableRowView, NSDraggingSource {
     var isInert = false
     /// What a right-click shows.
     var contextMenu: (() -> NSMenu?)?
+    let rename = SidebarRowRename()
     /// A file a drag carries out of the row (to Finder, the Desktop, another app).
     var dragFileURL: URL?
     /// A pill shown only while the row is pointed at (and always to VoiceOver).
@@ -914,11 +915,20 @@ class LibraryRowView: PressableRowView, NSDraggingSource {
     @objc private func pillPressed(_ sender: NSButton) { actions[ObjectIdentifier(sender)]?() }
 
     /// The labels and pictures never take the click: anywhere but a button is the row itself.
-    override func passesClick(to view: NSView) -> Bool { buttons.contains { view === $0 } || view === pill }
+    override func passesClick(to view: NSView) -> Bool { buttons.contains { view === $0 } || view === pill || rename.takes(view) }
 
     override func activate(byPointer pointer: Bool) {
-        guard !isInert else { return }
+        guard !isInert, !rename.isActive else { return }
         onPrimary?()
+    }
+
+    func beginRename(_ name: String, _ done: @escaping (String?) -> Void) {
+        rename.begin(on: self, name: name, placeholder: "Name", covering: [titleLabel, detailLabel], done)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        rename.rowWillMove(to: newWindow)
     }
 
     override func refreshHoverForCapture() {
@@ -992,6 +1002,7 @@ class LibraryRowView: PressableRowView, NSDraggingSource {
         let width = max(0, textRight - left)
         titleLabel.frame = NSRect(x: left, y: bounds.height / 2 - 18, width: width, height: 18)
         detailLabel.frame = NSRect(x: left, y: bounds.height / 2 + 2, width: width, height: 16)
+        rename.box?.frame = NSRect(x: left - 4, y: (bounds.height - 28) / 2, width: width + 8, height: 28)
     }
 
     override func draw(_ dirtyRect: NSRect) {

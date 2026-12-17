@@ -661,6 +661,11 @@ final class AgentPaneController {
             self?.refreshChips()
         }
         pane.composer.onSubmit = { [weak self] in self?.sendFromComposer() }
+        pane.composer.onLeaveDown = { [weak pane] in
+            guard let list = pane?.recentList, !list.isHiddenOrHasHiddenAncestor, !list.rows.isEmpty else { return false }
+            list.keyed.focusFirst()
+            return true
+        }
         pane.composer.onAttachShortcut = { [weak self] in self?.chooseFiles() }
         pane.composer.onPasteFiles = { [weak self] board in self?.attach(from: board) ?? false }
         pane.onDropFiles = { [weak self] board in self?.attach(from: board) ?? false }
@@ -673,6 +678,12 @@ final class AgentPaneController {
         }
         pane.empty.onOpenSettings = { Self.openAgentSettings() }
         pane.recentList.onPick = { [weak self] item in self?.recentPicked(item) }
+        pane.recentList.itemMenu = { [weak self] row in
+            self?.browser?.recentChatMenu(row.item, in: row) { [weak self] in self?.recentPicked(row.item) }
+        }
+        let backToTheBox: () -> Void = { [weak self] in self?.focusComposer() }
+        pane.recentList.keyed.onEscape = backToTheBox
+        pane.recentList.keyed.onLeaveTop = backToTheBox
         // (Project Spaces, step 1) The folder line and "Work in".
         pane.workplaceButton.target = self
         pane.workplaceButton.action = #selector(workplacePressed)
@@ -1167,11 +1178,9 @@ final class AgentPaneController {
         chat.homeWindow = browser
         chat.profileID = browser?.currentSpace.profileID
         let kind = choice.kind
-        // (Agent experience PR C) Every chat has the artifact tools, in a project or not: so does its agent their skill.
-        Task.detached(priority: .utility) { ArtifactSkill.install(for: kind) }
+        // (Agent experience PR C) Every chat has the artifact tools, and (PR 4) a project chat the project tools: its agent gets their skills.
+        AgentConnectFlow.addChatSkills(for: kind, inProject: project != nil)
         if let project {
-            // (PR 4) Every project chat has the project tools: the skill that explains them goes in its agent's skills.
-            Task.detached(priority: .utility) { ProjectSkill.install(for: kind) }
             chat.projectSpaceID = project.spaceID
             chat.isCoordinator = project.isCoordinator
             chat.startedByCoordinator = project.startedByCoordinator
@@ -1186,11 +1195,7 @@ final class AgentPaneController {
             return chat === self.chat && self.isChatInView
         }
         chats.append(chat)
-        chat.onChange = { [weak self, weak chat] change in
-            guard let self, let chat else { return }
-            if chat === self.chat { self.chatChanged(change) } else { self.otherChatChanged(chat, change) }
-            if case .phase = change { ProjectSpaces.changed() } else if case .permission = change { ProjectSpaces.changed() }
-        }
+        follow(chat)
         if shows, !isNewChatBox, belongsInPanel(chat) {
             // A project's thread opens in its panel; the coordinator stays where it is.
             isOpeningSavedChat = startsWhenWritten
@@ -1314,16 +1319,50 @@ final class AgentPaneController {
         closeChat(chat, ask: false)
     }
 
+    private func follow(_ chat: AgentPaneChat) {
+        chat.onChange = { [weak self, weak chat] change in
+            guard let self, let chat else { return }
+            if chat === self.chat { self.chatChanged(change) } else { self.otherChatChanged(chat, change) }
+            if case .phase = change { ProjectSpaces.changed() } else if case .permission = change { ProjectSpaces.changed() }
+        }
+    }
+
+    /// (Managing things) A plain chat that was deleted, while its Undo shows: it leaves the window and stops what it does, but
+    /// its agent and its own copy of the folder stay, so Undo (`takeBack`) really brings it back, also one its agent couldn't
+    /// reopen. `AgentChatRemoval` ends it (`endSetAside`) when the Undo is over, or before this window's chats end.
+    func setAside(_ chat: AgentPaneChat) {
+        guard chats.contains(where: { $0 === chat }) else { return }
+        chat.setAside()
+        closeChat(chat, ask: false, setsAside: true)
+    }
+
+    func takeBack(_ chat: AgentPaneChat) {
+        guard chat.phase != .closed, !chats.contains(where: { $0 === chat }) else { return }
+        chats.append(chat)
+        follow(chat)
+        chat.takeBack()
+        refreshRecent()
+        ProjectSpaces.changed()
+    }
+
+    /// Its own copy goes as when any chat closes; one with uncommitted changes is kept.
+    func endSetAside(_ chat: AgentPaneChat) {
+        chat.close()
+        finishWorkplace(of: chat, ask: false)
+    }
+
     /// (Project Spaces, step 1) Ends one chat: its process, key and session; its own copy goes when nothing in it
     /// changed (`ask`: the person is asked about uncommitted changes, else the copy is kept).
-    func closeChat(_ chat: AgentPaneChat, ask: Bool, reselect: Bool = true) {
+    func closeChat(_ chat: AgentPaneChat, ask: Bool, reselect: Bool = true, setsAside: Bool = false) {
         guard let index = chats.firstIndex(where: { $0 === chat }) else { return }
         // (PR 4) A project chat's transcript is kept; a thread the person ends is resolved.
         if ask, chat.projectSpaceID != nil, !chat.isCoordinator { ProjectCoordinator.resolve(chat) } else { ProjectCoordinator.saveNow(chat) }
         chats.remove(at: index)
         chat.onChange = nil
-        chat.close()
-        finishWorkplace(of: chat, ask: ask)
+        if !setsAside {
+            chat.close()
+            finishWorkplace(of: chat, ask: ask)
+        }
         if chat === self.chat {
             self.chat = nil
             resetHistory()
@@ -1368,6 +1407,7 @@ final class AgentPaneController {
     /// Ends every chat of this window (the window closes, the pane closes, Agents are switched off).
     func endAllChats() {
         dropCarriedAttachments()
+        AgentChatRemoval.finishSetAside(of: self)
         for chat in chats.reversed() { closeChat(chat, ask: false, reselect: false) }
         threadPane?.dropUnsent()
         statusTimer?.invalidate()
@@ -1420,6 +1460,7 @@ final class AgentPaneController {
             if case .phase = change, !chat.isRunning, let id = chat.openSessionID {
                 AgentSessionManager.shared.sessions[id]?.setIdle(true)
             }
+        case .name: refreshRecent()
         case .entries, .reloaded, .plan, .options, .usage: break
         }
     }
@@ -1463,95 +1504,38 @@ final class AgentPaneController {
     }
 
     /// After a chat with its own copy ends: a copy with nothing in it goes (its branch too unless it has commits); one
-    /// with uncommitted changes is kept, unless the person (asked, when `ask`) deletes it.
+    /// that holds work is kept, unless the person (asked, when `ask`) deletes it. See `AgentCopyEnd`.
     private func finishWorkplace(of chat: AgentPaneChat, ask: Bool) {
         if chat.isBeingDeleted { return }  // (Agent experience PR B)
-        let workplace = chat.workplace
-        if workplace.mode == .workbench, workplace.workbench != nil { return finishWorkbench(of: chat, ask: ask) }
-        guard workplace.mode == .ownCopy, let copy = workplace.copy else { return }
-        // (Project Spaces, step 3) A chat it was handed to works on in the copy: it stays.
-        if AgentPaneController.all.contains(where: { $0.chats.contains { $0 !== chat && $0.workplace.workingFolder?.standardizedFileURL == copy.standardizedFileURL } }) {
-            keptCopies.append(copy)
-            return
-        }
-        let name = workplace.folderName ?? "the project"
+        let place = chat.workplace
+        guard let folder = AgentCopyEnd.folder(of: place) else { return }
+        // (Project Spaces, step 3) A chat it was handed to works on in it, or (review) would come back to it with Undo: it stays.
+        guard AgentFolderUse.need(of: folder, besides: chat) == nil else { return keptCopies.append(folder) }
         // (Review) The copy is cleaned up even when this window is gone by the time git answers (window close);
         // only the notices and the test lists need the window.
         Task { [weak self] in
             // (Playtest) The agent ends first (SIGKILL after 2 s): a tool still writing as it closes can't change the
             // copy after it was found clean.
             await chat.waitForAgentToEnd(within: AgentChatProcess.terminateGraceSeconds + 1)
-            let state = await AgentWorktrees.state(of: workplace)
-            guard state.exists else { return }
-            var delete = !state.hasUncommittedChanges
-            if state.hasUncommittedChanges, ask {
-                delete = await self?.askToDeleteCopy(workplace) ?? false
-            }
-            var removed = false
-            var failed = false
-            if delete {
-                do {
-                    removed = try await AgentWorktrees.removeCopy(workplace, discardChanges: state.hasUncommittedChanges)
-                } catch {
-                    failed = true
-                }
-            }
+            let outcome = await AgentCopyEnd.end(place, of: chat, ask: !ask ? nil : { [weak self] question in
+                await self?.askToDeleteCopy(question, words: AgentCopyEnd.questionWords(place)) ?? false
+            })
             guard let self else { return }
-            if removed {
-                if state.hasCommits, let branch = workplace.branch {
-                    self.browser?.rootView.pageNotice.show("The chat's commits are kept on the branch \(branch) in \(name).", kind: .saved)
-                }
-            } else {
-                self.keptCopies.append(copy)
-                if failed {
-                    self.browser?.rootView.pageNotice.show("The chat's copy couldn't be removed, so it's kept in \(copy.path).", kind: .problem)
-                } else if !ask || delete {
-                    self.browser?.rootView.pageNotice.show("The chat's copy has changes, so it's kept in \(copy.path).", kind: .saved)
-                }
+            if case .kept = outcome { self.keptCopies.append(folder) }
+            if let notice = AgentCopyEnd.notice(outcome, place) {
+                self.browser?.rootView.pageNotice.show(notice.text, kind: notice.isProblem ? .problem : .saved)
             }
         }
     }
 
-    /// (Agents redesign PR 3) After a thread of a project with several folders ends: its workbench goes (clean copies,
-    /// their branches unless they have commits, and the links); with uncommitted changes in a copy it is kept unless the
-    /// person (asked, when `ask`) deletes it.
-    private func finishWorkbench(of chat: AgentPaneChat, ask: Bool) {
-        let workplace = chat.workplace
-        guard let bench = workplace.workbench else { return }
-        // A chat it was handed to works on in the workbench: it stays.
-        if AgentPaneController.all.contains(where: { $0.chats.contains { $0 !== chat && $0.workplace.workingFolder?.standardizedFileURL == bench.standardizedFileURL } }) {
-            keptCopies.append(bench)
-            return
-        }
-        Task { [weak self] in
-            await chat.waitForAgentToEnd(within: AgentChatProcess.terminateGraceSeconds + 1)
-            let dirty = await AgentWorkbench.hasUncommittedChanges(workplace)
-            var delete = !dirty
-            if dirty, ask { delete = await self?.askToDeleteCopy(workplace) ?? false }
-            var removal: AgentWorkbench.Removal?
-            if delete { removal = try? await AgentWorkbench.remove(workplace, discardChanges: dirty) }
-            guard let self else { return }
-            if let removal, removal.removed {
-                if !removal.branchesWithCommits.isEmpty {
-                    let branches = removal.branchesWithCommits.joined(separator: ", ")
-                    self.browser?.rootView.pageNotice.show("The thread's commits are kept on \(branches).", kind: .saved)
-                }
-            } else {
-                self.keptCopies.append(bench)
-                self.browser?.rootView.pageNotice.show("The thread's folders have changes, so they're kept in \(ProjectSpaces.shortPath(bench)).", kind: .saved)
-            }
-        }
-    }
-
-    private func askToDeleteCopy(_ workplace: AgentChatWorkplace) async -> Bool {
+    private func askToDeleteCopy(_ question: String, words: (title: String, keep: String, delete: String)) async -> Bool {
         if let answer = Self.testCopyAnswer { return answer }
         guard let window = browser?.window else { return false }
         let alert = NSAlert()
-        alert.messageText = "Keep this chat's copy?"
-        let branch = workplace.branch.map { " on the branch \($0)" } ?? ""
-        alert.informativeText = "Its copy of \(workplace.folderName ?? "the project")\(branch) has changes that aren't committed. Keep it to look at them later, or delete it with the changes."
-        alert.addButton(withTitle: "Keep the Copy")
-        let delete = alert.addButton(withTitle: "Delete the Copy")
+        alert.messageText = words.title
+        alert.informativeText = question
+        alert.addButton(withTitle: words.keep)
+        let delete = alert.addButton(withTitle: words.delete)
         delete.hasDestructiveAction = true
         return await withCheckedContinuation { continuation in
             alert.beginSheetModal(for: window) { response in
@@ -1812,6 +1796,8 @@ final class AgentPaneController {
             pane.needsLayout = true
         case .usage:
             refreshUsage()
+        case .name:
+            refreshTitle()
         case .permission:
             showPermissionCard()
             refreshWorking()
@@ -2160,6 +2146,7 @@ final class AgentPaneController {
         }
         let menu = AgentPaneMenuView(name: name, items: items)
         menu.onPick = { [weak self] item in self?.menuPicked(item) }
+        menu.rowMenu = { [weak self] row in self?.historyRowMenu(row) }
         nameAsThreadPane(menu)
         pane.openMenu(menu, from: anchor)
         openMenuName = name
@@ -2359,7 +2346,8 @@ final class AgentPaneController {
                 // as its first message; the earlier coordinator ends.
                 let earlier = ProjectChatStore.stored(chat.entries)
                 let oldKey = chat.projectKey
-                self.closeChat(chat, ask: false, reselect: false)
+                self.closeChat(chat, ask: false, reselect: false)  // (its record is saved with its session)
+                let sessions = ProjectChatStore.record(oldKey)?.allSessions ?? []
                 AereProjects.edit(spaceID) { $0.coordinator = choice.kind }
                 let next = self.startChat(choice, workplace: place,
                                           project: AgentProjectStart(spaceID: spaceID, isCoordinator: true, firstMessage: (note, from)))
@@ -2367,6 +2355,7 @@ final class AgentPaneController {
                 // carries it on from a summary next time).
                 if let next {
                     next.restoredEntries = ProjectChatStore.kinds(earlier)
+                    next.earlierSessions = sessions
                     ProjectChatStore.remove(oldKey)
                 }
                 return
@@ -2412,6 +2401,13 @@ final class AgentPaneController {
 
     // MARK: Recent (Agents redesign PR 2)
 
+    /// (Managing things) A chat was renamed or deleted: the lists on screen follow.
+    func chatListChanged() {
+        refreshRecent()
+        refreshTitle()
+        if openMenuName == "history" { reopenMenu("history") }
+    }
+
     /// "Recent" under the new chat box: this window's other chats with their state, then saved chats (this project's in
     /// a project Space) whose agent is ready, newest first; five at most (more when more chats are open).
     private func refreshRecent() {
@@ -2428,9 +2424,7 @@ final class AgentPaneController {
         for saved in AgentPaneRecentChats.load() where saved.spaceID == project && ready.contains(saved.kind) {
             // (Review) `chatHolding`: a chat opened only to read has no agent session yet, but holds this one.
             if chatHolding(saved.sessionID) != nil || ProjectDeletion.isHidden(saved) { continue }
-            let title = saved.title.map { AgentAttentionCaption.singleLine($0, limit: 80) }.flatMap { $0.isEmpty ? nil : $0 }
-                ?? AereAgent(kind: saved.kind).displayName
-            items.append(AgentPaneRecentItem(kind: saved.kind, title: title, state: AgentPaneRecentItem.day(saved.savedAt),
+            items.append(AgentPaneRecentItem(kind: saved.kind, title: ProjectSpaces.recentTitle(saved), state: AgentPaneRecentItem.day(saved.savedAt),
                                              target: .saved(saved)))
         }
         let name = project.flatMap { AereProjects.project($0)?.name }
@@ -2459,7 +2453,7 @@ final class AgentPaneController {
                 return
             }
             // (2026-12-16, review) A Recent row that wasn't refreshed yet never reopens a chat being deleted.
-            guard !AgentChatRemoval.wasDeleted(saved.sessionID) else {
+            guard !AgentChatRemoval.isGone(saved.sessionID, kind: saved.kind) else {
                 browser?.rootView.pageNotice.show("That chat is being deleted. Press Undo to keep it.", kind: .problem)
                 return
             }
@@ -2827,12 +2821,17 @@ final class AgentPaneController {
             items.append(.note(historyWaitNote(agent: agent)))
             return items
         }
-        if page.sessions.isEmpty { items.append(.note("No earlier chats yet.")) }
+        // (Managing things) What was deleted in Aere stays away, also from an agent that keeps its own copy and goes on
+        // listing it; a name the person gave a chat wins over the agent's title for it.
+        let kind = chat?.choice.kind
+        let sessions = page.sessions.filter { session in kind.map { !ProjectDeletion.isHidden(session: session.id, kind: $0) } ?? true }
+        if sessions.isEmpty, page.nextCursor == nil { items.append(.note("No earlier chats yet.")) }
         let current = chat?.agentSessionID
-        for (index, session) in page.sessions.enumerated() {
+        for (index, session) in sessions.enumerated() {
             let id = "aere.agentPane.history.\(index)"
             historyRows[id] = session
-            let title = session.title.isEmpty ? "Untitled chat" : AgentAttentionCaption.singleLine(session.title, limit: 60)
+            let name = kind.flatMap { AgentChatNames.name(of: session.id, kind: $0) } ?? session.title
+            let title = name.isEmpty ? "Untitled chat" : AgentAttentionCaption.singleLine(name, limit: 60)
             items.append(AgentPaneMenuItem(kind: .choice, id: id, title: title, detail: Self.historyDetail(session),
                                            isOn: session.id == current, isEnabled: session.id != current))
         }
@@ -2841,6 +2840,16 @@ final class AgentPaneController {
                                            detail: nil))
         }
         return items
+    }
+
+    /// The right-click menu of a chat in the History.
+    private func historyRowMenu(_ row: AgentPaneMenuRow) -> NSMenu? {
+        guard let session = historyRows[row.item.id], let kind = chat?.choice.kind else { return nil }
+        return browser?.historyChatMenu(session, title: row.item.title, kind: kind, profileID: chat?.profileID ?? browser?.currentSpace.profileID,
+                                        in: row) { [weak self] in
+            self?.view?.closeMenu()
+            self?.reopen(session)
+        }?.build()
     }
 
     static let historyRetryID = "aere.agentPane.history.retry"
@@ -3014,7 +3023,7 @@ final class AgentPaneController {
             return
         }
         // (2026-12-16, review) A chat being deleted (its Undo still showing) or deleted isn't opened again.
-        if AgentChatRemoval.wasDeleted(session.id) {
+        if AgentChatRemoval.isGone(session.id, kind: chat.choice.kind) {
             browser?.rootView.pageNotice.show("That chat is being deleted. Press Undo to keep it.", kind: .problem)
             return
         }
@@ -3062,14 +3071,20 @@ enum AgentPaneFeature {
             let on = (note.userInfo?["enabled"] as? Bool) ?? AereSettings.shared.agentsEnabled
             MainActor.assumeIsolated {
                 for controller in AgentPaneController.all { controller.agentsEnabledChanged(on) }
+                if on { AgentChatRemoval.resumeAgentDeletes() }
             }
         }
     }
 
     /// The saved last chat's folder and every folder a chat works in (a chat reopened from history works in its old
     /// copy as "same folder"), standardized.
-    private static func foldersInUse() -> Set<String> {
+    static func foldersInUse() -> Set<String> {
         var keeping = Set<String>()
+        func keep(_ chat: AgentPaneChat) {
+            for folder in [chat.workplace.copy, chat.workplace.workingFolder, chat.workplace.folder].compactMap({ $0 }) {
+                keeping.insert(folder.path)
+            }
+        }
         if let cwd = AgentPaneLastChat.load()?.cwd { keeping.insert(cwd) }
         // (PR 3 review) A recent thread's workbench stays too: reopening it needs its folders.
         let benches = AgentWorkbench.root.standardizedFileURL.path + "/"
@@ -3077,12 +3092,11 @@ enum AgentPaneFeature {
             if let cwd = saved.cwd, URL(fileURLWithPath: cwd).standardizedFileURL.path.hasPrefix(benches) { keeping.insert(cwd) }
         }
         for controller in AgentPaneController.all {
-            for chat in controller.chats {
-                for folder in [chat.workplace.copy, chat.workplace.workingFolder, chat.workplace.folder].compactMap({ $0 }) {
-                    keeping.insert(folder.path)
-                }
-            }
+            for chat in controller.chats { keep(chat) }
         }
+        // A deleted chat, thread or project whose Undo still shows comes back to its folders.
+        AgentFolderUse.chatsAside.forEach(keep)
+        keeping.formUnion(ProjectDeletion.copiesKeptForUndo.map(\.path))
         return Set(keeping.map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL.path })
     }
 
@@ -3094,7 +3108,8 @@ enum AgentPaneFeature {
         let result = await AgentWorktrees.sweepLeftoverCopies(keeping: foldersInUse(), madeBefore: madeBefore,
                                                               inUse: { path in
             await MainActor.run {
-                AgentPaneFeature.foldersInUse().contains { $0 == path || $0.hasPrefix(path + "/") }
+                AgentFolderUse.need(of: URL(fileURLWithPath: path, isDirectory: true)) != nil
+                    || AgentPaneFeature.foldersInUse().contains { $0 == path || $0.hasPrefix(path + "/") }
             }
         })
         if !result.removed.isEmpty {

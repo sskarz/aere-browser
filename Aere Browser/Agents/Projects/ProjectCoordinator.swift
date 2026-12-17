@@ -69,6 +69,17 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
     var id = UUID()
     var kind: Kind
 
+    /// The thread it is about (an artifact's card and a plan stay when their thread is deleted).
+    var thread: UUID? {
+        switch kind {
+        case .threadStarted(let thread, _, _, _), .asked(let thread, _, _), .forwarded(let thread, _),
+             .permission(let thread, _, _, _, _, _, _),
+             .question(let thread, _, _, _, _): thread
+        case .report(let thread, _, _), .ended(let thread, _, _, _): thread
+        case .reportedBack, .plan, .catchUp, .artifact: nil
+        }
+    }
+
     var isWaiting: Bool {
         if case .permission(_, _, _, _, _, _, nil) = kind { return true }
         if case .question(_, _, _, _, nil) = kind { return true }
@@ -112,9 +123,21 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
     /// (2026-12-16, review) Pull requests (their URLs) that already resolved it once: reopened, it isn't resolved for
     /// them again.
     var settledPulls: [String]?
+    /// Sessions this chat had before this one (its coordinator's agent was switched, or an agent couldn't reopen its own):
+    /// they are deleted with it. Optional: chats saved before this was kept have none.
+    var earlierSessions: [Session]?
     var updatedAt: Date
     var entries: [Entry] = []
 
+    struct Session: Codable, Equatable, Sendable {
+        var kind: AgentPaneAgentKind
+        var id: String
+    }
+
+    /// This chat's sessions so far, oldest first.
+    var allSessions: [Session] { (earlierSessions ?? []) + (sessionID.map { [Session(kind: kind, id: $0)] } ?? []) }
+
+    static let maxEarlierSessions = 50
     static let maxEntries = 200
     static let maxEntryCharacters = 20_000
 }
@@ -185,7 +208,8 @@ enum ProjectChatStore {
     }
 
     static func coordinatorRecord(in projectID: UUID) -> ProjectChatRecord? {
-        records.values.filter { $0.projectID == projectID && $0.role == .coordinator }.max { $0.updatedAt < $1.updatedAt }
+        records.values.filter { $0.projectID == projectID && $0.role == .coordinator && !ProjectDeletion.isHidden(thread: $0.key) }
+            .max { $0.updatedAt < $1.updatedAt }
     }
 
     /// The highest thread number a saved thread of the project has (numbers are never reused).
@@ -385,11 +409,12 @@ enum ProjectCoordinator {
         return nil
     }
 
-    static func allow(_ kind: String, in projectID: UUID) {
+    /// `place`: where it was in the list (Undo).
+    static func allow(_ kind: String, in projectID: UUID, at place: Int? = nil) {
         guard isValidRule(kind) else { return }
         var list = allowedKinds(in: projectID)
         guard !list.contains(kind) else { return }
-        list.append(kind)
+        list.insert(kind, at: min(place ?? list.count, list.count))
         setAllowed(list, in: projectID)
     }
 
@@ -741,7 +766,13 @@ enum ProjectCoordinator {
                                        resolved: old?.resolved ?? false, updatedAt: Date())
         record.resolvedNote = old?.resolvedNote
         record.settledPulls = old?.settledPulls
-        record.entries = ProjectChatStore.stored(chat.entries)
+        var earlier: [ProjectChatRecord.Session] = []
+        let current = record.sessionID.map { ProjectChatRecord.Session(kind: record.kind, id: $0) }
+        for session in (old?.allSessions ?? []) + chat.earlierSessions where session != current && !earlier.contains(session) {
+            earlier.append(session)
+        }
+        record.earlierSessions = earlier.isEmpty ? nil : Array(earlier.suffix(ProjectChatRecord.maxEarlierSessions))
+        record.entries = ProjectChatStore.stored(chat.entriesToSave)
         ProjectChatStore.save(record)
     }
 

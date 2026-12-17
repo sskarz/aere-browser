@@ -16,7 +16,7 @@
 //      .title  .status (accessibility help = connected | notConnected | waiting | checking | notInstalled | unknown |
 //               apiKey | other | signingOut | agentsOff)  .problem
 //      .connect   (Sign In; its title is Cancel and its value "waiting" while the browser is open; Try Again after a failed check)
-//      .remove    (Sign Out: two presses, value "armed")
+//      .remove    ("Sign Out…": the shared question `aere.settings.agents.signOutAsk`)
 //
 import AereAgentKit
 import AppKit
@@ -39,8 +39,6 @@ final class AgentAccountsSectionView: NSView {
         var task: Task<Void, Never>?
         /// (ChatGPT line) Codex is signing out.
         var signingOut = false
-        var armed = false
-        var armTimer: Timer?
 
         init(option: AgentAccountOption) {
             self.option = option
@@ -68,8 +66,6 @@ final class AgentAccountsSectionView: NSView {
     /// (Polish 2026-12-13) The last ask couldn't run because Agents are off (the line says so instead of "Checking…").
     private var codexWaitsForAgents = false
     private var observer: NSObjectProtocol?
-    /// How long the first Remove press stays armed.
-    static var armSeconds: TimeInterval = 4
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -95,7 +91,7 @@ final class AgentAccountsSectionView: NSView {
     deinit {
         MainActor.assumeIsolated {
             observer.map(NotificationCenter.default.removeObserver)
-            for row in rows { row.task?.cancel(); row.armTimer?.invalidate() }
+            for row in rows { row.task?.cancel() }
         }
     }
 
@@ -264,9 +260,8 @@ final class AgentAccountsSectionView: NSView {
         row.connect?.isEnabled = busy || (codexLookup != .notInstalled && !(codexLookup == nil && codexWaitsForAgents))
         row.remove.isHidden = !signedIn || busy
         row.remove.isEnabled = !row.signingOut
-        row.remove.title = row.armed ? "Press again to sign out" : "Sign Out"
+        row.remove.title = "Sign Out…"
         row.remove.setAccessibilityLabel(row.remove.title)
-        row.remove.setAccessibilityValue(row.armed ? "armed" : "")
         needsLayout = true
     }
 
@@ -309,7 +304,6 @@ final class AgentAccountsSectionView: NSView {
             return
         }
         clearProblem(row)
-        row.armed = false
         let option = row.option
         row.task = Task { [weak self] in
             let problem = await AgentCredentials.shared.connect(option, profileID: profileID)
@@ -323,20 +317,14 @@ final class AgentAccountsSectionView: NSView {
 
     @objc private func removePressed(_ sender: NSControl) {
         guard let row = row(forControl: sender) else { return }
-        row.armTimer?.invalidate()
-        if !row.armed {
-            row.armed = true
-            row.armTimer = Timer.scheduledTimer(withTimeInterval: Self.armSeconds, repeats: false) { [weak self, weak row] _ in
-                MainActor.assumeIsolated {
-                    guard let self, let row else { return }
-                    row.armed = false
-                    self.apply(row)
-                }
-            }
-            apply(row)
-            return
+        ItemDeleteConfirm.ask("Sign out of ChatGPT? Codex can’t work until you sign in again in your browser. Its chats stay.",
+                              identifier: "aere.settings.agents.signOutAsk", deleteTitle: "Sign Out", at: row.remove) { [weak self] in
+            self?.signOut(row)
         }
-        row.armed = false
+    }
+
+    private func signOut(_ row: Row) {
+        guard !row.signingOut else { return }
         clearProblem(row)
         row.signingOut = true
         Task { [weak self] in

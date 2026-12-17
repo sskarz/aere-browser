@@ -80,6 +80,8 @@ nonisolated enum AgentDetector {
         var output: String
         var timedOut: Bool
         var launchError: String?
+        /// How many bytes the program wrote (`output` has at most `limit` of them).
+        var bytes = 0
     }
 
     private static let launches = OSAllocatedUnfairLock(initialState: 0)
@@ -260,17 +262,17 @@ nonisolated enum AgentDetector {
     // MARK: Running a program with a deadline
 
     static func run(_ executable: String, _ arguments: [String], environment: [String: String],
-                    timeout: TimeInterval, keepsTail: Bool = false, includeErrors: Bool = false) async -> RunResult {
+                    timeout: TimeInterval, keepsTail: Bool = false, includeErrors: Bool = false, limit: Int = 65_536) async -> RunResult {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 continuation.resume(returning: runBlocking(executable, arguments, environment: environment, timeout: timeout,
-                                                           keepsTail: keepsTail, includeErrors: includeErrors))
+                                                           keepsTail: keepsTail, includeErrors: includeErrors, limit: limit))
             }
         }
     }
 
     private static func runBlocking(_ executable: String, _ arguments: [String], environment: [String: String],
-                                    timeout: TimeInterval, keepsTail: Bool, includeErrors: Bool) -> RunResult {
+                                    timeout: TimeInterval, keepsTail: Bool, includeErrors: Bool, limit: Int) -> RunResult {
         launches.withLock { $0 += 1 }
         let outURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("aere-agent-detect-\(UUID().uuidString).txt")
@@ -305,7 +307,8 @@ nonisolated enum AgentDetector {
         try? out.close()
         let data = (try? Data(contentsOf: outURL, options: .mappedIfSafe)) ?? Data()
         // A version is the first line (head); the shell's PATH is its LAST line, so a long rc-file banner or PATH keeps the tail.
-        let text = String(decoding: keepsTail ? data.suffix(1_048_576) : data.prefix(65_536), as: UTF8.self)
-        return RunResult(status: timedOut ? nil : process.terminationStatus, output: text, timedOut: timedOut, launchError: nil)
+        let text = String(decoding: keepsTail ? data.suffix(1_048_576) : data.prefix(limit), as: UTF8.self)
+        return RunResult(status: timedOut ? nil : process.terminationStatus, output: text, timedOut: timedOut, launchError: nil,
+                         bytes: data.count)
     }
 }
