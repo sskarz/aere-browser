@@ -652,8 +652,13 @@ final class AgentPaneController {
         card.permissionButton.target = self
         card.permissionButton.action = #selector(permissionsPressed)
         card.onRemoveFile = { [weak self] id in
-            self?.chat?.attachments.remove(id)
-            self?.refreshChips()
+            guard let self else { return }
+            // (2026-12-17) ⌘Z brings back pasted text removed with ×.
+            let pasted = self.chat?.attachments.pending.first { $0.id == id && $0.isPastedText }
+            let words = pasted.flatMap { try? String(contentsOf: $0.fileURL, encoding: .utf8) }
+            self.chat?.attachments.remove(id)
+            self.refreshChips()
+            if let words { self.registerPastedTextUndo(name: "Remove Pasted Text") { _ = $0.attachPastedText(words) } }
         }
         card.onRemoveToken = { [weak self] kind in
             self?.chipsOn.remove(kind)
@@ -2688,14 +2693,29 @@ final class AgentPaneController {
     /// already carries the most files a message can, which a notice says).
     func attachPastedText(_ text: String) -> Bool {
         guard let chat, chat.phase != .closed else { return false }
+        let file: AgentPaneAttachment
         do {
-            try chat.attachments.addPastedText(text)
+            file = try chat.attachments.addPastedText(text)
         } catch {
             browser?.rootView.pageNotice.show((error as? LocalizedError)?.errorDescription ?? error.localizedDescription, kind: .problem)
             return false
         }
         refreshChips()
+        // ⌘Z takes the chip off again (and ⇧⌘Z puts it back), like any paste.
+        registerPastedTextUndo(name: "Paste") { controller in
+            controller.chat?.attachments.remove(file.id)
+            controller.refreshChips()
+            controller.registerPastedTextUndo(name: "Paste") { _ = $0.attachPastedText(text) }
+        }
         return true
+    }
+
+    /// One undo step of the chat box for a pasted-text chip (its own step: typing before it isn't undone with it).
+    private func registerPastedTextUndo(name: String, _ step: @escaping (AgentPaneController) -> Void) {
+        guard let composer = view?.composer, let undo = composer.undoManager else { return }
+        composer.breakUndoCoalescing()
+        undo.registerUndo(withTarget: self) { step($0) }
+        undo.setActionName(name)
     }
 
     /// A paste or a drop: file URLs, else a picture. True when something was attached.

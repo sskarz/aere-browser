@@ -43,6 +43,8 @@ final class PastedTextUnitTests: AereUnitTestCase {
         XCTAssertTrue(pasted.isPastedText)
         XCTAssertEqual(pasted.pastedLines, 40)
         XCTAssertEqual(pasted.chipTitle, "Pasted text")
+        XCTAssertEqual(try store.addPastedText(output).chipTitle, "Pasted text 2", "a second paste is told apart")
+        store.remove(store.pending[1].id)
         XCTAssertTrue(pasted.chipDetail.hasPrefix("40 lines"), pasted.chipDetail)
         let png = try store.add(data: Data([0x89, 0x50, 0x4E, 0x47]), name: "Pasted image.png", mimeType: "image/png")
 
@@ -73,13 +75,15 @@ final class PastedTextUnitTests: AereUnitTestCase {
         let long = "help, I got an error\n\n" + lines(80)
         let fold = try XCTUnwrap(AgentPastedText.folded(long))
         XCTAssertTrue(fold.shown.hasPrefix("help, I got an error"))
-        XCTAssertTrue(fold.shown.hasSuffix("…"))
-        XCTAssertLessThanOrEqual(fold.shown.components(separatedBy: "\n").count, AgentPastedText.foldedLines)
+        XCTAssertTrue(fold.shown.hasSuffix("\n…"), "between lines, the … stands on its own line")
+        XCTAssertLessThanOrEqual(fold.shown.components(separatedBy: "\n").count, AgentPastedText.foldedLines + 1)
+        XCTAssertEqual(fold.hiddenLines, 82 - AgentPastedText.foldedLines)
         XCTAssertGreaterThan(fold.hiddenLines, 60)
         // One huge line (minified JSON) is cut too.
         let oneLine = String(repeating: "word ", count: 2000)
         let cut = try XCTUnwrap(AgentPastedText.folded(oneLine))
         XCTAssertLessThanOrEqual(cut.shown.count, AgentPastedText.foldedCharacters + 1)
+        XCTAssertFalse(cut.shown.hasSuffix("\n…"), "a cut line ends with …")
     }
 
     func testTheRowFoldsAndOpens() throws {
@@ -89,7 +93,7 @@ final class PastedTextUnitTests: AereUnitTestCase {
         row.memory = memory
         XCTAssertTrue(row.isFolded)
         XCTAssertFalse(row.moreButton.isHidden)
-        XCTAssertEqual(row.moreButton.title, "Show all 61 lines")
+        XCTAssertEqual(row.moreButton.title, "Show 49 more lines", "61 lines, 12 shown")
         XCTAssertEqual(row.accessibilityValue() as? String, long, "VoiceOver reads the whole message")
         let folded = row.height(forWidth: 400)
         row.moreButton.performClick(nil)

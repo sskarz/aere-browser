@@ -417,7 +417,11 @@ extension AgentPaneE2ETests {
         // The long message shows folded in the chat; Show all opens it.
         XCTAssertTrue(userRow.isFolded)
         let foldedHeight = userRow.frame.height
-        paneClick(try paneFind("aere.agentPane.message.\(userRow.entry.id).more", in: window), in: window)
+        // A long row sits above the 720 pt test window once the chat scrolls to the answer: bring it on screen first.
+        let more = try paneFind("aere.agentPane.message.\(userRow.entry.id).more", in: window)
+        more.scrollToVisible(more.bounds)
+        window.layoutIfNeeded()
+        paneClick(more, in: window)
         window.layoutIfNeeded()
         XCTAssertFalse(userRow.isFolded)
         XCTAssertGreaterThan(userRow.frame.height, foldedHeight + 100)

@@ -60,7 +60,8 @@ struct AgentPaneAttachment: Identifiable, Equatable {
     var sizeText: String { ByteCountFormatter.string(fromByteCount: Int64(byteCount), countStyle: .file) }
 
     /// The chip's two lines: "Pasted text" / "42 lines" for pasted text, else the name / "PNG · 240 KB".
-    var chipTitle: String { isPastedText ? "Pasted text" : name }
+    /// Pasted texts are told apart like Claude Code's #1, #2: "Pasted text", "Pasted text 2" (their file names).
+    var chipTitle: String { isPastedText ? (name as NSString).deletingPathExtension : name }
     var chipDetail: String {
         guard let pastedLines else { return "\(kindText) · \(sizeText)" }
         return pastedLines == 1 ? "1 line · \(sizeText)" : "\(pastedLines) lines · \(sizeText)"
@@ -366,18 +367,23 @@ enum AgentPastedText {
     static let foldedCharacters = 1200
 
     /// The folded part of `text` (nil: it shows whole): its first lines, a very long line cut at a word.
+    /// The "…" stands on its own line when the fold falls between lines (so it doesn't read as the text's own), and
+    /// ends the line when a long line is cut. `hiddenLines`: the lines not shown at all.
     static func folded(_ text: String) -> (shown: String, hiddenLines: Int)? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let lines = text.components(separatedBy: "\n")
         guard lines.count > foldedLines + 2 || text.count > foldedCharacters + 200 else { return nil }
         var shown = lines.prefix(foldedLines).joined(separator: "\n")
+        var cutInLine = false
         if shown.count > foldedCharacters {
             let cut = shown.prefix(foldedCharacters)
             let atSpace = cut.lastIndex(where: { $0 == " " || $0 == "\n" }).map { cut[..<$0] } ?? cut
             shown = String(atSpace.count > foldedCharacters / 2 ? atSpace : cut)
+            cutInLine = cut.last != "\n"
         }
         shown = shown.trimmingCharacters(in: .whitespacesAndNewlines)
         let shownLines = shown.components(separatedBy: "\n").count
-        return (shown + "…", max(0, lines.count - shownLines))
+        let hidden = max(0, lines.count - shownLines)
+        return (shown + (cutInLine ? "…" : "\n…"), hidden)
     }
 }

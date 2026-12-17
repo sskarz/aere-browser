@@ -88,6 +88,8 @@ final class AgentPaneUserRow: AgentPaneRowView {
         openedHere = open
         apply()
         onHeightChange?()
+        // (Play-test) Folding a long message again keeps its top in view, not the place its "Show less" was.
+        if !open { scrollToVisible(NSRect(x: 0, y: 0, width: bounds.width, height: min(bounds.height, 120))) }
     }
 
     /// Opened without a memory (tests make rows alone).
@@ -108,9 +110,9 @@ final class AgentPaneUserRow: AgentPaneRowView {
         isFolded = fold != nil && !(memory?.openMessages.contains(entry.id) ?? openedHere)
         text.stringValue = isFolded ? fold?.shown ?? full : full
         moreButton.isHidden = !isLong
-        if isLong {
-            let lines = full.components(separatedBy: "\n").count
-            let title = isFolded ? (lines > 1 ? "Show all \(lines) lines" : "Show all") : "Show less"
+        if let fold {
+            let hidden = fold.hiddenLines
+            let title = isFolded ? (hidden > 1 ? "Show \(hidden) more lines" : "Show all") : "Show less"
             moreButton.attributedTitle = NSAttributedString(string: title, attributes: [
                 .font: AereTheme.nsBodyFont(size: 11.5, weight: .semibold), .foregroundColor: AereTheme.Swatch.accent.nsColor,
             ])
