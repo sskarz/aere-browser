@@ -433,14 +433,6 @@ nonisolated enum ProjectMemoryStore {
         + "words from this project's chats (at least \(minQuoteCharacters) characters, as they wrote them); otherwise "
         + "save it as an ordinary note, without type: rule."
 
-    /// The text after a note's front matter.
-    static func textAfterFrontMatter(_ text: String) -> String {
-        guard text.hasPrefix("---\n"), let end = text.range(of: "\n---\n", range: text.index(text.startIndex, offsetBy: 3)..<text.endIndex) else {
-            return text
-        }
-        return String(text[end.upperBound...])
-    }
-
     /// Why a save by `by` can't leave this note a rule (nil: it may). `wasRule`: the note is a rule now. `text`: the
     /// whole new note.
     /// (Review) Agents never change a rule (only the person does, in the Memory section), and a new rule's text must
@@ -455,7 +447,7 @@ nonisolated enum ProjectMemoryStore {
         guard new.isRule else { return nil }
         if by.isTidy { return ProjectMemoryRefusal("The tidy can't make a rule: leave rules to the person.") }
         guard isPersonQuote(new.source, personTexts: personTexts),
-              normalizedQuote(textAfterFrontMatter(text)).contains(normalizedQuote(new.source ?? "")) else {
+              normalizedQuote(withoutFrontMatter(text)).contains(normalizedQuote(new.source ?? "")) else {
             return ProjectMemoryRefusal(ruleRefusal)
         }
         return nil

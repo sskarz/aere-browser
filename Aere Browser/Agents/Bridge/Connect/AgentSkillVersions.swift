@@ -33,6 +33,7 @@ nonisolated enum AgentSkillVersions {
             "4cf33777b67b3435385a97eb02a1e0d9407296ec12e0eb7b577ed5927ca216c7",
             "f8882c5cd57b3ceee088e2af66b12f4e43469b584f7d0ff57300be8e10f83d38",  // PR 170: the person's own message
             "22d19f68b8c1c70883ee85d74ad0a663518f1a86835ccaca45afcd0994378511",  // Project memory, part 1
+            "535dc1c54ddb314dfcc249b0650701e37f29ec69452c77ce1dfa57caef302c2a",  // Project memory, part 1 review: rules
         ],
         "aere-artifacts": [
             "2019799b6f84f69cdc51ccd4f207dcf46ad62050b971b97dbf12bf44bdb8146e",
