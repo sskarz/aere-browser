@@ -895,19 +895,26 @@ final class WorkspaceRunner {
             workspace.archiveSweep(now: Date().addingTimeInterval(Self.archiveThreshold * 2))
 
         case .clearPutAwayTabs, .clearArchive:
-            let all = action.kind == .clearArchive, profile = space.profileID
-            note(all ? "clear the archive" : "clear put-away tabs")
-            // It clears from a task, after reading the store: a marker tab put away first says when that is done.
-            let marker = UUID()
-            store.archive(ArchivedTabRecord(id: marker, profileID: profile, spaceID: nil, url: nil, title: "", interactionState: nil,
-                                            archivedAt: Date(), lastActiveAt: Date()))
-            workspace.clearArchive(for: profile, kinds: all ? nil : ["tab"])
-            let deadline = ContinuousClock.now + .seconds(10)
-            while await readArchive()[marker] != nil {
-                try require(ContinuousClock.now < deadline, "clearing the archive clears its tabs")
+            // As the Library does it: "Clear put-away tabs", and Delete on each note and Sketchbook.
+            let all = action.kind == .clearArchive, isUndone = !all && a % 3 == 0, profile = space.profileID
+            note(all ? "delete everything put away" : "clear put-away tabs\(isUndone ? ", then Undo" : "")")
+            let tabs = await workspace.clearTabsPutAway(for: profile, in: nil) { true }
+            let listed = archive.filter { $0.value.profileID == profile }
+            try require(Set(tabs) == Set(listed.filter { $0.value.kind == "tab" }.keys), "it takes the tabs put away in the profile", tabs.map(name).joined(separator: ", "))
+            if isUndone {
+                workspace.deletions.cancel(tabs)
+            } else {
+                tabs.first.map(workspace.deletions.finish)
+                for id in tabs { archive[id] = nil }
             }
-            archive = archive.filter { $0.value.profileID != profile || (!all && $0.value.kind != "tab") }
-            if all { waiting = waiting.filter { $0.value.profileID != profile } }
+            if all {
+                for (id, item) in listed where item.kind != "tab" {
+                    guard let kind = SidebarItemKind(rawValue: item.kind) else { continue }
+                    workspace.deletions.begin(id, kind: kind, profileID: profile, in: nil)
+                    workspace.deletions.finish(id)
+                    archive[id] = nil
+                }
+            }
 
         // MARK: Tidy Tabs
         case .tidy:

@@ -14,6 +14,7 @@
 
 import CryptoKit
 import Foundation
+import os
 
 nonisolated enum BackupError: Error, Equatable, Sendable, LocalizedError {
     case storeUnavailable
@@ -32,6 +33,7 @@ nonisolated enum BackupError: Error, Equatable, Sendable, LocalizedError {
     case integrityFailed(String)
     case notFound(String)
     case restoreFailed(String)
+    case waitingToRestore
 
     var errorDescription: String? {
         switch self {
@@ -51,6 +53,7 @@ nonisolated enum BackupError: Error, Equatable, Sendable, LocalizedError {
         case .integrityFailed(let why): "This backup's database failed its check (\(why))."
         case .notFound(let name): "The backup “\(name)” no longer exists."
         case .restoreFailed(let why): "The backup couldn't be restored (\(why)). Your current data was not changed."
+        case .waitingToRestore: "it is swapped in the next time Aere starts."
         }
     }
 }
@@ -108,6 +111,24 @@ nonisolated struct BackupListing: Equatable, Sendable, Identifiable {
     let bytes: Int64
 
     var isDamaged: Bool { damage != nil }
+}
+
+/// (Managing things) The names of the backups that were deleted a moment ago and whose Undo is still offered. Their folders are
+/// still there, and the pruning, which deletes for good and works off the main actor, must leave them alone.
+nonisolated final class BackupsTakenOff: Sendable {
+    private let names = OSAllocatedUnfairLock<Set<String>>(initialState: [])
+
+    func contains(_ name: String) -> Bool { names.withLock { $0.contains(name) } }
+    /// False: it was in already.
+    @discardableResult
+    func insert(_ name: String) -> Bool { names.withLock { $0.insert(name).inserted } }
+    func remove(_ name: String) { names.withLock { _ = $0.remove(name) } }
+    func removeAll() { names.withLock { $0 = [] } }
+
+    /// Deletes the folder at `url` unless it is in here. Nothing can get in meanwhile.
+    func deleteFolder(at url: URL) -> Bool {
+        names.withLock { !$0.contains(url.lastPathComponent) && (try? FileManager.default.removeItem(at: url)) != nil }
+    }
 }
 
 nonisolated struct DatabaseSnapshotInfo: Sendable, Equatable {
@@ -396,19 +417,19 @@ nonisolated enum BackupFiles {
     }
 
     /// Deletes every backup folder (and stale `.partial` left by a crashed run) that rotation doesn't keep. Returns
-    /// the names removed. Never touches the pending marker or anything not named like a backup; `Replaced-*` goes after 30 days.
+    /// the names removed. One in `takenOff` stays and takes no other's place. Never touches the pending marker or anything not named like a backup; `Replaced-*` goes after 30 days.
     @discardableResult
-    static func rotate(in root: URL, protected: Set<String>, maxBytes: Int64 = defaultMaxBytes, now: Date = Date(),
+    static func rotate(in root: URL, protected: Set<String>, takenOff: BackupsTakenOff = .init(), maxBytes: Int64 = defaultMaxBytes, now: Date = Date(),
                        calendar: Calendar = Calendar(identifier: .iso8601)) -> [String] {
         let fileManager = FileManager.default
         // (#1222) A damaged folder neither takes a day's slot (it would push out the good backup of that day) nor is
         // deleted: Aere only deletes what it wrote and could verify; the list shows it greyed out.
-        let listings = listBackups(in: root).filter { !$0.isDamaged }
+        let listings = listBackups(in: root).filter { !$0.isDamaged && !takenOff.contains($0.name) }
         let keep = namesToKeep(listings.map { ($0.name, $0.created, $0.bytes) }, protected: protected, maxBytes: maxBytes,
                                calendar: calendar)
         var removed: [String] = []
         for listing in listings where !keep.contains(listing.name) {
-            if (try? fileManager.removeItem(at: listing.url)) != nil { removed.append(listing.name) }
+            if takenOff.deleteFolder(at: listing.url) { removed.append(listing.name) }
         }
         for name in (try? fileManager.contentsOfDirectory(atPath: root.path)) ?? [] where name.hasSuffix(".partial") {
             let base = String(name.dropLast(".partial".count))

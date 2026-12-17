@@ -27,13 +27,25 @@ nonisolated enum SiteIdentity {
     /// Public Suffix List. IP addresses, single-label hosts ("localhost") and hosts that are themselves a public suffix
     /// are their own site.
     static func site(ofHost raw: String) -> String {
-        var host = raw.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        while host.hasSuffix(".") { host.removeLast() }
+        let host = plain(raw)
         guard !host.isEmpty, !host.contains(":"), host.contains(".") else { return host }
         let labels = host.split(separator: ".", omittingEmptySubsequences: false)
         if labels.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) { return host }
-        guard host.allSatisfy({ $0.isASCII }) else { return host }  // the list is matched in punycode; WebKit sends that
         return PublicSuffixList.effectiveTLDPlusOne(host) ?? host
+    }
+
+    /// Whether `host` is `site` or a subdomain of it, and the same site: "docs.example.com" is within "example.com";
+    /// "alice.github.io" is not within "github.io", which is a site of its own. What forgetting a site goes by, everywhere.
+    static func host(_ host: String, isWithin site: String) -> Bool {
+        let host = plain(host), site = plain(site)
+        guard !host.isEmpty, !site.isEmpty else { return false }
+        return host == site || host.hasSuffix("." + site) && self.site(ofHost: host) == self.site(ofHost: site)
+    }
+
+    /// Lower case, without IPv6 brackets and the dots a name may end in, and an international name in punycode ("bücher.de" →
+    /// "xn--bcher-kva.de"), which is how the list and WebKit have it.
+    private static func plain(_ host: String) -> String {
+        URLDisplay.asciiHost(host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[].")))
     }
 
     /// Whether two web addresses are on different sites (different registrable domains). Nil hosts are never "other".

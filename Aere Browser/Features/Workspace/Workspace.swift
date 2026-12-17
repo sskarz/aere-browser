@@ -422,6 +422,9 @@ final class Workspace {
     private(set) lazy var deletions = ItemDeletions(workspace: self)
     /// Deleted from History, with the Undo still offered.
     private let takenPages = NSHashTable<TakenPages>.weakObjects()
+    /// The tabs of every open window, for what clearing takes from each (`ClosedItemsStack`).
+    private let windowTabs = NSHashTable<WindowTabs>.weakObjects()
+    func register(_ tabs: WindowTabs) { windowTabs.add(tabs) }
     /// (M14 Capture) Every capture made in a normal window, kept for the Library (set by the app; nil in incognito).
     var captures: CaptureStore?
     /// (M15b) The picture files each Easel's document + undo referred to at the last save (prune when it changes).
@@ -434,6 +437,8 @@ final class Workspace {
     private(set) var liveFolders: LiveFolderModel!
     /// (M12c) Saved passwords (set by the app; a deleted profile's logins go with it).
     weak var passwords: PasswordManager?
+    /// (Managing things) What was cleared in this run, so an Undo from before brings none of it back.
+    private(set) var cleared = ClearedLog()
     /// (M12f) Saved addresses (set by the app; a deleted profile's addresses go with it).
     weak var addresses: AddressManager?
     /// (M12e) Website notifications (set by the app): told when a notifications answer changes, so open pages see
@@ -936,6 +941,15 @@ final class Workspace {
         siteSettings[SiteKey(profileID: profileID, origin: origin)] ?? SiteSettingsRecord(profileID: profileID, origin: origin)
     }
 
+    /// Every origin of the profile with a zoom, a permission answer or ad blocking off (Settings ▸ Websites).
+    func allSiteSettings(profileID: UUID) -> [SiteSettingsRecord] { siteSettings.values.filter { $0.profileID == profileID } }
+
+    /// Undo of a removed notifications answer: it keeps the day it was given.
+    func setNotificationsDecidedAt(_ date: Date, origin: String, profileID: UUID) {
+        guard permissionDecision(.notifications, origin: origin, profileID: profileID) != nil else { return }
+        updateSiteSettings(profileID: profileID, origin: origin) { $0.notificationsDecidedAt = date }
+    }
+
     private func updateSiteSettings(profileID: UUID, origin: String, _ change: (inout SiteSettingsRecord) -> Void) {
         var record = siteSettings(profileID: profileID, origin: origin)
         change(&record)
@@ -968,6 +982,8 @@ final class Workspace {
     func setPermissionDecision(_ decision: Bool?, for permission: SitePermission, origin: String, profileID: UUID) {
         guard permission == .notifications else {
             updateSiteSettings(profileID: profileID, origin: origin) { $0.permissions[permission] = decision }
+            // (Managing things) Not allowed any more: what is being recorded now stops now.
+            if decision != true { engine.withdraw(permission, origin: origin, profileID: profileID) }
             return
         }
         // (M12e) Incognito remembers nothing (its requests are refused before they get here).
@@ -996,17 +1012,6 @@ final class Workspace {
     func clearNotificationDecisions(profileID: UUID, since: Date?) -> [String] {
         clearNotificationDecisions(profileID: profileID) { record in
             since.map { (record.notificationsDecidedAt ?? .distantPast) >= $0 } ?? true
-        }
-    }
-
-    /// Clears the notifications answers of every origin of `site` (a registrable domain, an IP address or
-    /// "localhost") and its subdomains, any scheme and port. Part of "Forget This Site". Returns the origins cleared.
-    @discardableResult
-    func forgetNotificationDecisions(profileID: UUID, site: String) -> [String] {
-        let site = site.lowercased()
-        return clearNotificationDecisions(profileID: profileID) { record in
-            guard let host = PasswordPolicy.host(ofOrigin: record.origin) else { return false }
-            return host == site || host.hasSuffix("." + site)
         }
     }
 
@@ -1669,16 +1674,30 @@ final class Workspace {
         // (#803) The gap it leaves in its container stays.
         if root.kind != .folder, root.section == .today { pruneEmptyTodayFolders(spaceID: root.spaceID) }
         notify()
-        return rows.isEmpty ? nil : DeletedItem(rows: rows, leftOutAgentTabs: leftOutAgentTabs, title: title, feeds: feeds)
+        return rows.isEmpty ? nil : DeletedItem(rows: rows, clearedMark: cleared.mark, leftOutAgentTabs: leftOutAgentTabs, title: title, feeds: feeds)
+    }
+
+    /// Whose a deleted item is now: its Space may have moved to another profile since.
+    func currentProfile(of deleted: DeletedItem) -> UUID? {
+        deleted.rows.first?.record.spaceID.flatMap { space($0)?.profileID }
+    }
+
+    /// What Undo and ⇧⌘T may still bring back of it: not its pages once the history was cleared. Nil: nothing.
+    func afterClearing(_ deleted: DeletedItem) -> DeletedItem? {
+        // (The history of the profile it was deleted in, also when its Space belongs to another one by now.)
+        guard let profileID = deleted.rows.first?.record.profileID,
+              cleared.hasClearedHistory(closed: deleted.deletedAt, profileID: profileID, after: deleted.clearedMark) else { return deleted }
+        return deleted.withoutPages
     }
 
     /// Puts a deleted folder back where it was with everything that was in it (Undo, ⇧⌘T): tabs reopen unloaded with
     /// their back/forward lists, Easels and notes come back out of the archive. Something restored from the archive
     /// meanwhile (or expired), or archived again, stays where it is now. Nil when the folder can't come back (it's back
     /// already, its Space is gone, or nothing that was in a Today folder would come back with it; its Space may have moved
-    /// to another profile).
+    /// to another profile). Once the history was cleared, also while this waits for the database, only its notes and Sketchbooks.
     @discardableResult
     func restoreDeleted(_ deleted: DeletedItem) async -> SidebarItem? {
+        guard var deleted = afterClearing(deleted) else { return nil }
         deletions.cancel(deleted.id)
         // (Review) One restore of a folder at a time: Undo and ⇧⌘T at once must not split its rows between them.
         guard let first = deleted.rows.first, items[first.record.id] == nil,
@@ -1699,7 +1718,7 @@ final class Workspace {
                     archivedSince.insert(row.record.id)
                     continue
                 }
-                guard let archived = await store.takeArchivedTab(row.record.id) else { continue }
+                guard let archived = await takeFromArchive(row.record.id, store) else { continue }
                 if row.record.kind == .tab {
                     taken[row.record.id] = .tab(archived)
                 } else if row.record.kind == .easel {
@@ -1719,11 +1738,13 @@ final class Workspace {
                 }
             }
         }
-        guard items[first.record.id] == nil,
+        guard items[first.record.id] == nil, let left = afterClearing(deleted),  // (cleared while the store was read)
               first.record.spaceID.map({ space($0) != nil }) ?? (profile(first.record.profileID) != nil) else {
             giveBack(taken.keys)
             return nil
         }
+        giveBack(Set(taken.keys).subtracting(left.rows.map(\.record.id)))
+        deleted = left
         // A Today folder goes when its last tab does, so it doesn't come back when nothing that was in it would.
         let contents = deleted.rows.filter { $0.record.kind != .folder }
         if first.record.section == .today, !contents.isEmpty || deleted.leftOutAgentTabs, !contents.contains(where: { row in
@@ -2317,7 +2338,7 @@ final class Workspace {
         if !isIncognito { WebAppCenter.shared.profileWasDeleted(id) }  // (Apps 2026-12-10) its web apps' icons and launchers
         if !isIncognito { ReadingList.profileWasDeleted(id) }  // (#1402) its Reading List saved copies, even when unused this launch
         if !isIncognito { AereArtifacts.profileWasDeleted(id) }  // (Agent experience PR C) its artifacts, files included
-        engine.downloads.discardItems(ofProfiles: [id])  // (Separate profiles) its entries leave the Downloads list
+        engine.downloads.profileWasDeleted(id)  // (Separate profiles) its entries leave the Downloads list
         // (M12e) Its site settings (notification permissions included) go from memory as the store cascades them,
         // and its delivered notifications are removed from Notification Center.
         siteSettings = siteSettings.filter { $0.key.profileID != id }
@@ -2492,12 +2513,18 @@ final class Workspace {
     func clearBrowsingData(profileID: UUID, since: Date?, history: Bool, siteData: Bool, cache: Bool) async {
         guard !isIncognito, let profile = profile(profileID) else { return }
         if history {
+            // (Owner 2026-12-16) ⇧⌘T forgets the pages closed in that time, and so does an Undo still on screen.
+            cleared.note(.history(since: since), profileID: profileID)
+            for tabs in windowTabs.allObjects { tabs.clearClosedPages(of: profileID, since: since) }
             await deleteHistory(profileID: profileID, since: since)
             OpenedNameAddresses.clear(profileID: profileID, since: since)  // (Decisions 2026-12-13)
             engine.downloads.forgetFinished(profileID: profileID, since: since)
         }
         // (M12e) Notification permissions are site data: they go with cookies (answers given in the range).
-        if siteData { clearNotificationDecisions(profileID: profileID, since: since) }
+        if siteData {
+            clearNotificationDecisions(profileID: profileID, since: since)
+            cleared.note(.notifications(since: since), profileID: profileID)
+        }
         if siteData || cache {
             await engine.clearWebsiteData(for: profile.tabProfile, siteData: siteData, cache: cache, since: since)
         }
@@ -2518,42 +2545,44 @@ final class Workspace {
         guard !isIncognito, let profile = profile(profileID) else { return }
         let site = Self.site(ofHost: host)
         guard !site.isEmpty else { return }
+        cleared.note(.site(site), profileID: profileID)
         await deleteHistory(profileID: profileID, host: site)
         engine.downloads.forgetFinished(profileID: profileID) { item in
             item.sourceURL.map { AereStore.host(of: $0, isWithin: site) } ?? false
         }
-        // (M12e) The site's notification permissions too.
-        forgetNotificationDecisions(profileID: profileID, site: site)
+        // (Managing things) Every answer for it: permissions, zoom, ad blocking off, auto-play, dark look, the developer bar, …
+        // `PrivacyHousekeeping` only re-reads the store, so the rows are cleared here first.
+        let answers = WebsiteAnswers(workspace: self, profile: profile.tabProfile)
+        await PrivacySiteSettings.current?.whenLoaded()
+        await PopupSiteSettings.current.whenLoaded()
+        answers.forget(site: site)
         await engine.forgetWebsiteData(for: profile.tabProfile, site: site)
-        forgetPrivacyAnswers(profileID: profileID, site: site)
+        // (A page still open may have asked again meanwhile.)
+        answers.forget(site: site)
+        passwords?.forgetExceptions(of: site, profileID: profileID)
+        CertificateExceptions.forget(site: site, profileID: profileID)
+        await forgetAgentGrants(of: site, profileID: profileID)
         PrivacyHousekeeping.siteForgotten(host: site, profileID: profileID)
+        cleared.note(.site(site), profileID: profileID)
     }
 
-    /// (2026-12-10 privacy) Forget This Site also drops the site's per-site privacy answers (dark look, auto-play,
-    /// HTTPS upgrade, link cleaning, cookie banners) for its host and subdomains, like Safari's per-site settings.
-    /// `PrivacyHousekeeping` only re-reads the store, so the rows are cleared here first (found by the surfaces test).
-    private func forgetPrivacyAnswers(profileID: UUID, site: String) {
-        guard let settings = PrivacySiteSettings.current else { return }
-        for column in PrivacySiteColumn.allCases {
-            for (origin, _) in settings.sites(with: column, profileID: profileID) {
-                guard let host = PasswordPolicy.host(ofOrigin: origin), host == site || host.hasSuffix("." + site) else { continue }
-                settings.set(nil, column, profileID: profileID, site: origin, isIncognito: false)
-            }
+    /// What agents may do on the site, or read of the person's own page there, in this profile or in the Agent profile, where
+    /// they work when they don't use signed-in sessions. Grants of the person's other profiles stay.
+    private func forgetAgentGrants(of site: String, profileID: UUID) async {
+        guard let store else { return }
+        for grant in await store.agentGrants()
+        where AgentOrigin.isForgotten(key: grant.origin, heldIn: grant.profileID, site: site, profileID: profileID,
+                                         agentProfileID: agentProfileID) {
+            store.deleteAgentGrant(origin: grant.origin, profileID: grant.profileID)
         }
+        // The agents' own copies in memory, and what was allowed for a running session or task.
+        await AgentSafety.shared?.forgetSite(site, profileID: profileID, agentProfileID: agentProfileID)
     }
 
-    /// The site a host belongs to, as WebKit names its data records: the registrable domain
-    /// ("news.bbc.co.uk" → "bbc.co.uk"), or the host itself for IP addresses and single-label hosts
-    /// ("127.0.0.1", "localhost"). A heuristic (see `URLDisplay.registrableLabelCount`), not the Public
-    /// Suffix List.
-    nonisolated static func site(ofHost host: String) -> String {
-        let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
-        let labels = host.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-        if host.contains(":") || labels.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) { return host }
-        let keep = URLDisplay.registrableLabelCount(labels)
-        guard labels.count > keep else { return host }
-        return labels.suffix(keep).joined(separator: ".")
-    }
+    /// The site a host belongs to, as WebKit names its data records: the registrable domain of the Public Suffix List
+    /// ("news.bbc.co.uk" → "bbc.co.uk", "alice.github.io" → itself), or the host itself for IP addresses and single-label
+    /// hosts ("127.0.0.1", "localhost").
+    nonisolated static func site(ofHost host: String) -> String { SiteIdentity.site(ofHost: host) }
 
     // MARK: Archive
 
@@ -2601,10 +2630,11 @@ final class Workspace {
 
     /// Brings an archived tab or Easel back to the top of `space`'s Today list (a tab is unloaded until selected; an
     /// Easel comes back with its saved document). `spot`: the folder a tab sat in, when it goes back there (⇧⌘T).
-    func restoreArchived(_ id: UUID, into space: Space, at spot: ClosedTabSpot? = nil) async -> SidebarItem? {
+    func restoreArchived(_ id: UUID, into space: Space, at spot: ClosedTabSpot? = nil,
+                         unlessCleared isCleared: () -> Bool = { false }) async -> SidebarItem? {
         deletions.cancel(id)
-        guard let store, let record = await store.takeArchivedTab(id) else { return nil }
-        guard self.space(space.id) != nil else {
+        guard let store, let record = await takeFromArchive(id, store) else { return nil }
+        guard self.space(space.id) != nil, !isCleared() else {
             store.archive(record)
             return nil
         }
@@ -2641,6 +2671,15 @@ final class Workspace {
         return item
     }
 
+    private func takeFromArchive(_ id: UUID, _ store: AereStore) async -> ArchivedTabRecord? {
+        let record = await store.takeArchivedTab(id)
+        await archivedTabWasTaken?()
+        return record
+    }
+
+    /// Tests only: runs when a row has left the archive and whoever asked for it doesn't have it yet. Nil in the app.
+    var archivedTabWasTaken: (() async -> Void)?
+
     /// Deletes archived tabs and Easels older than the retention (an Easel's document and picture folder go the same
     /// way "Clear" does). Runs on the store queue; the main actor only removes picture folders afterwards.
     func expireArchive(now: Date = Date()) {
@@ -2653,18 +2692,14 @@ final class Workspace {
         }
     }
 
-    /// `kinds`: only the put-away items of these kinds ("tab", "note", "easel"); nil: all of them.
-    func clearArchive(for profileID: UUID, kinds: Set<String>? = nil) {
-        guard let store else { return }
-        // Archived Easels end with the archive: their pictures go too (the store drops their documents).
-        Task { [weak self] in
-            let archived = await store.archivedTabs(profileID: profileID, limit: 100_000)
-            guard let self else { return }
-            store.clearArchive(profileID: profileID, kinds: kinds)
-            for record in archived where record.kind == "easel" && kinds?.contains("easel") ?? true {
-                self.easelImages?.removeEasel(profileID: profileID, easelID: record.id)
-            }
-        }
+    /// "Clear put-away tabs", with Undo (`deletions.cancel` with the answer): every one the profile's archive holds now, whatever a
+    /// Library had read. Notes and Sketchbooks put away stay, and so does the Undo of what was deleted just before. Nothing goes when
+    /// the window that would show the Undo (`canShowUndo`) or the profile went while the archive was read.
+    func clearTabsPutAway(for profileID: UUID, in window: NSWindow?, canShowUndo: () -> Bool) async -> [UUID] {
+        let ids = (await store?.archivedIDs(profileID: profileID, kind: "tab") ?? []).filter { !deletions.isPending($0) }
+        guard canShowUndo(), profile(profileID) != nil else { return [] }
+        deletions.beginTabsPutAway(ids, in: window)
+        return ids
     }
 
     // MARK: Sweeps

@@ -222,13 +222,27 @@ final class WebKitTabEngine: TabEngine {
         let store = dataStore(for: profile)
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
         let records = await store.dataRecords(ofTypes: types)
-        let matching = records.filter { record in
-            let name = record.displayName.lowercased()
-            return name == site || name.hasSuffix("." + site)
-        }
+        let matching = records.filter { SiteIdentity.host($0.displayName, isWithin: site) }
         guard !matching.isEmpty else { return [] }
         await store.removeData(ofTypes: types, for: matching)
         return matching.map(\.displayName)
+    }
+
+    func withdraw(_ permission: SitePermission, origin: String, profileID: UUID) {
+        for tab in openTabs where tab.profile.id == profileID { tab.withdraw(permission, origin: origin) }
+    }
+
+    func pageUses(_ permission: SitePermission, origin: String, profileID: UUID) -> Bool {
+        openTabs.contains { $0.profile.id == profileID && $0.isLoaded && $0.grantedOrigins[permission]?.contains(origin) == true }
+    }
+
+    func websiteDataSites(for profile: TabProfile) async -> [String] {
+        if dataStores[profile.id] == nil {
+            guard let identifier = Self.persistentStoreID(of: profile) else { return [] }
+            Self.ensureWebKitInitialized()
+            guard await WKWebsiteDataStore.allDataStoreIdentifiers.contains(identifier) else { return [] }
+        }
+        return await dataStore(for: profile).dataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes()).map(\.displayName)
     }
 
     // MARK: Configuration

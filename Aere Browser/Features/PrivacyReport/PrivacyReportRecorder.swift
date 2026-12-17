@@ -126,7 +126,7 @@ final class PrivacyReportRecorder {
     /// Forget This Site: rows where `site` (a registrable domain) is the page or the tracker.
     func forgetSite(_ site: String, profileID: UUID) {
         let site = site.lowercased()
-        func matches(_ value: String) -> Bool { value == site || value.hasSuffix("." + site) }
+        func matches(_ value: String) -> Bool { SiteIdentity.host(value, isWithin: site) }
         pending = pending.filter { !($0.key.profileID == profileID && (matches($0.key.site) || matches($0.key.tracker))) }
         AereAppController.shared.store?.forgetPrivacyReportSite(site, profileID: profileID)
     }

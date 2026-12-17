@@ -161,10 +161,12 @@ final class SecurityPopupsReportQAE2ETests: AereE2ETestCase {
             browser.switchToSpace(browser.workspace.spaces.first { $0.profileID == tab.profile.id }!.id)
         }
         try await scenario("Reset puts the default back and the stored row is gone") {
-            XCTAssertTrue(PopupSitePolicy.handleSiteSettingsAction("popups.reset", profile: tab.profile, url: tab.state.url))
+            browser.selectTab(id: tab.id)
+            browser.showSiteSettings()
+            XCTAssertTrue(driver.pressElement(identifier: "aere.sitePermissionRevoke.popups", in: try XCTUnwrap(browser.window)))
+            browser.dismissOverlay()
             let stored = await (try XCTUnwrap(try workspace.store)).storedPopupAnswers()
             XCTAssertTrue(stored.isEmpty, "\(stored)")
-            browser.selectTab(id: tab.id)
             tab.reload()
             let blocked = await waitUntil(timeout: 5) { ((tab as? WebKitTab)?.popupsBlockedWithoutGesture ?? 0) >= 1 }
             XCTAssertTrue(blocked)

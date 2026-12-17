@@ -146,6 +146,15 @@ protocol TabEngine: AnyObject {
     /// "localhost") and its subdomains from the profile. Returns the record names removed.
     @discardableResult
     func forgetWebsiteData(for profile: TabProfile, site: String) async -> [String]
+    /// (Managing things) The names of the sites that keep data in the profile. Looking creates nothing: a profile that never
+    /// opened a page has none.
+    func websiteDataSites(for profile: TabProfile) async -> [String]
+    /// (Managing things) The person took `permission` back for `origin`: an open page that uses the camera or the microphone
+    /// for it stops at once, and is asked about the next time. (WebKit has no way to take the location back from an open
+    /// page: `pageUses` says so.)
+    func withdraw(_ permission: SitePermission, origin: String, profileID: UUID)
+    /// Whether an open page was given `permission` for `origin` since it loaded.
+    func pageUses(_ permission: SitePermission, origin: String, profileID: UUID) -> Bool
 }
 
 extension TabEngine {

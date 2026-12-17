@@ -129,13 +129,14 @@ extension AereStore {
     /// Forget This Site: the rows where `site` (a registrable domain) is the first-party site or the tracker, its
     /// subdomains included.
     func forgetPrivacyReportSite(_ site: String, profileID: UUID) {
-        let pattern = "%." + site.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
         write("forgetPrivacyReportSite") { db in
-            try db.run("""
-                DELETE FROM privacy_report WHERE profile_id = ? AND (site = ? OR tracker = ?
-                    OR site LIKE ? ESCAPE '\\' OR tracker LIKE ? ESCAPE '\\')
-                """, [.uuid(profileID), .text(site), .text(site), .text(pattern), .text(pattern)])
+            // (Which names belong to a site is the Public Suffix List's to say, not a pattern's.)
+            let names = try db.rows("SELECT site FROM privacy_report WHERE profile_id = ?1 UNION SELECT tracker FROM privacy_report WHERE profile_id = ?1",
+                                    [.uuid(profileID)]) { $0.string(0) }
+            for name in names where SiteIdentity.host(name, isWithin: site) {
+                try db.run("DELETE FROM privacy_report WHERE profile_id = ? AND (site = ? OR tracker = ?)",
+                           [.uuid(profileID), .text(name), .text(name)])
+            }
         }
     }
 }

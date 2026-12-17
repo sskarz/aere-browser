@@ -411,7 +411,7 @@ extension NotesE2ETests {
             workspace.archive(fresh)
             let again = await waitUntilAsync { await workspace.archivedTabs(for: browser.currentSpace.profileID).count == 1 }
             XCTAssertTrue(again)
-            workspace.clearArchive(for: browser.currentSpace.profileID)
+            await workspace.deleteEverythingPutAway(in: browser.currentSpace.profileID)
             let cleared2 = await waitUntilAsync { await self.app.store?.storedNotes().isEmpty == true }
             XCTAssertTrue(cleared2)
             let finalIndex = await app.store?.noteIndexRowCount()

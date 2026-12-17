@@ -631,6 +631,15 @@ final class PasswordsE2ETests: AereE2ETestCase {
         XCTAssertTrue(removed, "Removing the exception deletes its row")
         let reloaded = await waitUntil { card.shownExceptions.isEmpty }
         XCTAssertTrue(reloaded)
+        // Undo, then × again.
+        browser.undoToasts.last?.onUndo?()
+        let exceptionIsBack = await waitUntilAsync { await store.storedPasswordExceptions().count == 1 }
+        XCTAssertTrue(exceptionIsBack)
+        let relisted = await waitUntil { card.shownExceptions.count == 1 }
+        XCTAssertTrue(relisted)
+        XCTAssertTrue(driver.pressElement(identifier: "aere.passwordExceptionRemove.0", in: window))
+        let removedAgain = await waitUntilAsync { await store.storedPasswordExceptions().isEmpty }
+        XCTAssertTrue(removedAgain)
         browser.dismissOverlay()
         before = manager.events.count
         browser.selectTab(id: tab.id)
@@ -1217,23 +1226,38 @@ final class PasswordsE2ETests: AereE2ETestCase {
         _ = await waitUntil { manager.authenticationRequests == 4 }
         XCTAssertEqual(manager.authenticationRequests, 4)
 
-        // Delete asks at the button; Cancel deletes nothing.
+        // × asks who it is (a refusal deletes nothing), then deletes; Undo brings the same password back.
+        reopened.unlockedUntil = nil
+        manager.authenticationResponder = { _ in false }
         XCTAssertTrue(driver.pressElement(identifier: "aere.passwordDelete.1", in: window))
-        let ask = try XCTUnwrap(ItemDeleteConfirm.last)
-        XCTAssertTrue(ask.questionLabel.stringValue.hasPrefix("Delete the password for bob on "), ask.questionLabel.stringValue)
-        ask.cancel()
-        ask.confirm()
-        let stillThere = try await savedPassword("bob", origin: origin, profileID: profileID)
-        XCTAssertEqual(stillThere, "Fake-card-2", "Nothing is deleted before the question is answered")
-        // The list is made again while the question is up: Delete still hits bob, by his id.
+        let wasRefused = await waitUntil { reopened.statusLabel.stringValue.contains("nothing was deleted") }
+        XCTAssertTrue(wasRefused, reopened.statusLabel.stringValue)
+        let kept = try await savedPassword("bob", origin: origin, profileID: profileID)
+        XCTAssertEqual(kept, "Fake-card-2")
+        XCTAssertTrue(browser.undoToasts.isEmpty)
+        manager.authenticationResponder = { reason in reasons.append(reason); return true }
         XCTAssertTrue(driver.pressElement(identifier: "aere.passwordDelete.1", in: window))
+        let gone = await waitUntil { reopened.shownLogins.map(\.username) == ["alice", "carol"] && !browser.undoToasts.isEmpty }
+        XCTAssertTrue(gone, "\(reopened.shownLogins.map(\.username))")
+        XCTAssertTrue(browser.undoToasts.last?.message.hasPrefix("Deleted the password for bob on ") == true)
+        XCTAssertTrue(driver.pressElement(identifier: "aere.undoToast.undo", in: window))
+        let isBack = await waitUntil { reopened.shownLogins.map(\.username) == ["alice", "bob", "carol"] }
+        XCTAssertTrue(isBack, "\(reopened.shownLogins.map(\.username))")
+        let sameAsBefore = try await savedPassword("bob", origin: origin, profileID: profileID)
+        XCTAssertEqual(sameAsBefore, "Fake-card-2")
+        XCTAssertTrue(reasons.last?.hasPrefix("delete the password for ") == true, "\(reasons)")
+        // The list is made again while bob's menu is up: Delete still hits bob, by his id.
+        let bob = try XCTUnwrap(driver.findView(identifier: "aere.passwordDelete.1", in: window)?.superview as? PasswordRowView)
+        let menu = try rightClickMenu(on: bob)
+        XCTAssertEqual(ItemMenuRule.problems(in: menu, needs: [.open, .delete]), [], "\(menu.items.map(\.title))")
         reopened.show(logins: reopened.logins.reversed(), exceptions: [])
-        ItemDeleteConfirm.last?.confirm()
+        try press("aere.menu.password.delete", in: menu)
         let deleted = await waitUntilAsync { (try? await self.savedPassword("bob", origin: origin, profileID: profileID)) == nil }
         XCTAssertTrue(deleted)
         let relisted = await waitUntil { reopened.shownLogins.map(\.username) == ["alice", "carol"] }
         XCTAssertTrue(relisted, "\(reopened.shownLogins.map(\.username))")
-        XCTAssertTrue(reopened.statusLabel.stringValue.hasPrefix("Deleted the password"))
+        let newerThanUndo = await waitUntil { !browser.undoToasts.isEmpty }
+        XCTAssertTrue(newerThanUndo)
 
         // Esc closes it.
         driver.pressKey("\u{1b}", keyCode: 53, in: window)
@@ -1341,8 +1365,8 @@ final class PasswordsE2ETests: AereE2ETestCase {
         XCTAssertTrue(hit === last.deleteButton || hit?.isDescendant(of: last.deleteButton) == true,
                       "The last row's delete button is reachable (hit \(String(describing: hit)))")
         let lastLogin = last.login
+        try manager.authenticationResponder = { _ in true }  // Touch ID first.
         last.deleteButton.performClick(nil)
-        ItemDeleteConfirm.last?.confirm()
         let deleted = await waitUntil { card.shownLogins.count == 529 && !card.shownLogins.contains(lastLogin) }
         XCTAssertTrue(deleted, "Deleted the last row")
         saveSnapshot(window: window, "m12c-qa-card-530-light")
@@ -1502,5 +1526,73 @@ final class PasswordsE2ETests: AereE2ETestCase {
             await saveComposedSnapshot(window: window, "m12c-qa-banner-narrow-\(style.lowercased())")
             zoomed.state.passwordOffer?.respond(.notNow)
         }
+    }
+
+    // MARK: Editing on the card (Managing things)
+
+    /// Touch ID first, the saved password never in the field, an empty field keeps it, ⌫ deletes with Undo, a relaunch leaves it
+    /// deleted.
+    func testPasswordsAreEditedAddedAndDeletedOnTheCard() async throws {
+        let storageID = UUID()
+        relaunchSession(storageID: storageID)
+        let browser = try browser, window = try XCTUnwrap(browser.window), manager = try manager, profileID = try profileID
+        let origin = "https://a.example"
+        try await save("me", "Fake-edit-1", origin: origin)
+        browser.showPasswords()
+        let found = await passwordsCard(in: window)
+        let card = try XCTUnwrap(found)
+        func field(_ name: String) throws -> NSTextField {
+            try XCTUnwrap(driver.findView(identifier: "aere.passwordEditor.\(name)", in: window) as? NSTextField, name)
+        }
+
+        // Refused: nothing opens.
+        manager.authenticationResponder = { _ in false }
+        XCTAssertTrue(driver.pressElement(identifier: "aere.passwordEdit.0", in: window))
+        let refused = await waitUntil { card.statusLabel.stringValue.hasPrefix("Couldn't confirm") }
+        XCTAssertTrue(refused, card.statusLabel.stringValue)
+        XCTAssertNotEqual(driver.findView(identifier: "aere.passwordEditor", in: window)?.isHidden, false)
+
+        manager.authenticationResponder = { _ in true }
+        XCTAssertTrue(driver.pressElement(identifier: "aere.passwordEdit.0", in: window))
+        let opened = await waitUntil { self.driver.findView(identifier: "aere.passwordEditor", in: window)?.isHidden == false }
+        XCTAssertTrue(opened)
+        XCTAssertEqual(try field("username").stringValue, "me")
+        XCTAssertEqual(try field("password").stringValue, "", "The saved password is never shown")
+        XCTAssertTrue(try field("password") is NSSecureTextField)
+        saveSnapshot(window: window, "manage-password-editor")
+        try field("username").stringValue = "myself"
+        XCTAssertTrue(driver.pressElement(identifier: "aere.passwordEditor.save", in: window))
+        let renamed = await waitUntilAsync { (try? await self.savedPassword("myself", origin: origin, profileID: profileID)) == "Fake-edit-1" }
+        XCTAssertTrue(renamed)
+        let listed = await waitUntil { card.shownLogins.map(\.username) == ["myself"] }
+        XCTAssertTrue(listed)
+
+        // Esc leaves the editor, not the card, and what was typed goes with it.
+        XCTAssertTrue(driver.pressElement(identifier: "aere.passwordAddButton", in: window))
+        try field("password").stringValue = "Fake-edit-3"
+        driver.pressKey("\u{1B}", keyCode: 53, in: window)
+        XCTAssertEqual(try field("password").stringValue, "")
+        XCTAssertEqual(driver.findView(identifier: "aere.passwordEditor", in: window)?.isHidden, true)
+        XCTAssertTrue(browser.rootView.overlay?.card === card)
+
+        // A new one.
+        XCTAssertTrue(driver.pressElement(identifier: "aere.passwordAddButton", in: window))
+        try field("site").stringValue = "b.example"
+        try field("username").stringValue = "you"
+        try field("password").stringValue = "Fake-edit-2"
+        XCTAssertTrue(driver.pressElement(identifier: "aere.passwordEditor.save", in: window))
+        let added = await waitUntil { card.shownLogins.count == 2 }
+        XCTAssertTrue(added)
+        XCTAssertEqual(try field("password").stringValue, "", "Not left in the field")
+
+        // ⌫ on the row; quitting while Undo is offered leaves it deleted.
+        let row = try XCTUnwrap(driver.findView(identifier: "aere.passwordDelete.1", in: window)?.superview as? PasswordRowView)
+        XCTAssertTrue(window.makeFirstResponder(row))
+        driver.pressKey("\u{7F}", keyCode: 51, in: window)
+        let gone = await waitUntil { card.shownLogins.map(\.username) == ["myself"] && browser.undoToasts.count == 1 }
+        XCTAssertTrue(gone)
+        relaunchSession(storageID: storageID)
+        let left = await (try self.manager).logins(profileID: profileID).map(\.username)
+        XCTAssertEqual(left, ["myself"])
     }
 }

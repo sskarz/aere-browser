@@ -359,8 +359,21 @@ extension PasswordManager {
     static let healthDidChangeNotification = Notification.Name("AerePasswordHealthDidChange")
 
     /// A non-secret mark for a login: SHA-256 of "<origin> <user name>", hex (the defaults never hold user names).
-    nonisolated static func healthMark(of login: SavedLogin) -> String {
-        SHA256.hash(data: Data(login.id.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+    nonisolated static func healthMark(of login: SavedLogin) -> String { healthMark(ofID: login.id) }
+
+    nonisolated static func healthMark(ofID id: String) -> String {
+        SHA256.hash(data: Data(id.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// (Managing things) A login got another site or user name and kept its password: what is known about the password goes along.
+    func moveHealthMark(from old: String, to new: String, profileID: UUID) {
+        guard old != new else { return }
+        var marks = AereSettings.shared.passwordCompromisedMarks(profileID: profileID)
+        if let mark = marks.removeValue(forKey: Self.healthMark(ofID: old)) {
+            marks[Self.healthMark(ofID: new)] = mark
+            AereSettings.shared.setPasswordCompromisedMarks(marks, profileID: profileID)
+        }
+        if let checked = health.profiles[profileID]?.rechecked.removeValue(forKey: old) { health.profiles[profileID]?.rechecked[new] = checked }
     }
 
     /// `https://<host>/.well-known/change-password` (the login's own scheme and port, so loopback fixtures keep http).

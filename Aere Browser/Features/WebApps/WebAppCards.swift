@@ -207,6 +207,7 @@ final class WebAppCard: OverlayCardView {
 final class WebAppsCard: OverlayCardView {
     struct Row {
         let id: UUID
+        let view: KeyedItemView
         let iconView: WebAppIconView
         let nameBox: ScribbleFieldBox
         let buttons: [ScribbleNSButton]
@@ -216,7 +217,8 @@ final class WebAppsCard: OverlayCardView {
     private let emptyLabel = ScribbleLabels.body("No web apps yet. Open a site and choose Add to Dock… from the Command Bar or the tab's menu.",
                                                  size: 12)
     private let scrollView = NSScrollView()
-    private let listView = ItemListView()
+    private let listView = FlippedView()
+    private let keyed = KeyedItemList(markIdentifier: "aere.webApps.focusMark")
     private(set) var rows: [Row] = []
     private var actions: [String: () -> Void] = [:]
     private(set) var closeButton: ScribbleNSButton!
@@ -239,22 +241,22 @@ final class WebAppsCard: OverlayCardView {
         scrollView.documentView = listView
         closeButton = .make("Done", identifier: "aere.webApps.done", style: .primary, target: self, action: #selector(doneClicked))
         [emptyLabel, scrollView, closeButton].forEach(addSubview)
-        listView.menuForRow = { [weak self] point in self?.menu(forRow: Int(point.y / Self.rowHeight)) }
+        keyed.onEscape = { [weak self] in self?.onCancel?() }
     }
 
-    private func menu(forRow index: Int) -> NSMenu? {
-        guard rows.indices.contains(index) else { return nil }
-        let row = rows[index], id = row.id
-        return ItemMenu(
+    private func menu(for id: UUID) -> ItemMenu {
+        ItemMenu(
             open: [.init("Open", "aere.menu.openWebApp") { [weak self] in self?.onOpen?(id) }],
             own: [.action(.init("Change Icon…", "aere.menu.webAppIcon") { [weak self] in self?.onChangeIcon?(id) }),
                   .action(.init("Show in Finder", "aere.menu.revealWebApp", isEnabled: WebAppCenter.shared.app(id)?.launcherPath != nil) { [weak self] in
                       self?.onReveal?(id)
                   })],
-            rename: .init("Rename…", "aere.menu.renameWebApp") { [weak self] in self?.focus(row.nameBox.field) },
+            rename: .init("Rename…", "aere.menu.renameWebApp") { [weak self] in self?.rename(id) },
             delete: [.init("Remove…", "aere.menu.removeWebApp") { [weak self] in self?.removeClicked(id) }]
-        ).build()
+        )
     }
+
+    private func rename(_ id: UUID) { rows.first { $0.id == id }.map { focus($0.nameBox.field) } }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
@@ -262,11 +264,18 @@ final class WebAppsCard: OverlayCardView {
 
     /// Rebuilds the list (after a change).
     func reload(_ apps: [WebAppRecord], icon: (WebAppRecord) -> NSImage?) {
-        rows.forEach { row in
-            row.iconView.removeFromSuperview()
-            row.nameBox.removeFromSuperview()
-            row.buttons.forEach { $0.removeFromSuperview() }
+        keyed.update {
+            makeRows(apps, icon: icon)
+            return rows.map(\.view)
         }
+        emptyLabel.isHidden = !apps.isEmpty
+        scrollView.isHidden = apps.isEmpty
+        needsLayout = true
+        superview?.needsLayout = true
+    }
+
+    private func makeRows(_ apps: [WebAppRecord], icon: (WebAppRecord) -> NSImage?) {
+        rows.forEach { $0.view.removeFromSuperview() }
         rows = []
         actions = [:]
         for app in apps {
@@ -282,15 +291,17 @@ final class WebAppsCard: OverlayCardView {
             let reveal = button("Show in Finder", "aere.webApps.reveal.\(id.uuidString)") { [weak self] in self?.onReveal?(id) }
             reveal.isEnabled = app.launcherPath != nil
             let remove = button("Remove…", "aere.webApps.remove.\(id.uuidString)") { [weak self] in self?.removeClicked(id) }
-            let row = Row(id: id, iconView: iconView, nameBox: nameBox, buttons: [open, iconButton, reveal, remove], reveal: reveal)
-            [iconView, nameBox].forEach(listView.addSubview)
-            row.buttons.forEach(listView.addSubview)
+            let view = KeyedItemView(itemID: id.uuidString)
+            view.onOpen = { [weak self] in self?.onOpen?(id) }
+            view.onRename = { [weak self] in self?.rename(id) }
+            view.onDelete = { [weak self] in self?.removeClicked(id) }
+            view.itemMenu = { [weak self] in self?.menu(for: id) ?? ItemMenu() }
+            let row = Row(id: id, view: view, iconView: iconView, nameBox: nameBox, buttons: [open, iconButton, reveal, remove], reveal: reveal)
+            [iconView, nameBox].forEach(view.addSubview)
+            row.buttons.forEach(view.addSubview)
+            listView.addSubview(view)
             rows.append(row)
         }
-        emptyLabel.isHidden = !apps.isEmpty
-        scrollView.isHidden = apps.isEmpty
-        needsLayout = true
-        superview?.needsLayout = true
     }
 
     func refreshRevealButtons() {
@@ -358,16 +369,17 @@ final class WebAppsCard: OverlayCardView {
         scrollView.frame = NSRect(x: r.minX, y: r.minY, width: r.width, height: listHeight)
         listView.frame = NSRect(x: 0, y: 0, width: r.width, height: CGFloat(rows.count) * Self.rowHeight)
         for (index, row) in rows.enumerated() {
-            let y = CGFloat(index) * Self.rowHeight + 4
-            row.iconView.frame = NSRect(x: 0, y: y, width: 52, height: 52)
-            var bx = r.width - 4
+            row.view.frame = NSRect(x: 0, y: CGFloat(index) * Self.rowHeight, width: r.width, height: Self.rowHeight)
+            let y: CGFloat = 6
+            row.iconView.frame = NSRect(x: 6, y: y, width: 52, height: 52)
+            var bx = r.width - 8
             for button in row.buttons.reversed() {
                 let size = button.intrinsicContentSize
                 bx -= size.width
                 button.frame = NSRect(x: bx, y: y + 10, width: size.width, height: size.height)
                 bx -= 4
             }
-            row.nameBox.frame = NSRect(x: 60, y: y + 8, width: max(80, bx - 64), height: 36)
+            row.nameBox.frame = NSRect(x: 66, y: y + 8, width: max(80, bx - 70), height: 36)
         }
         let done = closeButton.intrinsicContentSize
         closeButton.frame = NSRect(x: r.maxX - done.width, y: r.minY + listHeight + 12, width: done.width, height: done.height)

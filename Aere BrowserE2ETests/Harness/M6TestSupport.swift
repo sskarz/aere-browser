@@ -72,11 +72,11 @@ extension TestDriver {
     }
 
     /// A real click (down + up, no movement) through `window.sendEvent` (`clickCount` 2: the second of a double-click).
-    func clickInWindow(at point: NSPoint, in window: NSWindow, clickCount: Int = 1) {
+    func clickInWindow(at point: NSPoint, in window: NSWindow, clickCount: Int = 1, modifiers: NSEvent.ModifierFlags = []) {
         window.layoutIfNeeded()
         let uptime = ProcessInfo.processInfo.systemUptime
         for (type, offset) in [(NSEvent.EventType.leftMouseDown, 0.0), (.leftMouseUp, 0.05)] {
-            if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: uptime + offset,
+            if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: modifiers, timestamp: uptime + offset,
                                               windowNumber: window.windowNumber, context: nil, eventNumber: 1,
                                               clickCount: clickCount, pressure: type == .leftMouseDown ? 1 : 0) {
                 window.sendEvent(event)

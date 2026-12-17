@@ -107,6 +107,7 @@ Only overrides are stored. A shortcut set back to its defaults removes its entry
 - Title "Keyboard Shortcuts" with the red underline, a hint, and Reset All (`aere.shortcutsEditor.resetAll`, enabled only when something is customised).
 - A scroll list (`aere.shortcutsEditor.list`) of section captions and rows (`aere.shortcutsEditor.row.<id>`).
 - Each row has the title, a recorder (`aere.shortcutsEditor.recorder.<id>`) and a Reset button (`aere.shortcutsEditor.reset.<id>`) shown only while that shortcut is customised.
+- (2026-12-16) Right-click a row, or use the keys: Return records, ⌫ removes the shortcut. Removing, Reset and Reset All have Undo, which also gives a swapped shortcut back.
 
 **Recorder** (`ShortcutRecorderView`)
 - A click or an accessibility press starts recording. It accepts first mouse, so one click works in an inactive Settings window (#222).
@@ -163,10 +164,10 @@ Only overrides are stored. A shortcut set back to its defaults removes its entry
 
 **Editor** (`SiteSearchEditorView`, `aere.siteSearchEditor`)
 - Title, a hint, and Restore Defaults (`aere.siteSearchEditor.restoreDefaults`).
-- A list (`aere.siteSearchEditor.list`) of rows (`aere.siteSearchEditor.row.<keyword>`). Each row has the keyword as a paper chip, the name and the middle-truncated template, plus Edit (`.edit.<keyword>`) and Delete (`.delete.<keyword>`).
+- A list (`aere.siteSearchEditor.list`) of rows (`aere.siteSearchEditor.row.<keyword>`). Each row has the keyword as a paper chip, the name and the middle-truncated template, plus Edit (`.edit.<keyword>`) and Delete (`.delete.<keyword>`). (2026-12-16) Return edits and ⌫ deletes the row; Delete and Restore Defaults have Undo, a deleted keyword comes back at its place.
 - Below the list, an "Add a site" form:
   - Fields `aere.siteSearchEditor.keywordField` / `nameField` / `urlField`. Return in any field saves.
-  - Add / Save (`aere.siteSearchEditor.save`) and Cancel (`aere.siteSearchEditor.cancel`, shown while editing).
+  - Add / Save (`aere.siteSearchEditor.save`) and Cancel (`aere.siteSearchEditor.cancel`, shown while editing). (2026-12-16) Esc in the form while editing does what Cancel does; while adding a site it leaves the typed text alone.
   - Problems appear in `aere.siteSearchEditor.message`.
 
 ## Auto picture in picture (`Features/Media/AutoPictureInPicture.swift`)

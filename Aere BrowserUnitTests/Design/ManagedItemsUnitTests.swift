@@ -162,7 +162,7 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
     /// Where nothing is lost by taking the item away, so it needs neither Undo nor a confirm. Adding one here is a decision:
     /// the reason is in its entry.
     private let nothingLost: Set<String> = [
-        "Today tab", "Split View", "Paper Plane", "Fold", "Always-translated language", "Agent chat shown as a tab", "Agent at work",
+        "Today tab", "Split View", "Paper Plane", "Fold", "Agent chat shown as a tab", "Agent at work",
     ]
 
     func testEveryEntrySaysHowItIsManaged() {
@@ -193,16 +193,20 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
         // In the sidebar they act on the row with the mark (`SidebarKeyboard`).
         "Today tab", "Pinned tab", "Favorite", "Folder", "Feed Folder", "Space", "Agent chat shown as a tab",
         "Touch-up",
+        // `KeyedItemView` (Settings and its cards).
+        "Keyboard shortcut", "Password", "Site whose passwords are never saved", "Address", "Flight Path", "Search keyword", "Filter list",
+        "Extension", "Backup", "What a site may do", "Always-translated language", "Profile", "Dock web app",
         // In the Library they act on the entry with the mark (`LibraryListKeyboard`).
         "Note", "Sketchbook", "Download", "Page in History", "Tab put away", "Capture", "Reading List page", "Highlight",
-        "Keyboard shortcut",  // its recorder: Return records, ⌫ takes the keys away
     ]
 
     /// The items with a right-click menu on every row that shows them.
     private let rowsWithMenu: Set<String> = [
         "Today tab", "Pinned tab", "Favorite", "Folder", "Feed Folder", "Address", "Project", "Folder of a project", "Space",
-        "Profile", "Dock web app", "Agent chat shown as a tab", "Touch-up", "Note", "Sketchbook", "Download", "Page in History",
-        "Tab put away", "Capture", "Reading List page", "Highlight",
+        "Profile", "Dock web app", "Agent chat shown as a tab", "Touch-up",
+        "Keyboard shortcut", "Password", "Site whose passwords are never saved", "Flight Path", "Search keyword", "Filter list",
+        "Extension", "Backup", "What a site may do", "Always-translated language",
+        "Note", "Sketchbook", "Download", "Page in History", "Tab put away", "Capture", "Reading List page", "Highlight",
     ]
 
     /// Each item has the menu and the keys, has a gap that says they are missing, or says why they make no sense for it
@@ -256,19 +260,6 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
     /// Every gap that is still open. Fixed one: take it out here and in ManagedItems. A new thing with a gap doesn't go in
     /// here: it is made whole first (docs/design/managing-things.md).
     private let openGaps = """
-    4 Profile: keys
-    4 Dock web app: keys
-    4 Password: find, rename, remove, undo, menu, keys
-    4 Site whose passwords are never saved: find, undo, menu, keys
-    4 Address: find, keys
-    4 Flight Path: find, rename, undo, menu, keys
-    4 Search keyword: undo, menu, keys
-    4 Keyboard shortcut: undo, menu
-    4 Filter list: find, undo, menu, keys
-    4 Extension: menu, keys
-    4 Backup: find, remove, menu, keys
-    4 What a site may do: find, remove, menu, keys
-    4 Always-translated language: find, menu, keys
     5 Project: remove, keys
     5 Thread: close, menu, rename, remove, keys
     5 Coordinator chat: remove

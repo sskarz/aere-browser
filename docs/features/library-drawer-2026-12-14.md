@@ -103,7 +103,10 @@ the text. There is one marked row and no multiple selection.
   without private windows and deleted profiles. Clear Browsing Data (History) and Forget This Site take theirs off it, also
   one whose Undo is still offered: Undo doesn't list it again. A file on its way to the Trash still goes there; Undo keeps the
   file and says that the list was cleared. When the database can't be opened the saved lists (this one and the paused
-  downloads) are neither read nor written, so the next launch has them.
+  downloads) are neither read nor written, so the next launch has them. A damaged list is set aside as
+  `Finished Downloads.json.bad` (owner-only, the last one only), and any Clear Browsing Data (History), Forget This Site or
+  deleted profile removes it: nobody can tell whose history is in it. One that can't be read just now is left alone,
+  and what is new waits beside it. Details, also for the paused ones: see `download-pause-retry-2026-12-13.md`.
 - **Commands:** Reading List and All Highlights (Command Bar and Tools menu) open their places.
 - **A crash during the 8 s** leaves everything in its list, also a download that was to go to the Trash. Gone are History pages
   and highlights, and a download removed from the list is off it, with its file untouched.

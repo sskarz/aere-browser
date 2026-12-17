@@ -163,7 +163,7 @@ final class ExtensionsToolbarView: FlippedView {
 }
 
 /// One installed extension: toggle, name + version, (M9) "Private" switch, remove.
-final class ExtensionRowView: FlippedView {
+final class ExtensionRowView: KeyedItemView {
     let toggle: ScribbleToggle
     /// (2026-12-09) "Remove…" in words (was a bare ×); it asks first (`BrowserWindowController.confirmRemoveExtension`).
     let removeButton: ScribbleNSButton
@@ -191,7 +191,7 @@ final class ExtensionRowView: FlippedView {
             detail += detail.isEmpty ? "Permissions denied" : " · Permissions denied"
         }
         detailLabel = ScribbleLabels.body(detail, size: 11)
-        super.init(frame: .zero)
+        super.init(itemID: id)
         nameLabel.lineBreakMode = .byTruncatingTail
         [toggle, nameLabel, detailLabel, privateToggle, privateLabel, removeButton].forEach(addSubview)
         ScribbleLabels.identify(self, "aere.extensionRow.\(id)", label: record.name)
@@ -204,9 +204,9 @@ final class ExtensionRowView: FlippedView {
 
     override func layout() {
         super.layout()
-        toggle.frame = NSRect(x: 0, y: 8, width: 24, height: 24)
+        toggle.frame = NSRect(x: 4, y: 8, width: 24, height: 24)
         let removeWidth = max(78, removeButton.intrinsicContentSize.width + 6)
-        removeButton.frame = NSRect(x: bounds.width - removeWidth, y: 4, width: removeWidth, height: 32)
+        removeButton.frame = NSRect(x: bounds.width - 4 - removeWidth, y: 4, width: removeWidth, height: 32)
         let labelWidth = privateLabel.fittingSize.width
         privateLabel.frame = NSRect(x: removeButton.frame.minX - 8 - labelWidth, y: (bounds.height - privateLabel.fittingSize.height) / 2,
                                     width: labelWidth, height: privateLabel.fittingSize.height)
@@ -285,6 +285,7 @@ final class ExtensionsManagerCard: OverlayCardView {
     private let installedScrollView = NSScrollView()
     private let list = FlippedView()
     private(set) var rows: [ExtensionRowView] = []
+    private let keyed = KeyedItemList(markIdentifier: "aere.extensions.focusMark")
     private let recommendedSection = FlippedView()
     private let recommendedCaption = ScribbleLabels.body("Recommended Extensions", size: 11, weight: .semibold)
     private let recommendedScrollView = NSScrollView()
@@ -329,6 +330,7 @@ final class ExtensionsManagerCard: OverlayCardView {
         recommendedSection.addSubview(recommendedScrollView)
 
         onSubmit = { [weak self] in self?.storeClicked() }
+        keyed.onEscape = { [weak self] in self?.onCancel?() }
         [loadButton, checkUpdatesButton, storeBox, storeButton, updateStatusLabel, errorBanner,
          caption, emptyLabel, installedScrollView, recommendedSection].forEach(addSubview)
         observer = NotificationCenter.default.addObserver(forName: ExtensionManager.didChangeNotification, object: manager,
@@ -358,21 +360,16 @@ final class ExtensionsManagerCard: OverlayCardView {
     }
 
     func reload() {
-        rows.forEach { $0.removeFromSuperview() }
         records = manager.workspace?.extensions.records(for: profileID) ?? []
-        rows = records.enumerated().map { index, record in
-            let row = ExtensionRowView(record: record, isLoaded: manager.isLoaded(record.id))
-            row.toggle.tag = index
-            row.toggle.target = self
-            row.toggle.action = #selector(toggled(_:))
-            row.privateToggle.tag = index
-            row.privateToggle.target = self
-            row.privateToggle.action = #selector(privateToggled(_:))
-            row.removeButton.tag = index
-            row.removeButton.target = self
-            row.removeButton.action = #selector(removeClicked(_:))
-            list.addSubview(row)
-            return row
+        keyed.update {
+            rows.forEach { $0.removeFromSuperview() }
+            rows = records.map { record in
+                let row = ExtensionRowView(record: record, isLoaded: manager.isLoaded(record.id))
+                connect(row, record.id)
+                list.addSubview(row)
+                return row
+            }
+            return rows
         }
         emptyLabel.isHidden = !rows.isEmpty
         installedScrollView.isHidden = rows.isEmpty
@@ -401,20 +398,40 @@ final class ExtensionsManagerCard: OverlayCardView {
         superview?.needsLayout = true
     }
 
-    @objc private func toggled(_ sender: ScribbleToggle) {
-        guard records.indices.contains(sender.tag) else { return }
-        manager.workspace?.extensions.setEnabled(records[sender.tag].id, sender.isOn)
+    /// By id throughout: the list may have changed while a menu was open.
+    private func connect(_ row: ExtensionRowView, _ id: UUID) {
+        for (button, action) in [(row.toggle, #selector(toggled(_:))), (row.privateToggle, #selector(privateToggled(_:))),
+                                 (row.removeButton, #selector(removeClicked(_:)))] as [(NSButton, Selector)] {
+            button.target = self
+            button.action = action
+        }
+        row.onSpace = { [weak self] in self?.setEnabled(id) { !$0 } }
+        row.onDelete = { [weak self] in self?.onRemove?(id) }
+        row.itemMenu = { [weak self] in
+            guard let self, let record = self.records.first(where: { $0.id == id }) else { return ItemMenu() }
+            return ItemMenu(
+                own: [.action(.init("Enabled", "aere.menu.extension.enabled", isOn: record.isEnabled) { self.setEnabled(id) { !$0 } }),
+                      .action(.init("Allow in Private Windows", "aere.menu.extension.private", isOn: record.allowsPrivate) {
+                          self.manager.workspace?.extensions.setAllowsPrivate(id, !record.allowsPrivate)
+                      })],
+                delete: [.init("Remove…", "aere.menu.extension.remove") { self.onRemove?(id) }])
+        }
     }
+
+    private func id(of sender: NSView) -> UUID? { (sender.superview as? ExtensionRowView).flatMap { UUID(uuidString: $0.itemID) } }
+
+    private func setEnabled(_ id: UUID, _ change: (Bool) -> Bool) {
+        guard let record = records.first(where: { $0.id == id }) else { return }
+        manager.workspace?.extensions.setEnabled(id, change(record.isEnabled))
+    }
+
+    @objc private func toggled(_ sender: ScribbleToggle) { id(of: sender).map { setEnabled($0) { _ in sender.isOn } } }
 
     @objc private func privateToggled(_ sender: ScribbleToggle) {
-        guard records.indices.contains(sender.tag) else { return }
-        manager.workspace?.extensions.setAllowsPrivate(records[sender.tag].id, sender.isOn)
+        id(of: sender).map { manager.workspace?.extensions.setAllowsPrivate($0, sender.isOn) }
     }
 
-    @objc private func removeClicked(_ sender: NSButton) {
-        guard records.indices.contains(sender.tag) else { return }
-        onRemove?(records[sender.tag].id)
-    }
+    @objc private func removeClicked(_ sender: NSButton) { id(of: sender).map { onRemove?($0) } }
 
     /// The Remove… button of an installed extension's row ("Remove …?" is asked at it).
     func removeButton(for id: UUID) -> NSView? {

@@ -218,6 +218,20 @@ final class ExtensionsE2ETests: AereE2ETestCase {
         let removeID = "aere.extensionRemove.\(b.id.uuidString)"
         let removeButton = try XCTUnwrap(driver.findView(identifier: removeID, in: window) as? ScribbleNSButton)
         XCTAssertEqual(removeButton.title, "Remove…")
+        // (Managing things) The row itself: its menu, Space for the switch, ⌫ for the same question.
+        let row = try XCTUnwrap(removeButton.superview as? ExtensionRowView)
+        XCTAssertEqual(ItemMenuRule.problems(in: try rightClickMenu(on: row), needs: [.delete]), [])
+        XCTAssertTrue(window.makeFirstResponder(row))
+        driver.pressKey(" ", keyCode: 49, in: window)
+        XCTAssertEqual(app.workspace?.extensions.record(b.id)?.isEnabled, false)
+        XCTAssertEqual((window.firstResponder as? ExtensionRowView)?.itemID, b.id.uuidString, "Still on its row")
+        driver.pressKey(" ", keyCode: 49, in: window)
+        XCTAssertEqual(app.workspace?.extensions.record(b.id)?.isEnabled, true)
+        let askedBefore = ItemDeleteConfirm.last
+        driver.pressKey("\u{7F}", keyCode: 51, in: window)
+        XCTAssertFalse(ItemDeleteConfirm.last === askedBefore, "⌫ asks")
+        ItemDeleteConfirm.last?.cancel()
+        XCTAssertNotNil(app.workspace?.extensions.record(b.id))
         XCTAssertTrue(driver.pressElement(identifier: removeID, in: window))
         XCTAssertNotNil(app.workspace?.extensions.record(b.id), "Remove… asks first")
         XCTAssertNotNil(driver.findView(identifier: "aere.extensionsManager", in: window), "…with the card still open")

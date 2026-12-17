@@ -189,15 +189,43 @@ final class SiteSearchSettings {
         }
     }
 
-    func remove(id: UUID) {
-        guard let index = engines.firstIndex(where: { $0.id == id }) else { return }
-        engines.remove(at: index)
+    /// Answers the removed one, for `putBack`.
+    @discardableResult
+    func remove(id: UUID) -> SiteSearchEngine? {
+        guard let index = engines.firstIndex(where: { $0.id == id }) else { return nil }
+        places.note(id, in: engines.map(\.id))
+        let engine = engines.remove(at: index)
         changed()
+        return engine
     }
 
-    func restoreDefaults() {
+    private var places = RemovedPlaces<UUID>()
+
+    /// Undo of `remove`: the same one in its old place. False when its keyword belongs to another now, or the list is full.
+    func putBack(_ engine: SiteSearchEngine) -> Bool {
+        guard self.engine(id: engine.id) == nil, engines.count < SiteSearchEngine.maxCount,
+              self.engine(forKeyword: engine.keyword) == nil else { return false }
+        engines.insert(engine, at: places.place(of: engine.id, in: engines.map(\.id)))
+        changed()
+        return true
+    }
+
+    /// Answers the list as it was, for `undoRestoreDefaults` (nil: these were the defaults already).
+    @discardableResult
+    func restoreDefaults() -> [SiteSearchEngine]? {
+        guard engines != SiteSearchEngine.defaults else { return nil }
+        let old = engines
         engines = SiteSearchEngine.defaults
         changed()
+        return old
+    }
+
+    /// False, and nothing changes, when the list was changed since.
+    func undoRestoreDefaults(_ old: [SiteSearchEngine]) -> Bool {
+        guard engines == SiteSearchEngine.defaults else { return false }
+        engines = old
+        changed()
+        return true
     }
 
     private func changed() {

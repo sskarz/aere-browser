@@ -91,6 +91,7 @@ final class PrivacySiteSettings {
     private var memoryOnlyProfiles: Set<UUID> = []
     private var observers: [UUID: (PrivacySiteColumn?, UUID?, String?) -> Void] = [:]
     private var loadTask: Task<Void, Never>?
+    private var changes = 0
     private(set) var isLoaded = false
 
     init(store: AereStore?) {
@@ -103,7 +104,12 @@ final class PrivacySiteSettings {
     /// Incognito answers stay.
     func reload() async {
         guard let store else { isLoaded = true; return }
-        let records = await store.storedPrivacySiteSettings()
+        // An answer changed during the read is newer than what was read: read again, or it would be undone here.
+        var records: [PrivacySiteRecord], seen: Int
+        repeat {
+            seen = changes
+            records = await store.storedPrivacySiteSettings()
+        } while seen != changes
         values = values.filter { memoryOnlyProfiles.contains($0.key.profileID) }
         for record in records {
             values[Key(profileID: record.profileID, site: record.origin)] = record.values
@@ -174,6 +180,7 @@ final class PrivacySiteSettings {
         var columns = values[key] ?? [:]
         columns[column] = value
         values[key] = columns.isEmpty ? nil : columns
+        changes += 1
         if isIncognito {
             memoryOnlyProfiles.insert(profileID)
         } else {

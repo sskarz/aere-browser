@@ -87,6 +87,11 @@ final class BackupCenter {
     /// Backups the timer started (tests read it).
     private(set) var automaticRuns = 0
     private(set) var pendingNotices: [Notice] = []
+    /// (Managing things) Deleted, with the Undo still offered, by the id it waits under.
+    private var takenOff: [UUID: BackupListing] = [:]
+    private let takenOffNames = BackupsTakenOff()
+    /// Counts what changes the list, so one read before that isn't shown after it.
+    private var listChanges = 0
 
     /// Forgets everything a session left (tests call it between sessions; the app never does).
     func resetForTests() {
@@ -102,6 +107,8 @@ final class BackupCenter {
         lastFailure = nil
         automaticRuns = 0
         pendingNotices = []
+        takenOff = [:]
+        takenOffNames.removeAll()
     }
 
     /// "Last backup: …", "Backing up…", "No backups yet" (Settings ▸ General).
@@ -129,6 +136,7 @@ final class BackupCenter {
         let resolved = Self.options(storageRoot: launch.isolatedStorageRoot, arguments: arguments, isTesting: launch.isUITesting)
         options = resolved
         refreshLastBackup()
+        queueNotDeleted()
         presentNotices(in: app)
         automaticSettingChanged()
     }
@@ -168,6 +176,7 @@ final class BackupCenter {
         isChecking = true
         let token = sessionToken
         Task {
+            // (One deleted a moment ago counts here: its Undo may still bring it back.)
             let newest = await Task.detached { BackupFiles.newestUsable(BackupFiles.listBackups(in: options.backupsRoot), now: now) }.value
             guard sessionToken == token else { return }
             isChecking = false
@@ -207,6 +216,7 @@ final class BackupCenter {
         let settings = Self.settingsPlist()
         let appVersion = Self.appVersionText()
         let storageRoot = options.storageRoot
+        let takenOffNames = takenOffNames
 
         let prepared: Result<(partial: URL, final: URL), BackupError> = await Task.detached {
             do {
@@ -237,7 +247,7 @@ final class BackupCenter {
                                                            settingsPlist: settings, snapshot: info, appVersion: appVersion, now: now)
                 var protected: Set<String> = [listing.name]
                 if let pending = Self.pendingRestoreName(in: options.backupsRoot) { protected.insert(pending) }
-                BackupFiles.rotate(in: options.backupsRoot, protected: protected, maxBytes: options.maxBytes, now: now)
+                BackupFiles.rotate(in: options.backupsRoot, protected: protected, takenOff: takenOffNames, maxBytes: options.maxBytes, now: now)
                 return .success(listing)
             } catch {
                 try? FileManager.default.removeItem(at: folders.partial)
@@ -252,6 +262,7 @@ final class BackupCenter {
         switch result {
         case .success(let listing):
             lastFailure = nil
+            listChanges += 1
             lastBackupDate = max(lastBackupDate ?? .distantPast, listing.created)
         case .failure(let error):
             lastFailure = error.errorDescription
@@ -289,11 +300,13 @@ final class BackupCenter {
     /// it in. Never touches the current data. A backup that fails the check is refused here with the reason.
     func requestRestore(of listing: BackupListing) async -> Result<Void, BackupError> {
         let options = resolvedOptions()
+        let takenOffNames = takenOffNames
         let result: Result<Void, BackupError> = await Task.detached {
             do {
-                guard BackupFiles.isBackupFolderName(listing.name),
+                guard BackupFiles.isBackupFolderName(listing.name), !takenOffNames.contains(listing.name),
                       FileManager.default.fileExists(atPath: listing.url.path) else { return .failure(.notFound(listing.name)) }
                 try BackupFiles.verify(listing.url)
+                guard !takenOffNames.contains(listing.name) else { return .failure(.notFound(listing.name)) }
                 let marker = PendingRestore(backup: listing.name, requested: Date())
                 try FileManager.default.createDirectory(at: options.backupsRoot, withIntermediateDirectories: true)
                 try JSONEncoder().encode(marker).write(to: options.backupsRoot.appendingPathComponent(BackupFiles.pendingMarkerName),
@@ -396,7 +409,7 @@ final class BackupCenter {
     func presentRestoreCard(in front: BrowserWindowController? = nil) async -> BackupRestoreCard? {
         guard let controller = front ?? AereAppController.shared.currentBrowser, !controller.isIncognito else { return nil }
         let options = resolvedOptions()
-        let listings = await Task.detached { BackupFiles.listBackups(in: options.backupsRoot) }.value
+        let listings = await listed(in: options.backupsRoot)
         guard controller.window != nil else { return nil }
         let card = BackupRestoreCard(listings: listings)
         card.onRestore = { [weak self, weak card, weak controller] listing in
@@ -418,7 +431,149 @@ final class BackupCenter {
                 }
             }
         }
+        card.onShowInFinder = { listing in
+            guard !AereBuildIdentity.isTestProcess else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([listing.url])
+        }
+        card.onDelete = { [weak self, weak controller] listing in
+            guard let controller else { return }
+            self?.delete(listing, in: controller)
+        }
         controller.presentCard(card, .centered)
         return card
+    }
+
+    // MARK: Deleting (Managing things)
+
+    /// Moves a folder to the Trash. (Tests put their own in: never the person's Trash.)
+    var moveToTrash: (URL) throws -> Void = { url in
+        guard !AereBuildIdentity.isTestProcess else { throw CocoaError(.featureUnsupported) }
+        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+    }
+
+    /// Off the list at once, with Undo; to the Trash when the Undo is over. One that waits to be swapped in at the next start
+    /// stays.
+    private func delete(_ listing: BackupListing, in controller: BrowserWindowController) {
+        do {
+            guard let id = try takeOff(listing, until: controller.workspace.deletions, in: controller.window) else { return showList() }
+            controller.showUndoToast("Moved the backup of \(Self.when(listing)) to the Trash") { [weak self, weak controller] in
+                guard let self, controller?.workspace.deletions.cancel(id) == true else { return false }
+                return self.putBack(id)
+            }
+        } catch {
+            tell("This backup wasn’t deleted: \(error.localizedDescription)", in: controller)
+        }
+        showList()
+    }
+
+    /// Takes a backup off the list and answers what `putBack` knows it by; nil: it is off already. Its folder stays where it is
+    /// until the Undo in `deletions` is over. (Aere may not be let back into the Trash, so what is there can't be brought back.)
+    func takeOff(_ listing: BackupListing, until deletions: ItemDeletions, in window: NSWindow?) throws -> UUID? {
+        guard !isWaitingToRestore(listing) else { throw BackupError.waitingToRestore }
+        guard takenOffNames.insert(listing.name) else { return nil }
+        guard FileManager.default.fileExists(atPath: listing.url.path) else {
+            takenOffNames.remove(listing.name)
+            throw BackupError.notFound(listing.name)
+        }
+        let id = UUID()
+        takenOff[id] = listing
+        listChanges += 1
+        deletions.begin([id], in: window) { [weak self, weak window] _ in self?.letGo(id, in: window) }
+        return id
+    }
+
+    /// Undo. False: it isn't there any more.
+    func putBack(_ id: UUID) -> Bool {
+        guard let listing = takenOff.removeValue(forKey: id) else { return false }
+        takenOffNames.remove(listing.name)
+        listChanges += 1
+        showList()
+        return FileManager.default.fileExists(atPath: listing.url.path)
+    }
+
+    /// The Undo is over. A backup that can't be moved is listed again, and the person is told: in a window, or at the next start
+    /// when Aere is quitting.
+    private func letGo(_ id: UUID, in window: NSWindow?) {
+        guard let listing = takenOff.removeValue(forKey: id) else { return }
+        defer {
+            takenOffNames.remove(listing.name)
+            listChanges += 1
+        }
+        guard FileManager.default.fileExists(atPath: listing.url.path) else { return }
+        do {
+            // (It may have been picked to be restored in another window.)
+            guard !isWaitingToRestore(listing) else { throw BackupError.waitingToRestore }
+            try moveToTrash(listing.url)
+        } catch {
+            let when = Self.when(listing), session = sessionToken
+            notDeleted.append(when)
+            // On the next turn, which there is none of when Aere quits.
+            Task { @MainActor [weak window] in
+                guard self.sessionToken == session else { return }
+                self.showList()
+                let app = AereAppController.shared
+                guard let front = app.browserControllers.first(where: { $0.window != nil && $0.window === window }) ?? app.currentBrowser else { return }
+                self.notDeleted.removeAll { $0 == when }
+                self.tell("The backup of \(when) wasn’t deleted: \(error.localizedDescription)", in: front)
+            }
+        }
+    }
+
+    /// Backups that couldn't be moved to the Trash and nobody was told about yet (by date, as the list has them).
+    private(set) var notDeleted: [String] {
+        get { AereSettings.shared.defaults.stringArray(forKey: Self.notDeletedKey) ?? [] }
+        set { AereSettings.shared.defaults.set(newValue.isEmpty ? nil : newValue, forKey: Self.notDeletedKey) }
+    }
+    /// (`aere.backups.` settings are in no backup, and restoring one leaves them.)
+    static let notDeletedKey = "aere.backups.notDeleted"
+
+    private func queueNotDeleted() {
+        for when in notDeleted {
+            queue(Notice(title: "Backup not deleted",
+                         message: "The backup of \(when) couldn’t be moved to the Trash when Aere quit. It is still in the list of backups."))
+        }
+        notDeleted = []
+    }
+
+    private static func when(_ listing: BackupListing) -> String { listing.created.formatted(date: .abbreviated, time: .shortened) }
+
+    private func isWaitingToRestore(_ listing: BackupListing) -> Bool {
+        Self.pendingRestoreName(in: listing.url.deletingLastPathComponent()) == listing.name
+    }
+
+    /// On the open list, or at the top of the page.
+    private func tell(_ text: String, in controller: BrowserWindowController) {
+        if let card = controller.rootView.overlay?.card as? BackupRestoreCard {
+            card.setStatus(text)
+        } else {
+            controller.rootView.pageNotice.show(text, kind: .problem)
+        }
+    }
+
+    // MARK: The list
+
+    /// What is in the folder now, without what was deleted a moment ago.
+    func listed(in root: URL) async -> [BackupListing] {
+        while true {
+            let before = listChanges
+            let listings = await Task.detached { BackupFiles.listBackups(in: root) }.value
+            if listChanges == before { return listings.filter { !takenOffNames.contains($0.name) } }
+        }
+    }
+
+    /// The open lists and "Last backup: …" follow: what was taken off at once, the rest when the folder was read.
+    private func showList() {
+        let cards = AereAppController.shared.browserControllers.compactMap { $0.rootView.overlay?.card as? BackupRestoreCard }
+        for card in cards where card.listings.contains(where: { takenOffNames.contains($0.name) }) {
+            card.reload(card.listings.filter { !takenOffNames.contains($0.name) })
+        }
+        guard let options else { return }
+        let session = sessionToken
+        Task {
+            let listings = await listed(in: options.backupsRoot)
+            guard sessionToken == session else { return }
+            lastBackupDate = BackupFiles.newestUsable(listings, now: Date())
+            for card in cards where card.listings != listings { card.reload(listings) }
+        }
     }
 }

@@ -134,7 +134,7 @@ extension EaselsE2ETests {
         XCTAssertTrue(driver.pressElement(identifier: "aere.easelCloseButton.\(id.uuidString)", in: window))
         let archivedThird = await waitUntilAsync { await workspace.archivedTabs(for: browser.currentSpace.profileID).contains { $0.id == id } }
         XCTAssertTrue(archivedThird)
-        workspace.clearArchive(for: browser.currentSpace.profileID)
+        await workspace.deleteEverythingPutAway(in: browser.currentSpace.profileID)
         let stored = await waitUntilAsync { await workspace.store?.storedEasels().contains { $0.id == id } == false }
         XCTAssertTrue(stored, "Clear Archive drops an archived Sketchbook's document")
         XCTAssertFalse(NSApp.isActive)

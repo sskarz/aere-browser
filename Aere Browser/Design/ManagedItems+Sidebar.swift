@@ -101,7 +101,7 @@ nonisolated extension ManagedItems {
         ),
         .init(
             name: "Profile",
-            found: "Manage Profiles…, on the Profiles card.",
+            found: "Settings ▸ General ▸ Profiles…, or Manage Profiles….",
             made: "Add Profile on the card.",
             opened: "Click one of its Spaces.",
             renamed: "Rename on the card or on right-click.",
@@ -110,10 +110,7 @@ nonisolated extension ManagedItems {
             removal: .confirm(because: "Everything kept in it goes for good: its Spaces with their tabs, notes and Sketchbooks, history, "
                 + "passwords, addresses, website data, Reading List, highlights, Touch-ups, captures, Dock web apps, "
                 + "extensions with their data, and agent projects and artifacts."),
-            sources: [.table("profiles"), .row("WorkspaceCards.Row")],
-            gaps: [
-                .init(need: .keys, part: 4, auditRow: "Lists in Settings and its cards")
-            ]
+            sources: [.table("profiles"), .row("WorkspaceCards.Row")]
         ),
         .init(
             name: "Dock web app",
@@ -124,10 +121,7 @@ nonisolated extension ManagedItems {
             closed: "⌘W in its window.",
             removed: "Remove… on its card or on right-click, which asks first.",
             removal: .confirm(because: "Its launcher app is taken off the Mac."),
-            sources: [.table("web_apps"), .row("WebAppCards.Row")],
-            gaps: [
-                .init(need: .keys, part: 4, auditRow: "Lists in Settings and its cards")
-            ]
+            sources: [.table("web_apps"), .row("WebAppCards.Row")]
         ),
         .init(
             name: "Touch-up",

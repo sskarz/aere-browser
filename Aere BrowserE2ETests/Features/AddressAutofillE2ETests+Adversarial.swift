@@ -758,10 +758,10 @@ extension AddressAutofillE2ETests {
 
         // The same from the row's right-click menu; nothing is undone, so both stay gone.
         let shown = try XCTUnwrap(overCard.card as? AddressesCard)
-        let menu = try XCTUnwrap(shown.rows[0].itemMenu())
+        let menu = try XCTUnwrap(shown.rows[0].itemMenu?().build())
         XCTAssertEqual(ItemMenuRule.problems(in: menu, needs: [.own, .delete]), [])
         for _ in 0..<2 {
-            let item = try XCTUnwrap(shown.rows[0].itemMenu()?.item(withIdentifier: "aere.menu.address.delete"))
+            let item = try XCTUnwrap(shown.rows[0].itemMenu?().build()?.item(withIdentifier: "aere.menu.address.delete"))
             _ = NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item)
         }
         let deleted = await waitUntilAsync { await store.storedAddresses().isEmpty }

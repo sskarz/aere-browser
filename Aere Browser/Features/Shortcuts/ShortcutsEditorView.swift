@@ -9,6 +9,9 @@
 //  banner (`aere.shortcutsEditor.message`); a combo another shortcut has offers Swap / Keep Current
 //  (`aere.shortcutsEditor.swap` / `.keep`). Changes apply at once to every window and the menu bar.
 //
+//  (Managing things) A row can have the keyboard (`KeyedItemView`): Return records, ⌫ removes its keys, right-click has both and
+//  Reset. Removing, Reset and Reset All can be undone.
+//
 //  AppKit only, drawn in Scribble (paper, ink outlines, the red cursor while recording), so tests find and press
 //  everything and drive the recorder with real key events.
 //
@@ -105,8 +108,18 @@ final class ShortcutRecorderView: ScribbleDrawnView {
 
     func endRecording() {
         isRecording = false
-        if window?.firstResponder === self { window?.makeFirstResponder(nil) }
+        let row = returnsTo
+        returnsTo = nil
+        if window?.firstResponder === self { window?.makeFirstResponder(row) }
     }
+
+    /// Records for a row that has the keyboard, and gives it back to the row.
+    func beginRecording(returningTo row: NSView) {
+        beginRecording()
+        returnsTo = row
+    }
+
+    private weak var returnsTo: NSView?
 
     override func mouseDown(with event: NSEvent) { beginRecording() }
 
@@ -117,6 +130,7 @@ final class ShortcutRecorderView: ScribbleDrawnView {
 
     override func resignFirstResponder() -> Bool {
         isRecording = false
+        returnsTo = nil
         return super.resignFirstResponder()
     }
 
@@ -195,7 +209,7 @@ final class ShortcutRecorderView: ScribbleDrawnView {
 
 /// One row: the shortcut's name, its recorder, and Reset (only once changed); below them, when macOS itself takes
 /// the row's keys (Mission Control's desktop switching), a line that says so (`aere.shortcutsEditor.systemNote.<id>`).
-final class ShortcutRowView: NSView {
+final class ShortcutRowView: KeyedItemView {
     let shortcut: BrowserShortcut
     let recorder: ShortcutRecorderView
     let resetButton: ScribbleNSButton
@@ -203,6 +217,8 @@ final class ShortcutRowView: NSView {
     private let titleLabel: NSTextField
 
     static let height: CGFloat = 36
+    /// Room for the focus line round the row.
+    static let inset: CGFloat = 6
 
     init(shortcut: BrowserShortcut, target: AnyObject, resetAction: Selector) {
         self.shortcut = shortcut
@@ -215,15 +231,13 @@ final class ShortcutRowView: NSView {
         systemNote.lineBreakMode = .byWordWrapping
         systemNote.maximumNumberOfLines = 3
         systemNote.isHidden = true
-        super.init(frame: .zero)
+        super.init(itemID: shortcut.id)
         ScribbleLabels.identify(self, "aere.shortcutsEditor.row.\(shortcut.id)", label: shortcut.title)
         ScribbleLabels.identify(systemNote, "aere.shortcutsEditor.systemNote.\(shortcut.id)")
         [titleLabel, recorder, resetButton, systemNote].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var isFlipped: Bool { true }
 
     /// The macOS note (nil hides it).
     var systemNoteText: String? {
@@ -245,16 +259,17 @@ final class ShortcutRowView: NSView {
     override func layout() {
         super.layout()
         let resetWidth = resetButton.intrinsicContentSize.width
-        resetButton.frame = NSRect(x: bounds.width - resetWidth, y: (Self.height - 34) / 2, width: resetWidth, height: 34)
+        resetButton.frame = NSRect(x: bounds.width - Self.inset - resetWidth, y: (Self.height - 34) / 2, width: resetWidth, height: 34)
         let recorderWidth: CGFloat = 150
         recorder.frame = NSRect(x: resetButton.frame.minX - 10 - recorderWidth, y: 3, width: recorderWidth,
                                 height: Self.height - 6)
         let height = titleLabel.fittingSize.height
-        titleLabel.frame = NSRect(x: 0, y: (Self.height - height) / 2, width: max(0, recorder.frame.minX - 10),
+        titleLabel.frame = NSRect(x: Self.inset, y: (Self.height - height) / 2, width: max(0, recorder.frame.minX - 10 - Self.inset),
                                   height: height)
         if !systemNote.isHidden {
-            systemNote.preferredMaxLayoutWidth = max(40, bounds.width)
-            systemNote.frame = NSRect(x: 0, y: Self.height, width: bounds.width, height: ceil(systemNote.fittingSize.height))
+            let width = bounds.width - 2 * Self.inset
+            systemNote.preferredMaxLayoutWidth = max(40, width)
+            systemNote.frame = NSRect(x: Self.inset, y: Self.height, width: width, height: ceil(systemNote.fittingSize.height))
         }
     }
 }
@@ -276,6 +291,7 @@ final class ShortcutsEditorView: ScribbleDrawnView, AereSettingsPage {
     private let document = SettingsListDocumentView()
     private var sectionLabels: [(BrowserShortcut.Section, NSTextField)] = []
     private(set) var rows: [ShortcutRowView] = []
+    private let keyed = KeyedItemList(markIdentifier: "aere.shortcutsEditor.focusMark")
     /// A combo another shortcut has, waiting for Swap or Keep Current.
     private(set) var pendingConflict: (shortcut: BrowserShortcut, combo: KeyCombo, other: BrowserShortcut)?
     private var observers: [NSObjectProtocol] = []
@@ -309,10 +325,14 @@ final class ShortcutsEditorView: ScribbleDrawnView, AereSettingsPage {
                 row.recorder.onBegin = { [weak self] in self?.recorderWillBegin(shortcut) }
                 row.recorder.onRecord = { [weak self] combo in self?.record(combo, for: shortcut) }
                 row.recorder.onClear = { [weak self] in self?.clear(shortcut) }
+                row.onOpen = { [weak row] in row.map { $0.recorder.beginRecording(returningTo: $0) } }
+                row.onDelete = { [weak self] in self?.clear(shortcut) }
+                row.itemMenu = { [weak self, weak row] in self?.menu(for: shortcut, row) ?? ItemMenu() }
                 rows.append(row)
                 document.addSubview(row)
             }
         }
+        keyed.update { rows }
         [titleLabel, hintLabel, resetAllButton!, banner, swapButton!, keepButton!, scrollView].forEach(addSubview)
         observers.append(NotificationCenter.default.addObserver(forName: ShortcutBindings.didChangeNotification, object: nil,
                                                                 queue: .main) { [weak self] _ in
@@ -381,8 +401,30 @@ final class ShortcutsEditorView: ScribbleDrawnView, AereSettingsPage {
     }
 
     func clear(_ shortcut: BrowserShortcut) {
-        AereSettings.shared.shortcuts.unbind(shortcut)
+        undoable("Removed the shortcut for \(shortcut.title)") { $0.unbind(shortcut) }
+    }
+
+    private func reset(_ shortcut: BrowserShortcut) {
+        undoable("Reset the shortcut for \(shortcut.title)") { $0.reset(shortcut) }
+    }
+
+    /// Does it at once and offers Undo (nothing is said when nothing changed).
+    private func undoable(_ message: String, _ body: (ShortcutBindings) -> Void) {
+        let bindings = AereSettings.shared.shortcuts
+        let change = bindings.recordingChange { body(bindings) }
         show(nil)
+        guard let change else { return }
+        ItemUndoToast.show(message, in: window, failure: "Those keys were changed since, so they stay as they are") { bindings.undo(change) }
+    }
+
+    private func menu(for shortcut: BrowserShortcut, _ row: ShortcutRowView?) -> ItemMenu {
+        let bindings = AereSettings.shared.shortcuts
+        return ItemMenu(
+            own: [.action(.init("Record New Keys…", "aere.menu.shortcut.record") { [weak row] in row.map { $0.recorder.beginRecording(returningTo: $0) } }),
+                  .action(.init("Reset", "aere.menu.shortcut.reset", isEnabled: bindings.isCustomised(shortcut)) { [weak self] in self?.reset(shortcut) })],
+            delete: [.init("Remove Shortcut", "aere.menu.shortcut.remove", isEnabled: !bindings.combos(for: shortcut).isEmpty) { [weak self] in
+                self?.clear(shortcut)
+            }])
     }
 
     private func show(_ message: String?, offersSwap: Bool = false) {
@@ -403,14 +445,10 @@ final class ShortcutsEditorView: ScribbleDrawnView, AereSettingsPage {
 
     @objc private func resetAction(_ sender: ScribbleNSButton) {
         guard let row = rows.first(where: { $0.resetButton === sender }) else { return }
-        AereSettings.shared.shortcuts.reset(row.shortcut)
-        show(nil)
+        reset(row.shortcut)
     }
 
-    @objc private func resetAllAction() {
-        AereSettings.shared.shortcuts.resetAll()
-        show(nil)
-    }
+    @objc private func resetAllAction() { undoable("Reset every shortcut") { $0.resetAll() } }
 
     // MARK: Layout and drawing
 
@@ -450,7 +488,7 @@ final class ShortcutsEditorView: ScribbleDrawnView, AereSettingsPage {
             rowY += height + 12
             for row in rows where row.shortcut.section == section {
                 let height = row.height(forWidth: rowWidth)
-                row.frame = NSRect(x: 6, y: rowY, width: rowWidth, height: height)
+                row.frame = NSRect(x: 6 - ShortcutRowView.inset, y: rowY, width: rowWidth + 2 * ShortcutRowView.inset, height: height)
                 rowY += height
             }
             rowY += 6

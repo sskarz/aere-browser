@@ -428,7 +428,7 @@ final class ClearBrowsingDataCard: OverlayCardView {
         self.showsAgentActivity = showsAgentActivity ?? AgentDataHooks.showsOption
         super.init(identifier: "aere.clearDataCard", title: "Clear Browsing Data")
         rangePicker.menuProvider = { [weak self] in self?.rangeMenu() ?? NSMenu() }
-        let texts = [("Browsing history", "Pages in History and the Command Bar"),
+        let texts = [("Browsing history", "Pages in History and the Command Bar, closed tabs"),
                      ("Cookies and site data", "Signs you out of most sites"),
                      ("Cached files", "Pages may load more slowly next time"),
                      ("Agent activity log", "What agents did in Aere (Settings ▸ Agents)")]

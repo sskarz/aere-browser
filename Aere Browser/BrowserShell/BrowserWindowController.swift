@@ -704,12 +704,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                                        identifier: isFolder ? Self.folderToastIdentifier : ItemUndoToast.standardIdentifier,
                                        undoIdentifier: isFolder ? "aere.folderDeletedUndo" : nil) { [weak self] in
             guard let self else { return true }
+            let wasBack = self.workspace.items[id] != nil
             let isBack = await self.windowTabs.undoDelete(deleted)
             self.reloadSidebar()
             self.libraryItemIsBack(id)
             // It was in front, and nothing else was chosen since: it is in front again.
             if isBack, wasSelected, self.selectedItemID == next, let item = self.workspace.items[id],
                self.workspace.isItem(item, visibleIn: self.currentSpace) { self.selectTab(id: id) }
+            if !wasBack, let note = await self.windowTabs.clearedNote(on: deleted, isBack: isBack) {
+                self.rootView.pageNotice.show(note, kind: .info)
+                return true
+            }
             if !isBack, await self.sayWhatIsKept(of: deleted) { return true }
             return isBack
         }
@@ -723,13 +728,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         guard let store = workspace.store, let spaceID = deleted.rows.first?.record.spaceID, workspace.space(spaceID) == nil else { return false }
         for row in deleted.rows where row.archived {
             guard await store.archivedDate(row.record.id) != nil else { continue }
-            // Tabs put away shows the profile in front; another one's is named.
             let own = row.record.profileID, isFolder = deleted.kind == .folder
-            let other = own == currentSpace.profileID ? nil : workspace.profile(own)?.name
             var text = "The Space of “\(deleted.title)” is gone. "
-                + (isFolder ? "Its pinned tabs, notes and Sketchbooks are" : "It is") + " in Tabs put away"
-                + (other.map { " of the profile “\($0)”." } ?? ".")
-            if other != nil, !workspace.visibleSpaces.contains(where: { $0.profileID == own }) {
+                + (isFolder ? "Its pinned tabs, notes and Sketchbooks are" : "It is") + " in \(windowTabs.tabsPutAway(of: deleted))."
+            if own != currentSpace.profileID, !workspace.visibleSpaces.contains(where: { $0.profileID == own }) {
                 text += (isFolder ? " They" : " It") + " can come back once that profile has a Space."
             }
             rootView.pageNotice.show(text, kind: .info)
@@ -988,11 +990,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             layer.dismiss()
             return true
         }
-        // (M12f) Esc in the address editor goes back to the list (a second Esc closes the card).
-        if let card = rootView.overlay?.card as? AddressesCard, card.isEditing {
-            card.cancelEditing()
-            return true
-        }
+        // (M12f) Esc in a card's form (an address, a password, a Flight Path, a profile's name) goes back to the list; a
+        // second Esc closes the card.
+        if rootView.overlay?.card.leaveForm() == true { return true }
         // (M16c) A Summary inside a Peek card closes before the Peek does.
         if isSummaryInPeek {
             dismissSummaryCard()
@@ -1124,9 +1124,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (Security audit 2026-12-12, EN-3) The site the pill names (the page on screen), never a pending navigation's
         // address the page started: the card must change the settings of the site it shows.
         guard let tab = selectedTab, let pageURL = tab.state.shownURL, let origin = Workspace.origin(of: pageURL),
-              let profileID = workspace.items[tab.id]?.profileID else { return AereSound.beep() }
+              let profileID = workspace.items[tab.id]?.webDataProfileID else { return AereSound.beep() }
         commandBar.dismiss()
         let card = SitePermissionsCard(host: tab.state.displayHost)
+        let answers = WebsiteAnswers(workspace: workspace, profile: tab.profile)
         let refresh: (SitePermissionsCard) -> Void = { [weak self] card in
             guard let self else { return }
             let settings = self.workspace.siteSettings(profileID: profileID, origin: origin)
@@ -1154,6 +1155,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
             // (Round 2 2026-12-10) Pop-up Windows: Block and Notify / Block / Allow for this site.
             if let row = PopupSitePolicy.siteSettingsRow(profile: tab.profile, url: pageURL) { rows.append(row) }
+            for index in rows.indices {
+                rows[index].isRemovable = WebsiteAnswer.Kind(rawValue: rows[index].key).flatMap { answers.answer($0, origin: self.origin(of: $0, at: pageURL)) } != nil
+            }
             card.setRows(rows)
         }
         if !isIncognito {
@@ -1181,25 +1185,30 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 }
             }
         }
+        // (Managing things) Revoke and Reset, ⌫ and the right-click: at once, with Undo.
+        card.onRemove = { [weak self, weak card] key in
+            guard let self, let card, let kind = WebsiteAnswer.Kind(rawValue: key),
+                  let answer = answers.answer(kind, origin: self.origin(of: kind, at: pageURL)) else { return }
+            answers.removeWithUndo(answer, in: self.window) { [weak card] in card.map(refresh) }
+        }
         card.onAction = { [weak self, weak card] key in
             guard let self, let card else { return }
             // (Round 2 2026-12-10) The Pop-up Windows row's buttons.
             if PopupSitePolicy.handleSiteSettingsAction(key, profile: tab.profile, url: pageURL) { refresh(card); return }
-            if key == "zoom" {
-                self.workspace.setPageZoom(1, for: pageURL, profileID: profileID)
-            } else if key == SitePermission.notifications.rawValue {
+            if key == SitePermission.notifications.rawValue {
                 // (M12e) Allow ↔ Block (from "Ask", Allow).
                 let decision = self.workspace.permissionDecision(.notifications, origin: origin, profileID: profileID)
                 self.workspace.setPermissionDecision(decision != true, for: .notifications, origin: origin, profileID: profileID)
-            } else if key == SitePermission.notifications.rawValue + ".reset" {
-                self.workspace.setPermissionDecision(nil, for: .notifications, origin: origin, profileID: profileID)
-            } else if let permission = SitePermission(rawValue: key) {
-                self.workspace.setPermissionDecision(nil, for: permission, origin: origin, profileID: profileID)
             }
             refresh(card)
         }
         refresh(card)
         presentCard(card, besides: rootView.sidebar.sitePermissionsButton)
+    }
+
+    /// How the store of `kind` names the site of a page.
+    private func origin(of kind: WebsiteAnswer.Kind, at url: URL) -> String {
+        (kind == .popups ? PrivacySiteSettings.siteKey(for: url) : Workspace.origin(of: url)) ?? ""
     }
 
     /// (M7) The database couldn't be opened normally at launch: say what happened (and that nothing is lost
@@ -2785,7 +2794,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 try body()
                 if clearsName { card.nameBox.field.stringValue = "" }
                 card.showError(nil)
-                card.setRows(self.profileRows())
+                card.setRows(self.profileRows(), keepsRename: !clearsName)
             } catch {
                 card.showError(error.localizedDescription)
             }
@@ -2956,7 +2965,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// Tools ▸ Passwords…, "Passwords" in the Command Bar: the current profile's saved logins (search, copy
     /// user name, copy password after "confirm it's you", delete) and its "never saved" sites. Incognito windows
     /// never save or fill: nothing opens.
-    func showPasswords(startingCheck: Bool = false) {
+    func showPasswords(startingCheck: Bool = false, atNeverSaved: Bool = false) {
         guard !isIncognito, let manager = AereAppController.shared.passwords else {
             refusedPasswordRequests += 1
             AereSound.beep()
@@ -2965,6 +2974,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         commandBar.dismiss()
         let profileID = currentSpace.profileID
         let card = PasswordsCard()
+        card.startsAtNeverSaved = atNeverSaved
         let reload: () -> Void = { [weak card, weak manager] in
             guard let manager else { return }
             Task { @MainActor [weak card] in
@@ -2977,20 +2987,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             card?.setStatus("Copied the user name for \(login.host).")
         }
         card.onCopyPassword = { [weak card, weak manager] login in
-            guard let card, let manager, !card.isAuthenticating else { return }
-            Task { @MainActor [weak card] in
-                guard let card else { return }
-                if !card.isUnlocked {
-                    card.isAuthenticating = true
-                    card.setStatus("Confirm it's you to copy the password…")
-                    let allowed = await manager.authenticate(reason: "copy the password for \(login.host)")
-                    card.isAuthenticating = false
-                    guard allowed else {
-                        card.setStatus("Couldn't confirm it's you, so nothing was copied.", isProblem: true)
-                        return
-                    }
-                    card.unlockedUntil = Date().addingTimeInterval(PasswordsCard.unlockDuration)
-                }
+            Task { @MainActor in
+                guard let card, let manager,
+                      await card.confirmUser(to: "copy the password", reason: "copy the password for \(login.host)",
+                                             refusal: "nothing was copied", with: manager) else { return }
                 if await manager.copyPassword(login, profileID: profileID) {
                     card.setStatus("Copied the password for \(login.host). It leaves the clipboard in a minute.")
                 } else {
@@ -2999,23 +2999,101 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 }
             }
         }
-        card.onDelete = { [weak card, weak manager] login in
-            guard let manager else { return }
+        card.onEdit = { [weak card, weak manager] login in
             Task { @MainActor in
-                await manager.delete(login, profileID: profileID)
-                card?.setStatus("Deleted the password for \(login.host).")
-                reload()
+                guard let card, let manager,
+                      await card.confirmUser(to: "edit the password", reason: "edit the password for \(login.host)",
+                                             refusal: "nothing was opened", with: manager) else { return }
+                card.beginEditing(login)
             }
         }
-        card.onRemoveException = { [weak card, weak manager] record in
-            manager?.removeException(profileID: profileID, origin: record.origin)
+        card.onSave = { [weak card, weak manager] site, username, password, login in
+            guard let card, let manager else { return .failure(.init(problem: .failed)) }
+            return await card.save(site: site, username: username, password: password, editing: login, profileID: profileID, with: manager)
+        }
+        card.onOpenSite = { [weak self] origin in
+            guard let self, let url = URL(string: origin) else { return }
+            self.dismissOverlay()
+            self.openTab(url: url)
+        }
+        // ×, ⌫, ⌘⌫ and the menu. Touch ID first, also when Undo follows (a product decision).
+        card.onDelete = { [weak self, weak card, weak manager] login in
+            Task { @MainActor in
+                guard let card, let manager,
+                      await card.confirmUser(to: "delete the password", reason: "delete the password for \(login.host)",
+                                             refusal: "nothing was deleted", with: manager) else { return }
+                self?.deletePassword(login, profileID: profileID)
+            }
+        }
+        card.onRemoveException = { [weak self, weak card, weak manager] record in
+            guard let self, let exception = manager?.removeException(profileID: profileID, origin: record.origin) else { return reload() }
+            let mark = manager?.cleared.mark ?? 0
             card?.setStatus("Aere will offer to save passwords for \(record.host) again.")
             reload()
+            self.showUndoToast("Removed \(record.host) from Never Saved") { [weak self, weak manager] in
+                guard let self, let manager, self.workspace.profile(profileID) != nil else { return false }
+                if manager.putBackException(exception, removedAt: mark) {
+                    self.reloadPasswordsCard()
+                } else {
+                    self.rootView.pageNotice.show(WebsiteAnswers.Refusal.clearedSince.message(record.host), kind: .info)
+                }
+                return true
+            }
         }
         presentCard(card, .centered, identifier: "aere.passwordsOverlay")
         // (Round 2) Command Bar "Check Passwords": the same as pressing the card's Check button.
         if startingCheck { card.checkClicked() }
         reload()
+    }
+
+    /// The Passwords card, if it is open (perhaps opened again since), lists the passwords anew.
+    private func reloadPasswordsCard() {
+        guard let card = rootView.overlay?.card as? PasswordsCard else { return }
+        card.setStatus("")
+        card.reloadLogins()
+    }
+
+    /// Deletes a saved password, with Undo (the caller has confirmed it's the user). Until the toast goes, the password is held
+    /// in memory, by the toast's Undo alone (`RemovedLogin`); the Keychain has it no more, so quitting meanwhile leaves it
+    /// deleted.
+    private func deletePassword(_ login: SavedLogin, profileID: UUID) {
+        guard let manager = AereAppController.shared.passwords else { return }
+        Task { @MainActor [weak self] in
+            let removed = await manager.take(login, profileID: profileID)
+            guard let self else { return }
+            self.reloadPasswordsCard()
+            let who = login.username.isEmpty ? login.host : "\(login.username) on \(login.host)"
+            guard let removed else {
+                // Gone already, or the Keychain won't give the password up: then there would be no Undo, so it asks.
+                guard await manager.logins(profileID: profileID).contains(where: { $0.id == login.id }) else { return }
+                (self.rootView.overlay?.card as? PasswordsCard)?.askToDelete(login) { [weak self] in
+                    Task { @MainActor in
+                        let isGone = await manager.delete(login, profileID: profileID)
+                        self?.reloadPasswordsCard()
+                        guard !isGone else { return }
+                        (self?.rootView.overlay?.card as? PasswordsCard)?.setStatus("Your Mac’s Keychain didn’t delete the password for \(who).", isProblem: true)
+                    }
+                }
+                return
+            }
+            self.offerUndo(of: removed, "Deleted the password for \(who)", who: who, profileID: profileID, manager: manager)
+        }
+    }
+
+    /// The Undo of a deleted password. When the Keychain refuses it, the password is still held and Undo is offered again, so
+    /// it isn't lost over a locked Keychain.
+    private func offerUndo(of removed: RemovedLogin, _ message: String, who: String, profileID: UUID, manager: PasswordManager) {
+        showUndoToastAsync(message) { [weak self, weak manager] in
+            guard let self, let manager, self.workspace.profile(profileID) != nil else { return false }
+            switch await manager.putBack(removed, profileID: profileID) {
+            case .done: self.reloadPasswordsCard()
+            case .taken: self.rootView.pageNotice.show("A newer password for \(who) is saved; it stays", kind: .info)
+            case .failed:
+                self.offerUndo(of: removed, "Your Mac’s Keychain didn’t take back the password for \(who). Try again", who: who,
+                               profileID: profileID, manager: manager)
+            }
+            return true
+        }
     }
 
     // MARK: Addresses (M12f)

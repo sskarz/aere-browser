@@ -8,7 +8,8 @@
 //  Edit, saves changes to it: Keyword / Name / URL with %s fields (`aere.siteSearchEditor.keywordField`,
 //  `.nameField`, `.urlField`), Add or Save (`aere.siteSearchEditor.save`), Cancel while editing
 //  (`aere.siteSearchEditor.cancel`); what's wrong shows in `aere.siteSearchEditor.message`. Restore Defaults
-//  (`aere.siteSearchEditor.restoreDefaults`) puts the shipped list back.
+//  (`aere.siteSearchEditor.restoreDefaults`) puts the shipped list back. (Managing things) Delete and Restore Defaults can be
+//  undone, and a row has the right-click menu and the keys (`KeyedItemView`).
 //
 
 import AppKit
@@ -16,7 +17,7 @@ import Foundation
 import SwiftUI
 
 /// One site: keyword chip, name, URL, Edit, Delete.
-final class SiteSearchRowView: ScribbleDrawnView {
+final class SiteSearchRowView: KeyedItemView {
     let engine: SiteSearchEngine
     let editButton: ScribbleNSButton
     let deleteButton: ScribbleNSButton
@@ -25,6 +26,8 @@ final class SiteSearchRowView: ScribbleDrawnView {
     private let urlLabel: NSTextField
 
     static let height: CGFloat = 48
+    /// Room for the focus line round the row.
+    static let inset: CGFloat = 6
 
     init(engine: SiteSearchEngine, target: AnyObject, edit: Selector, delete: Selector) {
         self.engine = engine
@@ -38,7 +41,8 @@ final class SiteSearchRowView: ScribbleDrawnView {
         nameLabel = ScribbleLabels.body(engine.name, size: 13, swatch: .ink, weight: .medium)
         urlLabel = ScribbleLabels.body(engine.template, size: 11, swatch: .inkSecondary)
         urlLabel.lineBreakMode = .byTruncatingMiddle
-        super.init(frame: .zero)
+        super.init(itemID: engine.id.uuidString)
+        deleteButton.removesAtOnce = true
         ScribbleLabels.identify(self, "aere.siteSearchEditor.row.\(engine.keyword)",
                                 label: "\(engine.keyword): \(engine.name)")
         setAccessibilityElement(true)
@@ -49,11 +53,9 @@ final class SiteSearchRowView: ScribbleDrawnView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    override var isFlipped: Bool { true }
-
     private var chipRect: NSRect {
         let width = min(96, ceil(keywordLabel.fittingSize.width) + 20)
-        return NSRect(x: 2, y: (bounds.height - 26) / 2, width: width, height: 26)
+        return NSRect(x: 2 + Self.inset, y: (bounds.height - 26) / 2, width: width, height: 26)
     }
 
     override func layout() {
@@ -63,11 +65,11 @@ final class SiteSearchRowView: ScribbleDrawnView {
         keywordLabel.frame = NSRect(x: chip.minX + 10, y: chip.midY - keywordHeight / 2, width: chip.width - 18,
                                     height: keywordHeight)
         let deleteWidth = deleteButton.intrinsicContentSize.width
-        deleteButton.frame = NSRect(x: bounds.width - deleteWidth, y: (bounds.height - 34) / 2, width: deleteWidth, height: 34)
+        deleteButton.frame = NSRect(x: bounds.width - Self.inset - deleteWidth, y: (bounds.height - 34) / 2, width: deleteWidth, height: 34)
         let editWidth = editButton.intrinsicContentSize.width
         editButton.frame = NSRect(x: deleteButton.frame.minX - 6 - editWidth, y: deleteButton.frame.minY, width: editWidth,
                                   height: 34)
-        let textX = max(chip.maxX + 12, 110)
+        let textX = max(chip.maxX + 12, 110 + Self.inset)
         let textWidth = max(0, editButton.frame.minX - 10 - textX)
         let nameHeight = nameLabel.fittingSize.height
         let urlHeight = urlLabel.fittingSize.height
@@ -87,7 +89,7 @@ final class SiteSearchRowView: ScribbleDrawnView {
     }
 }
 
-final class SiteSearchEditorView: ScribbleDrawnView, AereSettingsPage {
+final class SiteSearchEditorView: ScribbleDrawnView, AereSettingsPage, NSTextFieldDelegate {
     private let titleLabel = ScribbleLabels.title("Site Search", size: 22)
     private let hintLabel = ScribbleLabels.body("Type a keyword in the Command Bar, then press Tab to search that site.",
                                                 size: 12)
@@ -105,6 +107,14 @@ final class SiteSearchEditorView: ScribbleDrawnView, AereSettingsPage {
     let banner = ScribbleBanner(identifier: "aere.siteSearchEditor.message")
     /// The site being edited (nil: the form adds one).
     private(set) var editingID: UUID?
+    private let keyed = KeyedItemList(markIdentifier: "aere.siteSearchEditor.focusMark")
+    /// The form as Edit filled it in, and what was being typed for a new site before: that comes back afterwards.
+    private var filled: [String] = []
+    private var draft: [String] = []
+    private var form: [String] {
+        get { [keywordBox, nameBox, urlBox].map(\.field.stringValue) }
+        set { for (box, text) in zip([keywordBox, nameBox, urlBox], newValue) { box.field.stringValue = text } }
+    }
     private var observers: [NSObjectProtocol] = []
 
     override init(frame frameRect: NSRect) {
@@ -130,6 +140,7 @@ final class SiteSearchEditorView: ScribbleDrawnView, AereSettingsPage {
             box.field.cell?.sendsActionOnEndEditing = false
             box.field.target = self
             box.field.action = #selector(saveAction)
+            box.field.delegate = self
         }
         [titleLabel, hintLabel, restoreButton!, scrollView, formTitle, keywordBox, nameBox, urlBox, saveButton!,
          cancelButton!, banner].forEach(addSubview)
@@ -154,14 +165,26 @@ final class SiteSearchEditorView: ScribbleDrawnView, AereSettingsPage {
     func refresh() {
         let engines = AereSettings.shared.siteSearch.engines
         if rows.map(\.engine) != engines {
-            rows.forEach { $0.removeFromSuperview() }
-            rows = engines.map {
-                SiteSearchRowView(engine: $0, target: self, edit: #selector(editAction(_:)), delete: #selector(deleteAction(_:)))
+            keyed.update {
+                rows.forEach { $0.removeFromSuperview() }
+                rows = engines.map(makeRow)
+                rows.forEach(document.addSubview)
+                return rows
             }
-            rows.forEach(document.addSubview)
         }
         if let editingID, AereSettings.shared.siteSearch.engine(id: editingID) == nil { endEditing() }
         needsLayout = true
+    }
+
+    private func makeRow(_ engine: SiteSearchEngine) -> SiteSearchRowView {
+        let row = SiteSearchRowView(engine: engine, target: self, edit: #selector(editAction(_:)), delete: #selector(deleteAction(_:)))
+        row.onOpen = { [weak self] in self?.beginEditing(engine.id) }
+        row.onDelete = { [weak self] in self?.delete(engine.id) }
+        row.itemMenu = { [weak self] in
+            ItemMenu(own: [.action(.init("Edit…", "aere.menu.siteSearch.edit") { self?.beginEditing(engine.id) })],
+                     delete: [.init("Delete", "aere.menu.siteSearch.delete") { self?.delete(engine.id) }])
+        }
+        return row
     }
 
     // MARK: Actions
@@ -174,18 +197,39 @@ final class SiteSearchEditorView: ScribbleDrawnView, AereSettingsPage {
             needsLayout = true
             return
         }
+        let id = editingID
+        if id == nil { draft = [] }
         endEditing()
+        refresh()
+        id.map { _ = keyed.focus($0.uuidString) }
     }
 
-    @objc private func cancelAction() { endEditing() }
+    @objc private func cancelAction() {
+        let id = editingID
+        endEditing()
+        id.map { _ = keyed.focus($0.uuidString) }
+    }
 
     @objc private func editAction(_ sender: ScribbleNSButton) {
         guard let row = rows.first(where: { $0.editButton === sender }) else { return }
-        editingID = row.engine.id
-        keywordBox.field.stringValue = row.engine.keyword
-        nameBox.field.stringValue = row.engine.name
-        urlBox.field.stringValue = row.engine.template
-        formTitle.stringValue = "Edit \(row.engine.name)"
+        beginEditing(row.engine.id)
+    }
+
+    /// Puts the site in the form.
+    private func beginEditing(_ id: UUID) {
+        guard let engine = AereSettings.shared.siteSearch.engine(id: id) else { return }
+        if editingID != nil, editingID != id, form != filled {
+            banner.message = "Save or cancel your changes first."
+            needsLayout = true
+            return
+        }
+        defer { window?.makeFirstResponder(keywordBox.field) }
+        guard editingID != id else { return }
+        if editingID == nil { draft = form }
+        editingID = id
+        filled = [engine.keyword, engine.name, engine.template]
+        form = filled
+        formTitle.stringValue = "Edit \(engine.name)"
         saveButton.title = "Save"
         saveButton.setAccessibilityLabel("Save")
         cancelButton.isHidden = false
@@ -195,17 +239,35 @@ final class SiteSearchEditorView: ScribbleDrawnView, AereSettingsPage {
 
     @objc private func deleteAction(_ sender: ScribbleNSButton) {
         guard let row = rows.first(where: { $0.deleteButton === sender }) else { return }
-        AereSettings.shared.siteSearch.remove(id: row.engine.id)
+        delete(row.engine.id)
+    }
+
+    /// At once, with Undo.
+    private func delete(_ id: UUID) {
+        let searches = AereSettings.shared.siteSearch
+        guard let engine = searches.remove(id: id) else { return refresh() }
+        ItemUndoToast.show("Deleted the search keyword “\(engine.keyword)”", in: window,
+                           failure: "“\(engine.keyword)” belongs to another site now, so it stays deleted") { searches.putBack(engine) }
     }
 
     @objc private func restoreAction() {
-        AereSettings.shared.siteSearch.restoreDefaults()
-        endEditing()
+        let searches = AereSettings.shared.siteSearch
+        guard let old = searches.restoreDefaults() else { return }
+        ItemUndoToast.show("Put the default keywords back", in: window,
+                           failure: "The keywords were changed since, so they stay as they are") { searches.undoRestoreDefaults(old) }
+    }
+
+    /// (2026-12-16) Esc in the form while a site is being edited does what Cancel does. (A new site being typed stays as it is.)
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard commandSelector == #selector(NSResponder.cancelOperation(_:)), editingID != nil else { return false }
+        cancelAction()
+        return true
     }
 
     private func endEditing() {
         editingID = nil
-        for box in [keywordBox, nameBox, urlBox] { box.field.stringValue = "" }
+        form = draft.isEmpty ? ["", "", ""] : draft
+        draft = []
         formTitle.stringValue = "Add a site"
         saveButton.title = "Add"
         saveButton.setAccessibilityLabel("Add")
@@ -239,7 +301,7 @@ final class SiteSearchEditorView: ScribbleDrawnView, AereSettingsPage {
         let rowWidth = scrollView.contentSize.width - 18
         var rowY: CGFloat = 4
         for row in rows {
-            row.frame = NSRect(x: 6, y: rowY, width: rowWidth, height: SiteSearchRowView.height)
+            row.frame = NSRect(x: 6 - SiteSearchRowView.inset, y: rowY, width: rowWidth + 2 * SiteSearchRowView.inset, height: SiteSearchRowView.height)
             rowY += SiteSearchRowView.height
         }
         document.frame = NSRect(x: 0, y: 0, width: scrollView.contentSize.width, height: rowY + 6)

@@ -10,7 +10,7 @@
 //      `WebKitTab.pageMenuDecorator` (`ReadingListFeature.install()`);
 //    • `ReadingList.perform(in:)` for the Command Bar and menus (the Peek page when a Peek is open, else the focused
 //      tab), `ReadingList.add(tabID:in:)` for a sidebar row's menu;
-//    • `open`, `setRead`, `showSavedCopy` and `BrowserWindowController.removeFromReadingList` (Undo, then `delete`) from
+//    • `open`, `setRead`, `showSavedCopy` and `BrowserWindowController.removeFromReadingList` (`remove`: Undo, then `delete`) from
 //      the Library's Reading List.
 //
 //  What an add keeps (per profile, `reading_list`, schema v25): the page's address (http(s) only; user name and
@@ -79,8 +79,9 @@ enum ReadingList {
 
     // MARK: Test bookkeeping
 
-    /// Adds still running ("<profile>|<address>"): a second add of the same page while one runs is ignored.
-    private(set) static var addsInFlight: Set<String> = []
+    /// Adds still running ("<profile>|<address>"): a second add of the same page while one runs is ignored. Deleting the page
+    /// ends the one running, so the next add is its own.
+    private(set) static var addsInFlight: [String: UUID] = [:]
     /// Adds that stored a row, and adds refused (private window, not a web page, no page).
     private(set) static var addCount = 0
     private(set) static var refusedCount = 0
@@ -95,7 +96,7 @@ enum ReadingList {
         maxTotalBytes = defaultMaxTotalBytes
         for watch in watches.values { watch.cancel() }
         watches = [:]
-        addsInFlight = []
+        addsInFlight = [:]
         addCount = 0
         refusedCount = 0
         lastAdded = nil
@@ -104,11 +105,16 @@ enum ReadingList {
         for watcher in watchers.values { watcher.workspace?.removeObserver(watcher) }
         watchers = [:]
         sweptRoots = []
+        workspaceForTests = nil
+        removing = [:]
     }
 
     // MARK: Store and files
 
-    static var store: AereStore? { AereAppController.shared.workspace?.store }
+    /// The unit tests' own one.
+    static var workspaceForTests: Workspace?
+    private static var workspace: Workspace? { workspaceForTests ?? AereAppController.shared.workspace }
+    static var store: AereStore? { workspace?.store }
 
     private static var archiveStore: ReadingListArchiveStore?
     /// The saved copies of this launch (or test session): `<storage root>/ReadingList/`.
@@ -175,58 +181,80 @@ enum ReadingList {
     }
 
     @discardableResult
-    static func add(url rawURL: URL?, title rawTitle: String, profileID: UUID, tab: WebKitTab?,
-                    in window: BrowserWindowController?) async -> ReadingListRecord? {
+    static func add(url: URL?, title: String, profileID: UUID, tab: WebKitTab?, in window: BrowserWindowController?) async -> ReadingListRecord? {
+        await add(url: url, title: title, profileID: profileID, in: window) { url in
+            guard let tab, isFinished(tab, showing: url) else { return nil }
+            let text = await tab.extractAIPageText()
+            let title = PageText.singleLine(tab.state.title).isEmpty ? nil : tab.state.title
+            return PageCopy(title: title, excerpt: text.map { ReadingListText.excerpt(from: $0.text, title: $0.title) }, archive: await webArchive(of: tab))
+        }
+    }
+
+    /// What a page that has finished loading adds to its address.
+    struct PageCopy {
+        var title: String?
+        var excerpt: String?
+        var archive: Data?
+    }
+
+    /// `page`: the copy of the page at the address that is stored, nil when it isn't on screen.
+    @discardableResult
+    static func add(url rawURL: URL?, title rawTitle: String, profileID: UUID, in window: BrowserWindowController?,
+                    page: (URL) async -> PageCopy?) async -> ReadingListRecord? {
         guard let store else { return nil }
         guard let url = ReadingListText.storableURL(rawURL) else {
             refuse("Only web pages can be added to the Reading List.", in: window)
             return nil
         }
         if let workspace = window?.workspace { attach(workspace) }
-        let key = "\(profileID.uuidString)|\(url.absoluteString)"
-        guard !addsInFlight.contains(key) else { return nil }
-        addsInFlight.insert(key)
-        defer { addsInFlight.remove(key) }
-
-        let existing = await store.readingListItem(profileID: profileID, url: url.absoluteString)
-        let id = existing?.id ?? UUID()
-        // Removed a moment ago, with its Undo still up: it is wanted again.
-        if existing != nil, AereAppController.shared.workspace?.deletions.cancel(id) == true {
+        let key = key(profileID, url.absoluteString)
+        // Removed a moment ago, with its Undo still up: it is wanted again. Before anything waits, or the Undo could end
+        // meanwhile and take the page and its saved copy; also when an add of it is still running.
+        if let id = removing.removeValue(forKey: key), workspace?.deletions.cancel(id) == true {
             for browser in AereAppController.shared.browserControllers {
                 browser.undoToasts.filter { $0.itemID == id }.forEach { $0.removeFromSuperview() }
                 browser.libraryCard?.putBack([id])
             }
         }
+        // It is wanted whatever becomes of the tab it was opened in ("Remove items after reading"). Offline that tab still shows the
+        // saved copy.
+        for watch in watches.values where Self.key(watch.record.profileID, watch.record.url) == key { watch.keepsPage = true }
+        guard addsInFlight[key] == nil else { return nil }
+        let run = UUID()
+        addsInFlight[key] = run
+        defer { if addsInFlight[key] == run { addsInFlight[key] = nil } }
+
+        let existing = await store.readingListItem(profileID: profileID, url: url.absoluteString)
+        let id = existing?.id ?? UUID()
         var title = ReadingListText.title(rawTitle, url: url)
         var excerpt = existing?.excerpt ?? ""
-        var archive: Data?
-        if let tab, isFinished(tab, showing: url) {
-            if let text = await tab.extractAIPageText() {
-                excerpt = ReadingListText.excerpt(from: text.text, title: text.title)
-            }
-            if PageText.singleLine(tab.state.title).isEmpty == false { title = ReadingListText.title(tab.state.title, url: url) }
-            archive = await webArchive(of: tab)
-        }
+        let copy = await page(url)
+        if let text = copy?.excerpt { excerpt = text }
+        if let shown = copy?.title { title = ReadingListText.title(shown, url: url) }
+        let archive = copy?.archive
 
         var archivePath = existing?.archivePath
         var tooBig = false
         if let archive {
             // Deleted while the copy was being taken (QA #1368): don't write a file nobody lists, don't bring it back.
             if existing != nil, await store.readingListItem(id: id) == nil { return nil }
+            guard addsInFlight[key] == run else { return nil }
             let result = await archives.write(archive, profileID: profileID, id: id, maxItemBytes: maxItemBytes,
                                               maxTotalBytes: maxTotalBytes)
             archivePath = result.kept ? ReadingListArchiveStore.relativePath(profileID: profileID, id: id) : nil
             tooBig = !result.kept
             store.clearReadingListArchives(ids: result.dropped)
-            // Deleted during the write: the file just written belongs to no row.
-            if existing != nil, await store.readingListItem(id: id) == nil {
-                archives.delete(profileID: profileID, id: id)
-                return nil
-            }
+        }
+        // Deleted during the write: the file just written belongs to no row.
+        let isDeleted = if archive != nil, existing != nil { await store.readingListItem(id: id) == nil } else { false }
+        guard addsInFlight[key] == run, !isDeleted else {
+            if archive != nil { archives.delete(profileID: profileID, id: id) }
+            return nil
         }
         let record = ReadingListRecord(id: id, profileID: profileID, url: url.absoluteString, title: title, excerpt: excerpt,
                                        addedAt: Date(), readAt: nil, archivePath: archivePath)
         store.saveReadingListItem(record)
+        for watch in watches.values where watch.record.id == id { watch.record = record }
         addCount += 1
         lastAdded = record
         var message = existing == nil ? "Added to Reading List" : "Moved to the top of your Reading List"
@@ -261,9 +289,25 @@ enum ReadingList {
         listsDidChange()
     }
 
+    private static func key(_ profileID: UUID, _ address: String) -> String { "\(profileID.uuidString)|\(address)" }
+
+    /// The last removal of each page (`key`), for an add that comes before its Undo is over.
+    private static var removing: [String: UUID] = [:]
+
+    /// Off the list, with an Undo in `window` (`workspace.deletions`); deleted when that is over.
+    static func remove(_ record: ReadingListRecord, from workspace: Workspace, in window: NSWindow?) {
+        let key = key(record.profileID, record.url)
+        removing[key] = record.id
+        workspace.deletions.begin([record.id], in: window) { _ in
+            removing[key] = nil
+            delete(record)
+        }
+    }
+
     /// Deletes an item and its saved copy.
     static func delete(_ record: ReadingListRecord) {
-        AereAppController.shared.workspace?.deletions.cancel(record.id)
+        workspace?.deletions.cancel(record.id)
+        addsInFlight[key(record.profileID, record.url)] = nil
         store?.deleteReadingListItem(id: record.id)
         archives.delete(profileID: record.profileID, id: record.id)
         for (tabID, watch) in watches where watch.record.id == record.id {
@@ -302,7 +346,7 @@ enum ReadingList {
         } else {
             tab = window.openTab(url: url)
         }
-        if let tab { watch(tab, record: record, in: window) }
+        if let tab { watch(tab, record: record, of: window.workspace, in: window) }
         listsDidChange()
     }
 
@@ -358,9 +402,9 @@ enum ReadingList {
 
     private(set) static var watches: [UUID: ReadingListWatch] = [:]
 
-    private static func watch(_ tab: BrowserTabHandle, record: ReadingListRecord, in window: BrowserWindowController) {
+    static func watch(_ tab: BrowserTabHandle, record: ReadingListRecord, of workspace: Workspace, in window: BrowserWindowController?) {
         watches[tab.id]?.cancel()
-        let watch = ReadingListWatch(tab: tab, record: record, window: window)
+        let watch = ReadingListWatch(tab: tab, record: record, workspace: workspace, window: window)
         watches[tab.id] = watch
         watch.start()
     }
@@ -390,7 +434,7 @@ enum ReadingList {
     fileprivate static func watchEnded(_ watch: ReadingListWatch, read: Bool) {
         watches[watch.tabID] = nil
         watch.cancel()
-        guard read, AereSettings.shared.readingListRemovesAfterReading else { return }
+        guard read, !watch.keepsPage, AereSettings.shared.readingListRemovesAfterReading else { return }
         removedAfterReading.append(watch.record.id)
         delete(watch.record)
     }
@@ -439,8 +483,9 @@ enum ReadingList {
         }
     }
 
-    /// (Request to the Lead) `Workspace.deleteProfile` can call this directly.
+    /// From `Workspace.deleteProfile`. An add that still runs stores nothing.
     static func profileWasDeleted(_ id: UUID) {
+        addsInFlight = addsInFlight.filter { !$0.key.hasPrefix("\(id.uuidString)|") }
         archives.removeProfile(id)
     }
 }
@@ -449,7 +494,10 @@ enum ReadingList {
 @MainActor
 final class ReadingListWatch {
     let tabID: UUID
-    let record: ReadingListRecord
+    /// As it was opened, or added again since.
+    var record: ReadingListRecord
+    /// Added again since: it stays on the list when this ends.
+    var keepsPage = false
     weak var window: BrowserWindowController?
     weak var workspace: Workspace?
     private weak var tab: BrowserTabHandle?
@@ -458,11 +506,11 @@ final class ReadingListWatch {
     private(set) var reachedPage = false
     var viewerShown = false
 
-    init(tab: BrowserTabHandle, record: ReadingListRecord, window: BrowserWindowController) {
+    init(tab: BrowserTabHandle, record: ReadingListRecord, workspace: Workspace, window: BrowserWindowController?) {
         tabID = tab.id
         self.record = record
         self.window = window
-        workspace = window.workspace
+        self.workspace = workspace
         self.tab = tab
     }
 

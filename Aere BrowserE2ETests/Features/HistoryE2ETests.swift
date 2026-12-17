@@ -1253,7 +1253,7 @@ final class HistoryE2ETests: AereE2ETestCase {
         forget.performClick(nil)
         let ask = try XCTUnwrap(ItemDeleteConfirm.last)
         XCTAssertTrue(ask.questionLabel.stringValue.hasPrefix("Forget 127.0.0.1? Its history, cookies"), ask.questionLabel.stringValue)
-        XCTAssertTrue(ask.questionLabel.stringValue.contains("notifications, pop-ups"), ask.questionLabel.stringValue)
+        XCTAssertTrue(ask.questionLabel.stringValue.contains("like notifications, camera, pop-ups"), ask.questionLabel.stringValue)
         XCTAssertNotNil(driver.findView(identifier: "aere.sitePermissionsCard", in: window))
         let unchanged = await store.historyCount(profileID: profileID)
         XCTAssertEqual(unchanged, 4, "Nothing is forgotten before Forget is pressed")
@@ -1353,7 +1353,7 @@ final class HistoryE2ETests: AereE2ETestCase {
             ("news.bbc.co.uk", "bbc.co.uk"), ("bbc.co.uk", "bbc.co.uk"), ("co.uk", "co.uk"), ("a.b.com.au", "b.com.au"),
             ("", ""), (".", ""), ("..", ""), ("localhost.", "localhost"), ("LOCALHOST", "localhost"),
             ("192.168.0.1", "192.168.0.1"), ("[fe80::1]", "fe80::1"), ("::1", "::1"), ("[::FFFF:127.0.0.1]", "::ffff:127.0.0.1"),
-            ("a..example.com", "example.com"),
+            ("a..example.com", "example.com"), ("alice.github.io", "alice.github.io"), ("www.alice.github.io", "alice.github.io"),
         ]
         for (host, site) in cases {
             XCTAssertEqual(Workspace.site(ofHost: host), site, "site(ofHost: \(host.debugDescription))")
@@ -1365,9 +1365,8 @@ final class HistoryE2ETests: AereE2ETestCase {
             ("http://evil.net/example.com", "example.com", false), ("http://user:example.com@evil.net/", "example.com", false),
             ("http://[::1]:80/", "::1", true), ("http://127.0.0.1/", "127.0.0.1", true),
             ("http://27.0.0.1/", "127.0.0.1", false), ("file:///example.com", "example.com", false),
+            ("https://bob.github.io/", "alice.github.io", false), ("https://bob.github.io/", "github.io", false),
         ]
-        // Documented limit (not the Public Suffix List): a github.io page is forgotten as the whole github.io.
-        print("M12A-QA site(ofHost: alice.github.io) = \(Workspace.site(ofHost: "alice.github.io")), bob.github.io within it: \(AereStore.host(of: URL(string: "https://bob.github.io/")!, isWithin: Workspace.site(ofHost: "alice.github.io")))")
         for (url, site, expected) in within {
             XCTAssertEqual(AereStore.host(of: URL(string: url)!, isWithin: site), expected, "\(url) within \(site)")
         }

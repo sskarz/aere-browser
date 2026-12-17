@@ -362,7 +362,7 @@ extension BrowserWindowController {
 
     /// "Remove from Reading List" (the row, and its saved copy when the Undo is over).
     func removeFromReadingList(_ record: ReadingListRecord) {
-        workspace.deletions.begin([record.id], in: window) { _ in ReadingList.delete(record) }
+        ReadingList.remove(record, from: workspace, in: window)
         let title = record.title.isEmpty ? record.host : record.title
         offerLibraryUndo([record.id], message: "Removed “\(title.count > 60 ? "\(title.prefix(60))…" : title)” from Reading List")
     }
@@ -507,11 +507,13 @@ extension BrowserWindowController {
         }
         actions.clearArchive = { [weak self, weak card] in
             guard let self, let card else { return }
-            // (LIB-1) Only what the link says: put-away Notes and Sketchbooks stay (they are deleted one at a time).
-            let ids = card.content.archived.filter { $0.record.kind == "tab" }.map(\.id)
-            guard !ids.isEmpty else { return }
-            self.workspace.deletions.beginTabsPutAway(ids, in: self.window)
-            self.offerLibraryUndo(ids, message: "Cleared the tabs you put away")
+            // (LIB-1) Only what the link says: put-away Notes and Sketchbooks stay (they are deleted one at a time). All the tabs
+            // of the profile the drawer shows, also one put away since it read its lists.
+            let profileID = card.content.archived.first?.record.profileID ?? self.currentSpace.profileID
+            Task {
+                let ids = await self.workspace.clearTabsPutAway(for: profileID, in: self.window) { !self.isClosingWindow }
+                if !ids.isEmpty { self.offerLibraryUndo(ids, message: "Cleared the tabs you put away") }
+            }
         }
         actions.deleteArchived = { [weak self] entry in
             guard let self else { return }

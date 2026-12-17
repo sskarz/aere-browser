@@ -36,6 +36,19 @@ struct LiveFolderBackup: Equatable {
     var items: [LiveFolderItemRecord]
     /// The feed's rows in it, with each tab's back/forward list.
     var rows: [SidebarItemRecord]
+
+    /// The feed (its address, and the one its rows came from while a new address hasn't answered) and which of its items were
+    /// closed (hashes), without its rows: no titles, nothing about which were read, no tab's back/forward list. The folder asks
+    /// its feed for new ones.
+    var withoutPages: LiveFolderBackup {
+        var left = self
+        left.items = []
+        left.rows = []
+        left.folder.etag = nil  // ("nothing new" would leave it empty)
+        left.folder.lastModified = nil
+        left.folder.lastRefreshAt = nil
+        return left
+    }
 }
 
 /// What the sidebar and the context menu show about a folder.

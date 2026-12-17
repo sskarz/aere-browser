@@ -166,7 +166,7 @@ extension NotesE2ETests {
             browser.selectTab(id: doomed); key("w", in: window)
             XCTAssertEqual(browser.closedItems.count, 3)
             // The drawer is cleared: both archived notes are gone for good.
-            workspace.clearArchive(for: browser.currentSpace.profileID)
+            await workspace.deleteEverythingPutAway(in: browser.currentSpace.profileID)
             let cleared = await waitUntilAsync(timeout: 5) { await workspace.archivedTabs(for: browser.currentSpace.profileID).isEmpty }
             XCTAssertTrue(cleared)
             key("t", [.command, .shift], in: window)

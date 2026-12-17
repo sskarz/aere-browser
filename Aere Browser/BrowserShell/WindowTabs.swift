@@ -52,6 +52,7 @@ final class WindowTabs {
             if wakesSelection { selectedTab?.wake() } else { waitsToWake = true }
         }
         workspace.setLastSpace(currentSpaceID)
+        workspace.register(self)
     }
 
     // MARK: Selection
@@ -221,15 +222,43 @@ final class WindowTabs {
     /// the archive comes back in the Space in front, or, when that is another profile's, in the first Space of its own (the
     /// host says which). It never changes profile. False: it can't come back.
     func undoDelete(_ deleted: DeletedItem) async -> Bool {
+        // Clearing beats Undo. (Unless it was back before.)
+        guard let deleted = workspace.afterClearing(deleted) else { return workspace.items[deleted.id] != nil }
         if await workspace.restoreDeleted(deleted) != nil || workspace.items[deleted.id] != nil { return true }
         // The other of Undo and ⇧⌘T is putting it back right now.
         if workspace.isRestoring(deleted.id) { return true }
-        guard let row = deleted.rows.first, row.archived else { return false }
+        guard let row = deleted.rows.first, row.archived, workspace.afterClearing(deleted) != nil else { return false }
         let own = row.record.profileID
         guard let space = currentSpace.profileID == own ? currentSpace : workspace.visibleSpaces.first(where: { $0.profileID == own }),
-              await workspace.restoreArchived(deleted.id, into: space) != nil else { return false }
+              // (Clearing beats Undo, also while the database was read, above and here.)
+              await workspace.restoreArchived(deleted.id, into: space, unlessCleared: { workspace.afterClearing(deleted) == nil }) != nil
+        else { return false }
         if space.id != currentSpaceID { host?.windowTabs(self, putBack: deleted.id, in: space) }
         return true
+    }
+
+    /// What to say after an Undo that the clearing of the history beat, all of it or (`isBack`) only the pages. Nil: it didn't.
+    func clearedNote(on deleted: DeletedItem, isBack: Bool) async -> String? {
+        let left = workspace.afterClearing(deleted), tabs = deleted.rows.filter { $0.record.kind == .tab }
+        guard left != deleted, isBack == (left != nil), !isBack || !tabs.isEmpty else { return nil }
+        var arePutAway = false
+        for row in tabs where row.archived && !arePutAway && !workspace.deletions.isPending(row.record.id) {
+            arePutAway = await workspace.store?.archivedDate(row.record.id) != nil
+        }
+        let place = tabsPutAway(of: deleted)
+        guard deleted.kind == .folder else {
+            return "The history was cleared, so “\(deleted.title)” stays " + (arePutAway ? "in \(place)." : "deleted.")
+        }
+        return (isBack ? "“\(deleted.title)” is back without its tabs: the history was cleared."
+                       : "The history was cleared, so “\(deleted.title)” stays deleted.")
+            + (arePutAway ? " Its pinned tabs are in \(place)." : "")
+    }
+
+    /// Where the Library lists it. Tabs put away shows the profile in front; another one's is named.
+    func tabsPutAway(of deleted: DeletedItem) -> String {
+        guard let own = deleted.rows.first?.record.profileID, own != currentSpace.profileID, let name = workspace.profile(own)?.name
+        else { return "Tabs put away" }
+        return "Tabs put away of the profile “\(name)”"
     }
 
     /// (M15a) Another window took this item (a sidebar drag between windows): selects its neighbour here. False when it
@@ -319,27 +348,40 @@ final class WindowTabs {
         let profileID = currentSpace.profileID
         guard let entry = popClosed(profileID) else { return }
         host?.windowTabsClosedItemsDidChange(self)
+        let mark = workspace.cleared.mark
         let previous = reopenChain
         reopenChain = Task { [weak self] in
             await previous?.value
             guard let self else { return }
-            var next: ClosedItem? = entry
-            while let current = next {
-                if await self.reopen(current, profileID: profileID) { break }
-                next = self.popClosed(profileID)
+            // (Cleared while it waited for the one before it, or for the database.) Each entry is asked with the mark of when it
+            // left the list: one taken later may have been closed after a clear that came meanwhile, and that clear isn't its.
+            var next: (entry: ClosedItemsStack.Entry, mark: Int)? = (entry, mark)
+            while let (entry, mark) = next {
+                let isCleared = { self.workspace.cleared.hasClearedHistory(closed: entry.closedAt, profileID: entry.profileID ?? profileID, after: mark) }
+                if let item = isCleared() ? entry.item.withoutPages : entry.item,
+                   await self.reopen(item, profileID: profileID, isCleared: isCleared) { break }
+                next = self.popClosed(profileID).map { ($0, self.workspace.cleared.mark) }
             }
             self.host?.windowTabsClosedItemsDidChange(self)
         }
     }
 
-    private func popClosed(_ profileID: UUID) -> ClosedItem? {
-        closedItems.pop(profileID: profileID) { item in
-            switch item {
-            case .deleted(let deleted): deleted.rows.first?.record.spaceID.flatMap { self.workspace.space($0)?.profileID }
-            case .pinnedEasel(let id), .pinnedNote(let id): self.workspace.items[id]?.profileID
-            case .tab, .archivedTab, .archivedEasel, .archivedNote: nil
-            }
+    private func popClosed(_ profileID: UUID) -> ClosedItemsStack.Entry? {
+        closedItems.pop(profileID: profileID, currentProfile: currentProfile)
+    }
+
+    private func currentProfile(of item: ClosedItem) -> UUID? {
+        switch item {
+        case .deleted(let deleted): workspace.currentProfile(of: deleted)
+        case .pinnedEasel(let id), .pinnedNote(let id): workspace.items[id]?.profileID
+        case .tab, .archivedTab, .archivedEasel, .archivedNote: nil
         }
+    }
+
+    /// Clear Browsing Data with the history (`Workspace.clearBrowsingData`). Notes and Sketchbooks can still be reopened.
+    func clearClosedPages(of profileID: UUID, since: Date?) {
+        closedItems.clear(profileID: profileID, since: since)
+        host?.windowTabsClosedItemsDidChange(self)
     }
 
     private var reopenChain: Task<Void, Never>?
@@ -349,7 +391,7 @@ final class WindowTabs {
 
     /// Brings one closed item back; false when it can't (the caller tries the next entry). The case to extend for a
     /// new kind of item (see `ClosedItem`).
-    private func reopen(_ item: ClosedItem, profileID: UUID) async -> Bool {
+    private func reopen(_ item: ClosedItem, profileID: UUID, isCleared: () -> Bool) async -> Bool {
         switch item {
         case .tab(let url, let spot, let history, let name):
             // (Playtest review) The Space in front may have changed since the entry was taken: its back / forward list
@@ -360,7 +402,7 @@ final class WindowTabs {
             show(tab.id)
             return true
         case .archivedTab(let id, let spot):
-            return await restoreClosed(id) { await self.workspace.restoreArchived(id, into: $0, at: spot) }
+            return await restoreClosed(id) { await self.workspace.restoreArchived(id, into: $0, at: spot, unlessCleared: isCleared) }
         case .archivedEasel(let id):
             return await restoreClosed(id) { await self.workspace.restoreArchived(id, into: $0) }
         case .archivedNote(let id):

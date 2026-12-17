@@ -41,6 +41,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// them on (the network copies a request's headers to its redirect), so the first redirect is loaded again without
     /// them; then this is cleared. Only the first page gets an app's headers.
     private var firstLoadHeaderNames: Set<String> = []
+    /// (Managing things) What this document was allowed to use, by the origin that asked (the page's, or a frame's).
+    private(set) var grantedOrigins: [SitePermission: Set<String>] = [:]
     /// The link under the last right-click (reported by AerePageScript), for "Open Link in Peek".
     private(set) var contextLinkURL: URL?
     /// (M16d) The link the pointer is over (from WebKit's native hover callback), for modifier-key changes.
@@ -1083,7 +1085,11 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// remembered allow for everything asked grants at once, otherwise the tab shows its permission card and
     /// the answer is remembered for the origin.
     func handlePermissionRequest(_ permissions: [SitePermission], origin: String, displayHost: String,
-                                 decisionHandler: @escaping @MainActor (Bool) -> Void) {
+                                 decisionHandler answer: @escaping @MainActor (Bool) -> Void) {
+        let decisionHandler: @MainActor (Bool) -> Void = { [weak self] granted in
+            if granted { for permission in permissions { self?.grantedOrigins[permission, default: []].insert(origin) } }
+            answer(granted)
+        }
         let remembered = permissions.map { host?.tab(self, rememberedDecisionFor: $0, origin: origin) }
         if remembered.contains(where: { $0 == false }) { return decisionHandler(false) }
         if !permissions.isEmpty, remembered.allSatisfy({ $0 == true }) { return decisionHandler(true) }
@@ -1101,6 +1107,20 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             decisionHandler(ok)
         }
         present(prompt)
+    }
+
+    /// (Managing things) The camera or the microphone was taken back for `origin` (the page's, or a frame's in it): WebKit
+    /// ends the page's recording and forgets that it was allowed, so the page has to ask again. No reload needed.
+    /// WebKit has one camera and one microphone state for the whole tab: when a frame's origin is taken back, the page and the
+    /// other frames stop too (and may ask again).
+    func withdraw(_ permission: SitePermission, origin: String) {
+        guard let webView, grantedOrigins[permission]?.contains(origin) == true || Workspace.origin(of: webView.url) == origin else { return }
+        switch permission {
+        case .camera: webView.setCameraCaptureState(.none)
+        case .microphone: webView.setMicrophoneCaptureState(.none)
+        default: return
+        }
+        grantedOrigins[permission]?.remove(origin)
     }
 
     // MARK: Website notifications (M12e)
@@ -1848,6 +1868,7 @@ extension WebKitTab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         // (Sign-in Slip) The headed first page committed without a redirect: nothing left to strip.
         firstLoadHeaderNames = []
+        grantedOrigins = [:]
         state.navigationFailure = nil
         if isRestoringSession { restoreDidCommit = true }
         // (Pages 2026-12-13) A sign-in sheet still up belongs to a load that is over; a host whose certificate the

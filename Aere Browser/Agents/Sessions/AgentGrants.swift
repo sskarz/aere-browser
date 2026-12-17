@@ -158,6 +158,22 @@ final class AgentGrants {
         return origins.filter { !AgentOrigin.isReserved($0) }.sorted()
     }
 
+    /// Forget This Site: every grant about the site, stored ones and those of the running sessions, whose next call there asks
+    /// again.
+    func forgetSite(_ site: String, profileID: UUID, agentProfileID: UUID?, sessions: [any AgentSessionContext]) {
+        for grant in folder.values.flatMap(\.values)
+        where AgentOrigin.isForgotten(key: grant.origin, heldIn: grant.profileID, site: site, profileID: profileID,
+                                         agentProfileID: agentProfileID) {
+            removeFolderGrant(origin: grant.origin, profileID: grant.profileID)
+        }
+        for session in sessions {
+            sessionEntries[session.id] = sessionEntries[session.id]?.filter { origin, _ in
+                !AgentOrigin.isForgotten(key: origin, heldIn: session.profileID, site: site, profileID: profileID,
+                                         agentProfileID: agentProfileID)
+            }
+        }
+    }
+
     func taskDidEnd(_ session: AgentSessionID) {
         guard let entries = sessionEntries[session] else { return }
         var kept: [String: [AgentGrantScope: Entry]] = [:]

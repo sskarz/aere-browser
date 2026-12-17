@@ -62,3 +62,18 @@ extension Workspace {
         deletions.finish(id)
     }
 }
+
+@MainActor
+extension Workspace {
+    /// Delete on everything put away in the profile, and the time of its Undo over (also of what was deleted before).
+    func deleteEverythingPutAway(in profileID: UUID) async {
+        for kind in [SidebarItemKind.tab, .note, .easel] {
+            let ids = await store?.archivedIDs(profileID: profileID, kind: kind.rawValue) ?? []
+            if kind == .tab { deletions.beginTabsPutAway(ids, in: nil) }
+            for id in ids {
+                deletions.begin(id, kind: kind, profileID: profileID, in: nil)
+                deletions.finish(id)
+            }
+        }
+    }
+}
