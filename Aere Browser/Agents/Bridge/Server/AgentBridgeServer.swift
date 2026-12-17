@@ -337,6 +337,9 @@ final class AgentBridgeClient {
         }
         // A key Connect issued makes the client verified; anything else (none, malformed, unknown) is no key.
         let known = paneSession == nil ? AgentClientTokens.shared.entry(forToken: token) : nil
+        // (Lean agent tools, step 3) The command line or a script run under an Aere chat's own agent is that chat's.
+        let chatSession = paneSession == nil && (modeName == "cli" || modeName == "script")
+            ? AgentSessionCallers.chatSession(underCaller: caller?.parentPID) : nil
         server?.noteHello(mode: modeName, parent: parent, caller: caller, clientID: known?.clientID)
         switch modeName {
         case "mcp":
@@ -353,15 +356,19 @@ final class AgentBridgeClient {
             let name = callerName(parent: parent)
             cliTask = Task { @MainActor [weak self] in
                 let answer = await AgentBridgeCLI.shared.run(argv: argv, files: files, parent: name,
-                                                             client: known, caller: self?.caller)
+                                                             client: known, caller: self?.caller, fixedSession: chatSession)
                 guard let self, case .cli = self.mode else { return }
                 self.sendAnswer(answer)
                 self.end(forced: false)
             }
         case "script":
             mode = .script
-            scriptClient = known
-            scriptSession = known == nil ? "cli-script:" + UUID().uuidString.lowercased() : nil
+            if let chatSession {
+                scriptFixedSession = chatSession
+            } else {
+                scriptClient = known
+                scriptSession = known == nil ? "cli-script:" + UUID().uuidString.lowercased() : nil
+            }
             scriptParent = callerName(parent: parent)
             connection.send(AgentBridgeWire.line(["ready": true]))
         default:

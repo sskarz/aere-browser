@@ -17,6 +17,8 @@ nonisolated enum AgentSkillVersions {
         "aere": [
             "0709fecdacf39673aeb4ef47cb27e84b9e74c61fb43bb5ff68c7cb08849a5cdc",
             "15db7e509e1dff8815aabc0872bdff4373f738f518f212029cd9910425f32162",
+            "749544536555d6f7f2b973fa217f9c6934fc22121621e7bbb7fd045029226f37",  // Lean agent tools, step 3 (plain path)
+            "79b14fb4005ced3f866f57a178114c68ca272fbbe568e64be64dad7812552b5e",  // Lean agent tools, step 3 (path with spaces)
         ],
         "aere-projects": [
             "b3ae8134d7e18fdc93612165bf31f39f13f09fa5965946ec99346bb1e7f3c9eb",
@@ -59,7 +61,8 @@ nonisolated enum AgentSkillVersions {
     /// "run `/Users/…/.agents/skills/aere/aere` (quote the path": the path is another one in every home folder.
     private static func withoutPath(_ text: String) -> String {
         guard let start = text.range(of: "command: run `"), let end = text.range(of: "`", range: start.upperBound..<text.endIndex) else { return text }
-        let path = text[start.upperBound..<end.lowerBound]
-        return path.hasSuffix("/aere") ? text.replacingCharacters(in: start.upperBound..<end.lowerBound, with: "{path}") : text
+        let path = String(text[start.upperBound..<end.lowerBound])
+        // (Lean agent tools) The path is also in the skill's `allowed-tools` line now: every copy of it reads "{path}".
+        return path.hasSuffix("/aere") ? text.replacingOccurrences(of: path, with: "{path}") : text
     }
 }

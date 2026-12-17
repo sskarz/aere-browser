@@ -246,8 +246,8 @@ final class AgentBridgeCLI {
 
     /// `scriptSession`: the session key of an `aere script` connection without a Connect key (its calls share one
     /// session, which the connection closes with `closeSessions`); ignored when a key is known.
-    /// `fixedSession` (2026-12-17, MCP's `browser_script`): the calling MCP connection's session, used as it is (no
-    /// consent, never closed here; `close` is refused).
+    /// `fixedSession` (2026-12-17, MCP's `browser_script`; the command line under an Aere chat's agent): that session,
+    /// used as it is (no consent, never closed here; `close` is refused).
     func run(argv: [String], files: [String: String], parent: String, client: AgentClientTokens.Entry? = nil,
              caller: AgentBridgeCaller? = nil, scriptSession: String? = nil,
              fixedSession: (any AgentSessionHandle)? = nil) async -> Answer {
@@ -264,7 +264,7 @@ final class AgentBridgeCLI {
         let clientID = client?.clientID ?? scriptSession ?? ("cli-once:" + UUID().uuidString.lowercased())
         let oneShot = client == nil && scriptSession == nil
         if parsed.isClose, fixedSession != nil {
-            return Answer(output: "close isn't available in a browser_script: the session is the MCP connection's.", exitCode: 64)
+            return Answer(output: "close isn't available here: the session is the chat's (it ends with the chat).", exitCode: 64)
         }
         if parsed.isClose {
             guard let session = sessions.removeValue(forKey: clientID) else { return Answer(output: "No session to close.", exitCode: 0) }
@@ -282,7 +282,7 @@ final class AgentBridgeCLI {
             let handle: any AgentSessionHandle
             if let fixedSession {
                 guard AgentServices.shared.sessions?.openSessionIDs.contains(fixedSession.id) == true else {
-                    throw AgentError(code: .notAllowed, message: "The session this script ran in has ended.", nextStep: nil)
+                    throw AgentError(code: .notAllowed, message: "The chat's browser session has ended.", nextStep: nil)
                 }
                 handle = fixedSession
             } else {

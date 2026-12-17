@@ -137,6 +137,10 @@ enum AgentConnectRepair {
                let command = wrapperCommand(home.appendingPathComponent(folder, isDirectory: true)), command != helper,
                AgentConnectPlacement.isStaleHelper(command, fileExists: fileExists) {
                 result.skills.append(target)
+            } else if let folder = AgentConnector.skillFolder(for: target),
+                      hasOutdatedSkillText(home.appendingPathComponent(folder, isDirectory: true)) {
+                // (Lean agent tools, step 3) A skill text an older Aere wrote, unchanged since: written again in today's words.
+                result.skills.append(target)
             }
         }
         return result
@@ -158,6 +162,16 @@ enum AgentConnectRepair {
                   let scan = try? AgentConnectJSON.scan(data) else { return nil }
             return (try? AgentConnectJSON.existingEntry(in: scan))?.command
         }
+    }
+
+    /// Whether the folder's `aere` skill is one an older Aere wrote, word for word (one the person edited is theirs and
+    /// stays as it is), beside a wrapper Aere wrote.
+    nonisolated static func hasOutdatedSkillText(_ folder: URL) -> Bool {
+        guard wrapperCommand(folder) != nil,
+              let data = try? AgentConnectFiles.read(folder.appendingPathComponent("SKILL.md")),
+              let text = String(data: data, encoding: .utf8), AgentSkillVersions.isShipped(text, skill: "aere") else { return false }
+        let current = AgentConnectSkill.text(commandPath: folder.appendingPathComponent("aere").path)
+        return AgentSkillVersions.hash(text, skill: "aere") != AgentSkillVersions.hash(current, skill: "aere")
     }
 
     /// The helper an `aere` skill wrapper (`exec '<helper>' "$@"`) runs, if the folder has one Aere wrote. A path with a

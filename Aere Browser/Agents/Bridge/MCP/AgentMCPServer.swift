@@ -37,14 +37,17 @@ final class AgentMCPServer {
     static func toolDefinitions(for paneSession: AgentSessionID?) -> [[String: Any]] {
         // (Project memory, part 3) The background tidy gets only its own three tools: no browser, no artifacts.
         if ProjectMemoryTidy.isTidy(paneSession) { return ProjectMCPTools.definitions(for: paneSession) }
-        return AgentMCPTools.definitions() + ProjectMCPTools.definitions(for: paneSession) + ArtifactMCPTools.definitions(for: paneSession)
+        // (Lean agent tools, step 3) A chat on the command line gets the browser from its skill, not here.
+        let browser = AgentToolRoute.usesCommandLine(paneSession) ? [] : AgentMCPTools.definitions()
+        return browser + ProjectMCPTools.definitions(for: paneSession) + ArtifactMCPTools.definitions(for: paneSession)
     }
 
     /// `instructions`, with a project chat's role after it (`ProjectMCPTools.roleInstructions`).
     static func instructions(for paneSession: AgentSessionID?) -> String {
         if ProjectMemoryTidy.isTidy(paneSession) { return ProjectMemoryTidy.role }
-        guard let role = ProjectMCPTools.roleInstructions(for: paneSession) else { return instructions }
-        return instructions + "\n\n" + role
+        let base = AgentToolRoute.usesCommandLine(paneSession) ? AgentToolRoute.commandLineInstructions : instructions
+        guard let role = ProjectMCPTools.roleInstructions(for: paneSession) else { return base }
+        return base + "\n\n" + role
     }
 
     static var serverVersion: String {
