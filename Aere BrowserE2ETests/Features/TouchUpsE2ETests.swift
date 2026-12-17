@@ -117,6 +117,20 @@ final class TouchUpsE2ETests: AereE2ETestCase {
         editor.cssBox.text = "h1 { color: red; }"
         XCTAssertTrue(driver.pressElement(identifier: "aere.boostsAllButton", in: window))
         XCTAssertEqual((browser.rootView.overlay?.card as? TouchUpsCard)?.rows.map(\.record.css), ["h1 { color: red; }"])
+        browser.dismissOverlay()
+
+        // Only what was typed in the card: one deleted elsewhere while it was open, untouched here, stays deleted.
+        browser.run(.boosts)
+        let library: BoostLibrary = browser.workspace.boosts
+        let record = try XCTUnwrap(library.boosts.first { $0.css == "h1 { color: red; }" })
+        library.delete(record.id)
+        XCTAssertTrue(driver.pressElement(identifier: "aere.boostsAllButton", in: window))
+        XCTAssertEqual((browser.rootView.overlay?.card as? TouchUpsCard)?.rows.isEmpty, true)
+        XCTAssertNil(library.boost(origin: record.origin, profileID: record.profileID))
+
+        // Zap leaves a Touch-up that is off, off.
+        library.save(origin: record.origin, profileID: record.profileID, css: "h1 { color: red; }", js: "", isEnabled: false)
+        XCTAssertFalse(library.addZapRule("#ad", origin: record.origin, profileID: record.profileID).isEnabled)
     }
 
     /// Deleted and not undone: gone from the store, also after a relaunch.

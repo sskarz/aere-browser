@@ -24,29 +24,41 @@ import AppKit
 import ObjectiveC
 import WebKit
 
+/// What came of asking a page whether it may go.
+enum LeaveAnswer {
+    /// The person chose Leave, or nobody had to be asked (no handler, a hung page).
+    case leave
+    case stay
+    /// The tab closed some other way while it was asked (it moved to another profile, an extension or its Space's deletion
+    /// closed it), or the question went with its page. A quit may go on; nobody agreed to anything.
+    case gone
+
+    var mayGo: Bool { self != .stay }
+}
+
 /// One "may this tab close?" question waiting for the page.
 @MainActor
 final class TabCloseRequest {
-    fileprivate var completion: ((Bool) -> Void)?
+    fileprivate var completion: ((LeaveAnswer) -> Void)?
     fileprivate let reveal: (() -> Void)?
     /// (Decisions 2026-12-13) Others waiting on the same answer (a quit or a window close that came while this one
     /// waited): their reveal runs with the question, their completion with the answer.
-    fileprivate var joined: [(reveal: () -> Void, completion: (Bool) -> Void)] = []
+    fileprivate var joined: [(reveal: () -> Void, completion: (LeaveAnswer) -> Void)] = []
     /// The answer, once given (nil while waiting).
-    private var answer: Bool?
+    private var answer: LeaveAnswer?
     fileprivate var timeout: Task<Void, Never>?
     fileprivate(set) var askedPerson = false
 
-    fileprivate init(reveal: (() -> Void)?, completion: @escaping (Bool) -> Void) {
+    fileprivate init(reveal: (() -> Void)?, completion: @escaping (LeaveAnswer) -> Void) {
         self.reveal = reveal
         self.completion = completion
     }
 
     /// The tab closed some other way: it may go (whoever waits moves on).
-    func drop() { finish(true) }
+    func drop() { finish(.gone) }
 
     /// (Decisions 2026-12-13) Waits for this request's answer too. Already on screen: `reveal` brings it forward now.
-    fileprivate func join(reveal: @escaping () -> Void, completion: @escaping (Bool) -> Void) {
+    fileprivate func join(reveal: @escaping () -> Void, completion: @escaping (LeaveAnswer) -> Void) {
         // Already answered (a stale reference): answer at once rather than wait for nothing.
         if let answer { return completion(answer) }
         joined.append((reveal, completion))
@@ -58,17 +70,17 @@ final class TabCloseRequest {
         for waiter in joined { waiter.reveal() }
     }
 
-    fileprivate func finish(_ allowed: Bool) {
+    fileprivate func finish(_ given: LeaveAnswer) {
         guard answer == nil else { return }
-        answer = allowed
+        answer = given
         timeout?.cancel()
         timeout = nil
         let completion = completion
         let joined = joined
         self.completion = nil
         self.joined = []
-        completion?(allowed)
-        for waiter in joined { waiter.completion(allowed) }
+        completion?(given)
+        for waiter in joined { waiter.completion(given) }
     }
 }
 
@@ -87,19 +99,23 @@ extension WebKitTab {
         return unsafeBitCast(method_getImplementation(method), to: TryClose.self)(webView, tryCloseSelector).boolValue
     }
 
-    /// The person asked to close this tab (⌘W, the row's ×, Close Tab, closing the window, quitting). `completion(true)`
+    /// The person asked to close this tab (⌘W, the row's ×, Close Tab, closing the window, quitting). `completion(.leave)`
     /// when it may close: at once without a handler or a page, else after the page (and maybe the person) answered.
     /// `reveal` brings the tab on screen before its question shows. A second request while one waits is ignored (false,
     /// and `completion` is never called).
     @discardableResult
-    func requestClose(reveal: (() -> Void)? = nil, completion: @escaping @MainActor (Bool) -> Void) -> Bool {
-        guard !isClosed, let webView, !isAgentControlled, !state.isCrashed else {
-            completion(true)
+    func requestClose(reveal: (() -> Void)? = nil, completion: @escaping @MainActor (LeaveAnswer) -> Void) -> Bool {
+        guard !isClosed else {
+            completion(.gone)
+            return true
+        }
+        guard let webView, !isAgentControlled, !state.isCrashed else {
+            completion(.leave)
             return true
         }
         guard pendingCloseRequest == nil else { return false }
         guard let closesNow = Self.tryClose(webView), !closesNow else {
-            completion(true)
+            completion(.leave)
             return true
         }
         let request = TabCloseRequest(reveal: reveal, completion: completion)
@@ -112,7 +128,7 @@ extension WebKitTab {
                 return
             }
             self.pendingCloseRequest = nil
-            request.finish(true)
+            request.finish(.leave)
         }
         return true
     }
@@ -120,9 +136,9 @@ extension WebKitTab {
     /// (Decisions 2026-12-13) A quit or window close reaching a tab that is already asking: waits for that question's
     /// answer instead of asking again, and brings the question forward with `reveal`. The question is either a close
     /// request (⌘W, a window close) still waiting on the page, or a "Leave this page?" from reload / navigation on
-    /// screen. `completion(true)`: the page may go (Leave, the tab closed, or a hung page timed out); false: Stay. False
+    /// screen. `.leave`: the page may go (Leave, or a hung page timed out). False
     /// (and `completion` never called) when the tab isn't asking.
-    func joinPendingLeaveQuestion(reveal: @escaping () -> Void, completion: @escaping @MainActor (Bool) -> Void) -> Bool {
+    func joinPendingLeaveQuestion(reveal: @escaping () -> Void, completion: @escaping @MainActor (LeaveAnswer) -> Void) -> Bool {
         if let request = pendingCloseRequest {
             request.join(reveal: reveal, completion: completion)
             return true
@@ -133,13 +149,19 @@ extension WebKitTab {
         return true
     }
 
+    /// Whoever asked for this tab to close is gone: its "Leave this page?" comes down, and the tab stays.
+    func withdrawCloseQuestion() {
+        guard pendingCloseRequest != nil, state.pendingPrompt?.kind == .beforeUnload else { return }
+        cancelPendingPrompt()
+    }
+
     /// WebKit's `webViewDidClose` after `_tryClose`: the page agreed. True when it was ours (nothing else to do).
     func closeRequestDidSucceed() -> Bool {
         guard awaitingTryClose else { return false }
         awaitingTryClose = false
         if let request = pendingCloseRequest {
             pendingCloseRequest = nil
-            request.finish(true)
+            request.finish(.leave)
         }
         return true
     }
@@ -172,14 +194,14 @@ extension WebKitTab {
                 self.pendingCloseRequest = nil
                 // No more `webViewDidClose` after Stay; after Leave it still comes and is swallowed (`awaitingTryClose`).
                 if !leave { self.awaitingTryClose = false }
-                request.finish(leave || self.isClosed)
+                request.finish(leave ? .leave : self.isClosed ? .gone : .stay)
             }
             // (Decisions 2026-12-13) A quit that joined this question (reload / navigation) goes on after Leave, or when
             // the question went without the person's answer (the tab closed, its page crashed); only Stay cancels it.
             let waiters = self.leaveAnswerWaiters
             self.leaveAnswerWaiters = []
-            let mayGo = leave || self.isClosed || !prompt.wasAnswered
-            for waiter in waiters { waiter(mayGo) }
+            let answer: LeaveAnswer = leave ? .leave : self.isClosed || !prompt.wasAnswered ? .gone : .stay
+            for waiter in waiters { waiter(answer) }
             completionHandler(leave)
         }
         present(prompt)
@@ -196,18 +218,31 @@ enum LeavePageGate {
 
     /// Asks `tabs` one after the other; `completion(true)` when all may go.
     static func ask(_ tabs: [(tab: WebKitTab, reveal: () -> Void)], completion: @escaping @MainActor (Bool) -> Void) {
-        guard let first = tabs.first else { return completion(true) }
+        ask(tabs, passes: \.mayGo) { completion($0.mayGo) }
+    }
+
+    /// For a deletion: `.leave` only when every page agreed. One that stays, or went some other way meanwhile, ends it, and so
+    /// does `isWanted` turning false (the window that asks closed).
+    static func askToDelete(_ tabs: [(tab: WebKitTab, reveal: () -> Void)], while isWanted: @escaping @MainActor () -> Bool,
+                            completion: @escaping @MainActor (LeaveAnswer) -> Void) {
+        ask(tabs, while: isWanted, passes: { $0 == .leave }, completion: completion)
+    }
+
+    private static func ask(_ tabs: [(tab: WebKitTab, reveal: () -> Void)], while isWanted: @escaping @MainActor () -> Bool = { true },
+                            passes: @escaping @MainActor (LeaveAnswer) -> Bool, completion: @escaping @MainActor (LeaveAnswer) -> Void) {
+        guard isWanted() else { return completion(.gone) }
+        guard let first = tabs.first else { return completion(.leave) }
         let (tab, reveal) = first
         let rest = Array(tabs.dropFirst())
-        let next: @MainActor (Bool) -> Void = { allowed in
-            guard allowed else { return completion(false) }
-            ask(rest, completion: completion)
+        let next: @MainActor (LeaveAnswer) -> Void = { answer in
+            guard passes(answer) else { return completion(answer) }
+            ask(rest, while: isWanted, passes: passes, completion: completion)
         }
         // (Decisions 2026-12-13) The tab is already asking (⌘W, reload or its window closing just before): its question
         // is brought forward and answers for this one too. Before, the quit (or window close) was cancelled silently.
         if tab.joinPendingLeaveQuestion(reveal: reveal, completion: next) { return }
         let asked = tab.requestClose(reveal: reveal, completion: next)
         // Can't happen (a waiting request is joined above); never leave the caller without an answer.
-        if !asked { completion(false) }
+        if !asked { completion(.stay) }
     }
 }

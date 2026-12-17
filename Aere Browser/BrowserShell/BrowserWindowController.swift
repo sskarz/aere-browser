@@ -563,8 +563,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         guard let tab = workspace.items[id]?.tab as? WebKitTab, workspace.items[id]?.kind == .tab else {
             return closeTab(id: id)
         }
-        tab.requestClose(reveal: { [weak self] in _ = self?.reveal(itemID: id) }) { [weak self, weak tab] allowed in
-            guard allowed, let self, let tab, !tab.isClosed, self.workspace.items[id]?.tab === tab else { return }
+        tab.requestClose(reveal: { [weak self] in _ = self?.reveal(itemID: id) }) { [weak self, weak tab] answer in
+            guard answer == .leave, let self, let tab, !tab.isClosed, self.workspace.items[id]?.tab === tab else { return }
             self.closeTab(id: id)
         }
     }
@@ -602,9 +602,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// moves as Close Tab's does (its opener, else its Today neighbour) and is saved.
     func archiveTab(id: UUID) {
         guard let item = workspace.items[id], item.section == .today, item.kind == .tab else { return }
-        windowTabs.archive(id)
-        reloadSidebar()
-        refreshSelection()
+        let archiveNow = { [weak self] in
+            guard let self, !self.isClosingWindow else { return }
+            self.windowTabs.archive(id)
+            self.reloadSidebar()
+            self.refreshSelection()
+        }
+        // Its page goes as with ⌘W, so it is asked as ⌘W does.
+        guard let tab = item.tab as? WebKitTab, !LeavePageGate.tabsThatMayAsk([tab]).isEmpty else { return archiveNow() }
+        LeavePageGate.askToDelete([(tab, { [weak self] in _ = self?.reveal(itemID: id) })], while: { [weak self] in self?.isClosingWindow == false }) {
+            if $0 == .leave { archiveNow() }
+        }
     }
 
     /// Delete Folder, Delete Tab (a pinned one or a favorite), Delete Note, Delete Sketchbook: instant, with a notice that says
@@ -613,17 +621,40 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// archive as well; a note or Sketchbook deleted by itself is gone for good once Undo is (`ItemDeletions`).
     ///
     /// A page with a `beforeunload` handler is asked first ("Leave this page?"), as ⌘W does; in a folder each one in turn. The
-    /// first Stay keeps everything.
+    /// first Stay keeps everything, and so does a change made while it asks: the item was moved or unpinned, something was
+    /// put in the folder, a page closed some other way, the window closed.
     func deleteItem(_ id: UUID) {
-        guard let item = workspace.items[id] else { return }
-        let tabs = LeavePageGate.tabsThatMayAsk(([item] + workspace.itemsInside(folder: id)).compactMap { $0.tab as? WebKitTab })
-        LeavePageGate.ask(tabs.map { tab in (tab, { [weak self] in _ = self?.reveal(itemID: tab.id) }) }) { [weak self] mayGo in
-            if mayGo { self?.deleteNow(id) }
+        guard let item = workspace.items[id], canDelete(item) else { return }
+        askThenDelete(id, at: place(of: item), holding: Set(workspace.itemsInside(folder: id).map(\.id)), asked: [])
+    }
+
+    private func askThenDelete(_ id: UUID, at asking: [AnyHashable], holding contents: Set<UUID>, asked: [WebKitTab]) {
+        guard !isClosingWindow, let item = workspace.items[id], canDelete(item), place(of: item) == asking else { return }
+        let inside = workspace.itemsInside(folder: id)
+        guard contents.isSuperset(of: inside.map(\.id)) else { return }
+        // (Read again after each round: a tab in the folder may have loaded its page meanwhile.)
+        let tabs = LeavePageGate.tabsThatMayAsk(([item] + inside).compactMap { $0.tab as? WebKitTab })
+            .filter { tab in !asked.contains { $0 === tab } }
+        guard !tabs.isEmpty else { return deleteNow(id) }
+        tabsAskedToDelete = tabs.map { WeakTab(tab: $0) }
+        LeavePageGate.askToDelete(tabs.map { tab in (tab, { [weak self] in _ = self?.reveal(itemID: tab.id) }) },
+                                  while: { [weak self] in self?.isClosingWindow == false }) { [weak self] answer in
+            self?.tabsAskedToDelete = []
+            if answer == .leave { self?.askThenDelete(id, at: asking, holding: contents, asked: asked + tabs) }
         }
     }
 
+    /// A Today tab is closed, never deleted.
+    private func canDelete(_ item: SidebarItem) -> Bool { item.kind != .tab || item.section != .today }
+
+    private func place(of item: SidebarItem) -> [AnyHashable] { [item.section, item.spaceID, item.profileID] }
+
+    private struct WeakTab { weak var tab: WebKitTab? }
+    /// The pages a Delete of this window is asking.
+    private var tabsAskedToDelete: [WeakTab] = []
+
     private func deleteNow(_ id: UUID) {
-        guard let item = workspace.items[id] else { return }
+        guard let item = workspace.items[id], canDelete(item) else { return }
         flushEditorsEverywhere(of: [item] + workspace.itemsInside(folder: id))
         let wasSelected = selectedItemID == id
         guard let deleted = windowTabs.delete(id) else { return }
@@ -641,16 +672,30 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             // It was in front, and nothing else was chosen since: it is in front again.
             if isBack, wasSelected, self.selectedItemID == next, let item = self.workspace.items[id],
                self.workspace.isItem(item, visibleIn: self.currentSpace) { self.selectTab(id: id) }
-            if !isBack, await self.workspace.store?.archivedDate(id) != nil {
-                // No Space of its profile is left to put it in.
-                self.rootView.pageNotice.show("“\(deleted.title)” is kept in Tabs put away.", kind: .info)
-                return true
-            }
+            if !isBack, await self.sayWhatIsKept(of: deleted) { return true }
             return isBack
         }
         toast.itemID = deleted.id
         reloadSidebar()
         refreshSelection()
+    }
+
+    /// Undo had no place to put it: its Space is gone (a folder), or every Space of its profile. False: nothing of it is kept.
+    private func sayWhatIsKept(of deleted: DeletedItem) async -> Bool {
+        guard let store = workspace.store, let spaceID = deleted.rows.first?.record.spaceID, workspace.space(spaceID) == nil else { return false }
+        for row in deleted.rows where row.archived {
+            guard await store.archivedDate(row.record.id) != nil else { continue }
+            rootView.pageNotice.show(deleted.kind == .folder
+                ? "The Space of “\(deleted.title)” is gone. Its pinned tabs, notes and Sketchbooks are in Tabs put away."
+                : "The Space of “\(deleted.title)” is gone. It is in Tabs put away.", kind: .info)
+            return true
+        }
+        return false
+    }
+
+    func windowTabs(_ tabs: WindowTabs, putBack id: UUID, in space: Space) {
+        guard let item = workspace.items[id] else { return }
+        rootView.pageNotice.show("“\(item.displayTitle)” is back in the Space “\(space.name)”.", kind: .info)
     }
 
     /// (Review) Open Easels and notes save what they have first (as closing one does), in every window on this workspace:
@@ -1725,31 +1770,28 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
     }
 
+    /// The keyboard goes to what is in front. Whatever that is, the sidebar's rows don't keep it, or the next ⌫ would be about
+    /// one: with nothing that takes it (an empty Space, a chat that has no box to type in yet) nobody has it.
     func focusSelectedContent() {
-        if isShowingAgentChat {
-            agentPaneController.focusLastComposer()
-            return
-        }
-        if let note = selectedNoteID, let window {
+        focusContentInFront()
+        if rootView.sidebar.keyboard.isFocused { window?.makeFirstResponder(nil) }
+    }
+
+    private func focusContentInFront() {
+        guard let window else { return }
+        if isShowingAgentChat { return agentPaneController.focusLastComposer() }
+        if let note = selectedNoteID {
             let editor = noteEditor(for: note)
             if editor.window === window { window.makeFirstResponder(editor.textView) }
-            else if rootView.sidebar.keyboard.isFocused { window.makeFirstResponder(nil) }
-            return
-        }
-        guard let window else { return }
-        if let easel = selectedEaselID {
+        } else if let easel = selectedEaselID {
             let canvas = easelCanvas(for: easel)
-            if canvas.window === window {
-                // (A text card being typed in keeps the keyboard.)
-                if (window.firstResponder as? NSView)?.isDescendant(of: canvas) != true { window.makeFirstResponder(canvas) }
-                return
+            // (A text card being typed in keeps the keyboard.)
+            if canvas.window === window, (window.firstResponder as? NSView)?.isDescendant(of: canvas) != true {
+                window.makeFirstResponder(canvas)
             }
         } else if let content = selectedTab?.contentView, content.window === window {
             window.makeFirstResponder(content)
-            return
         }
-        // Nothing in front that takes it: the sidebar's rows don't keep it, or the next ⌫ would be about one.
-        if rootView.sidebar.keyboard.isFocused { window.makeFirstResponder(nil) }
     }
 
     // MARK: Command Bar
@@ -2364,7 +2406,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     private func showTouchUp(origin: String, profileID: UUID, zapIn tab: WebKitTab?, fromList: Bool) {
         guard let services = AereAppController.shared.contentServices else { return AereSound.beep() }
         let library: BoostLibrary = workspace.boosts
-        let card = BoostsCard(origin: origin, boost: library.boost(origin: origin, profileID: profileID), canZap: tab != nil)
+        let opened = library.boost(origin: origin, profileID: profileID)
+        let card = BoostsCard(origin: origin, boost: opened, canZap: tab != nil)
         let finish = { [weak self] in
             if fromList {
                 self?.showTouchUps(focusing: library.boost(origin: origin, profileID: profileID)?.id)
@@ -2385,9 +2428,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         // What was typed is never dropped on the way to the list or to the page.
         let saveEdits = { [weak card] in
-            let saved = library.boost(origin: origin, profileID: profileID)
-            guard let card, card.cssBox.text != saved?.css ?? "" || card.jsBox.text != saved?.js ?? "" else { return }
-            library.save(origin: origin, profileID: profileID, css: card.cssBox.text, js: card.jsBox.text, isEnabled: card.enabledToggle.isOn)
+            guard let card else { return }
+            // Only what was typed here: the Touch-up may have been changed or deleted elsewhere while the card was open.
+            let typedCSS = card.cssBox.text != opened?.css ?? "", typedJS = card.jsBox.text != opened?.js ?? ""
+            guard typedCSS || typedJS else { return }
+            let now = library.boost(origin: origin, profileID: profileID)
+            library.save(origin: origin, profileID: profileID, css: typedCSS ? card.cssBox.text : now?.css ?? card.cssBox.text,
+                         js: typedJS ? card.jsBox.text : now?.js ?? card.jsBox.text, isEnabled: card.enabledToggle.isOn)
         }
         card.onShowAll = { [weak self] in
             saveEdits()
@@ -2399,7 +2446,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             guard let tab else { return }
             services.pickElement(in: tab) { selector in
                 guard let selector else { return }
-                library.addZapRule(selector, origin: origin, profileID: profileID)
+                let record = library.addZapRule(selector, origin: origin, profileID: profileID)
+                if !record.isEnabled { self?.rootView.pageNotice.show("Saved. This site’s Touch-up is off.", kind: .info) }
             }
         }
         if fromList { presentCard(card, .centered) } else { presentCard(card, besides: rootView.sidebar.sitePermissionsButton) }
@@ -3023,6 +3071,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     func windowWillClose(_ notification: Notification) {
         isClosingWindow = true
+        // A Delete still asking ends with its window: nothing is deleted.
+        tabsAskedToDelete.forEach { $0.tab?.withdrawCloseQuestion() }
         ArtifactCommentsController.keepNotes(in: window)
         // (Agent experience PR C) An artifact deleted here less than 8 s ago goes for good with the window.
         if let window { ArtifactDeletion.finishAll(in: window) }

@@ -123,7 +123,8 @@ final class TabNamesE2ETests: AereE2ETestCase {
         controller.workspace.pin(item.id)
         controller.closeTab(id: item.id)
         XCTAssertEqual(item.displayTitle, "Surprise party")
-        XCTAssertEqual(label(item.id, in: controller), "Surprise party")
+        let isNamed = await waitUntil { self.label(item.id, in: controller) == "Surprise party" }
+        XCTAssertTrue(isNamed)
         controller.titleCenter.flush()
         XCTAssertEqual(controller.titleCenter.filesWritten, 0)
         controller.window?.close()

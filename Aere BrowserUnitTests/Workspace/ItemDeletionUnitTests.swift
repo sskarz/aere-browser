@@ -182,19 +182,42 @@ final class ItemDeletionUnitTests: WindowTabsTestCase {
         XCTAssertEqual(window.selectedItemID, easel)
     }
 
-    /// Another profile is in front: it goes to a Space of its own, never into the other one.
+    /// Another profile is in front: it goes to a Space of its own, never into the other one, and the window says where. Without
+    /// one it stays in the archive.
     func testUndoAfterTheSpaceWentStaysInItsProfile() async throws {
         let (profile, work) = try workspace.createProfileWithSpace(name: "Work")
         let side = try workspace.createSpace(name: "Side", theme: SpaceTheme.allCases[0], profileID: profile.id)
         window.switchToSpace(side.id)
-        let easel = workspace.newEasel(in: side).id
-        let deleted = try delete(easel)
+        let easel = workspace.newEasel(in: side).id, tab = open(1, in: side), last = open(2, in: side)
+        workspace.pin(tab)
+        workspace.pin(last)
+        let deleted = [try delete(easel), try delete(tab)], lastDeleted = try delete(last)
         window.switchToSpace(home.id)
         try workspace.deleteSpace(side.id)
-        let isBack = await window.tabs.undoDelete(deleted)
-        XCTAssertTrue(isBack)
-        XCTAssertEqual(workspace.items[easel]?.spaceID, work.id)
-        XCTAssertEqual(workspace.items[easel]?.profileID, profile.id)
+        for item in deleted {
+            let isBack = await window.tabs.undoDelete(item)
+            XCTAssertTrue(isBack)
+            XCTAssertEqual(workspace.items[item.id]?.spaceID, work.id)
+            XCTAssertEqual(workspace.items[item.id]?.profileID, profile.id)
+        }
+        XCTAssertEqual(window.putBackElsewhere, [work.id, work.id])
+
+        try workspace.deleteSpace(work.id)
+        XCTAssertFalse(workspace.spaces.contains { $0.profileID == profile.id })
+        let isBack = await window.tabs.undoDelete(lastDeleted)
+        XCTAssertFalse(isBack)
+        XCTAssertNil(workspace.items[last])
+        let kept = await store.archivedDate(last)
+        XCTAssertNotNil(kept, "Still in Tabs put away")
+    }
+
+    /// Unpinned meanwhile, it is a Today tab, which is never deleted: the selection doesn't move either.
+    func testATodayTabIsNotDeleted() throws {
+        let first = open(1)
+        _ = open(2)
+        window.select(first)
+        XCTAssertNil(window.tabs.delete(first))
+        XCTAssertEqual(window.selectedItemID, first)
     }
 
     // MARK: Archive Tab on the ⇧⌘T stack

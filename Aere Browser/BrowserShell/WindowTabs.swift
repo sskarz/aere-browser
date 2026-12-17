@@ -17,6 +17,8 @@ protocol WindowTabsHost: AnyObject {
     func windowTabs(_ tabs: WindowTabs, showReopened itemID: UUID)
     /// ⇧⌘T is about to bring a deleted folder back.
     func windowTabs(_ tabs: WindowTabs, willRestoreDeleted id: UUID)
+    /// Undo or ⇧⌘T put a deleted item in a Space that isn't in front: its own is gone.
+    func windowTabs(_ tabs: WindowTabs, putBack id: UUID, in space: Space)
     /// `closedItems` changed (the menu's Reopen Closed Item).
     func windowTabsClosedItemsDidChange(_ tabs: WindowTabs)
 }
@@ -198,7 +200,7 @@ final class WindowTabs {
     /// Deletes a folder with everything in it, a pinned tab, a favorite, a note or a Sketchbook (`Workspace.delete`).
     /// (Review) A selection that goes with it moves to a neighbour that stays, and is saved.
     func delete(_ id: UUID) -> DeletedItem? {
-        guard let item = workspace.items[id] else { return nil }
+        guard let item = workspace.items[id], item.kind != .tab || item.section != .today else { return nil }
         let gone = Set(workspace.itemsInside(folder: id).map(\.id)).union([id])
         if selectedItemID == id {
             moveSelection(to: fallbackSelection(closing: item))
@@ -216,14 +218,18 @@ final class WindowTabs {
     }
 
     /// Undo and ⇧⌘T: a deleted item is back where it was. When that place is gone (its Space was deleted), one that is still in
-    /// the archive comes back in the Space in front, or, when that is another profile's, in the first Space of its own (a
-    /// note or Sketchbook never changes profile). False: it can't come back.
+    /// the archive comes back in the Space in front, or, when that is another profile's, in the first Space of its own (the
+    /// host says which). It never changes profile. False: it can't come back.
     func undoDelete(_ deleted: DeletedItem) async -> Bool {
         if await workspace.restoreDeleted(deleted) != nil || workspace.items[deleted.id] != nil { return true }
+        // The other of Undo and ⇧⌘T is putting it back right now.
+        if workspace.isRestoring(deleted.id) { return true }
         guard let row = deleted.rows.first, row.archived else { return false }
         let own = row.record.profileID
-        let space = currentSpace.profileID == own ? currentSpace : workspace.visibleSpaces.first { $0.profileID == own } ?? currentSpace
-        return await workspace.restoreArchived(deleted.id, into: space) != nil
+        guard let space = currentSpace.profileID == own ? currentSpace : workspace.visibleSpaces.first(where: { $0.profileID == own }),
+              await workspace.restoreArchived(deleted.id, into: space) != nil else { return false }
+        if space.id != currentSpaceID { host?.windowTabs(self, putBack: deleted.id, in: space) }
+        return true
     }
 
     /// (M15a) Another window took this item (a sidebar drag between windows): selects its neighbour here. False when it

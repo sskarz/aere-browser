@@ -275,6 +275,45 @@ final class SidebarKeyboardE2ETests: AereE2ETestCase {
         }
     }
 
+    /// The agent chat in front without a box to type in (Agents are off): nobody has the keyboard.
+    func testLeavingTheSidebarForAChatThatTakesNoKeys() async throws {
+        let browser = try browser, window = try XCTUnwrap(browser.window), keyboard = browser.rootView.sidebar.keyboard
+        let tab = try await openTabAndWait(fixtureURL("/page-a"))
+        let agentsWereOn = AereSettings.shared.agentsEnabled
+        AereSettings.shared.setAgentsEnabled(false)
+        defer { AereSettings.shared.setAgentsEnabled(agentsWereOn) }
+        browser.openAgentPane(animated: false)
+        browser.showAgentChatTab()
+        XCTAssertTrue(browser.isShowingAgentChat)
+        XCTAssertNotNil(driver.findView(identifier: "aere.agentPane.unavailable", in: window))
+        for leave in [{ try self.press(self.escape, in: window) }, { self.goToSidebar(window) }] as [() throws -> Void] {
+            goToSidebar(window)
+            XCTAssertTrue(keyboard.isFocused)
+            try leave()
+            XCTAssertFalse(keyboard.isFocused)
+            try press(backspace, in: window)
+            XCTAssertNotNil(browser.workspace.items[tab.id])
+        }
+    }
+
+    /// The mark is where it was, unless another tab was selected since.
+    func testTheMarkFollowsTheSelection() async throws {
+        let browser = try browser, window = try XCTUnwrap(browser.window), keyboard = browser.rootView.sidebar.keyboard
+        let first = try await openTabAndWait(fixtureURL("/page-a")), second = try await openTabAndWait(fixtureURL("/page-b"))
+        goToSidebar(window)
+        try press(down, in: window)
+        XCTAssertEqual(keyboard.target, .item(first.id))
+        try press(escape, in: window)
+        goToSidebar(window)
+        XCTAssertEqual(keyboard.target, .item(first.id), "Nothing changed: where it was")
+        try press(escape, in: window)
+        browser.selectTab(id: first.id)
+        browser.selectTab(id: second.id)
+        let third = try await openTabAndWait(fixtureURL("/page-c"))
+        goToSidebar(window)
+        XCTAssertEqual(keyboard.target, .item(third.id))
+    }
+
     /// Only Go to Sidebar lets the keyboard in. AppKit picks the next view of the Tab order by itself when a window opens or the
     /// focused view goes (Keyboard navigation on): never this one.
     func testAppKitNeverPicksTheSidebar() async throws {

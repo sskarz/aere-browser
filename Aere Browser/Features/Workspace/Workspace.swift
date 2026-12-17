@@ -1555,6 +1555,8 @@ final class Workspace {
 
     /// Folders whose `restoreDeleted` is running (it awaits the store before it puts anything back).
     private var restoringFolders: Set<UUID> = []
+    /// `restoreDeleted` is at work on it.
+    func isRestoring(_ id: UUID) -> Bool { restoringFolders.contains(id) }
 
     /// The items inside a folder, any depth, parents before children (the folder itself not included).
     func itemsInside(folder id: UUID) -> [SidebarItem] {

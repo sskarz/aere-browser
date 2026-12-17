@@ -21,6 +21,7 @@ final class SidebarKeyboard: NSView {
     /// The row, tile or dot the keys act on, and its place among the others (for when it goes).
     private(set) var target: SidebarMenuTarget?
     private var index = 0
+    private var selectionAtMark: UUID?
     /// Only `focus` lets it in: AppKit must not pick it by itself, as it picks the first view of the Tab order when a window
     /// opens or the view with the keyboard goes (with the Mac's Keyboard navigation on). ⌫ would then be about a row.
     private var isEntering = false
@@ -52,7 +53,9 @@ final class SidebarKeyboard: NSView {
     }
 
     /// Go to Sidebar. In an empty Space the mark is on its dot: the person came here, so there is something to see.
+    /// What was selected since the mark was last here is where the person is now.
     func enter() {
+        if sidebar.content.selectedID != selectionAtMark { target = nil }
         focus()
         if isFocused, target == nil, let dot = currentDot { show(dot) }
     }
@@ -111,6 +114,7 @@ final class SidebarKeyboard: NSView {
     private func show(_ target: SidebarMenuTarget, scrolls: Bool = true) {
         guard let view = sidebar.view(for: target) else { return }
         self.target = target
+        selectionAtMark = sidebar.content.selectedID
         if case .space = target { index = dots.firstIndex(of: target) ?? 0 } else { index = (tiles + rows).firstIndex(of: target) ?? 0 }
         mark.mark(view)
         if scrolls {

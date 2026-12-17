@@ -478,7 +478,7 @@ final class ProfilesManagerCard: OverlayCardView {
         onRename?(renamingID, nameBox.field.stringValue)
     }
 
-    @objc private func renameClicked(_ sender: NSButton) { beginRename(rows[sender.tag].id) }
+    @objc private func renameClicked(_ sender: NSButton) { if rows.indices.contains(sender.tag) { beginRename(rows[sender.tag].id) } }
 
     private func beginRename(_ id: UUID) {
         guard let row = rows.first(where: { $0.id == id }) else { return }
@@ -490,7 +490,7 @@ final class ProfilesManagerCard: OverlayCardView {
         focus(nameBox.field)
     }
 
-    @objc private func deleteClicked(_ sender: NSButton) { askDelete(rows[sender.tag].id) }
+    @objc private func deleteClicked(_ sender: NSButton) { if rows.indices.contains(sender.tag) { askDelete(rows[sender.tag].id) } }
 
     private func askDelete(_ id: UUID) {
         guard let index = rows.firstIndex(where: { $0.id == id }), let button = rowViews[index].delete else { return }

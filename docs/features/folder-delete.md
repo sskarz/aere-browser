@@ -30,8 +30,12 @@ contents up to the folder's parent, so a Tidy Tabs folder's tabs stayed behind a
 - A page inside with unsaved typing asks "Leave this page?" first, one after the other, as ⌘W does (2026-12-16, `deleteItem`,
   `LeavePageGate`); Stay on any of them keeps the whole folder. Delete Tab on a pinned tab or a favorite asks the same way.
 - A feed's rows have no Delete Tab: the feed would bring them back at its next refresh.
-- Its Space is gone: Undo and ⇧⌘T put it in the Space in front, or in a Space of its own profile when another profile's is in
-  front (`WindowTabs.undoDelete`).
+- A change made while it asks ends the Delete and keeps everything: the item was moved or unpinned, something was put in the
+  folder, a page closed some other way (`LeaveAnswer.gone`), the window closed. Archive Tab asks as well.
+- Its Space is gone: a pinned tab, note or Sketchbook comes back (Undo, ⇧⌘T) in the Space in front, or, when that is another
+  profile's, in a Space of its own profile, and a notice says which (`WindowTabs.undoDelete`). Without a Space of its profile
+  it stays in Tabs put away, and the notice says so. A folder doesn't come back then: its pinned tabs, notes and Sketchbooks
+  are in Tabs put away, its Today tabs are gone with it.
 - No confirmation dialog: the app has none for sidebar deletes; Undo and ⇧⌘T are the safety net.
 
 ## One pinned tab, favorite, note or Sketchbook (2026-12-16)

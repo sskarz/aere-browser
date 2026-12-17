@@ -5622,3 +5622,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `BrowserWindowController.deleteItem`, `LeavePageGate`.
 - **Fix / Mitigation:** Every page in what is deleted is asked first; one Stay keeps everything. Lesson: a new way to close a tab goes through the same question as the old ones.
 - **Verification:** `PageSafetyE2ETests.testLeavePagePrompt` ("delete: stay, then leave").
+
+### 2228. A Delete that was asking went ahead when its page closed some other way (2026-12-16)
+- **Area:** Sidebar, Leave this page?
+- **Symptom:** Delete on a pinned tab asked "Leave this page?"; moving the tab to a Space of another profile while it asked deleted it in the middle of the move. (Found in review, never released.)
+- **Root Cause:** A close request answered "may go" both for Leave and for a tab closed some other way. That is right for a quit, which only waits for pages to be gone, and wrong for a Delete.
+- **Files / Symbols:** `LeaveAnswer`, `LeavePageGate.askToDelete`, `BrowserWindowController.askThenDelete`.
+- **Fix / Mitigation:** The answer says which of the two it was, and Delete looks again at what it is about before it deletes. Lesson: "the question went away" is not a yes.
+- **Verification:** `PageSafetyE2ETests.testLeavePagePrompt` ("changed while a delete asks", "folder: leave, then stay").

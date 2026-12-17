@@ -81,7 +81,7 @@ final class BoostLibrary {
         let existing = boost(origin: origin, profileID: profileID)
         let rule = "\(selector) { display: none !important; }"
         let css = [existing?.css ?? "", rule].filter { !$0.isEmpty }.joined(separator: "\n")
-        return save(origin: origin, profileID: profileID, css: css, js: existing?.js ?? "", isEnabled: true)
+        return save(origin: origin, profileID: profileID, css: css, js: existing?.js ?? "", isEnabled: existing?.isEnabled ?? true)
     }
 
     func profileWasDeleted(_ id: UUID) {
