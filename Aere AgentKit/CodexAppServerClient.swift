@@ -124,6 +124,10 @@ public actor CodexAppServerClient: AgentChatClient {
     /// (PR 2) A turn Codex started on its own (working toward a `/goal`): its events show as the agent working
     /// outside a prompt (`.background`), its text as a reply of its own.
     private var ownTurnID: String?
+    /// (Nightly 12-17) Turns that completed while our start call's answer (which names the turn) was still on its way:
+    /// a quick turn's `turn/completed` can be read before that answer resumes `awaitTurn`, and was then lost (the
+    /// prompt waited forever). `awaitTurn` takes the outcome once the answer names the turn.
+    private var earlyCompletions: [String: (status: String, message: String?)] = [:]
 
     /// (PR 2, agent commands) The thread's skills (`skills/list`), as commands.
     private struct Skill { var name: String; var description: String; var path: String }
@@ -610,9 +614,11 @@ public actor CodexAppServerClient: AgentChatClient {
         // (Second review) A review's leftovers never reach a later turn.
         reviewFallback = nil
         reviewSaid = false
+        earlyCompletions = [:]
         defer {
             reviewFallback = nil
             reviewSaid = false
+            earlyCompletions = [:]
         }
         let answer: AgentJSON?
         do {
@@ -623,6 +629,7 @@ public actor CodexAppServerClient: AgentChatClient {
         }
         if let id = (answer?.object?["turn"] as? [String: Any])?["id"] as? String {
             turn.id = id
+            if turn.finished == nil, let early = earlyCompletions.removeValue(forKey: id) { turn.finished = early }
             // (Review) Sent while Codex's own goal turn ran, and Codex took it into that turn: it is ours now.
             if id == ownTurnID {
                 ownTurnID = nil
@@ -1103,6 +1110,10 @@ public actor CodexAppServerClient: AgentChatClient {
             let message = (turn["error"] as? [String: Any])?["message"] as? String
             let done = (status: status, message: message)
             let completed = turn["id"] as? String
+            if let completed, let active = activeTurn, active.startsTurn, active.id == nil, active.finished == nil {
+                if earlyCompletions.count >= 16 { earlyCompletions.removeAll() }
+                earlyCompletions[completed] = done
+            }
             if let own = ownTurnID, completed == own {
                 ownTurnID = nil
                 continuation.yield(.background(tasks: 0, inTurn: false))
