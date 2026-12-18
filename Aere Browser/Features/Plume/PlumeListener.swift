@@ -155,8 +155,10 @@ final class PlumeSpeechListener: PlumeListening {
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) else {
             throw PlumeListenFailure.languageNotSupported
         }
-        let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults],
-                                            attributeOptions: [])
+        // `.fastResults` too: with `.volatileResults` alone the recognizer held every word back until the input ended
+        // (checked 2026-12-18 on macOS 27.2 with audio fed in real time), so the bubble showed nothing while you talked.
+        let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [],
+                                            reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
         do {
             if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
                 try await request.downloadAndInstall()

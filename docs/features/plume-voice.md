@@ -86,9 +86,10 @@ before anything is pressed.
 ## Listening (`PlumeListener.swift`)
 
 `PlumeSpeechListener` uses Apple's on-device recognizer (`SpeechAnalyzer` + `SpeechTranscriber` with volatile
-results, macOS 26) on the default microphone through `AVAudioEngine`. The recognizer's language files download once
-through the system if missing. Audio is never kept or sent. Under the XCTest host and `--ui-testing`,
-`PlumeScriptedListener` is used instead: tests push words with `hear(_:)`; the microphone is never touched.
+and fast results, macOS 26; without fast results no words arrive until the turn ends) on the default microphone
+through `AVAudioEngine`. The recognizer's language files download once through the system if missing. Audio is
+never kept or sent. Under the XCTest host and `--ui-testing`, `PlumeScriptedListener` is used instead: tests push
+words with `hear(_:)`; the microphone is never touched.
 
 The microphone prompt's text (`NSMicrophoneUsageDescription`) now also names Plume.
 
@@ -127,4 +128,10 @@ real model's picks under test mode, also pass `AERE_REAL_AI=1` and `--ai-engine=
 - `PlumeE2ETests`: the mascot follows the switch in a real window; ⌃⌥ and Esc through `BrowserWindow.sendEvent`; a
   spoken "open a new tab" opens a tab; "click the sign in button" really clicks a fixture page's button (trusted
   event), "press buy now" asks first and Return presses it for real, "scroll down" scrolls.
-- Real path: not yet run on the real recognizer and microphone (play-test on the Mac mini owed). Fakes only so far.
+- Real recognizer (2026-12-18, Mac mini, macOS 27.2, en_US already installed): `say -o` recordings through
+  `PlumeSpeechListener(audioFile:)`. Final words come 0.04–0.1 s after `finish()`; fed in real time, the first words
+  show about 1 s in. Heard right: "Open a new tab.", "Scroll down.", "Go to GitHub.com.", "Search for the weather in San
+  Francisco.", "Ask my agent to summarize my unread email.", "Switch to work.", "Yes." Misheard: "click the sign in
+  button" → "Click the sign and button.", "press buy now" → "Press by now." (no word match, so only the model can pick
+  "Sign in" / "Buy now"). A sound file is fed all at once, so a play-test shows no words until ⌃⌥ is let go.
+  The microphone itself is still owed a play-test.
