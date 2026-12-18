@@ -60,5 +60,6 @@ final class AgentRedirectSiteTests: XCTestCase {
         XCTAssertTrue(AgentSafety.redirectKeepsHost(from: "https://WWW.Example.com", to: "https://example.com"))
         XCTAssertFalse(AgentSafety.redirectKeepsHost(from: "https://www.google.com", to: "https://mail.google.com"))
         XCTAssertFalse(AgentSafety.redirectKeepsHost(from: "https://example.com", to: "https://www.www.example.com"))
+        XCTAssertFalse(AgentSafety.redirectKeepsHost(from: "https://www.example.com", to: "https://example.com:8443"))
     }
 }

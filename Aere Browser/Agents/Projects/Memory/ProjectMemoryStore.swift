@@ -507,7 +507,7 @@ nonisolated enum ProjectMemoryStore {
 
     static let ruleRefusal = "Only the person makes rules. A note with type: rule needs source: with the person's exact "
         + "words from this project's chats (at least \(minQuoteCharacters) characters, as they wrote them), and the note's "
-        + "text must be those words (at most a short lead-in like \"Rule: \" before them); otherwise save it as an ordinary "
+        + "text must be those words (at most a label like \"Rule: \" before them); otherwise save it as an ordinary "
         + "note, without type: rule."
 
     /// Why a save by `by` can't leave this note a rule (nil: it may). `wasRule`: the note is a rule now. `text`: the
@@ -531,6 +531,9 @@ nonisolated enum ProjectMemoryStore {
 
     /// Longest lead-in a rule's text may put before the person's quote ("Rule: ", "From the person: ").
     static let maxRuleLeadIn = 60
+    /// (Review) The only lead-ins a rule may put before the quote: labels, never words ("Never review PRs. <quote>").
+    static let ruleLeadIns: Set<String> = ["rule:", "rule -", "the person's rule:", "person's rule:", "from the person:",
+                                           "rule from the person:", "the person said:", "the person:"]
 
     /// (Nightly SEC-G3) Whether a rule's text is the person's quote: the same words (normalized as the quote is), or
     /// the quote after a short lead-in. Holding the quote isn't enough: other words around a lifted snippet would be
@@ -539,7 +542,9 @@ nonisolated enum ProjectMemoryStore {
         let body = normalizedQuote(body), wanted = normalizedQuote(quote)
         guard !wanted.isEmpty else { return false }
         if body == wanted { return true }
-        return body.hasSuffix(wanted) && body.count - wanted.count <= maxRuleLeadIn
+        guard body.hasSuffix(wanted), body.count - wanted.count <= maxRuleLeadIn else { return false }
+        let lead = String(body.dropLast(wanted.count)).trimmingCharacters(in: .whitespaces)
+        return ruleLeadIns.contains(lead)
     }
 
     // MARK: Changing

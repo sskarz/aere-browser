@@ -265,11 +265,18 @@ extension AgentSafety {
     /// (Security audit SEC-G1) Whether `source` and `target` (origins) name one host apart from a leading "www."
     /// (example.com ↔ www.example.com). Only then does a redirect carry act; any other host on the site gets read at most.
     nonisolated static func redirectKeepsHost(from source: String, to target: String) -> Bool {
-        guard let fromHost = URL(string: source)?.host(percentEncoded: false)?.lowercased(),
-              let toHost = URL(string: target)?.host(percentEncoded: false)?.lowercased(),
+        guard let from = URL(string: source), let to = URL(string: target),
+              let fromHost = from.host(percentEncoded: false)?.lowercased(),
+              let toHost = to.host(percentEncoded: false)?.lowercased(),
               !fromHost.isEmpty, !toHost.isEmpty else { return false }
         func bare(_ host: String) -> String { host.hasPrefix("www.") ? String(host.dropFirst(4)) : host }
-        return bare(fromHost) == bare(toHost)
+        guard bare(fromHost) == bare(toHost) else { return false }
+        // (Review) Another port is another service: only the scheme's own ports (80 → 443 with the upgrade) count.
+        let fromScheme = from.scheme?.lowercased() ?? "", toScheme = to.scheme?.lowercased() ?? ""
+        func defaultPort(_ scheme: String) -> Int { scheme == "https" ? 443 : 80 }
+        let fromPort = from.port ?? defaultPort(fromScheme), toPort = to.port ?? defaultPort(toScheme)
+        if fromPort == toPort { return true }
+        return fromPort == defaultPort(fromScheme) && toPort == defaultPort(toScheme)
     }
 
     /// Gives `target` what the session holds on `source` (same scope; a lease for a lease); nil when it holds nothing

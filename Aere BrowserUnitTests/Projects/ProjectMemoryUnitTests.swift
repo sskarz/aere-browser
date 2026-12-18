@@ -219,6 +219,7 @@ final class ProjectMemoryUnitTests: AereUnitTestCase {
                        extra: "type: rule\nsource: always run the release checks first\n")
         _ = try create("led.md", led, by: thread, person: said).get()
         XCTAssertTrue(ProjectMemoryStore.ruleBody("Rule:  ALWAYS run the release checks first", isQuote: "always run the release checks first"))
+        XCTAssertFalse(ProjectMemoryStore.ruleBody("Never review PRs. Always run the release checks first", isQuote: "always run the release checks first"))
         XCTAssertFalse(ProjectMemoryStore.ruleBody(String(repeating: "x", count: ProjectMemoryStore.maxRuleLeadIn + 1)
                                                    + " always run the release checks first", isQuote: "always run the release checks first"))
     }
