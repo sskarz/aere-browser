@@ -888,13 +888,50 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
     }
 }
 
+/// (2026-12-18) The scroll view of a table or code block inside an answer. A plain one inside the transcript kept every
+/// wheel and swipe over it, even up and down ones it couldn't use: with a long table on screen the chat didn't scroll.
+/// It keeps a gesture only when it can move that way itself (sideways in a table or code wider than its block, up and
+/// down in code taller than its block until its end); everything else goes on to the transcript. The choice is made when the
+/// gesture starts and holds through its momentum, so a swipe never jumps between the two.
+final class AgentPaneInnerScrollView: NSScrollView {
+    /// The gesture under way goes on to the transcript.
+    private var passesOn = false
+    /// A table never scrolls up and down itself (a shown classic scroll bar can leave it a few points short).
+    var scrollsUpAndDown = true
+
+    override func scrollWheel(with event: NSEvent) {
+        // A mouse wheel's click has no phase: each one decides alone. A trackpad gesture decides when it begins.
+        if event.phase.isEmpty && event.momentumPhase.isEmpty || event.phase.contains(.began) || event.phase.contains(.mayBegin) {
+            passesOn = !keeps(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY)
+        }
+        if passesOn { nextResponder?.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
+    }
+
+    /// Whether a move by (`dx`, `dy`), as the wheel reports it, is this view's own.
+    func keeps(dx: CGFloat, dy: CGFloat) -> Bool {
+        guard let document = documentView, dx != 0 || dy != 0 else { return false }
+        let visible = contentView.bounds
+        if abs(dy) >= abs(dx) {
+            guard scrollsUpAndDown else { return false }
+            let room = document.frame.height - contentSize.height
+            guard room > 1 else { return false }
+            // A positive dy moves towards the top of the document.
+            let fromTop = contentView.isFlipped ? visible.minY : room - visible.minY
+            return dy > 0 ? fromTop > 0.5 : fromTop < room - 0.5
+        }
+        // Sideways it keeps the whole gesture whenever it is wider than its block, edges too (as before: a swipe past
+        // the edge bounces here and never turns into a back swipe).
+        return document.frame.width - contentSize.width > 1
+    }
+}
+
 /// A fenced code block: a hairline card, the language and a Copy button on top, the code below (no wrapping; it
 /// scrolls sideways), coloured lightly.
 final class AgentPaneCodeBlockView: FlippedDrawnView {
     let languageLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10.5, weight: .semibold), swatch: .inkSecondary,
                                                selectable: false)
     let copyButton = NSButton(title: "Copy", target: nil, action: nil)
-    private let scroll = NSScrollView()
+    private let scroll = AgentPaneInnerScrollView()
     private let codeView = AgentPaneTextBlockView()
     private(set) var code = ""
     private var language = ""
@@ -1000,7 +1037,7 @@ final class AgentPaneCodeBlockView: FlippedDrawnView {
 
 /// A Markdown table: header in bold on a faint band, hairline rules, cells wrap; wide tables scroll sideways.
 final class AgentPaneTableBlockView: FlippedDrawnView {
-    private let scroll = NSScrollView()
+    private let scroll = AgentPaneInnerScrollView()
     private let grid = FlippedView()
     private let moreLeft = AgentPaneTableEdge(pointsRight: false)
     private let moreRight = AgentPaneTableEdge(pointsRight: true)
@@ -1018,6 +1055,7 @@ final class AgentPaneTableBlockView: FlippedDrawnView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         scroll.documentView = grid
+        scroll.scrollsUpAndDown = false
         scroll.drawsBackground = false
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
