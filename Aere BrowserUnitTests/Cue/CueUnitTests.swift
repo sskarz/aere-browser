@@ -342,6 +342,19 @@ final class CueUnitTests: AereUnitTestCase {
         XCTAssertEqual(CuePageMatcher.decide("sort by", in: shop), .sure(shop[0]))
     }
 
+    /// The bubble is as wide as its words: the play-test (2026-12-18) showed every line cut 2 pt short ("New…").
+    func testTheBubbleFitsItsWords() {
+        let cue = CueView()
+        for state in [CueState.listening(""), .listening("Click the sign and button."), .done("Pressed “Sign in”"),
+                      .asking("Press “Buy now”? Return: yes · Esc: no"), .done("New Tab")] {
+            cue.show(state)
+            cue.frame = NSRect(x: 0, y: 0, width: cue.preferredWidth(maxWidth: 900), height: CueView.height)
+            cue.layoutSubtreeIfNeeded()
+            let needed = ceil(cue.lineLabel.intrinsicContentSize.width)
+            XCTAssertGreaterThanOrEqual(cue.lineLabel.frame.width, needed, state.line)
+        }
+    }
+
     func testFinalItemsAreKnown() {
         XCTAssertTrue(item(0, "Buy now").isFinal)
         XCTAssertTrue(item(0, "Place your order").isFinal)

@@ -53,11 +53,20 @@ final class CueView: NSView {
 
     override var isFlipped: Bool { true }
 
-    /// The width it needs: the mascot, plus the bubble while it has words.
+    /// The width it needs: the mascot, plus the bubble while it has words. `layout()` gives the bubble everything after
+    /// the mascot and its 10 pt gap but 2 pt, and the words its width less 12 pt a side, so all of that is added here
+    /// (without the 2 pt every line was cut short: "Pressed “Sign…", play-test 2026-12-18).
     func preferredWidth(maxWidth: CGFloat) -> CGFloat {
         guard !bubble.isHidden else { return Self.mascotSize + 4 }
         let text = min(Self.bubbleMaxWidth, ceil(lineLabel.intrinsicContentSize.width))
-        return min(maxWidth, Self.mascotSize + 10 + text + 24)
+        return min(maxWidth, Self.mascotSize + 10 + text + 24 + 2)
+    }
+
+    /// A new width from the window (the words changed) lays the bubble out again at once.
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
+        super.setFrameSize(newSize)
+        if changed { needsLayout = true }
     }
 
     func show(_ new: CueState) {
