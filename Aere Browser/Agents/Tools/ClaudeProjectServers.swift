@@ -49,8 +49,8 @@ nonisolated enum ClaudeProjectServers {
     /// (Review) Only the person's own answers count: the folder's settings.local.json (git-ignored), Claude Code's
     /// user settings.json (`claudeDir`: CLAUDE_CONFIG_DIR, else ~/.claude) and the folder's entry in ~/.claude.json.
     /// The folder's committed .claude/settings.json is the repository's, not the person's: a project could otherwise
-    /// switch its own servers on without asking anyone. `enableAllProjectMcpServers` in settings.local.json wins over
-    /// the user's (Claude Code's own order: local, then user).
+    /// switch its own servers on without asking anyone. `enableAllProjectMcpServers`: settings.local.json's wins over the
+    /// user's, which wins over ~/.claude.json's (Claude Code's own order: local, then user).
     static func answers(in folder: URL, home: URL, claudeConfig: URL? = nil, claudeDir: URL? = nil) -> Answers {
         var answers = Answers()
         let userSettings = (claudeDir ?? home.appendingPathComponent(".claude", isDirectory: true)).appendingPathComponent("settings.json")
@@ -63,11 +63,11 @@ nonisolated enum ClaudeProjectServers {
                 if let entry = projects[key] as? [String: Any] { sources.append(entry) }
             }
         }
-        if let all = local?["enableAllProjectMcpServers"] as? Bool {
-            answers.all = all
-        } else {
-            answers.all = (user?["enableAllProjectMcpServers"] as? Bool) == true
-        }
+        // (Review) Local, then user, then the folder's entry in ~/.claude.json (where older versions kept it, as they did
+        // the two lists).
+        let legacy = sources.dropFirst([local, user].compactMap { $0 }.count)
+            .compactMap { $0["enableAllProjectMcpServers"] as? Bool }.first
+        answers.all = (local?["enableAllProjectMcpServers"] as? Bool) ?? (user?["enableAllProjectMcpServers"] as? Bool) ?? legacy ?? false
         for source in sources {
             answers.enabled.formUnion((source["enabledMcpjsonServers"] as? [String]) ?? [])
             answers.disabled.formUnion((source["disabledMcpjsonServers"] as? [String]) ?? [])
@@ -86,23 +86,25 @@ nonisolated enum ClaudeProjectServers {
     /// (Review) An own copy (a git worktree) has no settings.local.json of its own (the file is git-ignored), so Claude
     /// Code there would ask again what was answered for the project's folder: those answers are copied into the copy,
     /// and only what neither has answered is asked. `source`: the project's folder for the same place in the project.
-    static func unanswered(inCopy copy: URL, source: URL, home: URL, claudeDir: URL? = nil) throws -> [ClaudeProjectServer] {
+    static func unanswered(inCopy copy: URL, source: URL, home: URL, claudeDir: URL? = nil) async throws -> [ClaudeProjectServer] {
         let left = unanswered(in: copy, home: home, claudeDir: claudeDir)
         guard !left.isEmpty else { return [] }
         let known = answers(in: source, home: home, claudeDir: claudeDir)
         let used = left.map(\.name).filter { known.all || (known.enabled.contains($0) && !known.disabled.contains($0)) }
         let declined = left.map(\.name).filter { !used.contains($0) && known.disabled.contains($0) }
-        if !used.isEmpty { try record(used, use: true, in: copy, home: home) }
-        if !declined.isEmpty { try record(declined, use: false, in: copy, home: home) }
+        if !used.isEmpty { try await ProjectServersRecorder.shared.record(used, use: true, in: copy, home: home) }
+        if !declined.isEmpty { try await ProjectServersRecorder.shared.record(declined, use: false, in: copy, home: home) }
         return left.filter { !used.contains($0.name) && !declined.contains($0.name) }
     }
 
-    /// The line Claude Code adds to git's global ignore file when it makes a settings.local.json (2.1.345: the file
-    /// `core.excludesFile` names, else ~/.config/git/ignore), so the file is never committed by accident.
-    static let ignoreLine = "**/.claude/settings.local.json"
+    /// The file git is told to leave out when Aere makes it first (relative to the folder).
+    static let ignoredPath = ".claude/settings.local.json"
 
     /// Records yes (`use`) or no for `names`, as Claude Code does. A "no" wins over an earlier "yes" for the same name.
-    static func record(_ names: [String], use: Bool, in folder: URL, home: URL) throws {
+    /// True when the file was made just now. Callers go through `ProjectServersRecorder` (one write at a time, and the
+    /// new file left out of git).
+    @discardableResult
+    static func record(_ names: [String], use: Bool, in folder: URL) throws -> Bool {
         let file = localSettings(folder)
         var object: [String: Any] = [:]
         var original: Data?
@@ -130,64 +132,89 @@ nonisolated enum ClaudeProjectServers {
         if existed {
             // (Review) Changed meanwhile (Claude Code or the person): nothing is written over it.
             try AgentToolsFiles.replace(file, with: data, unchangedFrom: original)
-        } else {
-            try data.write(to: file, options: .withoutOverwriting)
-            ignoreInGit(folder, home: home)
+            return false
         }
+        try data.write(to: file, options: .withoutOverwriting)
+        return true
     }
 
-    /// When Aere makes the folder's settings.local.json first, git is told to ignore it the way Claude Code does it,
-    /// unless git already ignores it (or the folder isn't in a git project).
-    static func ignoreInGit(_ folder: URL, home: URL) {
-        // git reads its global settings from `home` (a test's own home never reaches the person's).
-        guard let inside = AgentToolsGit.run(["rev-parse", "--is-inside-work-tree"], in: folder, home: home), inside == "true" else { return }
-        if AgentToolsGit.status(["check-ignore", "-q", ".claude/settings.local.json"], in: folder, home: home) == 0 { return }
-        let named = AgentToolsGit.run(["config", "--global", "--get", "core.excludesFile"], in: folder, home: home).flatMap { $0.isEmpty ? nil : $0 }
-        let isRealHome = home.standardizedFileURL.path == URL(fileURLWithPath: NSHomeDirectory()).standardizedFileURL.path
-        let xdg = isRealHome ? ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) } : nil
-        let file: URL
-        if let named {
-            file = URL(fileURLWithPath: named.hasPrefix("~/") ? home.path + String(named.dropFirst(1)) : named)
-        } else {
-            file = (xdg ?? home.appendingPathComponent(".config", isDirectory: true)).appendingPathComponent("git/ignore")
+    /// When Aere makes the folder's settings.local.json first, the git project is told to leave it out, so it is never
+    /// committed by accident: a line in the project's own `.git/info/exclude` (local to this Mac, never committed; for a
+    /// worktree, the shared git folder's), unless git already ignores it or the folder isn't in a git project. Claude Code
+    /// 2.1.345 does this with git's global ignore file instead; Aere changes nothing outside the project.
+    /// (Review) git runs only in a git project, only once git is really there (`AgentWorktrees.gitPath`: no Apple
+    /// install dialog), with the person's environment minus any git overrides, and with a time limit.
+    static func ignoreInGit(_ folder: URL, home: URL) async {
+        guard isInGitProject(folder), let git = await AgentWorktrees.gitPath() else { return }
+        var environment = AgentWorktrees.environment
+        if home.standardizedFileURL.path != URL(fileURLWithPath: NSHomeDirectory()).standardizedFileURL.path {
+            // A test's own home: git's global settings are read there, never the person's.
+            environment["HOME"] = home.path
+            environment["XDG_CONFIG_HOME"] = home.appendingPathComponent(".config").path
+            environment["GIT_CONFIG_NOSYSTEM"] = "1"
         }
-        var text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
-        guard !text.split(separator: "\n").contains(where: { $0.trimmingCharacters(in: .whitespaces) == ignoreLine }) else { return }
-        if !text.isEmpty, !text.hasSuffix("\n") { text += "\n" }
-        text += ignoreLine + "\n"
+        func git_(_ arguments: [String]) async -> AgentDetector.RunResult {
+            await AgentDetector.run(git, ["-C", folder.path] + arguments, environment: environment, timeout: 10)
+        }
+        // Already left out (the project's .gitignore, the person's global ignore file…): nothing to add.
+        if await git_(["check-ignore", "-q", ignoredPath]).status == 0 { return }
+        let common = await git_(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        let place = common.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard common.status == 0, !place.isEmpty else { return }
+        let prefix = await git_(["rev-parse", "--show-prefix"])
+        guard prefix.status == 0 else { return }
+        let line = "/" + prefix.output.trimmingCharacters(in: .whitespacesAndNewlines) + ignoredPath
+        appendLine(line, to: URL(fileURLWithPath: place, isDirectory: true).appendingPathComponent("info/exclude"))
+    }
+
+    /// Whether `folder` or a folder above it holds a `.git` (folder or file: a worktree's).
+    static func isInGitProject(_ folder: URL) -> Bool {
+        var path = folder.standardizedFileURL.path
+        // Up one folder at a time, by the path's text (a URL's parent of "/" isn't "/"), to the top.
+        for _ in 0..<256 {
+            if FileManager.default.fileExists(atPath: (path as NSString).appendingPathComponent(".git")) { return true }
+            if path == "/" || path.isEmpty { return false }
+            path = (path as NSString).deletingLastPathComponent
+        }
+        return false
+    }
+
+    /// Adds `line` to the end of `file` (made when missing), unless it is there already. Appended, never rewritten, so
+    /// a link, the file's permissions and lines another program adds meanwhile all stay; a file that can't be read
+    /// as text is left alone.
+    static func appendLine(_ line: String, to file: URL) {
+        var existing = Data()
+        if FileManager.default.fileExists(atPath: file.path) {
+            guard let data = try? Data(contentsOf: file), String(data: data, encoding: .utf8) != nil else { return }
+            existing = data
+        }
+        let text = String(decoding: existing, as: UTF8.self)
+        // By newline characters ("\r\n" is one Character in Swift, so a split on "\n" would miss it).
+        let lines = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard !lines.contains(line) else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? Data(text.utf8).write(to: file, options: .atomic)
+        let descriptor = Darwin.open(file.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o644)
+        guard descriptor >= 0 else { return }
+        defer { Darwin.close(descriptor) }
+        let adding = Data(((existing.last.map { $0 != 0x0A } ?? false) ? "\n" : "") .utf8) + Data((line + "\n").utf8)
+        _ = adding.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
     }
 }
 
-/// git, run for a short answer (nil when it fails or isn't there).
-nonisolated enum AgentToolsGit {
-    static func run(_ arguments: [String], in folder: URL, home: URL) -> String? {
-        let (status, output) = launch(arguments, in: folder, home: home)
-        guard status == 0 else { return nil }
-        return output.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
+/// (Review) Answers are saved one at a time (two chats answering the same folder at once both get saved), and a file
+/// changed meanwhile is read again once before Aere gives up.
+actor ProjectServersRecorder {
+    static let shared = ProjectServersRecorder()
 
-    static func status(_ arguments: [String], in folder: URL, home: URL) -> Int32? { launch(arguments, in: folder, home: home).status }
-
-    private static func launch(_ arguments: [String], in folder: URL, home: URL) -> (status: Int32?, output: String) {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        process.arguments = ["-C", folder.path] + arguments
-        var environment = ProcessInfo.processInfo.environment
-        environment["HOME"] = home.path
-        environment["GIT_CONFIG_NOSYSTEM"] = "1"
-        if home.standardizedFileURL.path != URL(fileURLWithPath: NSHomeDirectory()).standardizedFileURL.path {
-            environment["XDG_CONFIG_HOME"] = home.appendingPathComponent(".config").path
+    func record(_ names: [String], use: Bool, in folder: URL, home: URL) async throws {
+        let created: Bool
+        do {
+            created = try ClaudeProjectServers.record(names, use: use, in: folder)
+        } catch {
+            // Changed by Claude Code or the person while it was being saved: once more, from what is there now.
+            guard FileManager.default.fileExists(atPath: ClaudeProjectServers.localSettings(folder).path) else { throw error }
+            created = try ClaudeProjectServers.record(names, use: use, in: folder)
         }
-        process.environment = environment
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-        do { try process.run() } catch { return (nil, "") }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+        if created { await ClaudeProjectServers.ignoreInGit(folder, home: home) }
     }
 }

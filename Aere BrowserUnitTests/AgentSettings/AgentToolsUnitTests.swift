@@ -271,6 +271,55 @@ final class AgentToolsUnitTests: AereUnitTestCase {
         XCTAssertEqual(OpenCodeToolsHarness.path(of: "old", in: ["mcp": ["old": ["url": "https://o.test"]]]), ["mcp", "old"])
     }
 
+    // MARK: The agent's programs
+
+    private func shell(_ script: String, home: URL) -> AgentToolsProgram {
+        AgentToolsProgram(executable: URL(fileURLWithPath: "/bin/sh"), prefix: ["-c", script, "sh"], environment: ["HOME": home.path])
+    }
+
+    /// A closed sheet stops its lists and sign-ins; an add or remove runs to its end (never cut off mid-write).
+    func testAClosedSheetStopsListsAndSignInsButNotAChange() async throws {
+        XCTAssertEqual(AgentToolsCLI.kind(of: ["mcp", "list", "--json"], timeout: AgentToolsCLI.listTimeout), .list)
+        XCTAssertEqual(AgentToolsCLI.kind(of: ["mcp", "add", "x", "--", "y"], timeout: AgentToolsCLI.changeTimeout), .change)
+        XCTAssertEqual(AgentToolsCLI.kind(of: ["mcp", "remove", "--", "list"], timeout: AgentToolsCLI.changeTimeout), .change)
+        XCTAssertEqual(AgentToolsCLI.kind(of: ["mcp", "login", "x"], timeout: AgentToolsCLI.signInTimeout), .signIn)
+        let home = try scratch()
+        let done = home.appendingPathComponent("change-done")
+        let waiting = shell("exec sleep 30", home: home)
+        let change = shell("sleep 1; echo done > '\(done.path)'", home: home)
+        let list = Task { await AgentToolsCLI.run(waiting, ["mcp", "list"], home, 30) }
+        let signIn = Task { await AgentToolsCLI.run(waiting, ["mcp", "login", "x"], home, AgentToolsCLI.signInTimeout) }
+        let edit = Task { await AgentToolsCLI.run(change, ["mcp", "add", "x"], home, 30) }
+        addTeardownBlock { AgentToolsCLI.stopAll() }
+        let started = await waitUntil(timeout: 5) { AgentToolsCLI.runningKinds.count == 3 }
+        XCTAssertTrue(started, "\(AgentToolsCLI.runningKinds)")
+        AgentToolsCLI.stopOnClose()
+        XCTAssertEqual(AgentToolsCLI.runningKinds, [.change])
+        let listed = await list.value
+        let signedIn = await signIn.value
+        XCTAssertFalse(listed.succeeded, "the list stopped")
+        XCTAssertFalse(signedIn.succeeded, "the sign-in stopped")
+        let changed = await edit.value
+        XCTAssertTrue(changed.succeeded, "the change ran to its end: \(changed.reason)")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: done.path))
+        XCTAssertEqual(AgentToolsCLI.runningKinds, [])
+    }
+
+    /// A program that took too long goes with its whole process group, also a child that ignored the polite ask after
+    /// the program itself ended on it.
+    func testATimedOutProgramsGroupIsKilled() async throws {
+        let home = try scratch()
+        let pidFile = home.appendingPathComponent("child")
+        let program = shell("(trap '' TERM; exec sleep 30) & echo $! > '\(pidFile.path)'; wait", home: home)
+        let result = await AgentToolsCLI.run(program, ["mcp", "add", "x"], home, 0.5)
+        XCTAssertTrue(result.timedOut)
+        let text = try String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let child = try XCTUnwrap(pid_t(text))
+        addTeardownBlock { kill(child, SIGKILL) }
+        let gone = await waitUntil(timeout: 3) { kill(child, 0) != 0 }
+        XCTAssertTrue(gone, "the child that ignored SIGTERM is killed with its group")
+    }
+
     /// The write keeps a 0600 file 0600, and leaves a file changed meanwhile as it is.
     func testAWriteKeepsPermissionsAndRefusesAFileChangedMeanwhile() throws {
         let home = try scratch()
@@ -404,7 +453,7 @@ final class AgentToolsUnitTests: AereUnitTestCase {
         XCTAssertEqual(ClaudeProjectServers.unanswered(in: folder, home: home).map(\.name), ["probe"])
         // Recorded in the folder's settings.local.json; every other key kept.
         try write(#"{"permissions":{"allow":["Bash(ls)"]},"disabledMcpjsonServers":["probe"]}"#, ClaudeProjectServers.localSettings(folder))
-        try ClaudeProjectServers.record(["probe"], use: true, in: folder, home: home)
+        try ClaudeProjectServers.record(["probe"], use: true, in: folder)
         let saved = try XCTUnwrap(AgentToolsFiles.jsonObject(at: ClaudeProjectServers.localSettings(folder)))
         XCTAssertEqual(saved["enabledMcpjsonServers"] as? [String], ["probe"])
         XCTAssertEqual(saved["disabledMcpjsonServers"] as? [String], [], "a yes takes it off the no list")
@@ -421,7 +470,7 @@ final class AgentToolsUnitTests: AereUnitTestCase {
         // A new file is made when there was none.
         let fresh = home.appendingPathComponent("fresh", isDirectory: true)
         try FileManager.default.createDirectory(at: fresh, withIntermediateDirectories: true)
-        try ClaudeProjectServers.record(["a"], use: false, in: fresh, home: home)
+        try ClaudeProjectServers.record(["a"], use: false, in: fresh)
         XCTAssertEqual(AgentToolsFiles.jsonObject(at: ClaudeProjectServers.localSettings(fresh))?["disabledMcpjsonServers"] as? [String], ["a"])
     }
 

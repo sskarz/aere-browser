@@ -338,15 +338,47 @@ nonisolated enum AgentToolsCLI {
     nonisolated(unsafe) private static var _launches = 0
     private static let lock = NSLock()
     static var launches: Int { lock.withLock { _launches } }
-    /// The programs still running (a list, a change, a sign-in waiting for the browser): stopped when the sheet that
-    /// started them closes (one sheet at a time) and when Aere quits.
-    nonisolated(unsafe) private static var running: [Process] = []
+    /// What a running program is doing, for what may stop it.
+    enum Kind: Sendable, Equatable {
+        /// Reading the agent's servers: nobody needs it once the sheet is closed.
+        case list
+        /// Adding or removing a server: it runs to its end (at most `changeTimeout`), never cut off mid-write.
+        case change
+        /// Waiting for the person in their browser: nobody is waiting for it once the sheet is closed.
+        case signIn
+    }
 
-    /// Stops every program still running, with whatever it started (nobody is waiting for them any more).
-    static func stopAll() {
-        let processes = lock.withLock { () -> [Process] in defer { running = [] }; return running }
+    /// The kind of `arguments` (the words after the program's own): a sign-in has its long timeout, a list says "list".
+    static func kind(of arguments: [String], timeout: TimeInterval) -> Kind {
+        if timeout >= signInTimeout { return .signIn }
+        if arguments.count >= 2, arguments[0] == "mcp", arguments[1] == "list" { return .list }
+        return .change
+    }
+
+    /// The programs still running, by kind.
+    nonisolated(unsafe) private static var running: [(process: Process, kind: Kind)] = []
+
+    /// (Tests) The kinds of the programs running now.
+    static var runningKinds: [Kind] { lock.withLock { running.map(\.kind) } }
+
+    /// The sheet closed: lists and sign-ins stop (nobody is waiting for them any more). An add or remove runs to its
+    /// end, so a config is never left half written; its result is kept for the sheet (`AgentToolsSheetController`).
+    static func stopOnClose() { stop(where: { $0 != .change }) }
+
+    /// Aere quits: everything stops, with whatever it started.
+    static func stopAll() { stop(where: { _ in true }) }
+
+    private static func stop(where matches: (Kind) -> Bool) {
+        let processes = lock.withLock { () -> [Process] in
+            let stopping = running.filter { matches($0.kind) }.map(\.process)
+            running.removeAll { matches($0.kind) }
+            return stopping
+        }
         for process in processes where process.isRunning { stop(process) }
     }
+
+    /// How long a stopped program and what it started get to end on their own before they are killed.
+    static let stopGrace: TimeInterval = 1
 
     /// Ends `process` and its process group (Foundation starts each program as the leader of its own group, so a
     /// server or browser helper it started goes too): asked first, then made to, a second later.
@@ -354,7 +386,7 @@ nonisolated enum AgentToolsCLI {
         let pid = process.processIdentifier
         guard pid > 0 else { return }
         if killpg(pid, SIGTERM) != 0 { process.terminate() }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + stopGrace) {
             if killpg(pid, SIGKILL) != 0, process.isRunning { kill(pid, SIGKILL) }
         }
     }
@@ -401,18 +433,22 @@ nonisolated enum AgentToolsCLI {
             try? err.close()
             return AgentToolsRunResult(status: nil, output: "", errors: (error as NSError).localizedDescription)
         }
-        lock.withLock { running.append(process) }
-        defer { lock.withLock { running.removeAll { $0 === process } } }
+        let kind = Self.kind(of: arguments, timeout: timeout)
+        lock.withLock { running.append((process, kind)) }
+        defer { lock.withLock { running.removeAll { $0.process === process } } }
         var timedOut = false
         if finished.wait(timeout: .now() + timeout) == .timedOut {
-            // Its whole process group: a server it started could otherwise go on without anyone waiting for it.
+            // Its whole process group: a server it started could otherwise go on without anyone waiting for it. Asked
+            // first; after the grace the group is killed whatever happened, as a child may have outlived (or ignored)
+            // the ask while the program itself ended. ESRCH (nothing left in the group) is fine.
             timedOut = true
             let pid = process.processIdentifier
+            let grace = Date(timeIntervalSinceNow: Self.stopGrace)
             if killpg(pid, SIGTERM) != 0 { process.terminate() }
-            if finished.wait(timeout: .now() + 1) == .timedOut {
-                if killpg(pid, SIGKILL) != 0 { kill(pid, SIGKILL) }
-                _ = finished.wait(timeout: .now() + 1)
-            }
+            let ended = finished.wait(timeout: .now() + Self.stopGrace) == .success
+            Thread.sleep(until: grace)
+            if killpg(pid, SIGKILL) != 0, process.isRunning { kill(pid, SIGKILL) }
+            if !ended { _ = finished.wait(timeout: .now() + 1) }
         }
         try? out.close()
         try? err.close()

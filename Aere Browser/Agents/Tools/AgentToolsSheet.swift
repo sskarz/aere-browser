@@ -68,6 +68,19 @@ final class AgentToolsSheetController: NSObject {
     private static var quitObserver: NSObjectProtocol?
     /// (Tests) Where the last skill moved to the Trash is there (nil once Undo put it back), so a test can clean up.
     private(set) static var lastTrashed: URL?
+    /// What an add or remove said after its sheet closed (it runs to its end, never cut off mid-write): shown by the
+    /// next sheet that opens.
+    private(set) static var heldNote: String?
+
+    /// Shows what a change that finished after its sheet closed said: in the sheet open now, else the next one.
+    private static func leaveNote(_ message: String) {
+        let note = "After Tools & skills closed: \(message)"
+        if let current, current.panel != nil {
+            current.view.setMessage(note)
+        } else {
+            heldNote = note
+        }
+    }
 
     /// Opens the sheet for `kind` on `window` (`project`: the chat's folder). One sheet at a time.
     @discardableResult
@@ -107,7 +120,9 @@ final class AgentToolsSheetController: NSObject {
         view.render()
         fitPanel()
         window.beginSheet(panel)
-        reload()
+        let note = Self.heldNote
+        Self.heldNote = nil
+        reload(message: note)
     }
 
     private func fitPanel() {
@@ -123,7 +138,8 @@ final class AgentToolsSheetController: NSObject {
             self.parentCloseObserver = nil
         }
         ItemDeleteConfirm.withdraw(askedIn: view)
-        AgentToolsCLI.stopAll()
+        // Lists and sign-ins stop; an add or remove finishes and leaves its result for the next sheet (`leaveNote`).
+        AgentToolsCLI.stopOnClose()
         if let panel, let parent = panel.sheetParent { parent.endSheet(panel) }
         panel?.orderOut(nil)
         panel = nil
@@ -137,11 +153,13 @@ final class AgentToolsSheetController: NSObject {
         loadGeneration += 1
         let mine = loadGeneration
         state = "loading"
-        skills = AgentToolsSkills.list(kind, home: AgentToolsServices.home, project: project, claudeDir: claudeDir)
         view.render()
         if let message { view.setMessage(message) }
+        let home = AgentToolsServices.home
         Task { [weak self] in
             guard let self else { return }
+            // The skills are read off the main thread (folders and each SKILL.md's front matter).
+            await self.listSkills(home: home, generation: mine)
             guard AereSettings.shared.agentsEnabled else {
                 self.state = "missing"
                 self.view.setMessage("Agents are switched off. Turn them on in Settings ▸ AI Agents.")
@@ -154,7 +172,7 @@ final class AgentToolsSheetController: NSObject {
                 let dir = await AgentToolsServices.claudeDir()
                 if dir != self.claudeDir {
                     self.claudeDir = dir
-                    self.skills = AgentToolsSkills.list(self.kind, home: AgentToolsServices.home, project: self.project, claudeDir: dir)
+                    await self.listSkills(home: home, generation: mine)
                 }
             }
             guard self.loadGeneration == mine else { return }
@@ -180,6 +198,15 @@ final class AgentToolsSheetController: NSObject {
             }
             self.view.render()
         }
+    }
+
+    /// Reads the skills off the main thread, then shows them (unless a newer load started meanwhile).
+    private func listSkills(home: URL, generation: Int) async {
+        let (kind, project, claudeDir) = (kind, project, claudeDir)
+        let listed = await AgentToolsFiles.offMain { AgentToolsSkills.list(kind, home: home, project: project, claudeDir: claudeDir) }
+        guard loadGeneration == generation else { return }
+        skills = listed
+        view.render()
     }
 
     // MARK: Project
@@ -218,15 +245,18 @@ final class AgentToolsSheetController: NSObject {
         busy = true
         view.setMessage("Adding \(draft.trimmedName) to \(agentName)…")
         view.render()
+        let (agentName, project) = (agentName, project)
         Task { [weak self] in
             do {
-                try await harness.add(draft, project: self?.project)
-                guard let self else { return }
+                try await harness.add(draft, project: project)
+                guard let self, self.panel != nil else {
+                    return Self.leaveNote("\(draft.trimmedName) is added to \(agentName). It uses it in new chats.")
+                }
                 self.busy = false
                 self.view.closeForm()
                 self.reload(message: "\(draft.trimmedName) is added. \(self.agentName) uses it in new chats.")
             } catch {
-                guard let self else { return }
+                guard let self, self.panel != nil else { return Self.leaveNote(error.localizedDescription) }
                 self.busy = false
                 self.view.showFormProblem(error.localizedDescription)
                 self.view.render()
@@ -253,14 +283,15 @@ final class AgentToolsSheetController: NSObject {
         busy = true
         view.setMessage("Removing \(server.name)…")
         view.render()
+        let (agentName, project) = (agentName, project)
         Task { [weak self] in
             do {
-                try await harness.remove(server, project: self?.project)
-                guard let self else { return }
+                try await harness.remove(server, project: project)
+                guard let self, self.panel != nil else { return Self.leaveNote("\(server.name) is removed from \(agentName).") }
                 self.busy = false
                 self.reload(message: "\(server.name) is removed from \(self.agentName).")
             } catch {
-                guard let self else { return }
+                guard let self, self.panel != nil else { return Self.leaveNote(error.localizedDescription) }
                 self.busy = false
                 self.view.setMessage(error.localizedDescription)
                 self.view.render()
@@ -344,6 +375,7 @@ final class AgentToolsSheetController: NSObject {
             return view.setMessage("\(skill.name) couldn't be moved to the Trash: \(error.localizedDescription)")
         }
         Self.lastTrashed = trashed
+        skills.removeAll { $0.folder == skill.folder }
         reload()
         let folder = skill.folder
         ItemUndoToast.show("Moved \(skill.name) to the Trash.", in: panel, failure: "It couldn't be put back: look for it in the Trash.") { [weak self] in

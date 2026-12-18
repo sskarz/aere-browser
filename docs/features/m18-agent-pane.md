@@ -573,8 +573,9 @@ agent's OWN command line, never a list of Aere's (`Agents/Tools/`):
   project folder for a project scope and otherwise in the agent's own config folder (~/.claude, ~/.codex,
   ~/.config/opencode, ~/.gemini; never the home folder itself, which an agent run there would look through:
   `AgentToolsProgram.workFolder`); output goes to files, not pipes (a server a command starts can't keep Aere waiting).
-  Every agent command the sheet started (with whatever it started) ends when the sheet closes or Aere quits; a command
-  that takes too long ends with its process group. Names go after `--` in each agent's remove command. Config files are
+  A list or a sign-in still waiting stops when the sheet closes; an add or remove finishes, and its result shows in the
+  next sheet that opens; everything stops when Aere quits. A command that takes too long ends with its whole process
+  group. The skills list is read off the main thread too. Names go after `--` in each agent's remove command. Config files are
   read and edited off the main thread, and written with their own permissions from the start; a file changed meanwhile
   is left as it is ("Try again"). OpenCode's remove edits only the file and place the server was listed from, keeps every
   comment, and leaves a config that still parses. The agent's own servers come first; Aere's own
@@ -596,8 +597,13 @@ both are read and only settings.local.json is written (read, changed and written
 kept; an empty file counts as none). Only the person's own answers count: the folder's settings.local.json, Claude
 Code's user settings.json and ~/.claude.json, never the repository's committed `.claude/settings.json`, which could
 otherwise switch its own servers on. `enableAllProjectMcpServers` answers yes for all, settings.local.json's value
-winning over the user's. When Aere makes settings.local.json first in a git project, it adds
-`**/.claude/settings.local.json` to git's global ignore file, as Claude Code 2.1.345 does (unless git already ignores it).
+winning over the user's. When Aere makes settings.local.json first in a git project, it adds it to that
+project's own `.git/info/exclude` (local, never committed; a worktree's goes in the shared git folder), unless git already
+ignores it, so it isn't committed by accident. Claude Code 2.1.345 uses git's global ignore file for this; Aere changes
+nothing outside the project. git runs there only in a git project, only when git is really installed (no Apple
+install dialog), with the person's environment minus git overrides and a time limit; the line is appended, never
+rewritten. Answers are saved one at a time (two chats answering at once are both saved; a file changed meanwhile is read
+again once), and ~/.claude.json's old per-folder `enableAllProjectMcpServers` counts after local and user.
 An own copy shares its project folder's answers (copied into the copy, where Claude Code reads them), and an answer
 there counts for the project folder too. An answer in one chat lets every other chat waiting on the same folder go on
 ("Answered in another chat"); a chat woken later asks about servers added meanwhile; a card saved while it waited comes

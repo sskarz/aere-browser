@@ -1342,7 +1342,7 @@ final class AgentPaneChat {
     private static func unansweredProjectServers(in folder: URL, source: URL?, home: URL, claudeDir: URL?) async -> [ClaudeProjectServer] {
         // ~/.claude.json can be tens of MB: read off the main thread.
         await Task.detached(priority: .userInitiated) {
-            if let source, let left = try? ClaudeProjectServers.unanswered(inCopy: folder, source: source, home: home, claudeDir: claudeDir) {
+            if let source, let left = try? await ClaudeProjectServers.unanswered(inCopy: folder, source: source, home: home, claudeDir: claudeDir) {
                 return left
             }
             return ClaudeProjectServers.unanswered(in: folder, home: home, claudeDir: claudeDir)
@@ -1358,12 +1358,14 @@ final class AgentPaneChat {
         guard !servers.isEmpty, phase == .starting, projectServersWaiter == nil else { return }
         let card = AgentPaneCard(kind: .projectServers(folder: folder.path, servers: servers, answer: nil))
         appendEntry(.card(card))
+        // (Review) The note before (a woken chat's "picking up where it left off…") comes back after the answer.
+        let noteBefore = startingNote
         setStartingNote("waiting for your answer about this folder's MCP servers…")
         projectServersPlace = (folder, source)
         Self.waitingOnProjectServers.removeAll { $0.chat == nil || $0.chat === self }
         Self.waitingOnProjectServers.append(WeakPaneChat(chat: self))
         await withCheckedContinuation { continuation in projectServersWaiter = (card.id, continuation) }
-        setStartingNote(nil)
+        setStartingNote(noteBefore)
     }
 
     /// The waiting card goes on: answered here, elsewhere, or the chat closed.
@@ -1385,16 +1387,16 @@ final class AgentPaneChat {
         let source = projectServersWaiter?.id == id ? projectServersPlace?.source : nil
         let home = AgentToolsServices.home
         Task { [weak self] in
-            let failure: String? = await Task.detached(priority: .userInitiated) {
-                do {
-                    try ClaudeProjectServers.record(names, use: use, in: place, home: home)
-                    // An own copy's answer is the project's too: other copies of it don't ask again.
-                    if let source { try? ClaudeProjectServers.record(names, use: use, in: source, home: home) }
-                    return nil
-                } catch {
-                    return error.localizedDescription
-                }
-            }.value
+            // Saved off the main thread, one answer at a time (`ProjectServersRecorder`).
+            let failure: String?
+            do {
+                try await ProjectServersRecorder.shared.record(names, use: use, in: place, home: home)
+                // An own copy's answer is the project's too: other copies of it don't ask again.
+                if let source { try? await ProjectServersRecorder.shared.record(names, use: use, in: source, home: home) }
+                failure = nil
+            } catch {
+                failure = error.localizedDescription
+            }
             guard let self else { return }
             self.projectServersSaving.remove(id)
             var answer = use ? "used" : "declined"
