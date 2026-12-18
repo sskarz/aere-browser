@@ -1346,6 +1346,12 @@ final class AgentPaneController {
             if chat === self.chat { self.chatChanged(change) } else { self.otherChatChanged(chat, change) }
             if case .phase = change { ProjectSpaces.changed() } else if case .permission = change { ProjectSpaces.changed() }
         }
+        // (PR 2) Codex `/fork`: the copy opens as a chat of its own (the earlier one goes on in the strip).
+        chat.onForked = { [weak self, weak chat] session in
+            guard let self, let chat else { return }
+            let title = chat.title.map { "Fork of " + $0 }
+            self.startChat(chat.choice, model: chat.model, resume: AgentPaneResume(id: session, cwd: chat.sessionWorkingFolder, title: title))
+        }
     }
 
     /// (Managing things) A plain chat that was deleted, while its Undo shows: it leaves the window and stops what it does, but
@@ -2050,7 +2056,28 @@ final class AgentPaneController {
         guard view?.composerCard.isArchivedOff != true else { return }
         guard let pane = view, let chat, let browser, !isSending else { return }
         var text = pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        // (PR 2, agent commands) One of the agent's terminal commands that is Aere's control here runs here, whatever
+        // the chat is doing (as in its terminal); it never goes to the agent.
+        if let command = AgentPaneAereCommand.match(text, kind: chat.choice.kind, besides: chat.listedCommands) {
+            pane.closeMenu()
+            // What follows a command that takes nothing ("/new fix the login bug") stays in the box, never lost.
+            let kept = AgentPaneAereCommand.takesArgument(command.action) ? "" : command.argument
+            pane.composer.string = kept
+            pane.composer.needsDisplay = true
+            pane.composerDidChange()
+            runAereCommand(command.action, name: command.name, argument: command.argument, in: chat)
+            return
+        }
+        if let spelled = AgentPaneAereCommand.agentSpelling(text, kind: chat.choice.kind, besides: chat.listedCommands) { text = spelled }
         let hasFiles = !chat.attachments.pending.isEmpty
+        // (Review) Codex's own commands (/review, /compact, …) take only typed words: its app-server has no place for
+        // files, pictures or a selection there. They stay here for the next message rather than being dropped.
+        if chat.choice.kind == .codex, let slash = CodexAppServerClient.slash(text),
+           CodexAppServerClient.builtinCommands.contains(where: { $0.name == slash.name }),
+           hasFiles || (chipsOn.contains(.selection) && pickedSelection != nil) {
+            chat.showNote("Codex's /\(slash.name) takes only typed words. The files and selection stay here for your next message.")
+            return
+        }
         // (2026-12-17) While the agent works (or starts), the message is queued the way its harness does it.
         if chat.acceptsQueuedMessage {
             guard !text.isEmpty || hasFiles else { return }
@@ -2809,6 +2836,131 @@ final class AgentPaneController {
     private(set) static var settingsOpens = 0
     static var testOpensSettings: (() -> Void)?
 
+    // MARK: Aere's commands (PR 2: the agent's terminal commands that are Aere's controls here)
+
+    /// Aere's commands run (tests).
+    private(set) var aereCommandsRun: [String] = []
+
+    /// Does what the agent's terminal command does, with Aere's own control (`AgentPaneAereCommand`).
+    private func runAereCommand(_ action: AgentPaneAereCommand, name: String, argument: String, in chat: AgentPaneChat) {
+        aereCommandsRun.append(name)
+        switch action {
+        case .newChat:
+            if chat.projectSpaceID != nil, !isThreadPane, let panel = browser?.projectDeskStorage?.threadsPanel {
+                // A project's chats: its New thread.
+                panel.openNewThreadCard()
+            } else if chat.projectSpaceID != nil {
+                chat.showNote("A project's new chat is a thread: press + New thread.")
+            } else {
+                startNewChat(like: chat)
+            }
+        case .earlierChats:
+            if isThreadPane || chat.projectSpaceID != nil {
+                chat.showNote("This project's chats are in its Threads list.")
+            } else {
+                toggleMenu("history")
+            }
+        case .model:
+            pickOrOpen(chat.modelOption, argument: argument, menu: "model", in: chat, what: "model")
+        case .permissions:
+            pickOrOpen(chat.permissionOption, argument: argument, menu: "permissions", in: chat, what: "permission mode")
+        case .options:
+            if chat.otherOptions.isEmpty {
+                chat.showNote("\(chat.choice.displayName) has no other settings for this model.")
+            } else {
+                toggleMenu("options")
+            }
+        case .usage:
+            guard let pane = view else { return }
+            var anchor: NSView = pane.usageButton
+            if isThreadPane, let bar = browser?.projectDeskStorage?.threadsPanel.threadBar.usageButton { anchor = bar }
+            else if pane.usageButton.isHidden, let header = browser?.projectDeskStorage?.header.usageButton, !header.isHidden { anchor = header }
+            if openMenuName == "usage" { pane.closeMenu() }
+            toggleUsageMenu(from: anchor)
+        case .rename:
+            if argument.isEmpty {
+                guard let pane = view else { return }
+                pane.composer.string = "/\(name) "
+                pane.composerDidChange()
+                chat.showNote("Type the new name after /\(name).")
+            } else {
+                chat.rename(argument)
+                refreshTitle()
+                chat.showNote("Renamed to \(AgentAttentionCaption.singleLine(argument, limit: 80)).")
+            }
+        case .attach:
+            chooseFiles()
+        case .copy:
+            guard let answer = chat.lastAnswerText else { return chat.showNote("There's no answer to copy yet.") }
+            // The pane's one pasteboard (a code block's Copy uses it too): tests swap in a private one.
+            let board = AgentPaneCodeBlockView.pasteboard
+            board.clearContents()
+            board.setString(answer, forType: .string)
+            chat.showNote("Copied the last answer.")
+        case .accounts:
+            Self.openAgentSettings()
+        case .help:
+            guard let pane = view else { return }
+            // "/help review": the menu, filtered by what was asked about (its first word, without a "/" of its own).
+            let asked = argument.split(whereSeparator: \.isWhitespace).first.map { String($0.drop { $0 == "/" }) } ?? ""
+            pane.composer.string = "/" + asked
+            pane.composerDidChange()
+            refreshCommandMenu()
+        case .close:
+            if chat.isCoordinator {
+                chat.showNote("The coordinator stays with its project. Close the project's page instead.")
+            } else {
+                closeChat(chat, ask: true)
+            }
+        case .status:
+            chat.showNote(statusLine(of: chat))
+        }
+    }
+
+    /// A new chat with the same agent in the same folder (the chat on screen goes on in the strip, as New Chat).
+    private func startNewChat(like current: AgentPaneChat) {
+        var place: AgentChatWorkplace = .none
+        if let folder = current.workplace.workingFolder, AgentWorkplaceMemory.isFolder(folder.path),
+           !AgentChatResumeFolder.isAereChatFolder(folder.standardizedFileURL) {
+            place = current.workplace.mode == .ownCopy ? current.workplace.folder.map { .ownCopy(of: $0) } ?? .sameFolder(folder)
+                : .sameFolder(folder)
+        }
+        if current.isDisposableWhenEmpty || current.isNewChat { closeChat(current, ask: false, reselect: false) }
+        let choice = readyChoices.first { $0.kind == current.choice.kind } ?? current.choice
+        if startChat(choice, model: current.model, workplace: place) == nil { select(nil) }
+    }
+
+    /// "/model sonnet": the choice whose name or value starts with it (or holds it); none or no argument: the chip's menu.
+    private func pickOrOpen(_ option: AgentChatConfigOption?, argument: String, menu: String, in chat: AgentPaneChat, what: String) {
+        guard let option else { return chat.showNote("\(chat.choice.displayName) doesn't offer a \(what) choice here.") }
+        let wanted = argument.lowercased()
+        guard !wanted.isEmpty else { return toggleMenu(menu) }
+        let match = option.choices.first { $0.value.lowercased() == wanted || $0.name.lowercased() == wanted }
+            ?? option.choices.first { $0.name.lowercased().hasPrefix(wanted) || $0.value.lowercased().hasPrefix(wanted) }
+            ?? option.choices.first { $0.name.lowercased().contains(wanted) || $0.value.lowercased().contains(wanted) }
+        guard let match else {
+            chat.showNote("No \(what) called “\(AgentAttentionCaption.singleLine(argument, limit: 60))”.", isProblem: true)
+            return toggleMenu(menu)
+        }
+        guard match.value != option.currentValue else { return chat.showNote("Already \(match.name).") }
+        chat.setOption(option.id, value: match.value)
+        chat.showNote("Switched to \(match.name).")
+    }
+
+    /// `/status` for an agent without one of its own over ACP: one line from what Aere knows.
+    private func statusLine(of chat: AgentPaneChat) -> String {
+        var parts = [chat.choice.displayName]
+        if let model = chat.modelOption { parts.append("Model: \(model.currentName)") }
+        if let permission = chat.permissionOption { parts.append("Permissions: \(permission.currentName)") }
+        if let folder = chat.sessionWorkingFolder ?? chat.workplace.workingFolder?.path {
+            parts.append("Folder: " + (folder as NSString).abbreviatingWithTildeInPath)
+        }
+        if let used = chat.usage.contextUsed, let size = chat.usage.contextSize, size > 0 {
+            parts.append("Context: \(Int((Double(used) / Double(size) * 100).rounded()))% (\(used.formatted()) of \(size.formatted()) tokens)")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     // MARK: Slash commands (the agent's own, as in its terminal)
 
     /// The agent's commands that start with what's typed after "/" (nil when the message isn't a bare "/word").
@@ -2821,9 +2973,13 @@ final class AgentPaneController {
     /// against an agent that lists thousands.
     static let maxListedCommands = 500
 
+    /// The agent's own commands (and skills seen on disk since it listed them), then the commands of its terminal that
+    /// are Aere's controls here (`AgentPaneAereCommand`), the agent's winning a name both have.
     private var matchingCommands: [AgentChatCommand] {
-        guard let query = commandQuery else { return [] }
-        return (chat?.commands ?? []).filter { query.isEmpty || $0.name.lowercased().hasPrefix(query) }
+        guard let query = commandQuery, let chat else { return [] }
+        let listed = chat.listedCommands
+        let all = listed + AgentPaneAereCommand.menuCommands(for: chat.choice.kind, besides: listed)
+        return all.filter { query.isEmpty || $0.name.lowercased().hasPrefix(query) }
             .prefix(Self.maxListedCommands).map { $0 }
     }
 
@@ -2892,9 +3048,18 @@ final class AgentPaneController {
 
     private func commandMenuItems() -> [AgentPaneMenuItem] {
         var items: [AgentPaneMenuItem] = [.heading("\(chat?.choice.displayName ?? "Agent") commands")]
+        // (PR 2) The agent's terminal commands that are Aere's controls come last, under their own heading.
+        let ownNames = Set((chat?.listedCommands ?? []).map(\.name))
+        var headed = false
         for command in matchingCommands {
+            if !headed, !ownNames.contains(command.name) {
+                headed = true
+                items.append(.heading("In Aere"))
+            }
+            var detail = command.description.isEmpty ? command.hint : command.description
+            if command.inNewChat { detail = "In a new chat" + (detail.map { " · " + $0 } ?? "") }
             items.append(AgentPaneMenuItem(kind: .action, id: "aere.agentPane.command.\(command.name)", title: "/" + command.name,
-                                           detail: command.description.isEmpty ? command.hint : command.description))
+                                           detail: detail))
         }
         return items
     }

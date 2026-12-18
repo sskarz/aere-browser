@@ -269,6 +269,16 @@ final class FakePaneChatClient: AgentChatClient {
             await pause()
             return .endTurn
         }
+        if message.contains("[goal-turn]") {
+            // Like Codex's /goal: the turn's end marker, then at once a turn of the agent's own, all before `prompt`
+            // returns (the chat handles the answer only a moment later).
+            emit(.messageChunk("Goal set."))
+            emit(.turnEnded(.endTurn))
+            emit(.background(tasks: 0, inTurn: true))
+            emit(.messageChunk("Working on the goal."))
+            emit(.background(tasks: 0, inTurn: false))
+            return .endTurn
+        }
         if message.contains("[markdown]") {
             let text = Self.sampleMarkdown
             var index = text.startIndex
