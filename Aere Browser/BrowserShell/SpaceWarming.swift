@@ -66,10 +66,10 @@ extension BrowserWindowController {
     /// The panes of the Split View `space` shows when switched to, by id (nothing is made or woken). Empty: none, or it
     /// opens on its project's page.
     func splitPaneIDs(of space: Space) -> [UUID] {
-        guard space.id != currentSpaceID, !showsProjectPage(space), let selected = space.selectedItemID,
+        guard space.id != currentSpaceID, let selected = space.selectedItemID,
+              let group = workspace.splitGroup(containing: selected), group.spaceID == space.id, group.itemIDs.count > 1,
               let item = workspace.items[selected], item.isSelectable, workspace.isItem(item, visibleIn: space),
-              let group = workspace.splitGroup(containing: selected), group.spaceID == space.id,
-              group.itemIDs.count > 1 else { return [] }
+              !showsProjectPage(space) else { return [] }
         return group.itemIDs
     }
 

@@ -11,7 +11,8 @@
 //    • Glance: a tab shown for less than `glanceVisibleSeconds` in total since it loaded and then left sleeps after
 //      `glanceHiddenSeconds` hidden (instead of the 30 minutes of the idle sweep).
 //  Never touched: tabs shown in any window (selected, Split View panes, previewed by a Space slide), neighbour-warm
-//  tabs (they count toward the budget but are never evicted, so a Space switch stays instant), and any tab the
+//  tabs (a neighbouring Space's selected tab, or all its Split View panes; they count toward the budget but are never
+//  evicted, so a Space switch stays instant), and any tab the
 //  Workspace refuses (`Workspace.sleepBackgroundTab`: prompts, save banners, audio / media / PiP, camera / mic, a
 //  running page download, typed form text). Peek and Little Arc tabs have no sidebar item and are never looked at.
 //

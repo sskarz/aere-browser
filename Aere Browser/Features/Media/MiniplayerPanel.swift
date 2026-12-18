@@ -470,7 +470,7 @@ final class MiniplayerPanel: NSPanel {
 
     /// Positions the panel relative to `hostWindow`'s screen (default bottom-right) and orders it safely.
     func present(relativeTo hostWindow: NSWindow?) {
-        alphaValue = 1  // (2026-12-17) a return fade may have left it clear
+        showOpaque()  // (2026-12-17) a return fade may have left it clear
         cancelSnapAnimation()
         isDragging = false
         cornerResize = nil
@@ -519,6 +519,14 @@ final class MiniplayerPanel: NSPanel {
         let clamped = MiniplayerResizeMath.clampedToVisibleFrame(frame, visibleFrame: visibleFrame)
         if frame.origin != clamped.origin {
             setFrameOrigin(clamped.origin)
+        }
+    }
+
+    /// Fully opaque at once, replacing a fade still running (a plain set doesn't reliably stop a window's animation).
+    func showOpaque() {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            animator().alphaValue = 1
         }
     }
 

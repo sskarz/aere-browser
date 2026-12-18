@@ -197,8 +197,8 @@ extension SpaceSwitchE2ETests {
         print("SPACE-POPIN-NOTE case=media-returns miniplayerTookIt=\(popped)")
         let returns = try await popInCheck(browser, window, to: all[0], "media-returns") {
             guard popped else { return }
-            try? await Task.sleep(for: .milliseconds(300))
-            XCTAssertNil(browser.autoPictureInPicture.miniplayer.activeOrPendingItemID, "the video is back in its page mid-slide")
+            let back = await self.waitUntil(timeout: 1) { browser.autoPictureInPicture.miniplayer.activeOrPendingItemID == nil }
+            XCTAssertTrue(back, "the video is back in its page mid-slide")
             XCTAssertFalse(video.state.media?.isInPictureInPicture ?? false, "not in picture in picture mid-slide")
         }
         assertNoPopIn(returns, "back to the video", cardToo: false)
