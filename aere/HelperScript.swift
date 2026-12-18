@@ -424,9 +424,11 @@ nonisolated final class ScriptConnection {
         let code = object["exitCode"] as? Int ?? 1
         var saved: String?
         if let base64 = object["png"] as? String, let png = Data(base64Encoded: base64) {
-            let path = Self.outPath(argv) ?? HelperCLI.defaultScreenshotPath()
+            let out = Self.outPath(argv)
+            let path = out ?? HelperCLI.defaultScreenshotPath()
             do {
-                try png.write(to: URL(fileURLWithPath: path))
+                // (Security audit SEC-G6) A chosen path: a .png name, never through a link, never over another kind of file.
+                if let out { try AgentScreenshotFile.write(png, toOutPath: out) } else { try png.write(to: URL(fileURLWithPath: path)) }
                 saved = path
             } catch {
                 return answer("Couldn't save the screenshot to \(path): \(error.localizedDescription)", code: 1)

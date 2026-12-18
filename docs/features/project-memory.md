@@ -88,7 +88,7 @@ Claude Code's dreaming, run by Aere (`ProjectMemoryTidy`, files in `ProjectMemor
   nothing of it is working or waiting for the person, a slot is free under "Agents working at once", the Mac isn't in
   Low Power Mode or on battery under 30%, and the project's tidy is on (its Memory section can turn it off). Several
   due: the most overdue first, one at a time. Launch arguments `-AereMemoryTidyHours` / `-AereMemoryTidyChats` lower
-  the triggers for play-tests.
+  the triggers for play-tests (Dev build only).
 - **Lock.** `lock` holds the tidying Aere's process id and start; free when that process is gone or after an hour, so
   two copies of Aere (Dev and release) never tidy one project at once.
 - **How.** A hidden chat (no pane, no sidebar row; while it runs it is listed under Settings ▸ AI Agents' active

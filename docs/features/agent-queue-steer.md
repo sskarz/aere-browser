@@ -59,7 +59,7 @@ for the next message (sent first) or Send now. Agent exits: everything back into
 
 ## Tests
 
-- Unit: `AgentPaneQueueUnitTests` (every harness's keys/hint, Antigravity's setting file, queue ops, Codex and Claude
+- Unit: `AgentPaneQueueUnitTests` (every harness's keys and keys hint, Antigravity's setting file, queue ops, Codex and Claude
   Code steering, refused / late steers, together vs one per turn, Esc per harness, Send now, failure, exit, delete).
 - E2E with real keys: `AgentPaneE2ETests.testQueueWhileClaudeCodeWorksWithItsOwnKeys`,
   `testCodexSteersWithReturnAndQueuesWithTab` (fake clients).

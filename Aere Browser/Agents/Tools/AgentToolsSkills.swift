@@ -94,29 +94,15 @@ nonisolated enum AgentToolsSkills {
         return skills
     }
 
-    /// `name:` and `description:` from SKILL.md's front matter.
+    /// `name:` and `description:` from SKILL.md's front matter (its first 16 KB), read as the "/" menu reads them
+    /// (`AgentPaneSkillWatch.frontMatter`: quoted, or folded over several lines as `description: >`).
     static func frontMatter(_ file: URL) -> (name: String?, description: String?) {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return (nil, nil) }
         defer { try? handle.close() }
         let text = String(decoding: (try? handle.read(upToCount: 16_384)) ?? Data(), as: UTF8.self)
-        let lines = text.components(separatedBy: .newlines)
-        guard lines.first?.trimmingCharacters(in: .whitespaces) == "---" else { return (nil, nil) }
-        var name: String?
-        var description: String?
-        for line in lines.dropFirst() {
-            if line.trimmingCharacters(in: .whitespaces) == "---" { break }
-            func value(_ key: String) -> String? {
-                guard line.hasPrefix(key + ":") else { return nil }
-                var text = line.dropFirst(key.count + 1).trimmingCharacters(in: .whitespaces)
-                if text.count >= 2, let first = text.first, first == text.last, first == "\"" || first == "'" {
-                    text = String(text.dropFirst().dropLast())
-                }
-                return text.isEmpty ? nil : text
-            }
-            name = name ?? value("name")
-            description = description ?? value("description")
-        }
-        return (name, description)
+        let values = AgentPaneSkillWatch.frontMatter(text)
+        func value(_ key: String) -> String? { values[key].flatMap { $0.isEmpty ? nil : $0 } }
+        return (value("name"), value("description"))
     }
 
     /// Why `folder` can't be added as a skill (nil: it can).

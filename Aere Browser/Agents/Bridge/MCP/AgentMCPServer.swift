@@ -86,6 +86,11 @@ final class AgentMCPServer {
     private var calls: [String: Task<Void, Never>] = [:]
     private(set) var resources: [AgentBridgeResource] = []
     private var screenshotCount = 0
+    /// (Security audit SEC-G4) `browser_script` calls of this connection running at once (each is an `aere script`
+    /// child holding a bridge slot); more are refused until one ends. `AgentScriptRunner.slots` caps them all.
+    static let maxRunningScripts = 2
+    let scriptSlots = AgentScriptSlots(limit: AgentMCPServer.maxRunningScripts)
+    static let scriptBusyMessage = "browser_script: a script is already running; wait for it to finish."
     private(set) var isClosed = false
     /// Calls cancelled by `notifications/cancelled` (tests).
     private(set) var cancelledCalls = 0
@@ -327,7 +332,13 @@ final class AgentMCPServer {
         }
         guard code.utf8.count <= 1024 * 1024 else { return reply(id: id, error: -32602, "browser_script: the code is over 1 MiB.") }
         let timeout = (arguments["timeout"] as? NSNumber)?.doubleValue ?? AgentMCPTools.scriptTimeout
+        let slots = scriptSlots
+        guard slots.acquire() else {
+            return reply(id: id, result: ["content": [["type": "text", "text": Self.scriptBusyMessage]], "isError": true])
+        }
         startCall(id) { server in
+            // Given back however the call ends: answered, failed, cancelled or timed out (the child is gone by then).
+            defer { slots.release() }
             do {
                 let handle = try await server.sessionHandle()
                 try Task.checkCancellation()

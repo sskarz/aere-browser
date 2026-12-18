@@ -181,17 +181,19 @@ enum ProjectMemoryTool {
     }()
 
     /// What the person wrote themselves in the project's chats (open and saved), for checking a rule's quote.
+    /// (Nightly SEC-G3) Only what they typed: text they pasted (a "Pasted text" chip, `AgentPaneEntry.typed`) and files
+    /// are not their words.
     static func personTexts(in space: UUID) -> [String] {
         var texts: [String] = []
         for chat in ProjectSpaces.allChats where chat.projectSpaceID == space {
             for entry in chat.entries {
                 guard case .user(let text, _) = entry.kind, entry.from == nil || entry.from == AgentPaneChat.forwardedSource else { continue }
-                texts.append(text)
+                texts.append(entry.typed ?? text)
             }
         }
         for record in ProjectChatStore.records(in: space) {
             for entry in record.entries where entry.type == "user" && (entry.from == nil || entry.from == AgentPaneChat.forwardedSource) {
-                texts.append(entry.text)
+                texts.append(entry.typed ?? entry.text)
             }
         }
         return texts.map(ProjectMemoryStore.normalizedQuote)
@@ -211,7 +213,8 @@ enum ProjectMemoryTool {
     // MARK: The Memory section (part 2)
 
     /// What the Memory section last showed per project, with the folder's state it was read at (a save made outside
-    /// Aere, in Finder, replaces the file and so changes the folder's date).
+    /// Aere, in Finder, replaces the file and so changes the folder's date; (review) an editor that writes a note in
+    /// place changes only that note's date, so the newest note's date counts too).
     private static var shown: [UUID: (stamp: [Date?], items: [ProjectContextView.MemoryItem])] = [:]
 
     /// The Memory section's rows: the index, then the notes (newest change first). Read again only when the memory changed.
@@ -219,7 +222,7 @@ enum ProjectMemoryTool {
         let root = folder(for: project)
         let stamp = [root, root.appendingPathComponent(ProjectMemoryStore.indexName)].map { url in
             (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-        }
+        } + [newestNoteDate(in: root)]
         if let cached = shown[project], cached.stamp == stamp { return cached.items }
         let overview = ProjectMemoryStore.overview(of: root)
         var items: [ProjectContextView.MemoryItem] = []
@@ -233,6 +236,15 @@ enum ProjectMemoryTool {
         }
         shown[project] = (stamp, items)
         return items
+    }
+
+    /// The latest change to any Markdown file in `root` (one listing, the dates read with it). Nil when there is none.
+    private static func newestNoteDate(in root: URL) -> Date? {
+        let files = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey],
+                                                                 options: [.skipsHiddenFiles])) ?? []
+        return files.filter { $0.pathExtension.lowercased() == "md" }
+            .compactMap { (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate }
+            .max()
     }
 
     /// "Saved by t3 (Claude Code) · Dec 17, 9:15 AM", "Your rule · Dec 17", "Changed outside Aere · Dec 17".

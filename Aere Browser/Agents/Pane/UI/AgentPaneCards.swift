@@ -165,7 +165,7 @@ final class AgentPaneCardRow: AgentPaneRowView {
         case .projectServers(let folder, let servers, let answer):
             // (PR MCP servers & skills) Claude Code's own question in Terminal, before it starts this folder's servers.
             isNeedsYou = answer == nil
-            let name = URL(fileURLWithPath: folder).lastPathComponent
+            let name = PageText.singleLine(URL(fileURLWithPath: folder).lastPathComponent, limit: ClaudeProjectServers.nameLimit)
             heading.stringValue = switch answer {
             case nil: "NEEDS YOU · \(name)'S MCP SERVERS"
             case "used": "USING \(name)'S MCP SERVERS"
@@ -174,7 +174,8 @@ final class AgentPaneCardRow: AgentPaneRowView {
             }
             let intro = servers.count == 1 ? "This folder's .mcp.json adds an MCP server to Claude Code. Use it in this chat?"
                 : "This folder's .mcp.json adds \(servers.count) MCP servers to Claude Code. Use them in this chat?"
-            let lines = servers.map { "• \($0.name): \($0.line)" }.joined(separator: "\n")
+            // (Nightly SEC-G2) One line each, without control or bidi characters: what the card shows is what runs.
+            let lines = servers.map { "• \($0.shownName): \($0.shownLine)" }.joined(separator: "\n")
             let after = switch answer {
             case nil: "\nOnly say yes for servers you trust: they run on this Mac. Claude Code remembers the answer for this folder."
             case "used": "\nClaude Code uses them in this folder (as if you said yes in Terminal)."

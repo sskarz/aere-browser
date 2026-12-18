@@ -262,14 +262,34 @@ extension AgentSafety {
         return SiteIdentity.site(ofHost: fromHost) == SiteIdentity.site(ofHost: toHost)
     }
 
-    /// Gives `target` what the session holds on `source` (same level and scope; a lease for a lease); nil when it holds
-    /// nothing there. (Review) An "always" grant is carried for this session only: a page's redirect never saves a grant
-    /// the person didn't make (only Aere's own UI does).
-    private func carryGrant(from source: String, to target: String, session: any AgentSessionContext)
+    /// (Security audit SEC-G1) Whether `source` and `target` (origins) name one host apart from a leading "www."
+    /// (example.com ↔ www.example.com). Only then does a redirect carry act; any other host on the site gets read at most.
+    nonisolated static func redirectKeepsHost(from source: String, to target: String) -> Bool {
+        guard let from = URL(string: source), let to = URL(string: target),
+              let fromHost = from.host(percentEncoded: false)?.lowercased(),
+              let toHost = to.host(percentEncoded: false)?.lowercased(),
+              !fromHost.isEmpty, !toHost.isEmpty else { return false }
+        func bare(_ host: String) -> String { host.hasPrefix("www.") ? String(host.dropFirst(4)) : host }
+        guard bare(fromHost) == bare(toHost) else { return false }
+        // (Review) Another port is another service: only the scheme's own ports (80 → 443 with the upgrade) count.
+        let fromScheme = from.scheme?.lowercased() ?? "", toScheme = to.scheme?.lowercased() ?? ""
+        func defaultPort(_ scheme: String) -> Int { scheme == "https" ? 443 : 80 }
+        let fromPort = from.port ?? defaultPort(fromScheme), toPort = to.port ?? defaultPort(toScheme)
+        if fromPort == toPort { return true }
+        return fromPort == defaultPort(fromScheme) && toPort == defaultPort(toScheme)
+    }
+
+    /// Gives `target` what the session holds on `source` (same scope; a lease for a lease); nil when it holds nothing
+    /// there. (Review) An "always" grant is carried for this session only: a page's redirect never saves a grant the
+    /// person didn't make (only Aere's own UI does). (Security audit SEC-G1) The full level is carried only to the same
+    /// host apart from "www."; a sibling host on the site (www.google.com → mail.google.com) gets read at most, so act
+    /// there still asks on a card.
+    func carryGrant(from source: String, to target: String, session: any AgentSessionContext)
         -> (level: AgentGrantLevel, scope: AgentGrantScope?)? {
-        if let level = grants.heldLevel(origin: source, session: session),
-           let cover = grants.coverage(origin: source, needed: level, session: session), cover.scope != .once {
+        if let held = grants.heldLevel(origin: source, session: session),
+           let cover = grants.coverage(origin: source, needed: held, session: session), cover.scope != .once {
             let scope: AgentGrantScope = cover.scope == .folder ? .session : cover.scope
+            let level: AgentGrantLevel = Self.redirectKeepsHost(from: source, to: target) ? held : .read
             _ = record(.allow(level: level, scope: scope), origin: target, session: session)
             return (level, scope)
         }

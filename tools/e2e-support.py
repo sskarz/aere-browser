@@ -230,6 +230,11 @@ def check_expectations(today=None):
     return entries, errors, warnings
 
 
+def stale_times(tests):
+    """Rows of tools/e2e-times.tsv that name no test any more (renamed or deleted): harmless, but worth a cleanup."""
+    return sorted(i for i in read_times() if i not in tests)
+
+
 # MARK: Result bundles
 
 def xcresult_tests(path):
@@ -758,6 +763,8 @@ def main():
             _, errors, warnings = check_expectations()
             for w in warnings:
                 print("warning: tools/e2e-expectations.txt " + w, file=sys.stderr)
+            for ident in stale_times(all_tests()[1]):
+                print("warning: tools/e2e-times.tsv names no test {} (renamed or deleted? drop the row)".format(ident), file=sys.stderr)
             for err in errors:
                 print("error: tools/e2e-expectations.txt " + err, file=sys.stderr)
             return 65 if errors else 0
