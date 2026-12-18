@@ -510,12 +510,23 @@ extension AgentMonitorE2ETests {
                       "the card is fully on screen: \(panel.frame) in \(screen)")
         await monitorViewSnapshot(panel, "eight-sessions")
 
-        // Pressing a thumbnail without a tab (a session that hasn't opened one) never crashes and shows a face.
+        // Pressing a thumbnail without a tab (a session that hasn't opened one) never crashes; (2026-12-18) the card then
+        // has no empty lens box and no buttons (each needs a tab), only the name and the caption.
         await monitorViewWaitForPresses(panel)
         monitorViewClick(card.thumbnails[7], in: panel)
         _ = await waitUntil { self.monitor.shownSessionID?.rawValue == "fake-5" }
         XCTAssertEqual(monitor.shownSessionID?.rawValue, "fake-5")
-        XCTAssertNil(monitor.lentWebView)
+        XCTAssertTrue(card.viewport.isHidden && card.ring.isHidden, "no lens box without a tab")
+        XCTAssertTrue([card.takeOverButton, card.pauseButton, card.stopButton, card.expandButton].allSatisfy(\.isHidden))
+        XCTAssertFalse(card.captionLabel.isHidden)
+        XCTAssertNil(monitor.lentWebView, "no page lent to the lens without a tab")
+        // The hidden lens takes no presses: a thumbnail where the lens used to be still switches sessions.
+        let swallowed = panel.swallowedPageEvents
+        await monitorViewWaitForPresses(panel)
+        monitorViewClick(card.thumbnails[0], in: panel)
+        _ = await waitUntil { self.monitor.shownSessionID == session.id }
+        XCTAssertEqual(monitor.shownSessionID, session.id, "a thumbnail over the hidden lens's old place works")
+        XCTAssertEqual(panel.swallowedPageEvents, swallowed)
         XCTAssertFalse(panel.isKeyWindow)
         XCTAssertFalse(NSApp.isActive)
     }
