@@ -29,3 +29,4 @@ About 6.4 s. Any click or key skips it straight to the setup guide.
   `OnboardingWindowController.beginAfterFirstInk(skipped:)`, which moves the welcome scene to 2.3 s.
 - Unit tests: `Aere BrowserUnitTests/Design/FirstInkUnitTests.swift`.
 - Mockup videos (light/dark): project files `first-ink/`.
+- Play-test screenshots (Mac mini, 2026-12-18): `docs/features/first-ink-shots/`.

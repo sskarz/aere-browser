@@ -104,7 +104,8 @@ nonisolated enum FirstInkGeometry {
         let n = 120
         for i in 0..<n {
             let a = Double(i) / Double(n) * 2 * .pi
-            let k = 1 + 0.014 * sin(5 * a + phase) + 0.008 * sin(9 * a - phase * 1.7) + 0.004 * sin(17 * a + phase * 0.6)
+            // Never inside `radius` (the sines dip to -0.026), so the full bloom still covers the farthest corner.
+            let k = 1.026 + 0.014 * sin(5 * a + phase) + 0.008 * sin(9 * a - phase * 1.7) + 0.004 * sin(17 * a + phase * 0.6)
             let p = CGPoint(x: centre.x + CGFloat(cos(a) * k) * radius, y: centre.y + CGFloat(sin(a) * k) * radius)
             if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
         }
