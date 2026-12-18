@@ -182,7 +182,8 @@ TIMING_REC_W = 640        # timing recordings: the whole screen, scaled to this 
 DECODE_W = 160            # ... and analysed at this width
 CHANGE_THRESHOLD = 40     # a pixel has "changed" when a channel moved by more than this
 MIN_WINDOW_PT = 300       # the smallest window / page (pt per side) a full-screen detection accepts
-RESTORE_ARGS = {"chrome": ["--restore-last-session"]}   # Ardia gave Chrome and Helium this; Ardia / Dia restore anyway
+RESTORE_ARGS = {"chrome": ["--restore-last-session"], "helium": ["--restore-last-session"],
+                "aside": ["--restore-last-session"]}   # Ardia gave Chrome and Helium this; Ardia / Dia restore anyway
 RESTORE_UNSUPPORTED = {"safari": "Safari runs on the owner's own profile and restores its last session only with "
                                  "Settings > General > Safari opens with: All windows from last session; the harness "
                                  "never changes a setting, so this row is not measured"}

@@ -96,16 +96,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APPS = {"safari": "/Applications/Safari.app", "chrome": "/Applications/Google Chrome.app", "zen": "/Applications/Zen.app",
-        "ardia": "/Applications/Ardia.app", "dia": "/Applications/Dia.app"}
+        "ardia": "/Applications/Ardia.app", "dia": "/Applications/Dia.app",
+        "helium": "/Applications/Helium.app", "aside": "/Applications/Aside.app"}
 # Chromium-based browsers: launched the same way, with a throwaway --user-data-dir per launch. With --profile
 # NAME=TEMPLATE the throwaway folder starts as a copy of TEMPLATE (a profile signed in once: Dia needs its owner's
 # sign-in), minus its caches and its saved sessions, so every launch still starts alike and nothing carries over.
-CHROMIUM = ("chrome", "ardia", "dia")
+# Helium (imputnet/helium-macos) and Aside (aside.com) are Chromium browsers too (added 2026-12-18 for the catch-up
+# round). Aside's built-in agent needs its owner's sign-in; plain page benchmarks need none, so Aside starts from an
+# empty --user-data-dir unless --profile aside=TEMPLATE is given (as for Dia).
+CHROMIUM = ("chrome", "ardia", "dia", "helium", "aside")
 TITLE_NOT_PAGE = ("ardia", "dia")   # window titles are not the page title (host / app name): found by pid + frame
 QUIET = "/tmp/aere-bench/QUIET"
-ORDER = ["aere", "safari", "chrome", "zen", "ardia", "dia"]
+ORDER = ["aere", "safari", "chrome", "zen", "ardia", "dia", "helium", "aside"]
 AERE_NEEDLE = "--skip-onboarding"    # the bench app is always started with it; an owner's own launch never is
-NAMES = {"aere": "Aere", "safari": "Safari", "chrome": "Chrome", "zen": "Zen", "ardia": "Ardia", "dia": "Dia"}
+NAMES = {"aere": "Aere", "safari": "Safari", "chrome": "Chrome", "zen": "Zen", "ardia": "Ardia", "dia": "Dia",
+         "helium": "Helium", "aside": "Aside"}
 
 BENCHMARKS = {
     # minBusy: seconds of busy CPU before an idle spell counts as "done"; timeout: the longest one run may wait
