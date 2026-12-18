@@ -449,6 +449,33 @@ extension AgentSafetyE2ETests {
         await expectFailure(call, .notGranted)
     }
 
+    /// (Review 4) Typing an address in a lent tab (the Command Bar, not web-view input) is the person taking it over,
+    /// also after the agent's `handoff`: no grant or lease for the agent, no card, the load is their own browsing.
+    func testTypingAnAddressInALentTabIsThePersonTakingItOver() async throws {
+        _ = realRig()
+        let session = try await openAgentSession()
+        let tab = try await personsTab()
+        try await AgentSessionManager.shared.lend(tab, to: session)
+        var handoff = agentStep(.handoff)
+        handoff.tab = AgentTabID(tab.id)
+        _ = try await session.perform(handoff)
+        XCTAssertEqual(tab.state.agentControl?.isPaused, true)
+        XCTAssertEqual(tab.state.agentControl?.personHasControl, false, "the agent's handoff isn't the person's control")
+
+        let typed = urlB("/safety/other")
+        AgentSafety.userTyped(typed, in: tab)
+        tab.load(typed)
+        XCTAssertEqual(tab.state.agentControl?.personHasControl, true, "typing an address took the tab over")
+        XCTAssertTrue(safety.isPersonBrowsing(tab))
+        let loaded = await waitUntil(timeout: 8) { tab.state.title == "Safety Other" }
+        XCTAssertTrue(loaded, "the typed address loaded")
+        XCTAssertEqual(safety.presenter.shownCount, 0, "no card for the person's own address")
+        XCTAssertNil(safety.grants.coverage(origin: originB, needed: .read, session: session, lentTab: tab.id))
+        XCTAssertNil(safety.grants.coverage(origin: originB, needed: .read, session: session))
+        XCTAssertFalse(safety.hasLease(originB, session: session.id, lentTab: tab.id))
+        XCTAssertFalse(safety.hasLease(originB, session: session.id))
+    }
+
     /// (Review 2) Two calls need act on the lent tab: one card, the second waiting behind it. The person takes the tab
     /// back: both end `.noSuchTab`, the waiting call raises no card of its own afterwards and nothing is recorded.
     func testACallWaitingBehindALentTabsCardRaisesNoCardAfterTakeBack() async throws {

@@ -300,7 +300,13 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         // (Lend a tab, review 2) Typed while the person uses their lent tab themselves (the agent paused there): their
         // own browsing, which grants the agent nothing.
         if isPersonBrowsing(tab) { return }
-        // (Lend a tab) Typed in a tab the person lent: kept for that tab, like the read from lending it.
+        // (Lend a tab, review 4) Typing an address in their own lent tab is the person taking it over (also after the
+        // agent's `handoff`, which pauses without giving them control): no grant for the agent, and the load that
+        // follows passes as their own browsing. Typing isn't web-view input, so `userDidInput` never sees it.
+        if lentKey(tab) != nil {
+            AgentSessionManager.shared.takeOver(tab: tab.id)
+            return
+        }
         let lent = lentKey(tab)
         grants.add(origin: origin, level: .read, scope: .session, session: session, lentTab: lent,
                    lentProfileID: lent == nil ? nil : tab.profile.id)
