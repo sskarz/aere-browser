@@ -515,12 +515,18 @@ enum ProjectMCPTools {
                 return text("Reopened \(label). It starts again when it gets a message.")
             }
             guard !resolved else { return text("\(label) is already resolved.") }
-            if !ProjectThreadResolving.isAtRest(chat), !stop {
+            // (Review) A thread whose agent ended or never started has nothing at stake: it resolves like one at rest.
+            let idle = ProjectThreadResolving.isAtRest(chat)
+                || (chat.hasFailed && chat.pendingPermission == nil && !chat.hasMessageWaiting)
+            if !idle, !stop {
                 let why = chat.pendingPermission != nil ? "is waiting on the person" : "is still working"
                 return error("\(label) \(why), so it wasn't resolved. Resolve it only when the person asks to stop it: then call "
                              + "again with stop: true.")
             }
             guard let owner = ProjectSpaces.controller(of: chat) else { return error("\(label) isn't open in a window any more.") }
+            // (Review) A thread nobody has written in yet has no record: save it first, or resolving would only close it.
+            ProjectCoordinator.saveNow(chat)
+            guard ProjectChatStore.record(chat.projectKey) != nil else { return error("Aere couldn't resolve \(label).") }
             owner.resolveThread(chat, note: resolvedByCoordinator)
             guard ProjectChatStore.record(chat.projectKey)?.resolved == true else {
                 return error("Aere couldn't resolve \(label).")
@@ -529,8 +535,8 @@ enum ProjectMCPTools {
         case .asleep(let record):
             let label = "t\(record.number.map(String.init) ?? "?")"
             if reopen {
+                // Nothing starts until it is written to (message_thread checks the limit then), as the person's Reopen.
                 guard record.resolved else { return text("\(label) isn't resolved.") }
-                guard !full else { return error(fullError) }
                 guard var fresh = ProjectChatStore.record(record.key) else { return error("No such thread.") }
                 fresh.resolved = false
                 fresh.resolvedNote = nil
