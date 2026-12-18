@@ -1512,7 +1512,7 @@ final class AgentPaneController {
         guard let pane = view else { return }
         // (2026-12-18) A project thread reopened from history comes back as a plain chat in the project's scratch
         // folder, whose name is only an id ("project-bf05bd2b-…"): it shows no folder either.
-        let plain = chat.flatMap { chat in
+        let plain = chat.flatMap { chat -> AgentPaneChat? in
             guard chat.projectSpaceID == nil else { return nil }
             if let folder = chat.workplace.folder, AereProjects.isScratchFolder(folder) { return nil }
             return chat
