@@ -562,7 +562,22 @@ final class MiniplayerController {
     }
 
     /// Dismisses an active or pending miniplayer session for `itemID` (e.g. when the tab is displayed again).
-    func dismiss(itemID: UUID, restoreTabViewIfNeeded: Bool) {
+    /// `fadeFirst`: a video-only session fades the panel out (`returnFade`) and only then gives the video back, so the
+    /// hand-over (a black frame in the panel) happens unseen. Another enter or dismiss meanwhile wins.
+    func dismiss(itemID: UUID, restoreTabViewIfNeeded: Bool, fadeFirst: Bool = false) {
+        if fadeFirst, hostedItemID == itemID, videoOnlySession != nil, panel.isVisible, panel.alphaValue > 0.01 {
+            let token = generation
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = Self.returnFade
+                panel.animator().alphaValue = 0
+            } completionHandler: { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.generation == token, self.hostedItemID == itemID else { return }
+                    self.dismiss(itemID: itemID, restoreTabViewIfNeeded: restoreTabViewIfNeeded)
+                }
+            }
+            return
+        }
         if pendingItemID == itemID, hostedItemID != itemID {
             restoreAndDetach(notifyRestoreView: restoreTabViewIfNeeded)
             return
@@ -570,6 +585,9 @@ final class MiniplayerController {
         guard hostedItemID == itemID else { return }
         restoreAndDetach(notifyRestoreView: restoreTabViewIfNeeded)
     }
+
+    /// How long the panel fades before a video goes back to a page sliding in (`dismiss(fadeFirst:)`).
+    static let returnFade: TimeInterval = 0.12
 
     /// Forgets `id` (e.g. tab closed, unloaded, or moved to another window).
     func forget(_ id: UUID) {

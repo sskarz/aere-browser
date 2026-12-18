@@ -241,15 +241,19 @@ extension SpaceSwitchE2ETests {
         browser.warmNeighboursNow()
         assertNoPopIn(try await popInCheck(browser, window, to: all[1], "note"), "Note")
         // (2026-12-17) A Split View: both panes' pages come in live.
-        browser.switchToSpace(all[0].id)
+        // Its panes start unloaded (as after a relaunch): warming the Space beside it loads them.
         let splitSpace = try workspace.createSpace(name: "Split", theme: .blue)
-        let left = workspace.openTab(url: popInURL("2050e0", "Left"), in: splitSpace, load: true)
-        let right = workspace.openTab(url: popInURL("e0a020", "Right"), in: splitSpace, load: true)
+        let left = workspace.openTab(url: popInURL("2050e0", "Left"), in: splitSpace, load: false)
+        let right = workspace.openTab(url: popInURL("e0a020", "Right"), in: splitSpace, load: false)
         _ = try workspace.addToSplit(right.id, joining: left.id, in: splitSpace)
         workspace.setSelectedItem(left.id, in: splitSpace)
+        browser.switchToSpace(empty.id)  // the Split View's Space is beside it
+        XCTAssertEqual(browser.swipeTarget(1)?.id, splitSpace.id)
+        browser.warmNeighboursNow()
+        XCTAssertTrue(browser.neighbourWarmIDs.isSuperset(of: [left.id, right.id]), "a Split View beside is warm")
         let panes = [left, right].compactMap { $0.tab as? WebKitTab }
         let loaded = await waitUntil(timeout: 20) { panes.count == 2 && panes.allSatisfy { !$0.state.isLoading && !$0.state.title.isEmpty } }
-        XCTAssertTrue(loaded, "split panes loaded")
+        XCTAssertTrue(loaded, "split panes loaded by warming, before any slide")
         assertNoPopIn(try await popInCheck(browser, window, to: splitSpace, "split"), "Split View")
     }
 

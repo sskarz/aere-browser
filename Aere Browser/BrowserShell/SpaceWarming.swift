@@ -3,8 +3,9 @@
 //  Aere Browser
 //
 //  (#660) A switch between Spaces shows the target's page at once because the page is ready before the switch lands:
-//    • the selected tab of the Space on each side of the current one is kept loaded ("warm", at most two per window;
-//      woken `neighbourDelay` after a switch / restore so the current page's own load goes first);
+//    • the selected tab of the Space on each side of the current one is kept loaded ("warm", one per neighbour, or the
+//      panes of the Split View it shows (2026-12-17); woken `neighbourDelay` after a switch / restore so the current
+//      page's own load goes first);
 //    • when a swipe is claimed or a click / command slide begins, the target's selected tab is woken if it still
 //      isn't, and its live web view is put in the page card (`WebViewHostContainerView.beginSpacePush`) so WebKit
 //      treats it as visible and paints it while the slide runs;
@@ -52,10 +53,24 @@ extension BrowserWindowController {
         return tab
     }
 
-    /// The selected tabs of the Spaces either side of this window's current one (never the current one's).
+    /// The selected tabs of the Spaces either side of this window's current one (never the current one's); for one
+    /// showing a Split View, its panes (2026-12-17: a restored window's first slide there brought blank panes).
     var neighbourWarmIDs: Set<UUID> {
         guard SpaceWarming.isEnabled else { return [] }
-        return Set([-1, 1].compactMap { swipeTarget($0) }.compactMap { previewableItem(in: $0)?.id })
+        return Set([-1, 1].compactMap { swipeTarget($0) }.flatMap { space -> [UUID] in
+            if let item = previewableItem(in: space) { return [item.id] }
+            return splitPaneIDs(of: space)
+        })
+    }
+
+    /// The panes of the Split View `space` shows when switched to, by id (nothing is made or woken). Empty: none, or it
+    /// opens on its project's page.
+    func splitPaneIDs(of space: Space) -> [UUID] {
+        guard space.id != currentSpaceID, !showsProjectPage(space), let selected = space.selectedItemID,
+              let item = workspace.items[selected], item.isSelectable, workspace.isItem(item, visibleIn: space),
+              let group = workspace.splitGroup(containing: selected), group.spaceID == space.id,
+              group.itemIDs.count > 1 else { return [] }
+        return group.itemIDs
     }
 
     /// (#667) The tab whose live page a slide shows in the card now.
@@ -85,9 +100,9 @@ extension BrowserWindowController {
         if AereAppController.shared.memoryPressure.level != .normal { return }
         for direction in [-1, 1] {
             guard let space = swipeTarget(direction) else { continue }
-            warmSelectedTab(of: space)
-            // (2026-12-17) A neighbour showing a Sketchbook or a note has its view ready for the push. (A Split View's
-            // panes are not warmed: at most two warm tabs per window; the claim wakes them.)
+            // (2026-12-17) A neighbour showing a Split View has its panes loaded; one showing a Sketchbook or a note has
+            // its view ready for the push.
+            if splitPaneIDs(of: space).isEmpty { warmSelectedTab(of: space) } else { _ = splitLayout(of: space) }
             _ = restView(of: space, creating: true)
         }
     }
@@ -146,7 +161,9 @@ extension BrowserWindowController {
         guard !target.isEmpty, !isAwayFromScreen, AereSettings.shared.autoPictureInPicture,
               let active = autoPictureInPicture.miniplayer.activeOrPendingItemID, target.contains(active) else { return }
         videoPushTarget = target
+        autoPictureInPicture.fadesNextReturn = true
         autoPictureInPicture.update(displayed: autoPictureInPictureShown, workspace: workspace, enabled: true)
+        autoPictureInPicture.fadesNextReturn = false
     }
 
     /// The slide that brought a video back was cancelled, aborted or turned to the other side: what the window shows

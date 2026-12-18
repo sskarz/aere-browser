@@ -470,6 +470,7 @@ final class MiniplayerPanel: NSPanel {
 
     /// Positions the panel relative to `hostWindow`'s screen (default bottom-right) and orders it safely.
     func present(relativeTo hostWindow: NSWindow?) {
+        alphaValue = 1  // (2026-12-17) a return fade may have left it clear
         cancelSnapAnimation()
         isDragging = false
         cornerResize = nil

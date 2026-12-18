@@ -111,6 +111,10 @@ final class AutoPictureInPicture {
             && (!media.isInPictureInPicture || ownPictureInPicture)
     }
 
+    /// (2026-12-17, no pop-in) The next video put back in its page fades the miniplayer out first (a Space slide's
+    /// claim brings it back while the page is still sliding in: the panel never shows the black frame of the hand-over).
+    var fadesNextReturn = false
+
     /// The window now shows `now` (selected tab, or every pane of its Split View).
     func update(displayed now: Set<UUID>, workspace: Workspace, enabled: Bool) {
         // (M13b QA, #233) A tab closed (or pinned tab unloaded) while popped out is forgotten.
@@ -141,7 +145,7 @@ final class AutoPictureInPicture {
             }
         }
         if let activeID = miniplayer.activeOrPendingItemID, now.contains(activeID), !poppedOut.contains(activeID) {
-            miniplayer.dismiss(itemID: activeID, restoreTabViewIfNeeded: true)
+            miniplayer.dismiss(itemID: activeID, restoreTabViewIfNeeded: true, fadeFirst: fadesNextReturn)
         }
 
         lastWorkspace = workspace
@@ -286,7 +290,8 @@ final class AutoPictureInPicture {
         if miniplayer.activeOrPendingItemID == id {
             miniplayer.dismiss(
                 itemID: id,
-                restoreTabViewIfNeeded: displayed.contains(id)
+                restoreTabViewIfNeeded: displayed.contains(id),
+                fadeFirst: fadesNextReturn && attempt == 0
             )
         }
         guard Self.useNativePiP || tab.state.media?.isInPictureInPicture == true else { return }
