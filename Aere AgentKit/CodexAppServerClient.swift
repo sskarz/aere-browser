@@ -235,8 +235,10 @@ public actor CodexAppServerClient: AgentChatClient {
     }
 
     public func newSession(_ options: AgentChatSessionOptions) async throws -> String {
-        // (2026-12-11, owner rule) Aere adds its MCP server and the folder, nothing else: no approval policy, sandbox or
-        // ephemeral flag, so Codex runs the way the person's own Codex config says (Aere provides the UI, not the rules).
+        // (2026-12-11, owner rule) Aere adds its MCP server and the folder: no approval policy, sandbox or ephemeral flag,
+        // so Codex runs the way the person's own Codex config says (Aere provides the UI, not the rules). The one
+        // owner-approved exception (2026-12-17): a Codex project chat's short fixed role note (`roleNote`, from
+        // `ProjectMCPTools.roleNote`), sent as developer instructions ahead of the person's own (`developerInstructions`).
         var params = Self.threadParams(options)
         let folder = options.projectFolder ?? launch.workingDirectory
         if let folder { params["cwd"] = folder.path }
