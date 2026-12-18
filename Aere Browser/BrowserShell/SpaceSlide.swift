@@ -294,7 +294,7 @@ final class SpaceSlideController: NSObject {
         self.link = link
         // The link may never tick (an occluded window): the slide still ends on time.
         let generation = generation
-        DispatchQueue.main.asyncAfter(deadline: .now() + animation!.duration + AereMotion.Timing.safetyMargin) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + hold + animation!.duration + AereMotion.Timing.safetyMargin) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.animation?.generation == generation else { return }
                 self.finishNow()
