@@ -17,7 +17,7 @@ asks before anything that could be final and hands bigger asks to the person's o
 | `listening` | eyes open, feather up, ink rings | the words so far, as they are heard |
 | `thinking` | eyes up, feather curled | the words |
 | `done` | happy eyes | what it did ("New Tab", "Switched to Work", "Stopped") |
-| `asking` | eyes open, feather up | "Press “Buy now”? Return or “yes” to press, Esc to leave it" |
+| `asking` | eyes open, feather up | "Press “Buy now”? Return: yes · Esc: no" |
 | `confused` / `failed` | feather droops | why, in plain words |
 
 - A hold shorter than 0.25 s is a stray tap and ends quietly.
@@ -69,8 +69,10 @@ asks before anything that could be final and hands bigger asks to the person's o
    delete, remove, unsubscribe, confirm, agree, accept, reply, share, apply, sign out, check out, close account,
    "Cancel order"…, a form's "Sign up" button, any button of a password form other than signing in, and any answer
    to an alert dialog but Cancel / No / Close. Plume asks ("Press “Buy now”?", state `asking`): Return or a spoken
-   "yes" / "go ahead" / "do it" presses it; Esc, "no", silence or 20 s leave it alone; any other words leave it and
-   are a new command. While asking, Plume takes Return and Esc (without modifiers) before the page does.
+   "yes" / "go ahead" / "do it" (hold ⌃⌥ or click Plume to say it) presses it; Esc, "no", silence or 20 s leave it
+   alone; any other words leave it and are a new command. While asking, Plume takes a plain Return / Esc before the
+   page does (not while text is being composed with an input method); any other key or a click elsewhere in the
+   window ends the question and goes on as usual.
 5. The press is a real click at the item's middle (after scrolling it into view), delivered to the web view like the
    person's own click, so the page sees a trusted event. If something covers that point (an overlay, a banner),
    Plume says so and presses nothing; it never presses what the person can't see. The click goes only to the tab

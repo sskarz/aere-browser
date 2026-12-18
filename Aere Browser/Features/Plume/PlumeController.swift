@@ -195,15 +195,20 @@ final class PlumeController {
                 cancel(quietly: false)
                 return true
             }
-            if case .asking = state, heldSince == nil, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
-                if event.keyCode == 53 {  // Esc: no
+            if case .asking = state, heldSince == nil {
+                let plain = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+                let composing = (event.window?.firstResponder as? NSTextInputClient)?.hasMarkedText() ?? false
+                if plain, !event.isARepeat, !composing, event.keyCode == 53 {  // Esc: no
                     answerAsk(false)
                     return true
                 }
-                if event.keyCode == 36 || event.keyCode == 76 {  // Return / Enter: yes
+                if plain, !event.isARepeat, !composing, event.keyCode == 36 || event.keyCode == 76 {  // Return: yes
                     answerAsk(true)
                     return true
                 }
+                // Anything else (typing in a field, a shortcut): the person moved on. The question ends; the key goes on.
+                answerAsk(false)
+                return false
             }
             if heldSince != nil {
                 // A ⌃⌥ shortcut, not talking: stop listening quietly and let the key through.
@@ -211,10 +216,18 @@ final class PlumeController {
                 cancel(quietly: true)
             }
             return false
+        case .leftMouseDown, .rightMouseDown:
+            // A click anywhere but Plume itself while it asks: the person moved on (Plume's own click starts listening,
+            // so they can say yes).
+            if case .asking = state, !clickIsOnPlume(event) { answerAsk(false) }
+            return false
         default:
             return false
         }
     }
+
+    /// Whether a click lands on the mascot or its bubble (the window says; tests have none).
+    var clickIsOnPlume: (NSEvent) -> Bool = { _ in false }
 
     /// The window stopped being key: a ⌃⌥ release would never reach it, so a held turn ends quietly.
     func windowResignedKey() {
@@ -247,6 +260,7 @@ final class PlumeController {
                 let failure = (error as? PlumeListenFailure) ?? .failed(String(describing: type(of: error)))
                 self.heldSince = nil
                 self.listener.cancel()
+                self.clearAsk()
                 self.finishTurn(.failed(failure.line))
             }
         }
@@ -311,8 +325,8 @@ final class PlumeController {
         turnID += 1
         turns += 1
         let trimmed = words.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { clearAsk() }  // silence is no answer: the question ends
         guard let owner, !trimmed.isEmpty else {
+            clearAsk()  // silence is no answer: the question ends
             finishTurn(.confused("I didn't hear anything"))
             return
         }
@@ -442,13 +456,15 @@ final class PlumeController {
         pendingPress = (item, list)
         askTimer?.cancel()
         let timer = DispatchWorkItem { [weak self] in
-            guard let self, let pending = self.pendingPress, case .asking = self.state else { return }
+            guard let self, let pending = self.pendingPress else { return }
             self.clearAsk()
+            // Mid-answer (listening for the yes) the turn finishes by itself, and can no longer press anything.
+            guard case .asking = self.state else { return }
             self.finishTurn(.done("Left “\(Self.short(pending.item.name))” alone"))
         }
         askTimer = timer
         DispatchQueue.main.asyncAfter(deadline: .now() + askTimeout, execute: timer)
-        return .asking("Press “\(Self.short(item.name))”? Return or “yes” to press, Esc to leave it")
+        return .asking("Press “\(Self.short(item.name))”? Return: yes · Esc: no")
     }
 
     /// The person's answer to "Press “…”?" (Return / Esc, or said).

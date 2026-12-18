@@ -519,6 +519,25 @@ final class PlumeUnitTests: AereUnitTestCase {
         XCTAssertEqual(window.pressed, ["Buy now", "Buy now", "Pricing"])
         XCTAssertNil(plume.pendingPress)
 
+        // Typing or clicking elsewhere ends the question; the key or click goes on as usual.
+        await askBuyNow(plume, listener)
+        XCTAssertFalse(plume.handle(key(0, "a")), "the key goes on")
+        XCTAssertEqual(plume.state, .done("Left “Buy now” alone"))
+        XCTAssertFalse(plume.handle(key(36, "\r")), "a later Return is the page's")
+        await askBuyNow(plume, listener)
+        let click = NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                       context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        XCTAssertFalse(plume.handle(click))
+        XCTAssertNil(plume.pendingPress)
+
+        // The microphone fails while answering: the question ends with it.
+        await askBuyNow(plume, listener)
+        listener.nextStartFailure = .microphoneDenied
+        plume.begin()
+        for _ in 0..<200 where plume.state.isBusy { await Task.yield() }
+        XCTAssertNil(plume.pendingPress, "no stale question left to answer")
+        XCTAssertEqual(window.pressed.count, 3)
+
         // Nobody answers: left alone, and a later "yes" presses nothing.
         plume.askTimeout = 0.05
         await askBuyNow(plume, listener)

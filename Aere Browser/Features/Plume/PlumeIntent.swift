@@ -229,8 +229,7 @@ enum PlumeIntentParser {
         let rest = words.dropFirst(lead.count).joined(separator: " ")
         // The same words in the original sentence, after the lead: "agent", an optional "to", then the request.
         let pattern = "(?i)\\bagent\\b[,:]?\\s+(to\\s+)?"
-        if lead != ["agent"] || words.count > 1,
-           let range = text.range(of: pattern, options: .regularExpression) {
+        if let range = text.range(of: pattern, options: .regularExpression) {
             var original = String(text[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
             while let last = original.last, ".!".contains(last) { original.removeLast() }
             if normalize(original) == normalize(rest), !original.isEmpty {

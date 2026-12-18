@@ -96,8 +96,9 @@ final class BrowserWindow: NSWindow {
     /// (2026-12-10) The ⌃Tab switcher: sees every flags change (⌃ released opens the highlighted tab) and, while a
     /// session runs, key-downs before anything else (Esc, arrows, Return); returns true if it used the event.
     var tabSwitcherFlagsHandler: ((NSEvent.ModifierFlags) -> Void)?
-    /// (Plume, 2026-12-18) Sees every flags change and key-down first: holding ⌃⌥ talks to Plume, Esc stops it.
-    /// Returns true if Plume used the event (only Esc while it is busy).
+    /// (Plume, 2026-12-18) Sees every flags change, key-down and mouse-down first: holding ⌃⌥ talks to Plume, Esc
+    /// stops it; while Plume asks "Press …?", Return / Esc answer and any other key or click ends the question.
+    /// Returns true if Plume used the event (Esc while it is busy; Return / Esc while it asks).
     var plumeEventHandler: ((NSEvent) -> Bool)?
     var tabSwitcherKeyHandler: ((NSEvent) -> Bool)?
 
@@ -198,7 +199,8 @@ final class BrowserWindow: NSWindow {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .flagsChanged || event.type == .keyDown, plumeEventHandler?(event) == true { return }
+        if event.type == .flagsChanged || event.type == .keyDown || event.type == .leftMouseDown
+            || event.type == .rightMouseDown, plumeEventHandler?(event) == true { return }
         if event.type == .flagsChanged { tabSwitcherFlagsHandler?(event.modifierFlags) }
         if event.type == .keyDown, tabSwitcherKeyHandler?(event) == true { return }
         if !isReplayingScroll, event.type == .mouseMoved || event.type == .scrollWheel, pointerEventInterceptor?(event) == true { return }

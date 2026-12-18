@@ -14,8 +14,9 @@
 //
 //  Rules:
 //    • Never types, never reads or touches password fields (the list has no text fields at all).
-//    • "Final" items are never pressed in this step (`PlumePageItem.isFinal`): buy / pay / send / delete / post …,
-//      any submit button of a password form other than signing in, and alert-dialog answers. Plume says it's leaving that one to the person; step 3 asks first.
+//    • "Final" items are never pressed without the person's yes (`PlumePageItem.isFinal`): buy / pay / send / delete /
+//      post …, any submit button of a password form other than signing in, and alert-dialog answers. Plume asks first
+//      (PlumeController's `asking`).
 //    • Items the page hides (aria-hidden, inert, disabled, zero size, invisible) are left out.
 //
 
@@ -55,7 +56,7 @@ struct PlumePageItem: Equatable {
     /// In an alert dialog only these are safe; anything else ("Yes", "OK", "Continue") answers it.
     static let safeAlertWords: Set<String> = ["cancel", "no", "close", "dismiss", "back"]
 
-    /// Pressing it could be final: never done without asking (step 3 asks; this step leaves it to the person).
+    /// Pressing it could be final: never done without the person's yes (Plume asks first).
     /// "Sign in" and a plain "Cancel" are not final; "Sign out", "Check out", "Cancel order" are, and so is a form's
     /// "Sign up" button (a "Sign up" link only opens the sign-up page), any other button of a password form, and any
     /// button of an alert dialog but its Cancel / No / Close.

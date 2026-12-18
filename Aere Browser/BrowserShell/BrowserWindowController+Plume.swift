@@ -20,6 +20,10 @@ extension BrowserWindowController: PlumeActing {
             return self.plume.handle(event)
         }
         rootView.plume.onClick = { [weak self] in self?.plume.toggleFromClick() }
+        plume.clickIsOnPlume = { [weak self] event in
+            guard let view = self?.rootView.plume, !view.isHidden, view.window === event.window else { return false }
+            return view.bounds.contains(view.convert(event.locationInWindow, from: nil))
+        }
         plume.refresh()
     }
 
@@ -106,10 +110,16 @@ extension BrowserWindowController: PlumeActing {
         if !pane.isOpen { pane.open(animated: true) }
         guard let view = pane.view, view.mode != .unavailable, view.window != nil else { return false }
         let composer = view.composer
+        // Added after anything already typed, as an edit the person can undo (⌘Z).
+        let length = (composer.string as NSString).length
         let typed = composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        composer.string = typed.isEmpty ? request : typed + "\n" + request
-        composer.didChangeText()
+        let insertion = typed.isEmpty ? request : "\n" + request
+        let range = typed.isEmpty ? NSRange(location: 0, length: length) : NSRange(location: length, length: 0)
         view.window?.makeFirstResponder(composer)
+        if composer.shouldChangeText(in: range, replacementString: insertion) {
+            composer.replaceCharacters(in: range, with: insertion)
+            composer.didChangeText()
+        }
         composer.setSelectedRange(NSRange(location: (composer.string as NSString).length, length: 0))
         return true
     }
