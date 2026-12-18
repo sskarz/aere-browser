@@ -244,6 +244,31 @@ final class ProjectMemoryUnitTests: AereUnitTestCase {
         XCTAssertFalse(ProjectCoordinator.isValidRule("mcp"), "other MCP tools still never")
     }
 
+    /// (Review) The Memory section's rows are cached by the folder's and the index's dates; an editor that writes a note
+    /// in place changes neither, so the newest note's date counts too.
+    func testTheMemorySectionSeesANoteEditedInPlace() throws {
+        let earlier = ProjectMemoryTool.folderOverride
+        ProjectMemoryTool.folderOverride = root
+        addTeardownBlock { MainActor.assumeIsolated { ProjectMemoryTool.folderOverride = earlier } }
+        let project = UUID()
+        let folder = ProjectMemoryTool.folder(for: project)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        _ = try ProjectMemoryStore.create("deploys.md", text: note("Deploys", "Where the site deploys"), by: coordinator, in: folder,
+                                          personTexts: []).get()
+        XCTAssertEqual(ProjectMemoryTool.items(for: project).first { $0.file == "deploys.md" }?.detail, "Where the site deploys")
+
+        let file = folder.appendingPathComponent("deploys.md")
+        let attributes: (URL) -> Date? = { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
+        let folderDate = attributes(folder)
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: 0)
+        try handle.write(contentsOf: Data(note("Deploys", "Where the site and the docs deploy").utf8))
+        try handle.close()
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: file.path)
+        XCTAssertEqual(attributes(folder), folderDate, "written in place: the folder's date stays")
+        XCTAssertEqual(ProjectMemoryTool.items(for: project).first { $0.file == "deploys.md" }?.detail, "Where the site and the docs deploy")
+    }
+
     func testTheToolIsOneShortDefinitionForBothRoles() {
         let definition = ProjectMemoryTool.definition()
         XCTAssertEqual(definition["name"] as? String, "memory")
