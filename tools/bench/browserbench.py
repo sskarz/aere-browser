@@ -1395,6 +1395,9 @@ class Session:
         ok = True
         if not os.path.exists(os.path.join(self.tools, "bbtool")):
             self.compile_tools()
+        else:   # built by an earlier --check: the paths must still be set (a second --check failed with no .bbtool)
+            self.bbtool = os.path.join(self.tools, "bbtool")
+            self.procstat = os.path.join(self.tools, "procstat")
         perm = self.bb("perm")
         print("permissions of this terminal:", perm)
         if not (perm.get("accessibility") and perm.get("screenCapture")):
