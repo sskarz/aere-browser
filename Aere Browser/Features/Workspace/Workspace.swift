@@ -2820,8 +2820,15 @@ final class Workspace {
     /// hears every frame, reports no sound. Playback only in a frame (no main-frame player playing), or without WebKit's
     /// report (an older WebKit), never counts as silent.
     static func isSilentForSure(_ state: TabWebState) -> Bool {
+        state.media?.isPlaying == true && isMutedByThePageAndUnheard(state)
+    }
+
+    /// (Dog-ear) `isSilentForSure` without asking whether Aere's own player tracking still sees it playing: WebKit keeps
+    /// answering `.playing` for a muted autoplay video it paused itself once the tab was hidden (the page's tracker then
+    /// reports it paused). Used for WebKit's playback answer in `WebKitTab.checkCanHibernate` (the idle rules only).
+    static func isMutedByThePageAndUnheard(_ state: TabWebState) -> Bool {
         guard state.reportsPlayingAudio, !state.isPlayingAudio, !state.isAudioMuted, !state.personMutedMedia,
-              let media = state.media, media.isPlaying, media.isMuted, !media.isInPictureInPicture else { return false }
+              let media = state.media, media.isMuted, !media.isInPictureInPicture else { return false }
         return true
     }
 

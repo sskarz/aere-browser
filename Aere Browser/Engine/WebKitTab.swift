@@ -331,7 +331,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     }
 
     /// `allowingSilentPlayback` (Dog-ear, the idle rules only): media WebKit reports as playing doesn't keep the tab
-    /// awake when WebKit says nothing is heard (`Workspace.isSilentForSure`: a muted autoplay preview). Memory pressure and
+    /// awake when WebKit says nothing is heard (`Workspace.isMutedByThePageAndUnheard`: a muted autoplay preview). Memory pressure and
     /// the archive keep the stricter answer.
     private func checkCanHibernate(allowingSilentPlayback: Bool, _ completion: @escaping @MainActor (Bool) -> Void) {
         // (M18, review round #1696) An agent tab sleeps only once its session's hold has passed (not while a call runs on
@@ -346,7 +346,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         if webView.cameraCaptureState != .none || webView.microphoneCaptureState != .none { return completion(false) }
         webView.requestMediaPlaybackState { [weak self] playback in
             guard let self else { return completion(false) }
-            if playback == .playing, !(allowingSilentPlayback && Workspace.isSilentForSure(self.state) && !self.isHostedInMiniplayer
+            if playback == .playing, !(allowingSilentPlayback && Workspace.isMutedByThePageAndUnheard(self.state) && !self.isHostedInMiniplayer
                                        && self.state.media?.isInPictureInPicture != true) {
                 return completion(false)
             }

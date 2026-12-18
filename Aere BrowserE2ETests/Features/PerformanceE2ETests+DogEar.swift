@@ -61,7 +61,7 @@ extension PerformanceE2ETests {
         let front = try await openWebKitTab("/page-a?title=Front")
         print("DOGEAR silent video still playing once hidden: \(silent.state.media?.isPlaying == true)")
         let silentSlept = await waitUntil(timeout: 15) { !silent.isLoaded }
-        XCTAssertTrue(silentSlept, "Silent video in a hidden tab doesn't keep it awake")
+        XCTAssertTrue(silentSlept, "Silent video in a hidden tab doesn't keep it awake; kept: \(kept(silent)), media: \(String(describing: silent.state.media)), reports: \(silent.state.reportsPlayingAudio), heard: \(silent.state.isPlayingAudio), sleeps: \(BackgroundTabBudget.shared.sleeps.count), log: \(TabSleepLog.recent.map { "\($0.rule):\(String(describing: $0.kept))" })")
         XCTAssertTrue(silent.state.isHibernated)
         // The other two were due before the silent one: the glance rule asked them and they said no.
         let refused = await waitUntil(timeout: 10) { self.kept(audible).contains(.playback) && self.kept(muted).contains(.playback) }
