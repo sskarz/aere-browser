@@ -59,9 +59,9 @@ final class AIFoundationE2ETests: AereE2ETestCase {
                 XCTAssertEqual(ai.refusal(for: feature, isIncognito: false), .unavailable(.turnedOff), "\(feature)")
                 XCTAssertFalse(AereSettings.shared.aiFeatureEnabled(feature))
             }
-            // User-started features start on once AI is on; the automatic one starts off.
+            // User-started features start on once AI is on; automatic and experimental ones (Cue) start off.
             for feature in AIFeature.allCases {
-                XCTAssertEqual(AereSettings.shared.aiFeatureSwitch(feature), feature.kind == .userStarted, "\(feature)")
+                XCTAssertEqual(AereSettings.shared.aiFeatureSwitch(feature), feature.defaultOn, "\(feature)")
             }
             let failure = await aiFailure { _ = try await ai.respond(aiRequest()) }
             XCTAssertEqual(failure, .unavailable(.turnedOff))

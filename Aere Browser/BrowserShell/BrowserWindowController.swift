@@ -165,6 +165,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     let historySwipe = HistorySwipeController()
     /// The slide between two Spaces (a swipe following the fingers, or a click / command), SpaceSlide.swift.
     lazy var spaceSlide = SpaceSlideController(window: self)
+    /// (Cue, 2026-12-18) Voice control for this window (BrowserWindowController+Cue.swift).
+    private(set) lazy var cue: CueController = {
+        let controller = CueController(listener: CueController.makeListener(isTesting: isTesting))
+        controller.owner = self
+        return controller
+    }()
     /// (#660) The pending neighbour warming (SpaceWarming.swift), tabs woken ahead of a switch, live page previews shown.
     var neighbourWarmWork: DispatchWorkItem?
     var warmWakeCount = 0
@@ -253,6 +259,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             return self.handleEscape()
         }
         tabSwitcher.owner = self
+        startCue()
         window.tabSwitcherFlagsHandler = { [weak self] flags in self?.tabSwitcher.flagsChanged(flags) }
         window.tabSwitcherKeyHandler = { [weak self] event in self?.tabSwitcher.handleKey(event) ?? false }
         window.undoManagerProvider = { [weak self] responder in self?.tidyUndoManager(forResponder: responder) }
@@ -3314,6 +3321,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     func windowDidResignKey(_ notification: Notification) {
         HandoffController.shared.windowResignedKey(self)
         tabSwitcher.cancel()
+        cue.windowResignedKey()
         rootView.sidebar.clearPress()
     }
 
