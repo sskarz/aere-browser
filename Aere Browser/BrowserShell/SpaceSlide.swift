@@ -166,10 +166,13 @@ final class SpaceSlideController: NSObject {
             root?.container.flipSpacePush(direction: wanted)
             return
         }
+        let hadVisuals = preview != nil
         tearDownVisuals()
         owner?.settleVideoAfterCancelledPush()  // the other side: a video brought back for this one is out of sight
         direction = wanted
         guard let space = owner?.swipeTarget(wanted) else { return }
+        // (2026-12-17) Before anything of the slide is built (committed only when nothing of a slide was showing).
+        owner?.hideMiniplayerBeforeSlide(to: space, commitsNow: !hadVisuals)
         buildPreview(for: space)
     }
 
@@ -181,9 +184,11 @@ final class SpaceSlideController: NSObject {
         let spaces = owner.workspace.visibleSpaces
         guard let from = spaces.firstIndex(where: { $0.id == owner.currentSpaceID }),
               let to = spaces.firstIndex(where: { $0.id == id }), from != to else { return false }
+        let hadVisuals = preview != nil
         abort()
         originSpaceID = owner.currentSpaceID
         direction = to > from ? 1 : -1
+        owner.hideMiniplayerBeforeSlide(to: spaces[to], commitsNow: !hadVisuals)  // (2026-12-17) see there
         buildPreview(for: spaces[to])
         guard preview != nil else { return false }
         startedCount += 1

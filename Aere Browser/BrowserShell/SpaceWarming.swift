@@ -171,6 +171,20 @@ extension BrowserWindowController {
         autoPictureInPicture.hidesNextReturn = false
     }
 
+    /// (2026-12-17) First thing at a slide's claim, before any of the slide is built: when the target will take its video
+    /// back from the miniplayer (`returnVideoForPush`, later in the claim), the panel goes clear now and, with
+    /// `commitsNow`, that is sent to the screen at once: WebKit's hand-over (a black frame in the panel) lands while the
+    /// claim is still running, before the claim's own commit. Only committed when nothing of a slide is on screen yet
+    /// (a flush mid-slide would show it half built).
+    func hideMiniplayerBeforeSlide(to space: Space, commitsNow: Bool) {
+        guard SpaceWarming.isEnabled, !isAwayFromScreen, AereSettings.shared.autoPictureInPicture,
+              let active = autoPictureInPicture.miniplayer.activeOrPendingItemID, space.id != currentSpaceID else { return }
+        let target: [UUID] = showsProjectPage(space) ? [] : previewableItem(in: space).map { [$0.id] } ?? splitPaneIDs(of: space)
+        guard target.contains(active), autoPictureInPicture.miniplayer.hideBeforeReturn(of: active) else { return }
+        spaceWarmingLog.debug("slide claim: miniplayer hidden first, committed=\(commitsNow)")
+        if commitsNow { CATransaction.flush() }
+    }
+
     /// The slide that brought a video back was cancelled, aborted or turned to the other side: what the window shows
     /// decides again.
     func settleVideoAfterCancelledPush() {
