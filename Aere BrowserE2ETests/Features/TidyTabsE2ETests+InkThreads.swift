@@ -147,7 +147,8 @@ extension TidyTabsE2ETests {
             let folderIDs = ws.todayTree(in: space, visibleOnly: false).map(\.item).filter { $0.kind == .folder }.map(\.id)
             let rows = folderIDs.compactMap { sidebar.row(for: $0) as? FolderRowView }
             XCTAssertEqual(rows.count, 3)
-            XCTAssertTrue(rows.allSatisfy { $0.layer?.mask != nil }, "Each new folder's name is being typed in")
+            let threads = try threads()
+            XCTAssertEqual(Set(threads.typingPlayed), Set(folderIDs), "Each new folder's name is typed in")
             let typed = await waitUntil(timeout: 3) { rows.allSatisfy { $0.layer?.mask == nil } }
             XCTAssertTrue(typed, "The mask goes once the name is typed")
             let gone = await waitUntil(timeout: 3) { !(header.layer?.sublayers?.contains { $0.name == TidyDoneMark.name } ?? false) }

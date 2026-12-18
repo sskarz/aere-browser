@@ -1157,6 +1157,8 @@ final class FolderRowView: ScribbleDrawnView, SidebarRenamableRow {
     /// (Ink Threads) Where the name is drawn, and its font (a new folder's name is typed in there).
     var nameFrame: NSRect { titleLabel.frame }
     var nameFont: NSFont { titleLabel.font ?? AereTheme.nsBodyFont(size: 13, weight: .medium) }
+    /// How far inside the label its text starts (the cell's padding).
+    var nameTextInset: CGFloat { titleLabel.cell?.titleRect(forBounds: titleLabel.bounds).minX ?? 2 }
 
     override func layout() {
         super.layout()

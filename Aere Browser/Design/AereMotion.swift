@@ -104,7 +104,8 @@ enum AereMotion {
             ("historySwipeArm", historySwipeArm), ("historySwipeCommitFade", historySwipeCommitFade),
             ("historySwipeBadgeOut", historySwipeBadgeOut), ("historySwipeCancel", historySwipeCancel),
         ]
-        /// No transition is longer than this.
+        /// No transition is longer than this. (Showpieces outside `all` are the exceptions: the Library drawer, the toasts,
+        /// and Group Tabs' glide into its folders, `TidyThreads.rows`; none of them makes anything wait.)
         static let cap: TimeInterval = 0.25
 
         /// (2026-12-14, Library drawer) The drawer's choreography, as the owner approved it in the mockup ("Page lift +
@@ -190,6 +191,8 @@ enum AereMotion {
             static let gap: CGFloat = 2
             static let corner: CGFloat = 2.5
             static let lineWidth: CGFloat = 1.5
+            /// The threads' view: the margin up to the icons.
+            static let marginWidth: CGFloat = 10
         }
 
         /// (2026-12-17, Ink Pop, docs/features/toast-motion.md) Toasts and notices: they spring in from their page edge,

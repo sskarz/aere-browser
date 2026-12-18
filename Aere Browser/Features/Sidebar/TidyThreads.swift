@@ -55,6 +55,10 @@ final class TidyThreadsView: NSView {
         let shape: CAShapeLayer
         /// The thread's spine (where the bead runs), as last laid out.
         var spine: CGPath?
+        /// Its beads still running (they go with the thread).
+        var beads: [CALayer] = []
+        /// When it was added (a thread younger than its draw goes without a fade).
+        let born = CACurrentMediaTime()
 
         init(ids: Set<UUID>, name: String?, lane: Int, shape: CAShapeLayer) {
             self.ids = ids
@@ -84,6 +88,8 @@ final class TidyThreadsView: NSView {
     private(set) var untangleCount = 0
     private(set) var letGoCount = 0
     private(set) var typedFolders: [UUID] = []
+    /// Folders whose name typing actually played (motion on).
+    private(set) var typingPlayed: [UUID] = []
     /// Threads shown now, and how many of them are named.
     var threadCount: Int { threads.count }
     var namedCount: Int { threads.filter { $0.name != nil }.count }
@@ -138,6 +144,17 @@ final class TidyThreadsView: NSView {
                     ink(thread, delay: 0)
                 } else {
                     add(ids: ids, name: group.name)
+                }
+            }
+            // Reports are cumulative: a named thread no longer reported (merged or renamed) goes, and so does a faint
+            // one whose tabs are all in named groups now (two clusters given the same name).
+            let names = Set(groups.filter { Set($0.ids).count >= 2 }.map { $0.name.lowercased() })
+            let covered = Set(groups.flatMap(\.ids))
+            for thread in threads {
+                if let name = thread.name, !names.contains(name.lowercased()) {
+                    remove(thread, untangle: false)
+                } else if thread.name == nil, thread.ids.isSubset(of: covered) {
+                    remove(thread, untangle: false)
                 }
             }
         }
@@ -204,12 +221,23 @@ final class TidyThreadsView: NSView {
         show.duration = T.bead
         ToastMotion.add(show, to: dot, key: "aere.tidyThreads.beadFade", delay: delay, unseenUntilStart: true)
         ToastMotion.addTemporary(dot, to: host, lifetime: delay + T.bead)
+        thread.beads.append(dot)
     }
 
     private func remove(_ thread: Strand, untangle: Bool) {
         threads.removeAll { $0 === thread }
+        for bead in thread.beads {
+            bead.removeAllAnimations()
+            bead.removeFromSuperlayer()
+        }
+        thread.beads = []
         let shape = thread.shape
-        guard animates else { shape.removeFromSuperlayer(); return }
+        // Without motion, or still drawing itself (it came in with the run's last answer): it goes at once, no flicker.
+        guard animates, CACurrentMediaTime() - thread.born >= T.draw else {
+            shape.removeAllAnimations()
+            shape.removeFromSuperlayer()
+            return
+        }
         leaving.append(shape)
         if untangle {
             let now = shape.presentation()?.strokeEnd ?? shape.strokeEnd
@@ -261,8 +289,13 @@ final class TidyThreadsView: NSView {
         removeAll(untangle: true)
     }
 
-    /// The plan is about to go in: the rows' next blend is the tidy's glide.
+    /// The plan is about to go in: the threads let go where they are (before the rows move under them), and the rows'
+    /// next blend is the tidy's glide.
     func willApply() {
+        if !threads.isEmpty {
+            letGoCount += 1
+            removeAll(untangle: false)
+        }
         rowBlendDeadline = Date().addingTimeInterval(1)
     }
 
@@ -273,12 +306,8 @@ final class TidyThreadsView: NSView {
         return deadline > Date() ? T.rows : nil
     }
 
-    /// The plan went in: the threads let go, the new folders' names are typed in as their rows appear, the done mark.
+    /// The plan went in (the threads let go in `willApply`): the new folders' names are typed in as their rows appear, the done mark.
     func didApply(createdFolders: [UUID]) {
-        if !threads.isEmpty {
-            letGoCount += 1
-            removeAll(untangle: false)
-        }
         pendingFolders = Set(createdFolders)
         pendingDeadline = Date().addingTimeInterval(1)
         playPendingFolders()
@@ -296,7 +325,7 @@ final class TidyThreadsView: NSView {
         for case let folder as FolderRowView in sidebar?.todayRows ?? [] where pendingFolders.contains(folder.itemID) {
             pendingFolders.remove(folder.itemID)
             typedFolders.append(folder.itemID)
-            if animates { TidyNameTyping.play(on: folder) }
+            if animates, TidyNameTyping.play(on: folder) { typingPlayed.append(folder.itemID) }
         }
     }
 
@@ -385,13 +414,19 @@ enum TidyNameTyping {
         return stops
     }
 
-    static func play(on row: FolderRowView) {
+    /// Starts the typing; false when it can't (no layer, a typing already running, no name laid out yet).
+    @discardableResult
+    static func play(on row: FolderRowView) -> Bool {
         row.wantsLayer = true
         row.layoutSubtreeIfNeeded()
-        guard let layer = row.layer, layer.mask == nil else { return }
+        guard let layer = row.layer, layer.mask == nil else { return false }
         let name = row.name
-        let frame = row.nameFrame
-        guard !name.isEmpty, frame.width > 0 else { return }
+        // The text starts a little inside the label (the cell's padding).
+        var frame = row.nameFrame
+        let inset = row.nameTextInset
+        frame.origin.x += inset
+        frame.size.width -= inset
+        guard !name.isEmpty, frame.width > 0 else { return false }
         let stops = stops(for: name, font: row.nameFont, width: frame.width)
         let duration = duration(for: name)
         let bounds = layer.bounds
@@ -455,6 +490,7 @@ enum TidyNameTyping {
                 layer.mask = nil
             }
         }
+        return true
     }
 }
 

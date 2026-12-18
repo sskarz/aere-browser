@@ -1034,7 +1034,8 @@ final class SidebarView: FlippedDrawnView {
             ty += TabRowView.height + spacing + 1
         }
         todaySection.frame = NSRect(x: 0, y: todayTop, width: width, height: ty)
-        tidyThreads.frame = NSRect(x: 0, y: 0, width: width, height: ty)
+        // Only the margin left of the tab icons (where the threads run), so it never covers a row for VoiceOver.
+        tidyThreads.frame = NSRect(x: 0, y: 0, width: min(width, AereMotion.Timing.TidyThreads.marginWidth), height: ty)
         tidyThreads.layoutThreads()
         layoutStaples()
         let contentHeight = todaySection.frame.maxY + 8
