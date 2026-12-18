@@ -38,6 +38,9 @@ final class SpaceSlideController: NSObject {
     static let slideSeconds: TimeInterval = AereMotion.Timing.spaceSlide
     /// Fixed duration for a committed swipe switch animation (Zen `zen.workspaces.switch-animation-duration = 250`).
     static let commitSwitchSeconds: TimeInterval = 0.25
+    /// (2026-12-17) How long a click slide waits before moving when its target's video came back from the miniplayer at
+    /// the claim: two 60 Hz frames and a little, for WebKit to draw the video in its page.
+    static let videoReturnHold: TimeInterval = 0.04
     static func commitDuration() -> TimeInterval { commitSwitchSeconds }
     static let settleBase: TimeInterval = AereMotion.Timing.spaceSettleBase
     static let settleRange: TimeInterval = AereMotion.Timing.spaceSettleRange
@@ -278,8 +281,12 @@ final class SpaceSlideController: NSObject {
         generation += 1
         mode = .settling
         cardMap = (cardFrom, goal)
+        // (2026-12-17, no pop-in) A click slide that just brought its target's video back from the miniplayer starts
+        // moving `videoReturnHold` later: WebKit draws the returned video a frame or two after the claim, so the card's
+        // first visible frame already has it (the card is fully out of sight until it moves).
+        let hold = fixedFull && commits && owner?.videoPushTarget.isEmpty == false ? Self.videoReturnHold : 0
         animation = Animation(from: progress, to: target, duration: clampedDuration, commits: commits,
-                              generation: generation, startTime: CACurrentMediaTime())
+                              generation: generation, startTime: CACurrentMediaTime() + hold)
         if Self.holdsClock { return }
         guard let root else { land(commits: commits); return }
         let link = root.displayLink(target: self, selector: #selector(tick(_:)))
@@ -287,7 +294,7 @@ final class SpaceSlideController: NSObject {
         self.link = link
         // The link may never tick (an occluded window): the slide still ends on time.
         let generation = generation
-        DispatchQueue.main.asyncAfter(deadline: .now() + animation!.duration + AereMotion.Timing.safetyMargin) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + hold + animation!.duration + AereMotion.Timing.safetyMargin) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.animation?.generation == generation else { return }
                 self.finishNow()
@@ -297,7 +304,7 @@ final class SpaceSlideController: NSObject {
 
     @objc private func tick(_ link: CADisplayLink) {
         guard let current = animation, let start = current.startTime else { return }
-        step(to: CGFloat((CACurrentMediaTime() - start) / current.duration))
+        step(to: max(0, CGFloat((CACurrentMediaTime() - start) / current.duration)))
     }
 
     /// Tests: moves the held clock (0…1 of the running animation); 1 lands it.
