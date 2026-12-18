@@ -213,7 +213,6 @@ final class AgentPaneCardRow: AgentPaneRowView {
     /// another card). "View thread" is never held back.
     private var shownAt = ProcessInfo.processInfo.systemUptime
     private var lastWindowOrigin: NSPoint?
-    private weak var watchedClip: NSClipView?
     /// Presses ignored by the guard (tests).
     private(set) var ignoredEarlyPresses = 0
 
@@ -229,7 +228,11 @@ final class AgentPaneCardRow: AgentPaneRowView {
         return true
     }
 
-    /// Rearms the guard when the card is somewhere else in its window than when last looked at.
+    /// Rearms the guard when the card is somewhere else in its window than when last looked at. Looked at whenever the
+    /// card or any view around it changes frame or scrolls, so a move starts the guard when it happens: (PR MCP servers
+    /// & skills) only the card's own frame and the transcript's scroll were heard, so a move of the pane around it (the
+    /// pane sliding in, the window resized) was first seen at the next press, taken for a move just then, and that press
+    /// was ignored however long the card had stood still. The look at a press stays as a backstop.
     private func noteWhereItIs() {
         guard window != nil else {
             lastWindowOrigin = nil
@@ -245,19 +248,22 @@ final class AgentPaneCardRow: AgentPaneRowView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         let center = NotificationCenter.default
-        if let watchedClip { center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: watchedClip) }
-        center.removeObserver(self, name: NSView.frameDidChangeNotification, object: self)
-        watchedClip = nil
+        center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: nil)
+        center.removeObserver(self, name: NSView.frameDidChangeNotification, object: nil)
         lastWindowOrigin = nil
         guard window != nil else { return }
         rearmGuard()
         noteWhereItIs()
         postsFrameChangedNotifications = true
         center.addObserver(self, selector: #selector(surroundingsMoved(_:)), name: NSView.frameDidChangeNotification, object: self)
-        if let clip = enclosingScrollView?.contentView {
-            clip.postsBoundsChangedNotifications = true
-            center.addObserver(self, selector: #selector(surroundingsMoved(_:)), name: NSView.boundsDidChangeNotification, object: clip)
-            watchedClip = clip
+        if let clip = enclosingScrollView?.contentView { clip.postsBoundsChangedNotifications = true }
+        // Every view up to the window's: a move or scroll of any of them moves the card (a view moved to another place
+        // leaves the window for a moment, and this runs again there).
+        var around = superview
+        while let view = around {
+            center.addObserver(self, selector: #selector(surroundingsMoved(_:)), name: NSView.frameDidChangeNotification, object: view)
+            center.addObserver(self, selector: #selector(surroundingsMoved(_:)), name: NSView.boundsDidChangeNotification, object: view)
+            around = view.superview
         }
     }
 

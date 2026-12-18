@@ -38,14 +38,16 @@ nonisolated enum AgentToolsSkills {
     static let aereNames: Set<String> = ["aere", ProjectSkill.folderName]
 
     /// Where `kind` reads skills, most specific first (the first of a scope is where new ones go).
-    static func folders(_ kind: AgentPaneAgentKind, home: URL, project: URL?) -> [(URL, AgentToolsScope)] {
+    /// `claudeDir`: Claude Code's config folder when CLAUDE_CONFIG_DIR moves it (else ~/.claude).
+    static func folders(_ kind: AgentPaneAgentKind, home: URL, project: URL?, claudeDir: URL? = nil) -> [(URL, AgentToolsScope)] {
         func h(_ path: String) -> (URL, AgentToolsScope) { (home.appendingPathComponent(path, isDirectory: true), .everywhere) }
         func p(_ path: String) -> (URL, AgentToolsScope)? {
             project.map { ($0.appendingPathComponent(path, isDirectory: true), .project) }
         }
         switch kind {
         case .claude:
-            return [p(".claude/skills")].compactMap { $0 } + [h(".claude/skills")]
+            let user = claudeDir.map { ($0.appendingPathComponent("skills", isDirectory: true), AgentToolsScope.everywhere) }
+            return [p(".claude/skills")].compactMap { $0 } + [user ?? h(".claude/skills")]
         case .codex:
             return [p(".agents/skills"), p(".codex/skills")].compactMap { $0 } + [h(".agents/skills"), h(".codex/skills")]
         case .opencode:
@@ -60,24 +62,26 @@ nonisolated enum AgentToolsSkills {
     }
 
     /// Where "Add a skill…" puts one for `scope`.
-    static func destination(_ kind: AgentPaneAgentKind, home: URL, project: URL?, scope: AgentToolsScope) -> URL? {
-        folders(kind, home: home, project: project).first { $0.1 == scope }?.0
+    static func destination(_ kind: AgentPaneAgentKind, home: URL, project: URL?, scope: AgentToolsScope,
+                            claudeDir: URL? = nil) -> URL? {
+        folders(kind, home: home, project: project, claudeDir: claudeDir).first { $0.1 == scope }?.0
     }
 
     /// The agents (other than `kind`) that read `folder`.
-    static func readers(of folder: URL, besides kind: AgentPaneAgentKind, home: URL, project: URL?) -> [String] {
+    static func readers(of folder: URL, besides kind: AgentPaneAgentKind, home: URL, project: URL?,
+                        claudeDir: URL? = nil) -> [String] {
         AgentToolsServices.kinds.filter { $0 != kind }.filter { other in
-            folders(other, home: home, project: project).contains { $0.0.standardizedFileURL == folder.standardizedFileURL }
+            folders(other, home: home, project: project, claudeDir: claudeDir).contains { $0.0.standardizedFileURL == folder.standardizedFileURL }
         }.map { AereAgent(kind: $0).displayName }
     }
 
-    static func list(_ kind: AgentPaneAgentKind, home: URL, project: URL?) -> [AgentToolsSkill] {
+    static func list(_ kind: AgentPaneAgentKind, home: URL, project: URL?, claudeDir: URL? = nil) -> [AgentToolsSkill] {
         let manager = FileManager.default
         var skills: [AgentToolsSkill] = []
         var seen: Set<String> = []
-        for (folder, scope) in folders(kind, home: home, project: project) {
+        for (folder, scope) in folders(kind, home: home, project: project, claudeDir: claudeDir) {
             guard let names = try? manager.contentsOfDirectory(atPath: folder.path) else { continue }
-            let shared = readers(of: folder, besides: kind, home: home, project: project)
+            let shared = readers(of: folder, besides: kind, home: home, project: project, claudeDir: claudeDir)
             for name in names.sorted() where !name.hasPrefix(".") {
                 let skillFolder = folder.appendingPathComponent(name, isDirectory: true)
                 let file = skillFolder.appendingPathComponent("SKILL.md")

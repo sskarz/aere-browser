@@ -94,3 +94,65 @@ extension AgentPaneE2ETests {
         AgentToolsSheetController.current?.close()
     }
 }
+
+extension AgentPaneE2ETests {
+    /// (PR MCP servers & skills, play-test) The .mcp.json card ignored the first press on "Use this server" and took the
+    /// second. The press guard (no answer in the moment after a card appears or moves) heard only of moves of the card's
+    /// own frame and of the transcript's scroll: when the pane around it moved (here the window grows, and the pane, on
+    /// its right edge, moves with it), the guard first saw it at the press, took it for a move just then and ignored the
+    /// press. A real click, long after the move: the first one counts.
+    func testTheMcpJsonCardTakesTheFirstClick() async throws {
+        let rig = paneRig()
+        let home = URL(fileURLWithPath: "/tmp/aere-tools-home-\(UUID().uuidString.prefix(8).lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        AgentToolsServices.testHome = home
+        AgentPanePermissionCard.answerGuardDelay = 0.5
+        addTeardownBlock {
+            MainActor.assumeIsolated { AgentToolsServices.testHome = nil }
+            try? FileManager.default.removeItem(at: home)
+        }
+        let folder = try makePlainFolder("first-click-site")
+        try #"{"mcpServers":{"aere-pr3-probe":{"command":"/bin/echo","args":["hi"]}}}"#
+            .write(to: folder.appendingPathComponent(".mcp.json"), atomically: true, encoding: .utf8)
+        let (controller, window) = try paneWindow()
+        // As in the play-test: the pane beside the page, new chats working in the folder picked last.
+        AgentWorkplaceMemory.remember(folder: folder, mode: .sameFolder)
+        addTeardownBlock { MainActor.assumeIsolated { AgentWorkplaceMemory.resetForTests() } }
+        XCTAssertTrue(panePressShortcut(in: window))
+        try await panePickAgent(.claude, window: window)
+        let panes = controller.agentPaneController
+        func waitingCard() -> AgentPaneEntry? {
+            panes.chat?.entries.first { entry in
+                if case .card(let card) = entry.kind, case .projectServers(_, _, nil) = card.kind { return true }
+                return false
+            }
+        }
+        _ = await waitUntil(timeout: 5) { waitingCard() != nil }
+        let entry = try XCTUnwrap(waitingCard())
+        _ = await waitUntil(timeout: 3) {
+            window.layoutIfNeeded()
+            return self.driver.findView(identifier: "aere.card.\(entry.id).use", in: window) != nil
+        }
+        let row = try XCTUnwrap(driver.findView(identifier: "aere.card.\(entry.id)", in: window) as? AgentPaneCardRow)
+        // The window around it changes (as the pane opening or the window being resized does): the card is somewhere
+        // else in the window, though its own frame and the transcript's scroll didn't change.
+        let before = row.convert(NSPoint.zero, to: nil)
+        let frame = row.frame
+        window.setFrame(window.frame.insetBy(dx: -60, dy: 0), display: true)
+        window.layoutIfNeeded()
+        XCTAssertNotEqual(row.convert(NSPoint.zero, to: nil), before, "the card moved in its window")
+        XCTAssertEqual(row.frame, frame, "with its own frame as it was")
+        // Long after that, with nothing moving: as a person reads the card before answering.
+        let shown = ProcessInfo.processInfo.systemUptime
+        _ = await waitUntil(timeout: 3) { ProcessInfo.processInfo.systemUptime - shown > 0.8 }
+        window.layoutIfNeeded()
+        let use = try XCTUnwrap(driver.findView(identifier: "aere.card.\(entry.id).use", in: window))
+        paneClick(use, in: window)
+        let answered = await waitUntil(timeout: 3) { waitingCard() == nil }
+        XCTAssertTrue(answered, "the first click answers (presses ignored: \(row.ignoredEarlyPresses))")
+        XCTAssertEqual(row.ignoredEarlyPresses, 0)
+        let started = await waitUntil(timeout: 5) { panes.chat?.phase == .ready }
+        XCTAssertTrue(started)
+        XCTAssertGreaterThan(rig.launcher.clients.count, 0)
+    }
+}

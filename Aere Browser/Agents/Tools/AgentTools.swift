@@ -288,6 +288,16 @@ enum AgentToolsServices {
     }
 
     static var home: URL { testHome ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true) }
+
+    /// (Tests) Claude Code's config folder, as if CLAUDE_CONFIG_DIR were set.
+    static var testClaudeDir: URL?
+
+    /// Claude Code's config folder when CLAUDE_CONFIG_DIR (in the environment its chats run with) moves it; nil: ~/.claude.
+    static func claudeDir() async -> URL? {
+        if testHome != nil || testProgram != nil { return testClaudeDir }
+        guard let dir = await program(for: .claude)?.environment["CLAUDE_CONFIG_DIR"], !dir.isEmpty else { return nil }
+        return URL(fileURLWithPath: (dir as NSString).expandingTildeInPath, isDirectory: true)
+    }
 }
 
 // MARK: - Running the agent's program

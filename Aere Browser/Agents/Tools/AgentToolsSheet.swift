@@ -45,6 +45,8 @@ final class AgentToolsSheetController: NSObject {
     private(set) var skills: [AgentToolsSkill] = []
     /// The servers' state: loading, ready, failed, missing.
     private(set) var state = "loading"
+    /// Claude Code's config folder when CLAUDE_CONFIG_DIR moves it (Claude Code's sheet only).
+    private(set) var claudeDir: URL?
     /// What is running now (an add, a removal, a sign-in): nothing else starts meanwhile.
     private(set) var busy = false
     private var loadGeneration = 0
@@ -126,7 +128,7 @@ final class AgentToolsSheetController: NSObject {
         loadGeneration += 1
         let mine = loadGeneration
         state = "loading"
-        skills = AgentToolsSkills.list(kind, home: AgentToolsServices.home, project: project)
+        skills = AgentToolsSkills.list(kind, home: AgentToolsServices.home, project: project, claudeDir: claudeDir)
         view.render()
         if let message { view.setMessage(message) }
         Task { [weak self] in
@@ -138,6 +140,14 @@ final class AgentToolsSheetController: NSObject {
                 return
             }
             if self.harness == nil { self.harness = await AgentToolsServices.harness(for: self.kind) }
+            // CLAUDE_CONFIG_DIR moves Claude Code's own skills (and OpenCode, which reads them, keeps ~/.claude).
+            if self.kind == .claude {
+                let dir = await AgentToolsServices.claudeDir()
+                if dir != self.claudeDir {
+                    self.claudeDir = dir
+                    self.skills = AgentToolsSkills.list(self.kind, home: AgentToolsServices.home, project: self.project, claudeDir: dir)
+                }
+            }
             guard self.loadGeneration == mine else { return }
             guard let harness = self.harness else {
                 self.state = "missing"
@@ -281,7 +291,8 @@ final class AgentToolsSheetController: NSObject {
     var skillScopes: [AgentToolsScope] { project == nil ? [.everywhere] : [.project, .everywhere] }
 
     func addSkill(scope: AgentToolsScope) {
-        guard let destination = AgentToolsSkills.destination(kind, home: AgentToolsServices.home, project: project, scope: scope) else { return }
+        guard let destination = AgentToolsSkills.destination(kind, home: AgentToolsServices.home, project: project, scope: scope,
+                                                             claudeDir: claudeDir) else { return }
         if let picked = Self.testSkillPick { return addSkill(from: picked, to: destination) }
         guard let window = panel else { return }
         let open = NSOpenPanel()

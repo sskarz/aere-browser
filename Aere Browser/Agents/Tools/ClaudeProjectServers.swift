@@ -39,13 +39,15 @@ nonisolated enum ClaudeProjectServers {
     static func localSettings(_ folder: URL) -> URL { folder.appendingPathComponent(".claude/settings.local.json") }
 
     /// The settings files Claude Code reads for this folder, and the old place in ~/.claude.json.
-    private static func answerSources(_ folder: URL, home: URL, claudeConfig: URL?) -> [[String: Any]] {
+    /// `claudeDir`: Claude Code's config folder when CLAUDE_CONFIG_DIR moves it (its settings.json and .claude.json are
+    /// there); else ~/.claude and ~/.claude.json.
+    private static func answerSources(_ folder: URL, home: URL, claudeConfig: URL?, claudeDir: URL?) -> [[String: Any]] {
         var sources: [[String: Any]] = []
-        for file in [localSettings(folder), folder.appendingPathComponent(".claude/settings.json"),
-                     home.appendingPathComponent(".claude/settings.json")] {
+        let userSettings = (claudeDir ?? home.appendingPathComponent(".claude", isDirectory: true)).appendingPathComponent("settings.json")
+        for file in [localSettings(folder), folder.appendingPathComponent(".claude/settings.json"), userSettings] {
             if let object = AgentToolsFiles.jsonObject(at: file) { sources.append(object) }
         }
-        let config = claudeConfig ?? home.appendingPathComponent(".claude.json")
+        let config = claudeConfig ?? claudeDir?.appendingPathComponent(".claude.json") ?? home.appendingPathComponent(".claude.json")
         if let object = AgentToolsFiles.jsonObject(at: config), let projects = object["projects"] as? [String: Any] {
             for key in ClaudeToolsHarness.keys(for: folder) {
                 if let entry = projects[key] as? [String: Any] { sources.append(entry) }
@@ -55,10 +57,10 @@ nonisolated enum ClaudeProjectServers {
     }
 
     /// The servers the person hasn't said yes or no to yet (empty: nothing to ask).
-    static func unanswered(in folder: URL, home: URL, claudeConfig: URL? = nil) -> [ClaudeProjectServer] {
+    static func unanswered(in folder: URL, home: URL, claudeConfig: URL? = nil, claudeDir: URL? = nil) -> [ClaudeProjectServer] {
         let servers = servers(in: folder)
         guard !servers.isEmpty else { return [] }
-        let sources = answerSources(folder, home: home, claudeConfig: claudeConfig)
+        let sources = answerSources(folder, home: home, claudeConfig: claudeConfig, claudeDir: claudeDir)
         if sources.contains(where: { ($0["enableAllProjectMcpServers"] as? Bool) == true }) { return [] }
         var answered: Set<String> = []
         for source in sources {

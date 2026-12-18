@@ -905,6 +905,11 @@ extension AgentPaneE2ETests {
         try await Task.sleep(for: .seconds(0.6))
         always.performClick(nil)
         XCTAssertEqual(pressed, ["view", "allowAlways"], "it stayed put: the press counts")
+        // (PR MCP servers & skills) A view around it moves (the pane sliding, the window resized): heard when it happens,
+        // so a press right then is held back too.
+        scroll.setFrameOrigin(NSPoint(x: 20, y: 0))
+        always.performClick(nil)
+        XCTAssertEqual(pressed, ["view", "allowAlways"], "too soon after the view around it moved")
     }
 
     func testAskPersonIsOfferedOnlyToAgentsWithoutTheirOwnQuestionTool() async throws {

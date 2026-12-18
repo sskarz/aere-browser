@@ -1323,8 +1323,13 @@ final class AgentPaneChat {
 
     private func askAboutProjectServers(in folder: URL) async {
         // ~/.claude.json can be tens of MB: read off the main thread.
+        // Most folders have no .mcp.json: nothing more to read.
+        guard FileManager.default.fileExists(atPath: folder.appendingPathComponent(".mcp.json").path) else { return }
         let home = AgentToolsServices.home
-        let servers = await Task.detached(priority: .userInitiated) { ClaudeProjectServers.unanswered(in: folder, home: home) }.value
+        let claudeDir = await AgentToolsServices.claudeDir()
+        let servers = await Task.detached(priority: .userInitiated) {
+            ClaudeProjectServers.unanswered(in: folder, home: home, claudeDir: claudeDir)
+        }.value
         guard !servers.isEmpty, phase == .starting else { return }
         let card = AgentPaneCard(kind: .projectServers(folder: folder.path, servers: servers, answer: nil))
         appendEntry(.card(card))

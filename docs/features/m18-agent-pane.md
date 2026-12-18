@@ -589,11 +589,15 @@ agent then does exactly what it would in Terminal: checked on 2.1.345, that is t
 (`enabledMcpjsonServers` / `disabledMcpjsonServers`). Older versions kept the same lists in ~/.claude.json
 `projects[<folder>]`, and 2.1.345 moves them from there into settings.local.json when it next runs (lesson 2327), so
 both are read and only settings.local.json is written (read, changed and written back in one step, every other key
-kept). `enableAllProjectMcpServers` in any Claude Code settings file answers yes for all.
+kept). `enableAllProjectMcpServers` in any Claude Code settings file answers yes for all. When CLAUDE_CONFIG_DIR (in the
+environment Aere's chats run with) moves Claude Code's own folder, its settings.json, .claude.json and skills are read
+there (`AgentToolsServices.claudeDir()`); OpenCode still reads ~/.claude/skills. The card takes the first press once it
+has stood still for the guard's half second, also after the pane around it moved (lesson 2329).
 
 Tests: `AgentToolsUnitTests` (each agent's real list output, the commands, OpenCode's edits, skills, the approval files,
 /mcp), `AgentSettingsE2ETests.testToolsAndSkillsListAddAndRemoveFromAnAgentsRow`,
-`AgentPaneE2ETests.testAFoldersMcpServersAreAskedAboutAndSlashMcpOpensTools`. Pictures: `docs/playtest/pr-mcp-skills/`.
+`AgentPaneE2ETests.testAFoldersMcpServersAreAskedAboutAndSlashMcpOpensTools`,
+`AgentPaneE2ETests.testTheMcpJsonCardTakesTheFirstClick`. Pictures: `docs/playtest/pr-mcp-skills/`.
 
 ## Session history and resume (2026-12-12)
 

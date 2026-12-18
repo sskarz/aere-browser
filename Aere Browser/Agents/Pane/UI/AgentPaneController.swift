@@ -2074,6 +2074,15 @@ final class AgentPaneController {
             runAereCommand(command.action, name: command.name, argument: command.argument, in: chat)
             return
         }
+        // (PR MCP servers & skills) "/mcp" the agent doesn't take itself opens its Tools & skills, whatever the
+        // chat is doing (like Aere's other controls: never queued for the agent).
+        if AgentToolsChatCommand.opensTools(text, kind: chat.choice.kind, agentCommands: chat.commands), let window = browser.window {
+            pane.closeMenu()
+            pane.composer.string = ""
+            pane.composerDidChange()
+            AgentToolsSheetController.present(chat.choice.kind, project: chat.workplace.workingFolder, in: window)
+            return
+        }
         if let spelled = AgentPaneAereCommand.agentSpelling(text, kind: chat.choice.kind, besides: chat.listedCommands) { text = spelled }
         let hasFiles = !chat.attachments.pending.isEmpty
         // (Review) Codex's own commands (/review, /compact, …) take only typed words: its app-server has no place for
@@ -2116,14 +2125,6 @@ final class AgentPaneController {
         // (2026-12-17) Only pasted text: the pasted words are the message (`AgentPaneChat.send` puts them in).
         let realFiles = chat.attachments.pending.filter { !AgentPastedText.goesInline($0) }
         if text.isEmpty, !realFiles.isEmpty { text = AgentPaneChat.filesOnlyText(realFiles.count) }
-        // (PR MCP servers & skills) "/mcp" the agent doesn't take itself opens its Tools & skills.
-        if AgentToolsChatCommand.opensTools(text, kind: chat.choice.kind, agentCommands: chat.commands), let window = browser.window {
-            pane.closeMenu()
-            pane.composer.string = ""
-            pane.composerDidChange()
-            AgentToolsSheetController.present(chat.choice.kind, project: chat.workplace.workingFolder, in: window)
-            return
-        }
         pane.closeMenu()
         // (2026-12-12) Only a picked selection goes with the message; the agent looks up the page, tabs and history
         // itself (MCP tools `page`, `browser`, `history`).

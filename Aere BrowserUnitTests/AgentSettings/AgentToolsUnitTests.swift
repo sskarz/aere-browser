@@ -340,6 +340,25 @@ final class AgentToolsUnitTests: AereUnitTestCase {
         XCTAssertEqual(AgentToolsFiles.jsonObject(at: ClaudeProjectServers.localSettings(fresh))?["disabledMcpjsonServers"] as? [String], ["a"])
     }
 
+    /// CLAUDE_CONFIG_DIR moves Claude Code's settings.json, .claude.json and skills: they are read (and skills added) there.
+    func testClaudeConfigDirMovesItsSettingsAndSkills() throws {
+        let home = try scratch()
+        let dir = home.appendingPathComponent("elsewhere/claude", isDirectory: true)
+        let folder = home.appendingPathComponent("proj", isDirectory: true)
+        try write(#"{"mcpServers":{"probe":{"command":"x"}}}"#, folder.appendingPathComponent(".mcp.json"))
+        try write(#"{"enableAllProjectMcpServers":true}"#, home.appendingPathComponent(".claude/settings.json"))
+        XCTAssertEqual(ClaudeProjectServers.unanswered(in: folder, home: home, claudeDir: dir).count, 1, "~/.claude isn't Claude Code's then")
+        try write(#"{"projects":{"\#(folder.path)":{"enabledMcpjsonServers":["probe"]}}}"#, dir.appendingPathComponent(".claude.json"))
+        XCTAssertTrue(ClaudeProjectServers.unanswered(in: folder, home: home, claudeDir: dir).isEmpty)
+        try write("---\nname: moved\n---\n", dir.appendingPathComponent("skills/moved/SKILL.md"))
+        try write("---\nname: home\n---\n", home.appendingPathComponent(".claude/skills/home/SKILL.md"))
+        XCTAssertEqual(AgentToolsSkills.list(.claude, home: home, project: nil, claudeDir: dir).map(\.name), ["moved"])
+        XCTAssertEqual(AgentToolsSkills.destination(.claude, home: home, project: nil, scope: .everywhere, claudeDir: dir)?.path,
+                       dir.appendingPathComponent("skills").path)
+        XCTAssertEqual(AgentToolsSkills.list(.opencode, home: home, project: nil, claudeDir: dir).map(\.name), ["home"],
+                       "OpenCode reads ~/.claude/skills whatever Claude Code's own folder is")
+    }
+
     // MARK: "/mcp" in a chat
 
     func testAnAnswerInACopyIsNotWorkThatKeepsTheCopy() throws {
