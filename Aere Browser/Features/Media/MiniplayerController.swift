@@ -670,6 +670,7 @@ final class MiniplayerController {
         let token = generation
         if tab.state.isAudioMuted {
             tab.setAudioMuted(false)
+            tab.state.personMutedMedia = false
             lastMediaState.isMuted = false
             panel.hudContainer.apply(lastMediaState)
             tab.callInAereWorld(Self.setMutedScript, arguments: ["muted": false]) { [weak self, weak tab] result in
@@ -680,6 +681,7 @@ final class MiniplayerController {
         }
         let nextMuted = !(lastMediaState.isMuted || (tab.state.media?.isMuted ?? false))
         lastMediaState.isMuted = nextMuted
+        tab.state.personMutedMedia = nextMuted  // (Dog-ear) their mute keeps the tab awake
         panel.hudContainer.apply(lastMediaState)
         tab.callInAereWorld(Self.setMutedScript, arguments: ["muted": nextMuted]) { [weak self, weak tab] result in
             guard let self, let tab, token == self.generation, self.hostedTab === tab else { return }
