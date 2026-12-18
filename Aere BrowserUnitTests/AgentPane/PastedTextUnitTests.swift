@@ -51,11 +51,13 @@ final class PastedTextUnitTests: AereUnitTestCase {
         let both = AgentPastedText.inline("help, please investigate", files: store.takePending())
         XCTAssertEqual(both.text, "help, please investigate\n\n" + output, "typed words first, then every pasted word")
         XCTAssertEqual(both.files.map(\.id), [png.id], "the picture still goes as a file")
+        XCTAssertEqual(both.typed, "help, please investigate", "(SEC-G3) what was typed is known apart from the paste")
 
         // Only pasted text: the paste is the message.
         try store.addPastedText(output)
         let alone = AgentPastedText.inline("", files: store.takePending())
         XCTAssertEqual(alone.text, output)
+        XCTAssertEqual(alone.typed, "", "nothing was typed")
         XCTAssertTrue(alone.files.isEmpty)
     }
 
@@ -66,6 +68,7 @@ final class PastedTextUnitTests: AereUnitTestCase {
         let file = try store.addPastedText(huge)
         let sent = AgentPastedText.inline("see the log", files: store.takePending())
         XCTAssertEqual(sent.text, "see the log")
+        XCTAssertNil(sent.typed, "nothing pasted joined the words")
         XCTAssertEqual(sent.files.map(\.id), [file.id])
     }
 

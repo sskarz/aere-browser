@@ -437,13 +437,14 @@ nonisolated enum ProjectMemoryStore {
     }
 
     static let ruleRefusal = "Only the person makes rules. A note with type: rule needs source: with the person's exact "
-        + "words from this project's chats (at least \(minQuoteCharacters) characters, as they wrote them); otherwise "
-        + "save it as an ordinary note, without type: rule."
+        + "words from this project's chats (at least \(minQuoteCharacters) characters, as they wrote them), and the note's "
+        + "text must be those words (at most a short lead-in like \"Rule: \" before them); otherwise save it as an ordinary "
+        + "note, without type: rule."
 
     /// Why a save by `by` can't leave this note a rule (nil: it may). `wasRule`: the note is a rule now. `text`: the
     /// whole new note.
     /// (Review) Agents never change a rule (only the person does, in the Memory section), and a new rule's text must
-    /// hold the person's quote, so a quote can't vouch for other words.
+    /// be the person's quote (`ruleBody`), so a quote can't vouch for other words.
     private static func ruleProblem(_ new: FrontMatter, text: String, wasRule: Bool, by: ProjectMemoryAuthor,
                                     personTexts: [String]) -> ProjectMemoryRefusal? {
         if by.isPerson { return nil }
@@ -453,11 +454,23 @@ nonisolated enum ProjectMemoryStore {
         }
         guard new.isRule else { return nil }
         if by.isTidy { return ProjectMemoryRefusal("The tidy can't make a rule: leave rules to the person.") }
-        guard isPersonQuote(new.source, personTexts: personTexts),
-              normalizedQuote(withoutFrontMatter(text)).contains(normalizedQuote(new.source ?? "")) else {
+        guard isPersonQuote(new.source, personTexts: personTexts), ruleBody(withoutFrontMatter(text), isQuote: new.source ?? "") else {
             return ProjectMemoryRefusal(ruleRefusal)
         }
         return nil
+    }
+
+    /// Longest lead-in a rule's text may put before the person's quote ("Rule: ", "From the person: ").
+    static let maxRuleLeadIn = 60
+
+    /// (Nightly SEC-G3) Whether a rule's text is the person's quote: the same words (normalized as the quote is), or
+    /// the quote after a short lead-in. Holding the quote isn't enough: other words around a lifted snippet would be
+    /// shown as the person's rule.
+    static func ruleBody(_ body: String, isQuote quote: String) -> Bool {
+        let body = normalizedQuote(body), wanted = normalizedQuote(quote)
+        guard !wanted.isEmpty else { return false }
+        if body == wanted { return true }
+        return body.hasSuffix(wanted) && body.count - wanted.count <= maxRuleLeadIn
     }
 
     // MARK: Changing

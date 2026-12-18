@@ -364,8 +364,9 @@ enum AgentPastedText {
     static func goesInline(_ file: AgentPaneAttachment) -> Bool { file.isPastedText && file.byteCount <= maxInlineBytes }
 
     /// The message's text with the pasted texts after it (each in its own paragraph), and the files that still go as
-    /// files (other attachments, and pasted text too big to send inline).
-    static func inline(_ text: String, files: [AgentPaneAttachment]) -> (text: String, files: [AgentPaneAttachment]) {
+    /// files (other attachments, and pasted text too big to send inline). `typed`: (Nightly SEC-G3) what the person typed
+    /// themselves when pasted words joined it (nil: nothing was pasted), so a pasted page is never taken for their words.
+    static func inline(_ text: String, files: [AgentPaneAttachment]) -> (text: String, files: [AgentPaneAttachment], typed: String?) {
         var parts = text.isEmpty ? [] : [text]
         var rest: [AgentPaneAttachment] = []
         for file in files {
@@ -377,7 +378,8 @@ enum AgentPastedText {
             let body = pasted.trimmingCharacters(in: .newlines)
             if !body.isEmpty { parts.append(body) }
         }
-        return (parts.joined(separator: "\n\n"), rest)
+        let pasted = parts.count > (text.isEmpty ? 0 : 1)
+        return (parts.joined(separator: "\n\n"), rest, pasted ? text : nil)
     }
 
     // MARK: Showing a long message folded

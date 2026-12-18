@@ -195,6 +195,8 @@ struct AgentPaneQueuedMessage: Equatable, Identifiable {
     var queuedAt = Date()
     /// When it was handed over (steered).
     var handedOverAt: Date?
+    /// (Nightly SEC-G3) What the person typed, when pasted text joined it (`AgentPaneEntry.typed`).
+    var typed: String?
 }
 
 /// The person's queue in one chat: pure state, kept by `AgentPaneChat` (unit tested on its own).
@@ -236,10 +238,11 @@ struct AgentPaneMessageQueue: Equatable {
     /// Adds a message; nil when the queue is full.
     @discardableResult
     mutating func add(_ text: String, files: [AgentPaneAttachment], context: [AgentChatContent] = [], contextNames: String? = nil,
-                      delivery: AgentPaneQueueDelivery) -> AgentPaneQueuedMessage? {
+                      delivery: AgentPaneQueueDelivery, typed: String? = nil) -> AgentPaneQueuedMessage? {
         guard items.count < Self.maxItems else { return nil }
-        let item = AgentPaneQueuedMessage(id: nextID, text: text, files: files, context: context, contextNames: contextNames,
+        var item = AgentPaneQueuedMessage(id: nextID, text: text, files: files, context: context, contextNames: contextNames,
                                           delivery: delivery)
+        item.typed = typed
         nextID += 1
         items.append(item)
         return item
