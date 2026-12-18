@@ -144,7 +144,12 @@ extension SpaceSwitchE2ETests {
         root.sidebar.layoutSubtreeIfNeeded()
         result.settled = markDifferences(preview: previewMarks, landed: shownMarks(of: root.sidebar))
         let settled = try await composedWindow(window)
-        result.settledCardPixels = changedSamples(before, settled, in: cardRect, of: content)
+        let settledCardPoints = changedPoints(before, settled, in: cardRect, of: content)
+        result.settledCardPixels = settledCardPoints.count
+        if !settledCardPoints.isEmpty {
+            print("SPACE-POPIN-WHERE case=\(label) settledCard=\(describeViews(at: settledCardPoints, in: content)) "
+                  + "points=\(settledCardPoints.map { "\(Int($0.x)),\(Int($0.y))" }.joined(separator: " "))")
+        }
         print("SPACE-POPIN-METRIC case=\(label) claimMs=\(String(format: "%.2f", result.claimMs)) landMs=\(String(format: "%.2f", result.landMs)) "
               + "landingDiffs=\(result.landingFrame.count) settledDiffs=\(result.settled.count) sidebarPixels=\(result.sidebarPixels) "
               + "cardPixels=\(result.cardPixels) settledCardPixels=\(result.settledCardPixels) "
