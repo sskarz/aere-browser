@@ -199,12 +199,28 @@ enum CuePageMatcher {
     /// With no model, the best of `shortlist` when it is a fair match and not one of two items with the same name
     /// (two on-screen "Next" links: pressing either would be a guess).
     static func fallback(_ target: String, shortlist: [CuePageItem]) -> CuePageItem? {
-        guard let best = shortlist.first, score(target: target, name: best.name) >= fallbackScore else { return nil }
-        if let runnerUp = shortlist.dropFirst().first, words(runnerUp.name) == words(best.name) { return nil }
+        guard let best = shortlist.first else { return nil }
+        let bestScore = score(target: target, name: best.name)
+        guard bestScore >= fallbackScore else { return nil }
+        if let runnerUp = shortlist.dropFirst().first {
+            if words(runnerUp.name) == words(best.name) { return nil }
+            // "by" with "Sort by" and "Buy now": a runner-up only a sound-alike matches, nearly as well, makes it a guess
+            // (a final best still asks first, so that one may go ahead).
+            if !best.isFinal, score(target: target, name: runnerUp.name, soundAlikes: false) < candidateScore,
+               score(target: target, name: runnerUp.name) >= bestScore - 0.04 {
+                return nil
+            }
+        }
         return best
     }
 
     static func decide(_ target: String, in items: [CuePageItem]) -> Decision {
+        // A press keeps its closing "now" ("press buy now"); when no name here has the word, it was just how it was said
+        // ("click sign in now").
+        let spoken = words(target)
+        if spoken.count > 1, spoken.last == "now", !items.contains(where: { words($0.name).contains("now") }) {
+            return decide(spoken.dropLast().joined(separator: " "), in: items)
+        }
         func ranking(soundAlikes: Bool) -> [(item: CuePageItem, score: Double)] {
             items.map { item in
                 (item: item, score: score(target: target, name: item.name, soundAlikes: soundAlikes) + (item.inView ? 0.05 : 0))

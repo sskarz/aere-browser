@@ -329,6 +329,14 @@ final class CueUnitTests: AereUnitTestCase {
         XCTAssertEqual(CueIntentParser.parse("press buy now please"), .press("buy now"))
         XCTAssertEqual(CueIntentParser.parse("open a new tab now"), CueIntentParser.parse("open a new tab"), "other commands still drop it")
         XCTAssertEqual(CueIntentParser.parse("hit refresh now"), CueIntentParser.parse("hit refresh"), "still Aere's own command")
+        XCTAssertEqual(CueIntentParser.parse("click the back button now"), CueIntentParser.parse("click back"))
+        XCTAssertEqual(CueIntentParser.parse("press the buy now button"), .press("buy now"))
+        XCTAssertEqual(CueIntentParser.parse("press buy please now"), .press("buy now"))
+        XCTAssertEqual(CueIntentParser.parse("click now"), .unknown("click"), "a lone now names nothing")
+        let plain = [item(0, "Sign in"), item(1, "Next", kind: "link")]
+        XCTAssertEqual(CuePageMatcher.decide("sign in now", in: plain), .sure(plain[0]), "now no name has is dropped")
+        // No model: "by" is a guess between "Sort by" (as heard) and "Buy now" (respelled), so nothing is pressed.
+        XCTAssertNil(CuePageMatcher.fallback("by", shortlist: [shop[0], shop[1]]))
         XCTAssertEqual(CuePageMatcher.decide("by", in: shop), .unsure([shop[0], shop[1]]))
         XCTAssertEqual(CuePageMatcher.decide("by now", in: shop), .sure(shop[1]))
         XCTAssertEqual(CuePageMatcher.decide("sort by", in: shop), .sure(shop[0]))

@@ -132,7 +132,8 @@ enum CueIntentParser {
                                       "seventh": 7, "eight": 8, "eighth": 8, "nine": 9, "ninth": 9]
 
     /// Lower-case words with punctuation gone and the polite openers / closers removed. `keepingNow` keeps a closing
-    /// "now" (for a press: "press buy now" names the "Buy now" button; the matcher drops a "now" no name has).
+    /// "now" (for a press: "press buy now" names the "Buy now" button; `CuePageMatcher.decide` drops a "now" that no
+    /// name on the page has).
     static func normalize(_ text: String, keepingNow: Bool = false) -> String {
         let lowered = text.lowercased().replacingOccurrences(of: "’", with: "'")
         let kept = lowered.unicodeScalars.map { scalar -> Character in
@@ -140,6 +141,9 @@ enum CueIntentParser {
         }
         var words = String(kept).split(separator: " ").map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
             .filter { !$0.isEmpty }
+        // "press buy please now": the closing "now" waits while the closers before it go.
+        let heldNow = keepingNow && words.count > 1 && words.last == "now"
+        if heldNow { words.removeLast() }
         var changed = true
         while changed, !words.isEmpty {
             changed = false
@@ -158,6 +162,7 @@ enum CueIntentParser {
                 }
             }
         }
+        if heldNow, !words.isEmpty { words.append("now") }
         return words.joined(separator: " ")
     }
 
@@ -184,11 +189,14 @@ enum CueIntentParser {
         // "click sign in", "press the next button", "tap on pricing" (a closing "now" kept: "press buy now")
         let pressWords = normalize(text, keepingNow: true).split(separator: " ").map(String.init)
         for lead in pressLeads where pressWords.count > lead.count && Array(pressWords.prefix(lead.count)) == lead {
-            guard let name = pressTarget(Array(pressWords.dropFirst(lead.count))) else { break }
+            // "click the back button now": the name is "back"; "now" goes back on for the page ("buy now").
+            var rest = Array(pressWords.dropFirst(lead.count))
+            let saidNow = rest.count > 1 && rest.last == "now"
+            if saidNow { rest.removeLast() }
+            guard rest != ["now"], let name = pressTarget(rest) else { break }
             // "hit refresh", "click back": Aere's own command when the name is one.
-            let command = name.hasSuffix(" now") ? String(name.dropLast(4)) : name
-            if let entry = phrases.first(where: { $0.words.contains(Self.core(command)) }) { return .command(entry.shortcut) }
-            return .press(name)
+            if let entry = phrases.first(where: { $0.words.contains(Self.core(name)) }) { return .command(entry.shortcut) }
+            return .press(saidNow ? name + " now" : name)
         }
         // "open the pricing link" is a press, not a site.
         if words.first == "open", words.last == "link", words.count > 2,
