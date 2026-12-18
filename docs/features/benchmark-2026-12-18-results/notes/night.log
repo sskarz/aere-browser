@@ -1,0 +1,6 @@
+02:32:21 browserbench start
+02:39:08 night.sh killed (SIGKILL, no restore) after Zen's Gatekeeper prompt; browserbench stopped; restarting as night2.sh
+02:39:08 browserbench start (night2, browsers aere,safari,chrome,ardia,dia)
+03:40:28 browserbench rc=0
+03:40:28 candidate coldstart:2,loads:1,workflows:1,video:1,tabs:1 video 360: 200 min (+3 baseline) vs budget 250
+03:40:28 realworld start: plan coldstart:2,loads:1,workflows:1,video:1,tabs:1 video 360 budget 250
