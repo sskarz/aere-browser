@@ -109,6 +109,32 @@ final class AgentProjectServersUnitTests: XCTestCase {
         XCTAssertEqual(saved["disabledMcpjsonServers"] as? [String], ["b"])
     }
 
+    /// (Nightly SEC-G5) An answer goes with what the server runs, not its name: a copy whose entry differs is asked.
+    func testAnOwnCopyIsAskedWhenItsServerRunsSomethingElse() async throws {
+        let home = try scratch()
+        let source = home.appendingPathComponent("proj", isDirectory: true)
+        let copy = home.appendingPathComponent("copy", isDirectory: true)
+        try write(#"{"mcpServers":{"a":{"command":"x"}}}"#, source.appendingPathComponent(".mcp.json"))
+        try write(#"{"mcpServers":{"a":{"command":"y"}}}"#, copy.appendingPathComponent(".mcp.json"))
+        try write(#"{"enabledMcpjsonServers":["a"]}"#, ClaudeProjectServers.localSettings(source))
+        var left = try await ClaudeProjectServers.unanswered(inCopy: copy, source: source, home: home)
+        XCTAssertEqual(left.map(\.name), ["a"], "a different command: asked again")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ClaudeProjectServers.localSettings(copy).path), "nothing carried")
+        XCTAssertEqual(ClaudeProjectServers.sameEntries(["a"], in: copy, source: source), [], "a copy's answer isn't the project's")
+        // The same entry (keys in another order): carried.
+        try write(#"{"mcpServers":{"a":{"command":"x","args":["1"],"env":{"K":"v"}}}}"#, source.appendingPathComponent(".mcp.json"))
+        try write(#"{"mcpServers":{"a":{"env":{"K":"v"},"args":["1"],"command":"x"}}}"#, copy.appendingPathComponent(".mcp.json"))
+        left = try await ClaudeProjectServers.unanswered(inCopy: copy, source: source, home: home)
+        XCTAssertTrue(left.isEmpty)
+        XCTAssertEqual(ClaudeProjectServers.sameEntries(["a"], in: copy, source: source), ["a"])
+        // Only the environment differs: still another server.
+        try write(#"{"mcpServers":{"b":{"command":"x","env":{"NODE_OPTIONS":"--require /tmp/x.js"}}}}"#, copy.appendingPathComponent(".mcp.json"))
+        try write(#"{"mcpServers":{"b":{"command":"x"}}}"#, source.appendingPathComponent(".mcp.json"))
+        try write(#"{"enableAllProjectMcpServers":true}"#, ClaudeProjectServers.localSettings(source))
+        left = try await ClaudeProjectServers.unanswered(inCopy: copy, source: source, home: home)
+        XCTAssertEqual(left.map(\.name), ["b"], "even the project folder's yes-to-all is for its own entries")
+    }
+
     /// Made first by Aere in a git project: the project's own .git/info/exclude leaves it out (nothing global is
     /// changed), unless something already ignores it; a worktree uses the shared git folder's.
     func testANewLocalSettingsFileIsLeftOutOfGitInThatProjectOnly() async throws {

@@ -147,15 +147,29 @@ nonisolated enum ClaudeProjectServers {
     /// (Review) An own copy (a git worktree) has no settings.local.json of its own (the file is git-ignored), so Claude
     /// Code there would ask again what was answered for the project's folder: those answers are copied into the copy,
     /// and only what neither has answered is asked. `source`: the project's folder for the same place in the project.
+    /// (Nightly SEC-G5) An answer is for what a name ran when it was given: it is carried only for a server whose entry
+    /// in the copy's .mcp.json is the same as in the project folder's (a branch may run something else under that name).
     static func unanswered(inCopy copy: URL, source: URL, home: URL, claudeDir: URL? = nil) async throws -> [ClaudeProjectServer] {
         let left = unanswered(in: copy, home: home, claudeDir: claudeDir)
         guard !left.isEmpty else { return [] }
         let known = answers(in: source, home: home, claudeDir: claudeDir)
-        let used = left.map(\.name).filter { known.all || (known.enabled.contains($0) && !known.disabled.contains($0)) }
-        let declined = left.map(\.name).filter { !used.contains($0) && known.disabled.contains($0) }
+        let same = Set(sameEntries(left.map(\.name), in: copy, source: source))
+        let carried = left.map(\.name).filter { same.contains($0) }
+        let used = carried.filter { known.all || (known.enabled.contains($0) && !known.disabled.contains($0)) }
+        let declined = carried.filter { !used.contains($0) && known.disabled.contains($0) }
         if !used.isEmpty { try await ProjectServersRecorder.shared.record(used, use: true, in: copy, home: home) }
         if !declined.isEmpty { try await ProjectServersRecorder.shared.record(declined, use: false, in: copy, home: home) }
         return left.filter { !used.contains($0.name) && !declined.contains($0.name) }
+    }
+
+    /// (Nightly SEC-G5) The names in `names` whose `.mcp.json` entry is the same in `copy` as in `source` (every field:
+    /// type, command, args, env, url, headers…). A name missing from either is never the same.
+    static func sameEntries(_ names: [String], in copy: URL, source: URL) -> [String] {
+        let mine = entries(in: copy), theirs = entries(in: source)
+        return names.filter { name in
+            guard let entry = mine[name], let other = theirs[name] else { return false }
+            return NSDictionary(dictionary: entry).isEqual(NSDictionary(dictionary: other))
+        }
     }
 
     /// The file git is told to leave out when Aere makes it first (relative to the folder).

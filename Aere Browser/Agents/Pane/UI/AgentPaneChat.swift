@@ -1391,8 +1391,14 @@ final class AgentPaneChat {
             let failure: String?
             do {
                 try await ProjectServersRecorder.shared.record(names, use: use, in: place, home: home)
-                // An own copy's answer is the project's too: other copies of it don't ask again.
-                if let source { try? await ProjectServersRecorder.shared.record(names, use: use, in: source, home: home) }
+                // An own copy's answer is the project's too: other copies of it don't ask again. (Nightly SEC-G5) Only
+                // for a server the copy runs exactly as the project folder does.
+                if let source {
+                    let shared = await Task.detached(priority: .userInitiated) {
+                        ClaudeProjectServers.sameEntries(names, in: place, source: source)
+                    }.value
+                    if !shared.isEmpty { try? await ProjectServersRecorder.shared.record(shared, use: use, in: source, home: home) }
+                }
                 failure = nil
             } catch {
                 failure = error.localizedDescription
