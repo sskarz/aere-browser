@@ -321,10 +321,14 @@ final class CueUnitTests: AereUnitTestCase {
         XCTAssertEqual(CuePageMatcher.decide("sign and", in: docs), .unsure([docs[1], docs[0]]))
         XCTAssertEqual(CuePageMatcher.fallback("sign and", shortlist: [docs[1], docs[0]]), docs[1])
         XCTAssertTrue(docs[1].isFinal)
-        // Nor is a weak word match a silent press: on a shop page with "Sort by", the recognizer's "Press by now." (the
-        // parser drops the closing "now": "by") is "Sort by" as heard and "Buy now" respelled, so the model picks.
+        // Nor is a weak word match a silent press: on a shop page with "Sort by", a bare "by" is "Sort by" as heard and
+        // "Buy now" respelled, so the model picks. A press keeps its closing "now", so the recognizer's "Press by now."
+        // reaches the matcher as "by now", which only "Buy now" matches (respelled; final, so it asks first).
         let shop = [item(0, "Sort by"), item(1, "Buy now")]
-        XCTAssertEqual(CueIntentParser.parse("Press by now."), .press("by"))
+        XCTAssertEqual(CueIntentParser.parse("Press by now."), .press("by now"))
+        XCTAssertEqual(CueIntentParser.parse("press buy now please"), .press("buy now"))
+        XCTAssertEqual(CueIntentParser.parse("open a new tab now"), CueIntentParser.parse("open a new tab"), "other commands still drop it")
+        XCTAssertEqual(CueIntentParser.parse("hit refresh now"), CueIntentParser.parse("hit refresh"), "still Aere's own command")
         XCTAssertEqual(CuePageMatcher.decide("by", in: shop), .unsure([shop[0], shop[1]]))
         XCTAssertEqual(CuePageMatcher.decide("by now", in: shop), .sure(shop[1]))
         XCTAssertEqual(CuePageMatcher.decide("sort by", in: shop), .sure(shop[0]))

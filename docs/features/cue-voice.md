@@ -66,7 +66,8 @@ asks before anything that could be final and hands bigger asks to the person's o
    (shorter names first), then partial overlap; on-screen items win ties. One clear match is pressed. Short words
    the recognizer often mishears are also tried respelled ("sign and" → "sign in", "by" → "buy"), a little lower:
    they decide alone only when nothing matches the words as heard, and otherwise still compete, so "by" with both
-   "Sort by" and "Buy now" on the page is never a silent press of either (the model picks).
+   "Sort by" and "Buy now" on the page is never a silent press of either (the model picks). A press keeps a closing
+   "now" that other commands drop ("press buy now" names "Buy now"; "hit refresh now" is still Refresh).
 3. Several close matches: Apple's on-device model picks from up to 8 (`AITask.cuePick`, a guided number, page names
    in a data block, 6 s limit). No words match at all ("log in" for "Sign in", a misheard word): the model looks at
    up to 30 on-screen items. With no model answer, the best close match is pressed only when it is a fair one

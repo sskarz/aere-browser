@@ -131,8 +131,9 @@ enum CueIntentParser {
                                       "fourth": 4, "five": 5, "fifth": 5, "six": 6, "sixth": 6, "seven": 7,
                                       "seventh": 7, "eight": 8, "eighth": 8, "nine": 9, "ninth": 9]
 
-    /// Lower-case words with punctuation gone and the polite openers / closers removed.
-    static func normalize(_ text: String) -> String {
+    /// Lower-case words with punctuation gone and the polite openers / closers removed. `keepingNow` keeps a closing
+    /// "now" (for a press: "press buy now" names the "Buy now" button; the matcher drops a "now" no name has).
+    static func normalize(_ text: String, keepingNow: Bool = false) -> String {
         let lowered = text.lowercased().replacingOccurrences(of: "’", with: "'")
         let kept = lowered.unicodeScalars.map { scalar -> Character in
             CharacterSet.alphanumerics.contains(scalar) || scalar == "'" || scalar == "." || scalar == "-" ? Character(scalar) : " "
@@ -149,7 +150,7 @@ enum CueIntentParser {
                     changed = true
                 }
             }
-            for closer in closers {
+            for closer in closers where !(keepingNow && closer == "now") {
                 let parts = closer.split(separator: " ").map(String.init)
                 if words.count > parts.count, Array(words.suffix(parts.count)) == parts {
                     words.removeLast(parts.count)
@@ -180,11 +181,13 @@ enum CueIntentParser {
         let words = normalized.split(separator: " ").map(String.init)
         // "ask my agent to find a flight to Tokyo": the person's own words (as spoken, capitals kept) for their agent.
         if let ask = handOffRequest(text, words: words) { return .handOff(ask) }
-        // "click sign in", "press the next button", "tap on pricing"
-        for lead in pressLeads where words.count > lead.count && Array(words.prefix(lead.count)) == lead {
-            guard let name = pressTarget(Array(words.dropFirst(lead.count))) else { break }
+        // "click sign in", "press the next button", "tap on pricing" (a closing "now" kept: "press buy now")
+        let pressWords = normalize(text, keepingNow: true).split(separator: " ").map(String.init)
+        for lead in pressLeads where pressWords.count > lead.count && Array(pressWords.prefix(lead.count)) == lead {
+            guard let name = pressTarget(Array(pressWords.dropFirst(lead.count))) else { break }
             // "hit refresh", "click back": Aere's own command when the name is one.
-            if let entry = phrases.first(where: { $0.words.contains(Self.core(name)) }) { return .command(entry.shortcut) }
+            let command = name.hasSuffix(" now") ? String(name.dropLast(4)) : name
+            if let entry = phrases.first(where: { $0.words.contains(Self.core(command)) }) { return .command(entry.shortcut) }
             return .press(name)
         }
         // "open the pricing link" is a press, not a site.
