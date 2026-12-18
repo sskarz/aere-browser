@@ -16,8 +16,10 @@
 //  Plume acts only through things the person could do themselves: `BrowserShortcut`s (the same path as their keys),
 //  switching Space, opening a tab, scrolling, and (step 2) a real click on a button or link of the shown page, found
 //  by name (PlumePage.swift; Apple's on-device model picks only when the words don't settle it, PlumePicker.swift).
-//  Nothing final happens: closing a tab is undone with ⇧⌘T, and items that could be final (buy, send, delete…) are
-//  left to the person (step 3 will ask first). While Plume looks for an item it is still "thinking", so Esc stops it
+//  Nothing final happens without a yes: closing a tab is undone with ⇧⌘T, and before pressing an item that could be
+//  final (buy, send, delete…) Plume asks ("Press “Buy now”?"): Return or a spoken "yes" presses, Esc, "no", silence
+//  or 20 s leave it alone, any other words are a new command. "ask my agent to …" puts the words in the agent pane's
+//  message box for the person to send (step 3); Plume never sends anything to an agent itself. While Plume looks for an item it is still "thinking", so Esc stops it
 //  before anything is pressed.
 //
 
@@ -40,6 +42,9 @@ protocol PlumeActing: AnyObject {
     /// Presses `item` of `list` like a click of the person's own, only while `stillWanted()` (checked right before the
     /// click, after every wait) and only in the tab the list was read from.
     func plumePress(_ item: PlumePageItem, in list: PlumePageList, stillWanted: @escaping () -> Bool) async -> PlumePressResult
+    /// Puts `request` in the agent pane's message box (opening the pane) for the person to send. False when no
+    /// message box can show (no agent set up).
+    func plumeHandOff(_ request: String) -> Bool
 }
 
 /// What Plume is doing; the mascot draws it and its accessibility value is `code`.
@@ -50,6 +55,8 @@ enum PlumeState: Equatable {
     case listening(String)
     case thinking(String)
     case done(String)
+    /// Asking before a press that could be final ("Press “Buy now”?"): Return or "yes" presses, Esc or "no" doesn't.
+    case asking(String)
     /// Heard words, but no command in them.
     case confused(String)
     case failed(String)
@@ -61,6 +68,7 @@ enum PlumeState: Equatable {
         case .listening: "listening"
         case .thinking: "thinking"
         case .done: "done"
+        case .asking: "asking"
         case .confused: "confused"
         case .failed: "failed"
         }
@@ -72,7 +80,7 @@ enum PlumeState: Equatable {
         case .off, .resting: ""
         case .listening(let words): words.isEmpty ? "Listening…" : words
         case .thinking(let words): words
-        case .done(let line), .confused(let line), .failed(let line): line
+        case .done(let line), .asking(let line), .confused(let line), .failed(let line): line
         }
     }
 
@@ -109,6 +117,11 @@ final class PlumeController {
     private var turnID = 0
     /// The last item Plume pressed (tests, the play-test log).
     private(set) var lastPressed: PlumePageItem?
+    /// A press that could be final, waiting for the person's yes (`asking`).
+    private(set) var pendingPress: (item: PlumePageItem, list: PlumePageList)?
+    /// How long Plume waits for that yes before leaving the item alone.
+    var askTimeout: TimeInterval = 20
+    private var askTimer: DispatchWorkItem?
     /// Picks the item the words mean when they don't settle it (Apple's on-device model; tests replace it).
     var picker: (String, [PlumePageItem]) async -> PlumePick = { target, items in
         await PlumePicker.pick(target, from: items)
@@ -181,6 +194,16 @@ final class PlumeController {
             if event.keyCode == 53, state.isBusy {  // Esc
                 cancel(quietly: false)
                 return true
+            }
+            if case .asking = state, heldSince == nil, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+                if event.keyCode == 53 {  // Esc: no
+                    answerAsk(false)
+                    return true
+                }
+                if event.keyCode == 36 || event.keyCode == 76 {  // Return / Enter: yes
+                    answerAsk(true)
+                    return true
+                }
             }
             if heldSince != nil {
                 // A ⌃⌥ shortcut, not talking: stop listening quietly and let the key through.
@@ -261,6 +284,7 @@ final class PlumeController {
         finalTimer = nil
         listener.cancel()
         latestWords = ""
+        clearAsk()
     }
 
     private func heard(_ heard: PlumeHeard) {
@@ -287,9 +311,15 @@ final class PlumeController {
         turnID += 1
         turns += 1
         let trimmed = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { clearAsk() }  // silence is no answer: the question ends
         guard let owner, !trimmed.isEmpty else {
             finishTurn(.confused("I didn't hear anything"))
             return
+        }
+        // Answering "Press “Buy now”?" by voice; any other words leave it alone and are a new command.
+        if pendingPress != nil {
+            if let yes = PlumeIntentParser.answer(trimmed) { return answerAsk(yes) }
+            clearAsk()
         }
         let intent = PlumeIntentParser.parse(trimmed, spaces: owner.plumeSpaces)
         lastIntent = intent
@@ -327,8 +357,14 @@ final class PlumeController {
             set(.thinking("Looking for “\(Self.short(name))”"))
             let mine = turnID
             onPage { [weak self] owner in await self?.press(name, owner: owner, turn: mine) }
+        case .handOff(let request):
+            if owner.plumeHandOff(request) {
+                finishTurn(.done(intent.doneLine))
+            } else {
+                finishTurn(.confused("Set up an agent first, then ask again"))
+            }
         case .unknown:
-            finishTurn(.confused("I didn't catch a command in “\(trimmed)”"))
+            finishTurn(.confused("I didn't catch a command in “\(Self.short(trimmed))”. For anything bigger, say “ask my agent to …”"))
         }
     }
 
@@ -372,7 +408,12 @@ final class PlumeController {
         }
         guard mine == turnID else { return nil }
         guard let item = chosen else { return .confused("I couldn't find “\(Self.short(name))” on this page") }
-        if item.isFinal { return .confused("“\(Self.short(item.name))” could be final, so I'll leave that one to you") }
+        if item.isFinal { return ask(item, list: list) }
+        return await pressNow(item, in: list, owner: owner, turn: mine)
+    }
+
+    /// Presses now (a clear match, or a yes to the question).
+    private func pressNow(_ item: PlumePageItem, in list: PlumePageList, owner: PlumeActing, turn mine: Int) async -> PlumeState? {
         let result = await owner.plumePress(item, in: list) { [weak self] in
             guard let self else { return false }
             return mine == self.turnID && !Task.isCancelled
@@ -395,6 +436,48 @@ final class PlumeController {
         }
     }
 
+    // MARK: Asking first
+
+    private func ask(_ item: PlumePageItem, list: PlumePageList) -> PlumeState {
+        pendingPress = (item, list)
+        askTimer?.cancel()
+        let timer = DispatchWorkItem { [weak self] in
+            guard let self, let pending = self.pendingPress, case .asking = self.state else { return }
+            self.clearAsk()
+            self.finishTurn(.done("Left “\(Self.short(pending.item.name))” alone"))
+        }
+        askTimer = timer
+        DispatchQueue.main.asyncAfter(deadline: .now() + askTimeout, execute: timer)
+        return .asking("Press “\(Self.short(item.name))”? Return or “yes” to press, Esc to leave it")
+    }
+
+    /// The person's answer to "Press “…”?" (Return / Esc, or said).
+    func answerAsk(_ yes: Bool) {
+        guard let pending = pendingPress else { return }
+        clearAsk()
+        stopListeningForAnswer()
+        guard yes, owner != nil else { return finishTurn(.done("Left “\(Self.short(pending.item.name))” alone")) }
+        turnID += 1
+        let mine = turnID
+        set(.thinking("Pressing “\(Self.short(pending.item.name))”"))
+        onPage { [weak self] owner in await self?.pressNow(pending.item, in: pending.list, owner: owner, turn: mine) }
+    }
+
+    private func stopListeningForAnswer() {
+        heldSince = nil
+        finalTimer?.cancel()
+        finalTimer = nil
+        startTask?.cancel()
+        startTask = nil
+        listener.cancel()
+    }
+
+    private func clearAsk() {
+        pendingPress = nil
+        askTimer?.cancel()
+        askTimer = nil
+    }
+
     /// At most 40 characters, for the bubble.
     static func short(_ text: String) -> String {
         text.count > 40 ? String(text.prefix(39)) + "…" : text
@@ -405,6 +488,7 @@ final class PlumeController {
         restTimer?.cancel()
         let timer = DispatchWorkItem { [weak self] in
             guard let self, !self.state.isBusy, self.state != .off else { return }
+            if case .asking = self.state { return }  // waits for the answer (or its own timeout)
             self.set(self.isEnabled ? .resting : .off)
         }
         restTimer = timer

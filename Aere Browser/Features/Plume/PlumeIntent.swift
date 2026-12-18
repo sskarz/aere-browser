@@ -18,6 +18,8 @@
 //      (`knownSites`: gmail, youtube, github…); anything else is searched, never guessed ("go to sleep" searches).
 //    • "scroll down / up", "go to the top / bottom" scroll the page; "click / press / tap / select X" and "open the X
 //      link" press the item named X on the page (PlumePage.swift finds it; nothing is guessed here).
+//    • "ask my agent to X" (or "tell my agent …", "agent, …") puts X, as spoken, in the agent pane's message box; the
+//      person sends it. Plume never sends to an agent by itself.
 //    • Anything else is `.unknown`, which the controller says plainly ("I didn't catch a command") and never guesses.
 //
 
@@ -36,6 +38,8 @@ enum PlumeIntent: Equatable {
     case scroll(PlumeScroll)
     /// Press the button or link with this name on the page (the spoken name, cleaned).
     case press(String)
+    /// "ask my agent to …": the rest goes into the agent pane's message box, for the person to send.
+    case handOff(String)
     /// Nothing Plume knows how to do (the words, cleaned).
     case unknown(String)
 
@@ -48,6 +52,7 @@ enum PlumeIntent: Equatable {
         case .search(let words): "Searching for \(words)"
         case .scroll(let scroll): scroll.doneLine
         case .press(let name): "Pressed “\(name)”"
+        case .handOff: "In your agent's message box: press Return to send"
         case .unknown: "I didn't catch a command"
         }
     }
@@ -61,6 +66,7 @@ enum PlumeIntent: Equatable {
         case .search: "search"
         case .scroll(let scroll): "scroll.\(scroll.rawValue)"
         case .press: "press"
+        case .handOff: "handOff"
         case .unknown: "unknown"
         }
     }
@@ -172,6 +178,8 @@ enum PlumeIntentParser {
             return .scroll(entry.scroll)
         }
         let words = normalized.split(separator: " ").map(String.init)
+        // "ask my agent to find a flight to Tokyo": the person's own words (as spoken, capitals kept) for their agent.
+        if let ask = handOffRequest(text, words: words) { return .handOff(ask) }
         // "click sign in", "press the next button", "tap on pricing"
         for lead in pressLeads where words.count > lead.count && Array(words.prefix(lead.count)) == lead {
             guard let name = pressTarget(Array(words.dropFirst(lead.count))) else { break }
@@ -206,6 +214,42 @@ enum PlumeIntentParser {
             return .search(name)
         }
         return .unknown(normalized)
+    }
+
+    /// Openers that hand the rest of the sentence to the person's agent.
+    static let handOffLeads: [[String]] = [["ask", "my", "agent", "to"], ["ask", "the", "agent", "to"], ["ask", "agent", "to"],
+                                           ["ask", "my", "agent"], ["ask", "the", "agent"], ["ask", "agent"],
+                                           ["tell", "my", "agent", "to"], ["tell", "the", "agent", "to"],
+                                           ["tell", "my", "agent"], ["tell", "the", "agent"], ["agent"]]
+
+    /// What "ask my agent to X" asks, with the person's own capitals ("Tokyo"), or nil.
+    static func handOffRequest(_ text: String, words: [String]) -> String? {
+        guard let lead = handOffLeads.first(where: { words.count > $0.count && Array(words.prefix($0.count)) == $0 })
+        else { return nil }
+        let rest = words.dropFirst(lead.count).joined(separator: " ")
+        // The same words in the original sentence, after the lead: "agent", an optional "to", then the request.
+        let pattern = "(?i)\\bagent\\b[,:]?\\s+(to\\s+)?"
+        if lead != ["agent"] || words.count > 1,
+           let range = text.range(of: pattern, options: .regularExpression) {
+            var original = String(text[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            while let last = original.last, ".!".contains(last) { original.removeLast() }
+            if normalize(original) == normalize(rest), !original.isEmpty {
+                return original.prefix(1).uppercased() + original.dropFirst()
+            }
+        }
+        return rest.prefix(1).uppercased() + rest.dropFirst()
+    }
+
+    /// Yes / no to "Press “Buy now”?": nil when the words are neither (a new command).
+    static func answer(_ text: String) -> Bool? {
+        let sentence = core(normalize(text))
+        if ["yes", "yeah", "yep", "yes please", "do it", "go ahead", "press it", "confirm", "sure", "ok", "okay"].contains(sentence) {
+            return true
+        }
+        if ["no", "nope", "don't", "dont", "no thanks", "leave it", "cancel", "stop", "never mind", "nevermind"].contains(sentence) {
+            return false
+        }
+        return nil
     }
 
     /// The name in "the sign in button": without "the" / "a" in front and "button" / "link" at the end.

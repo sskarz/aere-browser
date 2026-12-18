@@ -95,4 +95,22 @@ extension BrowserWindowController: PlumeActing {
         PlumePageInput.click(at: point, in: webView)
         return .pressed
     }
+
+    // MARK: Handing over to the agent (step 3)
+
+    /// "ask my agent to …": the words go in the agent pane's message box (after anything already typed there), the
+    /// pane opens with the focus in it, and the person sends it. Never sent from here.
+    func plumeHandOff(_ request: String) -> Bool {
+        guard !isIncognito else { return false }
+        let pane = agentPaneController
+        if !pane.isOpen { pane.open(animated: true) }
+        guard let view = pane.view, view.mode != .unavailable, view.window != nil else { return false }
+        let composer = view.composer
+        let typed = composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        composer.string = typed.isEmpty ? request : typed + "\n" + request
+        composer.didChangeText()
+        view.window?.makeFirstResponder(composer)
+        composer.setSelectedRange(NSRange(location: (composer.string as NSString).length, length: 0))
+        return true
+    }
 }

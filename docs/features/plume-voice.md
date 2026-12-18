@@ -7,7 +7,7 @@ let go. It is experimental, off by default, and only on while **Settings ▸ AI 
 Background and the plan it follows: the OpenDive study (owner picked "Browser first, Apple models" on 2026-12-18).
 Step 1 handles Aere's own commands, Spaces, sites and searches without any model. Step 2 presses buttons and links
 on the shown page and scrolls it; Apple's on-device model picks an item only when the words don't settle it. Step 3
-(next) adds ask-first rules for final actions and handing open-ended asks to the person's own agent.
+asks before anything that could be final and hands bigger asks to the person's own agent ("ask my agent to …").
 
 ## How a turn goes
 
@@ -17,6 +17,7 @@ on the shown page and scrolls it; Apple's on-device model picks an item only whe
 | `listening` | eyes open, feather up, ink rings | the words so far, as they are heard |
 | `thinking` | eyes up, feather curled | the words |
 | `done` | happy eyes | what it did ("New Tab", "Switched to Work", "Stopped") |
+| `asking` | eyes open, feather up | "Press “Buy now”? Return or “yes” to press, Esc to leave it" |
 | `confused` / `failed` | feather droops | why, in plain words |
 
 - A hold shorter than 0.25 s is a stray tap and ends quietly.
@@ -45,7 +46,11 @@ on the shown page and scrolls it; Apple's on-device model picks an item only whe
   it (a web mail's list). Smooth unless the person asked for less motion.
 - "click / press / tap / hit / select / choose / follow X", "open the X link": presses the item named X on the shown
   page (below). "hit refresh" or "click back" is Aere's own command when X is one.
-- Polite words are dropped ("could you … for me, please"). Anything else is `confused`, never a guess.
+- "ask my agent to X", "tell the agent X", "agent, X": X (as spoken, capitals kept) goes into the agent pane's
+  message box after anything already typed there; the pane opens with the focus in it and the person sends it.
+  Plume never sends anything to an agent itself. With no agent set up: "Set up an agent first".
+- Polite words are dropped ("could you … for me, please"). Anything else is `confused`, never a guess; the line
+  suggests "ask my agent to …" for bigger asks.
 
 ## Pressing things on the page (step 2, `PlumePage.swift`, `PlumePicker.swift`)
 
@@ -60,10 +65,12 @@ on the shown page and scrolls it; Apple's on-device model picks an item only whe
    up to 30 on-screen items. With no model answer, the best close match is pressed only when it is a fair one
    (score ≥ 0.6) and not one of two items with the same name ("There's more than one “next” here"); otherwise Plume
    says it couldn't find it.
-4. Items that could be final are never pressed in this step (`PlumePageItem.isFinal`): buy, pay, order, send, post,
+4. Items that could be final are never pressed without a yes (`PlumePageItem.isFinal`): buy, pay, order, send, post,
    delete, remove, unsubscribe, confirm, agree, accept, reply, share, apply, sign out, check out, close account,
    "Cancel order"…, a form's "Sign up" button, any button of a password form other than signing in, and any answer
-   to an alert dialog but Cancel / No / Close. Plume says it's leaving that one to the person.
+   to an alert dialog but Cancel / No / Close. Plume asks ("Press “Buy now”?", state `asking`): Return or a spoken
+   "yes" / "go ahead" / "do it" presses it; Esc, "no", silence or 20 s leave it alone; any other words leave it and
+   are a new command. While asking, Plume takes Return and Esc (without modifiers) before the page does.
 5. The press is a real click at the item's middle (after scrolling it into view), delivered to the web view like the
    person's own click, so the page sees a trusted event. If something covers that point (an overlay, a banner),
    Plume says so and presses nothing; it never presses what the person can't see. The click goes only to the tab
@@ -108,8 +115,9 @@ The microphone prompt's text (`NSMicrophoneUsageDescription`) now also names Plu
 
 - `PlumeUnitTests`: parser cases, the switch rules, a turn's states, Esc, ⌃⌥ hold and shortcuts, a microphone failure;
   step 2: scroll and press sentences, word matching, final items, pressing / scrolling / no page, when the model is
-  asked, Esc while reading the page.
+  asked, Esc while reading the page or pressing; step 3: asking first (Return, Esc, spoken yes / no, other words,
+  timeout), handing over to the agent.
 - `PlumeE2ETests`: the mascot follows the switch in a real window; ⌃⌥ and Esc through `BrowserWindow.sendEvent`; a
   spoken "open a new tab" opens a tab; "click the sign in button" really clicks a fixture page's button (trusted
-  event), "press buy now" is left alone, "scroll down" scrolls.
+  event), "press buy now" asks first and Return presses it for real, "scroll down" scrolls.
 - Real path: not yet run on the real recognizer and microphone (play-test on the Mac mini owed). Fakes only so far.

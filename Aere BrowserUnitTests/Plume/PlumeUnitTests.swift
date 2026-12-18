@@ -89,6 +89,13 @@ final class PlumeUnitTests: AereUnitTestCase {
         var pressed: [String] = []
         var scrolled: [PlumeScroll] = []
         var scrollResult = PlumeScrollResult.moved
+        var handedOff: [String] = []
+        var agentReady = true
+        func plumeHandOff(_ request: String) -> Bool {
+            guard agentReady else { return false }
+            handedOff.append(request)
+            return true
+        }
         /// Run while Plume reads the page / while the page answers a press (to stop the turn in the middle).
         var whileReading: (() -> Void)?
         var whilePressing: (() -> Void)?
@@ -349,10 +356,12 @@ final class PlumeUnitTests: AereUnitTestCase {
         listener.hear("press buy now")
         plume.end()
         await settle(plume)
-        XCTAssertEqual(window.pressed, ["Sign in"], "a final item is never pressed")
-        guard case .confused(let line) = plume.state, line.contains("leave that one to you") else {
-            return XCTFail("says it's leaving it, got \(plume.state)")
-        }
+        XCTAssertEqual(window.pressed, ["Sign in"], "a final item is not pressed without a yes")
+        XCTAssertEqual(plume.state.code, "asking")
+        XCTAssertEqual(plume.pendingPress?.item.name, "Buy now")
+        plume.answerAsk(false)
+        XCTAssertEqual(plume.state, .done("Left “Buy now” alone"))
+        XCTAssertNil(plume.pendingPress)
 
         await listen(plume, listener)
         listener.hear("click the frobnicate button")
@@ -450,5 +459,101 @@ final class PlumeUnitTests: AereUnitTestCase {
         for _ in 0..<50 { await Task.yield() }
         XCTAssertTrue(window.pressed.isEmpty, "stopped while pressing: nothing pressed")
         XCTAssertEqual(plume.state, .done("Stopped"))
+    }
+
+    // MARK: Step 3: asking first, handing over
+
+    private func key(_ code: UInt16, _ characters: String) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                         characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
+    }
+
+    private func askBuyNow(_ plume: PlumeController, _ listener: PlumeScriptedListener) async {
+        await listen(plume, listener)
+        listener.hear("press buy now")
+        plume.end()
+        await settle(plume)
+        XCTAssertEqual(plume.state.code, "asking")
+    }
+
+    func testFinalItemsAskFirst() async {
+        let window = Window()
+        window.page = PlumePageList(generation: 1, items: [item(0, "Buy now"), item(1, "Pricing")])
+        let (plume, listener) = makePlume(window)
+        plume.picker = { _, _ in .noAnswer }
+
+        // Return presses.
+        await askBuyNow(plume, listener)
+        XCTAssertTrue(plume.handle(key(36, "\r")), "Return is Plume's while it asks")
+        await settle(plume)
+        XCTAssertEqual(window.pressed, ["Buy now"])
+        XCTAssertEqual(plume.state, .done("Pressed “Buy now”"))
+        XCTAssertFalse(plume.handle(key(36, "\r")), "and only then")
+
+        // Esc leaves it.
+        await askBuyNow(plume, listener)
+        XCTAssertTrue(plume.handle(key(53, "\u{1b}")))
+        XCTAssertEqual(plume.state, .done("Left “Buy now” alone"))
+        XCTAssertEqual(window.pressed, ["Buy now"])
+
+        // A spoken yes presses; a spoken no leaves it.
+        await askBuyNow(plume, listener)
+        await listen(plume, listener)
+        listener.hear("yes please")
+        plume.end()
+        await settle(plume)
+        XCTAssertEqual(window.pressed, ["Buy now", "Buy now"])
+        await askBuyNow(plume, listener)
+        await listen(plume, listener)
+        listener.hear("no")
+        plume.end()
+        await settle(plume)
+        XCTAssertEqual(plume.state, .done("Left “Buy now” alone"))
+
+        // Other words are a new command, and the question is gone.
+        await askBuyNow(plume, listener)
+        await listen(plume, listener)
+        listener.hear("click pricing")
+        plume.end()
+        await settle(plume)
+        XCTAssertEqual(window.pressed, ["Buy now", "Buy now", "Pricing"])
+        XCTAssertNil(plume.pendingPress)
+
+        // Nobody answers: left alone, and a later "yes" presses nothing.
+        plume.askTimeout = 0.05
+        await askBuyNow(plume, listener)
+        try? await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(plume.state, .done("Left “Buy now” alone"))
+        await listen(plume, listener)
+        listener.hear("yes")
+        plume.end()
+        await settle(plume)
+        XCTAssertEqual(window.pressed.count, 3, "an old question can't be answered")
+    }
+
+    func testAskingMyAgentHandsTheWordsOver() async {
+        XCTAssertEqual(PlumeIntentParser.parse("Ask my agent to find a cheap flight to Tokyo."),
+                       .handOff("Find a cheap flight to Tokyo"))
+        XCTAssertEqual(PlumeIntentParser.parse("hey plume, tell the agent compare these two laptops"),
+                       .handOff("Compare these two laptops"))
+        XCTAssertEqual(PlumeIntentParser.parse("agent, summarise my open tabs about React"),
+                       .handOff("Summarise my open tabs about React"))
+        XCTAssertEqual(PlumeIntentParser.parse("open the agent pane"), .command(.toggleAgentPane), "a command stays one")
+        XCTAssertEqual(PlumeIntentParser.answer("Yes, do it"), nil, "only a plain yes")
+        XCTAssertEqual(PlumeIntentParser.answer("go ahead"), true)
+        XCTAssertEqual(PlumeIntentParser.answer("never mind"), false)
+
+        let window = Window()
+        let (plume, listener) = makePlume(window)
+        await listen(plume, listener)
+        listener.hear("ask my agent to plan a weekend in Lisbon")
+        plume.end()
+        XCTAssertEqual(window.handedOff, ["Plan a weekend in Lisbon"])
+        XCTAssertEqual(plume.state.code, "done")
+        window.agentReady = false
+        await listen(plume, listener)
+        listener.hear("ask my agent to plan a weekend in Lisbon")
+        plume.end()
+        XCTAssertEqual(plume.state, .confused("Set up an agent first, then ask again"))
     }
 }

@@ -112,7 +112,7 @@ final class PlumeMascotView: NSView {
         init(_ state: PlumeState) {
             switch state {
             case .off, .resting: self = .resting
-            case .listening: self = .listening
+            case .listening, .asking: self = .listening
             case .thinking: self = .thinking
             case .done: self = .happy
             case .confused, .failed: self = .puzzled

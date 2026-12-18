@@ -76,8 +76,8 @@ final class PlumeE2ETests: AereE2ETestCase {
         XCTAssertEqual(plume.state, .off)
     }
 
-    /// (Step 2) "click sign in" really clicks the page's button (a real click: the page's handler sees a trusted
-    /// event), a final item ("Buy now") is left alone, and "scroll down" scrolls.
+    /// (Steps 2 and 3) "click sign in" really clicks the page's button (a real click: the page's handler sees a trusted
+    /// event), a final item ("Buy now") asks first and Return presses it, and "scroll down" scrolls.
     func testPlumePressesAButtonAndScrollsTheShownPage() async throws {
         fixtureServer.registerRoute("/plume/page") { _ in
             .html("""
@@ -114,8 +114,15 @@ final class PlumeE2ETests: AereE2ETestCase {
         XCTAssertTrue(pressed, "a real click reached the page's button, got title \(tab.state.title)")
 
         await say("press buy now")
-        guard case .confused = plume.state else { return XCTFail("a final item is left to the person, got \(plume.state)") }
+        XCTAssertEqual(plume.state.code, "asking", "a final item asks first")
         XCTAssertNotEqual(tab.state.title, "bought")
+        let window = try XCTUnwrap(browser.window)
+        window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                          context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                                          isARepeat: false, keyCode: 36)!)
+        let bought = await waitUntil { tab.state.title == "bought" }
+        XCTAssertTrue(bought, "Return said yes: pressed for real")
 
         await say("scroll down")
         XCTAssertEqual(plume.state, .done("Scrolled down"))
