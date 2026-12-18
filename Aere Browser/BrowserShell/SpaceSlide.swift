@@ -452,7 +452,9 @@ final class SpaceSlideController: NSObject {
         // where the sidebar is now instead of being rebuilt: the key holds no position.
         made.sidebarOverlay.realign(canvas: root.sidebar.convert(root.bounds, from: root), phase: root.sidebar.frame.origin)
         made.clip.isHidden = false
-        root.sidebar.clipsToBounds = true
+        // (2026-12-18) A floating sidebar's card: the preview and the look over the sidebar stay inside its outline.
+        made.clip.setFloatingMask(root.sidebar.isFloating)
+        root.sidebar.setSlideClipping(true)
         root.sidebar.setLookOverlay(made.sidebarOverlay)
         root.bezel.setLookOverlay(made.ringOverlay)
         preview = made.ghost
@@ -608,7 +610,7 @@ final class SpaceSlideController: NSObject {
         sidebarOverlay = nil
         bezelOverlay = nil
         root.sidebar.swipeOffset = 0
-        root.sidebar.clipsToBounds = false
+        root.sidebar.setSlideClipping(false)
         root.onLayoutPass = nil
     }
 
@@ -638,7 +640,7 @@ final class SpaceSlideController: NSObject {
         let started = CACurrentMediaTime()
         let sidebar = root.sidebar
         let width = sidebar.bounds.width
-        if !sidebar.clipsToBounds { sidebar.clipsToBounds = true }
+        if !sidebar.clipsToBounds { sidebar.setSlideClipping(true) }
         sidebar.swipeOffset = -progress * width
         if let preview, let clip = previewClip {
             clip.frame = sidebar.frame
@@ -676,4 +678,19 @@ final class SlideClipView: NSView {
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// (2026-12-18) Clipped to a floating sidebar's card (rounded, inside its outline) rather than to its rectangle.
+    private(set) var hasFloatingMask = false
+
+    func setFloatingMask(_ on: Bool) {
+        hasFloatingMask = on
+        if on { wantsLayer = true }
+        SidebarView.applySlideMask(to: self, on: on)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
+        super.setFrameSize(newSize)
+        if changed, hasFloatingMask { SidebarView.applySlideMask(to: self, on: true) }
+    }
 }

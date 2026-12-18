@@ -11,6 +11,7 @@
 //
 
 import AppKit
+import QuartzCore
 import SwiftUI
 
 /// What one window's sidebar shows (built by BrowserWindowController from the Workspace).
@@ -342,11 +343,18 @@ final class SidebarView: FlippedDrawnView {
 
     override var isOpaque: Bool { !isFloating && drawsBackdrop }
 
-    /// (M13a) The collapsed sidebar: it floats over the page card as a card of its own (rounded, ink outline; the
-    /// root view draws its checker shadow).
+    /// (M13a) The collapsed sidebar: it floats over the page card as a card of its own (rounded; the root view draws
+    /// its checker shadow and, above it and anything sliding in it, its ink outline: `FloatingSidebarOutlineView`).
     var isFloating = false {
         didSet { if isFloating != oldValue { needsDisplay = true } }
     }
+
+    /// (2026-12-18) How far the sidebar is from where it rests (a floating slide or the collapse moving it past the
+    /// window's edge). The backdrop is painted as if it were at rest: moving a view doesn't repaint it, so a paint
+    /// made mid-move (a Space colour fade, an appearance change) is what shows once it lands. Painted against the
+    /// window where it was, the part past the window's edge was left unpainted and stayed see-through after landing
+    /// (the page and the checker shadow showed through a band down the sidebar's side).
+    var backdropShift: CGSize = .zero
 
     static let floatingRadius: CGFloat = 14
 
@@ -366,32 +374,97 @@ final class SidebarView: FlippedDrawnView {
                                                      outline: false, anchored: true).cgPath)
             ctx.clip()
         }
+        // The window's canvas and the paper's phase as they are with the sidebar at rest (`backdropShift`).
+        let shift = backdropShift
+        let canvas = (superview.map { convert($0.bounds, from: $0) } ?? bounds).offsetBy(dx: shift.width, dy: shift.height)
+        let restingOrigin = superview.map { convert(NSPoint.zero, to: $0) } ?? frame.origin
+        let phase = NSPoint(x: restingOrigin.x - shift.width, y: restingOrigin.y - shift.height)
         if let spaceColor {
             // The window's blend, laid out over the root view so it joins the frame around the sidebar. The
             // sidebar's own appearance already follows the colour's mode.
-            let canvas = superview.map { convert($0.bounds, from: $0) } ?? bounds
             SpaceBackdrop.fill(ctx, rect: dirtyRect, canvas: canvas, color: spaceColor, dark: dark, scale: scale)
         } else {
-            let phase = superview.map { convert(NSPoint.zero, to: $0) } ?? frame.origin
             ScribbleTexture.fillPaper(ctx, rect: dirtyRect, dark: dark, scale: scale, phase: phase)
         }
         if let fade = colorFade, fade.alpha > 0 {
-            let canvas = superview.map { convert($0.bounds, from: $0) } ?? bounds
-            let phase = superview.map { convert(NSPoint.zero, to: $0) } ?? frame.origin
             let systemDark = AereTheme.Swatch.isDark(superview?.effectiveAppearance ?? effectiveAppearance)
             SpaceBackdrop.fade(ctx, alpha: fade.alpha) {
                 SpaceBackdrop.paint(ctx, look: fade.look, rect: dirtyRect, canvas: canvas, systemDark: systemDark,
                                     scale: scale, phase: phase)
             }
         }
-        if isFloating {
-            ctx.restoreGState()
-            ctx.addPath(ScribblePen.roughRoundedRect(floatingFace, radius: Self.floatingRadius, seed: seed, wobble: 0.5,
-                                                     outline: true, anchored: true).cgPath)
-            ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
-            ctx.setLineWidth(AereTheme.line * 0.85)
-            ctx.strokePath()
+        if isFloating { ctx.restoreGState() }
+    }
+
+    /// (2026-12-18) The floating card's ink outline (the root view's `FloatingSidebarOutlineView` strokes it above the
+    /// sidebar and a Space slide's preview, so nothing sliding across the card's edge covers it).
+    static func strokeFloatingOutline(_ ctx: CGContext, in bounds: CGRect, dark: Bool) {
+        ctx.addPath(ScribblePen.roughRoundedRect(bounds.insetBy(dx: 1, dy: 1), radius: floatingRadius,
+                                                 seed: AereTheme.seed(for: "floatingSidebar"), wobble: 0.5,
+                                                 outline: true, anchored: true).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.setLineWidth(AereTheme.line * 0.85)
+        ctx.strokePath()
+    }
+
+    /// (2026-12-18) What a Space slide may show of a floating sidebar (and of the next Space's preview over it): the
+    /// card up to the outer edge of its ink, so the next Space's look and the rows crossing the edge stay inside the
+    /// outline instead of filling its rounded corners and the sliver outside its line. The hand-drawn card is not
+    /// symmetric (each corner has its own radius, the line bows in and out) and whether a mask layer's y runs down or up
+    /// in a flipped view's layer is AppKit's business, so the mask is that shape AND its upside-down twin: never past the
+    /// ink either way up, and never further in than the ink's inner edge (the twin differs by under the line's width).
+    static func floatingSlideMask(in bounds: CGRect) -> CGPath {
+        let seed = AereTheme.seed(for: "floatingSidebar")
+        let face = bounds.insetBy(dx: 1, dy: 1)
+        let fill = ScribblePen.roughRoundedRect(face, radius: floatingRadius, seed: seed, wobble: 0.5, outline: false,
+                                                anchored: true).cgPath
+        let line = ScribblePen.roughRoundedRect(face, radius: floatingRadius, seed: seed, wobble: 0.5, outline: true,
+                                                anchored: true).cgPath
+            .copy(strokingWithWidth: AereTheme.line * 0.85, lineCap: .round, lineJoin: .round, miterLimit: 2)
+        let card = fill.union(line)
+        var flip = CGAffineTransform(translationX: 0, y: bounds.minY + bounds.maxY).scaledBy(x: 1, y: -1)
+        guard let twin = card.copy(using: &flip) else { return card }
+        return card.intersection(twin)
+    }
+
+    /// The last slide mask's size and path (made once per size: a few path operations).
+    private static var slideMaskCache: (size: CGSize, path: CGPath)?
+
+    private static func cachedSlideMask(for size: CGSize) -> CGPath {
+        if let cache = slideMaskCache, cache.size == size { return cache.path }
+        let path = floatingSlideMask(in: CGRect(origin: .zero, size: size))
+        slideMaskCache = (size, path)
+        return path
+    }
+
+    /// (2026-12-18) A Space slide moves the contents: they are clipped to the sidebar (and, floating, to its card).
+    func setSlideClipping(_ on: Bool) {
+        if clipsToBounds != on { clipsToBounds = on }
+        if on, isFloating { wantsLayer = true }
+        Self.applySlideMask(to: self, on: on && isFloating)
+    }
+
+    /// Puts the floating card's slide mask on `view`'s layer (or takes it off), without implicit animation.
+    static func applySlideMask(to view: NSView, on: Bool) {
+        guard let layer = view.layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard on else {
+            if layer.mask != nil { layer.mask = nil }
+            return
         }
+        let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+        mask.frame = view.bounds
+        mask.path = cachedSlideMask(for: view.bounds.size)
+        if layer.mask !== mask { layer.mask = mask }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
+        super.setFrameSize(newSize)
+        // A size change mid-slide (a width set in another window) keeps the mask on the card.
+        if changed, layer?.mask != nil { Self.applySlideMask(to: self, on: true) }
     }
 
     // MARK: Swipe between Spaces (M13a)
