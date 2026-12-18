@@ -1,0 +1,27 @@
+# First Ink (first-launch welcome)
+
+The first time Aere opens, before the setup guide, a short moment plays over the whole screen (every display):
+
+1. One red caret appears in the middle of the screen and blinks; the desktop dims a little.
+2. Paper blooms out of the caret with an inked edge. As it reaches each window on screen, a pen redraws that
+   window in ink: double outline, loop traffic lights, scribbled lines, checker shadow.
+3. The sketches take Space colours and spiral into the middle on ink threads while the Aere mark draws itself.
+4. The paper folds down into the setup window, and the mark lands exactly on the welcome page's mark. The setup
+   guide carries on from that frame (the cursor writes "Aere").
+
+About 6.4 s. Any click or key skips it straight to the setup guide.
+
+## Rules
+- Only on the first-run setup guide (not replays, not "Import from Another Browser").
+- Never under Reduce Motion ("Always reduce motion" too), the E2E/UI-test hosts, or `--no-first-ink`.
+- Windows come from `CGWindowListCopyWindowInfo` bounds only: no Screen Recording permission, no window titles,
+  no pixels. Every sketch is the same generic ink, never a window's real content.
+
+## Code
+- `Features/Onboarding/FirstInk.swift`: timing (`FirstInkTimeline`), geometry (`FirstInkGeometry`), the overlay
+  windows (`FirstInkController`, one borderless click-catching window per screen at screen-saver level) and the
+  painter.
+- `AereAppController.presentOnboarding` plays it, then orders the onboarding window in and calls
+  `OnboardingWindowController.beginAfterFirstInk(skipped:)`, which moves the welcome scene to 2.3 s.
+- Unit tests: `Aere BrowserUnitTests/Design/FirstInkUnitTests.swift`.
+- Mockup videos (light/dark): project files `first-ink/`.
