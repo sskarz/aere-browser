@@ -96,8 +96,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 APPS = {"safari": "/Applications/Safari.app", "chrome": "/Applications/Google Chrome.app", "zen": "/Applications/Zen.app",
         "ardia": "/Applications/Ardia.app", "dia": "/Applications/Dia.app"}
-# Chromium-based browsers: launched the same way (a throwaway --user-data-dir per launch, or the folder given with
-# --profile NAME=DIR, which is kept: Dia needs its owner's sign-in once, so it cannot start from an empty profile).
+# Chromium-based browsers: launched the same way, with a throwaway --user-data-dir per launch. With --profile
+# NAME=TEMPLATE the throwaway folder starts as a copy of TEMPLATE (a profile signed in once: Dia needs its owner's
+# sign-in), minus its caches and its saved sessions, so every launch still starts alike and nothing carries over.
 CHROMIUM = ("chrome", "ardia", "dia")
 QUIET = "/tmp/aere-bench/QUIET"
 ORDER = ["aere", "safari", "chrome", "zen", "ardia", "dia"]
@@ -350,29 +351,46 @@ def app_exe(app):
     return os.path.join(app, "Contents", "MacOS", name or os.path.basename(app)[:-4])
 
 
-# Cache folders of a kept Chromium profile that are emptied before each launch (cookies and sign-in stay).
-CHROMIUM_CACHES = ["Cache", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache", "GrShaderCache",
+# Left out of the copy of a --profile template (cookies and the sign-in stay): caches and saved sessions.
+CHROMIUM_CACHES = ["Sessions", "Current Session", "Current Tabs", "Last Session", "Last Tabs", "History",
+                   "History-journal", "Visited Links", "Top Sites", "Shortcuts", "Network Action Predictor",
+                   "Network Persistent State", "TransportSecurity", "Reporting and NEL", "Cache", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache", "GrShaderCache",
                    "GraphiteDawnCache", "ShaderCache", os.path.join("Service Worker", "CacheStorage"),
                    os.path.join("Service Worker", "ScriptCache")]
 
 
-def kept_profiles(spec):
-    """--profile NAME=DIR (repeatable) -> {name: absolute dir}."""
+def kept_profiles(spec, check=False):
+    """--profile NAME=TEMPLATE (repeatable) -> {name: absolute template dir}. With check, a template must be a Chromium
+    user-data folder (it has "Local State"), so a typo such as dia=~ can never be copied or touched."""
     out = {}
     for item in spec or []:
         name, _, path = item.partition("=")
         if name not in CHROMIUM or not path:
             raise ValueError(f"--profile wants <{'|'.join(CHROMIUM)}>=<folder>, got {item!r}")
         out[name] = os.path.abspath(os.path.expanduser(path))
+        if check and not os.path.isfile(os.path.join(out[name], "Local State")):
+            raise ValueError(f"--profile {name}: {out[name]} is not a Chromium profile folder (no 'Local State')")
     return out
 
 
+def copy_profile_template(template, dest):
+    """A fresh throwaway profile from a signed-in template: copied whole, then its caches and sessions removed."""
+    shutil.rmtree(dest, ignore_errors=True)
+    shutil.copytree(template, dest, symlinks=True,
+                    ignore=shutil.ignore_patterns("Singleton*", "*.lock", "lockfile", "RunningChromeVersion"))
+    empty_chromium_caches(dest)
+
+
 def empty_chromium_caches(profile):
-    """Empties the cache folders of a kept Chromium profile (its Default and Profile * folders)."""
+    """Removes the CHROMIUM_CACHES entries of a COPIED profile (its top level, Default and Profile * folders)."""
     for sub in [profile] + [os.path.join(profile, d) for d in (os.listdir(profile) if os.path.isdir(profile) else [])
                             if d == "Default" or d.startswith("Profile ")]:
         for c in CHROMIUM_CACHES:
-            shutil.rmtree(os.path.join(sub, c), ignore_errors=True)
+            path = os.path.join(sub, c)
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path, ignore_errors=True)
+            elif os.path.lexists(path):
+                os.remove(path)
 
 
 def ini_value(path, key):
@@ -653,13 +671,10 @@ class Session:
 
     # -- browsers ------------------------------------------------------------------------------------------------
     def profile_dir(self, name):
-        kept = kept_profiles(getattr(self.args, "profile", None))
-        if name in kept:
-            return kept[name]
         return os.path.join(self.out, "profiles", f"{name}-{self.seq}")
 
-    def profile_is_kept(self, name):
-        return name in kept_profiles(getattr(self.args, "profile", None))
+    def profile_template(self, name):
+        return kept_profiles(getattr(self.args, "profile", None)).get(name)
 
     def launch_safari_private(self, url, rec):
         """Safari in a private window, through accessibility only (no Apple Events, so no Automation prompt):
@@ -746,9 +761,8 @@ class Session:
             self.started.append(pid)
             return pid
         profile = self.profile_dir(name)
-        if self.profile_is_kept(name):
-            os.makedirs(profile, exist_ok=True)
-            empty_chromium_caches(profile)
+        if self.profile_template(name):
+            copy_profile_template(self.profile_template(name), profile)
         else:
             shutil.rmtree(profile, ignore_errors=True)
             os.makedirs(profile)
@@ -892,8 +906,7 @@ class Session:
             time.sleep(2)
             if name == "zen":       # prefs.js is written at quit; read it before the throwaway profile goes
                 self.zen_gfx = zen_gfx_info(self.profile_dir(name))
-            if not self.profile_is_kept(name):
-                shutil.rmtree(self.profile_dir(name), ignore_errors=True)
+            shutil.rmtree(self.profile_dir(name), ignore_errors=True)
         if name == "aere":
             time.sleep(2)
             if not self.args.aere_keep_storage:
@@ -1587,7 +1600,7 @@ def validate_args(a):
         raise ValueError(f"--expect-fps {a.expect_fps}: expected a refresh rate in Hz (e.g. 60)")
     if getattr(a, "no_ax", False) and "safari" in a.browsers.split(","):
         raise ValueError("--no-ax: Safari needs accessibility for its private window; leave it out of --browsers")
-    kept_profiles(getattr(a, "profile", None))      # raises on a bad --profile
+    kept_profiles(getattr(a, "profile", None), check=not getattr(a, "self_test", False))   # raises on a bad --profile
     if getattr(a, "aere_release", False) and not getattr(a, "aere_app", ""):
         raise ValueError("--aere-release needs --aere-app (the published app)")
     if a.jetstream_diagnostic and len(a.browsers.split(",")) != 1:
@@ -2883,8 +2896,8 @@ if __name__ == "__main__":
                          "around each launch by aere-release-storage.sh, which refuses unless `stash` moved the "
                          "owner's data aside first (`restore` puts it back after the session)")
     ap.add_argument("--profile", action="append", default=[], metavar="NAME=DIR",
-                    help="keep this Chromium browser's profile in DIR across launches (its caches are emptied before "
-                         "each launch); for a browser that needs a sign-in, e.g. --profile dia=~/aere-bench-profiles/dia")
+                    help="start this Chromium browser from a copy of a signed-in profile folder (caches, history and "
+                         "sessions left out) instead of an empty one, e.g. --profile dia=~/aere-bench-profiles/dia")
     ap.add_argument("--browsers", default="aere,safari,chrome,zen")
     ap.add_argument("--benchmarks", default=DEFAULT_BENCHMARKS,
                     help="default speedometer,motionmark (JetStream gets its own session)")

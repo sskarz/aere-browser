@@ -300,6 +300,14 @@ func addressField(_ window: AXUIElement) -> AXUIElement? {
 
 // MARK: - Keys (key, type)
 
+/// With BB_FRONT_PID set (realworld.py sets it to the browser under test), every input event first checks that this
+/// app is still the frontmost one, and the command stops if not: typed URLs and Return keys never land in another app.
+func checkFront() {
+    guard let want = ProcessInfo.processInfo.environment["BB_FRONT_PID"], let pid = Int32(want) else { return }
+    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
+    if front != pid { fail("frontmost app is pid \(front), not \(pid): input stopped") }
+}
+
 func parseCombo(_ combo: String) -> (CGKeyCode, CGEventFlags)? {
     var flags: CGEventFlags = []
     var parts = combo.lowercased().split(separator: "+").map(String.init)
@@ -333,6 +341,7 @@ func postKey(_ code: CGKeyCode, _ flags: CGEventFlags) -> Double {
     let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)
     down?.flags = flags
     up?.flags = flags
+    checkFront()
     let at = Date().timeIntervalSince1970
     down?.post(tap: .cghidEventTap)
     Thread.sleep(forTimeInterval: 0.02)
@@ -526,6 +535,7 @@ case "type":
     guard args.count == 3 else { fail("usage: type <text>") }
     for ch in args[2] {
         let utf16 = Array(String(ch).utf16)
+        checkFront()
         for down in [true, false] {
             let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
             e?.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
@@ -539,6 +549,7 @@ case "move", "click":
     // move|click <x> <y>: points, top-left origin of the main display (the window list's coordinates).
     guard args.count == 4, let x = Double(args[2]), let y = Double(args[3]) else { fail("usage: \(args[1]) <x> <y>") }
     let at = CGPoint(x: x, y: y)
+    if args[1] == "click" { checkFront() }
     CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap)
     var postedAt = Date().timeIntervalSince1970
     if args[1] == "click" {
@@ -559,6 +570,7 @@ case "scroll":
     CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap)
     Thread.sleep(forTimeInterval: 0.05)
     for _ in 0..<max(steps, 0) {
+        checkFront()
         CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -px, wheel2: 0, wheel3: 0)?
             .post(tap: .cghidEventTap)
         Thread.sleep(forTimeInterval: ms / 1000)
@@ -574,11 +586,13 @@ case "colorbox":
     let tol = args.count >= 5 ? (Int(args[4]) ?? 12) : 12
     let want = [Int((hex >> 16) & 0xff), Int((hex >> 8) & 0xff), Int(hex & 0xff)]
     let w = cg.width, h = cg.height
-    var data = [UInt8](repeating: 0, count: w * h * 4)
-    guard let ctx = CGContext(data: &data, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                              space: CGColorSpaceCreateDeviceRGB(),
-                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { fail("no context") }
+    // drawn in sRGB (the page's #rrggbb is sRGB), so a P3 or profiled display's screenshot still matches
+    guard let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+          let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: srgb,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+          ctx.data != nil else { fail("no context") }
     ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+    let data = ctx.data!.bindMemory(to: UInt8.self, capacity: w * h * 4)
     var minX = w, minY = h, maxX = -1, maxY = -1, count = 0
     for yy in 0..<h {
         for xx in 0..<w {

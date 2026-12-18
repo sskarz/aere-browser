@@ -249,21 +249,55 @@ def parse_visualmetrics(text):
     return out
 
 
+COUNTERS = ("cpuNs", "energyNJ", "idleWakeups", "interruptWakeups")
+
+
+class ProcAccount:
+    """Per-process counters over a span, from repeated procstat samples. A process is keyed by (pid, name); its share
+    is its last sample minus its first (or minus 0 when it started during the span). So processes that come and go
+    (Chromium and Firefox renderers end on navigation; WebKit keeps them cached) are counted alike up to their last
+    sample, and a process that ended is never subtracted, unlike a difference of two totals."""
+
+    def __init__(self, first):
+        self.first = {(p["pid"], p["name"]): p for p in first["processes"]}
+        self.last = dict(self.first)
+        self.end = first
+
+    def add(self, sample):
+        for p in sample["processes"]:
+            self.last[(p["pid"], p["name"])] = p
+        self.end = sample
+
+    def delta(self, dt):
+        tot = {k: 0 for k in COUNTERS}
+        for key, p in self.last.items():
+            f = self.first.get(key)
+            for k in COUNTERS:
+                d = p[k] - (f[k] if f else 0)
+                tot[k] += max(d, 0)
+        b = self.end
+        return {"seconds": round(dt, 1),
+                "cpuPercent": round(100 * tot["cpuNs"] / 1e9 / dt, 2),
+                "cpuSeconds": round(tot["cpuNs"] / 1e9, 2),
+                "energyJ": round(tot["energyNJ"] / 1e9, 2),
+                "energyMilliwatts": round(tot["energyNJ"] / 1e6 / dt, 1),
+                "idleWakeupsPerSec": round(tot["idleWakeups"] / dt, 1),
+                "interruptWakeupsPerSec": round(tot["interruptWakeups"] / dt, 1),
+                "processes": b["count"], "processesSeen": len(self.last),
+                "footprintMB": round(b["footprint"] / 2**20)}
+
+
 def proc_delta(a, b, dt):
     """Two procstat samples -> CPU %, energy (J and mW), wakeups/s, process count, footprint MB at the end."""
-    return {"seconds": round(dt, 1),
-            "cpuPercent": round(100 * (b["cpuNs"] - a["cpuNs"]) / 1e9 / dt, 2),
-            "cpuSeconds": round((b["cpuNs"] - a["cpuNs"]) / 1e9, 2),
-            "energyJ": round((b["energyNJ"] - a["energyNJ"]) / 1e9, 2),
-            "energyMilliwatts": round((b["energyNJ"] - a["energyNJ"]) / 1e6 / dt, 1),
-            "idleWakeupsPerSec": round((b["idleWakeups"] - a["idleWakeups"]) / dt, 1),
-            "interruptWakeupsPerSec": round((b["interruptWakeups"] - a["interruptWakeups"]) / dt, 1),
-            "processes": b["count"], "footprintMB": round(b["footprint"] / 2**20)}
+    acc = ProcAccount(a)
+    acc.add(b)
+    return acc.delta(dt)
 
 
 # ---- the local start / marker pages ---------------------------------------------------------------------------
 
 BLANK_PAGE = """<!doctype html><meta charset="utf-8"><title>bb-blank {id}</title>
+<meta name="theme-color" content="#ffffff">
 <body style="margin:0;background:#{calib}">
 <script>
 const id = {id_json}; let last = '';
@@ -276,6 +310,15 @@ const set = c => document.body.style.background = c;
         last = s;
         if (s === 'white') set('#fff');
         else if (s === 'calib') set('#{calib}');
+        else if (s === 'stop') return;
+        else if (s.startsWith('go:')) {{
+          // the page navigates itself (like following a link): nothing of the browser's own UI is over the page
+          // area when the recording is cut at this moment
+          const at = performance.timeOrigin + performance.now();
+          navigator.sendBeacon('/beacon', JSON.stringify({{id: id + '-go', at}}));
+          location.assign(s.slice(3));
+          return;
+        }}
         else if (s.startsWith('flash')) {{
           set('#000');
           requestAnimationFrame(t => {{
@@ -358,7 +401,8 @@ class ScreenRecorder:
     def __init__(self, screen_index, rect_px, path):
         x, y, w, h = rect_px
         self.path = path
-        self.err = open(path + ".log", "w+")
+        self.log_path = path + ".log"
+        self.err = open(self.log_path, "w")
         self.p = subprocess.Popen(
             ["ffmpeg", "-hide_banner", "-f", "avfoundation", "-capture_cursor", "0", "-framerate", "30",
              "-use_wallclock_as_timestamps", "1", "-i", f"{screen_index}:none",
@@ -369,8 +413,8 @@ class ScreenRecorder:
     def start_time(self, timeout=6):
         end = time.time() + timeout
         while time.time() < end:
-            self.err.seek(0)
-            t = parse_ffmpeg_start(self.err.read())
+            with open(self.log_path) as f:        # its own handle: ffmpeg keeps writing through self.err
+                t = parse_ffmpeg_start(f.read())
             if t:
                 return t
             time.sleep(0.1)
@@ -386,10 +430,9 @@ class ScreenRecorder:
             self.p.wait(15)
         except subprocess.TimeoutExpired:
             self.p.kill()
-        self.err.seek(0)
-        text = self.err.read()
         self.err.close()
-        return text
+        with open(self.log_path) as f:
+            return f.read()
 
 
 def brightness_series(video, seconds):
@@ -424,9 +467,12 @@ class RealWorld(bb.Session):
         if self.screen_index is None:
             raise RuntimeError("ffmpeg lists no 'Capture screen 0' (Screen Recording permission?)")
         # screen pixels per point = the width ffmpeg captures / the main display's width in points
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-f", "avfoundation", "-capture_cursor", "0", "-i",
-                            f"{self.screen_index}:none", "-frames:v", "1", "-f", "null", "-"],
-                           capture_output=True, text=True, timeout=30)
+        try:
+            r = subprocess.run(["ffmpeg", "-hide_banner", "-f", "avfoundation", "-capture_cursor", "0", "-i",
+                                f"{self.screen_index}:none", "-frames:v", "1", "-f", "null", "-"],
+                               capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("ffmpeg screen capture test hung (Screen Recording permission prompt?)")
         cap = parse_stream_size(r.stderr)
         sp = subprocess.run(["system_profiler", "SPDisplaysDataType"], capture_output=True, text=True).stdout
         pt = re.search(r"UI Looks like:\s*(\d+)\s*x\s*(\d+)", sp)
@@ -434,6 +480,22 @@ class RealWorld(bb.Session):
             raise RuntimeError(f"cannot tell the capture scale (capture {cap}, points {pt and pt.groups()})")
         self.capture_size = cap
         self.scale = cap[0] / int(pt.group(1))
+
+    def inp(self, root, *a):
+        """bbtool input command (key / type / click / scroll / move) that stops if `root` is not the frontmost app."""
+        env = dict(os.environ, BB_FRONT_PID=str(root))
+        r = subprocess.run([self.bbtool, *[str(x) for x in a]], capture_output=True, text=True, timeout=120, env=env)
+        try:
+            d = json.loads(r.stdout)
+        except ValueError:
+            d = {"error": (r.stdout + r.stderr).strip()[:300]}
+        if "error" in d:
+            raise RuntimeError(f"input {a[0]}: {d['error']}")
+        return d
+
+    def park_pointer(self):
+        """Pointer to the top-left corner (menu bar), away from every page: no hover effects differ between runs."""
+        self.bb("move", 2, 2)
 
     def front(self, root, wid):
         front, over = self.front_state(wid)
@@ -449,19 +511,19 @@ class RealWorld(bb.Session):
     def nav(self, root, wid, url):
         """Address bar: ⌘L, the URL, Return (real key events). Returns the wall time of the Return key."""
         self.front(root, wid)
-        self.bb("key", "cmd+l")
+        self.inp(root, "key", "cmd+l")
         time.sleep(0.4)
-        self.bb("type", url)
+        self.inp(root, "type", url)
         time.sleep(0.5)
-        return self.bb("key", "return").get("postedAt") or time.time()
+        return self.inp(root, "key", "return").get("postedAt") or time.time()
 
     def new_tab(self, root, wid, url):
         self.front(root, wid)
-        self.bb("key", "cmd+t")
+        self.inp(root, "key", "cmd+t")
         time.sleep(0.8)
-        self.bb("type", url)
+        self.inp(root, "type", url)
         time.sleep(0.4)
-        self.bb("key", "return")
+        self.inp(root, "key", "return")
 
     def page_rect(self, root, wid, gid, rec):
         """The page area in screen points: the start page shows the calibration colour; its box in a window shot."""
@@ -476,6 +538,16 @@ class RealWorld(bb.Session):
             raise RuntimeError(f"page area not found: {box['error']}")
         s = box["imageW"] / w["w"]
         rect = {"x": w["x"] + box["x"] / s, "y": w["y"] + box["y"] / s, "w": box["w"] / s, "h": box["h"] / s}
+        vw, vh = self.viewport["w"], self.viewport["h"]
+        if rect["h"] > vh + 3 and abs(rect["w"] - vw) <= 3:
+            # a toolbar tinted with the page colour sits above the page: the page is the bottom vh points
+            rec["pageRectTrimmedPt"] = round(rect["h"] - vh, 1)
+            rect["y"] += rect["h"] - vh
+            rect["h"] = vh
+        if abs(rect["w"] - vw) > 3 or abs(rect["h"] - vh) > 3:
+            raise RuntimeError(f"page area found is {rect['w']:.0f}x{rect['h']:.0f} pt, not {vw}x{vh}")
+        if not self.scale:
+            self.scale = s
         rec["pageRect"] = {k: round(v, 1) for k, v in rect.items()}
         os.remove(shot)
         self.server.state[gid] = "white"
@@ -487,10 +559,11 @@ class RealWorld(bb.Session):
         x, y = int(round(rect["x"] * s)) // 2 * 2, int(round(rect["y"] * s)) // 2 * 2
         return x, y, int(rect["w"] * s) // 2 * 2, int(rect["h"] * s) // 2 * 2
 
-    def start(self, name, rec, our_windows, settle=4):
+    def start(self, name, rec, our_windows, settle=None):
         """Fresh launch through the bb-go page (viewport fit, front window), then the white start page."""
         gid = f"{name}-{os.getpid()}-{time.time_ns() % 10**9}"
         blank = self.server.url("blank", gid)
+        settle = self.args.settle if settle is None else settle
         root, wid = self.go(name, None, blank, "real-world run", settle, True, rec, our_windows)
         if not self.find_window({root}, f"bb-blank {gid}", timeout=20):
             raise RuntimeError("the start page did not load")
@@ -558,26 +631,38 @@ class RealWorld(bb.Session):
     def one_load(self, name, root, wid, gid, url, px, one, rec):
         tag = f"r{rec['round']}-{name}-{one['site']}-{one['visit']}"
         raw = os.path.join(self.out, "videos", tag + "-raw.mp4")
-        a = self.stat(root)
-        mm = Macmon(self.macmon)
+        self.park_pointer()
+        self.front(root, wid)
         recd = ScreenRecorder(self.screen_index, px, raw)
         start = recd.start_time()
         time.sleep(1.0)
         flash_id = f"flash{time.time_ns() % 10**6}"
         self.server.state[gid] = flash_id
         time.sleep(0.8)
-        self.server.state[gid] = "white"
-        t_ret = self.nav(root, wid, url)
+        mm = Macmon(self.macmon)
+        acc = ProcAccount(self.stat(root))
         t_a = time.time()
-        time.sleep(LOAD_SECONDS)
-        b = self.stat(root)
+        self.server.beacons.pop(f"{gid}-go", None)
+        self.server.state[gid] = "go:" + url
+        end = time.time() + 5
+        while time.time() < end and f"{gid}-go" not in self.server.beacons:
+            time.sleep(0.02)
+        go = self.server.beacons.get(f"{gid}-go")
+        stop_at = t_a + LOAD_SECONDS
+        while time.time() < stop_at:
+            time.sleep(min(2.0, max(0.0, stop_at - time.time())))
+            acc.add(self.stat(root))
         dt = time.time() - t_a
         log_text = recd.stop()
         power, n = mm.stop()
+        self.server.state[gid] = "white"
+        if not go:
+            raise RuntimeError("the start page did not navigate (no go report)")
+        t_ret = go["at"] / 1000
         start = start or parse_ffmpeg_start(log_text)
         if start is None or not os.path.exists(raw):
             raise RuntimeError("the screen recording did not start: " + log_text[-300:])
-        one["process"] = proc_delta(a, b, dt)
+        one["process"] = acc.delta(dt)
         one["power"] = power
         one["powerSamples"] = n
         # clock check: the start page's black flash, painted at `at` (page clock = wall clock), seen in the video
@@ -586,6 +671,8 @@ class RealWorld(bb.Session):
         onset = flash_onset(series)
         if fb and onset is not None:
             one["syncLagMs"] = round((start + onset) * 1000 - fb["at"])
+        else:
+            one["clockUnchecked"] = True
         offset = t_ret - start
         one["cutAtS"] = round(offset, 3)
         cut = os.path.join(self.out, "videos", tag + ".mp4")
@@ -593,7 +680,7 @@ class RealWorld(bb.Session):
                         "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-y", cut],
                        check=True)
         os.remove(raw)
-        os.remove(raw + ".log")
+        os.remove(recd.log_path)
         frames = os.path.join(self.out, "vm-frames", tag)
         r = subprocess.run([os.path.join(VENV, "bin", "python3"), "-I", os.path.join(VM_DIR, "visualmetrics-portable.py"),
                             "--video", cut, "--dir", frames, "--json", "--force", "--perceptual",
@@ -614,29 +701,34 @@ class RealWorld(bb.Session):
             elif kind == "wait":
                 time.sleep(st[1])
             elif kind == "scroll":
+                self.front(root, wid)
                 cx, cy = rect["x"] + rect["w"] / 2, rect["y"] + rect["h"] / 2
-                self.bb("scroll", round(cx), round(cy), st[1], st[2], st[3])
+                self.inp(root, "scroll", round(cx), round(cy), st[1], st[2], st[3])
             elif kind == "keys":
                 self.front(root, wid)
-                self.bb("key", *st[1:])
+                self.inp(root, "key", *st[1:])
             elif kind == "click":
-                self.bb("click", round(rect["x"] + rect["w"] / 2), round(rect["y"] + rect["h"] / 2))
+                self.front(root, wid)
+                self.inp(root, "click", round(rect["x"] + rect["w"] / 2), round(rect["y"] + rect["h"] / 2))
             elif kind == "repeat":
                 for _ in range(st[1]):
                     self.run_steps(root, wid, st[2], rect, rec)
             else:
                 raise ValueError(kind)
 
-    def measured(self, root, rec, body, sample_every=5):
+    def measured(self, root, rec, body, sample_every=3):
         """Runs body() while sampling: procstat over the span (+ memory every few s for the peak), macmon."""
         a = self.stat(root)
+        acc = ProcAccount(a)
         peak = [a["footprint"]]
         stop = threading.Event()
 
         def sampler():
             while not stop.wait(sample_every):
                 try:
-                    peak.append(self.stat(root)["footprint"])
+                    smp = self.stat(root)
+                    acc.add(smp)
+                    peak.append(smp["footprint"])
                 except (ValueError, KeyError, OSError):
                     pass
         th = threading.Thread(target=sampler, daemon=True)
@@ -649,9 +741,10 @@ class RealWorld(bb.Session):
             stop.set()
             th.join(10)
             b = self.stat(root)
+            acc.add(b)
             dt = time.time() - t0
             power, n = mm.stop()
-        rec["process"] = proc_delta(a, b, dt)
+        rec["process"] = acc.delta(dt)
         rec["peakFootprintMB"] = round(max(peak + [b["footprint"]]) / 2**20)
         rec["power"] = power
         rec["powerSamples"] = n
@@ -662,6 +755,7 @@ class RealWorld(bb.Session):
         root, wid, gid = self.start(name, rec, our_windows)
         rect = self.page_rect(root, wid, gid, rec)
         rec["workflow"] = wf
+        self.park_pointer()
         self.measured(root, rec, lambda: self.run_steps(root, wid, WORKFLOWS[wf], rect, rec))
         self.final_frame(wid, rec, f"r{rec['round']}-{name}-{wf}")
         return root
@@ -679,6 +773,8 @@ class RealWorld(bb.Session):
     def run_tabs(self, name, rec, our_windows):
         root, wid, gid = self.start(name, rec, our_windows)
         self.page_rect(root, wid, gid, rec)
+        self.server.state[gid] = "stop"       # the start page (tab 1) stops polling: idle means idle
+        time.sleep(0.5)
         t0 = time.time()
         for url in TABS:
             self.new_tab(root, wid, url)
@@ -792,6 +888,9 @@ class RealWorld(bb.Session):
                            "startedAt": time.strftime("%Y-%m-%dT%H:%M:%S")}, f, indent=1)
             self.idle_baseline(self.args.baseline_seconds)
             for suite, rnd, order, name in schedule(plan, browsers):
+                if self.args.budget_min and (time.time() - self.t_start) / 60 > self.args.budget_min:
+                    log(f"time budget of {self.args.budget_min} min used up: skipping {suite} r{rnd} {name}")
+                    continue
                 while not bb.on_ac_power():
                     log("on battery: waiting for mains power")
                     time.sleep(30)
@@ -855,6 +954,14 @@ class RealWorld(bb.Session):
         except RuntimeError as e:
             print("screen:", e)
             ok = False
+        ls = subprocess.run(["defaults", "read", "com.apple.LaunchServices/com.apple.launchservices.secure",
+                             "LSHandlers"], capture_output=True, text=True).stdout
+        m = re.search(r'LSHandlerRoleAll = "([^"]+)";\s*LSHandlerURLScheme = https;', ls)
+        default = m.group(1) if m else "unknown"
+        print("default browser (https):", default)
+        if "aere-browser" in default.lower() and getattr(self.args, "aere_release", False):
+            print("  -> the published Aere is the default browser: a link opened by any app overnight would start it "
+                  "outside the harness. Make Safari the default for the session, or keep every other app quit.")
         for url in [u for _, u, _ in SITES] + TABS + [VIDEO]:
             try:
                 req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Macintosh)"})
@@ -882,8 +989,18 @@ def assess_rw(rec, viewport):
         lag = one.get("syncLagMs")
         if lag is not None and abs(lag) > SYNC_MAX_MS:
             reasons.append(f'{one["site"]} {one["visit"]}: recording clock off by {lag} ms')
+        if one.get("clockUnchecked"):
+            reasons.append(f'{one["site"]} {one["visit"]}: recording clock unchecked (no flash seen)')
+    if rec.get("suite") in ("workflows", "video", "tabs") and not rec.get("error") and not rec.get("powerSamples"):
+        reasons.append("no power samples (macmon)")
     verdict = "VALID" if not reasons else ("PARTIAL" if rec.get("loads") and not rec.get("error") else "INVALID")
     return {"verdict": verdict, "reasons": reasons}
+
+
+def load_ok(one):
+    """A load that counts: no error, and its recording clock checked and within SYNC_MAX_MS."""
+    lag = one.get("syncLagMs")
+    return not one.get("error") and lag is not None and abs(lag) <= SYNC_MAX_MS
 
 
 def load(path):
@@ -901,7 +1018,10 @@ def med(values):
 
 
 def summarize(rows):
-    lines = ["# Real-world benchmark summary", ""]
+    lines = ["# Real-world benchmark summary", "",
+             "Every browser as shipped (its own blocking on). Safari runs in a private window (no extensions; "
+             "memory-only caches and Advanced Fingerprinting Protection apply there). Loads count only with the "
+             "recording clock checked (|syncLagMs| <= %d)." % SYNC_MAX_MS, ""]
     base = [r for r in rows if r.get("suite") == "baseline"]
     if base:
         lines += [f"Idle Mac power: {base[0].get('power', {}).get('sys_power')} W", ""]
@@ -918,7 +1038,7 @@ def summarize(rows):
                   for b in browsers]
         lines.append("")
     loads = [(r["browser"], one) for r in runs if r["suite"] == "loads" and ok(r) for one in r.get("loads", [])
-             if not one.get("error")]
+             if load_ok(one)]
     if loads:
         for visit in ("first", "repeat"):
             lines += [f"## Page loads, {visit} visit: Speed Index (ms, median over sites and rounds; lower is better)",
@@ -1024,10 +1144,22 @@ def self_test():
                                      '"VisualProgress": "0=0, 400=50, 600=90, 900=96, 1200=100"}'),
            {"SpeedIndex": 812, "FirstVisualChange": 400, "VisualComplete85": 600, "VisualComplete95": 900,
             "VisualComplete99": 1200})
-    a = {"cpuNs": 0, "energyNJ": 0, "idleWakeups": 0, "interruptWakeups": 0, "count": 3, "footprint": 0}
-    b = {"cpuNs": 2e9, "energyNJ": 5e9, "idleWakeups": 100, "interruptWakeups": 300, "count": 4, "footprint": 2**30}
+    p0 = {"pid": 9, "name": "app", "cpuNs": 0, "energyNJ": 0, "idleWakeups": 0, "interruptWakeups": 0}
+    p1 = dict(p0, cpuNs=2e9, energyNJ=5e9, idleWakeups=100, interruptWakeups=300)
+    a = {"processes": [p0], "count": 3, "footprint": 0}
+    b = {"processes": [p1], "count": 4, "footprint": 2**30}
     d = proc_delta(a, b, 10.0)
     expect("delta", (d["cpuPercent"], d["energyJ"], d["energyMilliwatts"], d["footprintMB"]), (20.0, 5.0, 500.0, 1024))
+    acc = ProcAccount({"processes": [{"pid": 1, "name": "app", "cpuNs": 1e9, "energyNJ": 0, "idleWakeups": 0,
+                                      "interruptWakeups": 0},
+                                     {"pid": 2, "name": "renderer", "cpuNs": 5e9, "energyNJ": 0, "idleWakeups": 0,
+                                      "interruptWakeups": 0}], "count": 2, "footprint": 0})
+    acc.add({"processes": [{"pid": 1, "name": "app", "cpuNs": 2e9, "energyNJ": 0, "idleWakeups": 0,
+                            "interruptWakeups": 0},
+                           {"pid": 3, "name": "renderer", "cpuNs": 3e9, "energyNJ": 0, "idleWakeups": 0,
+                            "interruptWakeups": 0}], "count": 2, "footprint": 0})
+    expect("per-pid: ended renderer not subtracted, new one from 0", acc.delta(1.0)["cpuSeconds"], 4.0)
+    expect("load_ok", (load_ok({"syncLagMs": 20}), load_ok({"syncLagMs": 200}), load_ok({})), (True, False, False))
     rec = {"loads": [{"site": "cnn", "visit": "first", "syncLagMs": 250}], "viewport": "1160x850@2x"}
     v = assess_rw(rec, {"w": 1160, "h": 850})
     expect("sync gate", v["verdict"], "PARTIAL")
@@ -1063,7 +1195,11 @@ if __name__ == "__main__":
     ap.add_argument("--baseline-seconds", type=int, default=180)
     ap.add_argument("--viewport", default=bb.DEFAULT_VIEWPORT)
     ap.add_argument("--frame", default="100,50,1400,1000")
-    ap.add_argument("--settle", type=int, default=4)
+    ap.add_argument("--settle", type=int, default=15,
+                    help="seconds on the start page after launch before anything is measured (first-run work: filter "
+                         "lists, profile setup), the same for every browser")
+    ap.add_argument("--budget-min", type=int, default=0,
+                    help="no new run starts after this many minutes (0: no limit); keeps the input off the Mac by morning")
     ap.add_argument("--cooldown", type=int, default=10)
     ap.add_argument("--poll", type=float, default=3)
     ap.add_argument("--safari-settle", type=int, default=bb.SAFARI_SETTLE)
@@ -1091,7 +1227,7 @@ if __name__ == "__main__":
         sys.exit(f"--browsers: unknown {bad} (known: {', '.join(bb.ORDER)})")
     try:
         plan = parse_plan(a.plan)
-        bb.kept_profiles(a.profile)
+        bb.kept_profiles(a.profile, check=True)
     except ValueError as e:
         sys.exit(f"error: {e}")
     if a.dry_run:
@@ -1101,7 +1237,7 @@ if __name__ == "__main__":
               f"(+ {a.baseline_seconds // 60} min idle baseline)")
         sys.exit(0)
     a.benchmarks, a.rounds, a.expect_fps, a.mm_fps, a.no_ax = "", 0, None, "auto", False
-    a.jetstream_diagnostic, a.budget_min = False, 0
+    a.jetstream_diagnostic = False
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda *_: sys.exit(128 + 15))
     if a.aere_app:

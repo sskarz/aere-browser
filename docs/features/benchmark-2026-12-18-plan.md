@@ -24,8 +24,10 @@ Owner's picks: every browser **as shipped** (its own ad/tracker blocking on); **
 2. **Browsers.** Zen (`brew install --cask zen`), Ardia (arm64 dmg from github.com/ardia-browser/ardia releases), Dia
    (official dmg from diabrowser.com), each checked with `codesign --verify --deep --strict` and `spctl -a -vv`.
    Sparkle/brew updates to the newest; versions go in `session.json` at start and end.
-3. **Owner at the Mac once:** sign in to Dia in the kept profile
-   (`open -na Dia --args --user-data-dir=$HOME/aere-bench-profiles/dia`) and turn on Do Not Disturb.
+3. **Owner at the Mac once:** sign in to Dia in a template profile used only for this
+   (`open -na Dia --args --user-data-dir=$HOME/aere-bench-profiles/dia`, sign in, quit; first check in Activity Monitor
+   or `ps` that Dia really runs with that folder, else the harness would need another route), and turn on Do Not
+   Disturb. Each Dia launch then starts from a copy of that folder without its caches, history or sessions.
 4. **Tools.** `brew install macmon`; `tools/bench/realworld.py --setup`; `realworld.py --check`;
    `browserbench.py --check`.
 5. **Aere data aside.** Quit Aere, `tools/bench/aere-release-storage.sh stash`.
@@ -39,7 +41,8 @@ Owner's picks: every browser **as shipped** (its own ad/tracker blocking on); **
        --benchmarks speedometer,jetstream,motionmark --plan speedometer:3,jetstream:2,motionmark:2 \
        --out /tmp/aere-bench/2026-12-18/browserbench
    tools/bench/realworld.py --aere-app "$A" --aere-release --profile $P --browsers $B \
-       --plan coldstart:3,loads:2,workflows:2,video:2,tabs:1 --out /tmp/aere-bench/2026-12-18/realworld
+       --plan coldstart:3,loads:2,workflows:2,video:2,tabs:1 --budget-min 450 \
+       --out /tmp/aere-bench/2026-12-18/realworld
    ```
 
 8. **After.** `aere-release-storage.sh restore`; delete throwaway profiles; release QUIET (the tools do); reopen
@@ -54,4 +57,11 @@ Owner's picks: every browser **as shipped** (its own ad/tracker blocking on); **
 - Real sites change between loads (ads, A/B tests). Browsers take turns every round; medians and ranges are reported.
 - `visualmetrics` scores what is on screen in the page area only; address-bar animations are outside the crop.
 - The recording clock is checked on every load (`syncLagMs`, the start page's black flash vs its reported paint time).
+- Loads navigate from the start page itself (`location.assign`, like following a link), so no address-bar overlay is
+  in the recording; workflows use the address bar like a person.
+- CPU and energy are summed per process (first to last sample), so renderers that end on navigation count the same in
+  every engine.
+- Every browser idles 15 s on the start page after launch before anything is measured (first-run work).
+- Safari's private window: memory-only caches and Advanced Fingerprinting Protection; Safari's cold start uses a normal
+  window (its marker page lands in Safari's history).
 - No battery on a Mac mini: power is whole-Mac watts from macmon (power-supply sensor) minus the idle baseline.
