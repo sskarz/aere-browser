@@ -91,8 +91,7 @@ open many tabs are unaffected; tests that turn them on reset `BackgroundTabBudge
 (`resetIdleTabHooks()`) and `startTestSession` re-reads the flags for every session. The defaults above are the proposal
 the numbers below will confirm or change.
 
-No Settings switch was added: the Settings audits (`SettingsTabsE2ETests` keeps a table of every `aere.settings.*` id and
-its tab, `AuditsE2ETests` presses each control) would need edits outside this stream's paths.
+(2026-12-18) A Settings choice now exists: see Dog-ear below.
 
 ## Dog-ear (2026-12-18): the setting and what keeps a tab awake
 
@@ -121,12 +120,15 @@ own `mayUnloadUnderPressure`):
 
 - prompt / HTTP sign-in, password or address banner, an agent's hold, PiP or the miniplayer (as before);
 - **playback** (`Workspace.playsSound`): anything WebKit hears (`_isPlayingAudio`), playing media the page plays unmuted
-  (the media controls follow it), and any playing media in a tab the person muted. **Changed:** media the page itself
-  muted while WebKit hears nothing (`isSilentForSure`, e.g. a muted autoplay preview on a news or video site) no longer
-  keeps a hidden tab awake; `WebKitTab.checkCanSleep` lets WebKit's `.playing` through only in that case;
+  (the media controls follow it), any playing media in a tab the person muted from its row, and a player the person
+  muted with Aere's media card or miniplayer (`TabWebState.personMutedMedia`). **Changed:** a main-frame player muted
+  by the page while WebKit hears nothing (`isSilentForSure`, e.g. a muted autoplay preview) no longer keeps a hidden
+  tab awake; `WebKitTab.checkCanSleep` lets WebKit's `.playing` through only in that case (playback only inside a
+  frame never counts as silent);
 - **loading:** only for a minute after the tab was last used (`loadingGrace`). Before, a hidden page that never
   finished loading (ads, trackers) was never put to sleep and its sidebar row kept animating;
-- **notifications (new):** a site the person allowed to send notifications stays awake, so its messages keep coming;
+- **notifications (new):** a site the person allowed to send notifications stays awake, so its messages keep coming,
+  and doesn't count toward the budget;
 - the page's own answer (`checkCanSleep`): camera / microphone, audible playback, a running page download, typed text.
 
 Every decision is logged without addresses (`TabSleepLog`, category `tab-sleep`):

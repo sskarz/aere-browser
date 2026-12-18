@@ -2815,13 +2815,14 @@ final class Workspace {
         return !isSilentForSure(state)
     }
 
-    /// (Dog-ear) Nothing can be heard and nobody asked for it: WebKit reports whether the page makes sound (all frames)
-    /// and says it doesn't, the person didn't mute the tab, and the page's own player, if it plays, is muted by the page.
-    /// Without WebKit's report (an older WebKit) nothing counts as silent.
+    /// (Dog-ear) Nothing can be heard and nobody asked for it, with positive evidence: the page's own player plays muted
+    /// by the page (not by the person through Aere's media card or miniplayer, nor from the tab's row), and WebKit, which
+    /// hears every frame, reports no sound. Playback only in a frame (no main-frame player playing), or without WebKit's
+    /// report (an older WebKit), never counts as silent.
     static func isSilentForSure(_ state: TabWebState) -> Bool {
-        guard state.reportsPlayingAudio, !state.isPlayingAudio, !state.isAudioMuted else { return false }
-        guard let media = state.media, media.isPlaying else { return true }
-        return media.isMuted
+        guard state.reportsPlayingAudio, !state.isPlayingAudio, !state.isAudioMuted, !state.personMutedMedia,
+              let media = state.media, media.isPlaying, media.isMuted, !media.isInPictureInPicture else { return false }
+        return true
     }
 
     /// (Many-tab idle) Puts a background tab to sleep for the budget or the glance rule (`BackgroundTabBudget`):

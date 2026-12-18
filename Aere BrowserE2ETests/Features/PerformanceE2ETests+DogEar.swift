@@ -33,7 +33,7 @@ extension PerformanceE2ETests {
         let audible = try await openWebKitTab("/media/audio?dogear=audible")
         _ = try await evaluateJavaScript("document.querySelector('#play-audio').click(); 0", in: webView(of: audible))
         let playing = await waitUntil(timeout: 8) { audible.state.media?.isPlaying == true }
-        XCTAssertTrue(playing, "The tone plays")
+        try XCTSkipUnless(playing, "WebKit didn't start the fixture tone under this test host")
         try XCTSkipUnless(audible.state.reportsPlayingAudio, "This WebKit doesn't report whether a page makes sound")
         let heard = await waitUntil(timeout: 5) { audible.state.isPlayingAudio }
         XCTAssertTrue(heard, "WebKit hears the tone")
@@ -51,8 +51,14 @@ extension PerformanceE2ETests {
         XCTAssertTrue(mutedPlays)
         muted.setAudioMuted(true)
         XCTAssertTrue(Workspace.playsSound(muted.state), "A tab the person muted counts as playing")
+        // The same video muted by the person through Aere's media card or miniplayer isn't "silent" either.
+        let byCard = silent.state
+        byCard.personMutedMedia = true
+        XCTAssertFalse(Workspace.isSilentForSure(byCard), "Muted by the person with Aere's controls: kept")
+        byCard.personMutedMedia = false
 
         let front = try await openWebKitTab("/page-a?title=Front")
+        print("DOGEAR silent video still playing once hidden: \(silent.state.media?.isPlaying == true)")
         let silentSlept = await waitUntil(timeout: 15) { !silent.isLoaded }
         XCTAssertTrue(silentSlept, "Silent video in a hidden tab doesn't keep it awake")
         XCTAssertTrue(silent.state.isHibernated)
@@ -64,7 +70,7 @@ extension PerformanceE2ETests {
         XCTAssertTrue(front.isLoaded)
         XCTAssertEqual(BackgroundTabBudget.shared.sleeps.map(\.itemID), [silent.id])
 
-        // Memory pressure keeps its stricter rule: a playing (silent) video is never cut off there.
+        // Memory pressure keeps its stricter rule: playing media is never cut off there.
         XCTAssertFalse(Workspace.mayUnloadUnderPressure(muted.state))
     }
 
@@ -145,6 +151,11 @@ extension PerformanceE2ETests {
         window.contentView.map(walk)
         XCTAssertTrue(labels.contains("Put unused tabs to sleep"), "The row's plain label")
         XCTAssertTrue(labels.contains(AereSettings.tabSleepNote), "The plain-language note under it")
+        XCTAssertTrue(labels.contains(AereSettings.tabSleepKeptNote), "…and what stays awake")
+        for id in ["aere.settings.tabSleepNote", "aere.settings.tabSleepKeptNote"] {
+            let note = try XCTUnwrap(driver.findView(identifier: id, in: window) as? NSTextField, id)
+            XCTAssertGreaterThanOrEqual(note.frame.width + 0.5, note.fittingSize.width, "\(id) fits on its line")
+        }
 
         try choose("aere.settings.tabSleep.sooner", inPicker: "aere.settings.tabSleep", in: window)
         XCTAssertEqual(AereSettings.shared.tabSleepPace, .sooner)

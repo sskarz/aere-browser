@@ -284,6 +284,8 @@ final class AereAppController {
     /// (M17 pass 2) Unloads background tabs while macOS reports memory pressure (a simulated source under the
     /// XCTest host and `--ui-testing`, driven only by tests).
     @ObservationIgnored private(set) var memoryPressure: MemoryPressureUnloader
+    /// (Dog-ear) The "Put unused tabs to sleep" pick last applied (nil: none stored).
+    @ObservationIgnored private var appliedTabSleepPace: TabSleepPace?
     /// Sparkle auto-update; inert (no network, timers or alerts) in Dev builds, under tests and without a feed + key.
     let updater: AereUpdater
     @ObservationIgnored private var settingsObserver: NSObjectProtocol?
@@ -359,6 +361,7 @@ final class AereAppController {
         memoryPressure.workspaces = { [weak self] in self?.openWorkspaces ?? [] }
         memoryPressure.start()
         BackgroundTabBudget.shared.configuration = initialOptions.backgroundTabs(for: AereSettings.shared.storedTabSleepPace)
+        appliedTabSleepPace = AereSettings.shared.storedTabSleepPace
         // (M17 pass 2) Settings changes that open web views follow at once (the refresh rate).
         settingsObserver = NotificationCenter.default.addObserver(forName: AereSettings.didChangeNotification, object: nil,
                                                                   queue: .main) { [weak self] _ in
@@ -382,6 +385,9 @@ final class AereAppController {
     /// rules and to every open workspace's idle sweep. Launch flags win over the choice for the rules they name.
     func applyTabSleepSetting() {
         let pace = AereSettings.shared.storedTabSleepPace
+        // Only a new pick changes anything (other settings post the same notice; a test's own configuration stays).
+        guard pace != appliedTabSleepPace else { return }
+        appliedTabSleepPace = pace
         BackgroundTabBudget.shared.configuration = launchOptions.backgroundTabs(for: pace)
         let threshold = launchOptions.hibernationThreshold(for: pace)
         for workspace in openWorkspaces { workspace.setHibernationThreshold(threshold) }
@@ -1178,6 +1184,7 @@ final class AereAppController {
             memoryPressure.reset()
             BackgroundTabBudget.shared.reset()
             BackgroundTabBudget.shared.configuration = parsed.backgroundTabs(for: AereSettings.shared.storedTabSleepPace)
+            appliedTabSleepPace = AereSettings.shared.storedTabSleepPace
             aiService.shutDown()
             aiService = AIService.make(for: parsed)
             // XCTest's setUp is synchronous and needs the window now, so the simulated launch waits for the

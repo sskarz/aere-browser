@@ -46,7 +46,7 @@ final class BackgroundTabBudget {
         var isActive: Bool { budget > 0 || glanceHiddenSeconds > 0 }
 
         /// (Dog-ear) Which of the four flags a launch passed (each then wins over the Settings choice).
-        struct Flags: Equatable, Sendable {
+        nonisolated struct Flags: Equatable, Sendable {
             var budget = false
             var glanceHidden = false
             var glanceVisible = false
@@ -268,10 +268,14 @@ final class BackgroundTabBudget {
         checkStartedAt = Date()
         budgetChecks += 1
         reconcile(now: Date())
-        let background = backgroundTabs()
+        let now = Date()
+        // (Dog-ear) Sites allowed to send notifications stay awake for good: they don't use up the budget either, or a
+        // few mail and chat tabs would make every other background tab sleep the moment it is left.
+        let background = backgroundTabs().filter { entry in
+            entry.item.tab.map { entry.workspace.awakeReason(entry.item, $0, now: now) != .notifications } ?? false
+        }
         let excess = background.count - configuration.budget
         guard excess > 0 else { return }
-        let now = Date()
         let candidates = background.filter { entry in
             guard !entry.isWarm, let tab = entry.item.tab else { return false }
             // A tab that did not answer lately (hung page) or was refused is left alone until its retry time.
@@ -293,7 +297,10 @@ final class BackgroundTabBudget {
     /// Puts the oldest candidates to sleep one after another until `need` have gone (a busy one is skipped).
     private func sleepNext(_ list: ArraySlice<(Workspace, SidebarItem)>, need: Int) {
         // What is still over budget now (a tab that was selected, closed or slept meanwhile changes the count).
-        let need = min(need, backgroundTabs().count - configuration.budget)
+        let counted = backgroundTabs().filter { entry in
+            entry.item.tab.map { entry.workspace.awakeReason(entry.item, $0) != .notifications } ?? false
+        }
+        let need = min(need, counted.count - configuration.budget)
         guard need > 0, let (workspace, item) = list.first else {
             isChecking = false
             if checkAgain {
