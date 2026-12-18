@@ -436,10 +436,13 @@ final class ZoomIndicatorView: TransientCardView {
         layoutSubtreeIfNeeded()
         let font = label.font ?? AereTheme.nsBodyFont(size: 14, weight: .semibold)
         let height = (text as NSString).size(withAttributes: [.font: font]).height
-        let rect = label.frame.insetBy(dx: 6, dy: 0).intersection(faceRect.insetBy(dx: 3, dy: 3))
+        // A band just taller than the number, so the slide stays inside the card's line.
+        let textTop = label.frame.midY - height / 2
+        let band = CGRect(x: label.frame.minX + 6, y: textTop - 2, width: label.frame.width - 12, height: height + 4)
+        let rect = band.intersection(faceRect.insetBy(dx: 3, dy: 3))
         if rect.width > 2, rect.height > 2 {
             numberRoll = ToastMotion.rollText(old, to: text, font: font, color: ink.color(.ink), face: ink.color(.card), in: rect,
-                                              textLeft: rect.minX, textTop: label.frame.midY - height / 2, host: ink.root,
+                                              textLeft: rect.minX, textTop: textTop, host: ink.root,
                                               up: zoomedIn, duration: AereMotion.Timing.Toast.zoomRoll,
                                               scale: window?.backingScaleFactor ?? 2, centered: true, replacing: numberRoll)
         }
