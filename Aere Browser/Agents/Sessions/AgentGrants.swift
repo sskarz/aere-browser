@@ -42,6 +42,10 @@ final class AgentGrants {
     /// profile's "Always" grants never apply there, and nothing answered there is stored as "Always" (session at most).
     /// They go when the person takes the tab back or the session ends.
     private var lentEntries: [AgentSessionID: [UUID: [String: [AgentGrantScope: Entry]]]] = [:]
+    /// (Lend a tab, review 2) The profile of each lent tab (per session and lent tab): its grants are about that
+    /// profile's data, which may not be the session's (a signed-in session lent a tab of another profile), so Forget This
+    /// Site matches them on it. Set with the tab's first grant (`AgentSafety.userLent`); dropped with its grants.
+    private var lentProfiles: [AgentSessionID: [UUID: UUID]] = [:]
     /// Strongest source first.
     private static let memoryScopes: [AgentGrantScope] = [.session, .task, .once]
     private var folder: [UUID: [String: AgentStoredGrant]] = [:]
@@ -146,10 +150,15 @@ final class AgentGrants {
 
     /// Records a grant the user gave (the card's answer or the typed address). Never widened silently: a held `act`
     /// stays `act` when a `read` arrives. `lentTab`: given on a tab the person lent, kept for that tab only, and an
-    /// "Always" is kept as a session grant there.
+    /// "Always" is kept as a session grant there. `lentProfileID`: that tab's profile (kept for Forget This Site, the
+    /// first one given wins).
     func add(origin: String, level: AgentGrantLevel, scope: AgentGrantScope, session: any AgentSessionContext,
-             lentTab: UUID? = nil, now: Date = Date(), lifetime: TimeInterval? = AgentGrants.defaultFolderLifetime) {
+             lentTab: UUID? = nil, lentProfileID: UUID? = nil, now: Date = Date(),
+             lifetime: TimeInterval? = AgentGrants.defaultFolderLifetime) {
         if let lentTab {
+            if let lentProfileID, lentProfiles[session.id]?[lentTab] == nil {
+                lentProfiles[session.id, default: [:]][lentTab] = lentProfileID
+            }
             let lentScope: AgentGrantScope = scope == .folder ? .session : scope
             let entries = lentEntries[session.id]?[lentTab]?[origin] ?? [:]
             lentEntries[session.id, default: [:]][lentTab, default: [:]][origin] =
@@ -214,7 +223,12 @@ final class AgentGrants {
     func keepLentGrants(only inUse: Set<UUID>, session: AgentSessionID) {
         lentEntries[session] = lentEntries[session]?.filter { inUse.contains($0.key) }
         if lentEntries[session]?.isEmpty == true { lentEntries[session] = nil }
+        lentProfiles[session] = lentProfiles[session]?.filter { inUse.contains($0.key) }
+        if lentProfiles[session]?.isEmpty == true { lentProfiles[session] = nil }
     }
+
+    /// (Lend a tab, review 2) The profile whose data the lent tab `lentTab` of `session` runs on, when known.
+    func lentProfileID(_ lentTab: UUID, session: AgentSessionID) -> UUID? { lentProfiles[session]?[lentTab] }
 
     /// Tests: whether any grant is kept for `lentTab`.
     func holdsLentGrants(_ lentTab: UUID, session: AgentSessionID) -> Bool { lentEntries[session]?[lentTab] != nil }
@@ -228,12 +242,19 @@ final class AgentGrants {
             removeFolderGrant(origin: grant.origin, profileID: grant.profileID)
         }
         for session in sessions {
-            func kept(_ origin: String) -> Bool {
-                !AgentOrigin.isForgotten(key: origin, heldIn: session.profileID, site: site, profileID: profileID,
+            func kept(_ origin: String, heldIn holder: UUID) -> Bool {
+                !AgentOrigin.isForgotten(key: origin, heldIn: holder, site: site, profileID: profileID,
                                          agentProfileID: agentProfileID)
             }
-            sessionEntries[session.id] = sessionEntries[session.id]?.filter { origin, _ in kept(origin) }
-            lentEntries[session.id] = lentEntries[session.id]?.mapValues { $0.filter { origin, _ in kept(origin) } }
+            sessionEntries[session.id] = sessionEntries[session.id]?.filter { origin, _ in kept(origin, heldIn: session.profileID) }
+            // (Lend a tab, review 2) A lent tab's grants are about its own profile's data (`lentProfiles`).
+            guard let lent = lentEntries[session.id] else { continue }
+            var forgotten: [UUID: [String: [AgentGrantScope: Entry]]] = [:]
+            for (lentTab, entries) in lent {
+                let holder = lentProfiles[session.id]?[lentTab] ?? session.profileID
+                forgotten[lentTab] = entries.filter { origin, _ in kept(origin, heldIn: holder) }
+            }
+            lentEntries[session.id] = forgotten
         }
     }
 
@@ -250,11 +271,13 @@ final class AgentGrants {
     func sessionDidEnd(_ session: AgentSessionID) {
         sessionEntries[session] = nil
         lentEntries[session] = nil
+        lentProfiles[session] = nil
     }
 
     func reset() {
         sessionEntries = [:]
         lentEntries = [:]
+        lentProfiles = [:]
         folder = [:]
         loadedStore = nil
         loading?.cancel()

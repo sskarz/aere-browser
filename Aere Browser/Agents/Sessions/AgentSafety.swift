@@ -88,6 +88,9 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     /// Origins a session's own navigation call just opened (same-origin redirects and the load itself pass the gate for
     /// a short while even when the grant was `once` and is spent).
     var leases: [AgentSessionID: [String: Date]] = [:]
+    /// (Lend a tab, review 2) The same for a tab the person lent, per session and lent tab (`lentKey`): a lease the
+    /// agent's own tab got never lets the person's tab load that origin, nor the other way round.
+    var lentLeases: [AgentSessionID: [UUID: [String: Date]]] = [:]
     nonisolated(unsafe) static var leaseSeconds: TimeInterval = 30
     /// What the driver said about refs in the call being authorized, for the audit text (tab → ref → kind / frame).
     var fieldKinds: [UUID: [AgentRef: AgentFieldKind]] = [:]
@@ -169,6 +172,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         grants.reset()
         strict.reset()
         leases = [:]
+        lentLeases = [:]
         fieldKinds = [:]
         frameOrigins = [:]
         gateNotes = [:]
@@ -217,6 +221,19 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     /// own tabs): only those, never the session's or the profile's "Always" grants.
     func lentKey(_ tab: WebKitTab?) -> UUID? { tab?.state.agentControl?.lentTabID }
 
+    /// (Lend a tab, review 2) The person is using their lent tab themselves: they took over (a click or a key in the
+    /// page, `AgentSession.takeOver`) or pressed Stop, so the agent is paused there. What the tab does then is their own
+    /// browsing: the gate lets it through as on any tab of theirs, and nothing done or answered then grants the agent.
+    func isPersonBrowsing(_ tab: WebKitTab?) -> Bool {
+        guard let control = tab?.state.agentControl else { return false }
+        return control.isLent && control.isPaused
+    }
+
+    /// (Lend a tab, review 2) The profile whose data the lent tab `lentTab` runs on (the lent tab itself, while open).
+    func lentProfileID(_ lentTab: UUID?) -> UUID? {
+        lentTab.flatMap { AgentTabLookup.tab(AgentTabID($0))?.profile.id }
+    }
+
     nonisolated static func blocked(_ message: String, next: String? = nil) -> AgentError {
         AgentError(code: .blocked, message: message, nextStep: next)
     }
@@ -247,7 +264,10 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         if lentTab != nil, scope == .folder { scope = .session }
         // The history and page keys are only ever read (the card's Allow says "act" for sites).
         let level: AgentGrantLevel = AgentOrigin.isReserved(origin) ? .read : answered
-        if scope != .once { grants.add(origin: origin, level: level, scope: scope, session: session, lentTab: lentTab) }
+        if scope != .once {
+            grants.add(origin: origin, level: level, scope: scope, session: session, lentTab: lentTab,
+                       lentProfileID: lentProfileID(lentTab))
+        }
         strictRefreshIfNeeded(session)
         return scope
     }
@@ -267,10 +287,15 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     func userTyped(_ url: URL, in tab: WebKitTab) {
         guard isEnabled, !tab.profile.isIncognito, let session = session(of: tab),
               AgentHardBlocks.reason(for: url) == nil, let origin = AgentOrigin.string(of: url) else { return }
+        // (Lend a tab, review 2) Typed while the person uses their lent tab themselves (the agent paused there): their
+        // own browsing, which grants the agent nothing.
+        if isPersonBrowsing(tab) { return }
         // (Lend a tab) Typed in a tab the person lent: kept for that tab, like the read from lending it.
-        grants.add(origin: origin, level: .read, scope: .session, session: session, lentTab: lentKey(tab))
+        let lent = lentKey(tab)
+        grants.add(origin: origin, level: .read, scope: .session, session: session, lentTab: lent,
+                   lentProfileID: lent == nil ? nil : tab.profile.id)
         strictRefreshIfNeeded(session)
-        leases[session.id, default: [:]][origin] = Date().addingTimeInterval(Self.leaseSeconds)
+        setLease(origin, session: session.id, lentTab: lent)
         writeAudit(session: session, tool: .navigate, origin: origin, action: "user typed \(AgentAuditText.cleanedURL(url))",
                    decision: "allowed", scope: .session, profileID: session.profileID)
     }
@@ -279,7 +304,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     func userLent(_ url: URL, in tab: WebKitTab) {
         guard isEnabled, !tab.profile.isIncognito, let session = session(of: tab), let lent = lentKey(tab),
               AgentHardBlocks.reason(for: url) == nil, let origin = AgentOrigin.string(of: url) else { return }
-        grants.add(origin: origin, level: .read, scope: .session, session: session, lentTab: lent)
+        grants.add(origin: origin, level: .read, scope: .session, session: session, lentTab: lent, lentProfileID: tab.profile.id)
         strictRefreshIfNeeded(session)
         writeAudit(session: session, tool: .tabs, origin: origin, action: "user lent a tab on \(AgentAuditText.cleanedURL(url))",
                    decision: "allowed", scope: .session, profileID: session.profileID)
@@ -295,15 +320,27 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         return denial.reason
     }
 
-    func hasLease(_ origin: String, session: AgentSessionID) -> Bool {
+    /// `lentTab` (`lentKey(tab)`): the lease of that lent tab; nil: the session's own tabs' lease.
+    func hasLease(_ origin: String, session: AgentSessionID, lentTab: UUID? = nil) -> Bool {
+        if let lentTab {
+            guard let until = lentLeases[session]?[lentTab]?[origin] else { return false }
+            if until > Date() { return true }
+            lentLeases[session]?[lentTab]?[origin] = nil
+            return false
+        }
         guard let until = leases[session]?[origin] else { return false }
         if until > Date() { return true }
         leases[session]?[origin] = nil
         return false
     }
 
-    func setLease(_ origin: String, session: AgentSessionID) {
-        leases[session, default: [:]][origin] = Date().addingTimeInterval(Self.leaseSeconds)
+    func setLease(_ origin: String, session: AgentSessionID, lentTab: UUID? = nil) {
+        let until = Date().addingTimeInterval(Self.leaseSeconds)
+        if let lentTab {
+            lentLeases[session, default: [:]][lentTab, default: [:]][origin] = until
+            return
+        }
+        leases[session, default: [:]][origin] = until
     }
 
     /// Makes sure `session` holds `needed` on `origin`, asking with the card when it doesn't. Throws `.notGranted`.
@@ -317,12 +354,22 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         func stillSameTask() throws {
             if session.taskID != task { throw AgentError.stoppedByUser }
         }
+        // (Lend a tab, review 2) After each wait: a call that was cancelled (take back, take over, Stop end it) or whose
+        // lent tab went back to the person (or to another session) meanwhile raises no card and records no grant.
+        func stillHoldsTab() throws {
+            if Task.isCancelled { throw AgentError(code: .cancelled, message: "The call was cancelled.", nextStep: nil) }
+            guard let lentTab else { return }
+            guard let tab, lentKey(tab) == lentTab, self.session(of: tab)?.id == session.id else {
+                throw AgentError.make(.noSuchTab, "The user took this tab back.", "Call tabs to see this session's tabs.")
+            }
+        }
         await grants.ensureFolderLoaded()
         try stillSameTask()
+        try stillHoldsTab()
         func satisfied() -> AgentAuthorization? {
             guard let cover = grants.coverage(origin: origin, needed: needed, session: session, lentTab: lentTab) else { return nil }
             grants.consume(cover, origin: origin, session: session.id, lentTab: lentTab)
-            if leasing { setLease(origin, session: session.id) }
+            if leasing { setLease(origin, session: session.id, lentTab: lentTab) }
             return AgentAuthorization(origin: origin, level: needed, scope: cover.scope)
         }
         if let done = satisfied() { return done }
@@ -335,6 +382,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
                 throw AgentError(code: .noSession, message: "This session ended.", nextStep: "Open a new session.")
             }
             try stillSameTask()
+            try stillHoldsTab()
             if let done = satisfied() { return done }
         }
         askingKeys.insert(key)
@@ -359,13 +407,22 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
                            decision: "asked:\(answer.auditWord)", scope: nil, profileID: session.profileID)
                 throw AgentError.stoppedByUser
             }
+            // (Lend a tab, review 2) Taken back, cancelled or taken over while the card was up: nothing is recorded.
+            do {
+                try stillHoldsTab()
+                if lentTab != nil, isPersonBrowsing(tab) { throw AgentError.pausedByUser }
+            } catch {
+                writeAudit(session: session, tool: tool, origin: origin, action: Self.cardText(question),
+                           decision: "asked:\(answer.auditWord)", scope: nil, profileID: session.profileID)
+                throw error
+            }
             let scope = record(answer, origin: origin, session: session, lentTab: lentTab)
             writeAudit(session: session, tool: tool, origin: origin, action: Self.cardText(question),
                        decision: "asked:\(answer.auditWord)", scope: scope, profileID: session.profileID)
             guard case .allow(let level, let given) = answer else { throw notGranted(origin, needed: needed) }
             if level.covers(needed) {
                 if given == .once {
-                    if leasing { setLease(origin, session: session.id) }
+                    if leasing { setLease(origin, session: session.id, lentTab: lentTab) }
                     return AgentAuthorization(origin: origin, level: needed, scope: .once)
                 }
                 if let done = satisfied() { return done }
@@ -435,6 +492,18 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
                 !AgentOrigin.isForgotten(key: origin, heldIn: session.profileID, site: site, profileID: profileID,
                                          agentProfileID: agentProfileID)
             }
+            // (Lend a tab, review 2) A lent tab's leases are about its own profile's data.
+            if let lent = lentLeases[session.id] {
+                var kept: [UUID: [String: Date]] = [:]
+                for (lentTab, byOrigin) in lent {
+                    let holder = grants.lentProfileID(lentTab, session: session.id) ?? lentProfileID(lentTab) ?? session.profileID
+                    kept[lentTab] = byOrigin.filter { origin, _ in
+                        !AgentOrigin.isForgotten(key: origin, heldIn: holder, site: site, profileID: profileID,
+                                                 agentProfileID: agentProfileID)
+                    }
+                }
+                lentLeases[session.id] = kept
+            }
             strictRefreshIfNeeded(session)
         }
     }
@@ -481,6 +550,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         grants.taskDidEnd(session)
         presenter.cancel(session: session)
         leases[session] = nil
+        lentLeases[session] = nil
     }
 
     func sessionDidEnd(_ session: AgentSessionID) {
@@ -490,6 +560,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         runAllowed.remove(session)
         uploadFolderGrants[session] = nil
         leases[session] = nil
+        lentLeases[session] = nil
         purgeTabState()
     }
 
@@ -570,6 +641,9 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         if let tab { strict.detach(tab, session: session) }
         mainFrameTargets[tabID] = nil
         grants.keepLentGrants(only: lentTabsInUse, session: session)
+        // (Lend a tab, review 2) And its leases: a tab lent again later starts with none.
+        lentLeases[session] = lentLeases[session]?.filter { lentTabsInUse.contains($0.key) }
+        if lentLeases[session]?.isEmpty == true { lentLeases[session] = nil }
         if let context = AgentSessionDirectory.session(session) { strictRefreshIfNeeded(context) }
     }
 

@@ -16,6 +16,10 @@
 //    external scheme                  : always denied
 //    download                         : always asks (download card)
 //
+//  (Lend a tab, review 2) A tab the person lent while they use it themselves (the agent paused there: they clicked or
+//  typed in the page, or pressed Stop) is let through like any tab of theirs, with no card and no grant: their own
+//  browsing. Leases are per session AND lent tab, so the agent's own tab's lease never opens the person's tab.
+//
 
 import AppKit
 import Foundation
@@ -197,6 +201,10 @@ extension AgentSafety {
         guard isEnabled else { return deny("Agents are switched off.") }
         guard let session = session(of: tab) else { return deny("no agent session behind this tab") }
         guard !tab.profile.isIncognito else { return deny("private windows are never driven by agents") }
+        // (Lend a tab, review 2) The person is using their lent tab themselves (the agent is paused there): their own
+        // browsing goes on as in any tab of theirs (pop-ups, forms, downloads, other apps' links included), with no card
+        // and no grant recorded. The agent's next call there is checked against the lent tab's own grants as ever.
+        if isPersonBrowsing(tab) { return allow(nil, note: "allowed:the user is using this tab (agent paused)") }
         if request.kind == .externalScheme { return deny("opening other apps is never allowed") }
         let lent = lentKey(tab)  // (Lend a tab) a tab the person lent: only its own grants count
         guard let url = request.url else { return deny("no address") }
@@ -229,7 +237,7 @@ extension AgentSafety {
             grants.consume(cover, origin: origin, session: session.id, lentTab: lent)
             return allow(cover.scope)
         }
-        if hasLease(origin, session: session.id) { return allow(nil) }
+        if hasLease(origin, session: session.id, lentTab: lent) { return allow(nil) }
         switch request.kind {
         case .redirect:
             // (2026-12-18, Sanskar's call) A hop within the site the tab was let go to (iana.org → www.iana.org, never
@@ -305,9 +313,9 @@ extension AgentSafety {
             _ = record(.allow(level: level, scope: scope), origin: target, session: session, lentTab: lentTab)
             return (level, scope)
         }
-        if hasLease(source, session: session.id) {
+        if hasLease(source, session: session.id, lentTab: lentTab) {
             _ = record(.allow(level: .read, scope: .once), origin: target, session: session, lentTab: lentTab)
-            setLease(target, session: session.id)
+            setLease(target, session: session.id, lentTab: lentTab)
             return (.read, nil)
         }
         return nil
@@ -355,9 +363,13 @@ extension AgentSafety {
             case .allow(let level, let scope):
                 if case .download = question {
                     note.scope = .once
+                } else if lent != nil, self.isPersonBrowsing(tab) || self.lentKey(tab) != lent {
+                    // (Lend a tab, review 2) Answered while the person uses their lent tab themselves (or after it went
+                    // back): their own browsing, which grants the agent nothing.
+                    note.scope = .once
                 } else {
                     note.scope = self.record(answer, origin: origin, session: session, lentTab: lent) ?? scope
-                    if scope == .once { self.setLease(origin, session: session.id) }
+                    if scope == .once { self.setLease(origin, session: session.id, lentTab: lent) }
                 }
                 let covers = level.covers(needed)
                 if !covers { note.decision = "denied:the user allowed less than this needs" }

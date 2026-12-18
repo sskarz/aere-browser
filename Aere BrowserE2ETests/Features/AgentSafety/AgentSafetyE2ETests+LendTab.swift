@@ -378,6 +378,100 @@ extension AgentSafetyE2ETests {
         XCTAssertEqual(tab.state.currentItemURL, urlA("/safety/home"))
     }
 
+    // MARK: Leases, the person's own browsing, waiting calls (review 2)
+
+    /// (Review 2) Leases are per session AND lent tab: the agent's own tab going to B under the session's grant gets a
+    /// short lease there, which never lets the person's lent tab load B without a card within those 30 s.
+    func testAnOwnTabsLeaseDoesntOpenTheLentTab() async throws {
+        _ = realRig()
+        let session = try await openAgentSession()
+        let tab = try await personsTab()
+        try await AgentSessionManager.shared.lend(tab, to: session)
+        grantDirectly(originB, .read, to: session)  // the session's own grant: its own tabs may open B
+        _ = try await session.navigate(urlB("/safety/other").absoluteString, tab: nil, newTab: true)
+        let ownID = try XCTUnwrap(session.ownTabIDs.first, "the session opened a tab of its own")
+        XCTAssertNotEqual(ownID, tab.id)
+        XCTAssertTrue(safety.hasLease(originB, session: session.id), "the own tab's navigation leased B")
+        XCTAssertFalse(safety.hasLease(originB, session: session.id, lentTab: tab.id), "not for the lent tab")
+        XCTAssertEqual(tab.state.currentItemURL, urlA("/safety/home"), "the person's page stayed where it was")
+        let requests = fixtureServer.requestCount(matchingPath: "/safety/other", origin: .secondary)
+
+        // Within the lease, the lent tab's page goes to B: the gate asks, and Deny keeps it on A.
+        let webView = try XCTUnwrap(tab.webView)
+        _ = try await evaluateJavaScript("location.href = '\(urlB("/safety/other").absoluteString)'; 0", in: webView)
+        let card = try await waitForCard()
+        XCTAssertEqual(card.question, .open(origin: originB), "the own tab's lease doesn't cover the lent tab")
+        try await answerCard("aere.agentGrant.deny")
+        try await settle()
+        XCTAssertEqual(tab.state.title, "Safety Home")
+        XCTAssertEqual(tab.state.currentItemURL, urlA("/safety/home"))
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/safety/other", origin: .secondary), requests,
+                       "B saw nothing from the person's tab")
+        XCTAssertNil(safety.grants.coverage(origin: originB, needed: .read, session: session, lentTab: tab.id))
+    }
+
+    /// (Review 2) The person clicks a link in their lent tab: the click takes over (the agent is paused there) and
+    /// the page goes to another site as in any tab of theirs, with no card, no grant and no lease for the agent; the tab
+    /// is still lent. Once they give it back, the agent's next read there asks.
+    func testThePersonsOwnBrowsingInALentTabAsksNothingAndGrantsNothing() async throws {
+        _ = realRig()
+        let session = try await openAgentSession()
+        let tab = try await personsTab()
+        try await AgentSessionManager.shared.lend(tab, to: session)
+        let webView = try XCTUnwrap(tab.webView)
+
+        let clicked = try await clickElement("#toB", in: webView)
+        XCTAssertTrue(clicked)
+        XCTAssertEqual(tab.state.agentControl?.isPaused, true, "the person's click took over")
+        XCTAssertTrue(safety.isPersonBrowsing(tab))
+        let loaded = await waitUntil(timeout: 8) { tab.state.title == "Safety Other" }
+        XCTAssertTrue(loaded, "the person's own navigation went through")
+        XCTAssertEqual(safety.presenter.shownCount, 0, "no card for the person's own browsing")
+        XCTAssertNil(safety.grants.coverage(origin: originB, needed: .read, session: session, lentTab: tab.id),
+                     "nothing recorded for the lent tab")
+        XCTAssertNil(safety.grants.coverage(origin: originB, needed: .read, session: session), "nor for the session")
+        XCTAssertFalse(safety.hasLease(originB, session: session.id, lentTab: tab.id))
+        XCTAssertFalse(safety.hasLease(originB, session: session.id))
+        XCTAssertEqual(tab.state.agentControl?.lentTabID, tab.id, "still lent")
+        XCTAssertTrue(session.isLent(tab.id))
+
+        // Given back: the agent's read on B asks (the lent tab holds nothing there).
+        AgentSessionManager.shared.giveBack(tab: tab.id)
+        XCTAssertEqual(tab.state.agentControl?.isPaused, false)
+        var read = agentStep(.read)
+        read.tab = AgentTabID(tab.id)
+        let call = performTask(session, read)
+        let card = try await waitForCard()
+        XCTAssertEqual(card.question, .open(origin: originB))
+        try await answerCard("aere.agentGrant.deny")
+        await expectFailure(call, .notGranted)
+    }
+
+    /// (Review 2) Two calls need act on the lent tab: one card, the second waiting behind it. The person takes the tab
+    /// back: both end `.noSuchTab`, the waiting call raises no card of its own afterwards and nothing is recorded.
+    func testACallWaitingBehindALentTabsCardRaisesNoCardAfterTakeBack() async throws {
+        _ = realRig()
+        let session = try await openAgentSession()
+        let tab = try await personsTab("/agents/form")
+        try await AgentSessionManager.shared.lend(tab, to: session)
+        var click = agentStep(.click, ref: "b1")
+        click.tab = AgentTabID(tab.id)
+        let first = performTask(session, click)
+        let second = performTask(session, click)
+        _ = try await waitForCard()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(safety.presenter.pendingCount, 1, "one card for both calls")
+
+        XCTAssertTrue(session.takeBack(tab.id))
+        await expectFailure(first, .noSuchTab)
+        await expectFailure(second, .noSuchTab)
+        try await settle()
+        XCTAssertNil(safety.presenter.shownCard, "no card came up for the waiting call")
+        XCTAssertEqual(safety.presenter.shownCount, 1)
+        XCTAssertFalse(safety.grants.holdsLentGrants(tab.id, session: session.id))
+        XCTAssertNotEqual(tab.state.title, "clicked")
+    }
+
     // MARK: The sidebar's menu
 
     /// The tab's right-click menu: "Let an Agent Use This Tab ▸" lists the running sessions (a second one of the same

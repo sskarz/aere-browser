@@ -511,10 +511,34 @@ person's consent for it. Code: `AgentSessionManager.lend(_:to:)`, `lendRefusal(f
   closes). When the session ends (`AgentSession.end()`), a lent tab is unmarked like the others but is **never** in the
   list `BrowserWindowController.closeEndedAgentTabs` closes, even for a pane chat's session; the person keeps it, open.
   The session's end drops every grant kept for its lent tabs (`AgentGrants.sessionDidEnd`).
-- **Left as is.** A lease (`leases`, the 30 s pass a navigation the session was allowed gives the load and its same-origin
-  hops) stays per session and origin, read only, as before.
+- **Leases per lent tab (review 2).** A lease (the 30 s pass a navigation the session was allowed gives the load and its
+  same-origin hops) is kept per session AND lent tab: `AgentSafety.leases` for the session's own tabs, `lentLeases` per
+  lent tab. `hasLease` / `setLease` take `lentTab` (`lentKey(tab)`) in `decide`, `carryGrant`, `ensure(leasing:)`,
+  `askForNavigation` and `userTyped`, so the agent's own tab going to a site never lets the person's tab load it without a
+  card (nor the other way round). A lent tab's leases go with its grants (`tabWasReturned`), at the task's and the
+  session's end, and with Forget This Site.
+- **The person's own browsing (review 2).** While the person uses their lent tab themselves, the agent is paused there
+  (a click or a key in the page takes over, `AgentSession.takeOver`; Stop pauses too): `AgentSafety.isPersonBrowsing`.
+  The gate (`decide`) then lets everything the tab does through as on any tab of theirs (main-frame loads, redirects,
+  forms and POSTs, pop-ups including the synchronous `resolveNow` paths of ⌘-click / middle-click / `target=_blank`,
+  downloads and other apps' links go on to the normal handling), with no card and nothing recorded: no grant, no lease.
+  The audit row says `allowed:the user is using this tab (agent paused)`. An address the person types there grants
+  nothing either (`userTyped`), and a card answered while the lent tab is paused (or after it went back) records no grant
+  (`askForNavigation`, `ensure`). The tab stays lent (marking, `lentTabID`); after Give back the agent's next call there is
+  checked against the lent tab's own grants as ever, so reading a site the person went to asks.
+- **Calls waiting on a lent tab (review 2).** `ensure` re-checks after each wait (the folder load and the wait behind
+  another call's card): a cancelled call ends, and a call whose lent tab went back to the person (or to another session)
+  ends `.noSuchTab` ("The user took this tab back."), so it raises no card and records nothing; the same check runs after
+  its own card is answered. `AgentGrantPresenter.showNextIfNeeded` refuses a queued card whose tab the asking session
+  controlled when it asked but no longer does.
+- **Forget This Site and other profiles (review 2).** A lent tab's grants are about its own profile's data, which may not
+  be the session's (a signed-in session lent a tab of another profile). `AgentGrants` keeps each lent tab's profile
+  (`lentProfiles`, from `userLent` / `record` / `userTyped`) and `forgetSite` matches its grants and leases on it.
 - **Tests** (`AgentSafetyE2ETests+LendTab.swift`, review): the session's own act and a profile's "Always" don't cover a lent
   tab (the card shows, without Always, and its answer is kept for the tab only), `run` and upload folders are refused there;
   a pop-up from a lent tab is lent and goes back with it; take back drops the tab's grants and strict list and ends a call
   waiting on its card as `.noSuchTab`; `navigate` / a call with no tab never take the lent tab while the session has its own;
   ending a pane chat's session keeps a lent tab open even when its row has the shape `closeEndedAgentTabs` closes.
+  Review 2: an own tab's lease doesn't open the lent tab (its page going there still asks); the person's own click to
+  another site in their lent tab passes with no card and grants nothing, and the agent's read there asks after Give back;
+  a call waiting behind a lent tab's card raises no card after take back.

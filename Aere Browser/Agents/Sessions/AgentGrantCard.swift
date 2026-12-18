@@ -257,6 +257,10 @@ final class AgentGrantPresenter {
         weak var tab: WebKitTab?
         var resume: (AgentGrantAnswer) -> Void
         var offersAlways = true
+        /// (Lend a tab, review 2) The tab was the session's when the question was asked (the person's front tab of a
+        /// `page` question isn't): if it no longer is when its turn comes (taken back, the session let it go), the
+        /// question is refused instead of shown.
+        var tabWasSessions = false
         var token = UUID()
     }
 
@@ -304,7 +308,7 @@ final class AgentGrantPresenter {
             resume(answer)
         }
         queue.append(Pending(question: question, session: session, agentName: agent, tab: tab, resume: answered,
-                             offersAlways: offersAlways))
+                             offersAlways: offersAlways, tabWasSessions: tab?.state.agentControl?.sessionID == session))
         showNextIfNeeded()
     }
 
@@ -321,6 +325,11 @@ final class AgentGrantPresenter {
         guard current == nil, !queue.isEmpty else { return }
         let next = queue.removeFirst()
         if let tab = next.tab, tab.isClosed { next.resume(.deny); return showNextIfNeeded() }
+        // (Lend a tab, review 2) Queued on a tab of the session's that it no longer controls (the person took it back).
+        if next.tabWasSessions, next.tab?.state.agentControl?.sessionID != next.session {
+            next.resume(.deny)
+            return showNextIfNeeded()
+        }
         guard let host = controller(for: next.tab), host.window != nil else {
             next.resume(.deny)
             return showNextIfNeeded()
