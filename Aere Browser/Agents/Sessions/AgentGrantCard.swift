@@ -289,8 +289,10 @@ final class AgentGrantPresenter {
         // (2026-12-18, card waits) The session waits on the person from now until the answer (any way it comes): a
         // script's time limit leaves this out (`AgentUserWait`).
         let waitToken = holdsCall ? AgentUserWait.shared.begin(AgentUserWait.key(session: session)) : nil
+        let tabToken = holdsCall ? tab.map { AgentUserWait.shared.begin(AgentUserWait.key(tab: $0.id)) } : nil
         let answered: (AgentGrantAnswer) -> Void = { answer in
             if let waitToken { AgentUserWait.shared.end(waitToken) }
+            if let tabToken { AgentUserWait.shared.end(tabToken) }
             resume(answer)
         }
         queue.append(Pending(question: question, session: session, agentName: agent, tab: tab, resume: answered))

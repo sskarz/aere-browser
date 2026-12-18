@@ -26,6 +26,8 @@ final class AgentUserWait {
 
     nonisolated static func key(session: AgentSessionID) -> String { "session:" + session.rawValue }
     nonisolated static func key(client: String) -> String { "client:" + client }
+    /// (2026-12-18, redirects) A card about one tab (its page's own navigation): `navigate` waits on these only.
+    nonisolated static func key(tab: UUID) -> String { "tab:" + tab.uuidString }
 
     private struct Entry {
         var open = 0

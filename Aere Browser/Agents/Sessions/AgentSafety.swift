@@ -100,6 +100,9 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     private var askWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     /// The last refused main-frame navigation of each agent tab (a session's own navigate reports it instead of "ok").
     private var mainFrameDenials: [UUID: (at: Date, reason: String)] = [:]
+    /// (2026-12-18, redirects) The origin each agent tab's main frame was last let go to (a navigation, a redirect hop
+    /// or a submit): the source of its next redirect, which carries the grant to the same site.
+    var mainFrameTargets: [UUID: String] = [:]
     /// Sessions the user allowed to use `run` (default none).
     private(set) var runAllowed: Set<AgentSessionID> = []
     /// Tabs adopted as a session's through `tabDidOpenChild` (tests).
@@ -157,6 +160,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         authorizedOrigins = [:]
         runAllowed = []
         mainFrameDenials = [:]
+        mainFrameTargets = [:]
         presenter.reset()
         grants.reset()
         strict.reset()
@@ -482,6 +486,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         frameOrigins = frameOrigins.filter { live.contains($0.key) }
         authorizedOrigins = authorizedOrigins.filter { live.contains($0.key) }
         mainFrameDenials = mainFrameDenials.filter { live.contains($0.key) }
+        mainFrameTargets = mainFrameTargets.filter { live.contains($0.key) }
         gateNotes = gateNotes.filter { key, _ in
             key.split(separator: "|", maxSplits: 1).first.map { liveKeys.contains(String($0)) } ?? false
         }

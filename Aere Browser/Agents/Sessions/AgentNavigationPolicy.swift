@@ -174,10 +174,15 @@ extension AgentSafety {
         let key = gateKey(tab, request)
         func deny(_ reason: String) -> AgentNavigationDecision {
             gateNotes[key] = GateNote(decision: "denied:\(reason)")
+            if request.isMainFrame, request.kind != .popup { mainFrameTargets[tab.id] = nil }
             return .deny(reason: reason)
         }
-        func allow(_ scope: AgentGrantScope?) -> AgentNavigationDecision {
-            gateNotes[key] = GateNote(decision: "allowed", scope: scope)
+        func allow(_ scope: AgentGrantScope?, note: String = "allowed") -> AgentNavigationDecision {
+            gateNotes[key] = GateNote(decision: note, scope: scope)
+            if request.isMainFrame, request.kind != .popup, request.kind != .download, let url = request.url,
+               let origin = AgentOrigin.string(of: url) {
+                noteMainFrameTarget(tab, origin)
+            }
             return .allow
         }
         guard isEnabled else { return deny("Agents are switched off.") }
@@ -216,7 +221,13 @@ extension AgentSafety {
         if hasLease(origin, session: session.id) { return allow(nil) }
         switch request.kind {
         case .redirect:
-            return deny("redirect to \(AgentOrigin.display(origin)), which the user hasn't allowed")
+            // (2026-12-18, Sanskar's call) A hop within the site the tab was let go to (iana.org → www.iana.org, never
+            // https → http) is covered by that grant, which the new origin gets too; any other site asks on a card.
+            if let source = mainFrameTargets[tab.id], Self.redirectStaysOnSite(from: source, to: origin),
+               let carried = carryGrant(from: source, to: origin, session: session) {
+                return allow(carried.scope, note: "allowed:same site as \(AgentOrigin.display(source))")
+            }
+            return .askUser(reason: "the page redirects to \(AgentOrigin.display(origin)), which isn't allowed yet")
         case .popup:
             return deny("pop-up to \(AgentOrigin.display(origin)), which the user hasn't allowed")
         case .download:
@@ -226,6 +237,53 @@ extension AgentSafety {
         case .externalScheme:
             return deny("opening other apps is never allowed")
         }
+    }
+
+    /// (2026-12-18, redirects) Whether a redirect from `source` to `target` (origins) stays on one site: the same
+    /// registrable domain (Public Suffix List, `SiteIdentity`; "a.github.io" and "b.github.io" are two sites) and the
+    /// same or a stronger scheme (http → https is fine, https → http never is). Only http(s).
+    nonisolated static func redirectStaysOnSite(from source: String, to target: String) -> Bool {
+        guard let from = URL(string: source), let to = URL(string: target),
+              let fromHost = from.host(percentEncoded: false), let toHost = to.host(percentEncoded: false),
+              !fromHost.isEmpty, !toHost.isEmpty,
+              let fromScheme = from.scheme?.lowercased(), let toScheme = to.scheme?.lowercased() else { return false }
+        switch (fromScheme, toScheme) {
+        case ("https", "https"), ("http", "http"), ("http", "https"): break
+        default: return false
+        }
+        // (Review) One host on another port is often another service (localhost:3000 → :8080, a router's :8443): only
+        // the scheme's own ports (80 → 443 with the upgrade) count as the same site there.
+        if fromHost.lowercased() == toHost.lowercased() {
+            func port(_ url: URL, _ scheme: String) -> Int { url.port ?? (scheme == "https" ? 443 : 80) }
+            let fromPort = port(from, fromScheme), toPort = port(to, toScheme)
+            let defaults = fromPort == (fromScheme == "https" ? 443 : 80) && toPort == (toScheme == "https" ? 443 : 80)
+            guard fromPort == toPort || defaults else { return false }
+        }
+        return SiteIdentity.site(ofHost: fromHost) == SiteIdentity.site(ofHost: toHost)
+    }
+
+    /// Gives `target` what the session holds on `source` (same level and scope; a lease for a lease); nil when it holds
+    /// nothing there. (Review) An "always" grant is carried for this session only: a page's redirect never saves a grant
+    /// the person didn't make (only Aere's own UI does).
+    private func carryGrant(from source: String, to target: String, session: any AgentSessionContext)
+        -> (level: AgentGrantLevel, scope: AgentGrantScope?)? {
+        if let level = grants.heldLevel(origin: source, session: session),
+           let cover = grants.coverage(origin: source, needed: level, session: session), cover.scope != .once {
+            let scope: AgentGrantScope = cover.scope == .folder ? .session : cover.scope
+            _ = record(.allow(level: level, scope: scope), origin: target, session: session)
+            return (level, scope)
+        }
+        if hasLease(source, session: session.id) {
+            _ = record(.allow(level: .read, scope: .once), origin: target, session: session)
+            setLease(target, session: session.id)
+            return (.read, nil)
+        }
+        return nil
+    }
+
+    func noteMainFrameTarget(_ tab: WebKitTab, _ origin: String) {
+        if mainFrameTargets.count > 512 { mainFrameTargets.removeAll() }
+        mainFrameTargets[tab.id] = origin
     }
 
     /// The card for a gate question; `completion(true)` lets the navigation go on.
@@ -272,6 +330,9 @@ extension AgentSafety {
                 let covers = level.covers(needed)
                 if !covers { note.decision = "denied:the user allowed less than this needs" }
                 self.gateNotes[key] = note
+                if request.isMainFrame, request.kind != .download {
+                    if covers { self.noteMainFrameTarget(tab, origin) } else { self.mainFrameTargets[tab.id] = nil }
+                }
                 completion(covers)
             }
         }

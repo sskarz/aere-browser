@@ -26,19 +26,23 @@ extension AgentSafetyE2ETests {
 
     // MARK: Redirects
 
-    /// A granted page's 302 to an ungranted origin is refused: the page stays, the other server never sees a request.
+    /// A granted page's 302 to another site asks on a card (2026-12-18; it was refused outright before): nothing is
+    /// fetched there while the card is up, and Deny keeps the page where it was.
     func testRedirectToUngrantedOriginIsRefused() async throws {
         let session = try startSafety()
         let rig = try await gatedRig(session: session)
         rig.tab.load(urlA("/safety/redirect-to-b"))
+        let card = try await waitForCard()
+        XCTAssertEqual(card.question, .open(origin: originB))
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/safety/other", origin: .secondary), 0, "nothing fetched while asking")
+        try await answerCard("aere.agentGrant.deny")
         try await settle()
         XCTAssertEqual(rig.tab.state.url?.path, "/safety/home", "the page stays")
         XCTAssertEqual(rig.tab.state.url.flatMap { AgentOrigin.string(of: $0) }, originA)
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/safety/other", origin: .secondary), 0, "the redirect target was never fetched")
-        XCTAssertEqual(safety.presenter.shownCount, 0, "a redirect never asks (no card)")
+        XCTAssertEqual(safety.presenter.shownCount, 1, "one card for the other site")
         let rows = await gateRows(session, containing: "gate redirect")
-        let denied = try XCTUnwrap(rows.first { $0.decision.hasPrefix("denied:") }, "\(rows)")
-        XCTAssertTrue(denied.decision.contains("redirect") && denied.decision.contains("hasn't allowed"), denied.decision)
+        let denied = try XCTUnwrap(rows.first { $0.decision == "asked:deny" }, "\(rows.map(\.decision))")
         XCTAssertEqual(denied.tool, .navigate)
         XCTAssertEqual(denied.action, "gate redirect \(originB)/safety/other")
 

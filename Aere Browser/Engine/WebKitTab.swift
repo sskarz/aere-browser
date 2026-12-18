@@ -122,6 +122,11 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// (M18) The last main-frame address the gate already answered in the policy callback (a server redirect to it is
     /// not asked twice).
     private var lastGatedRedirectURL: URL?
+    /// (2026-12-18, redirects) The method of the last main-frame request the gate saw (a server redirect seen only in
+    /// `didReceiveServerRedirect` after a POST is refused rather than asked), and the card that
+    /// redirect is waiting on (nil once a newer navigation started: a late Allow then loads nothing).
+    private var lastGatedMainFrameMethod: String?
+    private var pendingRedirectAsk: UUID?
     private(set) var formResubmissionsAllowed = 0
     private var recentPopups: [Date] = []
     /// (2026-12-10 round 2) Windows the page opened on its own and the site's answer refused (`PopupBlocker`).
@@ -1417,7 +1422,11 @@ extension WebKitTab: WKNavigationDelegate {
         // go straight on.
         if AgentNavigationHooks.applies(to: self) {
             let request = agentRequest(for: navigationAction)
-            if request.isMainFrame { lastGatedRedirectURL = request.url }
+            if request.isMainFrame {
+                lastGatedRedirectURL = request.url
+                lastGatedMainFrameMethod = request.httpMethod
+                pendingRedirectAsk = nil
+            }
             AgentNavigationHooks.resolve(request, in: self) { [weak self] allowed in
                 guard allowed, let self, !self.isClosed else { return decisionHandler(.cancel) }
                 self.decideNavigationActionPolicy(webView, navigationAction, decisionHandler)
@@ -1792,8 +1801,26 @@ extension WebKitTab: WKNavigationDelegate {
         let request = AgentNavigationRequest(kind: .redirect, url: url, pageURL: state.currentItemURL,
                                              isMainFrame: true, sourceFrame: nil, targetFrame: nil,
                                              navigationType: nil, httpMethod: nil, userInitiated: false)
-        AgentNavigationHooks.resolve(request, in: self) { [weak self, weak webView] allowed in
-            guard !allowed, let self, !self.isClosed else { return }
+        // The hop's own method isn't known here: after a POST (a 307 may repeat it) another site is refused, not asked.
+        let afterPost = lastGatedMainFrameMethod.map { !["GET", "HEAD"].contains($0.uppercased()) } ?? false
+        // (2026-12-18, redirects) A hop to another site asks on a card: WebKit goes on loading meanwhile, so the load
+        // stops while the card is up and starts again at the hop's address on Allow (the grant now covers it).
+        // (Review) The hop is loaded as the page's (not as typed by the person), and only if nothing navigated since.
+        let ask = UUID()
+        var asked = false
+        AgentNavigationHooks.resolve(request, in: self, mayAsk: !afterPost, willAsk: { [weak self, weak webView] in
+            asked = true
+            self?.pendingRedirectAsk = ask
+            webView?.stopLoading()
+        }) { [weak self, weak webView] allowed in
+            guard let self, !self.isClosed else { return }
+            if asked {
+                let current = self.pendingRedirectAsk == ask
+                if current { self.pendingRedirectAsk = nil }
+                if allowed, current, let url, let webView { webView.load(URLRequest(url: url)) } else { self.syncState() }
+                return
+            }
+            guard !allowed else { return }
             webView?.stopLoading()
             self.syncState()
         }
