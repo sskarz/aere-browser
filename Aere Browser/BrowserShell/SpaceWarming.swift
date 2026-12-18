@@ -161,8 +161,8 @@ extension BrowserWindowController {
     /// moment. While the slide runs both Spaces count as shown; a cancelled slide puts it back
     /// (`settleVideoAfterCancelledPush`), a landing pops out what was left behind (`refreshSelection`).
     func returnVideoForPush(showing target: Set<UUID>) {
-        let active = autoPictureInPicture.miniplayer.activeOrPendingItemID
-        spaceWarmingLog.debug("slide return: active=\(active != nil) targeted=\(active.map(target.contains) ?? false) away=\(self.isAwayFromScreen)")
+        let playing = autoPictureInPicture.miniplayer.activeOrPendingItemID
+        spaceWarmingLog.debug("slide return: active=\(playing != nil) targeted=\(playing.map(target.contains) ?? false) away=\(self.isAwayFromScreen)")
         guard !target.isEmpty, !isAwayFromScreen, AereSettings.shared.autoPictureInPicture,
               let active = autoPictureInPicture.miniplayer.activeOrPendingItemID, target.contains(active) else { return }
         videoPushTarget = target

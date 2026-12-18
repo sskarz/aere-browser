@@ -19,9 +19,9 @@
 
 import AppKit
 import os
+import WebKit
 
 private let miniplayerReturnLog = Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "media")
-import WebKit
 
 nonisolated struct MiniplayerMediaState: Equatable, Sendable {
     var isPlaying: Bool = true
@@ -458,10 +458,13 @@ final class MiniplayerController {
         if exitDelay > 0 {
             // (2026-12-17) The panel was just hidden: WebKit takes the video once that is on screen. Ended meanwhile
             // (shown again, torn down): nothing to ask.
-            DispatchQueue.main.asyncAfter(deadline: .now() + exitDelay) { [weak session] in
-                guard let session, !session.isEnded else { return }
-                miniplayerReturnLog.debug("return exit after hide")
-                VideoOnlyPresentation.shared.exit(session)
+            // Counted from the next turn, after this one's commit (no flush mid-claim: it would show a half-built slide).
+            DispatchQueue.main.async { [weak session] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + exitDelay) { [weak session] in
+                    guard let session, !session.isEnded else { return }
+                    miniplayerReturnLog.debug("return exit after hide")
+                    VideoOnlyPresentation.shared.exit(session)
+                }
             }
         } else {
             VideoOnlyPresentation.shared.exit(session)
@@ -576,7 +579,7 @@ final class MiniplayerController {
 
     /// Dismisses an active or pending miniplayer session for `itemID` (e.g. when the tab is displayed again).
     /// `hidesFirst` (2026-12-17, a Space slide's return): the panel goes clear at once and WebKit is asked for the video
-    /// one frame later (`hideSettle`), once the clear panel is on screen, so its hand-over (a black frame in the panel)
+    /// one frame after this turn commits (`hideSettle`), once the clear panel is on screen, so its hand-over (a black frame in the panel)
     /// is never seen; the page still gets its video about as early as without it (a 60 ms fade first left the page
     /// sliding in on WebKit's "playing in picture in picture" placeholder; giving it back in the same turn as the hide
     /// still showed the black frame).
@@ -585,7 +588,6 @@ final class MiniplayerController {
         if hidesFirst, hostedItemID == itemID, videoOnlySession != nil, panel.isVisible {
             panel.endInteraction()
             panel.hideAtOnce()
-            CATransaction.flush()
             hid = true
         }
         miniplayerReturnLog.debug("return hidesFirst=\(hidesFirst) hid=\(hid) alpha=\(self.panel.alphaValue) visible=\(self.panel.isVisible)")
