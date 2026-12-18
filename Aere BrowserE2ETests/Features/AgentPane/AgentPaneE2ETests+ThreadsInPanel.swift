@@ -219,6 +219,15 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(refused.isError, refused.text)
         XCTAssertTrue(refused.text.contains("still working"), refused.text)
         XCTAssertNotEqual(ProjectChatStore.record(key)?.resolved, true)
+        let retried = await projectCall(mcp, "resolve_thread", ["thread": "t1", "stop": true])
+        XCTAssertTrue(retried.isError, "a retry isn't the person's answer: \(retried.text)")
+        XCTAssertNotEqual(ProjectChatStore.record(key)?.resolved, true)
+        // The person answers in the coordinator chat: now stop counts.
+        _ = coordinator.send("Yes, stop it", context: [], contextNames: nil)
+        let wrote = await waitUntil(timeout: 8) { coordinator.personWroteAt != nil }
+        XCTAssertTrue(wrote)
+        let stillBusy = ProjectSpaces.threads(in: space.id).first { $0.projectKey == key }?.phase == .running
+        XCTAssertTrue(stillBusy, "the thread is still at work")
         let stopped = await projectCall(mcp, "resolve_thread", ["thread": "t1", "stop": true])
         XCTAssertFalse(stopped.isError, stopped.text)
         XCTAssertEqual(ProjectChatStore.record(key)?.resolved, true)

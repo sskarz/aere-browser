@@ -273,7 +273,7 @@ enum ProjectMCPTools {
         case "message_thread": return await messageThread(from: chat, in: space, arguments)
         case "read_reports": return readReports(in: space, arguments)
         case "propose_threads": return proposeThreads(from: chat, arguments)
-        case "resolve_thread": return resolveThreadTool(in: space, arguments)
+        case "resolve_thread": return resolveThreadTool(from: chat, in: space, arguments)
         case "ask_coordinator": return await askCoordinator(from: chat, in: space, arguments)
         case ProjectMemoryTool.name: return await ProjectMemoryTool.call(arguments, chat: chat, space: space)
         case askTool: return askPerson(from: chat, arguments)
@@ -500,7 +500,7 @@ enum ProjectMCPTools {
 
     /// (2026-12-18) `resolve_thread`: the coordinator resolves (or reopens) a thread, as the person's Resolve / Reopen
     /// does. A thread at work or waiting on the person is left alone unless `stop` is set (the person asked to end it).
-    private static func resolveThreadTool(in space: UUID, _ arguments: [String: Any]) -> [String: Any] {
+    private static func resolveThreadTool(from coordinator: AgentPaneChat, in space: UUID, _ arguments: [String: Any]) -> [String: Any] {
         guard let id = arguments["thread"] as? String, let found = target(id, in: space) else {
             return error("No such thread. list_threads shows their ids (t1, t2…).")
         }
@@ -524,10 +524,13 @@ enum ProjectMCPTools {
                 || (chat.hasFailed && chat.pendingPermission == nil && !chat.hasMessageWaiting)
             if !idle {
                 // (2026-12-18 play-test) Models read "resolve t3" as leave to stop it, and passed stop at once: stop counts
-                // only after a refusal for that thread, whose words have the coordinator ask the person.
-                let refused = stopRefusals[chat.projectKey].map { Date().timeIntervalSince($0) < stopWindow } ?? false
-                if !stop || !refused {
-                    stopRefusals[chat.projectKey] = Date()
+                // only after a refusal for that thread (its words have the coordinator ask the person) AND the person
+                // writing in the coordinator chat since (review: a plain retry isn't the person's answer).
+                let refusedAt = stopRefusals[chat.projectKey].flatMap { Date().timeIntervalSince($0) < stopWindow ? $0 : nil }
+                let asked = refusedAt.map { refused in coordinator.personWroteAt.map { $0 > refused } ?? false } ?? false
+                if !stop || !asked {
+                    // A repeat with stop doesn't move the refusal on (the person's answer must come after the first one).
+                    if !stop || refusedAt == nil { stopRefusals[chat.projectKey] = Date() }
                     let why = chat.pendingPermission != nil ? "is waiting on the person" : "is still working"
                     return error("\(label) \(why), so it wasn't resolved. Tell the person and ask whether to stop it. Only once "
                                  + "they say to stop it, call again with stop: true.")

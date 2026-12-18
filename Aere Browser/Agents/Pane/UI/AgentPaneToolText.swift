@@ -440,11 +440,13 @@ enum AgentPaneToolText {
         if AgentPanePermissionText.aereTool(call) == ProjectMemoryTool.name { return "memory" }
         // (2026-12-18 play-test) Nor are the project's thread tools ("Used the browser 2 times" for resolve_thread) or
         // artifacts.
-        if let tool = AgentPanePermissionText.aereTool(call) {
-            if ProjectMCPTools.handles(tool) && !ProjectMemoryTidy.chatTools.contains(tool) { return "threads" }
+        let tool = AgentPanePermissionText.aereTool(call)
+        if let tool {
+            if tool == ProjectMCPTools.askTool { return "ask" }
+            if ProjectMCPTools.coordinatorTools.contains(tool) || ProjectMCPTools.threadTools.contains(tool) { return "threads" }
             if ArtifactMCPTools.handles(tool) { return "artifacts" }
         }
-        if AgentPanePermissionText.aereTool(call) != nil || call.title.lowercased().hasPrefix("aere.") { return "aere" }
+        if tool != nil || call.title.lowercased().hasPrefix("aere.") { return "aere" }
         switch call.kind {
         case "execute": return AgentPaneChat.isAereCommand(shellCommand(call.title).lowercased()) ? "aere" : "command"
         case "read": return "read"
@@ -461,6 +463,7 @@ enum AgentPaneToolText {
         switch group {
         case "aere": return "used the browser" + (n == 1 ? "" : " \(n) times")
         case "memory": return "used the project's memory" + (n == 1 ? "" : " \(n) times")
+        case "ask": return "asked you " + many("a question", "questions")
         case "threads": return "worked with the project's threads" + (n == 1 ? "" : " \(n) times")
         case "artifacts": return "worked on artifacts" + (n == 1 ? "" : " \(n) times")
         case "command": return "ran " + many("a command", "commands")
