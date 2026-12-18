@@ -101,6 +101,11 @@ final class AgentGrants {
         if let grant = folderGrant(origin: origin, profileID: session.profileID), grant.level.covers(needed) {
             return AgentCoverage(level: grant.level, scope: .folder)
         }
+        #if AERE_DEV
+        // (Dev only) `--agent-grant-origins=`: read + act for the one pre-approved client, this launch only, in memory.
+        // Callers check hard blocks before asking here (AgentLaunchGrants.swift).
+        if AgentLaunchGrants.covers(origin: origin, agent: session.agent) { return AgentCoverage(level: .act, scope: .session) }
+        #endif
         guard let entries = sessionEntries[session.id]?[origin] else { return nil }
         for scope in Self.memoryScopes {
             guard let entry = entries[scope], entry.level.covers(needed) else { continue }
@@ -155,6 +160,9 @@ final class AgentGrants {
         where entries.values.contains(where: { $0.scope != .task || $0.taskID == session.taskID }) {
             origins.insert(origin)
         }
+        #if AERE_DEV
+        origins.formUnion(AgentLaunchGrants.origins(for: session.agent))
+        #endif
         return origins.filter { !AgentOrigin.isReserved($0) }.sorted()
     }
 
