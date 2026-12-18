@@ -213,6 +213,10 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
 
     func pageURL(of tab: WebKitTab) -> URL? { tab.state.currentItemURL ?? tab.webView?.url }
 
+    /// (Lend a tab, review) The lent tab whose grants count on `tab` (`AgentControlState.lentTabID`; nil on the agent's
+    /// own tabs): only those, never the session's or the profile's "Always" grants.
+    func lentKey(_ tab: WebKitTab?) -> UUID? { tab?.state.agentControl?.lentTabID }
+
     nonisolated static func blocked(_ message: String, next: String? = nil) -> AgentError {
         AgentError(code: .blocked, message: message, nextStep: next)
     }
@@ -236,41 +240,46 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     // MARK: Grants (the only ways in)
 
     /// Records a grant after the user's answer. `once` is not stored: the call that asked is the one it allows.
-    func record(_ answer: AgentGrantAnswer, origin: String, session: any AgentSessionContext) -> AgentGrantScope? {
-        guard case .allow(let answered, let scope) = answer else { return nil }
+    /// `lentTab`: answered on a tab the person lent: kept for that tab only, and never as "Always" (session at most).
+    func record(_ answer: AgentGrantAnswer, origin: String, session: any AgentSessionContext,
+                lentTab: UUID? = nil) -> AgentGrantScope? {
+        guard case .allow(let answered, var scope) = answer else { return nil }
+        if lentTab != nil, scope == .folder { scope = .session }
         // The history and page keys are only ever read (the card's Allow says "act" for sites).
         let level: AgentGrantLevel = AgentOrigin.isReserved(origin) ? .read : answered
-        if scope != .once { grants.add(origin: origin, level: level, scope: scope, session: session) }
+        if scope != .once { grants.add(origin: origin, level: level, scope: scope, session: session, lentTab: lentTab) }
         strictRefreshIfNeeded(session)
         return scope
     }
 
     func strictRefreshIfNeeded(_ session: any AgentSessionContext) {
         guard strict.isEnabled(session.id) else { return }
-        let origins = grants.grantedOrigins(session: session)
+        let origins = grants.strictOrigins(session: session)
         let id = session.id
         Task { @MainActor in await self.strict.refresh(session: id, grantedOrigins: origins) }
     }
 
     func setStrictMode(_ on: Bool, for session: any AgentSessionContext) async {
         await grants.ensureFolderLoaded()
-        await strict.setEnabled(on, session: session, grantedOrigins: grants.grantedOrigins(session: session))
+        await strict.setEnabled(on, session: session, grantedOrigins: grants.strictOrigins(session: session))
     }
 
     func userTyped(_ url: URL, in tab: WebKitTab) {
         guard isEnabled, !tab.profile.isIncognito, let session = session(of: tab),
               AgentHardBlocks.reason(for: url) == nil, let origin = AgentOrigin.string(of: url) else { return }
-        grants.add(origin: origin, level: .read, scope: .session, session: session)
+        // (Lend a tab) Typed in a tab the person lent: kept for that tab, like the read from lending it.
+        grants.add(origin: origin, level: .read, scope: .session, session: session, lentTab: lentKey(tab))
         strictRefreshIfNeeded(session)
         leases[session.id, default: [:]][origin] = Date().addingTimeInterval(Self.leaseSeconds)
         writeAudit(session: session, tool: .navigate, origin: origin, action: "user typed \(AgentAuditText.cleanedURL(url))",
                    decision: "allowed", scope: .session, profileID: session.profileID)
     }
 
+    /// Kept for the lent tab only (`AgentGrants` `lentTab`), never for the session's own tabs.
     func userLent(_ url: URL, in tab: WebKitTab) {
-        guard isEnabled, !tab.profile.isIncognito, let session = session(of: tab),
+        guard isEnabled, !tab.profile.isIncognito, let session = session(of: tab), let lent = lentKey(tab),
               AgentHardBlocks.reason(for: url) == nil, let origin = AgentOrigin.string(of: url) else { return }
-        grants.add(origin: origin, level: .read, scope: .session, session: session)
+        grants.add(origin: origin, level: .read, scope: .session, session: session, lentTab: lent)
         strictRefreshIfNeeded(session)
         writeAudit(session: session, tool: .tabs, origin: origin, action: "user lent a tab on \(AgentAuditText.cleanedURL(url))",
                    decision: "allowed", scope: .session, profileID: session.profileID)
@@ -298,8 +307,10 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     }
 
     /// Makes sure `session` holds `needed` on `origin`, asking with the card when it doesn't. Throws `.notGranted`.
+    /// `lentTab` (`lentKey(tab)`, the call is on a tab the person lent): only that lent tab's grants count, the answer is
+    /// kept for it, and the card offers no "Always allow".
     func ensure(origin: String, needed: AgentGrantLevel, tab: WebKitTab?, session: any AgentSessionContext,
-                tool: AgentTool, leasing: Bool = false) async throws -> AgentAuthorization {
+                tool: AgentTool, leasing: Bool = false, lentTab: UUID? = nil) async throws -> AgentAuthorization {
         // (Review round, #1651) The task this call belongs to: Stop starts a new one, and a call that was waiting (for
         // the folder, behind another call's card, or on its own card) must not raise a card or record a grant for it.
         let task = session.taskID
@@ -309,15 +320,15 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         await grants.ensureFolderLoaded()
         try stillSameTask()
         func satisfied() -> AgentAuthorization? {
-            guard let cover = grants.coverage(origin: origin, needed: needed, session: session) else { return nil }
-            grants.consume(cover, origin: origin, session: session.id)
+            guard let cover = grants.coverage(origin: origin, needed: needed, session: session, lentTab: lentTab) else { return nil }
+            grants.consume(cover, origin: origin, session: session.id, lentTab: lentTab)
             if leasing { setLease(origin, session: session.id) }
             return AgentAuthorization(origin: origin, level: needed, scope: cover.scope)
         }
         if let done = satisfied() { return done }
         // One question per (session, origin, level) at a time: concurrent calls that need the same grant wait for the
         // first answer instead of stacking identical cards (a `once` answer is spent by its call, so the next re-asks).
-        let key = "\(session.id.rawValue)|\(origin)|\(needed.rawValue)"
+        let key = "\(session.id.rawValue)|\(lentTab?.uuidString ?? "")|\(origin)|\(needed.rawValue)"
         while askingKeys.contains(key) {
             await withCheckedContinuation { askWaiters[key, default: []].append($0) }
             if AgentSessionDirectory.session(session.id) == nil {
@@ -338,17 +349,17 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         } else if origin.hasPrefix(AgentOrigin.pagePrefix) {
             questions.append(.userPage(origin: AgentOrigin.pageOrigin(ofKey: origin)))  // read only
         } else {
-            if grants.heldLevel(origin: origin, session: session) == nil { questions.append(.open(origin: origin)) }
+            if grants.heldLevel(origin: origin, session: session, lentTab: lentTab) == nil { questions.append(.open(origin: origin)) }
             if needed == .act { questions.append(.act(origin: origin)) }
         }
         for question in questions {
-            let answer = await presenter.ask(question, tab: tab, session: session)
+            let answer = await presenter.ask(question, tab: tab, session: session, offersAlways: lentTab == nil)
             if session.taskID != task {
                 writeAudit(session: session, tool: tool, origin: origin, action: Self.cardText(question),
                            decision: "asked:\(answer.auditWord)", scope: nil, profileID: session.profileID)
                 throw AgentError.stoppedByUser
             }
-            let scope = record(answer, origin: origin, session: session)
+            let scope = record(answer, origin: origin, session: session, lentTab: lentTab)
             writeAudit(session: session, tool: tool, origin: origin, action: Self.cardText(question),
                        decision: "asked:\(answer.auditWord)", scope: scope, profileID: session.profileID)
             guard case .allow(let level, let given) = answer else { throw notGranted(origin, needed: needed) }
@@ -533,8 +544,9 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     }
 
     func uploadFolders(for tab: AgentTabID) -> [URL] {
-        guard let session = AgentTabLookup.tab(tab)?.state.agentControl?.sessionID else { return [] }
-        return uploadFolderGrants[session] ?? []
+        // (Lend a tab, review) The session's folders are for its own tabs: a tab the person lent gets none.
+        guard let control = AgentTabLookup.tab(tab)?.state.agentControl, !control.isLent else { return [] }
+        return uploadFolderGrants[control.sessionID] ?? []
     }
 
     /// Gives the driver the folders the user granted for uploads (default none: every upload refused). Set before any
@@ -551,9 +563,19 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
 
     func tabWasPaused(_ tab: UUID) { presenter.cancel(tab: tab) }
 
+    /// (Lend a tab, review) The person took `tabID` back from `session` (`AgentSession.takeBack`), or a lent tab closed:
+    /// strict mode's list leaves the tab, and the grants of lent tabs no tab of the session is under any more
+    /// (`lentTabsInUse`) go. Its other per-tab bookkeeping goes with `purgeTabState`.
+    func tabWasReturned(_ tabID: UUID, tab: WebKitTab?, session: AgentSessionID, lentTabsInUse: Set<UUID>) {
+        if let tab { strict.detach(tab, session: session) }
+        mainFrameTargets[tabID] = nil
+        grants.keepLentGrants(only: lentTabsInUse, session: session)
+        if let context = AgentSessionDirectory.session(session) { strictRefreshIfNeeded(context) }
+    }
+
     func readableOrigins(on tab: WebKitTab, session: any AgentSessionContext, including authorization: AgentAuthorization?)
         -> Set<String> {
-        var set = Set(grants.grantedOrigins(session: session)).union(authorizedOrigins[tab.id] ?? [])
+        var set = Set(grants.grantedOrigins(session: session, lentTab: lentKey(tab))).union(authorizedOrigins[tab.id] ?? [])
         if let origin = authorization?.origin { set.insert(origin) }
         return set
     }

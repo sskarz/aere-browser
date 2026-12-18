@@ -31,8 +31,9 @@ extension AgentSafetyE2ETests {
 
     // MARK: Lending
 
-    /// Lending marks the tab as the session's, the driver attaches, the session's `tabs` lists it, the session holds read
-    /// (not act) on its origin for the session and reads it without a card; the tab keeps its window, Space and data.
+    /// Lending marks the tab as the session's (and as lent), the driver attaches, the session's `tabs` lists it, the tab
+    /// holds read (not act) on its origin for the session, kept for that tab only, and the agent reads it without a card;
+    /// the tab keeps its window, Space and data, and still asks before it leaves a page.
     func testLendingATabMarksItAndGrantsReadOnItsOrigin() async throws {
         let fake = realRig()
         let session = try await openAgentSession()
@@ -42,14 +43,20 @@ extension AgentSafetyE2ETests {
 
         try await AgentSessionManager.shared.lend(tab, to: session)
 
-        XCTAssertEqual(tab.state.agentControl, session.controlState)
+        var expected = session.controlState
+        expected.lentTabID = tab.id
+        XCTAssertEqual(tab.state.agentControl, expected)
         XCTAssertTrue(session.isLent(tab.id))
         XCTAssertTrue(session.liveTabs.contains { $0 === tab })
         XCTAssertFalse(session.ownTabIDs.contains(tab.id), "not one of the agent's own tabs")
         XCTAssertTrue(fake.attached.contains(AgentTabID(tab.id)), "the driver attached")
-        let read = safety.grants.coverage(origin: originA, needed: .read, session: session)
+        let read = safety.grants.coverage(origin: originA, needed: .read, session: session, lentTab: tab.id)
         XCTAssertEqual(read?.scope, .session, "read on the page's origin, for the session")
-        XCTAssertNil(safety.grants.coverage(origin: originA, needed: .act, session: session), "acting still asks")
+        XCTAssertNil(safety.grants.coverage(origin: originA, needed: .act, session: session, lentTab: tab.id), "acting still asks")
+        XCTAssertNil(safety.grants.coverage(origin: originA, needed: .read, session: session),
+                     "kept for the lent tab, never one of the session's own grants")
+        XCTAssertFalse(tab.isAgentsOwnTab)
+        XCTAssertEqual(LeavePageGate.tabsThatMayAsk([tab]).count, 1, "the person's page still asks before it goes")
 
         // Where it is and whose data it uses: unchanged.
         XCTAssertTrue(try workspace.items[tab.id] === item)
@@ -87,6 +94,7 @@ extension AgentSafetyE2ETests {
         let checkout = try await personsTab("/checkout")
         await expectLendRefused(checkout, to: session, .blocked)
         XCTAssertNil(safety.grants.coverage(origin: originA, needed: .read, session: session))
+        XCTAssertFalse(safety.grants.holdsLentGrants(checkout.id, session: session.id))
 
         // An ended session.
         let plain = try await personsTab("/safety/a-other")
@@ -124,8 +132,9 @@ extension AgentSafetyE2ETests {
     // MARK: Giving it back
 
     /// The session ends: the lent tab goes back to the person, open and unmarked, while an agent's own tab of a pane
-    /// chat (Agent profile data in the person's sidebar) closes with it as before.
-    func testEndingTheSessionGivesALentTabBackOpen() async throws {
+    /// chat (Agent profile data in the person's sidebar) closes with it as before. (Review) `closeEndedAgentTabs` closes
+    /// any tab of the list whose row carries a data profile; the lent tab's row is given the own tab's here, so only
+    /// leaving lent tabs out of that list (`end()`) keeps it open. The grants kept for it go with the session.
         let fake = realRig()
         let browser = try self.browser
         let handle = try await AgentSessionManager.shared.openSession(for: .test("Pane Agent"), homeWindow: browser)
@@ -136,6 +145,10 @@ extension AgentSafetyE2ETests {
         let tab = try await personsTab()
         try await AgentSessionManager.shared.lend(tab, to: session)
         XCTAssertEqual(Set(session.liveTabs.map(\.id)), [own.id, tab.id])
+        let lentItem = try XCTUnwrap(try workspace.items[tab.id])
+        lentItem.dataProfileID = try XCTUnwrap(try workspace.items[own.id]?.dataProfileID)
+        defer { lentItem.dataProfileID = nil }
+        XCTAssertTrue(safety.grants.holdsLentGrants(tab.id, session: session.id))
 
         AgentSessionManager.shared.closeSession(session.id)
 
@@ -146,6 +159,7 @@ extension AgentSafetyE2ETests {
         XCTAssertNil(tab.state.agentControl, "unmarked")
         XCTAssertNil(tab.state.agentAwakeUntil)
         XCTAssertTrue(session.lentTabIDs.isEmpty)
+        XCTAssertFalse(safety.grants.holdsLentGrants(tab.id, session: session.id), "its grants ended with the session")
         let detached = await waitUntil(timeout: 3) { fake.detached.contains(AgentTabID(tab.id)) }
         XCTAssertTrue(detached, "the driver let it go")
         XCTAssertEqual(tab.state.title, "Safety Home", "the page is untouched")
@@ -211,6 +225,156 @@ extension AgentSafetyE2ETests {
         // The session goes on with its own tab; ending it later leaves the taken-back tab alone.
         AgentSessionManager.shared.closeSession(session.id)
         XCTAssertFalse(tab.isClosed)
+    }
+
+    /// (Review) Take back drops the grants kept for the tab (the read from lending it included) and takes strict mode's
+    /// list off it; the session never held them itself.
+    func testTakingATabBackDropsItsGrantsAndStrictList() async throws {
+        _ = realRig()
+        let session = try await openAgentSession()
+        await AgentSafety.setStrictMode(true, for: session.id)
+        let tab = try await personsTab()
+        try await AgentSessionManager.shared.lend(tab, to: session)
+        XCTAssertNotNil(safety.grants.coverage(origin: originA, needed: .read, session: session, lentTab: tab.id))
+        XCTAssertNil(safety.grants.coverage(origin: originA, needed: .read, session: session))
+        XCTAssertTrue(safety.grants.strictOrigins(session: session).contains(originA), "strict mode lets the lent tab's origin through")
+        let attached = await waitUntil(timeout: 5) { self.safety.strict.isAttached(tab, session: session.id) }
+        XCTAssertTrue(attached, "strict mode's list is on the lent tab")
+
+        XCTAssertTrue(session.takeBack(tab.id))
+
+        XCTAssertFalse(safety.grants.holdsLentGrants(tab.id, session: session.id))
+        XCTAssertNil(safety.grants.coverage(origin: originA, needed: .read, session: session, lentTab: tab.id))
+        XCTAssertNil(safety.grants.coverage(origin: originA, needed: .read, session: session), "nor does the session hold it")
+        XCTAssertFalse(safety.grants.strictOrigins(session: session).contains(originA))
+        XCTAssertFalse(safety.strict.isAttached(tab, session: session.id), "strict mode's list is off the returned tab")
+        try await settle()  // the recompile after the take back doesn't put it back
+        XCTAssertFalse(safety.strict.isAttached(tab, session: session.id))
+    }
+
+    /// (Review) What the session holds from its own tabs (act on the same site, a profile's "Always") doesn't count on a
+    /// tab the person lent: acting there still raises the card, which offers no "Always allow", and an "Always" answered
+    /// there is kept for that tab for the session, never saved for the profile.
+    func testTheSessionsOwnGrantsDontCoverALentTab() async throws {
+        _ = realRig()
+        let session = try await openAgentSession()
+        let own = try await formTab(session)  // act on A for the session, from its own tab
+        XCTAssertNotNil(safety.grants.coverage(origin: originA, needed: .act, session: session))
+        let tab = try await personsTab("/agents/form")
+        try await AgentSessionManager.shared.lend(tab, to: session)
+
+        var click = agentStep(.click, ref: "b1")
+        click.tab = AgentTabID(tab.id)
+        let task = performTask(session, click)
+        let card = try await waitForCard()
+        XCTAssertEqual(card.question, .act(origin: originA), "acting on the lent tab asks, whatever the session holds")
+        let window = try XCTUnwrap(card.window)
+        XCTAssertTrue(driver.findViews(identifier: "aere.agentGrant.always", in: window).isEmpty, "no Always allow")
+        XCTAssertFalse(driver.findViews(identifier: "aere.agentGrant.allow", in: window).isEmpty)
+        try await answerCard("aere.agentGrant.act", scope: "always")
+        _ = try await task.value
+        let clicked = await waitUntil(timeout: 3) { tab.state.title == "clicked" }
+        XCTAssertTrue(clicked)
+        XCTAssertEqual(safety.grants.coverage(origin: originA, needed: .act, session: session, lentTab: tab.id)?.scope, .session,
+                       "kept for the lent tab, for the session")
+        XCTAssertNil(safety.grants.folderGrant(origin: originA, profileID: session.profileID), "no Always grant saved")
+        XCTAssertNil(safety.grants.folderGrant(origin: originA, profileID: tab.profile.id))
+        XCTAssertEqual(own.state.title, "Agent Form", "the agent's own tab is untouched")
+
+        // A profile's Always grant doesn't count there either; nor do run or the session's upload folders.
+        grantDirectly(originA, .act, scope: .folder, to: session)
+        let profileID = session.profileID
+        defer { AgentSafety.shared?.grants.removeFolderGrant(origin: originA, profileID: profileID) }
+        XCTAssertNotNil(safety.grants.coverage(origin: originA, needed: .act, session: session))
+        XCTAssertEqual(safety.grants.coverage(origin: originA, needed: .act, session: session, lentTab: tab.id)?.scope, .session)
+        XCTAssertNil(safety.grants.coverage(origin: originB, needed: .read, session: session, lentTab: tab.id))
+        AgentSafety.setRunAllowed(true, for: session.id)
+        var run = agentStep(.run)
+        run.js = "1"
+        run.tab = AgentTabID(tab.id)
+        await expectAgentError(.blocked) { _ = try await session.perform(run) }
+        let folder = FileManager.default.temporaryDirectory
+        XCTAssertTrue(AgentSafety.grantUploadFolder(folder, for: session.id))
+        XCTAssertTrue(safety.uploadFolders(for: AgentTabID(tab.id)).isEmpty)
+        XCTAssertFalse(safety.uploadFolders(for: AgentTabID(own.id)).isEmpty)
+    }
+
+    /// (Review) A call waiting on the card of a lent tab ends as `.noSuchTab` when the person takes the tab back.
+    func testTakingATabBackEndsTheCallWaitingOnItsCard() async throws {
+        _ = realRig()
+        let session = try await openAgentSession()
+        let tab = try await personsTab("/agents/form")
+        try await AgentSessionManager.shared.lend(tab, to: session)
+        var click = agentStep(.click, ref: "b1")
+        click.tab = AgentTabID(tab.id)
+        let task = performTask(session, click)
+        _ = try await waitForCard()
+        XCTAssertTrue(session.takeBack(tab.id))
+        await expectFailure(task, .noSuchTab)
+        let gone = await cardIsGone()
+        XCTAssertTrue(gone, "its card went")
+        XCTAssertNotEqual(tab.state.title, "clicked")
+    }
+
+    /// (Review) A pop-up a lent tab's page opens runs on the person's data too: it is lent with it (its own "Take This
+    /// Tab Back", never one of the agent's own tabs) and goes back, open, when the person takes the tab back.
+    func testAPopupFromALentTabIsLentAndGoesBackWithIt() async throws {
+        _ = realRig()
+        let browser = try self.browser
+        let session = try await openAgentSession()
+        let tab = try await personsTab("/agents/form")
+        try await AgentSessionManager.shared.lend(tab, to: session)
+
+        let clicked = try await clickElement("#pop", in: try XCTUnwrap(tab.webView))
+        XCTAssertTrue(clicked)
+        let joined = await waitUntil(timeout: 8) { session.liveTabs.count == 2 }
+        XCTAssertTrue(joined, "a pop-up to the lent tab's own site opens and joins the session")
+        let child = try XCTUnwrap(session.liveTabs.first { $0 !== tab })
+        XCTAssertTrue(session.isLent(child.id), "lent with the tab that opened it")
+        XCTAssertEqual(child.state.agentControl?.lentTabID, tab.id, "under the lent tab's grants")
+        XCTAssertFalse(session.ownTabIDs.contains(child.id))
+        XCTAssertNil(try workspace.items[child.id]?.dataProfileID, "the person's data, like the tab that opened it")
+        XCTAssertTrue(menuIdentifiers(for: .item(child.id), in: browser).contains("aere.menu.takeTabBack"))
+
+        XCTAssertTrue(session.takeBack(tab.id))
+        XCTAssertNil(tab.state.agentControl)
+        XCTAssertNil(child.state.agentControl, "the pop-up went back with it")
+        XCTAssertFalse(child.isClosed, "open")
+        XCTAssertNotNil(try workspace.items[child.id])
+        XCTAssertTrue(session.tabIDs.isEmpty)
+        XCTAssertTrue(session.lentTabIDs.isEmpty)
+        XCTAssertFalse(safety.grants.holdsLentGrants(tab.id, session: session.id))
+    }
+
+    /// (Review) A call with no tab never takes the person's lent tab while the session has a tab of its own, and
+    /// `navigate` with no tab opens the session's own tab rather than taking the lent page elsewhere.
+    func testNavigateWithNoTabNeverTakesTheLentTab() async throws {
+        _ = realRig()
+        let session = try await openAgentSession()
+        let tab = try await personsTab()
+        try await AgentSessionManager.shared.lend(tab, to: session)
+
+        // With only the lent tab, a read with no tab reads it.
+        guard case .snapshot(let lentPage) = try await session.perform(agentStep(.read)) else { return XCTFail("a snapshot") }
+        XCTAssertTrue(lentPage.text.contains("Safety Home"))
+
+        grantDirectly(originA, .read, to: session)  // the session may open A in its own tabs
+        _ = try await session.navigate(urlA("/safety/a-other").absoluteString, tab: nil, newTab: false)
+        XCTAssertEqual(tab.state.title, "Safety Home", "the person's page stayed where it was")
+        XCTAssertEqual(tab.state.currentItemURL, urlA("/safety/home"))
+        let ownID = try XCTUnwrap(session.ownTabIDs.first, "the session opened a tab of its own")
+        XCTAssertNotEqual(ownID, tab.id)
+        let own = try XCTUnwrap(session.liveTabs.first { $0.id == ownID })
+        let loaded = await waitUntil(timeout: 8) { own.state.title == "Safety A Other" }
+        XCTAssertTrue(loaded)
+
+        // Now a call with no tab uses the session's own tab; a second navigate with no tab goes there too.
+        guard case .snapshot(let ownPage) = try await session.perform(agentStep(.read)) else { return XCTFail("a snapshot") }
+        XCTAssertTrue(ownPage.text.contains("Safety A Other"))
+        _ = try await session.navigate(urlA("/safety/home").absoluteString, tab: nil, newTab: false)
+        XCTAssertEqual(session.ownTabIDs, [ownID], "no other tab opened")
+        XCTAssertEqual(session.liveTabs.count, 2)
+        XCTAssertEqual(tab.state.currentItemURL, urlA("/safety/home"))
     }
 
     // MARK: The sidebar's menu

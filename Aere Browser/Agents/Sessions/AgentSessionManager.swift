@@ -285,7 +285,9 @@ final class AgentSessionManager: AgentSessionProviding {
         guard let driver = AgentServices.shared.driver else {
             throw AgentError.make(.unsupported, "This build of Aere can't drive pages yet.")
         }
-        tab.state.agentControl = session.controlState
+        var control = session.controlState
+        control.lentTabID = tab.id  // (Review) only this tab's own grants count on it; it still asks before it leaves a page
+        tab.state.agentControl = control
         session.adoptLent(tab)
         AgentSafety.wireDriver(driver)  // the upload folders are set before the first attach
         do {
@@ -300,13 +302,24 @@ final class AgentSessionManager: AgentSessionProviding {
             throw AgentError.make(.noSession, "The session ended before it could use the tab.")
         }
         if let url { AgentSafety.userLent(url, in: tab) }
-        // The tab may sit behind other windows or in a background Space: WebKit mustn't treat its page as hidden.
+        // A hibernated tab comes back first (as `openAgentTab` wakes a new one); it may sit behind other windows or in a
+        // background Space: WebKit mustn't treat its page as hidden.
+        tab.wake()
         if let webView = tab.webView { WebKitTab.ignoreWindowOcclusion(webView) }
     }
 
     func tabDidOpenChild(parent: WebKitTab, child: WebKitTab) {
         guard let state = parent.state.agentControl, let session = sessions[state.sessionID] else { return }
-        session.adopt(child)
+        if let lent = state.lentTabID {
+            // (Lend a tab, review) A page of a tab the person lent opened it: it runs on the person's data too, so it is
+            // lent with it (that lent tab's grants, never closed with the session) and goes back with it on take back
+            // (`AgentSession.takeBack`). `WebKitTab.inheritAgentControl` copied the parent's state; the lent tab is named
+            // here again in case it didn't.
+            child.state.agentControl?.lentTabID = lent
+            session.adoptLent(child)
+        } else {
+            session.adopt(child)
+        }
         if let driver = AgentServices.shared.driver {
             AgentSafety.wireDriver(driver)
             Task { @MainActor in try? await driver.attach(AgentTabID(child.id)) }

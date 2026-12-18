@@ -471,20 +471,50 @@ person's consent for it. Code: `AgentSessionManager.lend(_:to:)`, `lendRefusal(f
   with Agents off, on a tab an agent already uses (its own or one lent to it), on a folder, note or Sketchbook, or on a page
   agents may never open (not http(s), or hard-blocked). Identifiers: `aere.menu.lendTab`, `aere.menu.lendTab.<n>`,
   `aere.menu.lendTab.none`, `aere.menu.takeTabBack`. A refusal shows as a page notice and leaves the tab alone.
-- **Handing it over** follows `openAgentTab`'s steps for a new tab: `agentControl` set, `adoptLent` (noted as lent, then
-  `adopt`), `AgentSafety.wireDriver`, `driver.attach` (a failed attach takes the tab back at once), then
-  `WebKitTab.ignoreWindowOcclusion`. The tab keeps its window, Space, folder and its own website data; nothing moves it to
-  the Agents Space or under a project's thread (`ProjectSpaces` uses `AgentSession.ownTabIDs`, which leaves lent tabs out).
+- **Handing it over** follows `openAgentTab`'s steps for a new tab: `agentControl` set (with `lentTabID` = the tab's own
+  id), `adoptLent` (noted as lent, then `adopt`), `AgentSafety.wireDriver`, `driver.attach` (a failed attach takes the tab
+  back at once), then `tab.wake()` and `WebKitTab.ignoreWindowOcclusion`. The tab keeps its window, Space, folder and its
+  own website data; nothing moves it to the Agents Space or under a project's thread (`ProjectSpaces` uses
+  `AgentSession.ownTabIDs`, which leaves lent tabs out).
   `lend` refuses private tabs, a tab with `agentControl` already set, hard-blocked or non-web pages, an ended session and
   Agents off.
-- **What the agent may do.** The session gets **read** on the tab's current origin for the session (`AgentSafety.userLent`,
-  the same grant and audit row as typing an address in an agent tab, `userTyped`). Acting still asks the usual Allow card.
-  The agent finds the tab with `tabs` (it lists every live tab of the session); no prompt or instruction is added.
+- **What the agent may do.** The tab gets **read** on its current origin for the session (`AgentSafety.userLent`, the
+  same audit row as typing an address in an agent tab, `userTyped`). Acting still asks the usual Allow card. The agent
+  finds the tab with `tabs` (it lists every live tab of the session); no prompt or instruction is added.
+- **Grants are kept per lent tab (review, 2026-12-18).** A lent tab runs on the person's own, signed-in data, so the
+  grants the session already holds must not reach it. `AgentControlState.lentTabID` marks a lent tab (and the tabs its
+  pages open, below); `AgentSafety.lentKey(tab)` reads it, and `ensure`, `authorize`, `authorizeNavigation`, the gate
+  (`decide`, `askForNavigation`, `carryGrant`), `readableOrigins` and `userTyped` pass it to `AgentGrants` as `lentTab`.
+  On such a tab ONLY the grants kept for it count (`AgentGrants.lentEntries`, per session and lent tab): the read from
+  lending it, an address the person typed there and the cards answered there. The session's own memory grants and the
+  profile's "Always" grants never apply, so acting there asks even when the session may act on the same site in its own
+  tabs. Cards about a lent tab show no **Always allow** (`AgentGrantCardView(offersAlways:)`), and an "Always" answer that
+  reaches `record` anyway is kept as a session grant for that tab, never stored for a profile. `run` is refused on a lent
+  tab whatever the session's setting, and the session's upload folders don't apply there (`uploadFolders(for:)`).
+  Strict mode's list (one per session) lets the session's and its lent tabs' origins through (`AgentGrants.strictOrigins`).
+- **Pop-ups from a lent tab.** A tab a lent tab's page opens runs on the same data, so `AgentSessionManager.tabDidOpenChild`
+  adopts it as lent too (`adoptLent`; its `lentTabID` is the lent tab's, copied by `WebKitTab.inheritAgentControl`): it
+  shares that tab's grants, is never one of `ownTabIDs`, is never closed with the session, and has its own **Take This Tab
+  Back**.
+- **A call with no tab.** `resolveTab(nil)` uses the session's newest own tab, and a lent tab only when the session has none.
+  `navigate` with no tab never loads a lent tab: with no own tab it opens a new agent tab, so the person's page is never
+  taken elsewhere unless the agent names the tab.
+- **The person's protections stay.** A lent tab still asks "Leave this page?" (beforeunload) when the person closes it,
+  closes its window or quits, and when a navigation would leave a page they typed in: `WebKitTab+BeforeUnload.swift` and
+  `LeavePageGate.tabsThatMayAsk` skip only the agent's own tabs (`WebKitTab.isAgentsOwnTab`).
 - **Getting it back.** Take over / Give back and Stop work as on any agent tab (Stop pauses it; it stays open). **Take This
-  Tab Back** in the tab's menu calls `AgentSession.takeBack`: calls waiting on the tab end (`.noSuchTab`), its grant cards
-  go, `agentControl` and `agentAwakeUntil` are cleared, the input host lets its web view go, the driver detaches, and the tab
-  stays open where it is; the agent's next call on it is `.noSuchTab`. When the session ends (`AgentSession.end()`), a lent
-  tab is unmarked like the others but is **never** in the list `BrowserWindowController.closeEndedAgentTabs` closes, even for
-  a pane chat's session; the person keeps it, open.
-- **Left as is.** The read grant stays with the session after a take back (as a typed address's does). A pop-up the agent
-  opens from a lent tab is an ordinary tab of the session (it uses the lent tab's data, so it is never closed with a chat).
+  Tab Back** in the tab's menu calls `AgentSession.takeBack`: calls waiting on the tab end (`.noSuchTab`, also one waiting
+  on its card, `ifStopped`), its grant cards go, `agentControl` and `agentAwakeUntil` are cleared, the input host lets its
+  web view go, the driver detaches, strict mode's list comes off it (`AgentStrictMode.detach(_:session:)` through
+  `AgentSafety.tabWasReturned`), and the tab stays open where it is; the agent's next call on it is `.noSuchTab`. The tabs
+  its pages opened go back with it, open. The grants kept for it go once no tab is under them (also when a lent tab
+  closes). When the session ends (`AgentSession.end()`), a lent tab is unmarked like the others but is **never** in the
+  list `BrowserWindowController.closeEndedAgentTabs` closes, even for a pane chat's session; the person keeps it, open.
+  The session's end drops every grant kept for its lent tabs (`AgentGrants.sessionDidEnd`).
+- **Left as is.** A lease (`leases`, the 30 s pass a navigation the session was allowed gives the load and its same-origin
+  hops) stays per session and origin, read only, as before.
+- **Tests** (`AgentSafetyE2ETests+LendTab.swift`, review): the session's own act and a profile's "Always" don't cover a lent
+  tab (the card shows, without Always, and its answer is kept for the tab only), `run` and upload folders are refused there;
+  a pop-up from a lent tab is lent and goes back with it; take back drops the tab's grants and strict list and ends a call
+  waiting on its card as `.noSuchTab`; `navigate` / a call with no tab never take the lent tab while the session has its own;
+  ending a pane chat's session keeps a lent tab open even when its row has the shape `closeEndedAgentTabs` closes.

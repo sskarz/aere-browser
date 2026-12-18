@@ -31,7 +31,8 @@ extension AgentSafety {
         if let reason = AgentHardBlocks.reason(for: url) { throw Self.blocked(reason) }
         guard let origin = AgentOrigin.string(of: url) else { return .notNeeded }  // about:blank
         if let tab { strict.attach(tab, session: session.id) }
-        return try await ensure(origin: origin, needed: .read, tab: tab, session: session, tool: .navigate, leasing: true)
+        return try await ensure(origin: origin, needed: .read, tab: tab, session: session, tool: .navigate, leasing: true,
+                                lentTab: lentKey(tab))
     }
 
     func authorize(_ step: AgentStep, on tab: WebKitTab, session: any AgentSessionContext) async throws -> AgentAuthorization {
@@ -49,6 +50,12 @@ extension AgentSafety {
             break
         }
         guard let needed = Self.neededLevel(for: step.tool) else { return .notNeeded }
+        // (Lend a tab, review) Only that lent tab's grants count on a tab the person lent (`lentKey`).
+        let lent = lentKey(tab)
+        if step.tool == .run, lent != nil {
+            throw Self.blocked("run is never allowed on a tab the user lent: it is their own page and data.",
+                               next: "Use click, type or fill instead.")
+        }
         if step.tool == .run, !runAllowed.contains(session.id) {
             throw Self.blocked("run is off for this session; the user can allow it in Settings > Agents.",
                                next: "Use click, type or fill instead, or ask the user to allow run in Settings > Agents.")
@@ -125,9 +132,11 @@ extension AgentSafety {
         }
 
         // Grants: the page's origin, then each frame's.
-        var authorization = try await ensure(origin: pageOrigin!, needed: needed, tab: tab, session: session, tool: step.tool)
+        var authorization = try await ensure(origin: pageOrigin!, needed: needed, tab: tab, session: session, tool: step.tool,
+                                             lentTab: lent)
         for (frame, level) in frameChecks.sorted(by: { $0.key < $1.key }) {
-            authorization = try await ensure(origin: frame, needed: level, tab: tab, session: session, tool: step.tool)
+            authorization = try await ensure(origin: frame, needed: level, tab: tab, session: session, tool: step.tool,
+                                             lentTab: lent)
         }
         authorizedOrigins[tab.id] = Set([pageOrigin!] + frameChecks.keys)
         return authorization
@@ -189,6 +198,7 @@ extension AgentSafety {
         guard let session = session(of: tab) else { return deny("no agent session behind this tab") }
         guard !tab.profile.isIncognito else { return deny("private windows are never driven by agents") }
         if request.kind == .externalScheme { return deny("opening other apps is never allowed") }
+        let lent = lentKey(tab)  // (Lend a tab) a tab the person lent: only its own grants count
         guard let url = request.url else { return deny("no address") }
         if let reason = AgentHardBlocks.reason(for: url, isSubframe: !request.isMainFrame) { return deny(reason) }
 
@@ -199,13 +209,14 @@ extension AgentSafety {
             return request.kind == .popup ? deny("a pop-up with no address isn't allowed") : allow(nil)
         }
         if post {
-            if let cover = grants.coverage(origin: origin, needed: .act, session: session) {
-                grants.consume(cover, origin: origin, session: session.id)
+            if let cover = grants.coverage(origin: origin, needed: .act, session: session, lentTab: lent) {
+                grants.consume(cover, origin: origin, session: session.id, lentTab: lent)
                 return allow(cover.scope)
             }
             // A site the agent holds no grant on at all can't be asked about from a form (nothing the user chose put it
             // there); a site it may read can be asked for act, except from a redirect or pop-up (no card there).
-            guard grants.heldLevel(origin: origin, session: session) == .read, request.kind != .popup, request.kind != .redirect else {
+            guard grants.heldLevel(origin: origin, session: session, lentTab: lent) == .read, request.kind != .popup,
+                  request.kind != .redirect else {
                 return deny("a form POST to \(AgentOrigin.display(origin)) needs act there, which the user hasn't allowed")
             }
             return .askUser(reason: "a form wants to send data to \(AgentOrigin.display(origin))")
@@ -214,8 +225,8 @@ extension AgentSafety {
         if request.kind == .download { return .askUser(reason: "download from \(AgentOrigin.display(origin))") }
         if !request.isMainFrame && request.kind != .popup { return allow(nil) }
 
-        if let cover = grants.coverage(origin: origin, needed: .read, session: session) {
-            grants.consume(cover, origin: origin, session: session.id)
+        if let cover = grants.coverage(origin: origin, needed: .read, session: session, lentTab: lent) {
+            grants.consume(cover, origin: origin, session: session.id, lentTab: lent)
             return allow(cover.scope)
         }
         if hasLease(origin, session: session.id) { return allow(nil) }
@@ -224,7 +235,7 @@ extension AgentSafety {
             // (2026-12-18, Sanskar's call) A hop within the site the tab was let go to (iana.org → www.iana.org, never
             // https → http) is covered by that grant, which the new origin gets too; any other site asks on a card.
             if let source = mainFrameTargets[tab.id], Self.redirectStaysOnSite(from: source, to: origin),
-               let carried = carryGrant(from: source, to: origin, session: session) {
+               let carried = carryGrant(from: source, to: origin, session: session, lentTab: lent) {
                 return allow(carried.scope, note: "allowed:same site as \(AgentOrigin.display(source))")
             }
             return .askUser(reason: "the page redirects to \(AgentOrigin.display(origin)), which isn't allowed yet")
@@ -284,17 +295,18 @@ extension AgentSafety {
     /// person didn't make (only Aere's own UI does). (Security audit SEC-G1) The full level is carried only to the same
     /// host apart from "www."; a sibling host on the site (www.google.com → mail.google.com) gets read at most, so act
     /// there still asks on a card.
-    func carryGrant(from source: String, to target: String, session: any AgentSessionContext)
+    /// (Lend a tab) `lentTab`: the redirect is in a tab the person lent: that tab's grants are carried, and kept for it.
+    func carryGrant(from source: String, to target: String, session: any AgentSessionContext, lentTab: UUID? = nil)
         -> (level: AgentGrantLevel, scope: AgentGrantScope?)? {
-        if let held = grants.heldLevel(origin: source, session: session),
-           let cover = grants.coverage(origin: source, needed: held, session: session), cover.scope != .once {
+        if let held = grants.heldLevel(origin: source, session: session, lentTab: lentTab),
+           let cover = grants.coverage(origin: source, needed: held, session: session, lentTab: lentTab), cover.scope != .once {
             let scope: AgentGrantScope = cover.scope == .folder ? .session : cover.scope
             let level: AgentGrantLevel = Self.redirectKeepsHost(from: source, to: target) ? held : .read
-            _ = record(.allow(level: level, scope: scope), origin: target, session: session)
+            _ = record(.allow(level: level, scope: scope), origin: target, session: session, lentTab: lentTab)
             return (level, scope)
         }
         if hasLease(source, session: session.id) {
-            _ = record(.allow(level: .read, scope: .once), origin: target, session: session)
+            _ = record(.allow(level: .read, scope: .once), origin: target, session: session, lentTab: lentTab)
             setLease(target, session: session.id)
             return (.read, nil)
         }
@@ -330,8 +342,9 @@ extension AgentSafety {
         let needed: AgentGrantLevel = post ? .act : .read
         // (2026-12-18, card waits) Only a question about the tab's own page holds the agent's call (an action waits for it).
         let holdsCall = request.isMainFrame && [.navigation, .redirect, .formSubmission].contains(request.kind)
+        let lent = lentKey(tab)  // (Lend a tab) answered for that lent tab only, and never "Always"
         presenter.enqueue(question, tab: tab, session: session.id, agent: session.agent.displayName,
-                          holdsCall: holdsCall) { [weak self] answer in
+                          holdsCall: holdsCall, offersAlways: lent == nil) { [weak self] answer in
             guard let self else { return completion(false) }
             var note = GateNote(decision: "allowed", asked: answer.auditWord)
             switch answer {
@@ -343,8 +356,7 @@ extension AgentSafety {
                 if case .download = question {
                     note.scope = .once
                 } else {
-                    note.scope = scope
-                    _ = self.record(answer, origin: origin, session: session)
+                    note.scope = self.record(answer, origin: origin, session: session, lentTab: lent) ?? scope
                     if scope == .once { self.setLease(origin, session: session.id) }
                 }
                 let covers = level.covers(needed)

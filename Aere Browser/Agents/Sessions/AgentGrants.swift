@@ -36,6 +36,12 @@ final class AgentGrants {
     /// Per session and origin, one entry per scope (`once` / `task` / `session`): a narrower grant never replaces a
     /// broader one (review round, #1687: a task act grant used to wipe a held session read grant).
     private var sessionEntries: [AgentSessionID: [String: [AgentGrantScope: Entry]]] = [:]
+    /// (Lend a tab, review) Grants on a tab the person lent, per session and lent tab (`AgentControlState.lentTabID`: the
+    /// lent tab and the tabs its pages opened share them). Such a tab runs on the person's own, signed-in data, so on it
+    /// ONLY these count: the read from lending it and the cards answered on it. The session's own grants and the
+    /// profile's "Always" grants never apply there, and nothing answered there is stored as "Always" (session at most).
+    /// They go when the person takes the tab back or the session ends.
+    private var lentEntries: [AgentSessionID: [UUID: [String: [AgentGrantScope: Entry]]]] = [:]
     /// Strongest source first.
     private static let memoryScopes: [AgentGrantScope] = [.session, .task, .once]
     private var folder: [UUID: [String: AgentStoredGrant]] = [:]
@@ -97,37 +103,59 @@ final class AgentGrants {
     // MARK: Checking and making
 
     /// The grant covering `needed` on `origin` for this session, strongest source first (folder, session, task, once).
-    func coverage(origin: String, needed: AgentGrantLevel, session: any AgentSessionContext) -> AgentCoverage? {
+    /// `lentTab`: the call is on a tab the person lent (`AgentControlState.lentTabID`): only that tab's grants count.
+    func coverage(origin: String, needed: AgentGrantLevel, session: any AgentSessionContext,
+                  lentTab: UUID? = nil) -> AgentCoverage? {
+        if let lentTab {
+            return Self.covering(lentEntries[session.id]?[lentTab]?[origin], needed: needed, taskID: session.taskID)
+        }
         if let grant = folderGrant(origin: origin, profileID: session.profileID), grant.level.covers(needed) {
             return AgentCoverage(level: grant.level, scope: .folder)
         }
-        guard let entries = sessionEntries[session.id]?[origin] else { return nil }
-        for scope in Self.memoryScopes {
+        return Self.covering(sessionEntries[session.id]?[origin], needed: needed, taskID: session.taskID)
+    }
+
+    private static func covering(_ entries: [AgentGrantScope: Entry]?, needed: AgentGrantLevel, taskID: UUID) -> AgentCoverage? {
+        guard let entries else { return nil }
+        for scope in memoryScopes {
             guard let entry = entries[scope], entry.level.covers(needed) else { continue }
-            if entry.scope == .task, entry.taskID != session.taskID { continue }
+            if entry.scope == .task, entry.taskID != taskID { continue }
             return AgentCoverage(level: entry.level, scope: entry.scope)
         }
         return nil
     }
 
     /// The level held at all (for Settings and the card: read before act).
-    func heldLevel(origin: String, session: any AgentSessionContext) -> AgentGrantLevel? {
-        if coverage(origin: origin, needed: .act, session: session) != nil { return .act }
-        if coverage(origin: origin, needed: .read, session: session) != nil { return .read }
+    func heldLevel(origin: String, session: any AgentSessionContext, lentTab: UUID? = nil) -> AgentGrantLevel? {
+        if coverage(origin: origin, needed: .act, session: session, lentTab: lentTab) != nil { return .act }
+        if coverage(origin: origin, needed: .read, session: session, lentTab: lentTab) != nil { return .read }
         return nil
     }
 
     /// A `once` grant is consumed by the first call it allows.
-    func consume(_ coverage: AgentCoverage, origin: String, session: AgentSessionID) {
+    func consume(_ coverage: AgentCoverage, origin: String, session: AgentSessionID, lentTab: UUID? = nil) {
         guard coverage.scope == .once else { return }
+        if let lentTab {
+            lentEntries[session]?[lentTab]?[origin]?[.once] = nil
+            if lentEntries[session]?[lentTab]?[origin]?.isEmpty == true { lentEntries[session]?[lentTab]?[origin] = nil }
+            return
+        }
         sessionEntries[session]?[origin]?[.once] = nil
         if sessionEntries[session]?[origin]?.isEmpty == true { sessionEntries[session]?[origin] = nil }
     }
 
     /// Records a grant the user gave (the card's answer or the typed address). Never widened silently: a held `act`
-    /// stays `act` when a `read` arrives.
+    /// stays `act` when a `read` arrives. `lentTab`: given on a tab the person lent, kept for that tab only, and an
+    /// "Always" is kept as a session grant there.
     func add(origin: String, level: AgentGrantLevel, scope: AgentGrantScope, session: any AgentSessionContext,
-             now: Date = Date(), lifetime: TimeInterval? = AgentGrants.defaultFolderLifetime) {
+             lentTab: UUID? = nil, now: Date = Date(), lifetime: TimeInterval? = AgentGrants.defaultFolderLifetime) {
+        if let lentTab {
+            let lentScope: AgentGrantScope = scope == .folder ? .session : scope
+            let entries = lentEntries[session.id]?[lentTab]?[origin] ?? [:]
+            lentEntries[session.id, default: [:]][lentTab, default: [:]][origin] =
+                Self.adding(level: level, scope: lentScope, taskID: session.taskID, to: entries)
+            return
+        }
         switch scope {
         case .folder:
             var level = level
@@ -135,28 +163,61 @@ final class AgentGrants {
             setFolderGrant(AgentStoredGrant(profileID: session.profileID, origin: origin, level: level, createdAt: now,
                                                   expiresAt: lifetime.map { now.addingTimeInterval($0) }))
         case .once, .task, .session:
-            var entries = sessionEntries[session.id]?[origin] ?? [:]
-            let taskID = scope == .task ? session.taskID : nil
-            // Within a scope the strongest level stays (a task entry of an older task is simply replaced).
-            if let existing = entries[scope], existing.level == .act, level == .read, existing.taskID == taskID {} else {
-                entries[scope] = Entry(level: level, scope: scope, taskID: taskID)
-            }
-            // A broader grant that covers an unused once grant makes it moot: drop it rather than leave it lying around.
-            if scope != .once, let once = entries[.once], level.covers(once.level) { entries[.once] = nil }
-            sessionEntries[session.id, default: [:]][origin] = entries
+            sessionEntries[session.id, default: [:]][origin] =
+                Self.adding(level: level, scope: scope, taskID: session.taskID, to: sessionEntries[session.id]?[origin] ?? [:])
         }
+    }
+
+    /// `entries` with a memory grant (`once` / `task` / `session`) added.
+    private static func adding(level: AgentGrantLevel, scope: AgentGrantScope, taskID sessionTask: UUID,
+                               to entries: [AgentGrantScope: Entry]) -> [AgentGrantScope: Entry] {
+        var entries = entries
+        let taskID = scope == .task ? sessionTask : nil
+        // Within a scope the strongest level stays (a task entry of an older task is simply replaced).
+        if let existing = entries[scope], existing.level == .act, level == .read, existing.taskID == taskID {} else {
+            entries[scope] = Entry(level: level, scope: scope, taskID: taskID)
+        }
+        // A broader grant that covers an unused once grant makes it moot: drop it rather than leave it lying around.
+        if scope != .once, let once = entries[.once], level.covers(once.level) { entries[.once] = nil }
+        return entries
     }
 
     /// Origins an agent session may load things from (strict mode keeps requests to these).
     /// Reserved keys (`AgentOrigin.historyKey(profileID:)`) aren't origins and are left out.
-    func grantedOrigins(session: any AgentSessionContext) -> [String] {
-        var origins = Set(folderGrants(profileID: session.profileID).map(\.origin))
-        for (origin, entries) in sessionEntries[session.id] ?? [:]
-        where entries.values.contains(where: { $0.scope != .task || $0.taskID == session.taskID }) {
-            origins.insert(origin)
+    /// `lentTab`: the origins held on that lent tab only (its reads' frame filter).
+    func grantedOrigins(session: any AgentSessionContext, lentTab: UUID? = nil) -> [String] {
+        var origins = Set<String>()
+        func collect(_ map: [String: [AgentGrantScope: Entry]]?) {
+            for (origin, entries) in map ?? [:]
+            where entries.values.contains(where: { $0.scope != .task || $0.taskID == session.taskID }) {
+                origins.insert(origin)
+            }
+        }
+        if let lentTab {
+            collect(lentEntries[session.id]?[lentTab])
+        } else {
+            origins.formUnion(folderGrants(profileID: session.profileID).map(\.origin))
+            collect(sessionEntries[session.id])
         }
         return origins.filter { !AgentOrigin.isReserved($0) }.sorted()
     }
+
+    /// Strict mode's list (one per session, on all its tabs): the session's origins and those of its lent tabs.
+    func strictOrigins(session: any AgentSessionContext) -> [String] {
+        var origins = Set(grantedOrigins(session: session))
+        for lentTab in (lentEntries[session.id] ?? [:]).keys { origins.formUnion(grantedOrigins(session: session, lentTab: lentTab)) }
+        return origins.sorted()
+    }
+
+    /// (Lend a tab) The person took a tab back (or closed it): the grants kept for lent tabs of `session` that no tab
+    /// uses any more (`inUse`: the `lentTabID`s of the session's tabs still lent) go.
+    func keepLentGrants(only inUse: Set<UUID>, session: AgentSessionID) {
+        lentEntries[session] = lentEntries[session]?.filter { inUse.contains($0.key) }
+        if lentEntries[session]?.isEmpty == true { lentEntries[session] = nil }
+    }
+
+    /// Tests: whether any grant is kept for `lentTab`.
+    func holdsLentGrants(_ lentTab: UUID, session: AgentSessionID) -> Bool { lentEntries[session]?[lentTab] != nil }
 
     /// Forget This Site: every grant about the site, stored ones and those of the running sessions, whose next call there asks
     /// again.
@@ -167,24 +228,33 @@ final class AgentGrants {
             removeFolderGrant(origin: grant.origin, profileID: grant.profileID)
         }
         for session in sessions {
-            sessionEntries[session.id] = sessionEntries[session.id]?.filter { origin, _ in
+            func kept(_ origin: String) -> Bool {
                 !AgentOrigin.isForgotten(key: origin, heldIn: session.profileID, site: site, profileID: profileID,
                                          agentProfileID: agentProfileID)
             }
+            sessionEntries[session.id] = sessionEntries[session.id]?.filter { origin, _ in kept(origin) }
+            lentEntries[session.id] = lentEntries[session.id]?.mapValues { $0.filter { origin, _ in kept(origin) } }
         }
     }
 
     func taskDidEnd(_ session: AgentSessionID) {
-        guard let entries = sessionEntries[session] else { return }
-        var kept: [String: [AgentGrantScope: Entry]] = [:]
-        for (origin, scoped) in entries { if let held = scoped[.session] { kept[origin] = [.session: held] } }
-        sessionEntries[session] = kept
+        func sessionScoped(_ entries: [String: [AgentGrantScope: Entry]]) -> [String: [AgentGrantScope: Entry]] {
+            var kept: [String: [AgentGrantScope: Entry]] = [:]
+            for (origin, scoped) in entries { if let held = scoped[.session] { kept[origin] = [.session: held] } }
+            return kept
+        }
+        if let entries = sessionEntries[session] { sessionEntries[session] = sessionScoped(entries) }
+        if let lent = lentEntries[session] { lentEntries[session] = lent.mapValues(sessionScoped) }
     }
 
-    func sessionDidEnd(_ session: AgentSessionID) { sessionEntries[session] = nil }
+    func sessionDidEnd(_ session: AgentSessionID) {
+        sessionEntries[session] = nil
+        lentEntries[session] = nil
+    }
 
     func reset() {
         sessionEntries = [:]
+        lentEntries = [:]
         folder = [:]
         loadedStore = nil
         loading?.cancel()
