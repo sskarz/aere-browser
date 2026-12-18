@@ -59,9 +59,11 @@ extension AgentPaneE2ETests {
         let answer = try XCTUnwrap(panes.chat?.lastAnswerText)
         // A private pasteboard: tests running alongside watch the real clipboard, which this one never touches.
         let board = NSPasteboard(name: NSPasteboard.Name("aere.test.copy.\(UUID().uuidString)"))
+        let earlier = AgentPaneCodeBlockView.pasteboard
+        XCTAssertNotEqual(earlier.name, .general, "a test host never starts on the real clipboard")
         AgentPaneCodeBlockView.pasteboard = board
         addTeardownBlock { @MainActor in
-            AgentPaneCodeBlockView.pasteboard = .general
+            AgentPaneCodeBlockView.pasteboard = earlier
             board.releaseGlobally()
         }
         let general = NSPasteboard.general.changeCount
@@ -89,8 +91,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panes.chat?.title, "Release notes")
 
         // /help with words: the menu, filtered by them.
-        try await paneRunCommand("/help ren", controller: controller, window: window)
-        XCTAssertEqual(pane.composer.string, "/ren")
+        try await paneRunCommand("/help /ren and more", controller: controller, window: window)
+        XCTAssertEqual(pane.composer.string, "/ren", "its first word, without a slash of its own")
         pane.composer.string = ""
         pane.composerDidChange()
         pane.closeMenu()

@@ -82,7 +82,7 @@ def opencode_api():
     messages = sessions.get(parts[2], [])
     if os.path.exists(os.path.join(os.environ.get("HOME", "/tmp"), "opencode-api-hangs")):
         # (Review) A child that keeps the output open after this exits: the read must not wait for it.
-        subprocess.Popen(["/bin/sleep", "8"], stdout=sys.stdout, stderr=subprocess.DEVNULL, start_new_session=True)
+        subprocess.Popen(["/bin/sleep", "3"], stdout=sys.stdout, stderr=subprocess.DEVNULL)
         sys.exit(0)
     print(json.dumps({"data": list(reversed(messages)), "cursor": None}))
     sys.exit(0)
@@ -1150,6 +1150,9 @@ def codex_main():
                     time.sleep(1.0)  # the test presses Stop now, before the id comes
                     cx_notify("turn/started", {"threadId": thread, "turn": {"id": turn_id, "status": "inProgress", "items": []}})
                     cancelled.wait(10)
+                    if cancelled.is_set():
+                        # The test checks the interrupt came after this turn/started.
+                        cx_notify("item/agentMessage/delta", {"threadId": thread, "turnId": turn_id, "itemId": "cc0", "delta": " interrupted after its start"})
                     cx_notify("turn/completed", {"threadId": thread, "turn": {"id": turn_id, "status": "interrupted" if cancelled.is_set() else "completed", "items": []}})
                 threading.Thread(target=slow, args=("turn-%d" % state["turn"],), daemon=True).start()
             else:

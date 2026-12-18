@@ -149,4 +149,18 @@ enum AgentPaneAereCommand: Equatable {
         let argument = trimmed.dropFirst(1 + word.count).trimmingCharacters(in: .whitespacesAndNewlines)
         return (entry.action, word, argument)
     }
+
+    /// (Second review) An alias whose command the agent sends itself goes to the agent by that command's own name
+    /// ("/continue" → "/resume"): the agent knows its command, not Aere's alias for it. Nil when `text` isn't one.
+    static func agentSpelling(_ text: String, kind: AgentPaneAgentKind, besides sent: [AgentChatCommand]) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") else { return nil }
+        let word = String(trimmed.dropFirst().prefix { !$0.isWhitespace }).lowercased()
+        guard !word.isEmpty, !sent.contains(where: { $0.name.lowercased() == word }),
+              let entry = entries(for: kind).first(where: { $0.aliases.contains(word) && $0.name != word }),
+              !entry.keptAliases.contains(word),
+              let command = sent.first(where: { $0.name.lowercased() == entry.name }) else { return nil }
+        let rest = trimmed.dropFirst(1 + word.count).trimmingCharacters(in: .whitespacesAndNewlines)
+        return "/" + command.name + (rest.isEmpty ? "" : " " + rest)
+    }
 }

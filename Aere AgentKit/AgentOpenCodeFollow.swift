@@ -18,6 +18,8 @@ import Foundation
 nonisolated public enum AgentOpenCodeFollow {
     /// How often the store is read while a command runs (tests make it shorter), and for how long at most.
     nonisolated(unsafe) public static var interval: Duration = .milliseconds(1500)
+    /// The store reads' output is read here (a source per read: no thread waits on it).
+    static let readQueue = DispatchQueue(label: "aere.opencode.follow.read", qos: .utility, attributes: .concurrent)
     /// (Review) After the first minute, a long run is read less often.
     static let laterInterval: Duration = .seconds(5)
     static let longest: TimeInterval = 30 * 60
@@ -35,31 +37,38 @@ nonisolated public enum AgentOpenCodeFollow {
         private var done: CheckedContinuation<Data?, Never>?
         private var finished = false
         private var process: Process?
-        private var pipe: Pipe?
+        private var source: DispatchSourceRead?
         public init() {}
 
-        fileprivate func begin(_ process: Process, _ pipe: Pipe, _ done: CheckedContinuation<Data?, Never>) -> Bool {
+        fileprivate var isFinished: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return finished
+        }
+
+        fileprivate func begin(_ process: Process, _ source: DispatchSourceRead, _ done: CheckedContinuation<Data?, Never>) -> Bool {
             lock.lock()
             defer { lock.unlock() }
             guard !finished else { return false }
             self.process = process
-            self.pipe = pipe
+            self.source = source
             self.done = done
             return true
         }
 
+        /// (Second review) The read end is closed only by the source's cancel handler, after its last read: never under
+        /// a read in progress.
         fileprivate func finish(_ data: Data?) {
             lock.lock()
             guard !finished else { lock.unlock(); return }
             finished = true
-            let done = self.done, process = self.process, pipe = self.pipe
+            let done = self.done, process = self.process, source = self.source
             self.done = nil
             self.process = nil
-            self.pipe = nil
+            self.source = nil
             lock.unlock()
-            pipe?.fileHandleForReading.readabilityHandler = nil
+            source?.cancel()
             if let process, process.isRunning { process.terminate() }
-            try? pipe?.fileHandleForReading.close()
             done?.resume(returning: data)
         }
 
@@ -190,17 +199,27 @@ nonisolated public enum AgentOpenCodeFollow {
         process.standardInput = FileHandle.nullDevice
         // Read as it comes (no thread blocked on it); the answer is whole at the pipe's end, after the process exited.
         let collected = Collected()
-        let data: Data? = await withCheckedContinuation { done in
-            guard read.begin(process, output, done) else { return done.resume(returning: nil) }
-            output.fileHandleForReading.readabilityHandler = { handle in
-                let chunk = handle.availableData
-                if chunk.isEmpty {
-                    handle.readabilityHandler = nil
-                    collected.ended(read: read)
-                } else if collected.append(chunk) > 32 * 1024 * 1024 {
-                    read.finish(nil)  // not a page of messages
-                }
+        let reading = output.fileHandleForReading
+        let fd = reading.fileDescriptor
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: readQueue)
+        source.setEventHandler { [weak source] in
+            var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+            let count = Darwin.read(fd, &buffer, buffer.count)
+            if count > 0 {
+                if collected.append(Data(buffer[0..<count])) > 32 * 1024 * 1024 { read.finish(nil) }  // not a page of messages
+            } else if count == 0 || (errno != EAGAIN && errno != EINTR) {
+                source?.cancel()
+                collected.ended(read: read)
             }
+        }
+        source.setCancelHandler { try? reading.close() }
+        let data: Data? = await withCheckedContinuation { done in
+            guard read.begin(process, source, done) else {
+                source.resume()
+                source.cancel()
+                return done.resume(returning: nil)
+            }
+            source.resume()
             process.terminationHandler = { ended in collected.exited(read: read, status: ended.terminationStatus) }
             do {
                 try process.run()
@@ -210,6 +229,8 @@ nonisolated public enum AgentOpenCodeFollow {
                 return
             }
             try? output.fileHandleForWriting.close()
+            // Ended (Stop) while it was being started: it isn't left running unwatched.
+            if read.isFinished, process.isRunning { process.terminate() }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { read.finish(nil) }
         }
         guard let data, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }

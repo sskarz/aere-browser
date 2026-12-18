@@ -528,6 +528,18 @@ an older `skills/list` answer can't replace a newer one; an alias follows its co
 itself (Claude Code's /cost and /stats stay Aere's usage meter); "/help rev" opens the menu filtered by "rev"; /copy's
 test writes to a pasteboard of its own.
 
+What the verification review changed: the skill watch starts its stream and vnode sources before it reads the folders,
+arms again when a folder appeared meanwhile, reads every folder when a waited-for one appears or FSEvents couldn't
+follow (dropped events, the root moved), and keeps its state in a core that FSEvents retains until `stop` ended it on
+the watch's queue; an OpenCode store read uses its own read source and closes the pipe only in its cancel handler
+(never under a read), a read ended before its process started terminates it once started, Stop's 5 s grace counts from
+the press and reads again at once, and closing the chat ends the read; a Codex review's fallback text never reaches a
+later turn, and a turn that starts while a compaction waits for its id is taken as ours only when it names a root or
+the call was `thread/compact/start` (a goal's turn isn't interrupted by Stop); an alias whose command the agent sends
+goes to it by that command's name ("/continue" → "/resume"); the person's own Codex command forwarded by the coordinator
+goes as the command alone; "/help /model and more" filters by "model"; in a test host the pane's pasteboard is a
+private one from the start.
+
 ## Session history and resume (2026-12-12)
 
 Owner: "an interface for people's agents" with session history that isn't Aere-specific, and "if I just used Claude

@@ -116,6 +116,9 @@ public actor CodexAppServerClient: AgentChatClient {
         /// (PR 2) A turn this client started (`turn/start`, `review/start`, `thread/compact/start`): one whose id comes
         /// only with `turn/started` is this one. A built-in Aere answers itself starts none.
         var startsTurn = false
+        /// (Second review) Its start call answers with no turn id (`thread/compact/start`): only then is a `turn/started`
+        /// while it runs this turn's. Otherwise a turn that starts meanwhile is Codex's own (a goal's).
+        var idComesWithStarted = false
     }
     private var activeTurn: Turn?
     /// (PR 2) A turn Codex started on its own (working toward a `/goal`): its events show as the agent working
@@ -584,6 +587,14 @@ public actor CodexAppServerClient: AgentChatClient {
     /// compaction's answer has no turn: its id comes with `turn/started`.
     private func awaitTurn(_ turn: Turn, threadID: String, starting method: String, _ params: [String: Any]) async throws -> AgentChatStopReason {
         turn.startsTurn = true
+        turn.idComesWithStarted = method == "thread/compact/start"
+        // (Second review) A review's leftovers never reach a later turn.
+        reviewFallback = nil
+        reviewSaid = false
+        defer {
+            reviewFallback = nil
+            reviewSaid = false
+        }
         let answer: AgentJSON?
         do {
             answer = try await call(method, params, timeout: nil)
@@ -619,7 +630,6 @@ public actor CodexAppServerClient: AgentChatClient {
         default:
             // (Review) A review whose answer came only in `exitedReviewMode`: show that.
             if let fallback = reviewFallback, !reviewSaid { continuation.yield(.messageChunk(fallback)) }
-            reviewFallback = nil
             continuation.yield(.turnEnded(.endTurn))
             return .endTurn
         }
@@ -941,7 +951,8 @@ public actor CodexAppServerClient: AgentChatClient {
             guard let turn = params["turn"] as? [String: Any], let id = turn["id"] as? String else { return }
             let root = (turn["rootTurnId"] as? String) ?? id
             if let active = activeTurn, active.startsTurn {
-                if active.id == nil {
+                // A turn that names another as its root (a review's inner turn) is ours too; a goal's names none.
+                if active.id == nil, active.idComesWithStarted || root != id {
                     active.id = root
                     // (Review) Stop came before the id did (a compaction's comes only here): interrupt it now.
                     if active.cancelRequested, active.finished == nil, let threadID {

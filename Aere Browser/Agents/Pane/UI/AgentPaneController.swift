@@ -1976,6 +1976,7 @@ final class AgentPaneController {
             runAereCommand(command.action, name: command.name, argument: command.argument, in: chat)
             return
         }
+        if let spelled = AgentPaneAereCommand.agentSpelling(text, kind: chat.choice.kind, besides: chat.listedCommands) { text = spelled }
         let hasFiles = !chat.attachments.pending.isEmpty
         // (Review) Codex's own commands (/review, /compact, …) take only typed words: its app-server has no place for
         // files, pictures or a selection there. They stay here for the next message rather than being dropped.
@@ -2769,8 +2770,9 @@ final class AgentPaneController {
             Self.openAgentSettings()
         case .help:
             guard let pane = view else { return }
-            // "/help review": the menu, filtered by what was asked about.
-            pane.composer.string = "/" + argument
+            // "/help review": the menu, filtered by what was asked about (its first word, without a "/" of its own).
+            let asked = argument.split(whereSeparator: \.isWhitespace).first.map { String($0.drop { $0 == "/" }) } ?? ""
+            pane.composer.string = "/" + asked
             pane.composerDidChange()
             refreshCommandMenu()
         case .close:

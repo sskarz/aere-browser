@@ -969,8 +969,13 @@ final class AgentPaneCodeBlockView: FlippedDrawnView {
         needsDisplay = true
     }
 
-    /// Where Copy puts the code (tests use a private one, so they never race others over the real clipboard).
-    static var pasteboard: NSPasteboard = .general
+    /// Where Copy and /copy put text. (Second review) In a test host it's this test session's own board from the
+    /// start, so no test can write the real clipboard; tests may swap in another.
+    static var pasteboard: NSPasteboard = {
+        guard AereLaunchOptions.current.isXCTestHost || AereLaunchOptions.current.isUITesting else { return .general }
+        let name = "\(AereBuildIdentity.current.testNamePrefix).test-agent-copy.\(AereLaunchOptions.current.storageID)"
+        return NSPasteboard(name: NSPasteboard.Name(name))
+    }()
 
     @objc private func copyPressed() {
         Self.pasteboard.clearContents()

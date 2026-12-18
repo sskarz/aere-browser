@@ -219,4 +219,22 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 8) { thread.phase == .ready }
         _ = rig
     }
+
+    func testAForwardedCodexCommandGoesAsTheCommandAlone() async throws {
+        let rig = paneRig()
+        rig.launcher.choiceList = [AgentPaneAgentKind.claude, .codex].map { kind in
+            AgentPaneAgentChoice(kind: kind, displayName: "Agent \(kind.rawValue)", isAvailable: true, unavailableReason: nil, models: [])
+        }
+        let (controller, _, space, _) = try coordinatorProject("fwd-codex")
+        let asked = "/review the login code"
+        let coordinator = try await paneCoordinator(controller, space.id, message: asked)
+        let mcp = try projectMCP(coordinator)
+        // (Second review) Codex's own commands take only typed words: Aere's line about the forward would make it refuse.
+        let started = await projectCall(mcp, "start_thread", ["agent": "codex", "title": "Login review", "task": "Report what you find."])
+        XCTAssertFalse(started.isError, started.text)
+        let sent = await waitUntil(timeout: 8) { rig.launcher.clients.flatMap(\.prompts).contains { $0.first == .text(asked) } }
+        XCTAssertTrue(sent)
+        let prompt = try XCTUnwrap(rig.launcher.clients.flatMap(\.prompts).first { $0.first == .text(asked) })
+        XCTAssertEqual(prompt, [.text(asked)], "the command alone")
+    }
 }

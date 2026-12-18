@@ -62,6 +62,7 @@ extension AgentPaneUnitTests {
         await client.cancel()  // the compaction's id comes only with its turn/started, a moment later
         let reason = try await turn.value
         XCTAssertEqual(reason, .cancelled, "Stop reached Codex once the id came")
+        XCTAssertTrue(log.text.hasSuffix("compacting interrupted after its start"), log.text)
         await client.close()
     }
 
@@ -224,8 +225,13 @@ extension AgentPaneUnitTests {
         let hangs = scratch.folder.appendingPathComponent("opencode-api-hangs")
         try Data().write(to: hangs)
         let savedTimeout = AgentOpenCodeFollow.readTimeout
+        defer {
+            AgentOpenCodeFollow.readTimeout = savedTimeout
+            try? FileManager.default.removeItem(at: hangs)
+        }
         AgentOpenCodeFollow.readTimeout = 1
         _ = try await ask(client, "/review hangs")
+        _ = await waitUntil { !log.notices.isEmpty }  // the log hears it on the main actor, a moment later
         XCTAssertEqual(log.notices.last, "OpenCode ran the command on its own and didn't send its answer here. Reopen the chat to see it.")
         // … and Stop ends the read in flight at once (a 10-second read here), the turn within the stop's grace.
         AgentOpenCodeFollow.readTimeout = 10
@@ -238,8 +244,6 @@ extension AgentPaneUnitTests {
         let stopped = try await turn.value
         XCTAssertEqual(stopped, .cancelled)
         XCTAssertLessThan(Date().timeIntervalSince(stoppedAt), AgentOpenCodeFollow.stopGrace + 2)
-        AgentOpenCodeFollow.readTimeout = savedTimeout
-        try FileManager.default.removeItem(at: hangs)
         await client.close()
     }
 
@@ -285,6 +289,11 @@ extension AgentPaneUnitTests {
         // Any other alias follows its name: the agent sent /resume, so /continue is its too.
         XCTAssertNil(AgentPaneAereCommand.match("/continue", kind: .claude, besides: [AgentChatCommand(name: "resume", description: "")]))
         XCTAssertEqual(AgentPaneAereCommand.match("/continue", kind: .claude, besides: [])?.action, .earlierChats)
+        // … and goes to it by its own name.
+        XCTAssertEqual(AgentPaneAereCommand.agentSpelling("/continue  last one", kind: .claude, besides: [AgentChatCommand(name: "resume", description: "")]),
+                       "/resume last one")
+        XCTAssertNil(AgentPaneAereCommand.agentSpelling("/continue", kind: .claude, besides: []), "Aere's then")
+        XCTAssertNil(AgentPaneAereCommand.agentSpelling("/cost", kind: .claude, besides: [AgentChatCommand(name: "usage", description: "")]), "kept")
     }
 
     func testATypedCommandMatchesByNameOrAliasWithItsArgument() throws {

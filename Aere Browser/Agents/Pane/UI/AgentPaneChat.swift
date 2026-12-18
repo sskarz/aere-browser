@@ -1679,7 +1679,18 @@ final class AgentPaneChat {
         // forwarded message then has Aere's line and the coordinator's note, which the person's chat doesn't show
         // (Sanskar: like Claude Projects, only the person's own words in the thread).
         var content: [AgentChatContent] = [.text(Self.sentText(text, from: from))] + files.map { $0.content() } + context
-        if isForwarded { content.append(.text(Self.forwardedNote(forward?.note))) }
+        if isForwarded {
+            // (Second review) The person's own Codex command forwarded word for word ("/review the login code"): it goes
+            // as the command alone. Codex's own commands take nothing else, and Aere's line about the forward would make
+            // Codex refuse it; files or a selection that came with it are said to have stayed behind.
+            if choice.kind == .codex, let slash = CodexAppServerClient.slash(text),
+               CodexAppServerClient.builtinCommands.contains(where: { $0.name == slash.name }) {
+                if content.count > 1 { showNote("Codex's /\(slash.name) takes only typed words: what came with it wasn't sent.") }
+                content = [.text(Self.sentText(text, from: from))]
+            } else {
+                content.append(.text(Self.forwardedNote(forward?.note)))
+            }
+        }
         if from == nil, setsTitle { personWroteAt = Date(); personWroteEntry = entries.last?.id }  // (not a command Aere sends for them, Inkwell's `/context`)
         if from == nil, let project = projectSpaceID { ProjectMessageGuard.personWrote(in: project) }
         if let key = forward?.key { ProjectForwards.refresh(key) }

@@ -66,6 +66,8 @@ public actor ACPClient: AgentChatClient {
     private var followStopped = false
     /// (Review) The store read in flight while a command is followed (Stop ends it at once).
     private var followRead: AgentOpenCodeFollow.Read?
+    /// (Second review) When Stop came: the grace counts from then.
+    private var followStoppedAt: Date?
     /// (Review) The commands the agent listed (`available_commands_update`): only those are followed.
     private var listedCommands = Set<String>()
     /// (2026-12-15) The agent can say what it left running in the background (`backgroundFeed`), and what it said last.
@@ -413,6 +415,7 @@ public actor ACPClient: AgentChatClient {
         let blocks = content.map { Self.block($0, embedded: info.acceptsEmbeddedContext, images: info.acceptsImages) }
         turnShown = 0
         followStopped = false
+        followStoppedAt = nil
         let sentAt = Date().timeIntervalSince1970 * 1000
         let answer: AgentJSON?
         do {
@@ -448,17 +451,17 @@ public actor ACPClient: AgentChatClient {
         var seen = AgentOpenCodeFollow.Seen()
         let started = Date()
         var failures = 0
-        var stoppedAt: Date?
         while !closed, Date().timeIntervalSince(started) < AgentOpenCodeFollow.longest {
             // Stop: OpenCode's own end ("interrupted") is waited for a moment, then the turn ends without it.
             if followStopped {
-                if stoppedAt == nil { stoppedAt = Date() }
-                if let stoppedAt, Date().timeIntervalSince(stoppedAt) > AgentOpenCodeFollow.stopGrace { return .cancelled }
+                let stoppedAt = followStoppedAt ?? Date()
+                followStoppedAt = stoppedAt
+                if Date().timeIntervalSince(stoppedAt) > AgentOpenCodeFollow.stopGrace { return .cancelled }
             }
             let read = AgentOpenCodeFollow.Read()
             followRead = read
             // Once stopped, a read waits only as long as the stop's grace has left.
-            let timeout = stoppedAt.map { max(0.5, AgentOpenCodeFollow.stopGrace - Date().timeIntervalSince($0)) } ?? AgentOpenCodeFollow.readTimeout
+            let timeout = followStoppedAt.map { max(0.5, AgentOpenCodeFollow.stopGrace - Date().timeIntervalSince($0)) } ?? AgentOpenCodeFollow.readTimeout
             let messages = await AgentOpenCodeFollow.messages(program: launch.executable, environment: launch.environment,
                                                              folder: launch.workingDirectory, session: sessionID, read: read,
                                                              timeout: timeout)
@@ -482,8 +485,9 @@ public actor ACPClient: AgentChatClient {
                     return .endTurn
                 }
             }
-            // Stopped: read again at once (OpenCode's "interrupted" end is all that's waited for, `stopGrace` at most).
-            let pause = followStopped ? AgentOpenCodeFollow.interval : AgentOpenCodeFollow.pause(after: Date().timeIntervalSince(started))
+            // Stopped: read again at once (OpenCode's "interrupted" end is all that's waited for, `stopGrace` at most;
+            // a quarter second apart so a read that fails at once doesn't spin).
+            let pause = followStopped ? .milliseconds(250) : AgentOpenCodeFollow.pause(after: Date().timeIntervalSince(started))
             try? await Task.sleep(for: pause)
         }
         return followStopped ? .cancelled : .endTurn
@@ -522,6 +526,7 @@ public actor ACPClient: AgentChatClient {
         cancelQuestions()
         if turnRunning {
             followStopped = true
+            if followStoppedAt == nil { followStoppedAt = Date() }
             followRead?.abort()
         }
         if let sessionID { channel.notify("session/cancel", ["sessionId": sessionID]) }
@@ -529,6 +534,7 @@ public actor ACPClient: AgentChatClient {
 
     public func close() async {
         closed = true
+        followRead?.abort()
         for (_, waiting) in permissions { channel.reply(to: waiting.id, result: ["outcome": ["outcome": "cancelled"]]) }
         permissions.removeAll()
         cancelQuestions()
