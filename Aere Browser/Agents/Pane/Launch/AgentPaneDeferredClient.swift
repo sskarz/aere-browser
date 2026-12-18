@@ -112,6 +112,13 @@ nonisolated final class AgentPaneDeferredClient: AgentChatClient, @unchecked Sen
         return try await client.prompt(content)
     }
 
+    /// (2026-12-17, queueing) Play-test: without this the protocol's default refused every steer, so messages written
+    /// while the agent worked only went after the turn.
+    func steer(_ content: [AgentChatContent]) async -> AgentChatSteerOutcome {
+        guard let client = current else { return .noTurnRunning }
+        return await client.steer(content)
+    }
+
     func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {
         await current?.respond(to: requestID, with: answer)
     }

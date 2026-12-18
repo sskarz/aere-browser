@@ -107,7 +107,25 @@ final class FakePaneChatClient: AgentChatClient {
                                       acceptsEmbeddedContext: acceptsEmbeddedContext,
                                       canListSessions: history != nil, canLoadSessions: history != nil)
         info.canDeleteSessions = history != nil && deletesSessions
+        info.steering = steering
         return info
+    }
+
+    /// (2026-12-17, queueing) How it takes a message into a running turn, and the messages it was steered.
+    var steering: AgentChatSteering = .none
+    private(set) var steers: [String] = []
+    private var inTurn = false
+
+    /// A turn runs: the message joins it, and the agent says it read it a moment later (like Codex's `userMessage`).
+    func steer(_ content: [AgentChatContent]) async -> AgentChatSteerOutcome {
+        guard steering != .none, !closed else { return .refused(nil) }
+        guard inTurn, !cancelled else { return .noTurnRunning }
+        steers.append(content.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined())
+        Task { @MainActor [weak self] in
+            await self?.pause()
+            self?.emit(.steerRead)
+        }
+        return .joinedTurn
     }
 
     /// (2026-12-16) Whether it deletes its own sessions (with a history), and the ids it was asked to delete.
@@ -242,6 +260,8 @@ final class FakePaneChatClient: AgentChatClient {
         guard !closed else { throw AgentChatError.closed }
         prompts.append(content)
         cancelled = false
+        inTurn = true
+        defer { inTurn = false }
         guard case .text(let message)? = content.first else { return .endTurn }
         if message.contains("[signed-out]") { throw AgentChatError.notSignedIn("Authentication required") }
         if message.hasPrefix("/"), silentCommands.contains(String(message.dropFirst().prefix { !$0.isWhitespace })) {
@@ -539,6 +559,8 @@ final class FakePaneLauncher: AgentPaneLaunching {
     var optionsByKind: [AgentPaneAgentKind: [AgentChatConfigOption]] = [:]
     var imagesByKind: Set<AgentPaneAgentKind> = []
     var commandsByKind: [AgentPaneAgentKind: [AgentChatCommand]] = [:]
+    /// (2026-12-17) How each kind's clients steer (none by default).
+    var steeringByKind: [AgentPaneAgentKind: AgentChatSteering] = [:]
     /// (PR agent commands) What each new client of a kind does: commands that show nothing, the usage they report, and
     /// an error its start throws (an agent that doesn't answer in time).
     var silentCommands: Set<String> = []
@@ -576,6 +598,7 @@ final class FakePaneLauncher: AgentPaneLaunching {
         client.offeredOptions = optionsByKind[kind] ?? []
         client.acceptsImages = imagesByKind.contains(kind)
         client.offeredCommands = commandsByKind[kind] ?? []
+        client.steering = steeringByKind[kind] ?? .none
         client.history = historyByKind[kind]
         client.deletesSessions = !keepsSessionsKinds.contains(kind)
         client.replay = replay
