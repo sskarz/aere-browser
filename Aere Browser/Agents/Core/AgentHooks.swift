@@ -36,6 +36,12 @@ nonisolated struct AgentControlState: Equatable, Sendable {
     /// still asks before it leaves a page (`isAgentsOwnTab`), and it goes back to the person with the lent tab. Nil on
     /// the agent's own tabs.
     var lentTabID: UUID?
+    /// (Lend a tab, review 3) The PERSON paused the tab: a real click or key in its page
+    /// (`AgentSessionManager.userDidInput`), the Take over / Pause buttons (`AgentSessionManager.takeOver(tab:)`) or
+    /// Stop. Never set by the agent's own `handoff`, which pauses the tab too. Cleared on Give back. A pop-up opened from
+    /// a lent tab has it only when the person's own click opened it (`AgentSafety.tabDidOpenChild`). Only while it is set
+    /// on a paused lent tab is what the tab does the person's own browsing (`AgentSafety.isPersonBrowsing`).
+    var personHasControl: Bool = false
 
     var isLent: Bool { lentTabID != nil }
 }

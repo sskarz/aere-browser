@@ -196,6 +196,10 @@ extension AgentSafety {
                let origin = AgentOrigin.string(of: url) {
                 noteMainFrameTarget(tab, origin)
             }
+            // (Lend a tab, review 3) Whose main-frame load this is (a redirect is a hop of the load already noted).
+            if request.isMainFrame, request.kind != .popup, request.kind != .download, request.kind != .redirect {
+                if note == Self.personBrowsingNote { agentMainFrameLoads.remove(tab.id) } else { agentMainFrameLoads.insert(tab.id) }
+            }
             return .allow
         }
         guard isEnabled else { return deny("Agents are switched off.") }
@@ -204,7 +208,16 @@ extension AgentSafety {
         // (Lend a tab, review 2) The person is using their lent tab themselves (the agent is paused there): their own
         // browsing goes on as in any tab of theirs (pop-ups, forms, downloads, other apps' links included), with no card
         // and no grant recorded. The agent's next call there is checked against the lent tab's own grants as ever.
-        if isPersonBrowsing(tab) { return allow(nil, note: "allowed:the user is using this tab (agent paused)") }
+        // (Review 3) Only once the PERSON took over (`isPersonBrowsing`; never after the agent's own handoff). A
+        // pop-up their own click opens there is theirs too (`tabDidOpenChild`). A redirect of a main-frame load the
+        // agent started before they took over is still the agent's: it is gated as before.
+        let personBrowsing = isPersonBrowsing(tab)
+        if request.kind == .popup {
+            if personBrowsing, request.userInitiated { personOpenedPopups.insert(tab.id) } else { personOpenedPopups.remove(tab.id) }
+        }
+        if personBrowsing, !(request.kind == .redirect && request.isMainFrame && agentMainFrameLoads.contains(tab.id)) {
+            return allow(nil, note: Self.personBrowsingNote)
+        }
         if request.kind == .externalScheme { return deny("opening other apps is never allowed") }
         let lent = lentKey(tab)  // (Lend a tab) a tab the person lent: only its own grants count
         guard let url = request.url else { return deny("no address") }
@@ -326,6 +339,10 @@ extension AgentSafety {
         mainFrameTargets[tab.id] = origin
     }
 
+    /// (Lend a tab, review 3) The gate's note for the person's own browsing in their lent tab: no audit row for it
+    /// (`didDecide`), and the load is theirs (`agentMainFrameLoads`).
+    static let personBrowsingNote = "allowed:the user is using this tab (agent paused)"
+
     /// The card for a gate question; `completion(true)` lets the navigation go on.
     func askForNavigation(_ tab: WebKitTab, _ original: AgentNavigationRequest, reason: String,
                           completion: @escaping @MainActor (Bool) -> Void) {
@@ -363,9 +380,10 @@ extension AgentSafety {
             case .allow(let level, let scope):
                 if case .download = question {
                     note.scope = .once
-                } else if lent != nil, self.isPersonBrowsing(tab) || self.lentKey(tab) != lent {
+                } else if lent != nil, tab.state.agentControl?.isPaused == true || self.lentKey(tab) != lent {
                     // (Lend a tab, review 2) Answered while the person uses their lent tab themselves (or after it went
-                    // back): their own browsing, which grants the agent nothing.
+                    // back): their own browsing, which grants the agent nothing. (Review 3) Nor while it is paused for
+                    // any other reason (the agent's own handoff, a pop-up opened while paused): it lets this load go on.
                     note.scope = .once
                 } else {
                     note.scope = self.record(answer, origin: origin, session: session, lentTab: lent) ?? scope
@@ -376,6 +394,8 @@ extension AgentSafety {
                 self.gateNotes[key] = note
                 if request.isMainFrame, request.kind != .download {
                     if covers { self.noteMainFrameTarget(tab, origin) } else { self.mainFrameTargets[tab.id] = nil }
+                    // (Lend a tab, review 3) A load the gate asked about is the agent's (the person's own isn't asked).
+                    if covers, request.kind != .redirect { self.agentMainFrameLoads.insert(tab.id) }
                 }
                 completion(covers)
             }
@@ -388,6 +408,9 @@ extension AgentSafety {
         guard isEnabled, let session = session(of: tab) else { return }
         let key = gateKey(tab, request)
         let note = gateNotes.removeValue(forKey: key)
+        // (Lend a tab, review 3) The person's own browsing in their lent tab: their addresses aren't the agent's
+        // activity, so they stay out of the agent audit log.
+        if note?.decision == Self.personBrowsingNote { return }
         // (WebContentServices re-checks a tab's content rule lists when a main-frame navigation starts and changes only
         // its own lists; strict mode's list is re-added through `AgentNavigationHooks.contentRuleListsDidReset` each
         // time, in the same turn, which keeps it on a new web view too.)

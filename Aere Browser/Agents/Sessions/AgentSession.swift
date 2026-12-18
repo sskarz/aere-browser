@@ -382,24 +382,44 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
 
     // MARK: Control (take over, give back, stop)
 
-    private func setPaused(_ paused: Bool, tabID: UUID) {
+    /// `byPerson`: the person paused it (`AgentControlState.personHasControl`, kept until Give back); a tab the agent
+    /// paused itself (`handoff`) that the person then uses gets it too, though it was paused already.
+    private func setPaused(_ paused: Bool, tabID: UUID, byPerson: Bool = false) {
         guard let tab = AgentTabLookup.tab(AgentTabID(tabID)), var state = tab.state.agentControl,
-              state.sessionID == id, state.isPaused != paused else { return }
+              state.sessionID == id else { return }
+        let person = paused && (byPerson || state.personHasControl)
+        guard state.isPaused != paused || state.personHasControl != person else { return }
+        let changed = state.isPaused != paused
         state.isPaused = paused
+        state.personHasControl = person
         tab.state.agentControl = state
-        AgentAttentionModel.shared.pausedChanged(id, tab: tabID, paused: paused)
+        if changed { AgentAttentionModel.shared.pausedChanged(id, tab: tabID, paused: paused) }
     }
 
-    /// The user took over `tab`: its calls fail with `.paused` until they give it back.
-    func takeOver(_ tabID: UUID) {
-        setPaused(true, tabID: tabID)
+    /// The user took over `tab`: its calls fail with `.paused` until they give it back. (Lend a tab, review 3)
+    /// `byPerson`: the person did (a click or key in the page, the Take over / Pause buttons:
+    /// `AgentSessionManager.userDidInput` / `takeOver(tab:)`); false for the agent's own `handoff`, which pauses the tab
+    /// but never makes a lent tab's page the person's own browsing (`AgentSafety.isPersonBrowsing`).
+    func takeOver(_ tabID: UUID, byPerson: Bool = false) {
+        setPaused(true, tabID: tabID, byPerson: byPerson)
         AgentSafetyServices.checker?.tabWasPaused(tabID)
         cancelInflight(tab: tabID, with: .pausedByUser)
     }
 
+    /// (Lend a tab, review 3) Giving back a lent tab gives back the tabs its pages opened too (pop-ups on the person's
+    /// data, `AgentControlState.lentTabID` naming it), so none stays the person's own browsing, gate-free, once the
+    /// agent has the lent tab again.
     func giveBack(_ tabID: UUID) {
         guard !isClosed else { return }
         setPaused(false, tabID: tabID)
+        if lentTabIDs.contains(tabID),
+           AgentTabLookup.tab(AgentTabID(tabID))?.state.agentControl?.lentTabID == tabID {
+            let opened = tabIDs.filter { uuid in
+                uuid != tabID && lentTabIDs.contains(uuid)
+                    && AgentTabLookup.tab(AgentTabID(uuid))?.state.agentControl?.lentTabID == tabID
+            }
+            for uuid in opened { setPaused(false, tabID: uuid) }
+        }
         AgentAttentionModel.shared.userGaveBack(id)
     }
 
@@ -409,7 +429,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         guard !isClosed else { return }
         AgentAttentionModel.shared.stopped(id)
         endTask()
-        for uuid in tabIDs { setPaused(true, tabID: uuid) }
+        for uuid in tabIDs { setPaused(true, tabID: uuid, byPerson: true) }  // (Lend a tab, review 3) the person's Stop
         cancelInflight(tab: nil, with: .stoppedByUser)
     }
 

@@ -495,7 +495,10 @@ person's consent for it. Code: `AgentSessionManager.lend(_:to:)`, `lendRefusal(f
 - **Pop-ups from a lent tab.** A tab a lent tab's page opens runs on the same data, so `AgentSessionManager.tabDidOpenChild`
   adopts it as lent too (`adoptLent`; its `lentTabID` is the lent tab's, copied by `WebKitTab.inheritAgentControl`): it
   shares that tab's grants, is never one of `ownTabIDs`, is never closed with the session, and has its own **Take This Tab
-  Back**.
+  Back**. (Review 3) It inherits the lent tab's pause but not `personHasControl`: only a pop-up the person's own click
+  opened while they browse the lent tab is theirs too (`decide` notes a user-initiated pop-up in `personOpenedPopups`,
+  `AgentSafety.tabDidOpenChild` reads it); any other is gated until the person clicks or types in it. **Give back** on the
+  lent tab also gives back the tabs its pages opened (`AgentSession.giveBack`), so none stays gate-free.
 - **A call with no tab.** `resolveTab(nil)` uses the session's newest own tab, and a lent tab only when the session has none.
   `navigate` with no tab never loads a lent tab: with no own tab it opens a new agent tab, so the person's page is never
   taken elsewhere unless the agent names the tab.
@@ -518,13 +521,20 @@ person's consent for it. Code: `AgentSessionManager.lend(_:to:)`, `lendRefusal(f
   card (nor the other way round). A lent tab's leases go with its grants (`tabWasReturned`), at the task's and the
   session's end, and with Forget This Site.
 - **The person's own browsing (review 2).** While the person uses their lent tab themselves, the agent is paused there
-  (a click or a key in the page takes over, `AgentSession.takeOver`; Stop pauses too): `AgentSafety.isPersonBrowsing`.
+  (a click or a key in the page takes over; the Take over / Pause buttons and Stop pause too): `AgentSafety.isPersonBrowsing`.
+  (Review 3) It needs `AgentControlState.personHasControl`, set only when the PERSON paused the tab
+  (`AgentSessionManager.userDidInput` and `takeOver(tab:)` call `AgentSession.takeOver(_:byPerson: true)`; `stop()` sets it
+  on every tab) and cleared on Give back. The agent's own `handoff` pauses the tab with it unset, so the gate stays on
+  until the person actually clicks or types in the page (which sets it, though the tab was paused already). A redirect of a
+  main-frame load the gate let through while the agent had control (`AgentSafety.agentMainFrameLoads`) is still gated
+  after the person takes over mid-load; the load itself isn't stopped.
   The gate (`decide`) then lets everything the tab does through as on any tab of theirs (main-frame loads, redirects,
   forms and POSTs, pop-ups including the synchronous `resolveNow` paths of ⌘-click / middle-click / `target=_blank`,
   downloads and other apps' links go on to the normal handling), with no card and nothing recorded: no grant, no lease.
-  The audit row says `allowed:the user is using this tab (agent paused)`. An address the person types there grants
-  nothing either (`userTyped`), and a card answered while the lent tab is paused (or after it went back) records no grant
-  (`askForNavigation`, `ensure`). The tab stays lent (marking, `lentTabID`); after Give back the agent's next call there is
+  (Review 3) None of it goes into the agent audit log (`didDecide` skips `personBrowsingNote`): the addresses are the
+  person's, not the agent's activity. An address the person types there grants nothing either (`userTyped`), a card
+  answered while the lent tab is paused (or after it went back) records no grant (`askForNavigation`), and a call that was
+  waiting (`ensure`'s `stillHoldsTab`) ends `.paused` once the tab is paused, raising no card. The tab stays lent (marking, `lentTabID`); after Give back the agent's next call there is
   checked against the lent tab's own grants as ever, so reading a site the person went to asks.
 - **Calls waiting on a lent tab (review 2).** `ensure` re-checks after each wait (the folder load and the wait behind
   another call's card): a cancelled call ends, and a call whose lent tab went back to the person (or to another session)
@@ -541,4 +551,6 @@ person's consent for it. Code: `AgentSessionManager.lend(_:to:)`, `lendRefusal(f
   ending a pane chat's session keeps a lent tab open even when its row has the shape `closeEndedAgentTabs` closes.
   Review 2: an own tab's lease doesn't open the lent tab (its page going there still asks); the person's own click to
   another site in their lent tab passes with no card and grants nothing, and the agent's read there asks after Give back;
-  a call waiting behind a lent tab's card raises no card after take back.
+  a call waiting behind a lent tab's card raises no card after take back. Review 3: after the agent's own `handoff` a
+  script navigation to an ungranted site still raises the card (and the person's later click makes it theirs); a pop-up
+  the person opened is given back with the lent tab and gated again.

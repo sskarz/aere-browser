@@ -110,6 +110,12 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     /// (2026-12-18, redirects) The origin each agent tab's main frame was last let go to (a navigation, a redirect hop
     /// or a submit): the source of its next redirect, which carries the grant to the same site.
     var mainFrameTargets: [UUID: String] = [:]
+    /// (Lend a tab, review 3) Agent tabs whose current main-frame load the gate let through while the agent had control:
+    /// if the person takes over a lent tab while it is still loading, its redirects are still gated (`decide`).
+    var agentMainFrameLoads: Set<UUID> = []
+    /// (Lend a tab, review 3) Lent tabs whose last pop-up the gate saw was opened by the person's own click while they
+    /// browse (`decide`): the tab it opens is theirs too (`tabDidOpenChild`). Any other pop-up is gated until they use it.
+    var personOpenedPopups: Set<UUID> = []
     /// Sessions the user allowed to use `run` (default none).
     private(set) var runAllowed: Set<AgentSessionID> = []
     /// Tabs adopted as a session's through `tabDidOpenChild` (tests).
@@ -168,6 +174,8 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         runAllowed = []
         mainFrameDenials = [:]
         mainFrameTargets = [:]
+        agentMainFrameLoads = []
+        personOpenedPopups = []
         presenter.reset()
         grants.reset()
         strict.reset()
@@ -222,11 +230,13 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     func lentKey(_ tab: WebKitTab?) -> UUID? { tab?.state.agentControl?.lentTabID }
 
     /// (Lend a tab, review 2) The person is using their lent tab themselves: they took over (a click or a key in the
-    /// page, `AgentSession.takeOver`) or pressed Stop, so the agent is paused there. What the tab does then is their own
-    /// browsing: the gate lets it through as on any tab of theirs, and nothing done or answered then grants the agent.
+    /// page, the Take over / Pause buttons) or pressed Stop, so the agent is paused there. What the tab does then is
+    /// their own browsing: the gate lets it through as on any tab of theirs, and nothing done or answered then grants
+    /// the agent. (Review 3) Only when the PERSON paused it (`AgentControlState.personHasControl`): the agent's own
+    /// `handoff` pauses the tab too, and its page stays gated until the person actually uses it.
     func isPersonBrowsing(_ tab: WebKitTab?) -> Bool {
         guard let control = tab?.state.agentControl else { return false }
-        return control.isLent && control.isPaused
+        return control.isLent && control.isPaused && control.personHasControl
     }
 
     /// (Lend a tab, review 2) The profile whose data the lent tab `lentTab` runs on (the lent tab itself, while open).
@@ -362,6 +372,8 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
             guard let tab, lentKey(tab) == lentTab, self.session(of: tab)?.id == session.id else {
                 throw AgentError.make(.noSuchTab, "The user took this tab back.", "Call tabs to see this session's tabs.")
             }
+            // (Review 3) Paused meanwhile (taken over, Stop, the agent's own handoff): no new card on a paused tab.
+            if tab.state.agentControl?.isPaused == true { throw AgentError.pausedByUser }
         }
         await grants.ensureFolderLoaded()
         try stillSameTask()
@@ -582,6 +594,8 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         authorizedOrigins = authorizedOrigins.filter { live.contains($0.key) }
         mainFrameDenials = mainFrameDenials.filter { live.contains($0.key) }
         mainFrameTargets = mainFrameTargets.filter { live.contains($0.key) }
+        agentMainFrameLoads = agentMainFrameLoads.filter { live.contains($0) }
+        personOpenedPopups = personOpenedPopups.filter { live.contains($0) }
         gateNotes = gateNotes.filter { key, _ in
             key.split(separator: "|", maxSplits: 1).first.map { liveKeys.contains(String($0)) } ?? false
         }
@@ -640,6 +654,8 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     func tabWasReturned(_ tabID: UUID, tab: WebKitTab?, session: AgentSessionID, lentTabsInUse: Set<UUID>) {
         if let tab { strict.detach(tab, session: session) }
         mainFrameTargets[tabID] = nil
+        agentMainFrameLoads.remove(tabID)
+        personOpenedPopups.remove(tabID)
         grants.keepLentGrants(only: lentTabsInUse, session: session)
         // (Lend a tab, review 2) And its leases: a tab lent again later starts with none.
         lentLeases[session] = lentLeases[session]?.filter { lentTabsInUse.contains($0.key) }
@@ -657,6 +673,12 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     func tabDidOpenChild(parent: WebKitTab, child: WebKitTab) {
         guard let context = session(of: child) else { return }
         adoptedChildren += 1
+        // (Lend a tab, review 3) `WebKitTab.inheritAgentControl` copied the parent's state, pause included. The person
+        // has control of the pop-up only when their own click in the lent tab opened it while they browse there; any
+        // other (a page's own window.open, one opened while the agent had control) is gated until they use it (a click
+        // or key in it, `AgentSessionManager.userDidInput`).
+        let byPerson = personOpenedPopups.remove(parent.id) != nil && isPersonBrowsing(parent)
+        if child.state.agentControl?.personHasControl != byPerson { child.state.agentControl?.personHasControl = byPerson }
         (context as? AgentSessionChildTabTracking)?.sessionDidOpenChildTab(child, from: parent)
         strict.attach(child, session: context.id)
     }

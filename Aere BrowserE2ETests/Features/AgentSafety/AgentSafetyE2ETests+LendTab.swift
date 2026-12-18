@@ -423,6 +423,7 @@ extension AgentSafetyE2ETests {
         let clicked = try await clickElement("#toB", in: webView)
         XCTAssertTrue(clicked)
         XCTAssertEqual(tab.state.agentControl?.isPaused, true, "the person's click took over")
+        XCTAssertEqual(tab.state.agentControl?.personHasControl, true, "the person, not the agent, paused it")
         XCTAssertTrue(safety.isPersonBrowsing(tab))
         let loaded = await waitUntil(timeout: 8) { tab.state.title == "Safety Other" }
         XCTAssertTrue(loaded, "the person's own navigation went through")
@@ -438,6 +439,7 @@ extension AgentSafetyE2ETests {
         // Given back: the agent's read on B asks (the lent tab holds nothing there).
         AgentSessionManager.shared.giveBack(tab: tab.id)
         XCTAssertEqual(tab.state.agentControl?.isPaused, false)
+        XCTAssertEqual(tab.state.agentControl?.personHasControl, false)
         var read = agentStep(.read)
         read.tab = AgentTabID(tab.id)
         let call = performTask(session, read)
@@ -470,6 +472,93 @@ extension AgentSafetyE2ETests {
         XCTAssertEqual(safety.presenter.shownCount, 1)
         XCTAssertFalse(safety.grants.holdsLentGrants(tab.id, session: session.id))
         XCTAssertNotEqual(tab.state.title, "clicked")
+    }
+
+    // MARK: Who paused the lent tab (review 3)
+
+    /// (Review 3) The agent's own `handoff` pauses the lent tab but never makes it the person's own browsing: a script
+    /// navigation to another, ungranted site still raises the card, and Deny keeps the page where it was. Once the person
+    /// clicks in the page themselves it is theirs (no card), and Give back ends that.
+    func testTheAgentsHandoffOnALentTabKeepsTheGateOn() async throws {
+        _ = realRig()
+        let session = try await openAgentSession()
+        let tab = try await personsTab()
+        try await AgentSessionManager.shared.lend(tab, to: session)
+        var handoff = agentStep(.handoff)
+        handoff.tab = AgentTabID(tab.id)
+        _ = try await session.perform(handoff)
+        XCTAssertEqual(tab.state.agentControl?.isPaused, true, "the handoff paused the tab")
+        XCTAssertEqual(tab.state.agentControl?.personHasControl, false, "the agent paused it, not the person")
+        XCTAssertFalse(safety.isPersonBrowsing(tab))
+        let requests = fixtureServer.requestCount(matchingPath: "/safety/other", origin: .secondary)
+
+        let webView = try XCTUnwrap(tab.webView)
+        _ = try await evaluateJavaScript("location.href = '\(urlB("/safety/other").absoluteString)'; 0", in: webView)
+        let card = try await waitForCard()
+        XCTAssertEqual(card.question, .open(origin: originB), "the gate still asks after the agent's own handoff")
+        try await answerCard("aere.agentGrant.deny")
+        try await settle()
+        XCTAssertEqual(tab.state.title, "Safety Home")
+        XCTAssertEqual(tab.state.currentItemURL, urlA("/safety/home"))
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/safety/other", origin: .secondary), requests,
+                       "B saw nothing from the person's tab")
+        XCTAssertNil(safety.grants.coverage(origin: originB, needed: .read, session: session, lentTab: tab.id))
+        let shown = safety.presenter.shownCount
+
+        // The person clicks in the page: from then on it is their own browsing.
+        let clicked = try await clickElement("#toB", in: webView)
+        XCTAssertTrue(clicked)
+        XCTAssertEqual(tab.state.agentControl?.personHasControl, true, "the person's click gave them control")
+        XCTAssertTrue(safety.isPersonBrowsing(tab))
+        let loaded = await waitUntil(timeout: 8) { tab.state.title == "Safety Other" }
+        XCTAssertTrue(loaded, "the person's own navigation went through")
+        XCTAssertEqual(safety.presenter.shownCount, shown, "no card for the person's own browsing")
+        XCTAssertNil(safety.grants.coverage(origin: originB, needed: .read, session: session, lentTab: tab.id))
+
+        AgentSessionManager.shared.giveBack(tab: tab.id)
+        XCTAssertEqual(tab.state.agentControl?.isPaused, false)
+        XCTAssertEqual(tab.state.agentControl?.personHasControl, false, "Give back ends the person's control")
+        XCTAssertFalse(safety.isPersonBrowsing(tab))
+    }
+
+    /// (Review 3) A pop-up the person's own click opens while they browse their lent tab is their browsing too (paused,
+    /// theirs); giving the lent tab back gives the pop-up back with it, so its page is gated again: a script navigation
+    /// there to another, ungranted site raises the card.
+    func testAPopupThePersonOpenedIsGivenBackWithTheLentTab() async throws {
+        _ = realRig()
+        let session = try await openAgentSession()
+        let tab = try await personsTab("/agents/form")
+        try await AgentSessionManager.shared.lend(tab, to: session)
+
+        let clicked = try await clickElement("#pop", in: try XCTUnwrap(tab.webView))
+        XCTAssertTrue(clicked)
+        XCTAssertTrue(safety.isPersonBrowsing(tab), "the person's click took over")
+        let joined = await waitUntil(timeout: 8) { session.liveTabs.count == 2 }
+        XCTAssertTrue(joined, "the pop-up opened and joined the session")
+        let child = try XCTUnwrap(session.liveTabs.first { $0 !== tab })
+        XCTAssertEqual(child.state.agentControl?.lentTabID, tab.id)
+        XCTAssertEqual(child.state.agentControl?.isPaused, true, "opened while the person browses")
+        XCTAssertTrue(safety.isPersonBrowsing(child), "their own click opened it: their browsing too")
+        _ = await waitUntil(timeout: 8) { child.state.title == "Agent Other" }
+        XCTAssertEqual(safety.presenter.shownCount, 0)
+
+        AgentSessionManager.shared.giveBack(tab: tab.id)
+        XCTAssertEqual(tab.state.agentControl?.isPaused, false)
+        XCTAssertEqual(child.state.agentControl?.isPaused, false, "given back with the lent tab")
+        XCTAssertEqual(child.state.agentControl?.personHasControl, false)
+        XCTAssertFalse(safety.isPersonBrowsing(child))
+        XCTAssertEqual(child.state.agentControl?.lentTabID, tab.id, "still lent")
+
+        let requests = fixtureServer.requestCount(matchingPath: "/safety/other", origin: .secondary)
+        let childView = try XCTUnwrap(child.webView)
+        _ = try await evaluateJavaScript("location.href = '\(urlB("/safety/other").absoluteString)'; 0", in: childView)
+        let card = try await waitForCard()
+        XCTAssertEqual(card.question, .open(origin: originB), "the pop-up is gated again")
+        try await answerCard("aere.agentGrant.deny")
+        try await settle()
+        XCTAssertNotEqual(child.state.title, "Safety Other")
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/safety/other", origin: .secondary), requests)
+        XCTAssertNil(safety.grants.coverage(origin: originB, needed: .read, session: session, lentTab: tab.id))
     }
 
     // MARK: The sidebar's menu
