@@ -108,10 +108,26 @@ final class PlumeScriptedListener: PlumeListening {
 
 // MARK: - The microphone
 
-/// Apple's on-device recognizer on the default microphone.
+/// Apple's on-device recognizer on the default microphone (or, for play-tests, on a sound file instead).
 @MainActor
 final class PlumeSpeechListener: PlumeListening {
     var onHeard: ((PlumeHeard) -> Void)?
+    /// (Play-tests) `--plume-audio-file=<path>` in the Dev build: each turn hears this file (a `say -o` recording)
+    /// through the real recognizer instead of the microphone, which is never opened.
+    let audioFile: URL?
+
+    init(audioFile: URL? = nil) {
+        self.audioFile = audioFile
+    }
+
+    /// The play-test sound file, Dev build only (the shipped app ignores the switch).
+    static var audioFileFromLaunch: URL? {
+        guard AereBuildIdentity.current.isDev else { return nil }
+        let prefix = "--plume-audio-file="
+        guard let raw = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix(prefix) && $0.count > prefix.count })
+        else { return nil }
+        return URL(fileURLWithPath: String(raw.dropFirst(prefix.count)))
+    }
     private var engine: AVAudioEngine?
     private var analyzer: SpeechAnalyzer?
     private var input: AsyncStream<AnalyzerInput>.Continuation?
@@ -133,7 +149,9 @@ final class PlumeSpeechListener: PlumeListening {
         let mine = generation
         settled = ""
         volatile = ""
-        guard await AVCaptureDevice.requestAccess(for: .audio) else { throw PlumeListenFailure.microphoneDenied }
+        if audioFile == nil {
+            guard await AVCaptureDevice.requestAccess(for: .audio) else { throw PlumeListenFailure.microphoneDenied }
+        }
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) else {
             throw PlumeListenFailure.languageNotSupported
         }
@@ -185,7 +203,11 @@ final class PlumeSpeechListener: PlumeListening {
                 finish()
                 return
             }
-            try startMicrophone(into: continuation, format: format)
+            if let audioFile {
+                try feed(audioFile, into: continuation, format: format)
+            } else {
+                try startMicrophone(into: continuation, format: format)
+            }
         } catch {
             cancel()
             throw (error as? PlumeListenFailure) ?? PlumeListenFailure.failed(String(describing: type(of: error)))
@@ -229,6 +251,35 @@ final class PlumeSpeechListener: PlumeListening {
         engine.prepare()
         try engine.start()
         self.engine = engine
+    }
+
+    /// (Play-tests) The whole file, converted to the recognizer's format, as if it had been said into the microphone.
+    /// The input stays open until `finish()`, like a held ⌃⌥.
+    private func feed(_ url: URL, into continuation: AsyncStream<AnalyzerInput>.Continuation, format: AVAudioFormat) throws {
+        let file = try AVAudioFile(forReading: url)
+        let fileFormat = file.processingFormat
+        guard let converter = AVAudioConverter(from: fileFormat, to: format),
+              let source = AVAudioPCMBuffer(pcmFormat: fileFormat, frameCapacity: AVAudioFrameCount(file.length)) else {
+            throw PlumeListenFailure.failed("AVAudioConverter")
+        }
+        try file.read(into: source)
+        let capacity = AVAudioFrameCount(Double(source.frameLength) * format.sampleRate / fileFormat.sampleRate) + 1024
+        guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else {
+            throw PlumeListenFailure.failed("AVAudioPCMBuffer")
+        }
+        var fed = false
+        var error: NSError?
+        converter.convert(to: out, error: &error) { _, status in
+            if fed {
+                status.pointee = .endOfStream
+                return nil
+            }
+            fed = true
+            status.pointee = .haveData
+            return source
+        }
+        if let error { throw PlumeListenFailure.failed(error.domain) }
+        continuation.yield(AnalyzerInput(buffer: out, bufferStartTime: nil))
     }
 
     /// The turn was stopped or ended before the microphone opened: say so with an empty final (if it was a finish).

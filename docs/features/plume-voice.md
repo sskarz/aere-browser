@@ -92,6 +92,11 @@ through the system if missing. Audio is never kept or sent. Under the XCTest hos
 
 The microphone prompt's text (`NSMicrophoneUsageDescription`) now also names Plume.
 
+Play-tests: the Dev build takes `--plume-audio-file=<path>` (for example a `say -o /tmp/plume.aiff "click sign in"`
+recording). Every turn then hears that file through the real recognizer instead of the microphone (which is never
+opened), even with `--ui-testing`; the turn still ends when ⌃⌥ is let go. Release builds ignore the switch. For the
+real model's picks under test mode, also pass `AERE_REAL_AI=1` and `--ai-engine=apple`.
+
 ## Ids and keys
 
 | Thing | Id / key |

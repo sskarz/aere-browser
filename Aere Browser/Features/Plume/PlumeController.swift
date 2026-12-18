@@ -147,7 +147,9 @@ final class PlumeController {
 
     /// The real microphone, or the scripted listener under tests.
     static func makeListener(isTesting: Bool) -> PlumeListening {
-        isTesting || AereLaunchOptions.current.isUITesting ? PlumeScriptedListener() : PlumeSpeechListener()
+        // A play-test's sound file goes through the real recognizer even in test mode.
+        if let file = PlumeSpeechListener.audioFileFromLaunch { return PlumeSpeechListener(audioFile: file) }
+        return isTesting || AereLaunchOptions.current.isUITesting ? PlumeScriptedListener() : PlumeSpeechListener()
     }
 
     /// Plume's switch: "Use on-device AI" AND "Plume voice control", and not a private window.
