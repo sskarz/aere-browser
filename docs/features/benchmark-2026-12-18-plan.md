@@ -52,6 +52,17 @@ Owner's picks: every browser **as shipped** (its own ad/tracker blocking on); **
    validity rules, separates engine cost (Aere vs Safari) from app cost, breaks gaps down by process
    (app / content / GPU / network), maps them to code, ranks optimizations.
 
+## Fitting the night (owner wants results + analysis by about 9 AM PT)
+
+Measured estimates (`--dry-run`, 6 browsers): browserbench `speedometer:3,jetstream:2,motionmark:2` 133 min,
+`speedometer:3,jetstream:1,motionmark:1` 84 min, `speedometer:2,jetstream:1,motionmark:1` 72 min; realworld
+`coldstart:3,loads:2,workflows:2,video:2,tabs:1` 416 min, `coldstart:3,loads:2,workflows:1,video:1,tabs:1` 308 min,
+`coldstart:2,loads:1,workflows:1,video:1,tabs:1` 241 min. Allow ~60 min for cleanup, installs, setup and the dry run,
+and ~60 min for analysis and the report. Pick the largest pair that fits between the go-ahead and 9 AM, run
+browserbench first and analyze its results while realworld runs, and pass `--budget-min` so the last run never
+overruns. Spotlight indexing (mds_stores) adds noise: wait until it is idle before starting (both tools also wait
+for an idle CPU before each run).
+
 ## Known limits
 
 - Real sites change between loads (ads, A/B tests). Browsers take turns every round; medians and ranges are reported.
