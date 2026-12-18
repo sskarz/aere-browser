@@ -28,13 +28,13 @@ import Foundation
 @MainActor
 final class PreparedSpacePreview {
     let key: PreviewKey
-    let clip: NSView
+    let clip: SlideClipView
     let ghost: SidebarView
     let sidebarOverlay: SpaceLookOverlayView
     let ringOverlay: SpaceLookOverlayView
     let rowCount: Int
 
-    init(key: PreviewKey, clip: NSView, ghost: SidebarView, sidebarOverlay: SpaceLookOverlayView,
+    init(key: PreviewKey, clip: SlideClipView, ghost: SidebarView, sidebarOverlay: SpaceLookOverlayView,
          ringOverlay: SpaceLookOverlayView, rowCount: Int) {
         self.key = key
         self.clip = clip
