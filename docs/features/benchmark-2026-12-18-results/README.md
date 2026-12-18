@@ -6,19 +6,27 @@ Plan and runbook: [../benchmark-2026-12-18-plan.md](../benchmark-2026-12-18-plan
   `summary.md` is the harness's table; **read `notes/speedometer-checked-by-eye.md` with it**: two Chrome Speedometer
   runs were misread by OCR (r1 17.2 → really 77.2; r3 no score → really 77.1). `speedometer-scores-montage.png` shows
   all 15 result screens. Result screenshots / frames / videos stay on the Mac mini under /tmp/aere-bench/2026-12-18.
-- `realworld/` — 03:40–06:26 PT, plan coldstart:2,loads:1,workflows:1,video:1,tabs:1 (video 360 s). Read with these
-  caveats:
-  - **Video: all 5 runs measured an error page, not playback.** The YouTube embed URL opened as a top-level page now
-    shows "Video player configuration error / Error 153" in every browser (no embedding origin), so the video table
-    (near-zero energy, negative power above idle) is not a playback measurement. realworld.py now plays the embed
-    inside a page of ours (`/video`); the suite was re-run as `realworld-video-retry/` (see below).
-  - **Tabs: only Safari is valid.** Aere, Chrome, Ardia and Dia each raised macOS's "Allow … to find devices on local
-    networks?" alert while opening the 30 tabs; it took the front and the harness stopped input (INVALID). I answered
-    Don't Allow on all four at 06:35 (`notes/actions.txt`) and re-ran those four as `realworld-tabs-retry/`.
-  - Workflows: Dia's shopping run got Amazon's "Sorry! Something went wrong" (503) page, so Dia's shopping row is an
-    error page (4.7 CPU s vs 22–32 for the others); every other workflow end frame shows the real page.
+- `realworld/` — 03:40–06:26 PT, plan coldstart:2,loads:1,workflows:1,video:1,tabs:1 (video 360 s). Cold starts,
+  loads and the 20 workflow runs are the results; **its video and tabs tables are superseded** by the two re-runs below.
   - Loads: rows marked PARTIAL are single loads whose recording clock was 101–112 ms off (the rule is ≤ 100 ms);
     those cells are n/a, the rest count.
+  - Workflows: all 20 VALID. `realworld/frames/` has every workflow's end frame (JPEG copies, 1600 px). Checked by eye:
+    reading, news and maps reached the same state in all 5 browsers (maps: the Times Square place panel; Aere and
+    Safari also show Google's "Use Google Maps in Chrome" card, the Chromium browsers don't). **Shopping: Dia got
+    Amazon's "Sorry! Something went wrong on our end" 503 page** (`r1-dia-shopping.jpg`), so Dia's shopping row (4.7 CPU s,
+    576 MB) measured an error page and should be excluded; Aere, Safari, Chrome and Ardia show real "coffee maker"
+    results. No captcha or sign-in wall in any frame.
+  - Video (original): all 5 runs measured YouTube's "Video player configuration error / Error 153" page, not playback
+    (`realworld/frames/*-video-end-error153.jpg`): the embed URL opened as a top-level page has no embedding origin.
+  - Tabs (original): only Safari VALID. Aere, Chrome, Ardia and Dia each raised macOS's "Allow … to find devices on
+    local networks?" alert while opening the 30 tabs; it took the front and the harness stopped input.
+- `realworld-tabs-retry/` — 06:32–07:14 PT, tabs:1 for Aere, Chrome, Ardia, Dia after I answered **Don't Allow** on
+  the four alerts (06:35, `notes/actions.txt`). All 4 VALID. Safari's tabs row stays in `realworld/`. Its idle
+  baseline read 1.777 W (main run 1.375 W; I ran a self-test during it), so compare CPU s / energy / memory across the
+  two folders, not "power above idle".
+- `realworld-video-retry/` — 07:15–07:43 PT, video:1 for all 5 at **240 s** (not 360: the morning deadline), with
+  realworld.py playing the same embed inside a local page (`/video`, commit f38e1c7). All 5 VALID; every end frame
+  shows the video playing at the same point (`realworld-video-retry/frames/`). Idle baseline 1.638 W.
 - `notes/` — versions and sources (`versions.md`), what was quit / changed on the Mac, the skipped nightly test run,
   Time Machine / screen sharing / power notes (`session-notes.md`), the preflight checks, the night script and its log.
 
