@@ -44,6 +44,7 @@ or E2E run is going; only pids it started are ever signalled. Results: <out>/run
 <out>/videos/ (the cut recordings) and <out>/frames/ (last frame of every load).
 """
 import argparse
+import html
 import json
 import os
 import re
@@ -346,8 +347,15 @@ try {{
 </script>"""
 
 
+VIDEO_PAGE = """<!doctype html><meta charset="utf-8"><title>bb-video</title>
+<body style="margin:0;background:#000;overflow:hidden">
+<iframe src="{src}" style="border:0;width:100vw;height:100vh;display:block" referrerpolicy="strict-origin-when-cross-origin"
+  allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>"""
+
+
 class Server(bb.LocalServer):
-    """browserbench's server (bb-go page, /state, /beacon) plus /blank and /mark."""
+    """browserbench's server (bb-go page, /state, /beacon) plus /blank, /mark and /video (the YouTube embed inside a
+    page of ours: opened as a top-level page the embed URL now shows "Error 153", since it gets no embedding origin)."""
 
     def __init__(self):
         super().__init__()
@@ -362,6 +370,8 @@ class Server(bb.LocalServer):
             elif u.path == "/mark":
                 handler.reply(200, MARK_PAGE.format(id=q.get("id", ""), id_json=json.dumps(q.get("id", ""))),
                               "text/html")
+            elif u.path == "/video":
+                handler.reply(200, VIDEO_PAGE.format(src=html.escape(VIDEO, quote=True)), "text/html")
             else:
                 outer_get(handler)
         self.httpd.RequestHandlerClass.do_GET = do_get
@@ -782,7 +792,7 @@ class RealWorld(bb.Session):
     def run_video(self, name, rec, our_windows):
         root, wid, gid = self.start(name, rec, our_windows)
         self.page_rect(root, wid, gid, rec)
-        self.nav(root, wid, VIDEO)
+        self.nav(root, wid, self.server.url("video", gid))
         time.sleep(10)          # the player loads; the measured span is playback only
         self.final_frame(wid, rec, f"r{rec['round']}-{name}-video-start")
         self.measured(root, rec, lambda: time.sleep(self.args.video_seconds))

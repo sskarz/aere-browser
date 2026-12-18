@@ -6,7 +6,19 @@ Plan and runbook: [../benchmark-2026-12-18-plan.md](../benchmark-2026-12-18-plan
   `summary.md` is the harness's table; **read `notes/speedometer-checked-by-eye.md` with it**: two Chrome Speedometer
   runs were misread by OCR (r1 17.2 → really 77.2; r3 no score → really 77.1). `speedometer-scores-montage.png` shows
   all 15 result screens. Result screenshots / frames / videos stay on the Mac mini under /tmp/aere-bench/2026-12-18.
-- `realworld/` — added when that run finishes (started 03:40 PT, plan coldstart:2,loads:1,workflows:1,video:1,tabs:1).
+- `realworld/` — 03:40–06:26 PT, plan coldstart:2,loads:1,workflows:1,video:1,tabs:1 (video 360 s). Read with these
+  caveats:
+  - **Video: all 5 runs measured an error page, not playback.** The YouTube embed URL opened as a top-level page now
+    shows "Video player configuration error / Error 153" in every browser (no embedding origin), so the video table
+    (near-zero energy, negative power above idle) is not a playback measurement. realworld.py now plays the embed
+    inside a page of ours (`/video`); the suite was re-run as `realworld-video-retry/` (see below).
+  - **Tabs: only Safari is valid.** Aere, Chrome, Ardia and Dia each raised macOS's "Allow … to find devices on local
+    networks?" alert while opening the 30 tabs; it took the front and the harness stopped input (INVALID). I answered
+    Don't Allow on all four at 06:35 (`notes/actions.txt`) and re-ran those four as `realworld-tabs-retry/`.
+  - Workflows: Dia's shopping run got Amazon's "Sorry! Something went wrong" (503) page, so Dia's shopping row is an
+    error page (4.7 CPU s vs 22–32 for the others); every other workflow end frame shows the real page.
+  - Loads: rows marked PARTIAL are single loads whose recording clock was 101–112 ms off (the rule is ≤ 100 ms);
+    those cells are n/a, the rest count.
 - `notes/` — versions and sources (`versions.md`), what was quit / changed on the Mac, the skipped nightly test run,
   Time Machine / screen sharing / power notes (`session-notes.md`), the preflight checks, the night script and its log.
 
