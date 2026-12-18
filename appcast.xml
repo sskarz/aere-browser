@@ -5,6 +5,17 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.39)</title>
+            <pubDate>Fri, 18 Dec 2026 23:25:49 +0000</pubDate>
+            <sparkle:version>984</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.39</link>
+            <description sparkle:format="markdown"><![CDATA[Cue, experimental voice control (Settings ▸ AI ▸ Experimental); Group Tabs ties your tabs with ink threads as it works; let an agent use one of your tabs from the sidebar's right-click menu; agent chats scroll over long tables again; a cleaner floating sidebar.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.39/Aere-Browser-1.0.0-984.dmg" length="29013772" type="application/octet-stream" sparkle:edSignature="uWXs3PSzPu9CjTfSKdeGbrvrzfQRjDZHOPUITtnehcx4vHhrUfphQrNVdDe6C26OaH/30tsuHJsIJA96FXNCBg=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.38)</title>
             <pubDate>Fri, 18 Dec 2026 19:22:06 +0000</pubDate>
             <sparkle:version>978</sparkle:version>
@@ -102,17 +113,6 @@
             <description sparkle:format="markdown"><![CDATA[Security and reliability fixes: no more crash when reopening a long chat with artifacts, permission cards no longer hide part of a command, safer sign-in windows, and "Clear put-away tabs" keeps your Notes and Sketchbooks.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.30/Aere-Browser-1.0.0-899.dmg" length="24784985" type="application/octet-stream" sparkle:edSignature="E/e6ZdU304iAyNc5M8Dy9VWaDKEPyZwxdQFXlLxZe+vqmKDOMHop0ZoCaBtX6Aov8MEU1ZW4/U1QRCa7DF7lBQ=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.29)</title>
-            <pubDate>Tue, 15 Dec 2026 06:43:24 +0000</pubDate>
-            <sparkle:version>897</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.29</link>
-            <description sparkle:format="markdown"><![CDATA[Agent projects, redesigned: a cleaner project page with searchable threads, delete with Undo, and artifacts. Agents can make pages, docs, diagrams and images you open and comment on in Aere.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.29/Aere-Browser-1.0.0-897.dmg" length="24769861" type="application/octet-stream" sparkle:edSignature="J3/mFzGhH1igfLNVMxThoB09aP0cGdZMgIQcBz7HbDKQZiK6HoLPTb1kpL1zn9ncU4VNSn9Ty9DCjZnOIFvyCA=="/>
         </item>
     </channel>
 </rss>
