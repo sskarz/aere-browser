@@ -231,7 +231,7 @@ enum ProjectSpaces {
         switch project.folders.count {
         case 0:
             // (2026-12-18, thread safety) Each thread its own scratch folder, inside the project's (the coordinator's).
-            guard let scratch = AereProjects.threadScratch(for: project) ?? AereProjects.scratchFolder(for: project) else { return (.none, nil) }
+            guard let scratch = AereProjects.threadScratch(for: project, create: false) ?? AereProjects.scratchFolder(for: project) else { return (.none, nil) }
             return (.sameFolder(scratch), nil)
         case 1:
             let folder = project.folders[0]

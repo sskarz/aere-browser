@@ -269,7 +269,7 @@ enum ProjectMCPTools {
                          : "Only the project's coordinator can use \(name). A thread can list, read and message threads, ask the coordinator and report.")
         }
         switch name {
-        case "list_threads": return text(listThreads(in: space))
+        case "list_threads": return text(listThreads(in: space, forCoordinator: chat.isCoordinator))
         case "read_thread": return readThread(in: space, arguments)
         case "start_thread": return await startThreadTool(from: chat, in: space, arguments)
         case "message_thread": return await messageThread(from: chat, in: space, arguments)
@@ -297,6 +297,7 @@ enum ProjectMCPTools {
             case .stopped: return error("Not reported.")
             }
             ProjectSpaces.addReport(from: chat, text: message)
+            if !isDone { await ProjectThreadSafety.recheckHeldWork(of: chat) }
             if isDone {
                 // (2026-12-18, thread safety) Done means committed: a copy with uncommitted changes is asked to commit first, once.
                 if let refusal = await ProjectThreadSafety.doneRefusal(for: chat) { return text(refusal) }
@@ -315,7 +316,7 @@ enum ProjectMCPTools {
         ["content": [["type": "text", "text": text]], "isError": true]
     }
 
-    static func listThreads(in space: UUID) -> String {
+    static func listThreads(in space: UUID, forCoordinator: Bool = true) -> String {
         let threads = ProjectSpaces.threads(in: space)
         let live = Set(threads.map(\.projectKey))
         let asleep = ProjectDeletion.shownRecords(in: space).filter { $0.role == .thread && !$0.resolved && !live.contains($0.key) }
@@ -338,7 +339,7 @@ enum ProjectMCPTools {
             let status = ProjectSpaces.status(of: chat)
             var line = "- \(ProjectSpaces.threadID(of: chat) ?? "?") · \(chat.choice.displayName) · \(ProjectSpaces.title(of: chat))"
             line += " · \(status.line)"
-            if let place = place(of: chat) { line += " · works in \(place)" + ProjectThreadSafety.sharedSuffix(of: chat, in: space) }
+            if let place = place(of: chat) { line += " · works in \(place)" + ProjectThreadSafety.sharedSuffix(of: chat, in: space, forCoordinator: forCoordinator) }
             if ProjectThreadSafety.heldWork(of: chat.projectKey) != nil { line += " · \(ProjectThreadSafety.uncommittedLine.lowercased())" }
             // (PR agent commands) Who made it, either way: a thread the person started isn't one the coordinator forgot.
             line += " · " + chat.threadOrigin.listLabel
@@ -365,6 +366,7 @@ enum ProjectMCPTools {
         case .none: return nil
         case .sameFolder:
             guard let folder = workplace.folder else { return nil }
+            if AereProjects.isThreadScratch(folder) { return "a scratch folder of its own (\(folder.path))" }
             return workplace.branch.map { "a copy handed over from another thread (\(folder.path), branch \($0))" } ?? "the project folder (\(folder.path))"
         case .ownCopy:
             guard let copy = workplace.copy else { return "its own copy (being made)" }
@@ -476,6 +478,8 @@ enum ProjectMCPTools {
             start.firstMessage = (forward.text, AgentPaneChat.forwardedSource)
             start.firstForward = forward.forward
         }
+        // (Review) A thread's own scratch folder is made only now that it starts.
+        guard AereProjects.makeThreadScratch(place) else { return .failure(Refusal(text: "Aere couldn't make the thread's scratch folder.")) }
         guard let thread = owner.startChat(choice, workplace: place, project: start, shows: false),
               let id = ProjectSpaces.threadID(of: thread) else {
             return .failure(Refusal(text: "Aere couldn't start another chat in that window (it holds \(AgentPaneController.maxChats) at most)."))

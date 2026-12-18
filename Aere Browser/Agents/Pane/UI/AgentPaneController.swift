@@ -1161,6 +1161,8 @@ final class AgentPaneController {
                     if !isStillHere, self.chat == nil, self.choicesLoaded { self.scheduleAutoStart() }
                     return
                 }
+                // (2026-12-18, thread safety) A thread's own scratch folder is made only now that it starts.
+                AereProjects.makeThreadScratch(place)
                 if self.startChat(choice, model: model, workplace: place, project: start, shows: shows && isStillHere,
                                   isNewChatBox: isNewChatBox) != nil, let notice {
                     self.browser?.rootView.pageNotice.show(notice, kind: .info)
@@ -1560,7 +1562,7 @@ final class AgentPaneController {
                 await self?.askToDeleteCopy(question, words: AgentCopyEnd.questionWords(place)) ?? false
             })
             // (2026-12-18, thread safety) A thread's copy kept for its uncommitted work: its row and the coordinator say so.
-            if case .kept(let why) = outcome, [.changes, .offBranch, .looseFiles, .changedSince].contains(why) {
+            if case .kept(let why) = outcome, [.changes, .offBranch, .looseFiles, .changedSince, .answer].contains(why) {
                 ProjectThreadSafety.keptWork(folder, of: chat)
             }
             guard let self else { return }

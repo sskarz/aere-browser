@@ -79,8 +79,8 @@ enum ProjectThreadSafety {
     }
 
     /// list_threads' " (shared with t1)" after a thread's place (empty: it shares nothing).
-    static func sharedSuffix(of chat: AgentPaneChat, in space: UUID) -> String {
-        let names = sharers(of: chat.workplace, in: space, except: chat, coordinatorWord: "you")
+    static func sharedSuffix(of chat: AgentPaneChat, in space: UUID, forCoordinator: Bool) -> String {
+        let names = sharers(of: chat.workplace, in: space, except: chat, coordinatorWord: forCoordinator ? "you" : "the coordinator")
         return names.isEmpty ? "" : " (shared with \(list(names)))"
     }
 
@@ -140,8 +140,10 @@ enum ProjectThreadSafety {
     /// The files `git status` lists in `folder` (what isn't work, as `AgentWorktrees.workStatus`, left out). Empty when
     /// clean, or when git couldn't say.
     nonisolated static func uncommittedFiles(in folder: URL) async -> [String] {
-        guard let status = try? await AgentWorktrees.git(["status", "--porcelain", "--untracked-files=normal"], in: folder, timeout: 10,
-                                                        includeErrors: false) else { return [] }
+        // (Review) As git said it: `AgentWorktrees.git` trims the output, which would cut the first line's leading space
+        // (" M README.md").
+        guard let status = try? await AgentWorktrees.gitRun(["status", "--porcelain", "--untracked-files=normal"], in: folder, timeout: 10,
+                                                           includeErrors: false).output else { return [] }
         return paths(inStatus: AgentWorktrees.workStatus(status, in: folder))
     }
 
@@ -210,11 +212,21 @@ enum ProjectThreadSafety {
             return nil
         }
         setHeldWork(work.folder, of: chat.projectKey)
-        guard askedToCommit.insert(chat.projectKey).inserted else { return nil }
+        guard askedToCommit.insert(chat.projectKey).inserted else {
+            // (Review) Asked once and done again: it goes through, and a later done (after a reopen) is asked again.
+            askedToCommit.remove(chat.projectKey)
+            return nil
+        }
         let count = work.files.count == 1 ? "1 changed file" : "\(work.files.count) changed files"
         let names = work.files.prefix(4).joined(separator: ", ") + (work.files.count > 4 ? ", …" : "")
         return "Reported, but not marked done: your copy has \(count) nobody committed (\(names)). Commit them on your "
-            + "branch, or say in a report why they should stay uncommitted, then report done again."
+            + "branch and report done again, or report done again saying why they should stay uncommitted."
+    }
+
+    /// (Review) A thread said to hold uncommitted work reported again: once its copy is clean, the row stops saying so.
+    static func recheckHeldWork(of chat: AgentPaneChat) async {
+        guard heldWork(of: chat.projectKey) != nil, await uncommittedWork(of: chat) == nil else { return }
+        setHeldWork(nil, of: chat.projectKey)
     }
 
     /// A thread's copy was kept when it ended because it holds work (`AgentCopyEnd`): its row and list_threads say so,
@@ -240,16 +252,28 @@ enum ProjectThreadSafety {
 extension AereProjects {
     /// (2026-12-18) A thread of a project with no folders works in a scratch folder of its own inside the project's
     /// (`thread-<6 hex>`), so threads don't overwrite each other's files there; the coordinator works in the project's.
-    static func threadScratch(for project: AereProject) -> URL? {
+    /// `create`: made now; otherwise only named (`makeThreadScratch` makes it once the thread really starts, so a box
+    /// that never starts leaves no empty folder).
+    static func threadScratch(for project: AereProject, create: Bool = true) -> URL? {
         guard let scratch = scratchFolder(for: project) else { return nil }
         let name = "thread-" + String(UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "").prefix(6))
         let folder = scratch.appendingPathComponent(name, isDirectory: true)
+        guard create else { return folder }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         } catch {
             return nil
         }
         return folder
+    }
+
+    /// Makes a thread's own scratch folder named by `threadScratch(for:create: false)` (nothing for any other place).
+    /// False: it couldn't be made.
+    @discardableResult
+    static func makeThreadScratch(_ place: AgentChatWorkplace) -> Bool {
+        guard place.mode == .sameFolder, let folder = place.folder, isThreadScratch(folder) else { return true }
+        return (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                         attributes: [.posixPermissions: 0o700])) != nil
     }
 
     /// Whether `folder` is a thread's own scratch folder (`threadScratch`).
