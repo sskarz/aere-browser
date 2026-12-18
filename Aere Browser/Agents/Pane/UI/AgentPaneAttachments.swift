@@ -413,9 +413,12 @@ enum AgentPastedText {
     /// ends the line when a long line is cut. `hiddenLines`: the lines not shown at all.
     static func folded(_ text: String) -> (shown: String, hiddenLines: Int)? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lines = text.components(separatedBy: "\n")
-        guard lines.count > foldedLines + 2 || text.count > foldedCharacters + 200 else { return nil }
-        var shown = lines.prefix(foldedLines).joined(separator: "\n")
+        // (Perf) One pass for what splitting the whole text gave: its line count and its first lines (a long paste is
+        // folded on every redraw of its row). Characters are counted only as far as the limit.
+        let lines = lineScan(text)
+        guard lines.count > foldedLines + 2
+            || text.index(text.startIndex, offsetBy: foldedCharacters + 200 + 1, limitedBy: text.endIndex) != nil else { return nil }
+        var shown = lines.head ?? text
         var cutInLine = false
         if shown.count > foldedCharacters {
             let cut = shown.prefix(foldedCharacters)
@@ -427,5 +430,33 @@ enum AgentPastedText {
         let shownLines = shown.components(separatedBy: "\n").count
         let hidden = max(0, lines.count - shownLines)
         return (shown + (cutInLine ? "…" : "\n…"), hidden)
+    }
+
+    /// `text.components(separatedBy: "\n")`'s count and its first `foldedLines` joined again, in one pass over the
+    /// bytes. That split is at every U+000A (in "\r\n" too, and before a combining mark), so the first lines are the
+    /// bytes before the `foldedLines`th newline. `head`: nil when the text has fewer lines (it is all of them).
+    static func lineScan(_ text: String) -> (count: Int, head: String?) {
+        var text = text
+        text.makeContiguousUTF8()
+        let scanned = text.utf8.withContiguousStorageIfAvailable { bytes -> (count: Int, head: String?) in
+            guard let start = bytes.baseAddress, !bytes.isEmpty else { return (1, nil) }
+            let base = UnsafeRawPointer(start)
+            let end = base + bytes.count
+            var at = base
+            var newlines = 0
+            var head: String?
+            while at < end, let hit = memchr(at, 0x0A, at.distance(to: end)) {
+                let found = UnsafeRawPointer(hit)
+                newlines += 1
+                if newlines == foldedLines {
+                    head = String(decoding: UnsafeBufferPointer(start: start, count: base.distance(to: found)), as: UTF8.self)
+                }
+                at = found + 1
+            }
+            return (newlines + 1, head)
+        }
+        if let scanned { return scanned }
+        let lines = text.components(separatedBy: "\n")
+        return (lines.count, lines.count > foldedLines ? lines.prefix(foldedLines).joined(separator: "\n") : nil)
     }
 }

@@ -129,6 +129,11 @@ nonisolated public enum AgentOpenCodeFollow {
                         events.append(.messageChunk((shown == 0 && seen.wroteText ? "\n\n" : "") + String(text.dropFirst(shown))))
                         seen.wroteText = true
                     case "tool":
+                        // (Perf) A call already seen in this state is skipped before it is built (its input's JSON,
+                        // its output): most of a page's tool parts, every poll.
+                        guard let partID = part["id"] as? String, part["name"] is String else { continue }
+                        if let known = seen.tools["opencode-" + partID],
+                           known == toolStatus((part["state"] as? [String: Any])?["status"]) { continue }
                         guard let call = toolCall(part) else { continue }
                         let before = seen.tools[call.id]
                         guard before != call.status else { continue }
@@ -150,13 +155,7 @@ nonisolated public enum AgentOpenCodeFollow {
         guard let id = part["id"] as? String, let name = part["name"] as? String else { return nil }
         let state = (part["state"] as? [String: Any]) ?? [:]
         let input = (state["input"] as? [String: Any]) ?? [:]
-        let status: AgentChatToolStatus
-        switch state["status"] as? String {
-        case "completed": status = .completed
-        case "error", "failed": status = .failed
-        case "running": status = .inProgress
-        default: status = .pending
-        }
+        let status = toolStatus(state["status"])
         let kind: String
         var title = name
         switch name {
@@ -181,6 +180,16 @@ nonisolated public enum AgentOpenCodeFollow {
         let output = ((state["content"] as? [[String: Any]]) ?? []).compactMap { $0["text"] as? String }.joined(separator: "\n")
         if !output.isEmpty { call.output = String(output.prefix(16 * 1024)) }
         return call
+    }
+
+    /// A tool part's `state.status` as a tool call's status.
+    static func toolStatus(_ status: Any?) -> AgentChatToolStatus {
+        switch status as? String {
+        case "completed": return .completed
+        case "error", "failed": return .failed
+        case "running": return .inProgress
+        default: return .pending
+        }
     }
 
     /// `opencode api --standalone GET /api/session/<id>/message`: the session's newest messages, or nil when OpenCode

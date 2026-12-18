@@ -58,6 +58,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
     override func menu(for event: NSEvent) -> NSMenu? { itemMenu?() }
     var item: AgentPaneMenuItem {
         didSet {
+            measuredWidth = nil
             isEnabled = item.isEnabled
             if item.kind == .choice || item.kind == .toggle { setAccessibilityValue(item.isOn ? "on" : "off") }
             if item.kind == .meter { setAccessibilityValue(item.value) }
@@ -75,6 +76,8 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
         }
     }
     private var trackingArea: NSTrackingArea?
+    /// (Perf) `wordsWidth`, measured once per item.
+    private var measuredWidth: CGFloat?
 
     init(item: AgentPaneMenuItem) {
         self.item = item
@@ -102,6 +105,32 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
     static let titleFont = AereTheme.nsBodyFont(size: 12.5, weight: .medium)
     static let detailFont = AereTheme.nsBodyFont(size: 10.5)
     static let noteFont = AereTheme.nsBodyFont(size: 10.5)
+
+    /// The width the row's words need (`AgentPaneMenuView.preferredWidth`; not for tiles).
+    var wordsWidth: CGFloat {
+        if let measuredWidth { return measuredWidth }
+        let width: CGFloat
+        if item.kind == .meter {
+            let value = ((item.value ?? "") as NSString).size(withAttributes: [.font: AereTheme.nsBodyFont(size: 11.5)]).width
+            width = (item.title as NSString).size(withAttributes: [.font: Self.titleFont]).width + value + 40
+        } else {
+            let title = (item.title as NSString).size(withAttributes: [.font: Self.titleFont]).width
+            let detail = item.kind == .toggle ? 0
+                : item.detail.map { ($0 as NSString).size(withAttributes: [.font: Self.detailFont]).width } ?? 0
+            let shortcut: CGFloat = item.shortcut == nil ? 0 : 44
+            width = max(title + shortcut, detail) + 44 + (item.logo == nil ? 0 : 26)
+        }
+        measuredWidth = width
+        return width
+    }
+
+    /// (Perf) A row kept for the same item in a menu's new rows: as a new row would be (not hovered, not keyed).
+    /// Its tracking area is made again too, so the pointer over it counts as entering it, as over a new row.
+    func resetForReuse() {
+        isHovering = false
+        isKeyed = false
+        updateTrackingAreas()
+    }
 
     func height(forWidth width: CGFloat) -> CGFloat {
         switch item.kind {
@@ -313,17 +342,31 @@ final class AgentPaneMenuView: FlippedDrawnView {
             for (row, item) in zip(rows, items) { row.item = item }
             return
         }
-        rows.forEach { $0.removeFromSuperview() }
+        // (Perf) Other rows: a row for the same item (its id, words and kind) is kept, so typing in the "/" menu makes
+        // only the rows that are new (and measures only them).
+        let old = rows
+        var spare: [String: [AgentPaneMenuRow]] = [:]
+        for row in old { spare[row.item.id, default: []].append(row) }
         rows = items.map { item in
+            if var kept = spare[item.id],
+               let at = kept.firstIndex(where: { $0.item.title == item.title && $0.item.detail == item.detail && $0.item.kind == item.kind }) {
+                let row = kept.remove(at: at)
+                spare[item.id] = kept
+                row.resetForReuse()
+                row.item = item
+                return row
+            }
             let row = AgentPaneMenuRow(item: item)
             if item.kind != .heading && item.kind != .note && item.kind != .meter {
                 row.target = self
                 row.action = #selector(rowPressed(_:))
                 row.itemMenu = { [weak self, weak row] in row.flatMap { self?.rowMenu?($0) } }
             }
-            content.addSubview(row)
             return row
         }
+        // The rows in their order after anything else in the list, as removing the old ones and adding these did.
+        let oldRows = Set(old.map { ObjectIdentifier($0) })
+        content.subviews = content.subviews.filter { !oldRows.contains(ObjectIdentifier($0)) } + rows
         needsLayout = true
     }
 
@@ -347,17 +390,7 @@ final class AgentPaneMenuView: FlippedDrawnView {
 
     var preferredWidth: CGFloat {
         let tiles = CGFloat(rows.filter { $0.item.kind == .tile }.count)
-        let widest = rows.filter { $0.item.kind != .tile }.map { row -> CGFloat in
-            if row.item.kind == .meter {
-                let value = ((row.item.value ?? "") as NSString).size(withAttributes: [.font: AereTheme.nsBodyFont(size: 11.5)]).width
-                return (row.item.title as NSString).size(withAttributes: [.font: AgentPaneMenuRow.titleFont]).width + value + 40
-            }
-            let title = (row.item.title as NSString).size(withAttributes: [.font: AgentPaneMenuRow.titleFont]).width
-            let detail = row.item.kind == .toggle ? 0
-                : row.item.detail.map { ($0 as NSString).size(withAttributes: [.font: AgentPaneMenuRow.detailFont]).width } ?? 0
-            let shortcut: CGFloat = row.item.shortcut == nil ? 0 : 44
-            return max(title + shortcut, detail) + 44 + (row.item.logo == nil ? 0 : 26)
-        }.max() ?? 160
+        let widest = rows.filter { $0.item.kind != .tile }.map(\.wordsWidth).max() ?? 160
         // (Inkwell) The usage menu is a little wider: its rows carry words on both sides.
         return min(name == "usage" ? 340 : 320, max(tiles > 0 ? 70 * tiles + 14 : 0, max(name == "usage" ? 280 : 200, ceil(widest))))
     }

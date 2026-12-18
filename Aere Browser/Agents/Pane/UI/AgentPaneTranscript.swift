@@ -94,6 +94,8 @@ final class AgentPaneUserRow: AgentPaneRowView {
 
     /// Opened without a memory (tests make rows alone).
     private var openedHere = false
+    /// The text last folded, and its fold.
+    private var lastFold: (full: String, fold: (shown: String, hiddenLines: Int)?)?
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
@@ -105,7 +107,14 @@ final class AgentPaneUserRow: AgentPaneRowView {
         // (Aere's thread updates are a quiet line: `ProjectNoteLineRow`.)
         let full = AgentPaneChat.sentText(message, from: entry.from)
         // (2026-12-17) A long message (a pasted terminal output, a log) shows its first lines and "Show all".
-        let fold = AgentPastedText.folded(full)
+        // (Perf) Folded once per text: `apply` runs again on every update and memory change.
+        let fold: (shown: String, hiddenLines: Int)?
+        if let last = lastFold, last.full == full {
+            fold = last.fold
+        } else {
+            fold = AgentPastedText.folded(full)
+            lastFold = (full, fold)
+        }
         isLong = fold != nil
         isFolded = fold != nil && !(memory?.openMessages.contains(entry.id) ?? openedHere)
         text.stringValue = isFolded ? fold?.shown ?? full : full
