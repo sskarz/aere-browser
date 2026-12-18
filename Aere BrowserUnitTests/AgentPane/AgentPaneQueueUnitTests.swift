@@ -1,0 +1,488 @@
+@testable import Aere_Browser
+import AereAgentKit
+import Foundation
+import XCTest
+
+/// (2026-12-17, "Add message queueing and interrupt to agent chats") Writing while the agent works: each harness's keys,
+/// what goes into the turn (steering) and what waits for it, take back / edit / remove / send now, and what a stop, a
+/// failure or an ended chat does with what was queued. The rules per harness are in `AgentPaneQueue.swift`.
+@MainActor
+final class AgentPaneQueueUnitTests: AereUnitTestCase {
+    /// An agent whose turns the test ends, that remembers its prompts and steers, and answers steers as told.
+    private final class FakeAgent: AgentChatClient, @unchecked Sendable {
+        let events: AsyncStream<AgentChatEvent>
+        private let feed: AsyncStream<AgentChatEvent>.Continuation
+        private let lock = NSLock()
+        private var turn: CheckedContinuation<AgentChatStopReason, any Error>?
+        private var sent: [String] = []
+        private var steered: [String] = []
+        private var steerAnswer: AgentChatSteerOutcome = .joinedTurn
+        private var heldSteers: [CheckedContinuation<AgentChatSteerOutcome, Never>] = []
+        /// Steers get no answer until `answerHeldSteers` (a slow agent).
+        var holdsSteers = false
+        let sendsTurnEnded = false
+
+        init() { (events, feed) = AsyncStream.makeStream() }
+        func start() async throws -> AgentChatAgentInfo { .init(name: "fake", version: nil, acceptsImages: false, acceptsEmbeddedContext: false) }
+        func newSession(_ options: AgentChatSessionOptions) async throws -> String { "s" }
+        func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason {
+            let text = Self.text(content)
+            return try await withCheckedThrowingContinuation { next in lock.withLock { sent.append(text); turn = next } }
+        }
+        func steer(_ content: [AgentChatContent]) async -> AgentChatSteerOutcome {
+            let answer: AgentChatSteerOutcome? = lock.withLock {
+                steered.append(Self.text(content))
+                return holdsSteers ? nil : steerAnswer
+            }
+            if let answer { return answer }
+            return await withCheckedContinuation { next in lock.withLock { heldSteers.append(next) } }
+        }
+        func answerHeldSteers(_ outcome: AgentChatSteerOutcome) {
+            let waiting = lock.withLock { defer { heldSteers = [] }; return heldSteers }
+            waiting.forEach { $0.resume(returning: outcome) }
+        }
+        func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {}
+        func cancel() async { end(.success(.cancelled)) }
+        func close() async { end(.failure(AgentChatError.closed)) }
+        var prompts: [String] { lock.withLock { sent } }
+        var steers: [String] { lock.withLock { steered } }
+        func answerSteers(_ outcome: AgentChatSteerOutcome) { lock.withLock { steerAnswer = outcome } }
+        func say(_ event: AgentChatEvent) { feed.yield(event) }
+        func end(_ result: Result<AgentChatStopReason, any Error>) {
+            let done = lock.withLock { defer { turn = nil }; return turn }
+            done?.resume(with: result)
+        }
+        static func text(_ content: [AgentChatContent]) -> String {
+            content.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined()
+        }
+    }
+
+    private struct Boom: Error {}
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        AgentPaneQueueSettings.antigravityOverride = false
+        addTeardownBlock { AgentPaneQueueSettings.antigravityOverride = nil }
+    }
+
+    private func makeChat(_ kind: AgentPaneAgentKind, steering: AgentChatSteering, agent: FakeAgent) -> AgentPaneChat {
+        let choice = AgentPaneAgentChoice(kind: kind, displayName: "\(kind)", isAvailable: true, unavailableReason: nil, models: [])
+        let chat = AgentPaneChat(choice: choice, workplace: .sameFolder(FileManager.default.temporaryDirectory))
+        addTeardownBlock { MainActor.assumeIsolated { chat.close() } }
+        var info = AgentChatAgentInfo(name: "fake", version: nil, acceptsImages: false, acceptsEmbeddedContext: false)
+        info.steering = steering
+        chat.becomeReadyForTests(agent, info: info)
+        return chat
+    }
+
+    /// A chat whose first turn runs ("First").
+    private func runningChat(_ kind: AgentPaneAgentKind, steering: AgentChatSteering, agent: FakeAgent) async -> AgentPaneChat {
+        let chat = makeChat(kind, steering: steering, agent: agent)
+        XCTAssertTrue(chat.send("First", context: [], contextNames: nil))
+        let running = await until { agent.prompts.count == 1 && chat.phase == .running }
+        XCTAssertTrue(running)
+        return chat
+    }
+
+    private func until(_ what: @escaping () -> Bool) async -> Bool {
+        await waitUntil(timeout: 5, pollIntervalMilliseconds: 10, condition: what)
+    }
+
+    private func settle() async { for _ in 0..<20 { await Task.yield() } }
+
+    private func userTexts(_ chat: AgentPaneChat) -> [String] {
+        chat.entries.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } }
+    }
+
+    private func notices(_ chat: AgentPaneChat) -> [String] {
+        chat.entries.compactMap { if case .notice(let text, _) = $0.kind { text } else { nil } }
+    }
+
+    private func tool(_ status: AgentChatToolStatus) -> AgentChatToolCall {
+        AgentChatToolCall(id: "t1", title: "Read file", kind: "read", status: status)
+    }
+
+    // MARK: Each harness's keys
+
+    func testEachHarnessSendsTheWayItsOwnTerminalDoes() {
+        let claude = AgentPaneQueueStyle.of(.claude, antigravitySendsImmediately: false)
+        XCTAssertEqual(claude.delivery(for: .returnKey), .intoTurn, "Claude Code: Enter goes in after the running tool calls")
+        XCTAssertTrue(claude.waitsForAStep)
+        XCTAssertEqual(claude.sendNowKey, .controlReturn)
+        XCTAssertEqual(claude.takeBackKey, .upOnFirstLine)
+        XCTAssertTrue(claude.takeBackTakesAll)
+        XCTAssertTrue(claude.sendsQueuedAfterStop, "Esc: the queued messages go right away")
+        XCTAssertTrue(claude.sendsQueuedTogether)
+        XCTAssertEqual(claude.hint, "return queues · ⌃return sends now · esc stops")
+        XCTAssertEqual(claude.keysHint, "⌃return sends now")
+
+        let codex = AgentPaneQueueStyle.of(.codex, antigravitySendsImmediately: false)
+        XCTAssertEqual(codex.delivery(for: .returnKey), .intoTurn, "Codex: Enter steers")
+        XCTAssertEqual(codex.delivery(for: .tab), .afterTurn, "Tab queues")
+        XCTAssertEqual(codex.takeBackKey, .optionUp)
+        XCTAssertFalse(codex.takeBackTakesAll, "⌥↑ edits the last queued message")
+        XCTAssertFalse(codex.sendsQueuedAfterStop, "Esc puts what was queued back into the box")
+        XCTAssertFalse(codex.sendsQueuedTogether)
+        XCTAssertEqual(codex.hint, "return steers · tab queues · esc stops")
+        XCTAssertEqual(codex.keysHint, "tab queues")
+
+        let opencode = AgentPaneQueueStyle.of(.opencode, antigravitySendsImmediately: false)
+        XCTAssertEqual(opencode.delivery(for: .returnKey), .intoTurn)
+        XCTAssertEqual(opencode.delivery(for: .leaderReturn), .afterTurn, "⌃X then Enter queues")
+        XCTAssertEqual(opencode.takeBackKey, .controlU)
+        XCTAssertNil(opencode.delivery(for: .tab))
+
+        let quietAntigravity = AgentPaneQueueStyle.of(.antigravity, antigravitySendsImmediately: false)
+        XCTAssertEqual(quietAntigravity.delivery(for: .returnKey), .afterTurn, "Antigravity's default: queue")
+        XCTAssertEqual(quietAntigravity.delivery(for: .optionM), .intoTurn, "⌥M sends the other way")
+        XCTAssertEqual(quietAntigravity.hint, "return queues · ⌥M sends now · esc stops")
+        let eagerAntigravity = AgentPaneQueueStyle.of(.antigravity, antigravitySendsImmediately: true)
+        XCTAssertEqual(eagerAntigravity.delivery(for: .returnKey), .intoTurn, "\"send-immediately\"")
+        XCTAssertEqual(eagerAntigravity.delivery(for: .optionM), .afterTurn)
+
+        let copilot = AgentPaneQueueStyle.of(.copilot, antigravitySendsImmediately: false)
+        XCTAssertEqual(copilot.delivery(for: .returnKey), .intoTurn)
+        XCTAssertEqual(copilot.delivery(for: .controlReturn), .afterTurn)
+        XCTAssertEqual(copilot.delivery(for: .controlQ), .afterTurn)
+        XCTAssertTrue(copilot.escapeTwiceToStop)
+        XCTAssertEqual(copilot.hint, "return steers · ⌃return queues · esc esc stops")
+        XCTAssertEqual(copilot.keysHint, "⌃return queues · esc esc stops")
+    }
+
+    func testAntigravitysQueuedMessagesSettingIsReadFromItsOwnFile() throws {
+        AgentPaneQueueSettings.antigravityOverride = nil
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-queue-home-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: home) }
+        let folder = home.appendingPathComponent(".gemini/antigravity-cli")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("settings.json")
+        XCTAssertFalse(AgentPaneQueueSettings.antigravitySendsImmediately(home: home), "no file: the default (queue)")
+        try Data(#"{"queuedMessages":"send-immediately"}"#.utf8).write(to: file)
+        XCTAssertTrue(AgentPaneQueueSettings.antigravitySendsImmediately(home: home))
+        try Data(#"{"queuedMessages":"queue"}"#.utf8).write(to: file)
+        XCTAssertFalse(AgentPaneQueueSettings.antigravitySendsImmediately(home: home))
+        try Data("not json".utf8).write(to: file)
+        XCTAssertFalse(AgentPaneQueueSettings.antigravitySendsImmediately(home: home))
+    }
+
+    /// (Play-test) The pane's agents come wrapped in `AgentPaneDeferredClient`: it must pass steers on (it refused them
+    /// all, so nothing steered in the real app).
+    func testTheDeferredClientPassesSteersOn() async throws {
+        let wrapper = AgentPaneDeferredClient { .init(client: SteeringAgent(), cleanup: {}) }
+        let early = await wrapper.steer([.text("early")])
+        XCTAssertEqual(early, .noTurnRunning, "not started: no turn to join")
+        let info = try await wrapper.start()
+        XCTAssertEqual(info.steering, .codexTurnSteer)
+        let steered = await wrapper.steer([.text("go")])
+        XCTAssertEqual(steered, .joinedTurn)
+        await wrapper.close()
+    }
+
+    private final class SteeringAgent: AgentChatClient, @unchecked Sendable {
+        let events: AsyncStream<AgentChatEvent>
+        private let feed: AsyncStream<AgentChatEvent>.Continuation
+        let sendsTurnEnded = false
+        init() { (events, feed) = AsyncStream.makeStream() }
+        func start() async throws -> AgentChatAgentInfo {
+            var info = AgentChatAgentInfo(name: "steering", version: nil, acceptsImages: false, acceptsEmbeddedContext: false)
+            info.steering = .codexTurnSteer
+            return info
+        }
+        func newSession(_ options: AgentChatSessionOptions) async throws -> String { "s" }
+        func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason { .endTurn }
+        func steer(_ content: [AgentChatContent]) async -> AgentChatSteerOutcome { .joinedTurn }
+        func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {}
+        func cancel() async {}
+        func close() async { feed.finish() }
+    }
+
+    // MARK: The queue itself
+
+    func testTheQueueTakesBackAllOrTheLastAndKeepsWhatTheAgentHas() {
+        var queue = AgentPaneMessageQueue()
+        let a = queue.add("a", files: [], delivery: .intoTurn)!
+        queue.add("b", files: [], delivery: .afterTurn)
+        queue.add("c", files: [], delivery: .afterTurn)
+        queue.markHandedOver([a.id])
+        XCTAssertEqual(queue.takeBack(all: false).map(\.text), ["c"])
+        XCTAssertNil(queue.remove(a.id), "the agent already has it: it can't be removed")
+        XCTAssertEqual(queue.takeBack(all: true).map(\.text), ["b"])
+        XCTAssertEqual(queue.items.map(\.text), ["a"])
+        XCTAssertEqual(AgentPaneMessageQueue.draft(queue.takeAll(), before: "typed"), "a\ntyped",
+                       "taken back: one per line, before what is typed")
+        for index in 0..<AgentPaneMessageQueue.maxItems { queue.add("\(index)", files: [], delivery: .afterTurn) }
+        XCTAssertNil(queue.add("one too many", files: [], delivery: .afterTurn))
+    }
+
+    // MARK: Steering
+
+    /// Codex: Enter goes into the running turn (turn/steer) and shows as the person's message once the agent read it.
+    func testCodexSteersIntoTheRunningTurn() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.codex, steering: .codexTurnSteer, agent: agent)
+        XCTAssertTrue(chat.acceptsQueuedMessage)
+        XCTAssertTrue(chat.queue("Use the other file", delivery: .intoTurn))
+        let steered = await until { agent.steers == ["Use the other file"] && chat.personQueue.handedOver.count == 1 }
+        XCTAssertTrue(steered, "handed over, not yet read")
+        XCTAssertEqual(userTexts(chat), ["First"])
+
+        agent.say(.steerRead)
+        let read = await until { chat.personQueue.isEmpty }
+        XCTAssertTrue(read)
+        XCTAssertEqual(userTexts(chat), ["First", "Use the other file"])
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        await settle()
+        XCTAssertEqual(agent.prompts, ["First"], "a steered message is never sent again")
+    }
+
+    /// Claude Code: a message waits while the agent only writes (it can still be taken back) and goes in once a step runs.
+    func testClaudeCodeHandsOverAtTheNextStep() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.claude, steering: .steeringRequest, agent: agent)
+        XCTAssertTrue(chat.queue("Also check the tests", delivery: .intoTurn))
+        await settle()
+        XCTAssertEqual(agent.steers, [], "no step runs: it stays in the queue")
+        XCTAssertEqual(chat.personQueue.held.count, 1)
+
+        agent.say(.toolCall(tool(.inProgress)))
+        let steered = await until { agent.steers == ["Also check the tests"] && chat.personQueue.handedOver.count == 1 }
+        XCTAssertTrue(steered)
+        agent.say(.toolCallUpdate(tool(.completed)))
+        agent.say(.messageChunk("Checking the tests too."))
+        let read = await until { chat.personQueue.isEmpty }
+        XCTAssertTrue(read, "the agent wrote after the step: it read the message")
+        XCTAssertEqual(userTexts(chat), ["First", "Also check the tests"])
+    }
+
+    /// The turn ended before the agent read it: the message goes as the next one, as the harness does.
+    func testAMessageWhoseTurnEndedFirstGoesNext() async {
+        let agent = FakeAgent()
+        agent.answerSteers(.noTurnRunning)
+        let chat = await runningChat(.opencode, steering: .steeringRequest, agent: agent)
+        XCTAssertTrue(chat.queue("Late steer", delivery: .intoTurn))
+        let tried = await until { agent.steers.count == 1 }
+        XCTAssertTrue(tried)
+        agent.end(.success(.endTurn))
+        let sent = await until { agent.prompts == ["First", "Late steer"] }
+        XCTAssertTrue(sent)
+    }
+
+    /// A steer that came before the turn's prompt reached the agent (the chat waits for its picks first) is tried again.
+    func testASteerBeforeThePromptArrivedIsTriedAgain() async {
+        let agent = FakeAgent()
+        agent.answerSteers(.noTurnRunning)
+        let chat = await runningChat(.codex, steering: .codexTurnSteer, agent: agent)
+        XCTAssertTrue(chat.queue("Early steer", delivery: .intoTurn))
+        let tried = await until { agent.steers.count == 1 }
+        XCTAssertTrue(tried)
+        agent.answerSteers(.joinedTurn)
+        let joined = await until { agent.steers.count == 2 && chat.personQueue.handedOver.count == 1 }
+        XCTAssertTrue(joined)
+        agent.say(.steerRead)
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        await settle()
+        XCTAssertEqual(agent.prompts, ["First"])
+        XCTAssertEqual(userTexts(chat), ["First", "Early steer"])
+    }
+
+    /// (Review) A steer still unanswered when the turn ends is neither shown as read nor lost: once the agent says no turn
+    /// ran, it goes as the next message.
+    func testASteerOnItsWayWhenTheTurnEndsGoesNext() async {
+        let agent = FakeAgent()
+        agent.holdsSteers = true
+        let chat = await runningChat(.codex, steering: .codexTurnSteer, agent: agent)
+        XCTAssertTrue(chat.queue("On its way", delivery: .intoTurn))
+        let asked = await until { agent.steers.count == 1 }
+        XCTAssertTrue(asked)
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        await settle()
+        XCTAssertEqual(userTexts(chat), ["First"], "not shown as read")
+        XCTAssertEqual(chat.personQueue.steering.count, 1)
+        XCTAssertEqual(agent.prompts, ["First"])
+        agent.answerHeldSteers(.noTurnRunning)
+        let sent = await until { agent.prompts == ["First", "On its way"] }
+        XCTAssertTrue(sent)
+    }
+
+    /// (Review) Deleted with a message queued, then Undo: it comes back into the box, said once.
+    func testUndoPutsTheQueueBackIntoTheBox() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.claude, steering: .steeringRequest, agent: agent)
+        chat.queue("Keep me", delivery: .afterTurn)
+        chat.setAside()
+        let stopped = await until { chat.phase == .ready }
+        XCTAssertTrue(stopped)
+        await settle()
+        XCTAssertEqual(agent.prompts, ["First"])
+        chat.takeBack()
+        XCTAssertEqual(chat.takeDraftToRestore()?.text, "Keep me")
+        XCTAssertTrue(chat.personQueue.isEmpty)
+        XCTAssertTrue(notices(chat).contains("Your queued message wasn't sent: the chat was deleted and brought back. It's back in the box."))
+        await settle()
+        XCTAssertEqual(agent.prompts, ["First"])
+    }
+
+    /// The agent refused the steer: the message waits for the turn's end instead, nothing lost.
+    func testARefusedSteerWaitsForTheTurn() async {
+        let agent = FakeAgent()
+        agent.answerSteers(.refused("busy"))
+        let chat = await runningChat(.codex, steering: .codexTurnSteer, agent: agent)
+        XCTAssertTrue(chat.queue("Try this", delivery: .intoTurn))
+        let refused = await until { chat.steersRefused == 1 }
+        XCTAssertTrue(refused)
+        XCTAssertEqual(chat.personQueue.items.map(\.delivery), [.afterTurn])
+        agent.end(.success(.endTurn))
+        let sent = await until { agent.prompts == ["First", "Try this"] }
+        XCTAssertTrue(sent)
+    }
+
+    /// An agent with no way to steer: what is written waits for the turn.
+    func testAnAgentThatCantSteerQueues() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.copilot, steering: .none, agent: agent)
+        XCTAssertTrue(chat.queue("Next", delivery: .intoTurn))
+        await settle()
+        XCTAssertEqual(agent.steers, [])
+        XCTAssertEqual(chat.personQueue.items.map(\.delivery), [.afterTurn])
+        agent.end(.success(.endTurn))
+        let sent = await until { agent.prompts == ["First", "Next"] }
+        XCTAssertTrue(sent)
+    }
+
+    // MARK: After the turn
+
+    /// Claude Code and Antigravity send everything queued together; Codex, OpenCode and Copilot one per turn.
+    func testQueuedMessagesGoTogetherOrOnePerTurn() async {
+        let claudeAgent = FakeAgent()
+        let claude = await runningChat(.claude, steering: .steeringRequest, agent: claudeAgent)
+        claude.queue("A", delivery: .afterTurn)
+        claude.queue("B", delivery: .afterTurn)
+        claudeAgent.end(.success(.endTurn))
+        let together = await until { claudeAgent.prompts == ["First", "A\n\nB"] }
+        XCTAssertTrue(together)
+
+        let openAgent = FakeAgent()
+        let opencode = await runningChat(.opencode, steering: .steeringRequest, agent: openAgent)
+        opencode.queue("A", delivery: .afterTurn)
+        opencode.queue("B", delivery: .afterTurn)
+        openAgent.end(.success(.endTurn))
+        let first = await until { openAgent.prompts == ["First", "A"] }
+        XCTAssertTrue(first)
+        XCTAssertEqual(opencode.personQueue.items.map(\.text), ["B"])
+        openAgent.end(.success(.endTurn))
+        let second = await until { openAgent.prompts == ["First", "A", "B"] }
+        XCTAssertTrue(second)
+    }
+
+    // MARK: Stopping
+
+    /// Claude Code (also OpenCode, Antigravity, Copilot): Esc stops the turn and the queued messages go right away.
+    func testStoppingSendsWhatWasQueued() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.claude, steering: .steeringRequest, agent: agent)
+        chat.queue("Do this instead", delivery: .afterTurn)
+        chat.cancel()
+        let sent = await until { agent.prompts == ["First", "Do this instead"] }
+        XCTAssertTrue(sent)
+        XCTAssertNil(chat.takeDraftToRestore())
+    }
+
+    /// Codex: Esc stops the turn and puts what was queued (and steers it hadn't read) back into the box, unsent.
+    func testCodexStopPutsTheQueueBackIntoTheBox() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.codex, steering: .codexTurnSteer, agent: agent)
+        chat.queue("Steered", delivery: .intoTurn)
+        let steered = await until { agent.steers.count == 1 }
+        XCTAssertTrue(steered)
+        chat.queue("Queued", delivery: .afterTurn)
+        chat.cancel()
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        await settle()
+        XCTAssertEqual(agent.prompts, ["First"])
+        XCTAssertTrue(chat.personQueue.isEmpty)
+        XCTAssertEqual(chat.takeDraftToRestore()?.text, "Steered\nQueued")
+    }
+
+    /// ⌃Return (Claude Code) / a row's Send now: the turn stops and the queue goes, on every harness (Codex too).
+    func testSendNowStopsTheTurnAndSends() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.codex, steering: .codexTurnSteer, agent: agent)
+        chat.queue("Now please", delivery: .afterTurn)
+        chat.sendQueuedNow()
+        let sent = await until { agent.prompts == ["First", "Now please"] }
+        XCTAssertTrue(sent)
+        XCTAssertNil(chat.takeDraftToRestore())
+    }
+
+    // MARK: Failures and ends
+
+    /// A failed turn: the queue waits for the person's next message (as Antigravity does after an error), then goes first.
+    func testAFailedTurnHoldsTheQueueForTheNextMessage() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.claude, steering: .steeringRequest, agent: agent)
+        chat.queue("Queued", delivery: .afterTurn)
+        agent.end(.failure(Boom()))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        await settle()
+        XCTAssertEqual(agent.prompts, ["First"], "a failing turn isn't followed by the queue on its own")
+        XCTAssertEqual(chat.personQueue.items.map(\.text), ["Queued"])
+        XCTAssertTrue(chat.sendFromPerson("New", context: [], contextNames: nil))
+        let sent = await until { agent.prompts == ["First", "Queued\n\nNew"] }
+        XCTAssertTrue(sent)
+    }
+
+    /// The agent exits mid-turn: nothing queued is lost, it goes back into the box and the chat says so.
+    func testAnEndedChatPutsTheQueueBackIntoTheBox() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.opencode, steering: .steeringRequest, agent: agent)
+        chat.queue("One", delivery: .afterTurn)
+        chat.queue("Two", delivery: .afterTurn)
+        agent.say(.exited(1))
+        let back = await until { chat.personQueue.isEmpty }
+        XCTAssertTrue(back)
+        XCTAssertEqual(chat.takeDraftToRestore()?.text, "One\nTwo")
+        XCTAssertTrue(notices(chat).contains { $0.hasPrefix("Your 2 queued messages weren't sent") })
+    }
+
+    // MARK: Editing the queue
+
+    func testEditRemoveAndTakeBackWorkOnHeldMessagesOnly() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.antigravity, steering: .promptDuringTurn, agent: agent)
+        chat.queue("one", delivery: .afterTurn)
+        chat.queue("two", delivery: .afterTurn)
+        chat.queue("three", delivery: .afterTurn)
+        let ids = chat.personQueue.items.map(\.id)
+        chat.removeQueued(ids[1])
+        XCTAssertEqual(chat.personQueue.items.map(\.text), ["one", "three"])
+        chat.editQueued(ids[2])
+        XCTAssertEqual(chat.takeDraftToRestore()?.text, "three")
+        XCTAssertEqual(chat.takeBackQueued(), 1, "Antigravity's ↑ takes back everything queued")
+        XCTAssertEqual(chat.takeDraftToRestore()?.text, "one")
+        XCTAssertTrue(chat.personQueue.isEmpty)
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        await settle()
+        XCTAssertEqual(agent.prompts, ["First"], "nothing left to send")
+    }
+
+    /// Nothing is queued in a deleted chat (its Undo shows), nor past twenty.
+    func testADeletedChatOrAFullQueueTakesNoMore() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.claude, steering: .steeringRequest, agent: agent)
+        for index in 0..<AgentPaneMessageQueue.maxItems { XCTAssertTrue(chat.queue("\(index)", delivery: .afterTurn)) }
+        XCTAssertFalse(chat.queue("too many", delivery: .afterTurn))
+        chat.setAside()
+        XCTAssertFalse(chat.acceptsQueuedMessage)
+        XCTAssertFalse(chat.queue("deleted", delivery: .afterTurn))
+    }
+}

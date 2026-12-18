@@ -49,7 +49,7 @@ class ScribbleNSButton: ScribbleDrawnButton {
         return NSSize(width: ceil(text.width) + 30 + AereTheme.shadowOffset, height: 30 + AereTheme.shadowOffset)
     }
 
-    private var titleFont: NSFont { AereTheme.nsBodyFont(size: titleSize, weight: style == .primary ? .semibold : .medium) }
+    var titleFont: NSFont { AereTheme.nsBodyFont(size: titleSize, weight: style == .primary ? .semibold : .medium) }
 
     /// (PR agent commands) The button's size when it may be at most `maxWidth` wide: a title too long for one line wraps
     /// and the button grows taller (a permission card's "Yes, and don't ask again for …" never gets cut off).

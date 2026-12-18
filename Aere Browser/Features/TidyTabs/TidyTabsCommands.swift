@@ -122,7 +122,7 @@ extension BrowserWindowController {
                       AereSettings.shared.aiFeatureSwitch(.tidyTabs), !self.isIncognito else { return }
                 self.stopWatchingForModelReady()
                 self.aiNoticeView?.dismiss()
-                self.rootView.pageNotice.show("Apple Intelligence is ready. Group Tabs works now.", kind: .saved)
+                self.rootView.pageNotice.show("Apple Intelligence is ready. Group Tabs works now.", kind: .ready)
             }
         }
     }

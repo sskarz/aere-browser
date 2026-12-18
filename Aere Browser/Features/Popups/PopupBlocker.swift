@@ -147,7 +147,7 @@ enum PopupBlocker {
                 : .init(title: "Dismiss", identifier: "aere.popupDismiss"),
             secondary: shownURL == nil ? nil : .init(title: "Open It", identifier: "aere.popupOpenOnce"),
             tertiary: notice.canAllow ? .init(title: "Dismiss", identifier: "aere.popupDismiss") : nil,
-            coversPage: false, isBanner: true, guardsAnswers: true))
+            coversPage: false, isBanner: true, guardsAnswers: true, glyph: .blockedWindow))
         banner.setAccessibilityValue(String(notice.count))
         banner.onPrimary = { [weak tab, weak notice] _ in
             guard let tab, let notice else { return }

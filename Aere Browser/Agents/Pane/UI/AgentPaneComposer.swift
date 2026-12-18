@@ -48,6 +48,51 @@ final class AgentPaneComposerTextView: NSTextView {
     var onMenuKey: ((MenuKey) -> Bool)?
     enum MenuKey { case up, down, fill, accept, close }
 
+    /// (2026-12-17, queueing) A harness's own key for writing while it works (`AgentPaneQueueKey`); true when used.
+    var onQueueKey: ((AgentPaneQueueKey) -> Bool)?
+    /// OpenCode's leader (⌃X) was pressed: the next Return queues.
+    private var leaderAt: Date?
+
+    /// The caret is on the box's first line (where ↑ takes queued messages back, as in Claude Code).
+    var caretOnFirstLine: Bool {
+        let caret = selectedRange().location
+        let length = (string as NSString).length
+        guard caret > 0, length > 0, let layout = layoutManager else { return true }
+        let first = layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+        let rect: NSRect
+        if caret >= length, !layout.extraLineFragmentRect.isEmpty {
+            rect = layout.extraLineFragmentRect
+        } else {
+            rect = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: min(caret, length - 1)), effectiveRange: nil)
+        }
+        return abs(rect.minY - first.minY) < 1
+    }
+
+    /// The queue key `event` is, if any.
+    private func queueKey(_ event: NSEvent, isReturn: Bool, modifiers: NSEvent.ModifierFlags) -> AgentPaneQueueKey? {
+        let letter = event.charactersIgnoringModifiers?.lowercased()
+        if isReturn, modifiers == .control { return .controlReturn }
+        if event.keyCode == 48, modifiers.isEmpty { return .tab }
+        if modifiers == .control, letter == "x" { return .leader }
+        if modifiers == .control, letter == "q" { return .controlQ }
+        if modifiers == .control, letter == "u" { return .controlU }
+        if modifiers == .option, letter == "m" { return .optionM }
+        if event.keyCode == 126, modifiers == .option { return .optionUp }
+        if event.keyCode == 126, modifiers.isEmpty, caretOnFirstLine { return .upOnFirstLine }
+        return nil
+    }
+
+    /// (Play-test) ⌃Return can come as a key equivalent before `keyDown` (a real key press opened the field's menu
+    /// instead of sending the queue): it is taken here first while the agent works.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.shift, .option, .command, .control])
+        if event.type == .keyDown, modifiers == .control, event.keyCode == 36 || event.keyCode == 76, !hasMarkedText(),
+           window?.firstResponder === self, onQueueKey?(.controlReturn) == true {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
     override func keyDown(with event: NSEvent) {
         let isReturn = event.keyCode == 36 || event.keyCode == 76
         let modifiers = event.modifierFlags.intersection([.shift, .option, .command, .control])
@@ -61,6 +106,16 @@ final class AgentPaneComposerTextView: NSTextView {
             default: nil
             }
             if let key, onMenuKey(key) { return }
+        }
+        if let onQueueKey, !hasMarkedText() {
+            if let leaderAt {
+                self.leaderAt = nil
+                if Date().timeIntervalSince(leaderAt) < 2, isReturn, modifiers.isEmpty, onQueueKey(.leaderReturn) { return }
+            }
+            if let key = queueKey(event, isReturn: isReturn, modifiers: modifiers), onQueueKey(key) {
+                if key == .leader { leaderAt = Date() }
+                return
+            }
         }
         if isReturn, modifiers.isEmpty, !hasMarkedText() {
             onSubmit?()
@@ -438,6 +493,8 @@ final class AgentPaneComposerView: FlippedDrawnView {
     var onRemoveFile: ((UUID) -> Void)? { didSet { fileChips.forEach { $0.onRemove = onRemoveFile } } }
     var onRemoveToken: ((AgentPaneChipKind) -> Void)?
     var isTurnRunning = false { didSet { if isTurnRunning != oldValue { needsLayout = true } } }
+    /// (2026-12-17) While the agent works and the box has something: Send (it queues or steers) shows beside Stop.
+    var offersSendWhileRunning = false { didSet { if offersSendWhileRunning != oldValue { needsLayout = true } } }
     /// A file is being dragged over the pane: the card shows "Drop to attach".
     var isDropTarget = false { didSet { if isDropTarget != oldValue { needsDisplay = true } } }
     /// (Agent experience PR A) The project is archived: the composer is off (its chat stays readable).
@@ -614,9 +671,10 @@ final class AgentPaneComposerView: FlippedDrawnView {
         let start = addButton.frame.maxX + 6
         let right = bounds.width - off - Self.pad + 4
         let action = isTurnRunning ? stopButton : sendButton
-        sendButton.isHidden = isTurnRunning
+        let both = isTurnRunning && offersSendWhileRunning
+        sendButton.isHidden = isTurnRunning && !both
         stopButton.isHidden = !isTurnRunning
-        let room = right - side - 8
+        let room = right - side - 8 - (both ? side + 6 : 0)
         // (Agents redesign PR 2) Chips that don't fit go on to the next line (full labels; no short ones).
         let lines = barLines(width: bounds.width)
         let lineHeight = AgentPanePillButton.height + 6
@@ -631,6 +689,7 @@ final class AgentPaneComposerView: FlippedDrawnView {
         }
         let lastLineY = barTop + CGFloat(max(0, lines.count - 1)) * lineHeight
         action.frame = NSRect(x: right - side, y: lastLineY + 1, width: side, height: side)
+        if both { sendButton.frame = NSRect(x: right - 2 * side - 6, y: lastLineY + 1, width: side, height: side) }
         let barY = lastLineY
         let hintWidth = max(0, room - x)
         hint.isHidden = hintWidth < 50 || hint.stringValue.isEmpty

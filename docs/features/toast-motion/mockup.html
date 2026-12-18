@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+@font-face { font-family: Round; src: url("fonts/Nunito-700.woff2"); font-weight: 500 900; }
+@font-face { font-family: Serif; src: url("fonts/SourceSerif4-700.woff2"); font-weight: 700; font-style: italic; }
+html,body { margin:0; background:#000; }
+canvas { display:block; }
+</style></head>
+<body><canvas id="c"></canvas>
+<script>
+// Aere toast animation mockups. Everything is a pure function of (t, theme, option).
+const S = 2;                         // pixels per point
+const W = 800, H = 524;
+const THEMES = {
+  light: { bg: "#E4E0D6", paper: "#F7F5EF", card: "#FFFDF8", ink: "#151515", sub: "#5B5953", faint: "#BDB9AF",
+           accent: "#C92A2A", warn: "#A35400", dots: "#D9D5CB", onInk: "#F7F5EF", rule: "#E6E2D8", block: "#ECE8DE" },
+  dark:  { bg: "#0A0A09", paper: "#141413", card: "#1D1D1B", ink: "#F2F0E8", sub: "#A8A59C", faint: "#4D4B46",
+           accent: "#FF6B6B", warn: "#FFA94D", dots: "#2E2D2A", onInk: "#141413", rule: "#2A2926", block: "#262624" },
+};
+const OPTIONS = {
+  A: { name: "A · Ink Pop", note: "Springs in, marks draw themselves, each kind has its own little flourish" },
+  B: { name: "B · Paper Slip", note: "Lands like a slip of paper, marks are stamped, slides away when done" },
+  C: { name: "C · Quiet Ink", note: "Rises and fades, marks draw themselves, nothing else" },
+  R: { name: "Reduce Motion", note: "Fades only, marks already drawn (any option)" },
+};
+// Segments: what triggers it, its mood, where it sits.
+const SEGS = [
+  { id: "copy",    dur: 2.7, trigger: "⇧⌘C  Copy the page's link", kind: "Success", keys: "⇧ ⌘ C" },
+  { id: "saved",   dur: 2.7, trigger: "Save a page as PDF", kind: "Saved" },
+  { id: "problem", dur: 3.0, trigger: "Group Tabs with only one tab open", kind: "Problem" },
+  { id: "info",    dur: 2.6, trigger: "Delete the only Space", kind: "Info" },
+  { id: "undo",    dur: 3.5, trigger: "Delete a folder, then Undo", kind: "Undo" },
+  { id: "wait",    dur: 3.1, trigger: "Group Tabs while Apple Intelligence downloads", kind: "Waiting" },
+  { id: "ready",   dur: 2.8, trigger: "…a minute later, it's ready", kind: "Ready" },
+  { id: "popup",   dur: 3.2, trigger: "A page tries to open a pop-up", kind: "Blocked" },
+  { id: "zoom",    dur: 2.3, trigger: "⌘+  Zoom in", kind: "Zoom", keys: "⌘ +" },
+];
+let acc = 0; for (const s of SEGS) { s.start = acc; acc += s.dur; }
+const TOTAL = acc;
+const APPEAR = 0.42;                  // toast appears this far into its segment
+const EXIT_LEAD = 0.5;                // exit starts this long before the segment ends
+
+const cv = document.getElementById("c");
+cv.width = W * S; cv.height = H * S;
+const ctx = cv.getContext("2d");
+
+// ---------- math ----------
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, f) => a + (b - a) * f;
+const easeOut = x => 1 - Math.pow(1 - clamp(x), 3);
+const easeIn = x => Math.pow(clamp(x), 3);
+const easeInOut = x => { x = clamp(x); return x < .5 ? 4*x*x*x : 1 - Math.pow(-2*x + 2, 3) / 2; };
+// Underdamped spring step response (0 → 1), as CASpringAnimation would run it.
+function spring(t, zeta, omega) {
+  if (t <= 0) return 0;
+  const wd = omega * Math.sqrt(1 - zeta * zeta);
+  return 1 - Math.exp(-zeta * omega * t) * (Math.cos(wd * t) + (zeta * omega / wd) * Math.sin(wd * t));
+}
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function hash(s) { let h = 2166136261; for (const ch of s) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return h >>> 0; }
+const DEG = Math.PI / 180;
+
+// ---------- hand-drawn shapes ----------
+const pathCache = new Map();
+// A wobbly rounded rect (points around the perimeter, nudged by seeded noise), as ScribblePen draws card edges.
+function wobblyRect(w, h, r, seedName, wob = 0.9) {
+  const key = [w, h, r, seedName, wob].join("|");
+  if (pathCache.has(key)) return pathCache.get(key);
+  const R = rng(hash(seedName)); const pts = [];
+  const per = 2 * (w + h - 4 * r) + 2 * Math.PI * r;
+  const n = Math.max(24, Math.round(per / 7));
+  for (let i = 0; i < n; i++) {
+    let d = i / n * per; let x, y;
+    const seg = [w - 2*r, Math.PI*r/2, h - 2*r, Math.PI*r/2, w - 2*r, Math.PI*r/2, h - 2*r, Math.PI*r/2];
+    let k = 0; while (d > seg[k]) { d -= seg[k]; k++; }
+    switch (k) {
+      case 0: x = r + d; y = 0; break;
+      case 1: { const a = -Math.PI/2 + d / r; x = w - r + Math.cos(a)*r; y = r + Math.sin(a)*r; break; }
+      case 2: x = w; y = r + d; break;
+      case 3: { const a = d / r; x = w - r + Math.cos(a)*r; y = h - r + Math.sin(a)*r; break; }
+      case 4: x = w - r - d; y = h; break;
+      case 5: { const a = Math.PI/2 + d / r; x = r + Math.cos(a)*r; y = h - r + Math.sin(a)*r; break; }
+      case 6: x = 0; y = h - r - d; break;
+      default: { const a = Math.PI + d / r; x = r + Math.cos(a)*r; y = r + Math.sin(a)*r; }
+    }
+    pts.push([x + (R() - .5) * wob, y + (R() - .5) * wob]);
+  }
+  const p = new Path2D();
+  for (let i = 0; i <= n; i++) {
+    const a = pts[i % n], b = pts[(i + 1) % n], m = [(a[0]+b[0])/2, (a[1]+b[1])/2];
+    i ? p.quadraticCurveTo(a[0], a[1], m[0], m[1]) : p.moveTo(m[0], m[1]);
+  }
+  p.closePath();
+  pathCache.set(key, p);
+  return p;
+}
+const patterns = {};
+function checker(th) {
+  if (patterns[th.ink]) return patterns[th.ink];
+  const c = document.createElement("canvas"); c.width = c.height = 6; // 2 cells of 1.5pt at S=2
+  const x = c.getContext("2d"); x.fillStyle = th.ink; x.fillRect(0,0,3,3); x.fillRect(3,3,3,3);
+  const p = ctx.createPattern(c, "repeat"); p.setTransform(new DOMMatrix().scale(1 / S));
+  return patterns[th.ink] = p;
+}
+// A Scribble card: checker shadow (hard offset), face, ink outline.
+function card(c, th, w, h, seed, { r = 10, off = 3, face = th.card, line = 1.75, outline = th.ink } = {}) {
+  const p = wobblyRect(w, h, r, seed);
+  if (off > 0.05) { c.save(); c.translate(off, off); c.fillStyle = checker(th); c.fill(p); c.restore(); }
+  c.fillStyle = face; c.fill(p);
+  c.lineWidth = line; c.strokeStyle = outline; c.lineJoin = "round"; c.stroke(p);
+  return p;
+}
+function stroke(c, color, width = 2.6) { c.strokeStyle = color; c.lineWidth = width; c.lineCap = "round"; c.lineJoin = "round"; }
+// Draws a polyline up to fraction f of its length (strokeEnd).
+function partial(c, pts, f, from = 0) {
+  if (f <= from + 0.001) return;
+  const L = [0]; for (let i = 1; i < pts.length; i++) L.push(L[i-1] + Math.hypot(pts[i][0]-pts[i-1][0], pts[i][1]-pts[i-1][1]));
+  const total = L[L.length - 1], a = from * total, b = clamp(f) * total;
+  c.beginPath(); let started = false;
+  for (let i = 1; i < pts.length; i++) {
+    const s0 = L[i-1], s1 = L[i]; if (s1 < a || s0 > b) continue;
+    const p0 = pts[i-1], p1 = pts[i], seg = s1 - s0 || 1;
+    const u0 = clamp((a - s0) / seg), u1 = clamp((b - s0) / seg);
+    const q0 = [lerp(p0[0], p1[0], u0), lerp(p0[1], p1[1], u0)], q1 = [lerp(p0[0], p1[0], u1), lerp(p0[1], p1[1], u1)];
+    if (!started) { c.moveTo(q0[0], q0[1]); started = true; }
+    c.lineTo(q1[0], q1[1]);
+  }
+  c.stroke();
+}
+function wobblyLine(x0, y0, x1, y1, seedName, wob = 0.35, step = 2) {
+  const R = rng(hash(seedName)), n = Math.max(2, Math.round(Math.hypot(x1-x0, y1-y0) / step)), out = [];
+  for (let i = 0; i <= n; i++) { const f = i / n; out.push([lerp(x0, x1, f) + (i && i < n ? (R()-.5)*wob : 0), lerp(y0, y1, f) + (i && i < n ? (R()-.5)*wob : 0)]); }
+  return out;
+}
+const TICK = (x, y) => wobblyLine(x, y, x + 4, y + 4, "tk1").concat(wobblyLine(x + 4, y + 4, x + 10, y - 6, "tk2", .35, 3).slice(1));
+function dot(c, x, y, r, color, a = 1) { c.globalAlpha *= a; c.fillStyle = color; c.beginPath(); c.arc(x, y, r, 0, Math.PI*2); c.fill(); c.globalAlpha /= a || 1; }
+function sparkle(c, x, y, s, color) { // 4-point sparkle (as on the Sort Lines mark)
+  c.fillStyle = color; c.beginPath();
+  c.moveTo(x, y - s); c.quadraticCurveTo(x, y, x + s, y); c.quadraticCurveTo(x, y, x, y + s);
+  c.quadraticCurveTo(x, y, x - s, y); c.quadraticCurveTo(x, y, x, y - s); c.fill();
+}
+function text(c, s, x, y, { size = 13, weight = 700, color, align = "left", font = "Round", italic = false, base = "middle" } = {}) {
+  c.font = `${italic ? "italic " : ""}${weight} ${size}px ${font}`; c.fillStyle = color; c.textAlign = align; c.textBaseline = base;
+  c.fillText(s, x, y); return c.measureText(s).width;
+}
+function tw(s, size = 13, weight = 700, font = "Round") { ctx.font = `${weight} ${size}px ${font}`; return ctx.measureText(s).width; }
+function ellipsize(s, max, size, weight) { if (tw(s, size, weight) <= max) return s; while (s.length > 4 && tw(s + "…", size, weight) > max) s = s.slice(0, -1); return s + "…"; }
+
+// ---------- the window ----------
+const WIN = { x: 18, y: 14, w: 764, h: 452 };
+const SIDEBAR_W = 196;
+const PAGE = { x: WIN.x + SIDEBAR_W + 6, y: WIN.y + 8, w: WIN.w - SIDEBAR_W - 14, h: WIN.h - 16 };
+
+function drawWindow(c, th, st) {
+  c.fillStyle = th.bg; c.fillRect(0, 0, W, H);
+  c.save(); c.translate(WIN.x, WIN.y);
+  const wp = wobblyRect(WIN.w, WIN.h, 12, "window", 0.6);
+  c.fillStyle = th.paper; c.fill(wp); c.lineWidth = 1.1; c.strokeStyle = th.faint; c.stroke(wp);
+  // traffic lights
+  for (let i = 0; i < 3; i++) { c.beginPath(); c.arc(18 + i * 16, 18, 5, 0, Math.PI*2); c.lineWidth = 1.1; c.strokeStyle = th.faint; c.stroke(); }
+  // address pill
+  c.save(); c.translate(12, 36); card(c, th, SIDEBAR_W - 24, 28, "addr", { off: 0, r: 9, face: th.paper, line: 1.4 });
+  text(c, ellipsize("aere.dev/journal/paper-and-ink", SIDEBAR_W - 60, 11.5, 600), 30, 14.5, { size: 11.5, weight: 600, color: th.sub });
+  c.lineWidth = 1.2; c.strokeStyle = th.sub; c.strokeRect(10, 9, 12, 10); c.beginPath(); c.moveTo(10, 12.5); c.lineTo(22, 12.5); c.stroke();
+  c.restore();
+  // sections
+  const head = (s, y) => { const w = text(c, s, 14, y, { size: 14, font: "Serif", italic: true, color: th.ink });
+    stroke(c, th.accent, 1.8); partial(c, wobblyLine(12, y + 10, 16 + w, y + 9, "u" + s, 0.6, 3), 1); };
+  head("Pinned", 84);
+  text(c, "Pin tabs to keep them here.", 14, 106, { size: 11, weight: 600, color: th.sub });
+  head("Today", 136);
+  // tab rows
+  let y = 156; const rows = [
+    { t: "Paper and ink · Aere Journal", sel: true, icon: "page" },
+    { t: "Recipes", icon: "folder", id: "recipes" },
+    { t: "Flights to Lisbon", icon: "page" },
+    { t: "Inbox (3)", icon: "page" },
+    { t: "Pasta e fagioli", icon: "page" },
+  ];
+  for (const r of rows) {
+    let hgt = 30, a = 1;
+    if (r.id === "recipes") { hgt = 30 * st.recipes; a = clamp(st.recipes * 1.6 - 0.6); }
+    if (hgt < 0.5) continue;
+    c.save(); c.beginPath(); c.rect(0, y, SIDEBAR_W, hgt); c.clip(); c.globalAlpha = a;
+    const yy = y + (hgt - 30);
+    if (r.sel) { c.save(); c.translate(8, yy + 1); card(c, th, SIDEBAR_W - 18, 28, "selrow", { off: 2, r: 8 }); c.restore(); }
+    c.lineWidth = 1.3; c.strokeStyle = th.sub;
+    if (r.icon === "folder") { c.beginPath(); c.moveTo(18, yy + 10); c.lineTo(23, yy + 10); c.lineTo(25, yy + 12); c.lineTo(31, yy + 12);
+      c.lineTo(31, yy + 21); c.lineTo(18, yy + 21); c.closePath(); c.stroke(); }
+    else { c.strokeRect(19, yy + 9, 11, 13); }
+    text(c, ellipsize(r.t, SIDEBAR_W - 62, 12, 650), 40, yy + 15.5, { size: 12, weight: r.sel ? 750 : 600, color: r.sel ? th.ink : th.sub });
+    c.restore();
+    y += hgt;
+  }
+  // footer: space chip
+  c.save(); c.translate(12, WIN.h - 42); card(c, th, 112, 26, "space", { off: 0, r: 13, face: th.paper, line: 1.4 });
+  c.beginPath(); c.arc(14, 13, 6.5, 0, Math.PI*2); c.lineWidth = 1.2; c.strokeStyle = th.accent; c.stroke();
+  text(c, "P", 14, 13.5, { size: 8, weight: 800, color: th.ink, align: "center" });
+  text(c, "Personal", 26, 13.5, { size: 11.5, weight: 700, color: th.ink }); c.restore();
+  c.restore();
+  // page card
+  c.save(); c.translate(PAGE.x, PAGE.y);
+  card(c, th, PAGE.w, PAGE.h, "pagecard", { off: 0, r: 12, face: th.card, line: 1.6 });
+  c.save(); c.clip(wobblyRect(PAGE.w, PAGE.h, 12, "pagecard"));
+  drawPage(c, th, st.zoom || 1);
+  c.restore(); c.restore();
+}
+function drawPage(c, th, zoom) {
+  c.save(); c.translate(PAGE.w / 2, 0); c.scale(zoom, zoom); c.translate(-PAGE.w / 2, 0);
+  // site header
+  c.fillStyle = th.rule; c.fillRect(0, 0, PAGE.w, 44);
+  text(c, "Aere Journal", 32, 22, { size: 14, font: "Serif", italic: true, color: th.sub });
+  for (let i = 0; i < 3; i++) { c.fillStyle = th.faint; c.fillRect(PAGE.w - 190 + i * 54, 19, 38, 6); }
+  text(c, "Paper and ink", 56, 96, { size: 30, font: "Serif", italic: true, color: th.ink });
+  c.fillStyle = th.faint; c.fillRect(56, 120, 150, 6);
+  // image + lines
+  c.fillStyle = th.block; c.fillRect(56, 146, PAGE.w - 112, 112);
+  c.strokeStyle = th.faint; c.lineWidth = 1.5; c.beginPath(); c.moveTo(56 + 30, 238); c.lineTo(56 + 120, 178); c.lineTo(56 + 190, 228); c.lineTo(56 + 250, 196); c.lineTo(56 + 330, 238); c.stroke();
+  const R = rng(7);
+  for (let i = 0; i < 8; i++) { c.fillStyle = th.rule; c.fillRect(56, 280 + i * 17, (PAGE.w - 112) * (i % 4 === 3 ? 0.55 : 0.88 + R() * 0.12), 7); }
+  c.restore();
+}
+
+// ---------- motion per option ----------
+// dir: +1 the toast comes from below (bottom of the page card), -1 from above.
+function enter(opt, u, dir) {
+  const m = { dx: 0, dy: 0, sx: 1, sy: 1, rot: 0, a: 1, off: 3 };
+  if (u < 0) { m.a = 0; return m; }
+  if (opt === "A") {
+    const p = spring(u, 0.52, 26);
+    m.dy = dir * 18 * (1 - p); m.sx = m.sy = 0.88 + 0.12 * p; m.a = clamp(u / 0.07); m.off = 3 * clamp(p, 0, 1.3);
+  } else if (opt === "B") {
+    const p = spring(u, 0.5, 19), r = spring(u - 0.02, 0.32, 17);
+    m.dy = dir * 30 * (1 - p); m.rot = -5 * DEG * (1 - r) * dir; m.a = clamp(u / 0.05);
+    m.off = 3 + 5 * (1 - clamp(u / 0.2));                                   // lands on the page: shadow shrinks
+    const land = Math.exp(-Math.pow((u - 0.17) / 0.045, 2)); m.sy = 1 - 0.045 * land; m.sx = 1 + 0.02 * land;
+  } else if (opt === "C") {
+    const e = easeOut(u / 0.16); m.dy = dir * 6 * (1 - e); m.a = e;
+  } else { m.a = clamp(u / 0.1); }
+  return m;
+}
+function leave(opt, v, dir, m) {
+  if (v <= 0) return m;
+  if (opt === "A") { const e = easeIn(v / 0.18); m.dy += dir * 8 * e; m.sx *= 1 - 0.07 * e; m.sy *= 1 - 0.07 * e; m.a *= 1 - e; }
+  else if (opt === "B") { const e = easeIn(v / 0.28); m.dy += dir * 34 * e; m.rot += 4 * DEG * e * dir; m.a *= 1 - e * e; m.off = 3 + 3 * e; }
+  else { m.a *= 1 - clamp(v / 0.2); }
+  return m;
+}
+// How far a drawn mark is (0..1).
+function markP(opt, u, delay = 0) {
+  if (opt === "R") return 1;
+  if (opt === "A") return easeInOut((u - 0.1 - delay) / 0.22);
+  if (opt === "C") return easeOut((u - 0.06 - delay) / 0.2);
+  return 1; // B stamps instead
+}
+// B's stamp: scale and alpha of a mark slammed onto the slip.
+function stamp(u, at = 0.2) {
+  const v = u - at; if (v < 0) return { s: 1.7, a: 0, rot: -12 * DEG };
+  const e = easeIn(v / 0.09); if (v < 0.09) return { s: lerp(1.7, 1, e), a: e, rot: lerp(-12, -4, e) * DEG };
+  const b = spring(v - 0.09, 0.4, 40); return { s: 1 - 0.08 * (1 - b), a: 1, rot: -4 * DEG };
+}
+function withStamp(c, x, y, st, fn) { c.save(); c.translate(x, y); c.rotate(st.rot); c.scale(st.s, st.s); c.translate(-x, -y); c.globalAlpha *= st.a; fn(); c.restore(); }
+function specks(c, x, y, u, at, color, seedName) { // ink specks thrown off by a stamp
+  const v = u - at; if (v < 0 || v > 0.5) return; const R = rng(hash(seedName)); const e = easeOut(v / 0.35);
+  for (let i = 0; i < 7; i++) { const ang = R() * Math.PI * 2, d = 9 + R() * 10; dot(c, x + Math.cos(ang) * d * (0.6 + 0.4 * e), y + Math.sin(ang) * d * (0.6 + 0.4 * e), 0.6 + R() * 0.9, color, 1 - clamp((v - 0.2) / 0.3)); }
+}
+function burst(c, x, y, u, at, color, n = 7, r0 = 9, len = 9) { // ink ticks radiating (as the download landing)
+  const v = (u - at) / 0.42; if (v < 0 || v > 1) return; const e = easeOut(v);
+  stroke(c, color, 2); c.globalAlpha *= 1 - easeIn(v);
+  for (let i = 0; i < n; i++) { const ang = -Math.PI / 2 + i * (Math.PI * 2 / n) + 0.3; const a = r0 + 10 * e, b = a + len * (1 - e) + 1.5;
+    c.beginPath(); c.moveTo(x + Math.cos(ang) * a, y + Math.sin(ang) * a); c.lineTo(x + Math.cos(ang) * b, y + Math.sin(ang) * b); c.stroke(); }
+  c.globalAlpha /= 1 - easeIn(v) || 1;
+}
+
+// Positions a toast of size (w,h) in the page card: "top" / "bottom" / "banner".
+function place(w, h, where) {
+  if (where === "top") return { x: PAGE.x + (PAGE.w - w) / 2, y: PAGE.y + 14 };
+  if (where === "banner") return { x: PAGE.x + 14, y: PAGE.y + 54 };
+  return { x: PAGE.x + (PAGE.w - w) / 2, y: PAGE.y + PAGE.h - h - 16 };
+}
+function applyMotion(c, m, x, y, w, h, dir) {
+  // scale around the edge the toast comes from (it grows out of the page edge)
+  const ox = x + w / 2, oy = dir > 0 ? y + h : y;
+  c.translate(m.dx, m.dy); c.translate(ox, oy); c.rotate(m.rot); c.scale(m.sx, m.sy); c.translate(-ox, -oy);
+  c.globalAlpha = clamp(m.a);
+}
+
+// ---------- the toasts ----------
+function drawSeg(c, th, opt, seg, t) {
+  const u = t - APPEAR, v = t - (seg.dur - EXIT_LEAD);
+  const S_ = SEGFN[seg.id]; if (S_) S_(c, th, opt, u, v, seg, t);
+}
+const SEGFN = {
+  copy(c, th, opt, u, v) {
+    const title = "Copied", detail = "aere.dev/journal/paper-and-ink";
+    const w = Math.ceil(Math.max(tw(title, 13, 700), tw(detail, 11, 600))) + 52 + 3, h = 52 + 3;
+    const { x, y } = place(w, h, "top"); const dir = -1;
+    const m = leave(opt, v, dir, enter(opt, u, dir)); if (m.a <= 0.002) return;
+    c.save(); applyMotion(c, m, x, y, w, h, dir); c.translate(x, y);
+    // B: a carbon copy slides out from under the slip and tucks back
+    if (opt === "B") { const s = Math.sin(Math.PI * clamp((u - 0.12) / 0.55)); if (s > 0) { c.save(); c.translate(10 * s, 7 * s); c.rotate(4 * DEG * s);
+      card(c, th, w - 3, h - 3, "copyCarbon", { off: 0 }); c.restore(); } }
+    card(c, th, w - 3, h - 3, "copiedToast", { off: m.off });
+    text(c, title, 32, 18, { size: 13, weight: 750, color: th.ink });
+    text(c, detail, 32, 34, { size: 11, weight: 600, color: th.sub });
+    const tk = TICK(11, 26);
+    if (opt === "B") { const st = stamp(u, 0.2); withStamp(c, 16, 25, st, () => { stroke(c, th.accent); partial(c, tk, 1); }); specks(c, 16, 25, u, 0.29, th.accent, "cs"); }
+    else { stroke(c, th.accent); partial(c, tk, markP(opt, u)); }
+    c.restore();
+    // A: a ghost of the card peels off upwards: "a copy is made"
+    if (opt === "A") { const g = clamp((u - 0.06) / 0.42); if (g > 0 && g < 1 && v <= 0) { const e = easeOut(g);
+      c.save(); c.globalAlpha = 0.75 * (1 - g); c.translate(x + w / 2, y + h / 2 - 22 * e); c.scale(1 + 0.08 * e, 1 + 0.08 * e); c.translate(-w / 2, -h / 2);
+      c.lineWidth = 1.5; c.strokeStyle = th.accent; c.setLineDash([4, 3]); c.stroke(wobblyRect(w - 3, h - 3, 10, "copyGhost")); c.setLineDash([]); c.restore(); } }
+  },
+  saved(c, th, opt, u, v) { pageNotice(c, th, opt, u, v, "Saved “Paper and ink.pdf”", "saved"); },
+  problem(c, th, opt, u, v) { pageNotice(c, th, opt, u, v, "Nothing to group. Open at least two tabs in Today.", "problem"); },
+  info(c, th, opt, u, v) { pageNotice(c, th, opt, u, v, "“Personal” is the only Space, so it stays.", "info"); },
+  ready(c, th, opt, u, v) { pageNotice(c, th, opt, u, v, "Apple Intelligence is ready. Group Tabs works now.", "ready"); },
+  undo(c, th, opt, u, v, seg, t) {
+    const click = 2.05 - APPEAR;                 // the Undo press, in toast time
+    const label = "Deleted “Recipes”", count = u < 1 ? 8 : 7;
+    const w = Math.ceil(tw(label, 13, 700)) + 72 + 56 + 3, h = 46 + 3;
+    const { x, y } = place(w, h, "bottom"); const dir = 1;
+    // undo leaves at once after the press
+    const vv = Math.max(v, u - (click + (opt === "R" || opt === "C" ? 0.05 : 0.38)));
+    const m = leave(opt, vv, dir, enter(opt, u, dir));
+    if (opt === "A" && u > click + 0.08) { const hop = u - click - 0.08; m.dy -= 6 * Math.sin(Math.PI * clamp(hop / 0.26)); }
+    if (m.a <= 0.002) return;
+    c.save(); applyMotion(c, m, x, y, w, h, dir); c.translate(x, y);
+    const fw = w - 3, fh = h - 3;
+    card(c, th, fw, fh, "undoToast", { off: m.off });
+    const lw = text(c, label, 16, fh / 2 + 0.5, { size: 13, weight: 700, color: th.ink });
+    const wordX0 = 16 + tw("Deleted ", 13, 700), wordX1 = 16 + lw;
+    // the Undo button
+    const bw = 64, bh = 28, bx = fw - bw - 12, by = (fh - bh) / 2;
+    const pressed = u > click && u < click + 0.12;
+    c.save(); c.translate(bx + (pressed ? 2 : 0), by + (pressed ? 2 : 0));
+    card(c, th, bw - 2, bh - 2, "undoBtn", { off: pressed ? 0 : 2, r: 8, line: 1.4 });
+    // the count rolls 8 → 7
+    c.save(); c.beginPath(); c.rect(0, 2, bw, bh - 6); c.clip();
+    const roll = opt === "A" || opt === "B" ? easeInOut((u - 1) / 0.18) : (u >= 1 ? 1 : 0);
+    text(c, "Undo · ", 8, bh / 2 - 1, { size: 11.5, weight: 750, color: th.ink });
+    const nx = 8 + tw("Undo · ", 11.5, 750);
+    text(c, "8", nx, bh / 2 - 1 - 14 * roll, { size: 11.5, weight: 750, color: th.ink });
+    text(c, "7", nx, bh / 2 - 1 + 14 * (1 - roll), { size: 11.5, weight: 750, color: th.ink });
+    c.restore(); c.restore();
+    // what was deleted is struck out (A: red line, B: pencil scratch-out); Undo takes it back
+    const unP = opt === "A" || opt === "B" ? 1 - easeInOut((u - click - 0.04) / 0.22) : 1;
+    if (opt === "A") { const p = markP(opt, u, 0.05) * unP; stroke(c, th.accent, 2.2);
+      partial(c, wobblyLine(wordX0 - 2, fh / 2 + 1, wordX1 + 2, fh / 2 - 1, "strike", 0.5, 3), p); }
+    if (opt === "B") { const p = clamp((u - 0.22) / 0.25) * unP; if (p > 0) { const pts = []; const n = 7;
+      for (let i = 0; i <= n; i++) pts.push([lerp(wordX0 - 2, wordX1 + 2, i / n), fh / 2 + (i % 2 ? -5 : 5)]);
+      stroke(c, th.sub, 1.5); partial(c, pts, p); } }
+    // A: a curly arrow loops back over the button on Undo
+    if (opt === "A") { const q = clamp((u - click - 0.02) / 0.3); if (q > 0 && q < 1) {
+      const pts = []; for (let i = 0; i <= 30; i++) { const a = Math.PI * 0.1 + i / 30 * Math.PI * 1.55; pts.push([bx + bw / 2 - 2 + Math.cos(a) * -26, by - 2 + Math.sin(a) * -9]); }
+      c.globalAlpha *= 1 - easeIn((q - 0.6) / 0.4); stroke(c, th.accent, 2); partial(c, pts, easeOut(q / 0.6));
+      const e = pts[pts.length - 1]; if (q > 0.5) { c.beginPath(); c.moveTo(e[0] - 4, e[1] - 4); c.lineTo(e[0], e[1]); c.lineTo(e[0] + 4.5, e[1] - 3); c.stroke(); } } }
+    c.restore();
+  },
+  wait(c, th, opt, u, v) {
+    const title = "Apple Intelligence is getting ready", msg1 = "The model is still downloading. Group Tabs works", msg2 = "once it's done.";
+    const w = 340, h = 96 + 3;
+    const { x, y } = place(w, h, "bottom"); const dir = 1;
+    const m = leave(opt, v, dir, enter(opt, u, dir)); if (m.a <= 0.002) return;
+    c.save(); applyMotion(c, m, x, y, w, h, dir); c.translate(x, y);
+    const fw = w - 3, fh = h - 3;
+    card(c, th, fw, fh, "aiNotice", { off: m.off, r: 12 });
+    text(c, title, 46, 24, { size: 14.5, font: "Serif", italic: true, color: th.ink });
+    text(c, msg1, 46, 50, { size: 11.5, weight: 600, color: th.sub });
+    text(c, msg2, 46, 66, { size: 11.5, weight: 600, color: th.sub });
+    // ×
+    stroke(c, th.sub, 1.6); c.beginPath(); c.moveTo(fw - 22, 15); c.lineTo(fw - 14, 23); c.moveTo(fw - 14, 15); c.lineTo(fw - 22, 23); c.stroke();
+    // the waiting mark at the left: three dots (A wave, C pulse) or the ink trail feeding (B)
+    const mx = 22, my = 25;
+    if (opt === "B") inkFeed(c, th, mx - 10, my, u);
+    else for (let i = 0; i < 3; i++) {
+      let dy = 0, a = 1;
+      if (opt === "A") dy = -4 * Math.max(0, Math.sin(2 * Math.PI * 1.3 * (u - 0.2) - i * 0.75)) * clamp((u - 0.15) / 0.2);
+      if (opt === "C") a = 0.35 + 0.65 * (0.5 + 0.5 * Math.cos(2 * Math.PI * 0.9 * u - i * 0.9));
+      dot(c, mx - 8 + i * 8, my + dy, 2.4, i === 2 ? th.accent : th.ink, a);
+    }
+    // the download's progress: a thin ink line under the text
+    const pr = 0.42 + 0.05 * clamp(u / 2);
+    c.strokeStyle = th.faint; c.lineWidth = 2; c.lineCap = "round"; c.beginPath(); c.moveTo(46, 80); c.lineTo(fw - 26, 80); c.stroke();
+    stroke(c, th.accent, 2); partial(c, wobblyLine(46, 80, fw - 26, 80, "prog", 0.3, 4), pr);
+    c.restore();
+  },
+  popup(c, th, opt, u, v, seg, t) {
+    const w = PAGE.w - 28, h = 54 + 3; const { x, y } = place(w, h, "banner"); const dir = -1;
+    const fw = w - 3, fh = h - 3, gx = 26, gy = fh / 2;
+    // A: the pop-up the page tried to open jumps out of the page and is swatted into the banner's mark
+    if (opt === "A") { const a0 = u + 0.32; if (a0 > 0 && u < 0.3) {
+      const pop = spring(a0, 0.5, 22), fly = easeInOut(u / 0.3);
+      const cx0 = PAGE.x + PAGE.w / 2, cy0 = PAGE.y + PAGE.h / 2 + 10, cx1 = x + gx, cy1 = y + gy;
+      const cx = lerp(cx0, cx1, fly), cy = lerp(cy0, cy1, fly) - 60 * Math.sin(Math.PI * fly);
+      const s = (0.2 + 0.8 * pop) * lerp(1, 0.18, fly);
+      c.save(); c.translate(cx, cy); c.scale(s, s); c.rotate(-8 * DEG * fly); c.globalAlpha = clamp(a0 / 0.06);
+      card(c, th, 120, 84, "popupwin", { off: 3, r: 8 }); c.lineWidth = 1.4; c.strokeStyle = th.ink;
+      c.beginPath(); c.moveTo(0, 16); c.lineTo(120, 16); c.stroke(); for (let i = 0; i < 3; i++) dot(c, 10 + i * 8, 8, 2.2, th.faint);
+      text(c, "WIN A PRIZE!", 60, 48, { size: 13, weight: 900, color: th.accent, align: "center" });
+      c.restore(); } }
+    const m = leave(opt, v, dir, enter(opt, u, dir)); if (m.a <= 0.002) return;
+    c.save();
+    if (opt === "B") { // unrolls downward like a paper blind
+      m.dy = 0; m.rot = 0; m.sx = m.sy = 1; const r = u < 0 ? 0 : spring(u, 0.55, 20); c.beginPath(); c.rect(x - 4, y - 4, w + 10, (h + 8) * clamp(r, 0, 1.1)); c.clip();
+      if (v > 0) { m.a = 1 - easeIn(v / 0.25); m.dy = -10 * easeIn(v / 0.25); }
+    }
+    applyMotion(c, m, x, y, w, h, dir); c.translate(x, y);
+    card(c, th, fw, fh, "popupBanner", { off: opt === "B" ? 3 : m.off, r: 10 });
+    text(c, "Pop-up blocked", 48, 19, { size: 13, weight: 750, color: th.ink });
+    text(c, "shop.example tried to open a window.", 48, 36, { size: 11.5, weight: 600, color: th.sub });
+    // buttons
+    const b2w = 100, b1w = 66, bh = 28, by = (fh - bh) / 2;
+    c.save(); c.translate(fw - 12 - b2w, by); card(c, th, b2w - 2, bh - 2, "allow", { off: 2, r: 8, face: th.ink, line: 1.4 });
+    text(c, "Allow Pop-ups", (b2w - 2) / 2, bh / 2 - 1, { size: 11.5, weight: 750, color: th.onInk, align: "center" }); c.restore();
+    c.save(); c.translate(fw - 12 - b2w - 8 - b1w, by); card(c, th, b1w - 2, bh - 2, "openit", { off: 2, r: 8, line: 1.4 });
+    text(c, "Open It", (b1w - 2) / 2, bh / 2 - 1, { size: 11.5, weight: 750, color: th.ink, align: "center" }); c.restore();
+    // the mark: a little window, crossed out
+    let gs = 1, shake = 0;
+    if (opt === "A") { gs = u < 0.25 ? 0 : 0.86 + 0.14 * spring(u - 0.25, 0.4, 30) ; shake = 2.5 * Math.exp(-7 * Math.max(0, u - 0.55)) * Math.sin(2 * Math.PI * 9 * Math.max(0, u - 0.55)) * (u > 0.55 ? 1 : 0); }
+    c.save(); c.translate(gx + shake, gy); c.scale(gs, gs);
+    c.translate(-10, -7.5); stroke(c, th.ink, 1.6); c.stroke(wobblyRect(20, 15, 3.5, "glyphwin", 0.5));
+    c.beginPath(); c.moveTo(0, 4.5); c.lineTo(20, 4.5); c.stroke(); c.translate(10, 7.5);
+    const slash = wobblyLine(-12, 10, 12, -10, "slash", 0.4, 3);
+    if (opt === "B") { const st = stamp(u, 0.3); withStamp(c, 0, 0, st, () => { stroke(c, th.accent, 2.6); c.beginPath(); c.arc(0, 0, 13, 0, Math.PI * 2); c.stroke(); partial(c, slash, 1); }); }
+    else { stroke(c, th.accent, 2.6); partial(c, slash, opt === "A" ? easeOut((u - 0.38) / 0.14) : markP(opt, u, 0.05)); }
+    c.restore();
+    if (opt === "B") specks(c, gx, gy, u, 0.39, th.accent, "ps");
+    c.restore();
+  },
+  zoom(c, th, opt, u, v) {
+    const w = 96 + 3, h = 40 + 3; const { x, y } = place(w, h, "top"); const dir = -1;
+    let m = enter(opt, u, dir); if (opt === "A") { const p = spring(u, 0.45, 28); m.dy = 0; m.sx = m.sy = 0.72 + 0.28 * p; }
+    m = leave(opt, v, dir, m); if (m.a <= 0.002) return;
+    c.save(); applyMotion(c, m, x, y, w, h, opt === "A" ? 0.0001 : dir); c.translate(x, y);
+    const fw = w - 3, fh = h - 3; card(c, th, fw, fh, "zoomIndicator", { off: m.off, r: 12 });
+    c.save(); c.beginPath(); c.rect(4, 4, fw - 8, fh - 8); c.clip();
+    const cx = fw / 2, cy = fh / 2 + 0.5;
+    if (opt === "A") { const r = easeInOut((u - 0.12) / 0.24);
+      text(c, "110 %", cx, cy - 26 * r, { size: 14, weight: 750, color: th.ink, align: "center" });
+      text(c, "125 %", cx, cy + 26 * (1 - r), { size: 14, weight: 750, color: th.ink, align: "center" });
+      // a little + flicks up beside it
+      const q = clamp((u - 0.2) / 0.4); if (q > 0 && q < 1) { c.restore(); c.save(); c.globalAlpha *= 1 - q; stroke(c, th.accent, 2);
+        const px = fw - 6, py = 6 - 10 * easeOut(q); c.beginPath(); c.moveTo(px - 4, py); c.lineTo(px + 4, py); c.moveTo(px, py - 4); c.lineTo(px, py + 4); c.stroke(); } }
+    else if (opt === "B") { // split-flap
+      const f = clamp((u - 0.1) / 0.22); const old = f < 0.5; const sy = old ? 1 - f * 2 : (f - 0.5) * 2;
+      c.translate(cx, cy); c.scale(1, Math.max(0.02, sy)); text(c, old ? "110 %" : "125 %", 0, 0, { size: 14, weight: 750, color: th.ink, align: "center" });
+      }
+    else { const f = opt === "R" ? clamp(u / 0.1) : clamp((u - 0.05) / 0.12); c.globalAlpha *= 1;
+      c.save(); c.globalAlpha *= 1 - f; text(c, "110 %", cx, cy, { size: 14, weight: 750, color: th.ink, align: "center" }); c.restore();
+      c.save(); c.globalAlpha *= f; text(c, "125 %", cx, cy, { size: 14, weight: 750, color: th.ink, align: "center" }); c.restore(); }
+    c.restore(); c.restore();
+  },
+};
+// B's waiting mark: the ink trail's Paper Feed (pen stays, the line slides away and fades).
+function inkFeed(c, th, x, y, u) {
+  c.save(); c.translate(x, y); const L = 24;
+  const pen = 3 * Math.sin(2 * Math.PI * 1.2 * u);
+  stroke(c, th.ink, 1.8); c.beginPath();
+  for (let i = 0; i <= 24; i++) { const px = i; const tt = u - (L - px) / 26; const py = 3 * Math.sin(2 * Math.PI * 1.2 * tt); i ? c.lineTo(px, py) : c.moveTo(px, py); }
+  const g = c.createLinearGradient(0, 0, L, 0); g.addColorStop(0, th.card); g.addColorStop(0.45, th.ink); c.strokeStyle = g; c.stroke();
+  dot(c, L, pen, 2.4, th.accent); c.restore();
+}
+// The page notice at the bottom of the page card: saved / problem / info / ready.
+function pageNotice(c, th, opt, u, v, msg, kind) {
+  const w = Math.min(PAGE.w - 40, Math.ceil(tw(msg, 13, 700)) + 28 + 18 + 3), h = 42 + 3;
+  const { x, y } = place(w, h, "bottom"); const dir = 1;
+  const m = leave(opt, v, dir, enter(opt, u, dir));
+  if (kind === "problem" && u > 0.1) {
+    const q = u - 0.1;
+    if (opt === "A") m.dx += 6 * Math.exp(-5.5 * q) * Math.sin(2 * Math.PI * 7.5 * q);
+    if (opt === "B") m.rot += 2.6 * DEG * Math.exp(-4.5 * q) * Math.sin(2 * Math.PI * 4.5 * q);
+    if (opt === "C") m.dx += 3 * Math.sin(Math.PI * clamp(q / 0.16)) * (q < 0.16 ? 1 : 0);
+  }
+  if (m.a <= 0.002) return;
+  c.save(); applyMotion(c, m, x, y, w, h, dir); c.translate(x, y);
+  const fw = w - 3, fh = h - 3, my = fh / 2;
+  card(c, th, fw, fh, "pageNotice", { off: m.off });
+  text(c, msg, 28, my + 0.5, { size: 13, weight: 700, color: th.ink });
+  if (kind === "saved") {
+    const tk = TICK(10, my);
+    if (opt === "B") { const st = stamp(u, 0.2); withStamp(c, 15, my, st, () => { stroke(c, th.ink); partial(c, tk, 1); }); specks(c, 15, my, u, 0.29, th.ink, "ss");
+      // a corner dog-ears: "filed"
+      const f = easeOut((u - 0.4) / 0.2) * 9; if (f > 0.3) { c.fillStyle = th.paper; c.beginPath(); c.moveTo(fw - f, 0.8); c.lineTo(fw - 0.8, f); c.lineTo(fw - f, f); c.closePath(); c.fill();
+        c.lineWidth = 1.3; c.strokeStyle = th.ink; c.stroke(); } }
+    else { stroke(c, th.ink); partial(c, tk, markP(opt, u)); if (opt === "A") burst(c, 15, my, u, 0.3, th.accent); }
+  } else if (kind === "problem") {
+    const bar = wobblyLine(14, 9, 14, fh - 15, "prob", 0.4, 4);
+    if (opt === "B") { const st = stamp(u, 0.18); withStamp(c, 14, my, st, () => { stroke(c, th.warn); partial(c, bar, 1); dot(c, 14, fh - 9.5, 1.6, th.warn); });
+      // a wavy correction line under the message, like a teacher's pen
+      const p = easeInOut((u - 0.32) / 0.45); if (p > 0) { const mw = tw(msg, 13, 700); const pts = []; for (let i = 0; i <= 60; i++) pts.push([28 + mw * i / 60, my + 10 + 1.6 * Math.sin(i / 60 * mw / 3.2)]);
+        stroke(c, th.warn, 1.4); partial(c, pts, p); } }
+    else { stroke(c, th.warn); partial(c, bar, markP(opt, u));
+      if (opt === "A") { const d = u - 0.36; if (d > 0) { const s = spring(d, 0.35, 34); c.save(); c.translate(14, fh - 9.5); c.scale(s, s); dot(c, 0, 0, 1.7, th.warn); c.restore(); } }
+      else if (markP(opt, u) > 0.95) dot(c, 14, fh - 9.5, 1.6, th.warn); }
+  } else if (kind === "info") {
+    if (opt === "A") { const d = u - 0.08; if (d > 0) { const p = spring(d, 0.32, 30); dot(c, 15, my - 14 * (1 - p), 3, th.sub);
+        const q = clamp((d - 0.16) / 0.45); if (q > 0 && q < 1) { c.globalAlpha *= 0.7 * (1 - q); c.lineWidth = 1.4; c.strokeStyle = th.sub; c.beginPath(); c.arc(15, my, 3 + 9 * easeOut(q), 0, Math.PI * 2); c.stroke(); c.globalAlpha /= 0.7 * (1 - q) || 1; } } }
+    else if (opt === "B") { const st = stamp(u, 0.18); withStamp(c, 15, my, st, () => dot(c, 15, my, 3, th.sub)); }
+    else dot(c, 15, my, 3, th.sub, opt === "R" ? 1 : clamp((u - 0.05) / 0.15));
+  } else if (kind === "ready") {
+    const tk = TICK(10, my);
+    if (opt === "A") { // the three waiting dots slide together, and a tick grows out of them, with a sparkle
+      const j = easeInOut(u / 0.2);
+      if (u < 0.24) for (let i = 0; i < 3; i++) dot(c, lerp(7 + i * 8, 15, j), my, 2.4, i === 2 ? th.accent : th.ink);
+      stroke(c, th.accent); partial(c, tk, easeInOut((u - 0.2) / 0.2));
+      const q = u - 0.36; if (q > 0 && q < 0.9) { const s = spring(q, 0.4, 26) * (1 - easeIn((q - 0.5) / 0.4)); c.save(); c.translate(22, my - 11); c.rotate(q * 2); sparkle(c, 0, 0, 5 * s, th.accent); c.restore(); }
+      burst(c, 15, my, u, 0.38, th.accent, 5, 10, 6);
+    } else if (opt === "B") { const st = stamp(u, 0.2); withStamp(c, 15, my, st, () => { stroke(c, th.accent); partial(c, tk, 1); }); specks(c, 15, my, u, 0.29, th.accent, "rs");
+      const q = u - 0.34; if (q > 0 && q < 0.8) { c.save(); c.translate(23, my - 11); sparkle(c, 0, 0, 5 * Math.sin(Math.PI * clamp(q / 0.8)), th.accent); c.restore(); } }
+    else { stroke(c, th.accent); partial(c, tk, markP(opt, u)); }
+  }
+  c.restore();
+}
+
+// ---------- caption, key hint, pointer ----------
+function caption(c, th, opt, seg, idx, t) {
+  const y = WIN.y + WIN.h + 28;
+  const nw = text(c, OPTIONS[opt].name, WIN.x + 4, y, { size: 16, font: "Serif", italic: true, color: th.ink });
+  stroke(c, th.accent, 1.8); partial(c, wobblyLine(WIN.x + 2, y + 11, WIN.x + nw + 6, y + 10, "cap" + opt, 0.6, 3), 1);
+  text(c, `${idx + 1}/${SEGS.length}   ${seg.trigger}`, WIN.x + nw + 26, y + 1, { size: 12.5, weight: 700, color: th.sub });
+  // the mood chip
+  const col = { Success: th.accent, Saved: th.ink, Problem: th.warn, Info: th.sub, Undo: th.ink, Waiting: th.ink, Ready: th.accent, Blocked: th.accent, Zoom: th.ink }[seg.kind];
+  const cw = tw(seg.kind, 11.5, 750) + 30; c.save(); c.translate(WIN.x + WIN.w - cw - 2, y - 12);
+  card(c, th, cw, 24, "chip" + seg.kind, { off: 2, r: 12, line: 1.3 }); dot(c, 12, 12, 3.5, col);
+  text(c, seg.kind, 21, 12.5, { size: 11.5, weight: 750, color: th.ink }); c.restore();
+}
+function keyHint(c, th, seg, t) {
+  if (!seg.keys) return; const a = clamp((t - 0.05) / 0.08) * (1 - clamp((t - APPEAR - 0.45) / 0.2)); if (a <= 0) return;
+  const keys = seg.keys.split(" "); let x = PAGE.x + 18; const y = PAGE.y + PAGE.h - 44;
+  c.save(); c.globalAlpha = a;
+  keys.forEach((k, i) => { const down = t > APPEAR - 0.12 && t < APPEAR + 0.12;
+    c.save(); c.translate(x + (down ? 1.5 : 0), y + (down ? 1.5 : 0)); card(c, th, 28, 26, "key" + k, { off: down ? 0 : 2, r: 6, line: 1.3 });
+    text(c, k, 14, 13.5, { size: 13, weight: 750, color: th.ink, align: "center" }); c.restore(); x += 34; });
+  c.restore();
+}
+function pointer(c, th, x, y, down) { // macOS arrow, drawn in ink with a paper edge
+  c.save(); c.translate(x, y); if (down) c.scale(0.92, 0.92);
+  const p = new Path2D("M0 0 L0 17 L4.2 13.2 L7 19.5 L10 18.2 L7.3 12 L12.6 12 Z");
+  c.fillStyle = "#111"; c.fill(p); c.lineWidth = 1.3; c.strokeStyle = "#fff"; c.stroke(p); c.restore();
+}
+
+// ---------- the frame ----------
+function render(time, theme, opt) {
+  const th = THEMES[theme];
+  ctx.setTransform(S, 0, 0, S, 0, 0); ctx.globalAlpha = 1;
+  time = ((time % TOTAL) + TOTAL) % TOTAL;
+  let idx = SEGS.findIndex(s => time >= s.start && time < s.start + s.dur); if (idx < 0) idx = SEGS.length - 1;
+  const seg = SEGS[idx], t = time - seg.start;
+  const st = { recipes: 1, zoom: 1 };
+  if (seg.id === "undo") { const del = clamp((t - 0.2) / 0.16), back = clamp((t - 2.15) / 0.18); st.recipes = 1 - easeInOut(del) + easeInOut(back); }
+  if (seg.id === "zoom" && t > APPEAR) st.zoom = 1.12;
+  drawWindow(ctx, th, st);
+  keyHint(ctx, th, seg, t);
+  drawSeg(ctx, th, opt, seg, t);
+  ctx.globalAlpha = 1; ctx.setTransform(S, 0, 0, S, 0, 0);
+  if (seg.id === "undo") { // the pointer comes in and presses Undo
+    const label = "Deleted “Recipes”", w = Math.ceil(tw(label, 13, 700)) + 72 + 56 + 3, h = 49; const p = place(w, h, "bottom");
+    const tx = p.x + w - 3 - 64 - 12 + 34, ty = p.y + 26; const m = easeInOut((t - 1.35) / 0.55);
+    if (t > 1.2 && t < 3.1) pointer(ctx, th, lerp(tx + 120, tx, m), lerp(ty - 120, ty, m), t > 2.05 && t < 2.17);
+  }
+  caption(ctx, th, opt, seg, idx, t);
+  return cv.toDataURL("image/jpeg", 0.9);
+}
+window.TOTAL = TOTAL; window.SEGS = SEGS; window.render = render;
+window.ready = document.fonts.load("700 13px Round").then(() => document.fonts.load("italic 700 14px Serif")).then(() => true);
+</script></body></html>
