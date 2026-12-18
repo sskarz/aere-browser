@@ -114,6 +114,7 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertTrue(claude.sendsQueuedAfterStop, "Esc: the queued messages go right away")
         XCTAssertTrue(claude.sendsQueuedTogether)
         XCTAssertEqual(claude.hint, "return queues · ⌃return sends now · esc stops")
+        XCTAssertEqual(claude.keysHint, "⌃return sends now")
 
         let codex = AgentPaneQueueStyle.of(.codex, antigravitySendsImmediately: false)
         XCTAssertEqual(codex.delivery(for: .returnKey), .intoTurn, "Codex: Enter steers")
@@ -123,6 +124,7 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertFalse(codex.sendsQueuedAfterStop, "Esc puts what was queued back into the box")
         XCTAssertFalse(codex.sendsQueuedTogether)
         XCTAssertEqual(codex.hint, "return steers · tab queues · esc stops")
+        XCTAssertEqual(codex.keysHint, "tab queues")
 
         let opencode = AgentPaneQueueStyle.of(.opencode, antigravitySendsImmediately: false)
         XCTAssertEqual(opencode.delivery(for: .returnKey), .intoTurn)
@@ -144,6 +146,7 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertEqual(copilot.delivery(for: .controlQ), .afterTurn)
         XCTAssertTrue(copilot.escapeTwiceToStop)
         XCTAssertEqual(copilot.hint, "return steers · ⌃return queues · esc esc stops")
+        XCTAssertEqual(copilot.keysHint, "⌃return queues · esc esc stops")
     }
 
     func testAntigravitysQueuedMessagesSettingIsReadFromItsOwnFile() throws {
@@ -160,6 +163,37 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertFalse(AgentPaneQueueSettings.antigravitySendsImmediately(home: home))
         try Data("not json".utf8).write(to: file)
         XCTAssertFalse(AgentPaneQueueSettings.antigravitySendsImmediately(home: home))
+    }
+
+    /// (Play-test) The pane's agents come wrapped in `AgentPaneDeferredClient`: it must pass steers on (it refused them
+    /// all, so nothing steered in the real app).
+    func testTheDeferredClientPassesSteersOn() async throws {
+        let wrapper = AgentPaneDeferredClient { .init(client: SteeringAgent(), cleanup: {}) }
+        let early = await wrapper.steer([.text("early")])
+        XCTAssertEqual(early, .noTurnRunning, "not started: no turn to join")
+        let info = try await wrapper.start()
+        XCTAssertEqual(info.steering, .codexTurnSteer)
+        let steered = await wrapper.steer([.text("go")])
+        XCTAssertEqual(steered, .joinedTurn)
+        await wrapper.close()
+    }
+
+    private final class SteeringAgent: AgentChatClient, @unchecked Sendable {
+        let events: AsyncStream<AgentChatEvent>
+        private let feed: AsyncStream<AgentChatEvent>.Continuation
+        let sendsTurnEnded = false
+        init() { (events, feed) = AsyncStream.makeStream() }
+        func start() async throws -> AgentChatAgentInfo {
+            var info = AgentChatAgentInfo(name: "steering", version: nil, acceptsImages: false, acceptsEmbeddedContext: false)
+            info.steering = .codexTurnSteer
+            return info
+        }
+        func newSession(_ options: AgentChatSessionOptions) async throws -> String { "s" }
+        func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason { .endTurn }
+        func steer(_ content: [AgentChatContent]) async -> AgentChatSteerOutcome { .joinedTurn }
+        func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {}
+        func cancel() async {}
+        func close() async { feed.finish() }
     }
 
     // MARK: The queue itself

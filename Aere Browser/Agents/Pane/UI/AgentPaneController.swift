@@ -1834,7 +1834,8 @@ final class AgentPaneController {
         let style = chat.queueStyle
         let steers = style.returnDelivers == .intoTurn && chat.canSteer
         let first = steers && !style.waitsForAStep ? "Steer \(name)" : "Queue a message for \(name)"
-        return "\(first)…"
+        let keys = style.keysHint
+        return keys.isEmpty ? "\(first)…" : "\(first)… \(keys)"
     }
 
     /// Send shows beside Stop while the agent works and the box has something to queue.
@@ -1843,11 +1844,6 @@ final class AgentPaneController {
         let hasDraft = !pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !(chat?.attachments.pending.isEmpty ?? true)
         pane.composerCard.offersSendWhileRunning = (chat?.isBusy ?? false) && hasDraft
-        let hint = chat.map { $0.isBusy ? $0.queueStyle.hint : "" } ?? ""
-        if pane.composerCard.hint.stringValue != hint {
-            pane.composerCard.hint.stringValue = hint
-            pane.composerCard.needsLayout = true
-        }
         let steers = chat.map { $0.queueStyle.returnDelivers == .intoTurn && $0.canSteer && !$0.queueStyle.waitsForAStep } ?? false
         pane.sendButton.toolTip = chat?.isBusy == true ? (steers ? "Steer (return)" : "Queue (return)") : "Send"
     }
@@ -2171,8 +2167,7 @@ final class AgentPaneController {
         card.setTokens(visible.filter { on.contains($0) })
         card.setFiles(chat?.attachments.pending ?? [])
         nameAsThreadPane(card)
-        // (2026-12-17) While the agent works: its harness's keys ("return queues · ⌃return sends now · esc stops").
-        card.hint.stringValue = chat.map { $0.isBusy ? $0.queueStyle.hint : "" } ?? ""
+        card.hint.stringValue = ""
         // (Agents redesign PR 2) The chat's agent.
         if let chat {
             card.agentButton.isHidden = false

@@ -129,6 +129,18 @@ struct AgentPaneQueueStyle: Equatable {
         return parts.joined(separator: " · ")
     }
 
+    /// (Play-test) The keys beyond Return, for the box's placeholder while the agent works (the bar's hint had no
+    /// room beside the four chips and was cut off): "tab queues", "⌃return sends now", "esc esc stops".
+    var keysHint: String {
+        var parts: [String] = []
+        if let other = otherWayKeys.first {
+            parts.append("\(Self.symbol(other)) \(returnDelivers == .intoTurn ? "queues" : "sends now")")
+        }
+        if sendNowKey != nil { parts.append("⌃return sends now") }
+        if escapeTwiceToStop { parts.append("esc esc stops") }
+        return parts.joined(separator: " · ")
+    }
+
     static func symbol(_ key: AgentPaneQueueKey) -> String {
         switch key {
         case .returnKey: "return"

@@ -22,8 +22,7 @@ extension AgentPaneE2ETests {
         // (The turn shows as running at once; its prompt reaches the agent once the chat's picks are in.)
         let running = await waitUntil(timeout: 5) { chat.isRunning && pane.isTurnRunning && client.prompts.count == 1 }
         XCTAssertTrue(running)
-        XCTAssertEqual(pane.composerCard.hint.stringValue, "return queues · ⌃return sends now · esc stops")
-        XCTAssertEqual(pane.composer.placeholder, "Queue a message for Claude Code…")
+        XCTAssertEqual(pane.composer.placeholder, "Queue a message for Claude Code… ⌃return sends now")
 
         // Return queues: a grey row above the box; nothing goes while the agent only writes (no step runs).
         window.makeFirstResponder(pane.composer)
@@ -98,8 +97,7 @@ extension AgentPaneE2ETests {
 
         try await paneSend("[slow] go", controller: controller, window: window)
         _ = await waitUntil(timeout: 5) { chat.isRunning && client.prompts.count == 1 }
-        XCTAssertEqual(pane.composerCard.hint.stringValue, "return steers · tab queues · esc stops")
-        XCTAssertEqual(pane.composer.placeholder, "Steer Codex…")
+        XCTAssertEqual(pane.composer.placeholder, "Steer Codex… tab queues")
 
         // Return steers into the running turn; once Codex reads it, it shows where it was taken.
         driver.typeKeys("use the b file", in: window)

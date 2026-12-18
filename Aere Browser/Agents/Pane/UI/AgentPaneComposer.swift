@@ -79,6 +79,17 @@ final class AgentPaneComposerTextView: NSTextView {
         return nil
     }
 
+    /// (Play-test) ⌃Return can come as a key equivalent before `keyDown` (a real key press opened the field's menu
+    /// instead of sending the queue): it is taken here first while the agent works.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.shift, .option, .command, .control])
+        if event.type == .keyDown, modifiers == .control, event.keyCode == 36 || event.keyCode == 76, !hasMarkedText(),
+           window?.firstResponder === self, onQueueKey?(.controlReturn) == true {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
     override func keyDown(with event: NSEvent) {
         let isReturn = event.keyCode == 36 || event.keyCode == 76
         let modifiers = event.modifierFlags.intersection([.shift, .option, .command, .control])
