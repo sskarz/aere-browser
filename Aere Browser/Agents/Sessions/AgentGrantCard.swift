@@ -80,7 +80,9 @@ final class AgentGrantCardView: ScribbleDrawnView {
 
     static let cardWidth: CGFloat = 400
 
-    init(question: AgentGrantQuestion, agentName: String) {
+    /// (Lend a tab) `offersAlways` false: no "Always allow" (a card about a tab the person lent, whose answers last for the
+    /// session at most).
+    init(question: AgentGrantQuestion, agentName: String, offersAlways: Bool = true) {
         self.question = question
         self.agentName = agentName
         super.init(frame: .zero)
@@ -129,7 +131,9 @@ final class AgentGrantCardView: ScribbleDrawnView {
         if case .download = question {
             configure(allowButton, "Download", "aere.agentGrant.allow", .primary, #selector(downloadPressed))
         } else {
-            configure(alwaysButton, "Always allow", "aere.agentGrant.always", .secondary, #selector(alwaysPressed))
+            if offersAlways {
+                configure(alwaysButton, "Always allow", "aere.agentGrant.always", .secondary, #selector(alwaysPressed))
+            }
             configure(allowButton, "Allow", "aere.agentGrant.allow", .primary, #selector(allowPressed))
         }
     }
@@ -252,6 +256,11 @@ final class AgentGrantPresenter {
         var agentName: String
         weak var tab: WebKitTab?
         var resume: (AgentGrantAnswer) -> Void
+        var offersAlways = true
+        /// (Lend a tab, review 2) The tab was the session's when the question was asked (the person's front tab of a
+        /// `page` question isn't): if it no longer is when its turn comes (taken back, the session let it go), the
+        /// question is refused instead of shown.
+        var tabWasSessions = false
         var token = UUID()
     }
 
@@ -271,17 +280,20 @@ final class AgentGrantPresenter {
     var pendingCount: Int { queue.count + (current == nil ? 0 : 1) }
 
     /// Asks the user. Resolves with the answer; `.deny` for a full queue, a missing window, a closed tab or a timeout.
-    func ask(_ question: AgentGrantQuestion, tab: WebKitTab?, session: any AgentSessionContext) async -> AgentGrantAnswer {
+    func ask(_ question: AgentGrantQuestion, tab: WebKitTab?, session: any AgentSessionContext,
+             offersAlways: Bool = true) async -> AgentGrantAnswer {
         await withCheckedContinuation { continuation in
-            enqueue(question, tab: tab, session: session.id, agent: session.agent.displayName) { continuation.resume(returning: $0) }
+            enqueue(question, tab: tab, session: session.id, agent: session.agent.displayName,
+                    offersAlways: offersAlways) { continuation.resume(returning: $0) }
         }
     }
 
     /// Callback form (the gate's `askUser`).
     /// `holdsCall`: the agent's call waits for this answer (a download's or a pop-up's card doesn't hold one), so the
     /// time counts as the session waiting on the person (`AgentUserWait`, left out of a script's time limit).
+    /// `offersAlways` false: the card has no "Always allow" (a tab the person lent).
     func enqueue(_ question: AgentGrantQuestion, tab: WebKitTab?, session: AgentSessionID, agent: String,
-                 holdsCall: Bool = true, resume: @escaping (AgentGrantAnswer) -> Void) {
+                 holdsCall: Bool = true, offersAlways: Bool = true, resume: @escaping (AgentGrantAnswer) -> Void) {
         guard queue.count < Self.maxQueued else {
             overflowDenials += 1
             return resume(.deny)
@@ -295,7 +307,8 @@ final class AgentGrantPresenter {
             if let tabToken { AgentUserWait.shared.end(tabToken) }
             resume(answer)
         }
-        queue.append(Pending(question: question, session: session, agentName: agent, tab: tab, resume: answered))
+        queue.append(Pending(question: question, session: session, agentName: agent, tab: tab, resume: answered,
+                             offersAlways: offersAlways, tabWasSessions: tab?.state.agentControl?.sessionID == session))
         showNextIfNeeded()
     }
 
@@ -312,11 +325,16 @@ final class AgentGrantPresenter {
         guard current == nil, !queue.isEmpty else { return }
         let next = queue.removeFirst()
         if let tab = next.tab, tab.isClosed { next.resume(.deny); return showNextIfNeeded() }
+        // (Lend a tab, review 2) Queued on a tab of the session's that it no longer controls (the person took it back).
+        if next.tabWasSessions, next.tab?.state.agentControl?.sessionID != next.session {
+            next.resume(.deny)
+            return showNextIfNeeded()
+        }
         guard let host = controller(for: next.tab), host.window != nil else {
             next.resume(.deny)
             return showNextIfNeeded()
         }
-        let card = AgentGrantCardView(question: next.question, agentName: next.agentName)
+        let card = AgentGrantCardView(question: next.question, agentName: next.agentName, offersAlways: next.offersAlways)
         let token = next.token
         card.onAnswer = { [weak self] answer in self?.finish(token: token, answer) }
         card.frame = host.rootView.bounds
