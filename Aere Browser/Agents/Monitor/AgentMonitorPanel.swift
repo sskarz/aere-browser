@@ -383,6 +383,7 @@ final class AgentMonitorCardView: FlippedView {
         stopButton.title = "Stop"
         stopButton.style = .primary
         expandButton.title = "Expand"
+        for button in [takeOverButton, pauseButton, stopButton, expandButton] { button.labelInset = 7 }
         ScribbleLabels.identify(takeOverButton, "aere.agentMonitor.takeOver", label: "Take over from the agent")
         ScribbleLabels.identify(pauseButton, "aere.agentMonitor.pause", label: "Pause the agent")
         ScribbleLabels.identify(stopButton, "aere.agentMonitor.stop", label: "Stop the agent")
@@ -418,10 +419,10 @@ final class AgentMonitorCardView: FlippedView {
         let endedChanged = ended != isEnded
         isEnded = ended
         let shown = ended ? [takeOverButton, expandButton] : [takeOverButton, pauseButton, stopButton, expandButton]
-        let buttonWidth = floor((inner - CGFloat(shown.count - 1) * gap) / CGFloat(shown.count))
-        for (index, button) in shown.enumerated() {
-            button.frame = NSRect(x: pad + CGFloat(index) * (buttonWidth + gap), y: buttonsY, width: buttonWidth,
-                                  height: AgentMonitorLayout.buttonHeight)
+        var x = pad
+        for (button, buttonWidth) in zip(shown, buttonWidths(shown, room: inner - CGFloat(shown.count - 1) * gap)) {
+            button.frame = NSRect(x: x, y: buttonsY, width: buttonWidth, height: AgentMonitorLayout.buttonHeight)
+            x += buttonWidth + gap
         }
         pauseButton.isHidden = ended
         stopButton.isHidden = ended
@@ -454,6 +455,39 @@ final class AgentMonitorCardView: FlippedView {
         setFrameSize(newSize)
         needsDisplay = true
         return moved
+    }
+
+    /// (2026-12-18) The button row's widths, filling `room`. Equal widths when every label fits on one line that way;
+    /// otherwise each button gets what its label needs plus an equal share of what is left, so "Take over" and "Expand"
+    /// never wrap onto two lines (equal quarters of the 340 pt card were too narrow for them). Pause is measured with
+    /// "Resume" too, so nothing moves when it flips. If even that can't fit, the labels step down a point at a time.
+    private func buttonWidths(_ buttons: [AgentMonitorButton], room: CGFloat) -> [CGFloat] {
+        guard !buttons.isEmpty else { return [] }
+        func needed(_ button: AgentMonitorButton) -> CGFloat {
+            let titles = button === pauseButton ? ["Pause", "Resume", button.title] : [button.title]
+            return titles.map { button.oneLineWidth(for: $0) }.max() ?? 0
+        }
+        var titleSize: CGFloat = 13
+        var needs: [CGFloat] = []
+        while true {
+            for button in buttons where button.titleSize != titleSize { button.titleSize = titleSize }
+            needs = buttons.map(needed)
+            if needs.reduce(0, +) <= room || titleSize <= 11 { break }
+            titleSize -= 1
+        }
+        let equal = floor(room / CGFloat(buttons.count))
+        var widths: [CGFloat]
+        // Equal when that already fits, and (never expected) when even the smallest labels can't fit: wrapping beats
+        // running off the card.
+        if needs.allSatisfy({ $0 <= equal }) || needs.reduce(0, +) > room {
+            widths = Array(repeating: equal, count: buttons.count)
+        } else {
+            let spare = max(0, room - needs.reduce(0, +))
+            widths = needs.map { floor($0 + spare / CGFloat(buttons.count)) }
+        }
+        // The last button ends at the row's right edge (rounding never leaves a ragged gap).
+        widths[widths.count - 1] = max(widths[widths.count - 1], room - widths.dropLast().reduce(0, +))
+        return widths
     }
 
     /// The card's face (without the checker shadow).
