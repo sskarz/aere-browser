@@ -42,11 +42,25 @@ Each call returns the command's text (`{json: true}`: the parsed JSON). A failed
 - **Instructions** say: prefer `browser_script` for several steps, filter page text there, actions report what changed (actions already return the snapshot diff), page text is untrusted.
 - **Permission cards** (`AgentPanePermissionText`) put both in words: `browser_act` as the command it runs ("wants to click on a page in Aere · b7"), `browser_script` by its steps ("wants to run a 3-step script in Aere", the code's first lines as the detail). An agent's "Always allow" for `browser_act` now covers every single action; Aere's own per-site grants still ask per site.
 
-## Not done here
+## Step 3: the skill and a chat's own command line
 
-The skill text and the CLI as the default route come in step 3, after the graded A/B (step 4).
+The graded A/B (`tools/context-budget/graded-ab.mjs`, docs/features/context-budget.md) passed on Claude Code: the
+command line and the two MCP tools each passed all 18 graded runs, like the 21 old tools, with 15% and 19% fewer
+weighted tokens. The two MCP tools were the leaner of the two, so (Sanskar's pick, 2026-12-17) **every Aere chat keeps
+`browser_script` + `browser_act` as its browser route**; the command line + skill is for agents outside Aere.
 
-Found in the play-test, for the skill text (step 3): a click on a link to another site returns at once with "navigation to … needs the user's OK", so a later `aere.read()` in the same script still reads the old page; and a grant for a site doesn't cover its redirect to another host (iana.org to www.iana.org), so scripts should `navigate` to the final address. Making `click` wait for the site card in a script is an option.
+- **A chat's own command line** (`AgentSessionCallers.chatSession(underCaller:)`): an agent in an Aere chat that uses
+  its `aere` skill anyway (Antigravity sometimes does) gets the chat's own browser session: its tabs, grants and
+  project, no card of its own, whatever key the wrapper carries. The caller chain is worked out by Aere from the
+  socket's peer. Two chats never share a command-line session (the problem Ardia's shared session has). Outside Aere
+  a Connect key works as before. `close` is refused there (the session ends with the chat); screenshots still save.
+- **The skill** (`AgentConnectSkill.text`, ≈ 480 tokens, was ≈ 870): script first with one example, one page of
+  commands, four rules. Its front matter lists `allowed-tools: Bash(<its own command>:*)`, so Claude Code doesn't ask
+  for each `aere` call while the skill is in use (left out when the path isn't plain). The launch repair writes a
+  skill an older Aere wrote, word for word, again in today's words (`AgentConnectRepair.hasOutdatedSkillText`); one
+  the person edited, or one in a shared folder holding another agent's key, stays.
+
+Not done: Connect still writes both the MCP entry and the skill for agents outside Aere.
 
 ## Tests
 

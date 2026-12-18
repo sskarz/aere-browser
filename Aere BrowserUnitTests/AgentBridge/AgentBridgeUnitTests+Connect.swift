@@ -504,16 +504,16 @@ extension AgentBridgeUnitTests {
             XCTAssertTrue(text.hasPrefix("---\nname: aere\ndescription: "))
             let description = text.split(separator: "\n")[2]
             XCTAssertTrue(description.hasPrefix("description: ") && !description.contains("\r"))
-            XCTAssertTrue(text.split(separator: "\n").dropFirst(3).first == "---")
-            XCTAssertLessThanOrEqual(text.split(whereSeparator: { $0.isWhitespace }).count, 600)
-            for token in ["aere navigate <url> [--new-tab]", "aere read [ref] [--mode overview|interactive|text]", "aere find <query>",
-                          "aere click <ref>", "aere type <ref> <text> [--submit]", "aere fill <ref>=<value>...",
-                          "aere select <ref> <value>...", "aere key <key>", "aere scroll <up|down|left|right> [ref] [--amount N]",
-                          "aere wait <navigation|quiet|text|ref|time> [value] [--timeout S]", "aere tabs",
-                          "aere screenshot [ref] [--boxes] [--out file]", "aere batch <file.json|->", "aere console [--since N]",
-                          "aere network [--since N]", "aere inspect <ref>", "aere handoff", "aere run <script.js|->", "aere close",
-                          "aere browser", "aere page", "aere history [words...] [--limit N]",
-                          "--tab <id>", "--json", "<untrusted nonce=", "64 usage", home.appendingPathComponent(folder + "/aere").path] {
+            // (Lean agent tools) The front matter may carry `allowed-tools` (a plain path) before it closes.
+            let frontMatter = text.split(separator: "\n").dropFirst(3).prefix { $0 != "---" }
+            XCTAssertTrue(frontMatter.allSatisfy { $0.hasPrefix("allowed-tools: Bash(") && $0.hasSuffix("/aere:*)") }, "\(frontMatter)")
+            XCTAssertLessThanOrEqual(text.split(whereSeparator: { $0.isWhitespace }).count, 420)
+            for token in ["aere script", "print", "navigate <url> [--new-tab]", "read [ref] [--mode overview|interactive|text]",
+                          "find <words>", "click <ref>", "type <ref> <text> [--submit]", "fill <ref>=<value>",
+                          "select <ref> <value>", "key <key>", "scroll <up|down|left|right> [ref]",
+                          "wait <navigation|quiet|text|ref|time> [value]", "`tabs`", "screenshot [ref] [--out file]", "`handoff`",
+                          "`browser`", "`page`", "history [words]", "aere help", "staleRef", "notGranted",
+                          "<untrusted nonce=", "64 usage", home.appendingPathComponent(folder + "/aere").path] {
                 XCTAssertTrue(text.contains(token), "skill lacks \(token)")
             }
             // (#1662) The skill points at its wrapper, which carries this agent's own key (0700, key in the environment).

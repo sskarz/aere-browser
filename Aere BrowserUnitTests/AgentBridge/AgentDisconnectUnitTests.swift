@@ -343,6 +343,7 @@ final class AgentDisconnectUnitTests: XCTestCase {
     /// `AgentSkillVersions.shipped`, and keep the old ones.
     func testEverySkillTextAereWritesIsKnown() {
         for (skill, text) in [("aere", AgentConnectSkill.text(commandPath: "/Users/some one/.agents/skills/aere/aere")),
+                              ("aere", AgentConnectSkill.text(commandPath: "/Users/someone/.claude/skills/aere/aere")),
                               (ProjectSkill.folderName, ProjectSkill.text), (ArtifactSkill.folderName, ArtifactSkill.text)] {
             XCTAssertTrue(AgentSkillVersions.isShipped(text, skill: skill), "\(skill): add \(AgentSkillVersions.hash(text, skill: skill))")
             XCTAssertFalse(AgentSkillVersions.isShipped(text + "\nMy own note.", skill: skill))
