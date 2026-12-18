@@ -364,6 +364,8 @@ final class AgentMonitorCardView: FlippedView {
     let expandButton = AgentMonitorButton(frame: .zero)
     /// (#1642) The shown session has ended: Pause / Resume and Stop are hidden.
     private(set) var isEnded = false
+    /// The shown session has a tab of its own to show in the lens (see `layout`).
+    private(set) var hasPage = true
     private(set) var thumbnails: [AgentMonitorThumbnailView] = []
     private var colorHex = "#2F6FDE"
 
@@ -397,9 +399,11 @@ final class AgentMonitorCardView: FlippedView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     /// Lays the card out for a viewport of `aspect` (height / width) and `thumbnailCount` thumbnails (none below 2).
+    /// `hasPage` false (2026-12-18, owner): the session has no tab of its own (it only looks at the person's tabs or page,
+    /// or hasn't opened one yet): no lens box and no buttons (each needs a tab), just the name and the caption.
     /// Returns true when the buttons moved (the press guard re-arms).
     @discardableResult
-    func layout(aspect: CGFloat, thumbnailCount: Int, ended: Bool = false) -> Bool {
+    func layout(aspect: CGFloat, thumbnailCount: Int, ended: Bool = false, hasPage: Bool = true) -> Bool {
         let pad = AgentMonitorLayout.pad
         let width = AgentMonitorLayout.cardWidth
         let inner = AgentMonitorLayout.viewportWidth
@@ -411,22 +415,27 @@ final class AgentMonitorCardView: FlippedView {
                                   height: (inner * aspect).rounded())
         viewport.frame = viewportRect
         ring.frame = viewportRect.insetBy(dx: -4, dy: -4)
-        captionLabel.frame = NSRect(x: pad + 2, y: viewportRect.maxY + 9, width: inner - 4,
-                                    height: AgentMonitorLayout.captionHeight)
+        viewport.isHidden = !hasPage
+        ring.isHidden = !hasPage
+        captionLabel.frame = NSRect(x: pad + 2, y: hasPage ? viewportRect.maxY + 9 : AgentMonitorLayout.headerHeight + 4,
+                                    width: inner - 4, height: AgentMonitorLayout.captionHeight)
         let buttonsY = captionLabel.frame.maxY + 6
         let gap = AgentMonitorLayout.buttonGap
         // (#1642, owner's default) After the session ended only Take over and Expand are left (nothing to pause or stop).
-        let endedChanged = ended != isEnded
+        let endedChanged = ended != isEnded || hasPage != self.hasPage
         isEnded = ended
-        let shown = ended ? [takeOverButton, expandButton] : [takeOverButton, pauseButton, stopButton, expandButton]
+        self.hasPage = hasPage
+        let shown = !hasPage ? [] : ended ? [takeOverButton, expandButton] : [takeOverButton, pauseButton, stopButton, expandButton]
         var x = pad
         for (button, buttonWidth) in zip(shown, buttonWidths(shown, room: inner - CGFloat(shown.count - 1) * gap)) {
             button.frame = NSRect(x: x, y: buttonsY, width: buttonWidth, height: AgentMonitorLayout.buttonHeight)
             x += buttonWidth + gap
         }
-        pauseButton.isHidden = ended
-        stopButton.isHidden = ended
-        var bottom = buttonsY + AgentMonitorLayout.buttonHeight
+        pauseButton.isHidden = ended || !hasPage
+        stopButton.isHidden = ended || !hasPage
+        takeOverButton.isHidden = !hasPage
+        expandButton.isHidden = !hasPage
+        var bottom = hasPage ? buttonsY + AgentMonitorLayout.buttonHeight : captionLabel.frame.maxY
         let count = thumbnailCount >= 2 ? thumbnailCount : 0
         let changed = count != thumbnails.count
         while thumbnails.count > count { thumbnails.removeLast().removeFromSuperview() }

@@ -192,7 +192,7 @@ final class AgentMonitorController {
         let listed = thumbnailList(entries, shown: entry.sessionID)
         let ended = Self.hasEnded(entry.sessionID)
         let moved = card.layout(aspect: AgentMonitorLayout.viewportAspect(for: pageSize), thumbnailCount: listed.count,
-                                ended: ended)
+                                ended: ended, hasPage: entry.tabID != nil)
         card.apply(Self.named(entry, names))
         panel.pill.apply(Self.named(entry, names))
         wireButtons(entry)

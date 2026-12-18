@@ -84,4 +84,26 @@ final class AgentMonitorUnitTests: AereUnitTestCase {
         XCTAssertEqual(card.expandButton.frame.maxX, rowEnd, accuracy: 0.5)
         XCTAssertGreaterThanOrEqual(card.takeOverButton.frame.width, card.takeOverButton.oneLineWidth())
     }
+
+    /// (2026-12-18) A session with no tab of its own (only reading the person's page): no empty lens box saying
+    /// "Starting…" and no buttons, just the name and caption; a tab arriving brings both back and re-arms the press guard.
+    func testMonitorCardWithoutATabHasNoLensOrButtons() {
+        let card = AgentMonitorCardView(frame: .zero)
+        card.layout(aspect: 0.625, thumbnailCount: 0)
+        let withPage = card.frame.height
+        let row = [card.takeOverButton, card.pauseButton, card.stopButton, card.expandButton]
+
+        XCTAssertTrue(card.layout(aspect: 0.625, thumbnailCount: 0, hasPage: false), "the buttons went: the guard re-arms")
+        XCTAssertTrue(card.viewport.isHidden)
+        XCTAssertTrue(card.ring.isHidden)
+        XCTAssertTrue(row.allSatisfy(\.isHidden))
+        XCTAssertLessThan(card.captionLabel.frame.minY, AgentMonitorLayout.headerHeight + 10, "caption right under the name")
+        XCTAssertLessThan(card.frame.height, withPage - 150, "the card shrinks to name + caption")
+        XCTAssertGreaterThan(card.faceRect.maxY, card.captionLabel.frame.maxY, "caption inside the card")
+
+        XCTAssertTrue(card.layout(aspect: 0.625, thumbnailCount: 0), "a tab arrived: the buttons are back")
+        XCTAssertFalse(card.viewport.isHidden)
+        XCTAssertFalse(row.contains(where: \.isHidden))
+        XCTAssertEqual(card.frame.height, withPage)
+    }
 }

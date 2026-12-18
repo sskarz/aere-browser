@@ -510,11 +510,15 @@ extension AgentMonitorE2ETests {
                       "the card is fully on screen: \(panel.frame) in \(screen)")
         await monitorViewSnapshot(panel, "eight-sessions")
 
-        // Pressing a thumbnail without a tab (a session that hasn't opened one) never crashes and shows a face.
+        // Pressing a thumbnail without a tab (a session that hasn't opened one) never crashes; (2026-12-18) the card then
+        // has no empty lens box and no buttons (each needs a tab), only the name and the caption.
         await monitorViewWaitForPresses(panel)
         monitorViewClick(card.thumbnails[7], in: panel)
         _ = await waitUntil { self.monitor.shownSessionID?.rawValue == "fake-5" }
         XCTAssertEqual(monitor.shownSessionID?.rawValue, "fake-5")
+        XCTAssertTrue(card.viewport.isHidden && card.ring.isHidden, "no lens box without a tab")
+        XCTAssertTrue([card.takeOverButton, card.pauseButton, card.stopButton, card.expandButton].allSatisfy(\.isHidden))
+        XCTAssertFalse(card.captionLabel.isHidden)
         XCTAssertNil(monitor.lentWebView)
         XCTAssertFalse(panel.isKeyWindow)
         XCTAssertFalse(NSApp.isActive)
