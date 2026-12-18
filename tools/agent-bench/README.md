@@ -35,7 +35,7 @@ kanban"), so this copy doesn't have them. The plans use the closest task that ex
 | `booking` Flight booking: two seats together | `booking` | same task |
 | `shop` Shop: cheapest qualifying docks with a promo code | `shop` | same task |
 | `grid` Inventory grid: reorder levels and a new row | `workspace` | its Budget tab is a formula grid (it also has a kanban, a rich-text brief and a CSV round trip) |
-| `kanban` Sprint board: moves, labels, archive | `triage` | `workspace` is already taken; `triage` is the board-like job left: filter a milestone, label, assign, comment, close a duplicate |
+| `kanban` Sprint board: moves, labels, archive | `triage` (**loose match**) | not a board task: `workspace` is already taken; `triage` is the board-like job left: filter a milestone, label, assign, comment, close a duplicate |
 | `multitab` Schedule a kickoff across inbox, directory and calendar | `multitab` | same task |
 
 Left out on purpose: `portal` (billing portal with a card form) and `vault` (password sign-in and 2FA); also not in the
@@ -57,9 +57,12 @@ The model keys are those of Ardia's daily plans (`plans/daily*.json` in the vend
 | plan | tasks | repeats | contenders | runs |
 | --- | --- | --- | --- | --- |
 | `smoke` | `calendar` | 1 | `aere-claude` | 1 |
-| `round-small` | the eight | 1 | `aere-claude`, `ardia-claude`, `aside-opus` | 24 |
-| `round-full` | the eight | 3 | same | 72 |
-| `round-full-codex` | the eight | 3 | + `aere-codex`, `ardia-codex` | 120 |
+| `round-small` | the eight | 1 | `aere-claude`, `ardia-claude` | 16 |
+| `round-full` | the eight | 3 | same | 48 |
+| `round-full-codex` | the eight | 3 | + `aere-codex`, `ardia-codex` | 96 |
+
+Aside (`aside-opus`) is out of every plan until our own Aside driver exists (Open items); add it back to a plan's
+`contenders` then.
 
 Plans with several sides run up to 3 lanes at once (Ardia's harness admits a lane only under its memory limits, with
 `normal_pressure_only`); Aere and Aside each get one lane (see below).
@@ -172,13 +175,12 @@ give each instance its own folder and socket, but it also switches the app into 
    for the session; never over a hard block, never stored, audited like a card answer (`allowed:launch switch`).
 2. **`shop` can't pass on Aere by design.** The store's checkout is `/checkout`, and Aere's hard blocks refuse
    checkout and payment pages to agents whatever the grants ("payment and checkout pages are never opened by agents",
-   `AgentHardBlocks.swift`). Ardia and Aside have no such rule. Report `shop` separately as "blocked by Aere's safety
-   policy", or (app side, not done) let a Dev-only switch lift the payment hard block for the loopback origins named in
-   `--agent-grant-origins`.
+   `AgentHardBlocks.swift`). Ardia and Aside have no such rule. Results report `shop` as **blocked by design** (decided 2026-12-18), not as a failure. The
+   hard block stays: no switch lifts it.
 3. **`workspace` needs a download and an upload.** Its Files tab downloads `vendor-checklist.csv` and uploads an edited
    copy. Aere asks the person for every agent download (no scope) and only lets an agent upload from folders the person
-   granted in the UI for that session. Unattended, the task fails at that step. Missing app side: Dev-only switches to
-   allow downloads for the granted origins and to grant an upload folder (e.g. the run's workdir) per launch.
+   granted in the UI for that session. Unattended, the task fails at that step; results report `workspace` as **blocked by design** (decided 2026-12-18). Downloads and uploads
+   keep asking the person; no switch lifts that.
 4. **Aside driver.** Ardia's runner drives Aside through `aside_run.mjs`, which is not public. We need our own driver
    that keeps the same contract so `runner.run_aside` / `normalize_aside` work unchanged:
    `node <driver> <run_id> --task <id> --registry <resolved tasks.json> --out <dir> --model <name> --visibility covered
