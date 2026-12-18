@@ -900,18 +900,19 @@ class Session:
             subprocess.run(["open", "-a", APPS["safari"], url], check=True)
         elif name == "aere":
             subprocess.run(["open", "-a", self.args.aere_app, url], check=True)
-        elif name == "ardia":
-            # a second launch on the same --data-dir does not hand its URL over: a new tab, like a person (⌘T, URL)
+        elif name in TITLE_NOT_PAGE:
+            # Ardia: a second launch on the same --data-dir does not hand its URL over; Dia: a handed-over URL opens
+            # behind (the page never reports in). A new tab, like a person (⌘T, the URL, Return)
             w = self.window_by_id(wid) if wid else None
             if not w:
-                raise RuntimeError("Ardia's window is gone")
+                raise RuntimeError(f"{name}'s window is gone")
             self.bb("raise", root, f'frame:{w["x"]},{w["y"]},{w["w"]},{w["h"]}')
             time.sleep(0.8)
             env = dict(os.environ, BB_FRONT_PID=str(root))
             for a, pause in ((("key", "cmd+t"), 0.8), (("type", url), 0.4), (("key", "return"), 0)):
                 r = subprocess.run([self.bbtool, *a], capture_output=True, text=True, timeout=120, env=env)
                 if '"error"' in r.stdout or r.returncode != 0:
-                    raise RuntimeError(f"Ardia new tab ({a[0]}): {(r.stdout + r.stderr).strip()[:200]}")
+                    raise RuntimeError(f"{name} new tab ({a[0]}): {(r.stdout + r.stderr).strip()[:200]}")
                 time.sleep(pause)
         elif name in CHROMIUM:
             subprocess.run(["open", "-n", "-a", APPS[name], "--args",
