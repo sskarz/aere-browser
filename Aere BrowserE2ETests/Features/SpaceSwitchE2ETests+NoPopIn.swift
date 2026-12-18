@@ -260,8 +260,7 @@ extension SpaceSwitchE2ETests {
     /// A relaunched window warms the Space beside it with no switch first: a Split View there has both panes loaded
     /// before the first slide (2026-12-17: they came in blank, loading only once the slide began).
     func scenarioRestoredWindowWarmsASplitViewBeside() async throws {
-        let storage = UUID()
-        defer { try? FileManager.default.removeItem(atPath: "/tmp/aere-uitest-\(storage.uuidString)") }
+        let storage = UUID()  // removed by the test's teardown (the session's own storage)
         _ = relaunchSession(storageID: storage, arguments: ["-AppleInterfaceStyle", "Light"])
         registerPopInFixtures()
         var browser = try browser
@@ -290,6 +289,7 @@ extension SpaceSwitchE2ETests {
             }
         }
         XCTAssertTrue(loaded, "a restored window loads the Split View beside it, before any switch")
+        XCTAssertGreaterThanOrEqual(browser.warmWakeCount, 2, "woken by warming (the restored window's own)")
         XCTAssertTrue(browser.neighbourWarmIDs.isSuperset(of: paneIDs), "and keeps it warm")
         assertNoPopIn(try await popInCheck(browser, window, to: restoredSplit, "restored-split"), "Split View after a relaunch")
     }
