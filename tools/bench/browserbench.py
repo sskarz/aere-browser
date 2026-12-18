@@ -359,16 +359,24 @@ CHROMIUM_CACHES = ["Sessions", "Current Session", "Current Tabs", "Last Session"
                    os.path.join("Service Worker", "ScriptCache")]
 
 
+def chromium_roots(folder):
+    """The Chromium user-data roots inside a --user-data-dir folder: the folder itself and, for Dia (which given
+    --user-data-dir=X keeps everything in X/User Data), its "User Data" subfolder."""
+    inner = os.path.join(folder, "User Data")
+    return [folder] + ([inner] if os.path.isdir(inner) and not os.path.islink(inner) else [])
+
+
 def kept_profiles(spec, check=False):
-    """--profile NAME=TEMPLATE (repeatable) -> {name: absolute template dir}. With check, a template must be a Chromium
-    user-data folder (it has "Local State"), so a typo such as dia=~ can never be copied or touched."""
+    """--profile NAME=TEMPLATE (repeatable) -> {name: absolute template dir}. TEMPLATE is the folder that was passed
+    as --user-data-dir when the owner signed in. With check, it must hold a Chromium "Local State" (at its top, or in
+    "User Data" for Dia), so a typo such as dia=~ can never be copied or touched."""
     out = {}
     for item in spec or []:
         name, _, path = item.partition("=")
         if name not in CHROMIUM or not path:
             raise ValueError(f"--profile wants <{'|'.join(CHROMIUM)}>=<folder>, got {item!r}")
         out[name] = os.path.abspath(os.path.expanduser(path))
-        if check and not os.path.isfile(os.path.join(out[name], "Local State")):
+        if check and not any(os.path.isfile(os.path.join(r, "Local State")) for r in chromium_roots(out[name])):
             raise ValueError(f"--profile {name}: {out[name]} is not a Chromium profile folder (no 'Local State')")
     return out
 
@@ -382,9 +390,12 @@ def copy_profile_template(template, dest):
 
 
 def empty_chromium_caches(profile):
-    """Removes the CHROMIUM_CACHES entries of a COPIED profile (its top level, Default and Profile * folders)."""
-    for sub in [profile] + [os.path.join(profile, d) for d in (os.listdir(profile) if os.path.isdir(profile) else [])
-                            if d == "Default" or d.startswith("Profile ")]:
+    """Removes the CHROMIUM_CACHES entries of a COPIED profile (each root's top level, Default and Profile * folders;
+    Dia's roots are the folder and its "User Data")."""
+    subs = []
+    for root in (chromium_roots(profile) if os.path.isdir(profile) else []):
+        subs += [root] + [os.path.join(root, d) for d in os.listdir(root) if d == "Default" or d.startswith("Profile ")]
+    for sub in subs:
         for c in CHROMIUM_CACHES:
             path = os.path.join(sub, c)
             if os.path.isdir(path) and not os.path.islink(path):
@@ -2566,6 +2577,41 @@ def self_test():
              "sub": dict(zip(MM_TESTS, [1.0, 45000, 6000, 60000, 90000, 900, 700, 5000]))}
     expect("mm legacy score gate", assess(mmrec)[0], "partial")
     expect("mm target changed", assess(dict(mmrec, fpsTargets=[60, 120]))[0], "invalid")
+    # signed-in profile templates: Chrome-style (Local State at the top) and Dia-style (everything in "User Data")
+    with tempfile.TemporaryDirectory() as d6:
+        def touch(*parts):
+            os.makedirs(os.path.join(d6, *parts[:-1]), exist_ok=True)
+            open(os.path.join(d6, *parts), "w").close()
+        touch("dia", "User Data", "Local State")
+        touch("dia", "User Data", "Default", "Cookies")
+        touch("dia", "User Data", "Default", "Cache", "data_0")
+        touch("dia", "User Data", "Default", "Current Session")
+        touch("dia", "User Data", "SingletonLock")
+        touch("dia", "User Data", "GrShaderCache", "x")
+        touch("chrome", "Local State")
+        touch("chrome", "Profile 1", "History")
+        touch("chrome", "Profile 1", "Login Data")
+        touch("empty", "Default", "Cookies")
+        spec = [f"dia={d6}/dia", f"chrome={d6}/chrome"]
+        expect("templates: Dia's User Data counts", sorted(kept_profiles(spec, check=True)), ["chrome", "dia"])
+        try:
+            kept_profiles([f"dia={d6}/empty"], check=True)
+            expect("template without Local State refused", "accepted", "refused")
+        except ValueError:
+            expect("template without Local State refused", "refused", "refused")
+        copy_profile_template(f"{d6}/dia", f"{d6}/out-dia")
+        ud = os.path.join(d6, "out-dia", "User Data")
+        expect("dia copy keeps sign-in", [os.path.exists(os.path.join(ud, *x)) for x in
+                                          (("Local State",), ("Default", "Cookies"))], [True, True])
+        expect("dia copy drops caches, sessions, locks", [os.path.lexists(os.path.join(ud, *x)) for x in
+               (("Default", "Cache"), ("Default", "Current Session"), ("SingletonLock",), ("GrShaderCache",))],
+               [False, False, False, False])
+        copy_profile_template(f"{d6}/chrome", f"{d6}/out-chrome")
+        expect("chrome copy: history gone, logins kept",
+               [os.path.exists(os.path.join(d6, "out-chrome", "Profile 1", x)) for x in ("History", "Login Data")],
+               [False, True])
+        expect("template itself untouched", os.path.exists(os.path.join(d6, "dia", "User Data", "Default", "Cache")), True)
+
     # Zen profile: home page, main-window frame, routing file away from Little Zen
     with tempfile.TemporaryDirectory() as d4:
         write_zen_profile(d4, "http://127.0.0.1:1/go?id=z", {"x": 1, "y": 2, "w": 1400, "h": 1000})
