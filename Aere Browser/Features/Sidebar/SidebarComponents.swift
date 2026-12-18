@@ -413,12 +413,75 @@ final class SectionHeaderView: NSView {
         [.font: AereTheme.nsTitleFont(size: 15, weight: .semibold), .foregroundColor: AereTheme.Swatch.ink.nsColor]
     }
 
+    /// The red underline's box (the title's size decides it).
+    var underlineRect: CGRect {
+        let size = (title as NSString).size(withAttributes: attributes)
+        return CGRect(x: 0, y: size.height - 1, width: size.width + 8, height: 6)
+    }
+
+    // MARK: Working (Ink Threads, 2026-12-18)
+
+    /// While Group Tabs works, the underline is the ink trail (the agents' working mark), written in the same red.
+    private var feed: InkFeedLayer?
+    var isWorking: Bool { feed != nil }
+    var isFeedAnimating: Bool { feed?.isAnimating ?? false }
+
+    func setWorking(_ working: Bool) {
+        guard working != isWorking else { return }
+        if working {
+            wantsLayer = true
+            let feed = InkFeedLayer()
+            layer?.addSublayer(feed)
+            self.feed = feed
+            configureFeed()
+            feed.start()
+            setAccessibilityValue("Grouping…")
+        } else {
+            feed?.stop()
+            feed?.removeFromSuperlayer()
+            feed = nil
+            setAccessibilityValue(nil)
+        }
+        needsDisplay = true
+    }
+
+    private func configureFeed() {
+        guard let feed else { return }
+        let box = underlineRect
+        // A little taller than the header, so the wave's crests aren't cut.
+        feed.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(bounds.height, box.maxY + 4))
+        let accent = AereTheme.Swatch.accent.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance))
+        feed.configure(geometry: .init(penX: box.maxX, midY: box.midY, amplitude: 2, wavelength: 9,
+                                       lineWidth: AereTheme.marker * 0.8, fadeLeft: min(12, box.width / 3)),
+                       ink: accent, penColor: accent)
+    }
+
+    override func layout() {
+        super.layout()
+        configureFeed()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        configureFeed()
+    }
+
+    /// The run's grouping went in: a red tick and a sparkle beside the underline for a moment.
+    func playDoneMark() {
+        guard let plan = ToastMotion.plan(for: self) else { return }
+        wantsLayer = true
+        guard let host = layer else { return }
+        let box = underlineRect
+        TidyDoneMark.play(in: host, at: CGPoint(x: box.maxX + 6, y: box.minY - 6),
+                          dark: AereTheme.Swatch.isDark(effectiveAppearance), reduced: plan.reduced)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let size = (title as NSString).size(withAttributes: attributes)
         (title as NSString).draw(at: CGPoint(x: 2, y: 0), withAttributes: attributes)
-        let underline = CGRect(x: 0, y: size.height - 1, width: size.width + 8, height: 6)
+        guard feed == nil else { return }
+        let underline = underlineRect
         ctx.addPath(ScribblePen.underline(in: underline, seed: AereTheme.seed(for: title)).cgPath)
         ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
         ctx.setLineWidth(AereTheme.marker * 0.8)
@@ -1090,6 +1153,10 @@ final class FolderRowView: ScribbleDrawnView, SidebarRenamableRow {
     }
 
     private var indent: CGFloat { CGFloat(depth) * 14 }
+
+    /// (Ink Threads) Where the name is drawn, and its font (a new folder's name is typed in there).
+    var nameFrame: NSRect { titleLabel.frame }
+    var nameFont: NSFont { titleLabel.font ?? AereTheme.nsBodyFont(size: 13, weight: .medium) }
 
     override func layout() {
         super.layout()

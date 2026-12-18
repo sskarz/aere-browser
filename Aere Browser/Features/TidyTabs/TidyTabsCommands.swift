@@ -7,7 +7,9 @@
 //
 //    aere.tidyTabsButton   the Group Tabs button (Sort Lines mark) on the Today header (hidden in a private window and when Settings ▸ AI turns the
 //                          feature's switch off)
-//    aere.tidyTabsStatus   "Tidying…" while the model works (its text, "Tidying…", is its accessibility value)
+//    aere.tidyTabsStatus   "Grouping…" while the model works when there is no motion (Reduce Motion, tests); with motion
+//                          "Today" stays and its underline is the ink trail (its accessibility value says "Grouping…")
+//    aere.tidyThreads      (Ink Threads) the threads between tabs the run finds belong together ("3 found, 1 named")
 //    aere.tidyTabsCancel   the × that stops it (so do Esc and pressing the button's key again)
 //    aere.tidyUndoNotice   "Tidied 9 tabs into 3 folders" for ~10 s, with
 //    aere.tidyUndo         Undo (also Edit ▸ Undo / ⌘Z through the window's undo manager)
@@ -173,6 +175,12 @@ extension BrowserWindowController {
         planner.embedder = workspace.historyIndex?.embedder
         tidy.token += 1
         let token = tidy.token
+        // (Ink Threads) What the run finds shows in the sidebar as it finds it (threads between the tabs of a group).
+        let itemIDs = Dictionary(candidates.map { ($0.tab.id, $0.item.id) }, uniquingKeysWith: { first, _ in first })
+        planner.onProgress = { [weak self] progress in
+            guard let self, self.tidy.token == token else { return }
+            self.rootView.sidebar.tidyThreads.show(TidyThreadsView.Progress(progress, itemIDs: itemIDs))
+        }
         tidy.begin()
         refreshTidyButton()
         tidy.task = Task { [weak self] in
@@ -192,6 +200,7 @@ extension BrowserWindowController {
         tidy.task?.cancel()
         tidy.task = nil
         tidy.finish(.cancelled)
+        rootView.sidebar.tidyThreads.untangle()
         refreshTidyButton()
     }
 
@@ -200,6 +209,8 @@ extension BrowserWindowController {
         tidy.task = nil
         func end(_ result: TidyTabsWindowState.Result, batches: Int = 0) {
             tidy.finish(result, calls: calls, batches: batches)
+            // (Ink Threads) Anything but a grouping that went in: the threads untangle and nothing moves.
+            if case .applied = result {} else { rootView.sidebar.tidyThreads.untangle() }
             refreshTidyButton()
         }
         guard let outcome else {
@@ -246,9 +257,13 @@ extension BrowserWindowController {
         let byID = Dictionary(uniqueKeysWithValues: candidates.map { ($0.tab.id, $0.item.id) })
         let groups = outcome.plan.groups.map { group in (name: group.name, itemIDs: group.ids.compactMap { byID[$0] }) }
         let ungrouped = outcome.plan.ungrouped.compactMap { byID[$0] }
+        // (Ink Threads) The rows glide into their folders a little slower than an ordinary change, and each new folder's
+        // name is written in.
+        rootView.sidebar.tidyThreads.willApply()
         do {
             let record = try workspace.applyTidy(groups: groups, ungrouped: ungrouped,
                                                  candidateIDs: Set(candidates.map(\.item.id)), in: space)
+            rootView.sidebar.tidyThreads.didApply(createdFolders: record.createdFolders)
             tidy.undoRecord = record
             registerTidyUndo()
             end(.applied(groups: record.groupCount, grouped: record.groupedCount), batches: outcome.batches)

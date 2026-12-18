@@ -143,6 +143,8 @@ final class SidebarView: FlippedDrawnView {
     let tidyTabsButton = ScribbleIconButton(glyph: .sortLines, identifier: "aere.tidyTabsButton", label: "Group Today Tabs")
     let tidyCancelButton = ScribbleIconButton(glyph: .close, identifier: "aere.tidyTabsCancel", label: "Stop Grouping")
     let tidyStatusLabel = ScribbleLabels.body("Grouping…", size: 12, swatch: .inkSecondary)
+    /// (Ink Threads) While Group Tabs works: threads between the tabs it finds belong together (TidyThreads.swift).
+    let tidyThreads = TidyThreadsView()
     let pinnedPlaceholder = ScribbleLabels.body("Pin tabs to keep them here.", size: 11.5)
     let todaySection = FlippedView()
     private let todayHeader = SectionHeaderView(title: "Today")
@@ -323,7 +325,8 @@ final class SidebarView: FlippedDrawnView {
         spaceSwitcher.setAccessibilityRole(.group)
 
         [pinnedHeader, newFolderButton, pinnedPlaceholder].forEach(pinnedSection.addSubview)
-        [todayHeader, newEaselButton, tidyTabsButton, tidyCancelButton, tidyStatusLabel, newTabButton].forEach(todaySection.addSubview)
+        [todayHeader, newEaselButton, tidyTabsButton, tidyCancelButton, tidyStatusLabel, newTabButton, tidyThreads].forEach(todaySection.addSubview)
+        tidyThreads.sidebar = self
         [projectSection, pinnedSection, todaySection].forEach(listView.addSubview)
         projectSection.isHidden = true
         extensionsToolbar.isHidden = true
@@ -599,6 +602,8 @@ final class SidebarView: FlippedDrawnView {
         needsLayout = true
         layoutSubtreeIfNeeded()
         if sameSpace { blendRows(from: before) }
+        keepTidyThreadsOnTop()
+        tidyThreads.sidebarDidApply()
         keyboard.rowsDidChange()
         animateStaples(from: staplesBefore, gone: goneStaples, animated: sameSpace)
         let selectedEasel = (pinnedRows + todayRows).first {
@@ -651,19 +656,35 @@ final class SidebarView: FlippedDrawnView {
     @objc private func tidyClicked() { onTidyTabs?() }
     @objc private func tidyCancelClicked() { onCancelTidy?() }
 
-    /// (M16b) What the Today header shows for Tidy Tabs: nothing, the Group Tabs button, or (while the model works) "Tidying…" with a
-    /// cancel button. The status label shows "Tidying…".
+    /// (M16b) What the Today header shows for Tidy Tabs: nothing, the Group Tabs button, or (while the model works) a
+    /// cancel button and the working state. (Ink Threads, 2026-12-18) The working state keeps "Today" and turns its red
+    /// underline into the ink trail; without motion (Reduce Motion, the XCTest host, off screen) the header gives way to
+    /// the "Grouping…" status label as before.
     private(set) var tidyIsWorking = false
     private(set) var tidyIsAvailable = false
     func setTidy(available: Bool, working: Bool) {
         guard available != tidyIsAvailable || working != tidyIsWorking else { return }
         tidyIsAvailable = available
         tidyIsWorking = working
+        let inks = working && ToastMotion.plan(for: self).map { !$0.reduced } ?? false
         tidyTabsButton.isHidden = !available || working
         tidyCancelButton.isHidden = !working
-        tidyStatusLabel.isHidden = !working
-        todayHeader.alphaValue = working ? 0 : 1
+        tidyStatusLabel.isHidden = !working || inks
+        todayHeader.alphaValue = working && !inks ? 0 : 1
+        todayHeader.setWorking(inks)
         needsLayout = true
+    }
+
+    /// (Ink Threads) The header shows the ink trail now (tests).
+    var tidyHeaderIsInking: Bool { todayHeader.isWorking }
+
+    /// (Ink Threads) A grouping went in: the tick beside "Today".
+    func playTidyDoneMark() { todayHeader.playDoneMark() }
+
+    /// (Ink Threads) The threads draw over the Today rows (a row added later would otherwise cover them).
+    func keepTidyThreadsOnTop() {
+        guard !tidyThreads.isHidden, todaySection.subviews.last !== tidyThreads else { return }
+        todaySection.addSubview(tidyThreads, positioned: .above, relativeTo: nil)
     }
     /// (M10) Fades the page tools over the address pill in or out (`AddressPillView.onToolsVisibilityChange`).
     /// Hidden tools keep their place, accessibility and shortcuts; only their ink goes. (M12d QA, #144) While the
@@ -913,7 +934,11 @@ final class SidebarView: FlippedDrawnView {
     /// Rows that stayed slide from where they were to where they are; rows that came in fade in. The model frames
     /// are already final (hit testing, layout and drag and drop never see the animation).
     private func blendRows(from before: RowPositions) {
-        guard swipeOffset == 0, let plan = AereMotion.plan(.sidebarRows, window: window) else { return }
+        guard swipeOffset == 0, var plan = AereMotion.plan(.sidebarRows, window: window) else { return }
+        // (Ink Threads) A Group Tabs plan going in: the rows glide into their folders a little slower.
+        if let glide = tidyThreads.takeRowBlendDuration(), !plan.reduced, AereMotion.durationOverride == nil {
+            plan = AereMotion.Plan(duration: glide, reduced: false)
+        }
         var steps: [AereMotion.Step] = []
         func translation(_ dy: CGFloat) -> NSValue { NSValue(caTransform3D: CATransform3DMakeTranslation(0, dy, 0)) }
         if !plan.reduced {
@@ -1009,6 +1034,8 @@ final class SidebarView: FlippedDrawnView {
             ty += TabRowView.height + spacing + 1
         }
         todaySection.frame = NSRect(x: 0, y: todayTop, width: width, height: ty)
+        tidyThreads.frame = NSRect(x: 0, y: 0, width: width, height: ty)
+        tidyThreads.layoutThreads()
         layoutStaples()
         let contentHeight = todaySection.frame.maxY + 8
         listView.frame = NSRect(x: 0, y: 0, width: width, height: max(contentHeight, scrollView.contentSize.height))
