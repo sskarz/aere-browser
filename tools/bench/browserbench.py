@@ -1846,31 +1846,16 @@ def speedometer_read(bb, lines, path):
         return None, None, {"first": first}
     x, y, w, h = first["box"]
     second = None
-    crops = []
     for scale, mode in ((2, "plain"), (1, "plain"), (2, "contrast")):
         crop = bb("ocrcrop", path, max(0, x - 120), max(0, y - 40), w + 240, h + 80, scale,
                   *(["contrast"] if mode == "contrast" else []))
-        value = None
         if isinstance(crop, dict):
-            value = next((speed_number(l["text"].split("±")[0]) for l in crop.get("lines", [])
-                          if speed_number(l["text"].split("±")[0]) is not None), None)
-        crops.append(value)
-        if second is None:
-            second = value
-        if second is not None and abs(second - first["score"]) <= 0.05:
+            second = next((speed_number(l["text"].split("±")[0]) for l in crop.get("lines", [])
+                           if speed_number(l["text"].split("±")[0]) is not None), None)
+        if second is not None:
             break
     notes = {"first": first["score"], "firstText": first["text"], "crop": second}
     if second is not None and abs(second - first["score"]) > 0.05:
-        # (2026-12-18) Chrome's "77.4" read as "71.4" from the full window every poll, while the enlarged reads said
-        # 77.4: two enlarged reads that agree with each other outvote the full-window read.
-        agree = [v for v in crops if v is not None and abs(v - second) <= 0.05]
-        if len(agree) >= 2:
-            notes["acceptedBy"] = "two enlarged reads agree; the full-window read differed"
-            notes["cropReads"] = crops
-            conf, how = speedometer_confidence(bb, lines, path, first)
-            notes["confidenceReads"] = how
-            return second, conf, notes
-        notes["cropReads"] = crops
         return None, None, notes
     conf, how = speedometer_confidence(bb, lines, path, first)
     notes["confidenceReads"] = how
@@ -2549,14 +2534,8 @@ def self_test():
     nothing = lambda *a: {"lines": []}        # every enlarged read comes back empty (Aere r1, Safari r3)
     sc, cf, nt = speedometer_read(nothing, shot_lines, "x.png")
     expect("empty enlarged read keeps the score for score_verdict", (sc, nt["crop"], cf), (57.1, None, None))
-    calls = []
-    def one_then_empty(*a):
-        calls.append(a)
-        return {"lines": [{"text": "46.8", "x": 0, "y": 0, "w": 1, "h": 1}]} if len(calls) == 1 else {"lines": []}
-    sc, cf, nt = speedometer_read(one_then_empty, shot_lines, "x.png")
-    expect("a disagreeing enlarged read rejects", sc, None)
     sc, cf, nt = speedometer_read(lambda *a: {"lines": [{"text": "46.8", "x": 0, "y": 0, "w": 1, "h": 1}]}, shot_lines, "x.png")
-    expect("two agreeing enlarged reads outvote the full-window read", sc, 46.8)
+    expect("a disagreeing enlarged read rejects", sc, None)
     sc, cf, nt = speedometer_read(lambda *a: {"lines": [{"text": "57.1", "x": 0, "y": 0, "w": 1, "h": 1}]}, shot_lines, "x.png")
     expect("an agreeing enlarged read accepts", (sc, nt["crop"]), (57.1, 57.1))
     expect("ax ± as two items", parse_speedometer_ax(["Score", "57.1", "±", "5.1"]), {"score": 57.1, "confidence": 5.1})
