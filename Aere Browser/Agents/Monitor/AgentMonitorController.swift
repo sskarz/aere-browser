@@ -382,6 +382,7 @@ final class AgentMonitorController {
     private func applyAttention(_ entry: AgentMonitorEntry?) {
         guard let panel else { return }
         let reduce = AereTheme.reduceMotion
+        panel.cardOverlay.noteTop = panel.card.hasPage ? nil : AgentMonitorLayout.headerHeight
         panel.cardOverlay.apply(isFolded ? nil : entry, folded: false, cardRect: panel.cardRectInOverlay, reduceMotion: reduce)
         panel.pillOverlay.apply(isFolded ? entry : nil, folded: true, cardRect: panel.pillRectInOverlay, reduceMotion: reduce)
     }

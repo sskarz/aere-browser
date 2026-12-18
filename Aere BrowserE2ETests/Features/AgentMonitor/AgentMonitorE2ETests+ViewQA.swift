@@ -519,6 +519,13 @@ extension AgentMonitorE2ETests {
         XCTAssertTrue(card.viewport.isHidden && card.ring.isHidden, "no lens box without a tab")
         XCTAssertTrue([card.takeOverButton, card.pauseButton, card.stopButton, card.expandButton].allSatisfy(\.isHidden))
         XCTAssertFalse(card.captionLabel.isHidden)
+        // The hidden lens takes no presses: a thumbnail where the lens used to be still switches sessions.
+        let swallowed = panel.swallowedPageEvents
+        await monitorViewWaitForPresses(panel)
+        monitorViewClick(card.thumbnails[0], in: panel)
+        _ = await waitUntil { self.monitor.shownSessionID == session.id }
+        XCTAssertEqual(monitor.shownSessionID, session.id, "a thumbnail over the hidden lens's old place works")
+        XCTAssertEqual(panel.swallowedPageEvents, swallowed)
         XCTAssertNil(monitor.lentWebView)
         XCTAssertFalse(panel.isKeyWindow)
         XCTAssertFalse(NSApp.isActive)

@@ -31,6 +31,8 @@ enum AgentMonitorLayout {
     static let headerHeight: CGFloat = 30
     static var viewportWidth: CGFloat { cardWidth - 2 * pad }
     static let captionHeight: CGFloat = 18
+    /// Attention's note / failure card (`AgentAttentionNoteCard.height`).
+    static var noteHeight: CGFloat { 28 + AereTheme.shadowOffset }
     static let buttonHeight: CGFloat = 28
     static let buttonGap: CGFloat = 6
     static let thumbnailSize = NSSize(width: 72, height: 58)
@@ -258,6 +260,8 @@ final class AgentMonitorPanel: NSPanel {
 
     private func isOverViewport(_ event: NSEvent) -> Bool {
         let viewport = card.viewport
+        // (2026-12-18) A hidden lens (no tab) is not there: presses on the caption / thumbnails under it go through.
+        guard !viewport.isHidden else { return false }
         let point = viewport.convert(event.locationInWindow, from: nil)
         return viewport.bounds.contains(point)
     }
@@ -435,7 +439,10 @@ final class AgentMonitorCardView: FlippedView {
         stopButton.isHidden = ended || !hasPage
         takeOverButton.isHidden = !hasPage
         expandButton.isHidden = !hasPage
-        var bottom = hasPage ? buttonsY + AgentMonitorLayout.buttonHeight : captionLabel.frame.maxY
+        // Without a page, attention's note / failure card sits right under the header, over the caption (its own text
+        // says what the caption would): the card keeps room for it so it never covers the name or the thumbnails.
+        var bottom = hasPage ? buttonsY + AgentMonitorLayout.buttonHeight
+            : max(captionLabel.frame.maxY, AgentMonitorLayout.headerHeight + AgentMonitorLayout.noteHeight + 2)
         let count = thumbnailCount >= 2 ? thumbnailCount : 0
         let changed = count != thumbnails.count
         while thumbnails.count > count { thumbnails.removeLast().removeFromSuperview() }
