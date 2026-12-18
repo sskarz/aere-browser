@@ -315,11 +315,19 @@ final class CueUnitTests: AereUnitTestCase {
         XCTAssertEqual(CuePageMatcher.decide("terms and conditions", in: items), .sure(items[3]), "words as heard win")
         XCTAssertEqual(CuePageMatcher.score(target: "sign in", name: "Sign in"), 1)
         XCTAssertLessThan(CuePageMatcher.score(target: "sign and", name: "Sign in"), 1, "a sound-alike scores a little lower")
-        // A real word match beats a sound-alike: "sign and" with "Sign and send" on the page is that one (final, so
-        // it asks first), never a silent press of "Sign in".
+        // A real word match ranks above a sound-alike: "sign and" with "Sign and send" on the page is never a silent
+        // press of "Sign in". Both are close, so the model picks; without one it's "Sign and send" (final, so it asks).
         let docs = [item(0, "Sign in"), item(1, "Sign and send")]
-        XCTAssertEqual(CuePageMatcher.decide("sign and", in: docs), .sure(docs[1]))
+        XCTAssertEqual(CuePageMatcher.decide("sign and", in: docs), .unsure([docs[1], docs[0]]))
+        XCTAssertEqual(CuePageMatcher.fallback("sign and", shortlist: [docs[1], docs[0]]), docs[1])
         XCTAssertTrue(docs[1].isFinal)
+        // Nor is a weak word match a silent press: on a shop page with "Sort by", the recognizer's "Press by now." (the
+        // parser drops the closing "now": "by") is "Sort by" as heard and "Buy now" respelled, so the model picks.
+        let shop = [item(0, "Sort by"), item(1, "Buy now")]
+        XCTAssertEqual(CueIntentParser.parse("Press by now."), .press("by"))
+        XCTAssertEqual(CuePageMatcher.decide("by", in: shop), .unsure([shop[0], shop[1]]))
+        XCTAssertEqual(CuePageMatcher.decide("by now", in: shop), .sure(shop[1]))
+        XCTAssertEqual(CuePageMatcher.decide("sort by", in: shop), .sure(shop[0]))
     }
 
     func testFinalItemsAreKnown() {

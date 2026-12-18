@@ -1,7 +1,8 @@
 # Cue: voice control (experimental, 2026-12-18)
 
 The mascot is Cue, a little index card with a red top rule (owner's pick from the animated mockups, project files
-`voice-mascot/v2/`; it was first drawn as an ink drop with a quill, "Plume", which was dropped).
+`voice-mascot/v2/`; it was first drawn as an ink drop with a quill, "Plume", which was dropped). Stills of each pose
+in light and dark, drawn offscreen from `CueMascotView`: [`cue-mascot/`](cue-mascot/poses.png).
 
 Cue is Aere's voice helper: hold ⌃⌥ (or click the little index card at the page card's bottom-left corner), say a command,
 let go. It is experimental, off by default, and only on while **Settings ▸ AI ▸ Use on-device AI** and
@@ -62,7 +63,10 @@ asks before anything that could be final and hands bigger asks to the person's o
    or image alt text. Hidden, disabled, `aria-hidden` and `inert` items are left out. Text fields are never listed,
    so Cue never types and never touches a password.
 2. `CuePageMatcher` matches the spoken name by words, no model: exact name, then the name containing the words
-   (shorter names first), then partial overlap; on-screen items win ties. One clear match is pressed.
+   (shorter names first), then partial overlap; on-screen items win ties. One clear match is pressed. Short words
+   the recognizer often mishears are also tried respelled ("sign and" → "sign in", "by" → "buy"), a little lower:
+   they decide alone only when nothing matches the words as heard, and otherwise still compete, so "by" with both
+   "Sort by" and "Buy now" on the page is never a silent press of either (the model picks).
 3. Several close matches: Apple's on-device model picks from up to 8 (`AITask.cuePick`, a guided number, page names
    in a data block, 6 s limit). No words match at all ("log in" for "Sign in", a misheard word): the model looks at
    up to 30 on-screen items. With no model answer, the best close match is pressed only when it is a fair one
@@ -135,6 +139,7 @@ real model's picks under test mode, also pass `AERE_REAL_AI=1` and `--ai-engine=
   `CueSpeechListener(audioFile:)`. Final words come 0.04–0.1 s after `finish()`; fed in real time, the first words
   show about 1 s in. Heard right: "Open a new tab.", "Scroll down.", "Go to GitHub.com.", "Search for the weather in San
   Francisco.", "Ask my agent to summarize my unread email.", "Switch to work.", "Yes." Misheard: "click the sign in
-  button" → "Click the sign and button.", "press buy now" → "Press by now." (no word match, so only the model can pick
-  "Sign in" / "Buy now"). A sound file is fed all at once, so a play-test shows no words until ⌃⌥ is let go.
+  button" → "Click the sign and button.", "press buy now" → "Press by now."; with the sound-alikes these now match
+  "Sign in" and "Buy now" (rechecked the same day by running the real `CueIntentParser` and `CuePageMatcher` on the
+  recognizer's words). A sound file is fed all at once, so a play-test shows no words until ⌃⌥ is let go.
   The microphone itself is still owed a play-test.

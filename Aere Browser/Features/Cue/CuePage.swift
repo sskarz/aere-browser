@@ -212,19 +212,23 @@ enum CuePageMatcher {
             .filter { $0.score >= candidateScore }
             .sorted { $0.score > $1.score }
         }
-        // The words as heard first ("sign and" is "Sign and send" when that is on the page); sound-alikes only when
-        // nothing matched them, so a respelling never outranks a real word match.
+        // The words as heard rank first ("sign and" is "Sign and send" when that is on the page), so a respelling never
+        // outranks a real word match; sound-alikes rank alone only when nothing matched the words as heard.
         let asHeard = ranking(soundAlikes: false)
-        let ranked = asHeard.isEmpty ? ranking(soundAlikes: true) : asHeard
+        let alike = ranking(soundAlikes: true)
+        let ranked = asHeard.isEmpty ? alike : asHeard
         guard let best = ranked.first else {
             return .none(Array(items.filter(\.inView).prefix(fallbackSize)))
         }
-        let runnerUp = ranked.dropFirst().first?.score ?? 0
+        // What only the sound-alikes match still competes: "by" is "Sort by" as heard but "Buy now" respelled, so
+        // neither is sure and the model sees both (after the words as heard; the no-model fallback takes the first).
+        let more = alike.filter { extra in !ranked.contains { $0.item == extra.item } }
+        let runnerUp = max(ranked.dropFirst().first?.score ?? 0, more.first?.score ?? 0)
         // Two items with the same name (two "Next" links) are one choice when only one is on screen.
         if best.score >= sureScore, best.score - runnerUp >= 0.04 {
             return .sure(best.item)
         }
-        return .unsure(ranked.prefix(shortlistSize).map(\.item))
+        return .unsure((ranked + more).prefix(shortlistSize).map(\.item))
     }
 }
 
