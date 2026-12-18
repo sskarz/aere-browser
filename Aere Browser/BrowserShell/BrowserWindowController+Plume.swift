@@ -64,7 +64,7 @@ extension BrowserWindowController: PlumeActing {
 
     func plumeScroll(_ scroll: PlumeScroll) async -> PlumeScrollResult {
         guard let tab = plumeTab else { return .noPage }
-        let answer = await tab.evaluateInAereWorld(PlumePageScript.scroll, arguments: ["dir": scroll.rawValue])
+        let answer = await tab.evaluateInAereWorld(PlumePageScript.scroll, arguments: ["args": ["dir": scroll.rawValue]])
         guard let object = PlumePageScript.object(answer) else { return .noPage }
         if object["scrollable"] as? Bool == false { return .cannotScroll }
         return object["moved"] as? Bool == true ? .moved : .alreadyThere
@@ -73,7 +73,7 @@ extension BrowserWindowController: PlumeActing {
     func plumePageItems() async -> PlumePageList? {
         guard let tab = plumeTab else { return nil }
         let answer = await tab.evaluateInAereWorld(PlumePageScript.items,
-                                                   arguments: ["gen": PlumePageScript.nextGeneration()])
+                                                   arguments: ["args": ["gen": PlumePageScript.nextGeneration()]])
         return PlumePageScript.list(from: answer, tabID: tab.id)
     }
 
@@ -83,8 +83,8 @@ extension BrowserWindowController: PlumeActing {
         guard let tab = plumeTab, tab.id == list.tabID, let webView = tab.webView, webView.window != nil else { return .gone }
         guard abs(webView.magnification - 1) < 0.001 else { return .magnified }
         guard stillWanted() else { return .stopped }
-        let answer = PlumePageScript.object(await tab.evaluateInAereWorld(PlumePageScript.locate,
-                                                                          arguments: ["gen": list.generation, "i": item.index]))
+        let place: [String: Any] = ["gen": list.generation, "i": item.index]
+        let answer = PlumePageScript.object(await tab.evaluateInAereWorld(PlumePageScript.locate, arguments: ["args": place]))
         guard let answer else { return .failed }
         guard answer["ok"] as? Bool == true else { return answer["why"] as? String == "covered" ? .covered : .gone }
         guard let x = (answer["x"] as? NSNumber)?.doubleValue, let y = (answer["y"] as? NSNumber)?.doubleValue else {

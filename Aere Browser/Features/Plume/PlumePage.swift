@@ -206,7 +206,8 @@ enum PlumePageMatcher {
     }
 }
 
-/// The scripts Plume runs in the page (Aere's script world, main frame).
+/// The scripts Plume runs in the page (Aere's script world, main frame). `callAsyncJavaScript` makes each argument key
+/// a variable of its own, so callers pass one key, `args`, holding the script's values (`args.gen`, `args.i`, `args.dir`).
 enum PlumePageScript {
     /// Read numbers, unique in this run of the app (so two tabs never share one).
     private static var lastGeneration = 0
