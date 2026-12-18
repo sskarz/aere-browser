@@ -240,17 +240,54 @@ extension AgentSafetyE2ETests {
         let session = try await openAgentSession()
         grantDirectly(originA, .read, to: session)
         grantDirectly(originB, .read, to: session)
-        do {
-            let reply = try await session.navigate(fixtureURL("/agents/hop1").absoluteString, tab: nil, newTab: true)
-            XCTFail("a navigation whose last redirect was refused must not report success: \(reply.effect)")
-        } catch let error as AgentError {
-            XCTAssertEqual(error.code, .blocked, "\(error)")
-        }
-        XCTAssertEqual(safety.presenter.shownCount, 0, "a redirect can't ask")
+        // (2026-12-18, redirects) A hop to another site the session isn't allowed on asks on a card (C is [::1], a site
+        // of its own); Deny refuses it and the navigation fails.
+        let nav = navigateTask(session, fixtureURL("/agents/hop1").absoluteString)
+        let card = try await waitForCard()
+        XCTAssertEqual(card.question, .open(origin: originC))
+        try await answerCard("aere.agentGrant.deny")
+        await expectFailure(nav, .blocked)
         let rows = await auditRows(session: nil)
-        XCTAssertTrue(rows.contains { $0.action.hasPrefix("gate redirect") && $0.decision.hasPrefix("denied:") })
+        XCTAssertTrue(rows.contains { $0.action.hasPrefix("gate redirect") && $0.decision == "asked:deny" }, "\(rows.map(\.decision))")
         XCTAssertTrue(rows.contains { $0.tool == .navigate && $0.decision.hasPrefix("allowed;failed:blocked") }, "the call itself is audited as failed")
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/agents/final", origin: .secondary), 0)
+    }
+
+    /// (2026-12-18, redirects) Allow on the hop's card: the load goes on to the other site in the same call.
+    func testRedirectToAnotherSiteAsksAndAllowCarriesOn() async throws {
+        _ = realRig()
+        let session = try await openAgentSession()
+        grantDirectly(originA, .read, to: session)
+        grantDirectly(originB, .read, to: session)
+        let nav = navigateTask(session, fixtureURL("/agents/hop1").absoluteString)
+        _ = try await waitForCard()
+        try await answerCard("aere.agentGrant.read")
+        let reply = try await nav.value
+        XCTAssertTrue(reply.effect.contains("Final"), reply.effect)
+        XCTAssertNotNil(safety.grants.coverage(origin: originC, needed: .read, session: session), "the answer is kept")
+        XCTAssertEqual(safety.presenter.shownCount, 1, "one card for the one other site")
+    }
+
+    /// (2026-12-18, redirects) A hop within the same site (a.agents.localhost → b.agents.localhost: one registrable
+    /// name, both on the loopback listener) is covered by the grant the tab went there with: no card, and the new origin
+    /// gets the same level; an "always" grant is carried for this session only (a page never saves a grant).
+    func testSameSiteRedirectIsCoveredWithoutACard() async throws {
+        _ = realRig()
+        let session = try await openAgentSession()
+        let port = fixtureServer.secondaryBaseURL.port ?? 0
+        let from = "http://a.agents.localhost:\(port)", to = "http://b.agents.localhost:\(port)"
+        grantDirectly(from, .act, scope: .folder, to: session)
+        fixtureServer.registerRoute("/agents/samesite-hop") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(statusCode: 302, statusText: "Found", headers: ["Location": "\(to)/agents/final"], body: Data())
+        }
+        let reply = try await navigateTask(session, "\(from)/agents/samesite-hop").value
+        XCTAssertTrue(reply.effect.contains("Final"), reply.effect)
+        XCTAssertEqual(safety.presenter.shownCount, 0, "no card within one site")
+        XCTAssertEqual(safety.grants.coverage(origin: to, needed: .act, session: session)?.scope, .session,
+                       "the same level, for this session only")
+        let rows = await auditRows(session: nil)
+        XCTAssertTrue(rows.contains { $0.action.hasPrefix("gate redirect") && $0.decision.hasPrefix("allowed:same site as") },
+                      "\(rows.map(\.decision))")
     }
 
     /// A `once` read on B opens it for this session's own navigation (a short lease); a second session gets no such

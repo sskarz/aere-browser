@@ -34,6 +34,11 @@ final class AgentActionContext {
     let sessionID: AgentSessionID?
     var gateMark = 0
     var notes: [String] = []
+    /// (2026-12-18, card waits) When the navigation's own time started: the action's start, or the person's Allow on a
+    /// card the action raised (the navigation was held while the card was up).
+    var navigationClock: Date?
+    /// (2026-12-18, card waits) Until when the action waits for the person's answers to its cards (set at the first).
+    var cardWaitDeadline: Date?
 
     init(tab: WebKitTab, state: AgentDriverTabState) {
         self.tab = tab
@@ -150,7 +155,7 @@ extension AgentDriver {
     private func finishNavigation(_ ctx: AgentActionContext, navigationCap: TimeInterval, quiet: Double,
                                   cap: Double) async -> AgentSettleOutcome {
         let tab = ctx.tab
-        let deadline = ctx.started.addingTimeInterval(navigationCap)
+        let deadline = (ctx.navigationClock ?? ctx.started).addingTimeInterval(navigationCap)
         var sawLoading = tab.state.isLoading && !ctx.loadingBefore
         enum Step { case prompt, closed, done }
         let step = try? await AgentTabEvents.waitFor(tab, timeout: max(0, deadline.timeIntervalSinceNow)) { [weak self] () -> Step? in

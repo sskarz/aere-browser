@@ -252,7 +252,10 @@ enum AgentNavigationHooks {
     static func applies(to tab: WebKitTab) -> Bool { gate != nil && tab.isAgentControlled }
 
     /// The gate's answer as allow / deny, asking the user when it says so. `completion` may run synchronously.
-    static func resolve(_ request: AgentNavigationRequest, in tab: WebKitTab,
+    /// `willAsk` runs just before a card is asked for (a caller whose load goes on meanwhile stops it there); with
+    /// `mayAsk` false a question is a refusal.
+    static func resolve(_ request: AgentNavigationRequest, in tab: WebKitTab, mayAsk: Bool = true,
+                        willAsk: (@MainActor () -> Void)? = nil,
                         completion: @escaping @MainActor (_ allowed: Bool) -> Void) {
         guard let gate, tab.isAgentControlled else { return completion(true) }
         switch gate(tab, request) {
@@ -263,10 +266,11 @@ enum AgentNavigationHooks {
             didDecide?(tab, request, false)
             completion(false)
         case .askUser(let reason):
-            guard let askUser else {
+            guard let askUser, mayAsk else {
                 didDecide?(tab, request, false)
                 return completion(false)
             }
+            willAsk?()
             askUser(tab, request, reason) { allowed in
                 didDecide?(tab, request, allowed)
                 completion(allowed)

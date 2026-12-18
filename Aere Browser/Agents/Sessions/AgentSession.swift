@@ -418,7 +418,9 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             call.tab(loading)
             markCurrent(loading)
             let tabUUID = loading.id
-            try await guarded(tab: tabUUID) { try await Self.waitForNavigation(of: loading) }
+            try await guarded(tab: tabUUID) {
+                try await Self.waitForNavigation(of: loading, cardKey: AgentUserWait.key(tab: loading.id))
+            }
             // The gate refused the load or a redirect on its way (an ungranted hop, a hard-blocked page): not a success.
             // (Review round, #1706) Once the destination itself committed, a denial is of a navigation the page started
             // afterwards (a script hopping to an ungranted site), not of this one: the navigate succeeded. The event-driven
@@ -456,19 +458,53 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
     /// Waits for the tab's navigation to finish (a failure is an error with the page's own message).
     /// (Review round, #1647) Woken by the tab's loading / failure changes, its close and the deadlines (the 0.6 s grace
     /// for a load that never showed as loading included), not a 20 ms poll.
-    private static func waitForNavigation(of tab: WebKitTab, timeout: TimeInterval = 30) async throws {
+    /// (2026-12-18, redirects) `cardKey`: the tab's `AgentUserWait` key. While a card about this tab is up (a redirect
+    /// hop to another site) the load isn't done, the time it waited doesn't count toward `timeout` (up to
+    /// `AgentUserWait.maxExtension`), and once it's answered the load has to start again (or 0.6 s pass) before it's done.
+    private static func waitForNavigation(of tab: WebKitTab, timeout: TimeInterval = 30, cardKey: String? = nil) async throws {
         let start = Date()
         var sawLoading = false
+        var settledFrom = start
+        var hadCard = false
         enum Outcome { case done, failed(NavigationFailure), closed }
-        let grace = DispatchWorkItem { AgentTabEvents.signal(tab.id) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: grace)
-        defer { grace.cancel() }
-        let outcome = try await AgentTabEvents.waitFor(tab, timeout: timeout) { () -> Outcome? in
-            if tab.isClosed { return .closed }
-            if let failure = tab.state.navigationFailure { return .failed(failure) }
-            if tab.state.isLoading { sawLoading = true }
-            else if tab.isLoaded, sawLoading || Date().timeIntervalSince(start) > 0.6 { return .done }
-            return nil
+        var graces = [DispatchWorkItem]()
+        func grace(after seconds: TimeInterval) {
+            let item = DispatchWorkItem { AgentTabEvents.signal(tab.id) }
+            graces.append(item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
+        }
+        grace(after: 0.65)
+        defer { graces.forEach { $0.cancel() } }
+        let keys = cardKey.map { [$0] } ?? []
+        let observer = keys.isEmpty ? nil : AgentUserWait.shared.observe { AgentTabEvents.signal(tab.id) }
+        defer { if let observer { AgentUserWait.shared.stopObserving(observer) } }
+        var outcome: Outcome?
+        var cards: TimeInterval = 0
+        while true {
+            cards = min(AgentUserWait.shared.seconds(keys, from: start), AgentUserWait.maxExtension)
+            let left = start.addingTimeInterval(timeout + cards).timeIntervalSinceNow
+            let waiting = AgentUserWait.shared.isWaiting(keys)
+            guard left > 0 || waiting else { break }
+            if Date().timeIntervalSince(start) > timeout + AgentUserWait.maxExtension { break }
+            outcome = try await AgentTabEvents.waitFor(tab, timeout: waiting ? 5 : left) { () -> Outcome? in
+                if tab.isClosed { return .closed }
+                if let failure = tab.state.navigationFailure { return .failed(failure) }
+                if AgentUserWait.shared.isWaiting(keys) {
+                    if !hadCard { hadCard = true }
+                    sawLoading = false
+                    return nil
+                }
+                if hadCard {
+                    // The card was answered: the hop's load (on Allow) starts afresh.
+                    hadCard = false
+                    settledFrom = Date()
+                    grace(after: 0.65)
+                }
+                if tab.state.isLoading { sawLoading = true }
+                else if tab.isLoaded, sawLoading || Date().timeIntervalSince(settledFrom) > 0.6 { return .done }
+                return nil
+            }
+            if outcome != nil { break }
         }
         switch outcome {
         case .done: return
@@ -477,7 +513,8 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         case .closed:
             throw AgentError.make(.noSuchTab, "The tab was closed.", "Open another with `navigate`.")
         case nil:
-            throw AgentError.make(.timeout, "The page didn't finish loading in \(Int(timeout)) s.",
+            let waited = cards >= 1 ? " (not counting \(Int(cards)) s waiting on the user's card)" : ""
+            throw AgentError.make(.timeout, "The page didn't finish loading in \(Int(timeout)) s\(waited).",
                                   "Call read to see what loaded, or navigate again.")
         }
     }

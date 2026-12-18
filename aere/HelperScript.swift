@@ -9,8 +9,11 @@
 //  an agent can do several steps and filter what it reads in one tool call (docs/features/agent-script.md).
 //
 //  Wire (protocol 1, mode "script"): the hello carries no argv; then, per call, one line `{"argv":[…],"files":{…}}`
-//  and one answer line `{"output","exitCode","png"?}` (the command line's answer), in order. The helper connects at the
-//  first call, so a script that never calls Aere needs no Aere.
+//  and one answer line `{"output","exitCode","png"?,"userWait"?}` (the command line's answer), in order. The helper
+//  connects at the first call, so a script that never calls Aere needs no Aere.
+//  (2026-12-18, card waits) A helper whose hello says `"cardWaits": true` also gets, while a call waits on one of the
+//  caller's cards (a site card, the consent card), `{"waiting": true|false, "userWait": s}` lines before the answer: that time doesn't count toward `--timeout`
+//  (`ScriptDeadline`), up to 600 s of it per script.
 //
 
 import AereAgentKit
@@ -30,7 +33,8 @@ nonisolated enum HelperScript {
     aere.history(words, {limit: 5}), aere.handoff(), aere.close(). Each returns its text ({json: true}: parsed
     JSON) and throws an Error (with .exitCode and .code) when it fails. Any call takes {tab: id}. await is optional.
     print(...) / console.log(...) and the returned value are the script's output (at most 20,000 characters).
-    --timeout: seconds before the script is stopped (default 90, at most 600).
+    --timeout: seconds before the script is stopped (default 90, at most 600). Time spent waiting on the person
+    (an Aere card on screen) doesn't count, up to 600 s more.
     """
 
     static let defaultTimeout: Double = 90
@@ -81,12 +85,14 @@ nonisolated enum HelperScript {
 
         let output = ScriptOutput()
         // A script that loops or waits too long (stdin that never ends included) is stopped; what it printed so far
-        // still comes back.
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-            output.finish(failure: "Script stopped after \(formatSeconds(timeout)) s (--timeout).", code: 1)
+        // still comes back. Time an Aere card waits on the person isn't counted (`ScriptDeadline`).
+        let deadline = ScriptDeadline(timeout: timeout)
+        deadline.start { cardSeconds in
+            let note = cardSeconds >= 1 ? ", not counting \(formatSeconds(cardSeconds.rounded())) s waiting on Aere's cards" : ""
+            output.finish(failure: "Script stopped after \(formatSeconds(timeout)) s (--timeout\(note)).", code: 1)
         }
         let source = code ?? HelperCLI.readInput(file ?? "-")
-        let connection = ScriptConnection(socketPath: socketPath)
+        let connection = ScriptConnection(socketPath: socketPath, deadline: deadline)
         let (message, exitCode) = evaluate(source, connection: connection, output: output)
         connection.close()
         output.finish(failure: message, code: exitCode)
@@ -295,16 +301,95 @@ nonisolated final class ScriptOutput: @unchecked Sendable {
     }
 }
 
+/// (2026-12-18, card waits) The script's time limit, leaving out the time Aere's cards wait on the person: Aere says
+/// when one starts and stops waiting during a call (`waiting` lines) and how long the call waited (`userWait`). The
+/// limit is pushed out by that much, up to `maxExtension`; while a card is up the script is never stopped (short of
+/// that cap).
+nonisolated final class ScriptDeadline: @unchecked Sendable {
+    static let maxExtension: Double = 600
+
+    private let lock = NSLock()
+    private let timeout: Double
+    private let started = ProcessInfo.processInfo.systemUptime
+    /// Card seconds of the calls that ended.
+    private var banked: Double = 0
+    /// The running call's card seconds as Aere last said, and since when a card has been up (nil: none now).
+    private var current: Double = 0
+    private var waitingSince: Double?
+
+    init(timeout: Double) { self.timeout = timeout }
+
+    private var now: Double { ProcessInfo.processInfo.systemUptime }
+
+    /// A `waiting` line of the running call.
+    func noteWaiting(_ waiting: Bool, userWait: Double) {
+        lock.withLock {
+            current = max(0, userWait)
+            waitingSince = waiting ? now : nil
+        }
+    }
+
+    /// The call's answer came (`userWait`: its card seconds, 0 when none).
+    func callEnded(userWait: Double) {
+        lock.withLock {
+            banked += max(current, userWait, 0)
+            current = 0
+            waitingSince = nil
+        }
+    }
+
+    /// Card seconds so far (the running call's included), capped; and whether a card is up now.
+    func cardSeconds() -> (seconds: Double, waiting: Bool) {
+        lock.withLock {
+            let live = waitingSince.map { now - $0 } ?? 0
+            return (min(Self.maxExtension, banked + current + live), waitingSince != nil)
+        }
+    }
+
+    /// Calls `expire` (once, on a thread of its own) when the limit passes with no card up, or at the hard cap.
+    func start(expire: @escaping @Sendable (_ cardSeconds: Double) -> Void) {
+        let thread = Thread { [self] in
+            while true {
+                let elapsed = now - started
+                let (cards, waiting) = cardSeconds()
+                if elapsed >= timeout + Self.maxExtension { return expire(cards) }
+                let due = timeout + cards
+                if elapsed >= due, !waiting { return expire(cards) }
+                Thread.sleep(forTimeInterval: waiting ? 0.25 : min(max(due - elapsed, 0.01), 0.25))
+            }
+        }
+        thread.start()
+    }
+}
+
 /// The script's one connection to Aere, opened at its first call; once broken, every later call fails the same way.
 nonisolated final class ScriptConnection {
     private let socketPath: String
+    private let deadline: ScriptDeadline?
     private var fd: Int32 = -1
     private var reader: HelperLineReader?
     private var broken: (message: String, code: Int)?
 
     static let maxLineBytes = 8 * 1024 * 1024
 
-    init(socketPath: String) { self.socketPath = socketPath }
+    init(socketPath: String, deadline: ScriptDeadline? = nil) {
+        self.socketPath = socketPath
+        self.deadline = deadline
+    }
+
+    /// The call's answer line, after any `waiting` lines (noted on the deadline); nil when the connection broke.
+    private func answerLine(_ reader: HelperLineReader) -> [String: Any]? {
+        while true {
+            guard let line = reader.nextLine(),
+                  let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return nil }
+            if let waiting = object["waiting"] as? Bool, object["output"] == nil {
+                deadline?.noteWaiting(waiting, userWait: object["userWait"] as? Double ?? 0)
+                continue
+            }
+            deadline?.callEnded(userWait: object["userWait"] as? Double ?? 0)
+            return object
+        }
+    }
 
     func call(argvJSON: String, filesJSON: String) -> String {
         guard let argv = (try? JSONSerialization.jsonObject(with: Data(argvJSON.utf8))) as? [String],
@@ -324,8 +409,7 @@ nonisolated final class ScriptConnection {
         guard request.count < Self.maxLineBytes else { return answer("This call is larger than 8 MiB once encoded.", code: 64) }
         request.append(0x0A)
         guard HelperSocket.write(fd, request),
-              let line = reader.nextLine(),
-              let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
+              let object = answerLine(reader) else {
             broken = ("Aere closed the connection.", 3)
             return answer("Aere closed the connection.", code: 3)
         }
@@ -362,7 +446,8 @@ nonisolated final class ScriptConnection {
             broken = (HelperText.unreachable, 3)
             return nil
         }
-        guard HelperHello.send(socket, mode: "script") else {
+        // (2026-12-18) "cardWaits": this helper understands the `waiting` lines (an older one would read one as the answer).
+        guard HelperHello.send(socket, mode: "script", extra: ["cardWaits": true]) else {
             Darwin.close(socket)
             broken = (HelperText.unreachable, 3)
             return nil

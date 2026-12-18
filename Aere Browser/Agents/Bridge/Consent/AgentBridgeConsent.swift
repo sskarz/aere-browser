@@ -113,6 +113,9 @@ final class AgentBridgeConsent {
         guard AereSettings.shared.agentsEnabled else { return .deny }
         if requester.verified, allowedClients[requester.clientID] != nil { return .always }
         observeAgentsSwitch()
+        // (2026-12-18, card waits) The client waits on the person while its card is queued or shown (`AgentUserWait`).
+        let waitToken = AgentUserWait.shared.begin(AgentUserWait.key(client: requester.clientID))
+        defer { AgentUserWait.shared.end(waitToken) }
         let token = UUID()
         let clientID = requester.clientID
         return await withTaskCancellationHandler {

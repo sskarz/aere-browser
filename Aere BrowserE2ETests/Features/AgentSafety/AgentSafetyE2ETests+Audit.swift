@@ -128,13 +128,15 @@ extension AgentSafetyE2ETests {
         let session = try startSafety()
         let rig = try await gatedRig(session: session)
         rig.tab.load(urlA("/safety/redirect-to-b"))
+        // (2026-12-18) The hop to another site asks on a card now; Deny writes its row.
+        try await answerCard("aere.agentGrant.deny")
         try await settle()
         var step = AgentStep(tool: .read)
         step.mode = .text
         safety.audit(step, on: rig.tab, session: session, decision: "allowed\nsecond line", authorization: nil)
         let rows = await auditRows(session: session)
         XCTAssertTrue(rows.contains { $0.action.hasPrefix("gate navigation \(originA)/safety/redirect-to-b") && $0.decision == "allowed" }, "\(rows.map(\.action))")
-        XCTAssertTrue(rows.contains { $0.action.hasPrefix("gate redirect") && $0.decision.hasPrefix("denied:") })
+        XCTAssertTrue(rows.contains { $0.action.hasPrefix("gate redirect") && $0.decision == "asked:deny" }, "\(rows.map(\.decision))")
         let read = try XCTUnwrap(rows.first { $0.action == "read text" })
         XCTAssertFalse(read.decision.contains("\n"))
         XCTAssertEqual(read.origin, originA)
