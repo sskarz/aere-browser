@@ -203,6 +203,18 @@ struct ProjectThreadsModel: Equatable {
         return "Resolved · " + note
     }
 
+    /// (2026-12-18, thread safety PR 2) A row's line with what Aere noticed: a file another thread also changed or the real
+    /// folder changed (first), a conflict (first), or that its branch merges cleanly (last, once it stopped working).
+    @MainActor static func withSafetyMarks(_ line: String, of key: UUID, working: Bool) -> String {
+        var line = line
+        if let check = ProjectThreadMerge.check(of: key) {
+            let clean = check.conflicts.isEmpty && check.others.isEmpty
+            if !clean { line = check.line + " · " + line } else if !working { line += " · " + check.line }
+        }
+        if let alert = ProjectThreadEdits.alert(of: key) { line = alert + " · " + line }
+        return line
+    }
+
     /// (Perf) Built once, not on every call (a regex literal is compiled again for each new instance).
     private nonisolated static let pullLinkPattern = #/https:\/\/github\.com\/[\w.\-]+\/[\w.\-]+\/pull\/(\d+)/#
     private nonisolated static let pullNumberPattern = #/(?:^|[\s(\[])(?:(?:PRs?\s*)?#|PRs?\s)(\d{1,6})\b/#
@@ -288,6 +300,8 @@ struct ProjectThreadsModel: Equatable {
             if ProjectThreadSafety.heldWork(of: chat.projectKey) != nil {
                 line = group == .resolved ? line + " · " + ProjectThreadSafety.keptLine : ProjectThreadSafety.uncommittedLine + " · " + line
             }
+            // (Thread safety PR 2) A file another thread also changed, or the real folder changed: said first.
+            line = Self.withSafetyMarks(line, of: chat.projectKey, working: group == .working)
             let texts = own + (last.map { [$0] } ?? [])
             model.rows.append(Row(id: .live(chat.projectKey), kind: chat.choice.kind, threadID: ProjectSpaces.threadID(of: chat),
                                   name: ProjectSpaces.title(of: chat), agentName: chat.choice.displayName, line: line,
@@ -309,6 +323,7 @@ struct ProjectThreadsModel: Equatable {
             if ProjectThreadSafety.heldWork(of: record.key) != nil {
                 line = record.resolved ? line + " · " + ProjectThreadSafety.keptLine : ProjectThreadSafety.uncommittedLine + " · " + line
             }
+            line = Self.withSafetyMarks(line, of: record.key, working: false)
             let texts = own + (lastMessage.map { [$0] } ?? [])
             let first = record.entries.first { $0.type == "user" }?.text ?? record.title ?? ""
             // A saved thread's branch isn't kept (its copy may be gone); its PRs are, in its reports.

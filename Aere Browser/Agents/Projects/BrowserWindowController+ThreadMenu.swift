@@ -39,6 +39,7 @@ extension BrowserWindowController {
                 }))
             }
             menu.own += folderEntries(chat.workplace.workingFolder)
+            menu.own += mergeEntries(id, chat: chat, anchor: anchor)
             menu.own.append(.submenu(title: "Hand to", identifier: "aere.menu.handTo", handToMenu(chat)))
             menu.rename = .init("Rename…", "aere.menu.thread.rename") { [weak self] in self?.renameThread(ref) }
             if projectPageThread === chat {
@@ -56,6 +57,7 @@ extension BrowserWindowController {
                 ProjectSpaces.changed()
             }))
             menu.own += folderEntries(record.cwd.map { URL(fileURLWithPath: $0, isDirectory: true) })
+            menu.own += mergeEntries(id, chat: nil, anchor: anchor)
             menu.rename = .init("Rename…", "aere.menu.thread.rename") { [weak self] in self?.renameSavedThread(key) }
         }
         let key = id.key
@@ -77,6 +79,78 @@ extension BrowserWindowController {
         return [.action(.init("Show Its Folder in Finder", "aere.menu.threadFolder") {
             if AgentPaneController.testRevealsInFinder { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
         })]
+    }
+
+    // MARK: Bringing a thread's work in (thread safety PR 2)
+
+    /// "Bring In…" when its branch's last check merges cleanly into the folder's branch; "Ask tN to Fix Conflicts" when it
+    /// doesn't (an open thread only: the words go in its box for the person to send). Nothing before a thread with its own
+    /// copy has reported.
+    private func mergeEntries(_ id: ProjectThreadsModel.RowID, chat: AgentPaneChat?, anchor: NSView?) -> [ItemMenu.Entry] {
+        guard let check = ProjectThreadMerge.check(of: id.key) else { return [] }
+        let label = chat.flatMap { ProjectSpaces.threadID(of: $0) }
+            ?? ProjectChatStore.record(id.key)?.number.map { "t\($0)" } ?? "the Thread"
+        if check.conflicts.isEmpty {
+            return [.action(.init("Bring In…", "aere.menu.thread.bringIn") { [weak self, weak anchor] in
+                self?.askBringIn(id, chat: chat, anchor: anchor)
+            })]
+        }
+        guard let chat else { return [] }
+        let ref = ObjectIdentifier(chat)
+        return [.action(.init("Ask \(label) to Fix Conflicts", "aere.menu.thread.fixConflicts") { [weak self, weak chat] in
+            guard let self, let chat, let source = ProjectThreadMerge.source(of: chat) else { return }
+            if ProjectCoordinator.isResolved(chat) { ProjectCoordinator.reopenIfResolved(chat) }
+            chat.suggestInBox(ProjectThreadMerge.fixRequest(source, target: check.target, files: check.conflicts))
+            self.openProjectThread(ref)
+        })]
+    }
+
+    private func askBringIn(_ id: ProjectThreadsModel.RowID, chat: AgentPaneChat?, anchor: NSView?) {
+        Task { @MainActor [weak self] in
+            var found: ProjectThreadMerge.Source?
+            if let chat {
+                found = ProjectThreadMerge.source(of: chat)
+            } else if let record = ProjectChatStore.record(id.key) {
+                found = await ProjectThreadMerge.source(of: record)
+            }
+            guard let self else { return }
+            guard let source = found, let target = await AgentWorktrees.branch(of: source.root),
+                  let ahead = await ProjectThreadMerge.ahead(source.branch, of: target, in: source.root), ahead > 0 else {
+                ProjectThreadMerge.forget(id.key)
+                return self.rootView.pageNotice.show("There's nothing new on that thread's branch to bring in.", kind: .info)
+            }
+            let place = anchor ?? self.projectDeskStorage?.threadsPanel.rowView(for: id) ?? self.rootView.sidebar
+            let commits = "\(ahead) commit\(ahead == 1 ? "" : "s")"
+            let question = "Bring \(source.label)'s work into \(target)? Its branch \(source.branch) (\(commits)) is merged into \(target) "
+                + "in \(ProjectSpaces.shortPath(source.root)) with a merge commit. Nothing is pushed."
+            ItemDeleteConfirm.ask(question, identifier: "aere.thread.bringIn", deleteTitle: "Bring In", at: place) { [weak self] in
+                Task { @MainActor [weak self] in
+                    let result = await ProjectThreadMerge.bringIn(source)
+                    self?.saidBringIn(result, source: source, key: id.key, chat: chat)
+                }
+            }
+        }
+    }
+
+    private func saidBringIn(_ result: ProjectThreadMerge.BringResult, source: ProjectThreadMerge.Source, key: UUID, chat: AgentPaneChat?) {
+        let where_ = ProjectSpaces.shortPath(source.root)
+        switch result {
+        case .broughtIn(let commits, let target):
+            ProjectThreadMerge.forget(key)
+            rootView.pageNotice.show("Brought \(source.label)'s \(commits) commit\(commits == 1 ? "" : "s") into \(target) in \(where_).", kind: .saved)
+            if let chat { ProjectInbox.tellCoordinator(about: chat, what: "had its work brought into \(target) by the person", text: source.branch) }
+        case .nothingToBring:
+            ProjectThreadMerge.forget(key)
+            rootView.pageNotice.show("There's nothing new on \(source.branch) to bring in.", kind: .info)
+        case .folderHasChanges:
+            rootView.pageNotice.show("\(where_) has uncommitted changes. Commit or put them aside, then bring \(source.label)'s work in.", kind: .problem)
+        case .conflicts(let files):
+            if let chat { Task { await ProjectThreadMerge.recheck(chat) } }
+            rootView.pageNotice.show("\(source.label)'s branch now conflicts in \(files.prefix(3).joined(separator: ", ")). Nothing was changed.", kind: .problem)
+        case .failed(let why):
+            rootView.pageNotice.show("Couldn't bring \(source.label)'s work in: \(why). Nothing was changed.", kind: .problem)
+        }
+        ProjectSpaces.changed()
     }
 
     /// (Play-test, beta 25) Only agents that are set up: what was last seen at once, then checked again while the menu is open
