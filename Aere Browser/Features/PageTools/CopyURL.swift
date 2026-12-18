@@ -92,6 +92,7 @@ enum URLCopier {
 /// `visibleDuration` (Ink Pop: at once; its exit plays on a ghost, docs/features/toast-motion.md). Its accessibility value is the
 /// message, so VoiceOver reads what was copied.
 final class CopiedToastView: TransientCardView {
+    override var hasInkPop: Bool { true }
     static let identifier = "aere.copiedToast"
 
     private let titleLabel = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .semibold)

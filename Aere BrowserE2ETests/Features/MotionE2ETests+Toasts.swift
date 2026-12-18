@@ -15,6 +15,8 @@ extension MotionE2ETests {
         try await motion("InkPop.shownAgainPulsesAndZoomRolls") { try await inkPopShownAgainPulsesAndZoomRolls() }
         try await motion("InkPop.reduceMotionFadesOnly") { try await inkPopReduceMotionFadesOnly() }
         try await motion("InkPop.nothingMovesUnderTheTestHost") { try await inkPopNothingMovesUnderTheTestHost() }
+        try await motion("InkPop.okLeavesWithoutTheUndoFlourish") { try await inkPopOKLeavesWithoutTheUndoFlourish() }
+        try await motion("InkPop.bannersSwapQuietlyWithTheirTab") { try await inkPopBannersSwapQuietlyWithTheirTab() }
     }
 
     private var inkPopAnchor: NSRect {
@@ -68,6 +70,7 @@ extension MotionE2ETests {
         root.layoutSubtreeIfNeeded()
         let hidden = await waitUntil(timeout: 2) { notice.isHidden }
         XCTAssertTrue(hidden)
+        XCTAssertEqual(ghosts(in: root).count, 1, "its exit plays on one ghost")
         let ghostGone = await waitUntil(timeout: 2) { self.ghosts(in: root).isEmpty }
         XCTAssertTrue(ghostGone, "the ghost removes itself")
         ToastMotion.finishAll()
@@ -115,6 +118,27 @@ extension MotionE2ETests {
         let browser = try browser
         let root = browser.rootView
         let anchor = try inkPopAnchor
+
+        // Shown twice before its first layout: one entrance (the second show doesn't turn it into a pulse).
+        let notice = root.pageNotice
+        XCTAssertTrue(notice.isHidden)
+        let firstEntrances = ToastMotion.entranceCount, firstPulses = ToastMotion.pulseCount
+        notice.show("One", kind: .info)
+        notice.show("Two", kind: .info)
+        root.layoutSubtreeIfNeeded()
+        XCTAssertEqual(ToastMotion.entranceCount, firstEntrances + 1)
+        XCTAssertEqual(ToastMotion.pulseCount, firstPulses)
+        XCTAssertNotNil(notice.layer?.animation(forKey: ToastMotion.entranceKey))
+        ToastMotion.finishAll()
+
+        // Taken away before its first layout (never seen): no ghost.
+        let exitsBefore = ToastMotion.exitCount
+        let unseen = browser.showUndoToast("Deleted “Unseen”") { true }
+        let unseenUndo = try XCTUnwrap(unseen.subviews.compactMap { $0 as? NSButton }.first)
+        unseenUndo.performClick(nil)
+        XCTAssertNil(unseen.superview)
+        XCTAssertEqual(ToastMotion.exitCount, exitsBefore)
+        XCTAssertTrue(ghosts(in: root).isEmpty)
 
         let toast = CopiedToastView.show("Copied", detail: "https://example.com/", in: root, anchor: anchor)
         root.layoutSubtreeIfNeeded()
@@ -193,5 +217,86 @@ extension MotionE2ETests {
         XCTAssertTrue(ghosts(in: root).isEmpty, "no ghost")
         XCTAssertEqual(ToastMotion.entranceCount, entrances)
         XCTAssertEqual(ToastMotion.exitCount, exits)
+    }
+
+    func inkPopOKLeavesWithoutTheUndoFlourish() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        AereMotion.durationOverride = 0.3
+        let browser = try browser
+        let root = browser.rootView
+
+        // `say` (a window without a page card): "OK" has nothing to undo.
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 320), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        ItemUndoToast.say("It's already there.", in: window)
+        let said = try XCTUnwrap(ItemUndoToast.toasts(in: window).first)
+        XCTAssertEqual(said.undoTitle, "OK")
+        XCTAssertFalse(said.playsUndoFlourish)
+        window.close()
+
+        // The same notice on screen: OK takes it away at once and the ghost only leaves (no arrow, no hop).
+        let notice = ItemUndoToast()
+        notice.undoTitle = "OK"
+        notice.playsUndoFlourish = false
+        notice.onUndo = { [weak notice] in notice?.removeFromSuperview() }
+        notice.present("It's already there.", seconds: ItemUndo.seconds, in: root, anchor: try inkPopAnchor)
+        root.layoutSubtreeIfNeeded()
+        let exits = ToastMotion.exitCount
+        let ok = try XCTUnwrap(notice.subviews.compactMap { $0 as? NSButton }.first)
+        ok.performClick(nil)
+        XCTAssertNil(notice.superview)
+        XCTAssertEqual(ToastMotion.exitCount, exits + 1)
+        let ghost = try XCTUnwrap(ghosts(in: root).first)
+        XCTAssertNil(ghost.animation(forKey: "aere.toast.hop"), "OK is no undo")
+        XCTAssertNotNil(ghost.animation(forKey: "aere.toast.exit"))
+        let arrows = (ghost.sublayers ?? []).flatMap { $0.sublayers ?? [] }.filter { $0.animation(forKey: "aere.toast.arrow") != nil }
+        XCTAssertTrue(arrows.isEmpty, "no curly arrow")
+        ToastMotion.finishAll()
+    }
+
+    func inkPopBannersSwapQuietlyWithTheirTab() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        AereMotion.durationOverride = 0.3
+        let browser = try browser
+        let pane = browser.rootView.container.primaryPane
+        let banner = { pane.subviews.first { $0.identifier?.rawValue == "aere.profileReloadNotice" } as? TabNoticeView }
+        let a = browser.openTab(url: fixtureURL("/page-a?title=A"))
+        let b = browser.openTab(url: fixtureURL("/page-a?title=B"), inBackground: true)
+        let hosted = await waitUntil(timeout: 5) { browser.rootView.container.hostedTab === a }
+        XCTAssertTrue(hosted)
+
+        // A new notice on the tab shown drops in.
+        let entrances = ToastMotion.entranceCount
+        a.state.profileMoveNotice = ProfileMoveNotice(url: nil, fromProfile: "Home", toProfile: "Work")
+        let shown = await waitUntil(timeout: 2) { banner() != nil }
+        XCTAssertTrue(shown)
+        pane.layoutSubtreeIfNeeded()
+        XCTAssertEqual(ToastMotion.entranceCount, entrances + 1)
+        ToastMotion.finishAll()
+
+        // Another tab: the banner goes with its tab, no exit, no ghost over the new page.
+        let exits = ToastMotion.exitCount
+        browser.selectTab(id: b.id)
+        let away = await waitUntil(timeout: 2) { banner() == nil }
+        XCTAssertTrue(away)
+        XCTAssertEqual(ToastMotion.exitCount, exits, "a rebind is no exit")
+        XCTAssertTrue(ghosts(in: pane).isEmpty)
+
+        // Back: it is simply there again, no second entrance.
+        browser.selectTab(id: a.id)
+        let back = await waitUntil(timeout: 2) { banner() != nil }
+        XCTAssertTrue(back)
+        pane.layoutSubtreeIfNeeded()
+        XCTAssertEqual(ToastMotion.entranceCount, entrances + 1, "coming back with its tab is no entrance")
+        XCTAssertNil(banner()?.layer?.animation(forKey: ToastMotion.entranceKey))
+
+        // The notice itself ends on the tab shown: its exit plays.
+        a.state.profileMoveNotice = nil
+        let ended = await waitUntil(timeout: 2) { banner() == nil }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(ToastMotion.exitCount, exits + 1)
+        ToastMotion.finishAll()
+        XCTAssertTrue(ghosts(in: pane).isEmpty)
     }
 }

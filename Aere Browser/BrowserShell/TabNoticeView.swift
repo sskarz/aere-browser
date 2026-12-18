@@ -127,15 +127,22 @@ final class TabNoticeView: ScribbleDrawnView {
     private(set) var glyphSlash: CAShapeLayer?
     private static let glyphColumn: CGFloat = 32
 
+    /// Put back because its tab came back (a tab switch), not because something new happened: no entrance.
+    var entersQuietly = false
+    /// Taken away because its tab went (a tab switch or a closed tab), not because the notice ended: no exit.
+    var leavesQuietly = false
+
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        guard content.isBanner, superview != nil else { return }
+        guard content.isBanner, superview != nil, !entersQuietly else { return }
         motor.show(again: false) { [weak self] show in self?.glyphFlourish() }
     }
 
     override func viewWillMove(toSuperview newSuperview: NSView?) {
-        // Going away: its exit plays on a ghost in the page it leaves.
-        if content.isBanner, newSuperview == nil, superview != nil { motor.leave(hide: nil) }
+        // Going away: its exit plays on a ghost in the page it leaves (only when the notice itself ended).
+        if content.isBanner, newSuperview == nil, superview != nil {
+            if leavesQuietly { motor.cancelShow() } else { motor.leave(hide: nil) }
+        }
         super.viewWillMove(toSuperview: newSuperview)
     }
 

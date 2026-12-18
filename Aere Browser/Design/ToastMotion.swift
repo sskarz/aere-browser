@@ -286,53 +286,34 @@ enum ToastMotion {
 
     // MARK: Rolling a number
 
-    /// Rolls what `change` alters inside `band` (the view's coordinates): the old picture of the changed columns
-    /// leaves `up` (or down) and the new one comes in, in a clip over a patch of the face's colour. The view's model
-    /// changes at once (`change` runs first thing); the roll is a temporary layer on `host` (the view's ink root).
-    static func roll(_ view: NSView, band: NSRect, host: CALayer, up: Bool, duration: TimeInterval, change: () -> Void) {
-        let band = band.intersection(view.bounds).integral
-        guard band.width > 2, band.height > 2, let before = snapshot(view, rect: band) else { return change() }
-        change()
-        view.layoutSubtreeIfNeeded()
-        guard let after = snapshot(view, rect: band), before.width == after.width, before.height == after.height,
-              let a = pixels(before), let b = pixels(after) else { return }
-        let w = before.width, h = before.height
-        var minX = w, maxX = -1
-        for x in 0..<w {
-            var differs = false
-            for y in 0..<h where !differs {
-                let i = (y * w + x) * 4
-                for c in 0..<4 where abs(Int(a[i + c]) - Int(b[i + c])) > 24 { differs = true; break }
-            }
-            if differs { minX = min(minX, x); maxX = max(maxX, x) }
-        }
-        guard maxX >= minX else { return }
-        let scale = CGFloat(w) / band.width
-        let pad = Int(2 * scale)
-        let x0 = max(0, minX - pad), x1 = min(w - 1, maxX + pad)
-        let crop = CGRect(x: x0, y: 0, width: x1 - x0 + 1, height: h)
-        guard let oldPart = before.cropping(to: crop), let newPart = after.cropping(to: crop) else { return }
-        // The face's colour, from the band's top-left corner (above the text).
-        let corner = (0 * w + x0) * 4
-        let face = CGColor(srgbRed: CGFloat(b[corner]) / 255, green: CGFloat(b[corner + 1]) / 255,
-                           blue: CGFloat(b[corner + 2]) / 255, alpha: 1)
+    /// Rolls `old` out and `new` in over `rect` of `host` (a view's ink root, y-down), on a patch of `face`: two small
+    /// text layers slide, nothing is drawn or read back (the countdown changes every second). The text starts at
+    /// (`textLeft`, `textTop`); `up` sends the old text up. Returns the temporary clip (a newer roll removes an older one).
+    @discardableResult
+    static func rollText(_ old: String, to new: String, font: NSFont, color: CGColor, face: CGColor, in rect: CGRect,
+                         textLeft: CGFloat, textTop: CGFloat, host: CALayer, up: Bool, duration: TimeInterval, scale: CGFloat,
+                         replacing previous: CALayer? = nil) -> CALayer {
+        if let previous, previous.superlayer != nil { previous.removeAllAnimations(); previous.removeFromSuperlayer() }
         let clip = plainLayer()
-        clip.frame = CGRect(x: band.minX + CGFloat(x0) / scale, y: band.minY, width: crop.width / scale, height: band.height)
+        clip.frame = rect
         clip.masksToBounds = true
         clip.backgroundColor = face
         clip.zPosition = 20
-        let travel = clip.bounds.height
-        for (image, from, to) in [(oldPart, 0.0, up ? -travel : travel), (newPart, up ? travel : -travel, 0.0)] {
-            let part = plainLayer()
-            part.contents = image
-            part.contentsGravity = .resize
-            part.frame = clip.bounds
-            part.position.y = clip.bounds.midY + to
-            add(basic("position.y", from: clip.bounds.midY + from, to: clip.bounds.midY + to, duration: duration),
-                to: part, key: "aere.toast.roll")
-            clip.addSublayer(part)
+        let travel = rect.height
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        for (text, from, to) in [(old, 0.0, up ? -travel : travel), (new, up ? travel : -travel, 0.0)] {
+            let layer = CATextLayer()
+            layer.actions = noActions
+            layer.contentsScale = scale
+            layer.string = NSAttributedString(string: text, attributes: attributes)
+            layer.frame = CGRect(x: textLeft - rect.minX, y: textTop - rect.minY, width: rect.maxX - textLeft, height: rect.height)
+            let y = layer.position.y
+            layer.position.y = y + to
+            add(basic("position.y", from: y + from, to: y + to, duration: duration), to: layer, key: "aere.toast.roll")
+            clip.addSublayer(layer)
         }
         addTemporary(clip, to: host, lifetime: duration)
+        return clip
     }
 
     /// A bitmap of `rect` of `view` (its drawing and its subviews).
@@ -340,20 +321,6 @@ enum ToastMotion {
         guard rect.width >= 1, rect.height >= 1, let rep = view.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
         view.cacheDisplay(in: rect, to: rep)
         return rep.cgImage
-    }
-
-    /// RGBA bytes of `image`, rows from the top.
-    private static func pixels(_ image: CGImage) -> [UInt8]? {
-        let w = image.width, h = image.height
-        var data = [UInt8](repeating: 0, count: w * h * 4)
-        let drawn: Bool = data.withUnsafeMutableBytes { raw in
-            guard let ctx = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-            return true
-        }
-        return drawn ? data : nil
     }
 }
 
@@ -510,7 +477,8 @@ final class ToastMotor {
     /// Plays the entrance (or, `again`, the pulse) at the view's next layout, then `flourish` adds the kind's own
     /// motion. The model is final already: this is all visual.
     func show(again: Bool, flourish: @escaping (Show) -> Void = { _ in }) {
-        pending = (again, flourish)
+        // Shown twice before its first layout: still the entrance (the newest flourish), never a pulse of nothing.
+        pending = (again && (pending?.again ?? true), flourish)
         view?.needsLayout = true
     }
 
@@ -589,9 +557,12 @@ final class ToastMotor {
     private func pulse(_ layer: CALayer) {
         ToastMotion.notePulse()
         let d = pivot(layer, edge: .none)
+        // Additive: on top of an entrance that is still springing (shown again within its first 0.45 s), not
+        // instead of it.
         let animation = CAKeyframeAnimation(keyPath: "transform")
         animation.values = [CATransform3DIdentity, Self.transform(scale: T.pulseScale, about: d), CATransform3DIdentity]
             .map { NSValue(caTransform3D: $0) }
+        animation.isAdditive = true
         animation.keyTimes = [0, 0.4, 1]
         animation.timingFunctions = [ToastMotion.easeOut, ToastMotion.easeInOut]
         animation.duration = T.pulse
@@ -610,21 +581,24 @@ final class ToastMotor {
     /// Hides or removes the toast at once (`hide`) and, when motion is allowed, plays its exit on a ghost. `extra`
     /// adds to the ghost before it leaves (Undo's flourish) and returns how long the exit waits for it.
     /// `hide` nil: the caller is taking the view away right now (from `viewWillMove(toSuperview: nil)`). When `hide`
-    /// leaves the toast on screen after all (an Undo whose owner keeps it), there is no ghost.
+    /// leaves the toast on screen after all (an Undo whose owner keeps it), there is no ghost. A toast whose entrance
+    /// never played (shown and taken away before its first layout) has nothing to leave from: no ghost either.
     func leave(extra: ((ToastGhost, Bool) -> TimeInterval)? = nil, hide: (() -> Void)?) {
-        guard let view, let superview = view.superview, let hostLayer = superview.layer, isShowing,
-              let plan = ToastMotion.plan(for: view), let ghost = makeGhost(view, in: superview) else {
-            pending = nil
+        let neverShown = pending.map { !$0.again } ?? false
+        pending = nil
+        guard !neverShown, let view, let superview = view.superview, superview.layer != nil, isShowing,
+              let plan = ToastMotion.plan(for: view), let picture = takePicture(view, in: superview) else {
             hide?()
             return
         }
-        pending = nil
         if let hide {
             hide()
             guard self.view == nil || view.superview == nil || view.isHiddenOrHasHiddenAncestor else { return }
         }
+        let ghost = makeGhost(picture)
         ToastMotion.noteExit()
         let layer = ghost.layer
+        let hostLayer = picture.host
         if plan.reduced {
             layer.opacity = 0
             ToastMotion.add(ToastMotion.basic("opacity", from: 1, to: 0, duration: T.reducedOut, timing: ToastMotion.linear),
@@ -650,47 +624,76 @@ final class ToastMotor {
         ToastMotion.addTemporary(layer, to: hostLayer, lifetime: wait + T.exit)
     }
 
-    private func makeGhost(_ view: NSView, in superview: NSView) -> ToastGhost? {
+    /// What a ghost needs, read while the toast is still in place: its bitmap, frames and the marks as drawn now.
+    struct Picture {
+        let host: CALayer
+        let image: CGImage
+        let frame: CGRect
+        let inkFrame: CGRect
+        let hostFlipped: Bool
+        let inkFlipped: Bool
+        let marks: [Mark]
+    }
+
+    struct Mark {
+        let shape: CAShapeLayer
+        let position: CGPoint
+        let opacity: Float
+        let strokeEnd: CGFloat
+    }
+
+    private func takePicture(_ view: NSView, in superview: NSView) -> Picture? {
         guard let hostLayer = superview.layer else { return nil }
         let rect = picture(view).intersection(view.bounds)
         guard let image = ToastMotion.snapshot(view, rect: rect) else { return nil }
         let hostFlipped = superview.isFlipped
         let frame = superview.convertToLayer(view.convert(rect, to: superview))
+        let viewFrame = superview.convertToLayer(view.convert(view.bounds, to: superview))
+        let marks = ink.shapes.filter { !$0.isHidden }.map { shape in
+            Mark(shape: shape, position: shape.superlayer.map { ink.root.convert(shape.position, from: $0) } ?? shape.position,
+                 opacity: (shape.presentation()?.opacity ?? shape.opacity) * (shape.superlayer?.opacity ?? 1),
+                 strokeEnd: shape.presentation()?.strokeEnd ?? shape.strokeEnd)
+        }
+        return Picture(host: hostLayer, image: image, frame: frame, inkFrame: viewFrame.offsetBy(dx: -frame.minX, dy: -frame.minY),
+                       hostFlipped: hostFlipped, inkFlipped: hostFlipped != view.isFlipped, marks: marks)
+    }
+
+    private func makeGhost(_ picture: Picture) -> ToastGhost {
         let ghost = ToastMotion.plainLayer()
         ghost.name = ToastMotion.ghostName
         // The anchor on the edge it sinks toward, so it shrinks toward it.
-        let topY: CGFloat = hostFlipped ? 0 : 1
+        let topY: CGFloat = picture.hostFlipped ? 0 : 1
         switch edge {
         case .top: ghost.anchorPoint = CGPoint(x: 0.5, y: topY)
         case .bottom: ghost.anchorPoint = CGPoint(x: 0.5, y: 1 - topY)
         case .none: ghost.anchorPoint = CGPoint(x: 0.5, y: 0.5)
         }
-        ghost.frame = frame
-        ghost.contents = image
+        ghost.frame = picture.frame
+        ghost.contents = picture.image
         ghost.contentsGravity = .resize
-        ghost.contentsScale = view.window?.backingScaleFactor ?? 2
+        ghost.contentsScale = view?.window?.backingScaleFactor ?? 2
         ghost.zPosition = 1000
         // The marks, in the view's coordinates.
         let ink = ToastMotion.plainLayer()
-        let viewFrame = superview.convertToLayer(view.convert(view.bounds, to: superview))
-        ink.isGeometryFlipped = hostFlipped != view.isFlipped
-        ink.frame = viewFrame.offsetBy(dx: -frame.minX, dy: -frame.minY)
+        ink.isGeometryFlipped = picture.inkFlipped
+        ink.frame = picture.inkFrame
         ghost.addSublayer(ink)
         var copies: [ObjectIdentifier: CAShapeLayer] = [:]
-        for shape in self.ink.shapes where !shape.isHidden {
+        for mark in picture.marks {
+            let shape = mark.shape
             let copy = ToastMotion.shapeLayer(stroke: shape.strokeColor, fill: shape.fillColor, width: shape.lineWidth)
             copy.lineDashPattern = shape.lineDashPattern
             copy.path = shape.path
             copy.bounds = shape.bounds
             copy.anchorPoint = shape.anchorPoint
-            copy.position = shape.superlayer.map { self.ink.root.convert(shape.position, from: $0) } ?? shape.position
+            copy.position = mark.position
             copy.transform = shape.transform
-            copy.opacity = (shape.presentation()?.opacity ?? shape.opacity) * (shape.superlayer?.opacity ?? 1)
-            copy.strokeEnd = shape.presentation()?.strokeEnd ?? shape.strokeEnd
+            copy.opacity = mark.opacity
+            copy.strokeEnd = mark.strokeEnd
             ink.addSublayer(copy)
             copies[ObjectIdentifier(shape)] = copy
         }
-        return ToastGhost(layer: ghost, ink: ink, copies: copies, hostFlipped: hostFlipped)
+        return ToastGhost(layer: ghost, ink: ink, copies: copies, hostFlipped: picture.hostFlipped)
     }
 }
 

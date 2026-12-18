@@ -328,6 +328,8 @@ class TransientCardView: ScribbleDrawnView {
     private(set) lazy var motor = ToastMotor(view: self, edge: motionEdge, face: { ($0 as? TransientCardView)?.faceRect ?? $0.bounds })
     /// The page edge it comes from.
     var motionEdge: ToastMotion.Edge { .top }
+    /// (Ink Pop) It moves (the Copied toast, the page notice, zoom); others (the favourite preview) keep no motor.
+    var hasInkPop: Bool { false }
     var ink: ToastInk { motor.ink }
     /// The card's face inside its checker offset.
     var faceRect: NSRect {
@@ -354,7 +356,7 @@ class TransientCardView: ScribbleDrawnView {
         hideWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            if let hide { hide() } else { self.motor.leave { self.isHidden = true } }
+            if let hide { hide() } else if self.hasInkPop { self.motor.leave { self.isHidden = true } } else { self.isHidden = true }
         }
         hideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
@@ -362,6 +364,7 @@ class TransientCardView: ScribbleDrawnView {
 
     override func layout() {
         super.layout()
+        guard hasInkPop else { return }
         layoutMarks()
         motor.layoutDidFinish()
     }
@@ -371,7 +374,7 @@ class TransientCardView: ScribbleDrawnView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        ink.restyle()
+        if hasInkPop { ink.restyle() }
     }
 
     /// Draws the card inside its checker offset; returns the context, the face and the appearance for a mark on it.
@@ -395,6 +398,8 @@ final class ZoomIndicatorView: TransientCardView {
     init() {
         super.init(identifier: "aere.zoomIndicator", label: "Zoom")
         label.alignment = .center
+        label.wantsLayer = true
+        label.layer?.masksToBounds = true
         addSubview(label)
     }
 
@@ -402,6 +407,7 @@ final class ZoomIndicatorView: TransientCardView {
 
     static let size = NSSize(width: 96, height: 40)
     override var motionEdge: ToastMotion.Edge { .none }
+    override var hasInkPop: Bool { true }
     /// The zoom it shows (the roll's direction).
     private var shownZoom: Double?
 
@@ -423,8 +429,18 @@ final class ZoomIndicatorView: TransientCardView {
             return
         }
         let zoomedIn = zoom > previous
-        ToastMotion.roll(self, band: label.frame.insetBy(dx: 4, dy: -3).intersection(faceRect.insetBy(dx: 3, dy: 3)),
-                         host: ink.root, up: zoomedIn, duration: AereMotion.Timing.Toast.zoomRoll) { label.stringValue = text }
+        // A push on the label's own layer: the old number leaves as the new one comes in (one transition per step;
+        // a quick ⌘+ ⌘+ replaces it, nothing piles up).
+        if let layer = label.layer {
+            let push = CATransition()
+            push.type = .push
+            // The label's layer is y-up: "from the bottom" comes in from below on screen.
+            push.subtype = zoomedIn ? .fromBottom : .fromTop
+            push.duration = AereMotion.Timing.Toast.zoomRoll
+            push.timingFunction = ToastMotion.easeInOut
+            layer.add(push, forKey: "aere.toast.roll")
+        }
+        label.stringValue = text
         flick(plus: zoomedIn, dark: ink.dark)
     }
 

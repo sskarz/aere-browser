@@ -69,10 +69,37 @@ class UndoToastView: NSView {
                 needsLayout = true
             }
             // (Ink Pop) The count rolls up while the toast shows ("Undo · 8" → "Undo · 7").
+            let old = button.title
             guard motor.isShowing, let plan = ToastMotion.plan(for: self), !plan.reduced else { return apply() }
-            ToastMotion.roll(self, band: button.frame.insetBy(dx: 3, dy: 5), host: motor.ink.root, up: true,
-                             duration: AereMotion.Timing.Toast.countRoll, change: apply)
+            apply()
+            layoutSubtreeIfNeeded()
+            rollCount(from: old, to: newValue)
         }
+    }
+
+    /// The last count roll (a newer one replaces it).
+    private weak var countRoll: CALayer?
+
+    /// Two small text layers slide over the changed end of the title (after the part both share), in the button's
+    /// face colour: no snapshot, nothing drawn again.
+    private func rollCount(from old: String, to new: String) {
+        let shared = String(zip(old, new).prefix { $0.0 == $0.1 }.map(\.0))
+        let oldEnd = String(old.dropFirst(shared.count)), newEnd = String(new.dropFirst(shared.count))
+        guard !newEnd.isEmpty || !oldEnd.isEmpty else { return }
+        let font = button.titleFont
+        let measure = { (text: String) in (text as NSString).size(withAttributes: [.font: font]) }
+        let off = AereTheme.shadowOffset
+        let b = button.frame
+        let face = CGRect(x: b.minX + 1.5, y: b.minY + 1.5, width: b.width - off - 3, height: b.height - off - 3)
+        let size = measure(new)
+        let textX = face.midX - size.width / 2 + measure(shared).width
+        let rect = CGRect(x: textX - 1, y: face.minY + 4, width: max(measure(oldEnd).width, measure(newEnd).width) + 3,
+                          height: face.height - 8)
+        guard rect.width > 2, rect.height > 2 else { return }
+        countRoll = ToastMotion.rollText(oldEnd, to: newEnd, font: font, color: motor.ink.color(.ink), face: motor.ink.color(.card),
+                                         in: rect, textLeft: textX, textTop: face.midY - size.height / 2, host: motor.ink.root, up: true,
+                                         duration: AereMotion.Timing.Toast.countRoll,
+                                         scale: window?.backingScaleFactor ?? 2, replacing: countRoll)
     }
 
     /// Toasts that never set `undoTitle` keep the fixed size they always had (PerfAndDeadCodeE2ETests+Features).
@@ -103,8 +130,12 @@ class UndoToastView: NSView {
         }
     }
 
+    /// (Ink Pop) Its button undoes something (an "OK" notice has nothing to undo, so it just leaves).
+    var playsUndoFlourish = true
+
     @objc private func undoPressed() {
         hideWork?.cancel()
+        guard playsUndoFlourish else { return motor.leave { self.onUndo?() } }
         // (Ink Pop) The owner takes the toast away in `onUndo`, at once as before; a ghost plays the strike un-drawing,
         // a red arrow looping back over the button, a hop and the exit. No ghost if the owner keeps the toast.
         motor.leave(extra: { [weak self] ghost, dark in self?.undoFlourish(ghost, dark: dark) ?? 0 }) { self.onUndo?() }

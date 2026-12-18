@@ -679,7 +679,13 @@ final class TabPaneView: FlippedView {
 
     // MARK: Notices
 
+    /// (Ink Pop) Notices are being rebound to another tab, or cleared with it: banners come and go without motion
+    /// (only a notice that ends, or a new one, on the tab shown moves).
+    private(set) var swapsBannersQuietly = false
+
     private func clearNotices() {
+        swapsBannersQuietly = true
+        defer { swapsBannersQuietly = false }
         AgentDecorationSlot.sync(&agentSlot, surface: .card, in: self, tabID: nil, state: nil) { _ in }
         setNotice(nil, key: nil)
         setPasswordOffer(nil)
@@ -690,6 +696,9 @@ final class TabPaneView: FlippedView {
     }
 
     private func bindNotices(to tab: BrowserTabHandle?) {
+        // The loop's first run (now, synchronously) shows the new tab's banners as they already were.
+        swapsBannersQuietly = true
+        defer { swapsBannersQuietly = false }
         binding?.cancel()
         binding = nil
         guard let tab else { return clearNotices() }
@@ -745,11 +754,13 @@ final class TabPaneView: FlippedView {
     private func swapBanner<Item>(_ item: Item?, id: UUID?, in banner: inout TabNoticeView?, shown shownID: inout UUID?,
                                   make: (Item) -> TabNoticeView) {
         if id == shownID, (item == nil) == (banner == nil) { return }
+        banner?.leavesQuietly = swapsBannersQuietly
         banner?.removeFromSuperview()
         banner = nil
         shownID = id
         guard let item else { return }
         let view = make(item)
+        view.entersQuietly = swapsBannersQuietly
         addAbovePage(view)
         banner = view
     }

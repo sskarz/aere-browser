@@ -148,6 +148,7 @@ extension BrowserWindowController {
 /// A short note at the bottom of the page card: a saved file's name, or why a page couldn't be printed or saved.
 /// Hides itself after a few seconds; its message is also its accessibility value.
 final class PageNoticeView: TransientCardView {
+    override var hasInkPop: Bool { true }
     /// `info`: a plain fact (nothing went wrong, nothing was saved), marked with a quiet dot. `ready`: something that
     /// was waiting works now ("Apple Intelligence is ready"), a red tick.
     enum Kind { case saved, problem, info, ready }
