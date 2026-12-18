@@ -5,6 +5,17 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.37)</title>
+            <pubDate>Fri, 18 Dec 2026 09:18:07 +0000</pubDate>
+            <sparkle:version>971</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.37</link>
+            <description sparkle:format="markdown"><![CDATA[Tighter agent security around redirects, project servers, scripts and memory; a Codex chat no longer sticks on working; faster "/" menu, long pastes and project memory.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.37/Aere-Browser-1.0.0-971.dmg" length="28535112" type="application/octet-stream" sparkle:edSignature="+oUZc27WP9wqkk8CVgqh37tDayDeZdxssKTcj31YeWMaR7I6Wgu5+PmvqJQeCWMFtI6nWMnT6swZ3fv0o04BAg=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.36)</title>
             <pubDate>Fri, 18 Dec 2026 07:04:25 +0000</pubDate>
             <sparkle:version>969</sparkle:version>
@@ -102,39 +113,6 @@
             <description sparkle:format="markdown"><![CDATA[Beta 28: the Library is back in the sidebar footer with Downloads and tabs you put away; new folders ask for a name right away; the media card's Picture in Picture opens Aere's miniplayer; coordinator chats get decision cards and an away summary; agents keep their Aere connection; ⌘W on a full-screen video works.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.28/Aere-Browser-1.0.0-881.dmg" length="21705401" type="application/octet-stream" sparkle:edSignature="YOMVbtqHgRQR+A30l7GwaGeqw+jOF4erB3qRC0s2cj+SmAK0jhU7x9Pfqog/yd8mhy/EdSnMzFzurtzpyDHIDw=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.27)</title>
-            <pubDate>Mon, 14 Dec 2026 09:22:01 +0000</pubDate>
-            <sparkle:version>875</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.27</link>
-            <description sparkle:format="markdown"><![CDATA[## Agents, Projects and the Coordinator
-- **Projects are labels now,** like Claude Projects: a name, a hand-drawn stamp icon (or any picture), any number of folders, and a coordinator agent. Your project Spaces become projects once, and the Spaces stay as ordinary Spaces.
-- **Every Space has an Agents side** (⌘J flips between Tabs and Agents): New chat, your Projects, Archived, and chats outside projects.
-- **A project opens one coordinator chat** that stays across relaunches. Beside it, a **threads panel** groups threads into Needs you, Working, Idle and Resolved. When a thread needs you, a red ink ring draws around it once.
-- **Cards in the coordinator chat:** thread started, reports, plans (Start / Start all), and "Needs you" questions with Allow once, Always allow in this project, or Deny. Answering anywhere clears every copy.
-- **The agent is a chip in the chat box.** No chooser screen: a new chat is ready with the agent you used last, and "Pick an agent" lists only agents that are ready. Switching agent mid-chat carries on in a new chat with a summary.
-- **Settings ▸ AI Agents in four blocks:** Your agents, Your own keys (a table; every key is checked before it's saved), What agents can do, and More. Cursor and Developer tools are gone.
-- **OpenCode** joins the agents, for local models (Ollama, LM Studio) and the API keys you saved. One press sets it up, from a verified release.
-- Answers that arrive in big chunks type out smoothly instead of a line at a time.
-- Onboarding lists each agent once.
-
-## Capture
-- **⇧⌘2 works everywhere,** including the agent chat, Sketchbooks and notes, and glides smoothly over the sidebar and toolbar.
-
-## Security and fixes
-- Extensions can't open other apps without asking; `mailto:` links need a real click.
-- An agent's keys come from its own chat's profile, never from whichever window is in front.
-- "Always allow in this project" never covers hidden folders (.git, .claude…), agent config files (CLAUDE.md, AGENTS.md…) or your home folder. Saved project chats are readable only by your account.
-- Test switches do nothing in the shipped app.
-- Signed-out agents get a real "Sign in…" in Settings, and files added to a new chat survive a project restart.
-
-## Known limits
-- The redesigned Agents side and coordinator haven't had a hand play-test yet; please report anything odd.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.27/Aere-Browser-1.0.0-875.dmg" length="21320856" type="application/octet-stream" sparkle:edSignature="j+4pXuYjBeVZFrPUc3RhwtutcMG2jB8zUkCUo7Lu0P84RAWbfQSKJzkH84lyHMniz6ZZaWFgwhCxgaaYyWbZAw=="/>
         </item>
     </channel>
 </rss>
