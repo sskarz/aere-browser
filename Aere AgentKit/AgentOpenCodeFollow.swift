@@ -31,6 +31,9 @@ nonisolated public enum AgentOpenCodeFollow {
 
     /// The command's run from a page of messages (newest first): events for what is new since `seen`, and the run's end
     /// (`idle`) with its outcome when it came. Only messages made at or after `since` (ms since 1970) count.
+    /// How long a stopped run's end is waited for.
+    public static let stopGrace: TimeInterval = 5
+
     public static func events(from messages: [[String: Any]], since: Double, seen: inout Seen) -> (events: [AgentChatEvent], outcome: String?) {
         let step = run(from: messages, since: since, seen: &seen)
         return (step.events, step.outcome)
@@ -43,10 +46,18 @@ nonisolated public enum AgentOpenCodeFollow {
         var events: [AgentChatEvent] = []
         var outcome: String?
         var error: String?
+        // Only an end after the command's own message counts: a run that ended just before it (within `since`'s slack)
+        // isn't this one.
+        var asked = false
         for message in messages.reversed() {
             guard let created = (message["time"] as? [String: Any])?["created"] as? Double, created >= since else { continue }
             switch message["type"] as? String {
+            case "user":
+                asked = true
+                outcome = nil
+                error = nil
             case "idle":
+                guard asked else { continue }
                 outcome = (message["outcome"] as? String) ?? "succeeded"
                 error = ((message["error"] as? [String: Any])?["message"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             case "assistant":

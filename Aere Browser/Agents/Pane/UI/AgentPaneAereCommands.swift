@@ -131,6 +131,9 @@ enum AgentPaneAereCommand: Equatable {
 
     /// The Aere control `text` runs ("/name" or "/name argument", by a name or alias), with its argument; nil when it's
     /// none, or when the agent sent a command of that name itself.
+    /// Whether the command uses what follows its name ("/model haiku", "/permissions plan", "/rename Notes").
+    static func takesArgument(_ action: AgentPaneAereCommand) -> Bool { [.model, .permissions, .rename].contains(action) }
+
     static func match(_ text: String, kind: AgentPaneAgentKind, besides sent: [AgentChatCommand]) -> (action: AgentPaneAereCommand, name: String, argument: String)? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix("/") else { return nil }

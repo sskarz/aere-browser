@@ -82,12 +82,16 @@ extension AgentPaneUnitTests {
         try await ask(client, "/mcp")
         _ = await waitUntil { log.turnEnds.count == 1 }
         XCTAssertTrue(log.text.contains("- **aere**: connected · 2 tools"), log.text)
-        XCTAssertTrue(log.text.contains("- **linear**: needs sign-in · [Sign in](https://auth.example.test/authorize?server=linear)"), log.text)
+        XCTAssertTrue(log.text.contains("- **linear**: needs sign-in · `/mcp login linear`"), log.text)
+        XCTAssertTrue(notices(log).isEmpty, "listing starts no sign-in")
+        try await ask(client, "/mcp login linear")
+        _ = await waitUntil { log.turnEnds.count == 2 }
+        XCTAssertTrue(log.text.hasSuffix("[Sign in to linear](https://auth.example.test/authorize?server=linear)"), log.text)
         let signedIn = await waitUntil { self.notices(log) == ["Signed in to linear."] }
         XCTAssertTrue(signedIn, "\(log.events)")
 
         try await ask(client, "/mcp verbose")
-        _ = await waitUntil { log.turnEnds.count == 2 }
+        _ = await waitUntil { log.turnEnds.count == 3 }
         XCTAssertTrue(log.text.contains("navigate, tabs"), log.text)
         await client.close()
     }
@@ -111,6 +115,11 @@ extension AgentPaneUnitTests {
             _ = await waitUntil { log.turnEnds.count == ends + 1 }
             XCTAssertEqual(String(log.text.dropFirst(before)), answer, typed)
         }
+        // Only what was typed is the command: a selection that comes with it is never read as its words.
+        let before = log.text.count
+        _ = try await client.prompt([.text("/goal"), .text("a picked selection")])
+        _ = await waitUntil { log.turnEnds.count == 8 }
+        XCTAssertEqual(String(log.text.dropFirst(before)), "No goal set.")
 
         // An active goal makes Codex start turns of its own: they show as the agent working outside a prompt.
         try await ask(client, "/goal keep working")
@@ -118,7 +127,7 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(worked, log.text)
         let background = log.events.compactMap { if case .background(_, let inTurn) = $0 { inTurn } else { nil } }
         XCTAssertEqual(background, [true, false], "\(log.events)")
-        XCTAssertEqual(log.turnEnds.count, 8, "its own turn ends none of ours")
+        XCTAssertEqual(log.turnEnds.count, 9, "its own turn ends none of ours")
 
         try await ask(client, "/fork")
         let forked = await waitUntil { log.events.contains { if case .forkedSession("thr-fork") = $0 { true } else { false } } }
@@ -176,6 +185,9 @@ extension AgentPaneUnitTests {
                                    "state": ["status": "running", "input": ["filePath": "/x/README.md"]]]
         var page: [[String: Any]] = [
             ["id": "a1", "type": "assistant", "time": ["created": 2000.0], "content": [tool, ["type": "text", "text": "Hel"]]],
+            ["id": "u1", "type": "user", "time": ["created": 1500.0], "text": "/review"],
+            // The run before, which ended just inside the window: not this one's end.
+            ["type": "idle", "outcome": "failed", "time": ["created": 1200.0]],
             ["id": "old", "type": "assistant", "time": ["created": 10.0], "content": [["type": "text", "text": "earlier"]]],
         ]
         var step = AgentOpenCodeFollow.events(from: page, since: 1000, seen: &seen)
@@ -243,19 +255,30 @@ extension AgentPaneUnitTests {
             app.appendingPathComponent(".claude/skills"),     // not there: the chat's folder
         ], home: home)
         XCTAssertEqual(roots, [home.appendingPathComponent(".claude/skills").standardizedFileURL.path, app.standardizedFileURL.path])
+        // Nor the folders macOS guards, nor the system's.
+        try FileManager.default.createDirectory(at: home.appendingPathComponent("Documents"), withIntermediateDirectories: true)
+        XCTAssertEqual(AgentPaneSkillWatch.watchRoots(for: [home.appendingPathComponent("Documents/.claude/skills"),
+                                                           URL(fileURLWithPath: "/var/folders/.claude/skills")], home: home), [])
     }
 
     func testEachAgentWatchesTheFoldersItReadsSkillsFrom() throws {
-        let home = URL(fileURLWithPath: "/Users/someone", isDirectory: true)
-        let folder = URL(fileURLWithPath: "/Users/someone/code/app", isDirectory: true)
+        let scratch = try makeScratch()
+        let home = scratch.folder.appendingPathComponent("someone", isDirectory: true).standardizedFileURL
+        let folder = home.appendingPathComponent("code/app", isDirectory: true)
+        try FileManager.default.createDirectory(at: home.appendingPathComponent("code/.git"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let claude = AgentPaneSkillWatch.folders(for: .claude, in: folder, home: home).map(\.path)
-        XCTAssertTrue(claude.contains("/Users/someone/code/app/.claude/skills"))
-        XCTAssertTrue(claude.contains("/Users/someone/code/.claude/skills"), "the folders above, up to the home folder")
-        XCTAssertTrue(claude.contains("/Users/someone/.claude/skills"))
+        XCTAssertTrue(claude.contains(home.path + "/code/app/.claude/skills"), "\(claude)")
+        XCTAssertTrue(claude.contains(home.path + "/code/.claude/skills"), "the folders above, up to the repository's top: \(claude)")
+        XCTAssertTrue(claude.contains(home.path + "/.claude/skills"), "\(claude)")
+        // A folder in no repository is only itself (Aere's scratch folders in $TMPDIR): never /var/folders and up.
+        let loose = scratch.folder.appendingPathComponent("loose", isDirectory: true)
+        try FileManager.default.createDirectory(at: loose, withIntermediateDirectories: true)
+        XCTAssertEqual(AgentPaneSkillWatch.projectFolders(from: loose, home: home), [loose.standardizedFileURL])
         let agy = AgentPaneSkillWatch.folders(for: .antigravity, in: folder, home: home).map(\.path)
-        XCTAssertTrue(agy.contains("/Users/someone/code/app/.agents/skills"))
+        XCTAssertTrue(agy.contains(home.path + "/code/app/.agents/skills"), "\(agy)")
         XCTAssertFalse(agy.contains { $0.contains(".claude") }, "Antigravity doesn't read Claude's")
-        XCTAssertTrue(AgentPaneSkillWatch.folders(for: .opencode, in: folder, home: home).map(\.path).contains("/Users/someone/code/app/.opencode/skills"))
+        XCTAssertTrue(AgentPaneSkillWatch.folders(for: .opencode, in: folder, home: home).map(\.path).contains(home.path + "/code/app/.opencode/skills"))
         XCTAssertEqual(AgentPaneSkillWatch.folders(for: .codex, in: folder, home: home), [], "Codex says skills/changed itself")
         XCTAssertFalse(AgentPaneSkillWatch.runsNewSkillsAtOnce(.antigravity))
         XCTAssertTrue(AgentPaneSkillWatch.runsNewSkillsAtOnce(.opencode))

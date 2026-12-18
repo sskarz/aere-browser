@@ -439,7 +439,7 @@ app-server schema and `codex-rs/tui/src/slash_command.rs`; the terminals' own co
 | /compact | sent | `thread/compact/start` | sent | sent | its turn ("Summarized the conversation") |
 | /review [text] | sent | `review/start` inline (uncommitted changes, or custom instructions) | sent (followed, see below) | — | its turn; Codex: a "Review: …" row and the answer |
 | /init, /goal, /loop, /schedule, /plan… (the agent's own) | sent | /goal: `thread/goal/get|set|clear` (+ pause, resume); /init: canned prompt, not listed | init, goal, automation sent | goal, schedule, plan… sent | as the agent's |
-| /mcp [verbose \| login <server>] | sent (adapter's) | `mcpServerStatus/list`; a server that needs it gets a Sign in link (`mcpServer/oauth/login`, "Signed in to X." on `mcpServer/oauthLogin/completed`) | terminal (/mcps): Settings | sent? no: terminal | Codex: the list as its answer |
+| /mcp [verbose \| login <server>] | sent (adapter's) | `mcpServerStatus/list`; a server that needs a sign-in says "/mcp login <server>" (listing starts none), which gives its Sign in link (`mcpServer/oauth/login`, "Signed in to X." on `mcpServer/oauthLogin/completed`) | terminal (/mcps): Settings | sent? no: terminal | Codex: the list as its answer |
 | /status | Aere (one line: model, permissions, folder, context) | the client's status (model, effort, permissions, folder, account, context, limits, thread) | Aere | Aere (its terminal has none; sent, it reached the model) | |
 | /fork (/branch) | terminal | `thread/fork`, opened as a chat of its own ("Fork of …") | terminal | terminal | Codex only |
 | /skills | terminal (the "/" menu lists them) | the skills, as its answer | terminal | terminal | |
@@ -505,6 +505,14 @@ thread):
 - The skill watch never covers the home folder or "/": a skill folder whose agent folder isn't there yet (`~/.agents`)
   is left out until the next chat. (Watching home covers ~/Documents, which macOS guards.) Test projects live in /tmp:
   an agent started in ~/Documents waits on macOS's privacy prompt and the chat times out.
+
+What the review changed: the skill watch looks above a chat's folder only up to its git top (a folder in no repository,
+such as Aere's scratch chats in $TMPDIR, is only itself), climbs two levels at most and never watches /var, /tmp,
+~/Library, ~/Documents, ~/Desktop or ~/Downloads themselves; Codex reads a command only from the typed text (not a
+selection or file that comes with it); a prompt Codex takes into its own goal turn ends with that turn; Claude Code's
+reply never splits on its "in a turn" signal; an OpenCode run ends only on an `idle` after its own message, and Stop ends
+the follow within 5 s; text after an Aere command that takes nothing ("/new fix the login bug") stays in the box; a fork
+made while the chat can't rest says where the copy is instead of failing to open it.
 
 ## Session history and resume (2026-12-12)
 

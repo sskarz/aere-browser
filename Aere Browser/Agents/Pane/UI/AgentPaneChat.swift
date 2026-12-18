@@ -2088,6 +2088,9 @@ final class AgentPaneChat {
         // (2026-12-13) The chooser's "2 h ago" counts from the last turn, not the chat's start.
         if !isSetAside, let agentSessionID, let last = AgentPaneLastChat.load(), last.sessionID == agentSessionID { AgentPaneLastChat.save(last) }
         if phase == .running { setPhase(.ready) }
+        // (PR 2) The agent's own turn started during ours (Codex's goal turn, begun as "/goal …" was answered): what
+        // it says next is a reply of its own, not more of this turn's answer.
+        if agentInTurn { startsNewReply = true }
         ProjectCoordinator.persist(self)
         if let fork = forkedTo {
             forkedTo = nil
@@ -2101,8 +2104,9 @@ final class AgentPaneChat {
 
     /// The agent said what it still does outside a prompt.
     private func backgroundChanged(tasks: Int, inTurn: Bool) {
-        // (PR 2) A turn the agent starts on its own (Codex working toward a /goal) answers in a reply of its own.
-        if inTurn, !agentInTurn { startsNewReply = true }
+        // (PR 2) A turn the agent starts on its own (Codex working toward a /goal) answers in a reply of its own. Not
+        // while our own turn runs: Claude Code says it's in a turn for every prompt too, and its reply stays one row.
+        if inTurn, !agentInTurn, phase != .running { startsNewReply = true }
         backgroundTasks = tasks
         agentInTurn = inTurn
         if phase == .ready { scheduleRest() }
@@ -3046,7 +3050,8 @@ final class AgentPaneChat {
     /// as itself when used again), and the copy opens once its process has ended.
     private func handOverFork(_ id: String) {
         guard rest() else {
-            onForked?(id)
+            // Still busy (a question waits): opened now, Codex would refuse it. It's in Earlier chats.
+            appendEntry(.notice(text: "The copy is in Earlier chats: open it there once this chat is done.", isProblem: false))
             return
         }
         let closing = restClosing

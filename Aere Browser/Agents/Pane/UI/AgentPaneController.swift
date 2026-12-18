@@ -1968,7 +1968,9 @@ final class AgentPaneController {
         // the chat is doing (as in its terminal); it never goes to the agent.
         if let command = AgentPaneAereCommand.match(text, kind: chat.choice.kind, besides: chat.listedCommands) {
             pane.closeMenu()
-            pane.composer.string = ""
+            // What follows a command that takes nothing ("/new fix the login bug") stays in the box, never lost.
+            let kept = AgentPaneAereCommand.takesArgument(command.action) ? "" : command.argument
+            pane.composer.string = kept
             pane.composer.needsDisplay = true
             pane.composerDidChange()
             runAereCommand(command.action, name: command.name, argument: command.argument, in: chat)

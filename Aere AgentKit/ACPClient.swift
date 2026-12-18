@@ -443,7 +443,13 @@ public actor ACPClient: AgentChatClient {
         var seen = AgentOpenCodeFollow.Seen()
         let started = Date()
         var failures = 0
+        var stoppedAt: Date?
         while !closed, Date().timeIntervalSince(started) < AgentOpenCodeFollow.longest {
+            // Stop: OpenCode's own end ("interrupted") is waited for a moment, then the turn ends without it.
+            if followStopped {
+                if stoppedAt == nil { stoppedAt = Date() }
+                if let stoppedAt, Date().timeIntervalSince(stoppedAt) > AgentOpenCodeFollow.stopGrace { return .cancelled }
+            }
             if let messages = await AgentOpenCodeFollow.messages(program: launch.executable, environment: launch.environment,
                                                                 folder: launch.workingDirectory, session: sessionID) {
                 failures = 0

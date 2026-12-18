@@ -514,7 +514,7 @@ public actor CodexAppServerClient: AgentChatClient {
         activeTurn = turn
         defer { activeTurn = nil }
         var images: [[String: Any]] = []
-        let text = content.compactMap { item -> String? in
+        let parts = content.compactMap { item -> String? in
             switch item {
             case .text(let text): return text
             case .resource(let uri, let title, _, let body): return "[\(title)] (\(uri))\n\(body)"
@@ -526,17 +526,20 @@ public actor CodexAppServerClient: AgentChatClient {
                 if let body = file.text { return "[\(file.name)] (\(file.fileURL.path))\n\(body)" }
                 return file.textFallback
             }
-        }.joined(separator: "\n\n")
+        }
+        let text = parts.joined(separator: "\n\n")
         var input: [[String: Any]] = [["type": "text", "text": text, "text_elements": [] as [Any]]]
-        // (PR 2, agent commands) "/name …": one of Codex's built-ins, or a skill ("$name …" with the skill item, as its
-        // terminal sends it). Anything else goes as typed.
-        if let slash = Self.slash(text) {
+        // (PR 2, agent commands) "/name …" typed as the message: one of Codex's built-ins, or a skill ("$name …" with the
+        // skill item, as its terminal sends it). Only what was typed counts: a picked selection, a file's text or a
+        // forwarded note that comes with it is never read as the command's words. Anything else goes as typed.
+        if case .text(let typed)? = content.first, let slash = Self.slash(typed) {
+            let along = parts.dropFirst().joined(separator: "\n\n")
             if Self.builtinCommands.contains(where: { $0.name == slash.name }) {
                 return try await runBuiltin(slash.name, slash.rest, threadID: threadID, turn: turn)
             }
             if let skill = skills.first(where: { $0.name == slash.name }) {
-                let typed = "$" + skill.name + (slash.rest.isEmpty ? "" : " " + slash.rest)
-                input = [["type": "text", "text": typed, "text_elements": [] as [Any]],
+                let asked = "$" + skill.name + (slash.rest.isEmpty ? "" : " " + slash.rest) + (along.isEmpty ? "" : "\n\n" + along)
+                input = [["type": "text", "text": asked, "text_elements": [] as [Any]],
                          ["type": "skill", "name": skill.name, "path": skill.path]]
             }
         }
@@ -578,7 +581,14 @@ public actor CodexAppServerClient: AgentChatClient {
             if AgentChatText.looksSignedOut(error.message) { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
             throw error.chatError
         }
-        if let id = (answer?.object?["turn"] as? [String: Any])?["id"] as? String { turn.id = id }
+        if let id = (answer?.object?["turn"] as? [String: Any])?["id"] as? String {
+            turn.id = id
+            // (Review) Sent while Codex's own goal turn ran, and Codex took it into that turn: it is ours now.
+            if id == ownTurnID {
+                ownTurnID = nil
+                continuation.yield(.background(tasks: 0, inTurn: false))
+            }
+        }
         if turn.cancelRequested, turn.finished == nil, let turnID = turn.id {
             _ = try? await call("turn/interrupt", ["threadId": threadID, "turnId": turnID], timeout: Self.requestTimeout)
         }
@@ -685,8 +695,9 @@ public actor CodexAppServerClient: AgentChatClient {
         }
     }
 
-    /// `/mcp`: each server, its state and tools; a server that needs a sign-in gets a link (`mcpServer/oauth/login`,
-    /// answered later by `mcpServer/oauthLogin/completed`). "verbose" names the tools; "login <server>" signs in to one.
+    /// `/mcp`: each server, its state and tools; a server that needs a sign-in says how ("/mcp login <server>"), as in
+    /// its terminal: listing starts no sign-in. "verbose" names the tools; "login <server>" gives that server's sign-in
+    /// link (`mcpServer/oauth/login`, answered later by `mcpServer/oauthLogin/completed`).
     private func mcpText(_ rest: String, threadID: String) async throws -> String {
         let words = rest.split(separator: " ").map(String.init)
         if words.first == "login", words.count >= 2 {
@@ -706,7 +717,6 @@ public actor CodexAppServerClient: AgentChatClient {
         }
         guard !servers.isEmpty else { return "No MCP servers." }
         var lines = ["**MCP servers** (\(servers.count))", ""]
-        var logins = 0
         for server in servers.prefix(100) {
             let name = AgentChatText.line((server["name"] as? String) ?? "server")
             let tools = ((server["tools"] as? [String: Any]) ?? [:]).keys.sorted()
@@ -714,11 +724,7 @@ public actor CodexAppServerClient: AgentChatClient {
             let state = server["runtimeStatus"] as? String
             var line = "- **\(name)**: " + Self.mcpState(state, auth: auth)
             if !tools.isEmpty { line += " · \(tools.count) tool\(tools.count == 1 ? "" : "s")" }
-            if auth == "notLoggedIn" || state == "authenticationRequired", logins < 5,
-               let link = try? await mcpLogin(name, threadID: threadID) {
-                logins += 1
-                line += " · [Sign in](\(link))"
-            }
+            if auth == "notLoggedIn" || state == "authenticationRequired" { line += " · `/mcp login \(name)`" }
             lines.append(line)
             if verbose, !tools.isEmpty { lines.append("  " + tools.prefix(200).joined(separator: ", ")) }
         }
@@ -975,13 +981,15 @@ public actor CodexAppServerClient: AgentChatClient {
             let status = (turn["status"] as? String) ?? "completed"
             let message = (turn["error"] as? [String: Any])?["message"] as? String
             let done = (status: status, message: message)
-            if let own = ownTurnID, (turn["id"] as? String) == own {
+            let completed = turn["id"] as? String
+            if let own = ownTurnID, completed == own {
                 ownTurnID = nil
                 continuation.yield(.background(tasks: 0, inTurn: false))
-                return
+                // (Review) Our prompt joined that turn (its answer named the same id): it ends with it.
+                guard let active = activeTurn, active.startsTurn, active.id == own else { return }
             }
             guard let active = activeTurn, active.startsTurn else { return }
-            if let id = active.id, let completed = turn["id"] as? String, id != completed, (turn["rootTurnId"] as? String) != id { return }
+            if let id = active.id, let completed, id != completed, (turn["rootTurnId"] as? String) != id { return }
             active.finished = done
             active.waiter?.resume(returning: done)
             active.waiter = nil

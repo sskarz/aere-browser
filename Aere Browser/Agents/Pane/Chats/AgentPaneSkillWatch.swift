@@ -42,18 +42,20 @@ final class AgentPaneSkillWatch {
     /// Whether `kind` runs a skill added mid-chat in that same chat.
     static func runsNewSkillsAtOnce(_ kind: AgentPaneAgentKind) -> Bool { kind != .antigravity }
 
-    /// `folder` and the folders above it, up to the one holding `.git` (or the home folder; 12 at most).
+    /// `folder` and the folders above it up to the one holding `.git` (12 at most, never the home folder or above). A
+    /// folder in no git repository is only itself (an Aere chat's scratch folder in $TMPDIR, a plain folder anywhere):
+    /// the folders above it aren't the project's.
     static func projectFolders(from folder: URL, home: URL) -> [URL] {
         var found: [URL] = []
         var dir = folder.standardizedFileURL
         let homePath = home.standardizedFileURL.path
         for _ in 0..<12 {
-            if dir.path == homePath || dir.path == "/" { break }
+            if dir.path == homePath || dir.path == "/" { return [folder.standardizedFileURL] }
             found.append(dir)
-            if FileManager.default.fileExists(atPath: dir.appendingPathComponent(".git").path) { break }
+            if FileManager.default.fileExists(atPath: dir.appendingPathComponent(".git").path) { return found }
             dir = dir.deletingLastPathComponent()
         }
-        return found
+        return [folder.standardizedFileURL]
     }
 
     /// The skills in `folders` (each a folder with a SKILL.md): their front matter's name (else the folder's) and description.
@@ -142,18 +144,24 @@ final class AgentPaneSkillWatch {
         FSEventStreamStart(stream)
     }
 
-    /// FSEvents watches folders that exist: each skill folder's nearest one that does, but never the home folder or
-    /// "/" (that would watch all of them, ~/Documents included, which macOS guards): a skill folder whose agent folder
-    /// (`~/.agents`) isn't there yet is left out, and seen in the next chat.
+    /// FSEvents watches folders that exist: each skill folder's nearest one that does, two levels up at most (`skills`,
+    /// then `.claude`, then the project folder), and never the home folder, "/", the system's folders or the folders
+    /// macOS guards (~/Documents, ~/Desktop, ~/Downloads themselves). A skill folder with no such folder yet
+    /// (`~/.agents` missing) is left out, and seen in the next chat.
     nonisolated static func watchRoots(for folders: [URL], home: URL) -> [String] {
         let homePath = home.standardizedFileURL.path
+        let refused = Set([homePath, "/", "/private", "/var", "/private/var", "/tmp", "/private/tmp", "/Users", "/Volumes",
+                           "/var/folders", "/private/var/folders"]
+                          + ["Documents", "Desktop", "Downloads", "Library"].map { home.appendingPathComponent($0).standardizedFileURL.path })
         var roots: [String] = []
         for folder in folders {
             var dir = folder.standardizedFileURL
-            while !FileManager.default.fileExists(atPath: dir.path), dir.path != homePath, dir.pathComponents.count > 2 {
+            var climbed = 0
+            while !FileManager.default.fileExists(atPath: dir.path), climbed < 2 {
                 dir = dir.deletingLastPathComponent()
+                climbed += 1
             }
-            guard dir.path != homePath, dir.pathComponents.count > 2, FileManager.default.fileExists(atPath: dir.path),
+            guard !refused.contains(dir.path), dir.pathComponents.count > 2, FileManager.default.fileExists(atPath: dir.path),
                   !roots.contains(dir.path) else { continue }
             roots.append(dir.path)
         }

@@ -89,9 +89,11 @@ extension AgentPaneE2ETests {
 
         // /clear (Claude Code's /reset too): a new chat with the same agent here; the first goes on in the strip.
         let first = try XCTUnwrap(panes.chat)
-        try await paneRunCommand("/reset", controller: controller, window: window)
+        // What follows a command that takes nothing stays in the box for the new chat.
+        try await paneRunCommand("/reset Fix the login bug", controller: controller, window: window)
         let fresh = await waitUntil(timeout: 5) { panes.chat !== first && panes.chat?.phase == .ready }
         XCTAssertTrue(fresh, "a new chat")
+        XCTAssertEqual(try paneView(controller).composer.string, "Fix the login bug")
         XCTAssertEqual(panes.chat?.choice.kind, .claude)
         XCTAssertTrue(panes.chats.contains { $0 === first }, "the earlier chat stays")
         XCTAssertEqual(panes.aereCommandsRun, ["copy", "model", "permissions", "resume", "rename", "reset"])
