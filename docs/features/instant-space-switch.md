@@ -139,3 +139,79 @@ See "QA findings (round 3)" in zen-space-swipe.md for the table. For the push it
 - `beginSpacePush(tab:direction:face:)`: the face is `AereTheme.Swatch.paper` for an Easel and an empty Space, `card` otherwise; a loading target's web view gets that face behind it (`beginBackdrop(fallback:)`).
 - Cost: 0 root layout passes and 0 pane / web view resizes over 30 click-push frames and 30 swipe events; `SPACE-PUSH-METRIC` unchanged; `PerformanceBudgetE2ETests` green.
 - Changed existing test: `SpaceWrapAndPush.testNonPageTargetsPushThePaperFace` expects the paper colour (F7F5EF) for the Easel and the empty Space.
+
+
+## No pop-in at landing (2026-12-17)
+
+Owner's report: switching Spaces "loads and pops some stuff in (the tidy tabs button, the bottom player thing, etc.)".
+
+### What popped in (measured on main, `SPACE-POPIN-METRIC`, `SpaceSwitchE2ETests.testSpaceSwitchShowsNothingPoppingIn`)
+The probe holds a click slide just before it lands, lists every identified view the slide's preview sidebar shows (and
+where), lands, and lists what the real sidebar shows; the card and sidebar are also compared by pixels over that frame
+boundary and again 0.4 s later.
+
+| case | before (main) | after |
+|---|---|---|
+| any switch | Group Tabs mark appears (8/8 cases) | nothing |
+| AI + Summarise on | Summarise glyph appears, the lock and Site Settings glyphs jump 25 pt left | nothing |
+| a video left behind / playing in another Space | the whole mini-player (10 views) appears, the list shrinks above it; 31 sidebar samples change | nothing |
+| empty Space | the start page appears on the blank face (34 card samples) | nothing |
+| Sketchbook | its canvas appears on the blank face | nothing |
+| Note | (not measured before) | nothing |
+
+Nothing arrived later than the landing frame in either run (settled = landing).
+
+### Cause
+The preview sidebar (`SpaceSlideController.buildPreview`) is a second `SidebarView` filled with the target's rows
+(`SidebarContent`) only. Everything the window sets on the real sidebar outside `apply(_:)` was missing from it: the
+Group Tabs mark (`refreshTidyButton`), the mini-player (`updateMediaControls`), the update card, the extension buttons,
+the developer bar and the pill's glyphs (page-tools binding), the Agent button's lit state. The card's push showed a
+blank face for anything that isn't a live page.
+
+### Fix
+- `SidebarChrome` (Features/Sidebar/SidebarChrome.swift): the chrome as a value; `SidebarView.applyChrome(_:)`.
+  `BrowserWindowController.sidebarChrome(for:selected:)` asks each part's own question of the target Space and its
+  selection; the mini-player's pick is shared with `updateMediaControls` (`mediaCard(displayed:poppingOut:)`), and a
+  video that will pop into the miniplayer at landing shows Close Miniplayer already
+  (`AutoPictureInPicture.popsIntoMiniplayer(whenLeaving:)`). The update card is mirrored without its celebration.
+- Applied at the claim (in `buildPreview`, while the preview is still hidden), not in the prepared stock: a hidden stock
+  would keep the mini-player's clock ticking.
+- Card: `beginSpacePush(..., borrowing:)` brings in the window's own view for a target that isn't a page (its Sketchbook
+  canvas, its note editor, the start page), when nothing else shows it; landing moves the same view into the card
+  (`show(easel:)` / the primary pane's placeholder), cancel takes it out again. Neighbour warming
+  (`warmNeighboursNow`) makes those views for the Spaces either side, as it wakes their pages.
+- Split View target: `beginSpacePush(..., split:)` lays the target's panes out live in a split of the push's own
+  (`previewSplit`), panes woken as selecting the Space wakes them (`splitLayout(of:waking:)`; neighbour warming wakes them
+  too, and they count as warm for the idle sweep). Landing's `showSplit` moves the same web views into the card's split:
+  nothing reloads.
+- Project Space on its Agents side: its page lives in the window's one desk (`ProjectDeskView`), which can't come in
+  with the slide. A picture of the page is kept when its Space is left (`captureProjectPageForPush`, in `performSwitch`;
+  last two project Spaces, only reused at the same card size, appearance and project) and the slide back brings that in;
+  landing shows the page itself in the same frame (`showProjectPageNow`), not a turn later over the Space's selected tab.
+  Covered by `AgentPaneE2ETests.testSlidingBackToAProjectPageShowsItWithNothingPoppingIn`.
+
+- The preview sidebar also gets the target's Split View row marks (`content.splitIDs`) and the target's own project
+  row (`ProjectSpaces.sectionModel` reads `openProject(in: space)`, not the current Space's); arriving at a project page
+  predicts the Agent button lit.
+- A video in the miniplayer that the target shows goes back into its page at the claim (`returnVideoForPush`; every
+  auto picture-in-picture update counts `videoPushTarget` as shown until landing, cancel, abort or a turn to the other
+  side), so the page lands with its video, not WebKit's "playing in picture in picture" placeholder.
+- The start page stays attached, unseen, in the primary pane under a Sketchbook / note / chat; the push lends it from
+  there too (it used to bring the plain face and the start page showed 50-90 ms after landing, on main as well), and
+  a refresh during the slide leaves it in the push.
+- `SplitContainerView.apply` lays its panes out before pages go in: a web view put into a new, zero-sized pane drew one
+  frame without text at landing.
+
+### Cost
+Claim 6-15 ms and landing 2-5 ms in the probe, the same before and after (Debug, test host). The project page picture
+takes ~5-6 ms, at the claim of the slide that leaves it.
+
+### Checked in the real app (Mac mini, ScreenCaptureKit recording of Aere's windows, ~60 fps)
+The probe compares pictures made with `cacheDisplay`, which draws everything on demand; a SwiftUI or WebKit view that
+draws late on screen only shows in a recording. Recorded: Sketchbook to empty Space (start page slides in), Split View
+(no reload, no text-less frame), back to a video's Space (no placeholder, no jump). Note whether the window was
+covered: a covered window can skip drawing.
+
+### Not covered
+- A Split View pane that tab sleep unloaded reloads on arrival (panes aren't neighbour-warmed: two warm tabs per window).
+- The miniplayer window shows one black frame as it closes (its own close path, not the slide).

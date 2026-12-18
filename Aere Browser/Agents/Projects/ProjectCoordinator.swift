@@ -115,6 +115,8 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
     var title: String?
     var number: Int?
     var startedByCoordinator = false
+    /// (Review) Who started the thread; nil in records saved before (then `startedByCoordinator` says it).
+    var origin: ProjectThreadOrigin?
     /// The person ended it, or (2026-12-16) it marked itself done or its pull request merged (a thread): listed under
     /// Resolved. A message to it reopens it.
     var resolved = false
@@ -776,6 +778,7 @@ enum ProjectCoordinator {
                                        resolved: old?.resolved ?? false, updatedAt: Date())
         record.resolvedNote = old?.resolvedNote
         record.settledPulls = old?.settledPulls
+        record.origin = chat.isCoordinator ? nil : chat.threadOrigin
         var earlier: [ProjectChatRecord.Session] = []
         let current = record.sessionID.map { ProjectChatRecord.Session(kind: record.kind, id: $0) }
         for session in (old?.allSessions ?? []) + chat.earlierSessions where session != current && !earlier.contains(session) {

@@ -43,10 +43,25 @@ final class AgentPaneComposerTextView: NSTextView {
     /// Where ⌘V reads from in tests, so they never touch the real clipboard (nil: the real one).
     var pasteboardOverride: NSPasteboard?
     var placeholder = "" { didSet { needsDisplay = true } }
+    /// (PR agent commands) The keys a menu open over the field uses (the "/" commands): ↑ ↓ move, Tab fills in,
+    /// Return fills in a highlighted row, Esc closes. True when the menu used the key (else it types or sends as usual).
+    var onMenuKey: ((MenuKey) -> Bool)?
+    enum MenuKey { case up, down, fill, accept, close }
 
     override func keyDown(with event: NSEvent) {
         let isReturn = event.keyCode == 36 || event.keyCode == 76
         let modifiers = event.modifierFlags.intersection([.shift, .option, .command, .control])
+        if modifiers.isEmpty, !hasMarkedText(), let onMenuKey {
+            let key: MenuKey? = switch event.keyCode {
+            case 126: .up
+            case 125: .down
+            case 48: .fill
+            case 53: .close
+            case 36, 76: .accept
+            default: nil
+            }
+            if let key, onMenuKey(key) { return }
+        }
         if isReturn, modifiers.isEmpty, !hasMarkedText() {
             onSubmit?()
             return

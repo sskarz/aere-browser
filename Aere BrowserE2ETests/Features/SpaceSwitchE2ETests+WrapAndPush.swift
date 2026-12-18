@@ -409,7 +409,8 @@ extension SpaceSwitchE2ETests {
 
     // MARK: 4. Targets without a live page
 
-    /// Easel, Note, Split View, start page / empty Space: the paper face crosses the card (never white, never empty),
+    /// Easel, Note, start page / empty Space: their face crosses the card (never white, never empty); a Split View comes in
+    /// live (2026-12-17),
     /// the leaving content (here a page, an Easel, a Split View) goes out; landing shows the real view.
     func scenarioNonPageTargetsPushThePaperFace() async throws {
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
@@ -433,6 +434,15 @@ extension SpaceSwitchE2ETests {
             XCTAssertTrue(c.hasSpacePush, name)
             XCTAssertFalse(c.hasSpacePreview, "\(name): no live page")
             XCTAssertFalse(c.previewPane.isHidden, name)
+            if name == "split" {
+                // The pane woken by this claim: a picture of a web view that hasn't painted yet is white (on screen its
+                // backdrop shows), so the check waits for it.
+                let painted = await waitUntil(timeout: 10) {
+                    c.spacePreviewSplitTabs.allSatisfy { ($0 as? WebKitTab).map { !$0.state.isLoading && $0.state.url != nil } ?? true }
+                }
+                XCTAssertTrue(painted, "split panes loaded")
+                try await Task.sleep(for: .milliseconds(200))
+            }
             browser.spaceSlide.advance(toFraction: 0.5)
             let width = cardWidth(browser)
             XCTAssertEqual(c.spacePreviewOffset, (1 - c.spacePushProgress) * width, accuracy: 1, name)
@@ -440,13 +450,20 @@ extension SpaceSwitchE2ETests {
             let right = try pixel(rep, browser, x: 0.96, y: 0.5)
             // (Round 3 QA) An Easel's canvas and the start page are drawn on the paper, the rest on the card.
             let facePaper = name == "easel" || name == "empty"
-            XCTAssertTrue(isMostly(right, facePaper ? "F7F5EF" : "FFFDF8", tolerance: 6), "\(name): the target's own face comes in: \(right)")
+            if name == "split" {
+                // (2026-12-17, no pop-in) A Split View comes in live: its panes, not a face.
+                XCTAssertEqual(c.previewSplit.superview, c.previewPane, "split: the push's own split comes in")
+                XCTAssertEqual(c.previewSplit.panes.count, 2, "split: both panes")
+            } else {
+                XCTAssertTrue(isMostly(right, facePaper ? "F7F5EF" : "FFFDF8", tolerance: 6), "\(name): the target's own face comes in: \(right)")
+            }
             try assertNoWhite(rep, browser, name)
             browser.spaceSlide.advance(toFraction: 1)
             XCTAssertEqual(browser.currentSpaceID, all[index].id)
             assertClean(browser, "landed on \(name)")
         }
-        XCTAssertEqual(browser.warmWakeCount, wakes, "no page woken for any of them")
+        // (2026-12-17) Only the Split View's unloaded pane is woken (by the claim, as selecting it wakes it), once.
+        XCTAssertEqual(browser.warmWakeCount - wakes, 1, "no page woken but the split's unloaded pane")
     }
 
     /// The leaving side can be an Easel, a Note or a Split View: it moves out too and returns to rest.

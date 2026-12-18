@@ -454,6 +454,8 @@ final class AgentPaneChat {
     var isCoordinator = false
     /// The thread was started by the coordinator (shown in the threads panel and the inbox).
     var startedByCoordinator = false
+    /// (PR agent commands, review) Who started this thread (a project's thread only; see `ProjectThreadOrigin`).
+    var threadOrigin: ProjectThreadOrigin = .person
     /// (Review) A stable id for the project's records (reports, the saved transcript) that outlive the chat object. A
     /// thread reopened after a quit takes its saved key back.
     var projectKey = UUID()
@@ -476,6 +478,17 @@ final class AgentPaneChat {
     var isBeingDeleted = false
     /// (Coordinator inbox) The thread called `report` during the turn that runs (or ran last): its end needs no card.
     var reportedThisTurn = false
+    /// (PR agent commands) The turn that runs is one of the agent's own slash commands the person typed ("/compact"):
+    /// the command's name, the transcript row it went in, the context in use before it, and whether it only looks after
+    /// the chat itself (`isHousekeepingCommand`). Nil for any other message; cleared when the turn ends.
+    private(set) var commandTurn: (name: String, entry: Int, contextBefore: Int?, housekeeping: Bool)?
+    /// (PR agent commands, review) True only while the inbox hears of a turn that ran a housekeeping command, or a command
+    /// that showed nothing, and ended well: that isn't news for the coordinator (no note, no card, no wake). A command
+    /// with work in it ("/review the login page"), a failure, and anything later (background work, the agent's own
+    /// next turn) are told as always.
+    private(set) var endsQuietCommandTurn = false
+    /// (Tests) The last turn that ended was a quiet command turn.
+    private(set) var lastEndedTurnWasQuietCommand = false
     /// (Review) The person pressed Stop this turn (a cancel the agent reports on its own isn't theirs).
     private var stopAskedThisTurn = false
     // (2026-12-15) Background work: a thread that leaves a command running ends its turn at once, and Claude Code starts
@@ -494,6 +507,9 @@ final class AgentPaneChat {
     private var backgroundHold = BackgroundHold.none
     /// The hold a message waiting for its slot took over: back if the message leaves the line, gone once its turn runs.
     private var holdBeforeMessage = BackgroundHold.none
+    /// (Review) This turn's message came while background work was still to be told: its end tells that too, so a quiet
+    /// command's turn isn't kept from the coordinator then.
+    private var turnTookOverHold = false
     /// The hold began after a turn that reported, and the last words then: only what's new since is worth another note.
     private var wordsAtReportedHold: (reported: Bool, words: String?) = (false, nil)
     /// When the agent last sent anything, and the wait for it to go quiet (`watchAgentTurn`).
@@ -525,6 +541,54 @@ final class AgentPaneChat {
     var isOnScreen: () -> Bool = { false }
     /// (Project Spaces, step 3) Messages from the coordinator (or a hand-off) waiting until the chat can take them, oldest first.
     private(set) var queuedMessages: [(text: String, from: String?, forward: AgentPaneForward?)] = []
+    /// (PR agent commands) The person's own words that never reached the agent because it couldn't start (or wake): the
+    /// pane puts them back in the box (`takeUnsentText`), so a failed start never loses what they wrote.
+    private(set) var unsentText: String?
+    /// The person's words in `contentAfterWake` (nil when that message is someone else's).
+    private var textAfterWake: String?
+    /// (Review) The person's files that went with `contentAfterWake`: back in the box if it can't wake.
+    private var filesAfterWake: [AgentPaneAttachment] = []
+    /// (Review) The unsent notice that still has a Try again: the one this chat added last, while it has failed (never a
+    /// saved row of a reopened project chat).
+    var retryNoticeID: Int? { hasFailed ? unsentNoticeID : nil }
+    private var unsentNoticeID: Int?
+    /// (Review) The agent session this chat wrote (it took a message), or the one it reopened: Try again reopens only that.
+    var writtenSessionID: String? { sessionOnDisk ? agentSessionID : nil }
+    /// (Review) The chat's own settings as its chips show them (model, mode, thinking…): Try again carries them over.
+    var shownPicks: [String: String] {
+        Dictionary(shownOptions.map { ($0.id, $0.currentValue) }, uniquingKeysWith: { _, last in last })
+    }
+    /// (Review) Settings to take over before the agent lists its own (Try again): applied as the person's picks.
+    func carryPicks(_ picks: [String: String]) {
+        guard beforeFirstList, !picks.isEmpty else { return }
+        for (id, value) in picks where pendingPicks[id] == nil { pendingPicks[id] = value }
+        onChange?(.options)
+    }
+    /// (Review) What a message with only files says (the person didn't write it: never put back in the box as theirs).
+    static func filesOnlyText(_ count: Int) -> String { count == 1 ? "Take a look at this file." : "Take a look at these files." }
+
+    /// The person's words that weren't sent, once: the pane puts them back in its box.
+    func takeUnsentText() -> String? {
+        defer { unsentText = nil }
+        return unsentText
+    }
+
+    /// (PR agent commands) A message the person wrote: theirs, or a hand-off note they read and sent ("your chat with …").
+    static func isThePersons(_ from: String?) -> Bool { from == nil || from?.hasPrefix("your chat with ") == true }
+
+    /// (PR agent commands) The line under a start that failed with the person's message: the pane shows Try again by it.
+    static let unsentNotice = "Your message wasn't sent. It's back in the box below."
+
+    /// Keeps the person's words that didn't go (`unsentText`) and says so once.
+    /// (Review) Empty `texts`: only files came back; the line still says so.
+    private func keepUnsent(_ texts: [String]) {
+        let texts = texts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard !texts.isEmpty || !attachments.pending.isEmpty else { return }
+        if !texts.isEmpty { unsentText = ([unsentText].compactMap { $0 } + texts).joined(separator: "\n\n") }
+        if case .notice(Self.unsentNotice, _)? = entries.last?.kind, let last = entries.last, last.id == unsentNoticeID { return }
+        appendEntry(.notice(text: Self.unsentNotice, isProblem: true))
+        unsentNoticeID = entries.last?.id
+    }
     static let maxQueuedMessages = 5
 
     /// The person opened the chat: it no longer waits to be looked at.
@@ -572,6 +636,8 @@ final class AgentPaneChat {
         guard !holdsMessages else { return settleHeldMessages() }
         guard phase == .ready, client != nil, let content = contentAfterWake else { return }
         contentAfterWake = nil
+        textAfterWake = nil
+        filesAfterWake = []
         takeSlot(for: content)
     }
 
@@ -1314,7 +1380,7 @@ final class AgentPaneChat {
                 // The program ended and nothing better says why: as before, the exit is the reason.
                 appendEntry(.notice(text: why, isProblem: true))
                 fail(why)
-                shutDownAgent()
+                shutDownAgent(keepsFiles: true)
                 return
             }
             // (Agents redesign PR 2) Why it couldn't start, in the transcript. Signed out: sign in from Settings ▸ AI
@@ -1329,7 +1395,7 @@ final class AgentPaneChat {
             }
             appendEntry(.notice(text: why, isProblem: true))
             fail(why)
-            shutDownAgent()
+            shutDownAgent(keepsFiles: true)
         }
     }
 
@@ -1531,21 +1597,27 @@ final class AgentPaneChat {
         // Code's `[Pasted text #1]`: every harness gets the words, and the chat shows the message folded.
         // (PR 182 review) Only the person's own message takes what waits in their chat box: a note from Aere or another
         // agent (`deliver`) never carries off their files or pasted text.
-        let taken = takesFiles && from == nil ? attachments.takePending() : []
+        let taken = takesFiles && Self.isThePersons(from) ? attachments.takePending() : []
         let inlined = AgentPastedText.inline(text, files: isForwarded ? forward?.files ?? [] : taken)
         let text = inlined.text
         let files = inlined.files
         self.onSettled = onSettled
+        // (PR agent commands) A housekeeping command the person typed ("/compact") is for the agent, not about the work: it
+        // names nothing and reopens nothing. (Review) A command with work in it ("/review the login page") does both, as
+        // any message. (A command Aere sends for them, Inkwell's `/context`, is `setsTitle` false.)
+        let command = from == nil && forward == nil && setsTitle ? Self.commandName(text, among: commands) : nil
+        let housekeeping = command.map(Self.isHousekeepingCommand) ?? false
+        let namesChat = setsTitle && !housekeeping
         if var last = unsavedLastChat {
             // The agent writes the session with this first prompt: from now on it can be reopened.
             unsavedLastChat = nil
             let line = AgentAttentionCaption.singleLine(text, limit: AgentChatSessionParsing.maxTitleCharacters)
             // (Beta 34 fix) A name the person gave it before the first message stays.
-            if setsTitle, !line.isEmpty, last.title?.isEmpty ?? true { last.title = line }
+            if namesChat, !line.isEmpty, last.title?.isEmpty ?? true { last.title = line }
             AgentPaneLastChat.save(last)
         }
-        if setsTitle { rememberTitle(text) }
-        if setsTitle, title == nil {
+        if namesChat { rememberTitle(text) }
+        if namesChat, title == nil {
             // Code marks (`cart.py`) read as noise in a title: agents, the coordinator above all, write them a lot.
             let line = AgentAttentionCaption.singleLine(text.replacingOccurrences(of: "`", with: ""), limit: 80)
             if !line.isEmpty { title = line }
@@ -1555,6 +1627,7 @@ final class AgentPaneChat {
         appendEntry(.user(text: text, context: contextNames))
         entries[entries.count - 1].attachments = files
         entries[entries.count - 1].from = from
+        commandTurn = command.map { ($0, entries[entries.count - 1].id, usage.contextUsed, housekeeping) }
         if isForwarded {
             entries[entries.count - 1].note = forward?.note.flatMap { $0.isEmpty ? nil : $0 }
             entries[entries.count - 1].forwardKey = forward?.key
@@ -1569,10 +1642,15 @@ final class AgentPaneChat {
         if let key = forward?.key { ProjectForwards.refresh(key) }
         // (2026-12-16) Any message to a resolved thread (the person's, the coordinator's) opens it again. (A command Aere
         // sends for the person, Inkwell's `/context`, doesn't.)
-        if setsTitle, from != Self.summarySource { ProjectCoordinator.reopenIfResolved(self) }
+        if namesChat, from != Self.summarySource { ProjectCoordinator.reopenIfResolved(self) }
         ProjectCoordinator.persist(self)
         if phase == .resting {
             contentAfterWake = content
+            let persons = Self.isThePersons(from) && setsTitle
+            let wrote = !(files.count > 0 && text == Self.filesOnlyText(files.count))
+            textAfterWake = persons && wrote ? text : nil
+            // (Review) Their files come back too if it can't wake (they stay on disk until the chat closes).
+            filesAfterWake = persons ? files : []
             wake()
             return true
         }
@@ -1631,6 +1709,7 @@ final class AgentPaneChat {
         // (Review) A `done` from a turn whose end was never told (its background work outlived it) isn't this turn's.
         resolvesWhenTurnEnds = false
         stopAskedThisTurn = false
+        turnTookOverHold = holdBeforeMessage != .none
         holdBeforeMessage = .none
         setPhase(.running)
         turnStartedAt = Date()
@@ -1833,8 +1912,17 @@ final class AgentPaneChat {
         guard phase == .running else { return }
         finishActivity()
         settleTurnTools(failed: reason != .endTurn)
+        // (PR agent commands) A command that showed nothing ("/compact") still says it ran, with what changed.
+        let command = commandTurn
+        let silent = command.map { command in !entries.contains(where: { $0.id > command.entry && Self.showsOutput($0) }) } ?? false
         switch reason {
-        case .endTurn: AgentPaneSignInMemory.set(choice.kind, needsSignIn: false)   // It answered, so it's signed in.
+        case .endTurn:
+            AgentPaneSignInMemory.set(choice.kind, needsSignIn: false)   // It answered, so it's signed in.
+            if let command, silent {
+                appendEntry(.notice(text: Self.commandRanLine(agent: choice.displayName, command: command.name,
+                                                              contextBefore: command.contextBefore, contextAfter: usage.contextUsed,
+                                                              contextSize: usage.contextSize), isProblem: false))
+            }
         case .cancelled: appendEntry(.notice(text: "Stopped.", isProblem: false))
         case .refusal: appendEntry(.notice(text: "The agent declined.", isProblem: true))
         case .maxTokens, .maxTurnRequests: appendEntry(.notice(text: "The agent hit its limit for one turn.", isProblem: true))
@@ -1847,7 +1935,56 @@ final class AgentPaneChat {
         }
         // (A person's Stop doesn't take the message back: the agent has it.)
         settleMessage(arrived: reason == .endTurn || reason == .cancelled)
+        // (Review) Only this turn's end, and only when it ended well, is kept from the coordinator.
+        let quiet = command.map { $0.housekeeping || silent } ?? false
+        endsQuietCommandTurn = quiet && outcome == .finished && !turnTookOverHold
         endTurn(outcome: outcome)
+    }
+
+    /// (PR agent commands) The slash command `text` runs, when it is one: "/name" (with or without arguments) for a name
+    /// the agent listed, or a lone "/word" (an agent may run commands it doesn't list). Nil for anything else ("/ path"
+    /// or "/usr/bin is…" aren't commands).
+    static func commandName(_ text: String, among commands: [AgentChatCommand]) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") else { return nil }
+        let word = trimmed.dropFirst().prefix { !$0.isWhitespace }
+        guard !word.isEmpty, !word.contains("/") else { return nil }
+        let name = String(word)
+        if commands.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) { return name }
+        return trimmed.count == word.count + 1 ? name : nil
+    }
+
+    /// (PR agent commands, review) Commands that look after the chat itself, not the work: they never name the chat or
+    /// reopen a resolved thread, and the coordinator doesn't hear of them. Any other command ("/review the login page",
+    /// a skill such as "/fix-issue 42") is work like any message, unless it showed nothing.
+    static let housekeepingCommands: Set<String> = [
+        "compact", "clear", "context", "cost", "usage", "model", "models", "help", "status", "mcp", "permissions",
+        "config", "settings", "doctor", "export", "version", "theme", "vim", "keybindings", "memory", "agents", "hooks",
+        "login", "logout", "resume", "rewind", "statusline", "terminal-setup", "privacy-settings", "release-notes",
+        "upgrade", "effort", "fast", "skills", "tools", "sessions", "new", "share", "unshare",
+    ]
+    static func isHousekeepingCommand(_ name: String) -> Bool { housekeepingCommands.contains(name.lowercased()) }
+
+    /// A row that shows something the agent did or said (not the person's message, not Aere's own line).
+    private static func showsOutput(_ entry: AgentPaneEntry) -> Bool {
+        switch entry.kind {
+        case .agent, .activity, .card: return true
+        case .user, .notice: return false
+        }
+    }
+
+    /// (PR agent commands) The line after a command that showed nothing: "OpenCode ran /compact." plus the context it
+    /// left when the agent reported it ("Context: 40k → 12k of 1M tokens.").
+    static func commandRanLine(agent: String, command: String, contextBefore: Int?, contextAfter: Int?, contextSize: Int?) -> String {
+        var line = "\(agent) ran /\(command)."
+        guard let after = contextAfter else { return line }
+        let size = contextSize.map { " of \(AgentInkwell.count($0))" } ?? ""
+        if let before = contextBefore, before != after {
+            line += " Context: \(AgentInkwell.count(before)) → \(AgentInkwell.count(after))\(size) tokens."
+        } else if contextBefore == nil {
+            line += " Context: \(AgentInkwell.count(after))\(size) tokens."
+        }
+        return line
     }
 
     /// (Coordinator inbox) How a turn ended, for the coordinator's card and note.
@@ -1904,7 +2041,10 @@ final class AgentPaneChat {
         if !isSetAside, let agentSessionID, let last = AgentPaneLastChat.load(), last.sessionID == agentSessionID { AgentPaneLastChat.save(last) }
         if phase == .running { setPhase(.ready) }
         ProjectCoordinator.persist(self)
+        lastEndedTurnWasQuietCommand = endsQuietCommandTurn
+        commandTurn = nil
         if !waitsForBackground { ProjectInbox.turnEnded(self, outcome: outcome) }
+        endsQuietCommandTurn = false
     }
 
     /// The agent said what it still does outside a prompt.
@@ -2372,7 +2512,7 @@ final class AgentPaneChat {
             }
             fail(why)
             if wasInTurn { ProjectInbox.turnEnded(self, outcome: .failed(why)) }
-            shutDownAgent()
+            shutDownAgent(keepsFiles: true)
         }
     }
 
@@ -2957,8 +3097,9 @@ final class AgentPaneChat {
         contentAfterWake = nil
         setStartingNote(nil)
         appendEntry(.notice(text: text, isProblem: true))
+        // (PR agent commands) The message that was to wake it never went: back in the box (`fail`).
         fail(text)
-        shutDownAgent()
+        shutDownAgent(keepsFiles: true)
     }
 
     private func fail(_ reason: String) {
@@ -2966,6 +3107,14 @@ final class AgentPaneChat {
         turnStartedAt = nil
         if showsSavedEntries { settleRestoredArtifacts() }
         settleArtifactCards()
+        if let words = textAfterWake { keepUnsent([words]) }
+        // (Review) Their files too: back with the box's files (on disk until the chat closes).
+        if !filesAfterWake.isEmpty {
+            attachments.giveBack(filesAfterWake)
+            if textAfterWake == nil { keepUnsent([]) }
+        }
+        textAfterWake = nil
+        filesAfterWake = []
         contentAfterWake = nil
         startsWhenWoken = false
         dropQueuedMessages()
@@ -2985,6 +3134,13 @@ final class AgentPaneChat {
     /// (Playtest) A chat that can't go on drops the messages waiting for it (from the coordinator or a hand-off) and says so,
     /// so nothing (the coordinator's tools included) counts them as still on their way.
     private func dropQueuedMessages() {
+        // (PR agent commands) The person's own (a first message, a hand-off note they sent) go back in the box; only the
+        // others' are dropped with a line.
+        let persons = queuedMessages.filter { Self.isThePersons($0.from) && $0.forward == nil }
+        if !persons.isEmpty {
+            keepUnsent(persons.map(\.text))
+            queuedMessages.removeAll { Self.isThePersons($0.from) && $0.forward == nil }
+        }
         guard !queuedMessages.isEmpty else { return }
         let count = queuedMessages.count
         let first = queuedMessages.first?.from
@@ -3028,13 +3184,15 @@ final class AgentPaneChat {
     }
 
     /// Stops the process, revokes the key, closes the session (the transcript and phase stay).
-    private func shutDownAgent() {
+    /// (Review) `keepsFiles`: a start or wake that failed keeps the files in the box (the person's, to send again); they
+    /// go when the chat closes.
+    private func shutDownAgent(keepsFiles: Bool = false) {
         endBackgroundHold()
         holdBeforeMessage = .none
         backgroundTasks = 0
         agentInTurn = false
         revealAll()
-        attachments.removeAll()
+        if !keepsFiles { attachments.removeAll() }
         releaseSlot()
         cancelRest()
         clientGeneration += 1

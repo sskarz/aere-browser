@@ -9,7 +9,7 @@ extension AgentBridgeE2ETests {
     private func tokens(_ text: String) -> Int { Int((Double(text.utf8.count) / 3.5).rounded(.up)) }
 
     /// The untrusted blocks of a text: (nonce, body) each, checking each block closes with its own nonce.
-    private func untrustedBlocks(_ text: String, file: StaticString = #filePath, line: UInt = #line) -> [(nonce: String, body: String)] {
+    func untrustedBlocks(_ text: String, file: StaticString = #filePath, line: UInt = #line) -> [(nonce: String, body: String)] {
         var blocks: [(String, String)] = []
         let pattern = try! NSRegularExpression(pattern: #"<untrusted nonce="([0-9a-f]{16})">\n"#)
         for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
@@ -49,36 +49,18 @@ extension AgentBridgeE2ETests {
 
         let list = try required(await client.request("tools/list")?["result"] as? [String: Any])
         let tools = try XCTUnwrap(list["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.compactMap { $0["name"] as? String }, AgentMCPTools.all.map(\.rawValue))
+        // (2026-12-17, PR 2) Two listed browser tools, like Ardia's; the 21 one-command tools still answer, unlisted.
+        XCTAssertEqual(tools.compactMap { $0["name"] as? String }, AgentMCPTools.listedNames)
         for tool in tools {
             let name = tool["name"] as! String
             let annotations = try XCTUnwrap(tool["annotations"] as? [String: Any], name)
-            let readOnly = AgentTool(rawValue: name)!.isReadOnly
-            XCTAssertEqual(annotations["readOnlyHint"] as? Bool, readOnly, name)
-            XCTAssertEqual(annotations["destructiveHint"] as? Bool, !readOnly, name)
             XCTAssertEqual(annotations["openWorldHint"] as? Bool, true, name)
             XCTAssertFalse((tool["description"] as? String ?? "").contains("\n"), "one line: \(name)")
         }
-        let core = tools.filter { AgentMCPTools.core.map(\.rawValue).contains($0["name"] as! String) }
-        let coreSize = AgentMCPTools.estimatedTokens(core)
-        let allSize = AgentMCPTools.estimatedTokens(tools)
-        print("AGENT-METRIC bridge.tools core=12 bytes=\(coreSize.bytes) tokens=\(coreSize.tokens)")
-        print("AGENT-METRIC bridge.tools all=\(tools.count) bytes=\(allSize.bytes) tokens=\(allSize.tokens)")
-        XCTAssertEqual(tools.count, 21)
-        XCTAssertLessThanOrEqual(coreSize.tokens, 1500)
-        XCTAssertLessThanOrEqual(allSize.tokens, 2300)
-        // (2026-12-12) The three user-context tools add ≈ 220 tokens; they are read-only.
-        let user = tools.filter { AgentMCPTools.user.map(\.rawValue).contains($0["name"] as! String) }
-        XCTAssertEqual(user.count, 3)
-        XCTAssertLessThanOrEqual(AgentMCPTools.estimatedTokens(user).tokens, 300)
-        for tool in AgentMCPTools.user { XCTAssertTrue(tool.isReadOnly, tool.rawValue) }
-        // Property names are AgentStep's keys (plus inline).
-        let keys: Set<String> = ["tab", "ref", "url", "text", "submit", "fields", "values", "key", "direction", "amount", "wait",
-                                 "timeout", "query", "mode", "boxes", "since", "js", "newTab", "steps", "inline", "limit"]
-        for tool in tools {
-            let properties = ((tool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any]) ?? [:]
-            XCTAssertTrue(Set(properties.keys).isSubset(of: keys), "\(tool["name"]!): \(properties.keys)")
-        }
+        let size = AgentMCPTools.estimatedTokens(tools)
+        print("AGENT-METRIC bridge.tools listed=\(tools.count) bytes=\(size.bytes) tokens=\(size.tokens)")
+        XCTAssertLessThanOrEqual(size.tokens + tokens(instructions), 650, "the two tools and the instructions")
+        // The old names keep working (hidden aliases): the call tests below use them.
 
         let ping = await client.request("ping")
         XCTAssertNotNil(ping?["result"] as? [String: Any])

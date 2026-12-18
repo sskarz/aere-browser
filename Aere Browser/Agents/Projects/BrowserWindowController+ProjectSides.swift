@@ -20,10 +20,13 @@ extension BrowserWindowController {
 
     /// (PR 3) The project the current Space's Agents side has open (nil: none, or it was removed). (Agent experience PR A)
     /// An archived one stays open, readable, with "Archived · Unarchive" and its composer off.
-    var openProject: AereProject? {
+    var openProject: AereProject? { openProject(in: currentSpace) }
+
+    /// (2026-12-17) The project `space`'s Agents side has open (the next Space's sidebar preview asks for its own).
+    func openProject(in space: Space) -> AereProject? {
         guard !isIncognito, AereSettings.shared.agentsEnabled,
-              let project = AereProjects.project(AereProjects.openProject(in: currentSpace.id)),
-              project.profileID == currentSpace.profileID else { return nil }
+              let project = AereProjects.project(AereProjects.openProject(in: space.id)),
+              project.profileID == space.profileID else { return nil }
         return project
     }
 
@@ -99,6 +102,14 @@ extension BrowserWindowController {
                 self.setProjectSide(.agents)
             }
         }
+    }
+
+    /// (2026-12-17, no pop-in) A Space slide has landed and nothing goes on to show a tab: the project's page comes up in
+    /// the landing frame, not a turn later (one frame of the Space's selected tab in between).
+    func showProjectPageNow() {
+        guard projectSide == .agents, openProject != nil, !isShowingAgentChat else { return }
+        projectPageRequests += 1  // what `showProjectPageSoon` queued is done here
+        setProjectSide(.agents)
     }
 
     /// (2026-12-16) A chat came on screen on the Agents side: the sidebar's selection follows it. A plain chat (or another

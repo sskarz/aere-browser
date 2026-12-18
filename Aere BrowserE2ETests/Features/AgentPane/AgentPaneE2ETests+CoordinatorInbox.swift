@@ -40,6 +40,162 @@ extension AgentPaneE2ETests {
         return started.chat
     }
 
+    /// (PR agent commands) A slash command the person types in a thread ("/compact") is theirs: the coordinator gets no
+    /// note (and isn't woken), and the thread keeps its name. The note about the thread's first turn says the person
+    /// started it, so the coordinator never takes it for one of its own.
+    func testASlashCommandInAThreadDoesNotReachTheCoordinator() async throws {
+        let rig = paneRig()
+        rig.launcher.commandsByKind[.claude] = [AgentChatCommand(name: "compact", description: "Shorten the conversation")]
+        rig.launcher.silentCommands = ["compact"]
+        let (controller, _, space) = try inboxProject("command-site")
+        controller.openProjectPage(space.id)
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: space.id)?.phase == .ready }
+        let thread = try await startPersonThread(controller, space.id, task: "Tidy the README")
+        _ = await waitUntil(timeout: 8) { thread.phase == .ready && thread.entries.count >= 2 }
+        _ = await waitUntil(timeout: 3) { !ProjectInbox.waitingNotes(in: space.id).isEmpty }
+        let before = ProjectInbox.waitingNotes(in: space.id)
+        XCTAssertEqual(before.count, 1, "\(before)")
+        XCTAssertTrue(before.last?.hasSuffix("(The person started this thread, not you.)") == true, "\(before)")
+        let title = thread.title
+
+        XCTAssertTrue(thread.send("/compact", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) {
+            thread.phase == .ready && thread.entries.contains { if case .notice(let text, _) = $0.kind { text.contains("ran /compact") } else { false } }
+        }
+        XCTAssertTrue(thread.lastEndedTurnWasQuietCommand)
+        // The note (if any) is added in the same call that adds the line, so there is nothing to wait for.
+        XCTAssertEqual(ProjectInbox.waitingNotes(in: space.id), before, "nothing new for the coordinator")
+        XCTAssertEqual(thread.title, title, "a command doesn't rename the thread")
+    }
+
+    /// (Review) A command with work in it ("/review the login page") is the thread's work: the coordinator hears how it
+    /// went. Only that one turn is the command's: the next is reported again.
+    func testAThreadCommandWithWorkInItStillReachesTheCoordinator() async throws {
+        let rig = paneRig()
+        rig.launcher.commandsByKind[.claude] = [AgentChatCommand(name: "compact", description: "Shorten the conversation"),
+                                                AgentChatCommand(name: "review", description: "Review a change", hint: "what to review")]
+        rig.launcher.silentCommands = ["compact"]
+        let (controller, _, space) = try inboxProject("command-work-site")
+        controller.openProjectPage(space.id)
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: space.id)?.phase == .ready }
+        let thread = try await startPersonThread(controller, space.id, task: "Tidy the README")
+        _ = await waitUntil(timeout: 8) { thread.phase == .ready && thread.entries.count >= 2 }
+        _ = await waitUntil(timeout: 3) { !ProjectInbox.waitingNotes(in: space.id).isEmpty }
+        let first = ProjectInbox.waitingNotes(in: space.id)
+
+        XCTAssertTrue(thread.send("/compact", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) {
+            thread.phase == .ready && thread.entries.contains { if case .notice(let text, _) = $0.kind { text.contains("ran /compact") } else { false } }
+        }
+        XCTAssertEqual(ProjectInbox.waitingNotes(in: space.id), first)
+
+        XCTAssertTrue(thread.send("/review the login page", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { thread.phase == .ready && ProjectInbox.waitingNotes(in: space.id) != first }
+        XCTAssertFalse(thread.lastEndedTurnWasQuietCommand)
+        XCTAssertNotEqual(ProjectInbox.waitingNotes(in: space.id), first, "the coordinator hears about the review")
+    }
+
+    /// (Second review) A coordinator whose wake fails twice, with Try again between: it reopens from its own record each
+    /// time (one coordinator record, its key kept), and only the newest "Your message wasn't sent" has Try again: the
+    /// older one, among its saved rows, doesn't.
+    func testACoordinatorTriedAgainTwiceKeepsOneRecordAndOneTryAgain() async throws {
+        let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
+        let (controller, window, space) = try inboxProject("retry-site")
+        let first = try await paneCoordinator(controller, space.id, message: "Plan it")
+        let panes = controller.agentPaneController
+        XCTAssertTrue(panes.chat === first, "the project page shows its coordinator")
+        _ = await waitUntil(timeout: 5) { first.phase == .ready && !first.isBusy }
+        let key = first.projectKey
+
+        func failWake(_ chat: AgentPaneChat, _ text: String) async {
+            _ = await waitUntil(timeout: 5) { chat.phase == .ready && !chat.isBusy }
+            XCTAssertTrue(chat.rest())
+            rig.launcher.startErrorsByKind[.claude] = .timedOut("session/load")
+            XCTAssertTrue(chat.send(text, context: [], contextNames: nil))
+            _ = await waitUntil(timeout: 5) { chat.hasFailed }
+            rig.launcher.startErrorsByKind = [:]
+        }
+        func unsentLines(_ chat: AgentPaneChat) -> [Int] {
+            chat.entries.filter { if case .notice(AgentPaneChat.unsentNotice, _) = $0.kind { true } else { false } }.map(\.id)
+        }
+
+        await failWake(first, "Start the tests")
+        panes.retryFailedChat()
+        _ = await waitUntil(timeout: 8) { panes.chat !== first && panes.chat?.phase == .ready && panes.chat?.isBusy == false }
+        let second = try XCTUnwrap(panes.chat)
+        XCTAssertTrue(second.isCoordinator)
+        XCTAssertEqual(second.projectKey, key, "the same coordinator")
+        XCTAssertEqual(ProjectChatStore.records(in: space.id).filter { $0.role == .coordinator }.count, 1, "no second record")
+        XCTAssertEqual(unsentLines(second).count, 1, "the saved line is there")
+        XCTAssertNil(second.retryNoticeID, "a saved line never has Try again")
+
+        await failWake(second, "Start the tests again")
+        let lines = unsentLines(second)
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertEqual(second.retryNoticeID, lines.last)
+        window.layoutIfNeeded()
+        let newest = try paneFind("aere.agentPane.notice.\(lines[1]).tryAgain", in: window)
+        XCTAssertFalse(newest.isHiddenOrHasHiddenAncestor)
+        let older = driver.findView(identifier: "aere.agentPane.notice.\(lines[0]).tryAgain", in: window)
+        XCTAssertTrue(older == nil || older!.isHiddenOrHasHiddenAncestor, "the older line has no link")
+    }
+
+    /// (Second review) A quiet command sent while the thread's background work was still to be told doesn't swallow it:
+    /// the command's turn takes that work over, so its end is told.
+    func testAQuietCommandDoesNotSwallowWorkWaitingInTheBackground() async throws {
+        let rig = paneRig()
+        rig.launcher.commandsByKind[.claude] = [AgentChatCommand(name: "compact", description: "Shorten the conversation")]
+        rig.launcher.silentCommands = ["compact"]
+        let (controller, _, space) = try inboxProject("background-command-site")
+        let settle = AgentPaneChat.backgroundSettle
+        defer { AgentPaneChat.backgroundSettle = settle }
+        AgentPaneChat.backgroundSettle = .seconds(60)  // the hold stays until the command comes
+        _ = try await paneCoordinator(controller, space.id, message: "Plan it")
+        func notes() -> [String] { ProjectInbox.waitingNotes(in: space.id) }
+        let thread = try await startPersonThread(controller, space.id, task: "[slow] Run the tests")
+        _ = await waitUntil(timeout: 8) { thread.phase == .running && thread.entries.count >= 2 }
+        let client = try XCTUnwrap(rig.launcher.clients.last)
+        client.emitForTests(.background(tasks: 1, inTurn: true))
+        _ = await waitUntil(timeout: 3) { thread.backgroundTasks == 1 }
+        client.endSlowTurn()
+        _ = await waitUntil(timeout: 8) { thread.phase == .ready && thread.isWorkingInBackground }
+        client.emitForTests(.background(tasks: 0, inTurn: false))
+        _ = await waitUntil(timeout: 3) { thread.backgroundTasks == 0 }
+        XCTAssertTrue(thread.isWorkingInBackground, "its end isn't told yet")
+        XCTAssertEqual(notes(), [])
+
+        XCTAssertTrue(thread.send("/compact", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) {
+            thread.phase == .ready && thread.entries.contains { if case .notice(let text, _) = $0.kind { text.contains("ran /compact") } else { false } }
+        }
+        XCTAssertFalse(thread.lastEndedTurnWasQuietCommand, "it carried the background work's end")
+        _ = await waitUntil(timeout: 5) { !notes().isEmpty }
+        XCTAssertEqual(notes().count, 1, "the coordinator hears that the thread is done: \(notes())")
+    }
+
+    /// (Review) A thread the person started from the coordinator's plan says so (not "the person started it, not you"),
+    /// and `list_threads` too, and it is kept with the thread.
+    func testAThreadFromThePlanSaysSo() async throws {
+        let rig = paneRig()
+        _ = rig
+        let (controller, _, space) = try inboxProject("plan-origin-site")
+        controller.openProjectPage(space.id)
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: space.id)?.phase == .ready }
+        let result = await ProjectMCPTools.startThread(.claude, task: "Write the docs", in: space.id, byCoordinator: nil, fromPlan: true,
+                                                       owner: controller.agentPaneController)
+        guard case .success(let started) = result else { return XCTFail("\(result)") }
+        let thread = started.chat
+        XCTAssertEqual(thread.threadOrigin, .plan)
+        XCTAssertFalse(thread.startedByCoordinator)
+        _ = await waitUntil(timeout: 8) { thread.phase == .ready && !ProjectInbox.waitingNotes(in: space.id).isEmpty }
+        XCTAssertTrue(ProjectInbox.waitingNotes(in: space.id).last?.hasSuffix("(The person started this thread from your plan.)") == true,
+                      "\(ProjectInbox.waitingNotes(in: space.id))")
+        XCTAssertTrue(ProjectMCPTools.listThreads(in: space.id).contains("started by the person from your plan"))
+        ProjectCoordinator.saveNow(thread)
+        XCTAssertEqual(ProjectChatStore.record(thread.projectKey)?.origin, .plan, "kept with the thread")
+    }
+
     func testCardsWaitForTheCoordinatorAndThreadsThatEndSilentlyGetACard() async throws {
         let rig = paneRig()
         let (controller, _, space) = try inboxProject("inbox-site")

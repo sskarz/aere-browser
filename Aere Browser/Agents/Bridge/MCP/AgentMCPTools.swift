@@ -9,6 +9,10 @@
 //  user-context tools browser, page and history: the agent looks up what the user has open, reads or visited instead
 //  of the Agent pane sending it with a message. Budget (docs): the 12 ≤ 1,500 tokens, all 21 ≤ 2,300 (they measured
 //  ≈ 1,808), tokens estimated as compact JSON bytes / 3.5.
+//  (2026-12-17, lean agent tools PR 2) `tools/list` offers only two browser tools, like Ardia's: `browser_script` (a
+//  script whose `aere.*` calls are the commands, run by `aere script`) and `browser_act` (one command in the command
+//  line's grammar, parsed by `AgentBridgeCLI.parse`, so MCP and the CLI can't drift apart). The 21 tools above are no
+//  longer listed but still answer `tools/call` for one release (hidden aliases), so chats started before keep working.
 //
 
 import Foundation
@@ -19,6 +23,108 @@ nonisolated enum AgentMCPTools {
     /// (2026-12-12) The user's own context.
     static let user: [AgentTool] = [.browser, .page, .history]
     static var all: [AgentTool] { core + extra + user }
+
+    static let scriptTool = "browser_script"
+    static let actTool = "browser_act"
+    /// What `tools/list` offers (the 21 above answer `tools/call` too, unlisted).
+    static let listedNames = [scriptTool, actTool]
+    /// `browser_script`'s time limit, seconds: under Codex's default 60 s MCP tool timeout (the helper's own default,
+    /// from a shell, is 90).
+    static let scriptTimeout: Double = 50
+    static let maxScriptTimeout: Double = 600
+
+    /// The two listed browser tools.
+    static func definitions() -> [[String: Any]] {
+        [
+            [
+                "name": scriptTool,
+                "description": "Run JavaScript whose aere.* calls are Aere's commands, in order, in your browser session: "
+                    + "aere.navigate(url), aere.read(), aere.click(ref), aere.type(ref, text, {submit: true}), "
+                    + "aere.fill({ref: value}), aere.find(words), aere.wait(\"text\", \"Done\"), … Calls return text and "
+                    + "throw on failure. Only what you print() or return comes back, so filter page text in the script.",
+                "inputSchema": ["type": "object",
+                                "properties": ["code": string, "timeout": ["type": "number", "description": "seconds, default 50"]] as [String: Any],
+                                "required": ["code"]] as [String: Any],
+                "annotations": ["readOnlyHint": false, "destructiveHint": true, "openWorldHint": true],
+            ],
+            [
+                "name": actTool,
+                "description": "Run one Aere command: navigate, read, find, click, type, fill, select, key, scroll, wait, "
+                    + "tabs, screenshot, console, network, inspect, handoff, browser, page, history; help lists their arguments.",
+                "inputSchema": ["type": "object",
+                                "properties": ["command": ["type": "string", "description": "e.g. click"],
+                                               "args": ["type": "array", "items": string, "description": "e.g. [\"b7\"]"] as [String: Any],
+                                               "tab": string, "inline": bool] as [String: Any],
+                                "required": ["command"]] as [String: Any],
+                "annotations": ["readOnlyHint": false, "destructiveHint": true, "openWorldHint": true],
+            ],
+        ]
+    }
+
+    /// `browser_act`'s arguments as a command line: `command` (a word, or a whole line when `args` is missing) and its
+    /// `args`, with `tab` as `--tab=` before them. Throws `invalidArguments`.
+    static func actArgv(_ arguments: [String: Any]) throws -> [String] {
+        guard let command = (arguments["command"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !command.isEmpty else {
+            throw AgentError(code: .invalidArguments, message: "browser_act needs a command, e.g. {\"command\":\"click\",\"args\":[\"b7\"]}.",
+                             nextStep: "Call browser_act with command \"help\" for the list.")
+        }
+        var words: [String]
+        if let raw = arguments["args"] {
+            guard let list = raw as? [Any] else {
+                throw AgentError(code: .invalidArguments, message: "browser_act: args is a list of strings.", nextStep: nil)
+            }
+            words = [command]
+            for item in list {
+                switch item {
+                case let text as String: words.append(text)
+                case let number as NSNumber where CFGetTypeID(number as CFTypeRef) != CFBooleanGetTypeID(): words.append(number.stringValue)
+                default: throw AgentError(code: .invalidArguments, message: "browser_act: args is a list of strings.", nextStep: nil)
+                }
+            }
+        } else {
+            words = try commandWords(command)
+        }
+        if let tab = arguments["tab"] as? String, !tab.isEmpty { words.insert("--tab=" + tab, at: 1) }
+        return words
+    }
+
+    /// A command line split into words: spaces separate, "…" and '…' quote, a backslash escapes the next character
+    /// (outside single quotes).
+    static func commandWords(_ line: String) throws -> [String] {
+        var words: [String] = []
+        var current = ""
+        var inWord = false
+        var quote: Character?
+        var escaped = false
+        for character in line {
+            if escaped {
+                current.append(character)
+                escaped = false
+                inWord = true
+            } else if character == "\\", quote != "'" {
+                escaped = true
+                inWord = true
+            } else if let open = quote {
+                if character == open { quote = nil } else { current.append(character) }
+            } else if character == "\"" || character == "'" {
+                quote = character
+                inWord = true
+            } else if character.isWhitespace {
+                if inWord { words.append(current) }
+                current = ""
+                inWord = false
+            } else {
+                current.append(character)
+                inWord = true
+            }
+        }
+        guard quote == nil, !escaped else {
+            throw AgentError(code: .invalidArguments, message: "browser_act: the command has an unclosed quote.",
+                             nextStep: "Pass the arguments as args, a list of strings.")
+        }
+        if inWord { words.append(current) }
+        return words
+    }
 
     private static let string: [String: Any] = ["type": "string"]
     private static let bool: [String: Any] = ["type": "boolean"]
@@ -93,7 +199,8 @@ nonisolated enum AgentMCPTools {
         ]
     }
 
-    static func definitions(_ tools: [AgentTool] = all) -> [[String: Any]] { tools.map(definition) }
+    /// The old one-tool-per-command definitions (no longer listed; tests and the permission card's words use them).
+    static func definitions(_ tools: [AgentTool]) -> [[String: Any]] { tools.map(definition) }
 
     /// Compact JSON bytes / 3.5, rounded up (the budget's estimate).
     static func estimatedTokens(_ object: Any) -> (bytes: Int, tokens: Int) {
