@@ -181,17 +181,19 @@ enum ProjectMemoryTool {
     }()
 
     /// What the person wrote themselves in the project's chats (open and saved), for checking a rule's quote.
+    /// (Nightly SEC-G3) Only what they typed: text they pasted (a "Pasted text" chip, `AgentPaneEntry.typed`) and files
+    /// are not their words.
     static func personTexts(in space: UUID) -> [String] {
         var texts: [String] = []
         for chat in ProjectSpaces.allChats where chat.projectSpaceID == space {
             for entry in chat.entries {
                 guard case .user(let text, _) = entry.kind, entry.from == nil || entry.from == AgentPaneChat.forwardedSource else { continue }
-                texts.append(text)
+                texts.append(entry.typed ?? text)
             }
         }
         for record in ProjectChatStore.records(in: space) {
             for entry in record.entries where entry.type == "user" && (entry.from == nil || entry.from == AgentPaneChat.forwardedSource) {
-                texts.append(entry.text)
+                texts.append(entry.typed ?? entry.text)
             }
         }
         return texts.map(ProjectMemoryStore.normalizedQuote)

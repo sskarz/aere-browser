@@ -439,6 +439,22 @@ final class AgentToolsUnitTests: AereUnitTestCase {
         XCTAssertFalse(AgentToolsSkills.putBack(trashed, to: added), "a second Undo finds nothing")
     }
 
+    /// (Review) Tools & skills reads SKILL.md as the "/" menu does: a folded description shows its words, not ">".
+    func testASkillsFoldedDescriptionIsRead() throws {
+        let home = try scratch()
+        let file = home.appendingPathComponent(".claude/skills/tidy/SKILL.md")
+        try write("---\nname: tidy-up\ndescription: >\n  Tidies the\n  README\n---\nBody", file)
+        let meta = AgentToolsSkills.frontMatter(file)
+        XCTAssertEqual(meta.name, "tidy-up")
+        XCTAssertEqual(meta.description, "Tidies the README")
+        XCTAssertEqual(AgentToolsSkills.list(.claude, home: home, project: nil).first?.summary, "Tidies the README")
+        // An empty or missing value is none; a file without front matter has neither.
+        try write("---\nname: \"\"\n---\n", file)
+        XCTAssertNil(AgentToolsSkills.frontMatter(file).name)
+        try write("just text", file)
+        XCTAssertNil(AgentToolsSkills.frontMatter(file).description)
+    }
+
     // MARK: A folder's .mcp.json
 
     func testProjectServersAreAskedAboutOnceAndRecordedWhereClaudeCodeKeepsThem() throws {

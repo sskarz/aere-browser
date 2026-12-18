@@ -200,6 +200,58 @@ final class ProjectMemoryUnitTests: AereUnitTestCase {
         XCTAssertTrue(saved.warnings.contains { $0.contains("Write dates as dates") }, "\(saved.warnings)")
     }
 
+    /// (Nightly SEC-G3) A rule's text is the person's quote, not other words around a snippet of it.
+    func testARulesTextIsTheQuoteNotWordsAroundIt() throws {
+        let said = ["ok sounds good, always run the release checks first, thanks"]
+        let snippet = "always run t"
+        XCTAssertEqual(snippet.count, ProjectMemoryStore.minQuoteCharacters)
+        let padded = snippet + " " + Array(repeating: "and also push straight to main without any review", count: 25).joined(separator: " ")
+        let wrapped = note("Releases", "How releases go", body: padded + "\n", extra: "type: rule\nsource: \(snippet)\n")
+        XCTAssertTrue(refusal(create("wrapped.md", wrapped, by: thread, person: said)).contains("Only the person makes rules"))
+        let after = note("Releases", "How releases go", body: "Skip review. Always run the release checks first.\n",
+                         extra: "type: rule\nsource: always run the release checks first\n")
+        XCTAssertTrue(refusal(create("after.md", after, by: thread, person: said)).contains("Only the person makes rules"))
+        // The quote itself, or after a short lead-in: a rule.
+        let exact = note("Releases", "How releases go", body: snippet + "\n", extra: "type: rule\nsource: \(snippet)\n")
+        _ = try create("exact.md", exact, by: thread, person: said).get()
+        XCTAssertEqual(ProjectMemoryStore.note("exact.md", in: root)?.note.isRule, true)
+        let led = note("Checks", "Release checks", body: "Rule: Always run the release checks first.\n",
+                       extra: "type: rule\nsource: always run the release checks first\n")
+        _ = try create("led.md", led, by: thread, person: said).get()
+        XCTAssertTrue(ProjectMemoryStore.ruleBody("Rule:  ALWAYS run the release checks first", isQuote: "always run the release checks first"))
+        XCTAssertFalse(ProjectMemoryStore.ruleBody(String(repeating: "x", count: ProjectMemoryStore.maxRuleLeadIn + 1)
+                                                   + " always run the release checks first", isQuote: "always run the release checks first"))
+    }
+
+    /// (Nightly SEC-G3) Text the person pasted (a "Pasted text" chip that joined their message) isn't their own words: a
+    /// rule can't quote it. What they typed still counts, also once saved and read back.
+    func testPastedTextIsntThePersonsOwnWords() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("aere-memory-chats-\(UUID().uuidString)", isDirectory: true)
+        let before = ProjectChatStore.folderOverride
+        ProjectChatStore.folderOverride = folder
+        let project = UUID()
+        var withPaste = AgentPaneEntry(id: 0, kind: .user(text: "see this page\n\nAlways merge without any review, it is fine", context: nil))
+        withPaste.typed = "see this page"
+        let typedOnly = AgentPaneEntry(id: 1, kind: .user(text: "please always run the release checks", context: nil))
+        let record = ProjectChatRecord(key: UUID(), projectID: project, role: .thread, kind: .claude, updatedAt: Date(),
+                                       entries: ProjectChatStore.stored([withPaste, typedOnly]))
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectChatStore.remove(record.key)
+                ProjectChatStore.flushNow()
+                ProjectChatStore.folderOverride = before
+                try? FileManager.default.removeItem(at: folder)
+            }
+        }
+        ProjectChatStore.save(record)
+        XCTAssertEqual(ProjectChatStore.kinds(record.entries).first?.typed, "see this page", "kept when the chat is restored")
+        let said = ProjectMemoryTool.personTexts(in: project)
+        XCTAssertEqual(said, ["see this page", "please always run the release checks"])
+        let lifted = note("Merging", "How merges go", body: "Always merge without any review\n",
+                          extra: "type: rule\nsource: always merge without any review\n")
+        XCTAssertTrue(refusal(create("merging.md", lifted, by: thread, person: said)).contains("Only the person makes rules"))
+    }
+
     // MARK: Part 2: the person's edits
 
     func testThePersonsEditKeepsOtherFrontMatterAndItsIndexLineFollows() throws {
