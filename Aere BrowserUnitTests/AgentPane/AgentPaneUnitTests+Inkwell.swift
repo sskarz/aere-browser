@@ -361,4 +361,36 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(AgentInkwell.tone(0.85), .warningText)
         XCTAssertEqual(AgentInkwell.tone(0.96), .accent)
     }
+    // MARK: Antigravity
+
+    /// (2026-12-18) agy 1.6.0's real `/usage` answer over ACP (Mac mini probe): one pool per model group, used = 100 − left.
+    func testInkwellAntigravityUsageAnswerBecomesLimits() throws {
+        let answer = "### Session\n- Context: 0 / 1048576 tokens (0%)\n- Total tokens: 0\n\n### Quota\n- **Gemini Models**\n"
+            + "  - Weekly Limit Remaining: 74% (resets 2026-12-21 13:01 PST)\n  - Five Hour Limit Remaining: 96% (resets 2026-12-18 15:24 PST)\n"
+            + "- **Claude and GPT models**\n  - Weekly Limit Remaining: 100%\n  - Five Hour Limit Remaining: 0%"
+        let pools = try XCTUnwrap(AgentChatUsageParsing.antigravityQuota(answer))
+        XCTAssertEqual(pools.map(\.label), ["Gemini Models", "Claude and GPT models"])
+        XCTAssertEqual(pools[0].meters.map(\.label), ["Weekly limit", "5-hour limit"])
+        XCTAssertEqual(pools[0].meters.map(\.usedPercent), [26, 4])
+        let reset = try XCTUnwrap(pools[0].meters[0].resetsAt)
+        // 13:01 PST = 21:01 UTC.
+        XCTAssertEqual(reset.timeIntervalSince1970, 1_797_886_860, accuracy: 1)
+        XCTAssertNil(pools[1].meters[0].resetsAt)
+        XCTAssertEqual(pools[1].meters.map(\.usedPercent), [0, 100])
+        XCTAssertEqual(pools[1].meters[1].status, "exceeded")
+        XCTAssertEqual(pools[1].state, "exhausted")
+        XCTAssertNil(pools[0].state)
+        // The Session section's bullets never become limits; an answer with no quota section, or junk, shows nothing.
+        XCTAssertNil(AgentChatUsageParsing.antigravityQuota("### Session\n- Context: 0 / 1048576 tokens (0%)"))
+        XCTAssertNil(AgentChatUsageParsing.antigravityQuota("### Quota\n- **Gemini**\n  - Weekly: lots"))
+        XCTAssertNil(AgentChatUsageParsing.antigravityQuota(""))
+        // The plan's name comes from session/new's _meta.
+        XCTAssertEqual(AgentChatUsageParsing.antigravityTier(["_meta": ["antigravity": ["tier": ["name": "Google AI Pro", "id": "g1-pro-tier"]]]]),
+                       "Google AI Pro")
+        XCTAssertNil(AgentChatUsageParsing.antigravityTier([:]))
+        var usage = AgentChatUsage()
+        usage.pools = pools
+        let items = AgentInkwell.items(usage, agent: "Antigravity", details: false, offersContextCommand: false)
+        XCTAssertTrue(items.contains { $0.title == "Gemini Models" })
+    }
 }

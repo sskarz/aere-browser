@@ -78,6 +78,14 @@ public actor ACPClient: AgentChatClient {
     private var usage = AgentChatUsage()
     private var offersQuota = false
     private var offersAuthStatus = false
+    /// (2026-12-18) Antigravity's limits come from its own `/usage` command, run in a short side session of its own so
+    /// nothing shows in the chat: that session's id while it runs, what it answered, and when it last ran.
+    private var usageSessionID: String?
+    private var usageAnswer = ""
+    private var usageAskedAt: Date?
+    private var usageAsking = false
+    /// Every side session's id: their updates never reach the chat, even one that comes before or after the run.
+    private var usageSessionIDs = Set<String>()
     private var nextPermission = 1
     /// Permission requests waiting for the person: our id → (the agent's request id, valid option ids).
     private var permissions: [String: (id: AgentJSON, options: Set<String>)] = [:]
@@ -224,7 +232,9 @@ public actor ACPClient: AgentChatClient {
         sessionID = id
         sessionCwd = cwd
         await adoptSettings(answer?.object ?? [:], id: id, options: options)
+        adoptAntigravityTier(answer?.object ?? [:])
         askForAccountUsage()
+        askAntigravityUsage()
         return id
     }
 
@@ -315,7 +325,9 @@ public actor ACPClient: AgentChatClient {
         // settings go first, so a chat that waits for `.historyLoaded` has them too when it says it's ready.
         await adoptSettings(answer?.object ?? [:], id: id, options: options)
         continuation.yield(.historyLoaded)
+        adoptAntigravityTier(answer?.object ?? [:])
         askForAccountUsage()
+        askAntigravityUsage()
         return id
     }
 
@@ -458,6 +470,7 @@ public actor ACPClient: AgentChatClient {
             ended = await followOpenCode(since: sentAt - 1000)
         }
         continuation.yield(.turnEnded(ended))
+        askAntigravityUsage()
         return ended
     }
 
@@ -839,9 +852,56 @@ public actor ACPClient: AgentChatClient {
         }
     }
 
+    /// The plan Antigravity says the chat runs on ("Google AI Pro"), from its session answer.
+    private func adoptAntigravityTier(_ answer: [String: Any]) {
+        guard let tier = AgentChatUsageParsing.antigravityTier(answer) else { return }
+        changeUsage { $0.accountLabel = tier }
+    }
+
+    /// Antigravity's own `/usage` (agy 1.5.31+), only when the agent lists it: asked once the command shows up and after
+    /// each reply, at most once a minute. It runs in a side session of its own (`session/new` → `/usage` →
+    /// `session/close`), never in the chat, so the chat's history and the agent's context don't change; agy answers it
+    /// without the model, and a session with no model turn isn't kept in its list. Aere reads only what agy prints.
+    private func askAntigravityUsage() {
+        guard sessionID != nil, Self.isAntigravity(info?.name), listedCommands.contains("usage"), !usageAsking, !closed,
+              usageAskedAt.map({ Date().timeIntervalSince($0) >= 60 }) ?? true else { return }
+        usageAsking = true
+        usageAskedAt = Date()
+        let cwd = sessionCwd ?? FileManager.default.temporaryDirectory.path
+        Task { [weak self] in await self?.runAntigravityUsage(cwd: cwd) }
+    }
+
+    private func runAntigravityUsage(cwd: String) async {
+        defer { usageAsking = false; usageSessionID = nil; usageAnswer = "" }
+        guard let opened = try? await call("session/new", ["cwd": cwd, "mcpServers": [Any]()], timeout: Self.requestTimeout),
+              let id = opened.object?["sessionId"] as? String, !id.isEmpty else { return }
+        usageSessionIDs.insert(id)
+        usageSessionID = id
+        usageAnswer = ""
+        let prompt: [[String: Any]] = [["type": "text", "text": "/usage"]]
+        let answered = (try? await call("session/prompt", ["sessionId": id, "prompt": prompt], timeout: Self.requestTimeout)) != nil
+        let text = usageAnswer
+        _ = try? await call("session/close", ["sessionId": id], timeout: Self.requestTimeout)
+        guard answered, let pools = AgentChatUsageParsing.antigravityQuota(text) else { return }
+        changeUsage { $0.pools = pools }
+    }
+
+    nonisolated static func isAntigravity(_ name: String?) -> Bool {
+        name?.range(of: "antigravity", options: .caseInsensitive) != nil
+    }
+
     // MARK: session/update
 
     private func sessionUpdate(_ params: [String: Any]) {
+        if let usageSessionID, (params["sessionId"] as? String) == usageSessionID {
+            let update = params["update"] as? [String: Any]
+            if update?["sessionUpdate"] as? String == "agent_message_chunk", let text = Self.text(of: update?["content"]),
+               usageAnswer.utf8.count + text.utf8.count <= 64 * 1024 {
+                usageAnswer += text
+            }
+            return
+        }
+        if let id = params["sessionId"] as? String, usageSessionIDs.contains(id) { return }
         guard (params["sessionId"] as? String) == sessionID || sessionID == nil,
               let update = params["update"] as? [String: Any], let kind = update["sessionUpdate"] as? String else { return }
         switch kind {
@@ -882,8 +942,10 @@ public actor ACPClient: AgentChatClient {
                 return AgentChatCommand(name: AgentChatText.line(name), description: AgentChatText.line(($0["description"] as? String) ?? ""),
                                         hint: hint.map(AgentChatText.line))
             }
+            let hadUsage = listedCommands.contains("usage")
             listedCommands = Set(commands.map { $0.name.lowercased() })
             continuation.yield(.commands(commands))
+            if !hadUsage { askAntigravityUsage() }
         case "usage_update":
             changeUsage { AgentChatUsageParsing.applyUsageUpdate(update, to: &$0) }
         case "plan":
