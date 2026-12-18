@@ -315,6 +315,11 @@ final class CueUnitTests: AereUnitTestCase {
         XCTAssertEqual(CuePageMatcher.decide("terms and conditions", in: items), .sure(items[3]), "words as heard win")
         XCTAssertEqual(CuePageMatcher.score(target: "sign in", name: "Sign in"), 1)
         XCTAssertLessThan(CuePageMatcher.score(target: "sign and", name: "Sign in"), 1, "a sound-alike scores a little lower")
+        // A real word match beats a sound-alike: "sign and" with "Sign and send" on the page is that one (final, so
+        // it asks first), never a silent press of "Sign in".
+        let docs = [item(0, "Sign in"), item(1, "Sign and send")]
+        XCTAssertEqual(CuePageMatcher.decide("sign and", in: docs), .sure(docs[1]))
+        XCTAssertTrue(docs[1].isFinal)
     }
 
     func testFinalItemsAreKnown() {

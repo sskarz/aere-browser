@@ -168,13 +168,14 @@ enum CuePageMatcher {
     private static let soundAlikes: [String: String] = ["by": "buy", "bye": "buy", "and": "in", "inn": "in",
                                                         "sine": "sign", "know": "no"]
 
-    /// 0…1: how well `name` matches the spoken `target`: the words as heard, or their sound-alikes a little lower.
-    static func score(target: String, name: String) -> Double {
+    /// 0…1: how well `name` matches the spoken `target`. With `soundAlikes`, the words as heard or their
+    /// sound-alikes (a little lower); `decide` tries sound-alikes only when nothing matched the words as heard.
+    static func score(target: String, name: String, soundAlikes useSoundAlikes: Bool = true) -> Double {
         let spoken = words(target).filter { !dropped.contains($0) }
         let named = words(name)
         let heard = score(spoken: spoken, named: named)
         let respelled = spoken.map { soundAlikes[$0] ?? $0 }
-        guard respelled != spoken, heard < 1 else { return heard }
+        guard useSoundAlikes, respelled != spoken, heard < 1 else { return heard }
         return max(heard, 0.97 * score(spoken: respelled, named: named))
     }
 
@@ -204,11 +205,17 @@ enum CuePageMatcher {
     }
 
     static func decide(_ target: String, in items: [CuePageItem]) -> Decision {
-        let ranked = items.map { item in
-            (item: item, score: score(target: target, name: item.name) + (item.inView ? 0.05 : 0))
+        func ranking(soundAlikes: Bool) -> [(item: CuePageItem, score: Double)] {
+            items.map { item in
+                (item: item, score: score(target: target, name: item.name, soundAlikes: soundAlikes) + (item.inView ? 0.05 : 0))
+            }
+            .filter { $0.score >= candidateScore }
+            .sorted { $0.score > $1.score }
         }
-        .filter { $0.score >= candidateScore }
-        .sorted { $0.score > $1.score }
+        // The words as heard first ("sign and" is "Sign and send" when that is on the page); sound-alikes only when
+        // nothing matched them, so a respelling never outranks a real word match.
+        let asHeard = ranking(soundAlikes: false)
+        let ranked = asHeard.isEmpty ? ranking(soundAlikes: true) : asHeard
         guard let best = ranked.first else {
             return .none(Array(items.filter(\.inView).prefix(fallbackSize)))
         }

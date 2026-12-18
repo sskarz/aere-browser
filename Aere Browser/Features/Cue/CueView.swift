@@ -121,7 +121,13 @@ final class CueMascotView: NSView {
     }
 
     var onPress: (() -> Void)?
-    var pose: Pose = .resting { didSet { if pose != oldValue { redraw() } } }
+    var pose: Pose = .resting {
+        didSet {
+            guard pose != oldValue else { return }
+            redraw()
+            animate()
+        }
+    }
 
     private let canvas = CALayer()
     private let card = CALayer()           // tilts and flips as one piece
@@ -149,6 +155,7 @@ final class CueMascotView: NSView {
             shape.lineJoin = .round
         }
         redraw()
+        animate()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -183,7 +190,7 @@ final class CueMascotView: NSView {
         card.frame = bounds
         card.transform = transform
         for shape in cardShapes { shape.frame = card.bounds }
-        stamp.frame = bounds
+        stamp.frame = Self.stampRect
         question.frame = bounds
         CATransaction.commit()
     }
@@ -192,6 +199,9 @@ final class CueMascotView: NSView {
         super.viewDidChangeEffectiveAppearance()
         redraw()
     }
+
+    /// The stamp's own box: centred on the card's lower right (the mockup's (16, 10) from the card centre, × 0.6).
+    private static let stampRect = CGRect(x: 22 + 16 * 0.6 - 8, y: 25 + 10 * 0.6 - 8, width: 16, height: 16)
 
     /// Tilt in degrees for each pose (the mockup's), applied around the box's centre.
     private var tilt: CGFloat {
@@ -280,10 +290,10 @@ final class CueMascotView: NSView {
             scribble.path = nil
         }
 
-        // Done: a red check stamp on the card's lower right.
+        // Done: a red check stamp on the card's lower right, drawn in its own small layer so it lands in place.
         if pose == .happy {
             let mark = CGMutablePath()
-            let c = p(16, 10)
+            let c = CGPoint(x: Self.stampRect.width / 2, y: Self.stampRect.height / 2)
             mark.addEllipse(in: CGRect(x: c.x - 11 * s, y: c.y - 11 * s, width: 22 * s, height: 22 * s))
             mark.move(to: CGPoint(x: c.x - 5 * s, y: c.y))
             mark.addLine(to: CGPoint(x: c.x - 1.5 * s, y: c.y + 4 * s))
@@ -316,7 +326,6 @@ final class CueMascotView: NSView {
 
         card.transform = CATransform3DMakeRotation(tilt * .pi / 180, 0, 0, 1)
         CATransaction.commit()
-        animate()
     }
 
     /// A slow sway while resting, words written in while listening, a flip while thinking, the stamp landing when
