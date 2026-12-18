@@ -394,7 +394,7 @@ final class MiniplayerController {
             applyGeometry(probe, webView: webView)
             applyStyleSheet(probe.selector, to: webView)
         }
-        if !panel.isVisible || panel.alphaValue < 1 {  // (2026-12-17) a return fade may have left it clear
+        if !panel.isVisible || panel.alphaValue < 1 {  // (2026-12-17) a slide's return may have left it clear
             panel.present(relativeTo: hostWindowProvider?())
         }
         observeHostedTab(tab, expectedDocumentSerial: expectedDocumentSerial)
@@ -562,30 +562,13 @@ final class MiniplayerController {
     }
 
     /// Dismisses an active or pending miniplayer session for `itemID` (e.g. when the tab is displayed again).
-    /// `fadeFirst`: a video-only session fades the panel out (`returnFade`) and only then gives the video back, so the
-    /// hand-over (a black frame in the panel) happens unseen. Another enter or dismiss meanwhile wins.
-    func dismiss(itemID: UUID, restoreTabViewIfNeeded: Bool, fadeFirst: Bool = false) {
-        if fadeFirst, fadingItemID == itemID, hostedItemID == itemID { return }  // already on its way out
-        if fadeFirst, hostedItemID == itemID, videoOnlySession != nil, panel.isVisible, panel.alphaValue > 0.01 {
-            let token = generation
-            fadingItemID = itemID
+    /// `hidesFirst` (2026-12-17, a Space slide's return): the panel goes clear at once, in the same turn the video is
+    /// given back, so WebKit's hand-over (a black frame in the panel) is never seen and the page gets its video as early
+    /// as without it (a fade first left the page sliding in on WebKit's "playing in picture in picture" placeholder).
+    func dismiss(itemID: UUID, restoreTabViewIfNeeded: Bool, hidesFirst: Bool = false) {
+        if hidesFirst, hostedItemID == itemID, videoOnlySession != nil, panel.isVisible {
             panel.endInteraction()
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = Self.returnFade
-                panel.animator().alphaValue = 0
-            } completionHandler: { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    if self.fadingItemID == itemID { self.fadingItemID = nil }
-                    guard self.generation == token, self.hostedItemID == itemID else {
-                        // Superseded (shown again, or another video): whatever the panel holds now is seen.
-                        if self.activeOrPendingItemID != nil { self.panel.showOpaque() }
-                        return
-                    }
-                    self.dismiss(itemID: itemID, restoreTabViewIfNeeded: restoreTabViewIfNeeded)
-                }
-            }
-            return
+            panel.hideAtOnce()
         }
         if pendingItemID == itemID, hostedItemID != itemID {
             restoreAndDetach(notifyRestoreView: restoreTabViewIfNeeded)
@@ -595,11 +578,6 @@ final class MiniplayerController {
         restoreAndDetach(notifyRestoreView: restoreTabViewIfNeeded)
     }
 
-    /// How long the panel fades before a video goes back to a page sliding in (`dismiss(fadeFirst:)`): short, so WebKit
-    /// has the video back in its page before a click slide (0.18 s) lands.
-    static let returnFade: TimeInterval = 0.06
-    /// The video whose panel is fading out before it goes back (`dismiss(fadeFirst:)`).
-    private var fadingItemID: UUID?
 
     /// Forgets `id` (e.g. tab closed, unloaded, or moved to another window).
     func forget(_ id: UUID) {
@@ -852,7 +830,6 @@ final class MiniplayerController {
     /// takes it back as is). Nothing in the page is restored because nothing in it was changed.
     private func restoreAndDetach(notifyRestoreView: Bool, immediate: Bool = false) {
         generation &+= 1
-        fadingItemID = nil
         stopPolling()
         hostedTabObserver?.cancel()
         hostedTabObserver = nil

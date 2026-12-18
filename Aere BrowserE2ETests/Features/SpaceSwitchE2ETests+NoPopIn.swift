@@ -257,6 +257,43 @@ extension SpaceSwitchE2ETests {
         assertNoPopIn(try await popInCheck(browser, window, to: splitSpace, "split"), "Split View")
     }
 
+    /// A relaunched window warms the Space beside it with no switch first: a Split View there has both panes loaded
+    /// before the first slide (2026-12-17: they came in blank, loading only once the slide began).
+    func scenarioRestoredWindowWarmsASplitViewBeside() async throws {
+        let storage = UUID()
+        defer { try? FileManager.default.removeItem(atPath: "/tmp/aere-uitest-\(storage.uuidString)") }
+        _ = relaunchSession(storageID: storage, arguments: ["-AppleInterfaceStyle", "Light"])
+        registerPopInFixtures()
+        var browser = try browser
+        var workspace = try workspace
+        let home = try XCTUnwrap(workspace.spaces.first)
+        let splitSpace = try workspace.createSpace(name: "Split", theme: .blue)
+        let left = workspace.openTab(url: popInURL("2050e0", "Left"), in: splitSpace, load: false)
+        let right = workspace.openTab(url: popInURL("e0a020", "Right"), in: splitSpace, load: false)
+        _ = try workspace.addToSplit(right.id, joining: left.id, in: splitSpace)
+        workspace.setSelectedItem(left.id, in: splitSpace)
+        browser.switchToSpace(home.id)
+        XCTAssertEqual(browser.swipeTarget(1)?.id, splitSpace.id, "the Split View's Space is beside it")
+
+        let window = relaunchSession(storageID: storage, arguments: ["-AppleInterfaceStyle", "Light"])
+        registerPopInFixtures()
+        browser = try self.browser
+        workspace = try self.workspace
+        XCTAssertEqual(browser.currentSpaceID, home.id, "restored on the Space it was on")
+        let restoredSplit = try XCTUnwrap(workspace.spaces.first { $0.id == splitSpace.id })
+        XCTAssertEqual(browser.swipeTarget(1)?.id, restoredSplit.id)
+        let paneIDs = [left.id, right.id]
+        let loaded = await waitUntil(timeout: 20) {
+            paneIDs.allSatisfy { id in
+                guard let tab = workspace.items[id]?.tab as? WebKitTab else { return false }
+                return tab.isLoaded && !tab.state.isLoading && !tab.state.title.isEmpty
+            }
+        }
+        XCTAssertTrue(loaded, "a restored window loads the Split View beside it, before any switch")
+        XCTAssertTrue(browser.neighbourWarmIDs.isSuperset(of: paneIDs), "and keeps it warm")
+        assertNoPopIn(try await popInCheck(browser, window, to: restoredSplit, "restored-split"), "Split View after a relaunch")
+    }
+
     /// The probe (2026-12-17): every case above in one test, so one run lists every pop-in.
     func testSpaceSwitchShowsNothingPoppingIn() async throws {
         // Every case reports, so one run lists every pop-in (the harness stops at the first failure otherwise).
@@ -264,5 +301,6 @@ extension SpaceSwitchE2ETests {
         try await scenario("NoPopIn.aiAndGroupTabs", .slideWarming, startsSession: true) { try await scenarioNoPopInWithAIAndGroupTabs() }
         try await scenario("NoPopIn.miniPlayer", .slideWarming, startsSession: true) { try await scenarioNoPopInWithTheMiniPlayer() }
         try await scenario("NoPopIn.nonPageTargets", .slideWarming, startsSession: true) { try await scenarioNoPopInOnNonPageTargets() }
+        try await scenario("NoPopIn.restoredSplit", .slideWarming, startsSession: true) { try await scenarioRestoredWindowWarmsASplitViewBeside() }
     }
 }

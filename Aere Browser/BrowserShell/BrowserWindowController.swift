@@ -216,6 +216,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// Loads the selected tab's page if it isn't loaded (after a restore that deferred it).
     func wakeSelection() {
         windowTabs.wakeSelection()
+        scheduleNeighbourWarming()
     }
 
     init(workspace: Workspace, options: AereLaunchOptions, spaceID: UUID? = nil,
@@ -492,6 +493,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         reloadSidebar()
         refreshSelection()
         showFirstProjectPageIfKnown()  // (2026-12-16) a window opened on a project's Agents side
+        // (2026-12-17, no pop-in) A restored window's neighbours are made ready too, not only after its first switch
+        // (a Split View next door slid in with blank panes). Deferred restores warm from `wakeSelection`.
+        if wakesSelection { scheduleNeighbourWarming() }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }

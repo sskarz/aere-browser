@@ -161,9 +161,9 @@ extension BrowserWindowController {
         guard !target.isEmpty, !isAwayFromScreen, AereSettings.shared.autoPictureInPicture,
               let active = autoPictureInPicture.miniplayer.activeOrPendingItemID, target.contains(active) else { return }
         videoPushTarget = target
-        autoPictureInPicture.fadesNextReturn = true
+        autoPictureInPicture.hidesNextReturn = true
         autoPictureInPicture.update(displayed: autoPictureInPictureShown, workspace: workspace, enabled: true)
-        autoPictureInPicture.fadesNextReturn = false
+        autoPictureInPicture.hidesNextReturn = false
     }
 
     /// The slide that brought a video back was cancelled, aborted or turned to the other side: what the window shows
