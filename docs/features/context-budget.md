@@ -12,6 +12,7 @@ alone would, beyond Aere's tools themselves, and never breaks the harness's prom
 | Project tools (`ProjectMCPTools`) | every request of a project chat | coordinator ≤ 1,350, thread ≤ 850 (+ ask_person ≤ 300 for agents without their own question tool) | as above; the set depends only on the chat's role |
 | Project `memory` tool ([project-memory.md](project-memory.md)) | every request of a project chat | ≤ 300 | as above |
 | Server `instructions` (+ the role) | every request (harnesses put it in the system prompt) | base ≤ 250, role ≤ 290 (2026-12-17: + one sentence asking for `view /memories`) | fixed per connection (sent once at `initialize`) |
+| Codex project chat's role note (`ProjectMCPTools.coordinatorNote` / `threadNote`) | every request of a Codex project chat, as its developer instructions, before the person's own | ≤ 320 characters (≈ 90 tokens) | fixed per chat role; set when the thread starts or reopens |
 | Project memory index | one `memory view /memories` call per chat (a tool result) | ≤ 25 KB index + the note list | appended, never in a prompt |
 | Background memory tidy (its own hidden session) | about once a day per busy project, ≤ 15 minutes | only `memory`, `list_chats`, `search_chats` and a one-line role (no browser tools) | a session of its own: no other chat's cache is touched |
 | `aere-projects` skill description | every session of that agent on the Mac, in Aere or not | ≤ 320 characters | changes only when Aere updates |
@@ -21,7 +22,9 @@ alone would, beyond Aere's tools themselves, and never breaks the harness's prom
 | Tool results (list_threads, read_thread …) | after the call, in the conversation | read_thread ≤ 12,000 characters | appended |
 
 Nothing is injected per turn: what an agent gets for a message is exactly what its bubble shows (`AgentPaneChat.sentText`),
-and Aere never edits system prompts, settings or launch flags.
+and Aere never edits system prompts, settings or launch flags. The one exception (Sanskar's pick, 2026-12-17): a Codex
+project chat gets a fixed two-sentence role note as `developerInstructions`, because Codex shows Aere's MCP notes but
+never acted on them (0 of 21 probe runs); see agents-redesign.md.
 
 ## Rules for anything new
 

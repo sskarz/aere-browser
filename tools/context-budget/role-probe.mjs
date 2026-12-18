@@ -20,7 +20,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -86,9 +86,16 @@ function currentSkill() {
   return swiftText('Aere Browser/Agents/Projects/ProjectSkill.swift', 'static let text =', {}, BASE_COMMIT);
 }
 
+// `file:<path>` = this branch's texts with a JSON file's overrides on top: { role, skillDescription, startThread,
+// order } (to try wordings without rebuilding).
 function texts(variant) {
   if (variant === 'current') return { ...CURRENT, skill: currentSkill() };
-  return branchTexts();
+  const t = branchTexts();
+  if (!variant.startsWith('file:')) return t;
+  const o = JSON.parse(readFileSync(variant.slice(5), 'utf8'));
+  const out = { ...t, ...o };
+  if (o.skillDescription) out.skill = t.skill.replace(/^description: .*$/m, `description: ${o.skillDescription}`);
+  return out;
 }
 
 // The probe's skill is aere-projects-probe (so it never meets the person's real one): the role names it.
@@ -179,11 +186,23 @@ async function runClaude(dir, prompt, mcp, timeout) {
   return { ...out, error: end.timedOut ? 'timed out' : null };
 }
 
+function codexDev() {
+  const v = process.env.ROLE_PROBE_CODEX_DEV;
+  if (v !== 'note') return v;
+  return swiftText('Aere Browser/Agents/Projects/ProjectMCPTools.swift', 'static let coordinatorNote =')
+    .replace('aere-projects skill', 'aere-projects-probe skill');
+}
+
 async function runCodex(dir, prompt, mcp, timeout) {
   const toml = (v) => JSON.stringify(v);
   const args = ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'workspace-write', '-c', 'approval_policy="never"',
     '-c', `mcp_servers.aere.command=${toml(mcp.command)}`, '-c', `mcp_servers.aere.args=${toml(mcp.args)}`,
-    '-c', 'mcp_servers.aere.default_tools_approval_mode="approve"', prompt];
+    '-c', 'mcp_servers.aere.default_tools_approval_mode="approve"',
+    // Experiment: Aere's tools in Codex's own tool list instead of behind tool search / code mode.
+    ...(process.env.ROLE_PROBE_CODEX_DIRECT ? ['-c', 'mcp_servers.aere.omit_tools_from=["deferred","code_mode"]'] : []),
+    // Codex's role note, as the real app sends it to a Codex project chat (ProjectMCPTools.coordinatorNote; Sanskar's
+    // pick 2026-12-17): ROLE_PROBE_CODEX_DEV=note reads it from this branch, any other value is used as the text.
+    ...(codexDev() ? ['-c', `developer_instructions=${JSON.stringify(codexDev())}`] : []), prompt];
   const child = spawn('codex', args, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
   const out = { answer: '', tools: [] };
   lines(child, (e) => {
@@ -191,8 +210,9 @@ async function runCodex(dir, prompt, mcp, timeout) {
     const item = e.item ?? {};
     if (item.type === 'agent_message') out.answer = String(item.text ?? '');
     else if (item.type === 'mcp_tool_call') out.tools.push(`${item.server}.${item.tool}`);
-    else if (item.type === 'command_execution') out.tools.push(`shell:${String(item.command ?? '').slice(0, 80)}`);
+    else if (item.type === 'command_execution') out.tools.push(`shell:${String(item.command ?? '').slice(0, 300)}`);
     else if (item.type === 'file_change') out.tools.push('edit');
+    else if (item.type === 'tool_call') out.tools.push(`call:${item.tool ?? item.name ?? '?'}`);
   });
   const end = await waitFor(child, timeout);
   cleanCodex(dir);
@@ -206,7 +226,9 @@ function cleanCodex(dir) {
   let names = []; try { names = readdirSync(day); } catch { return; }
   for (const n of names) {
     const p = join(day, n);
-    try { if (readFileSync(p, 'utf8').includes(`"cwd":"${dir}`)) rmSync(p, { force: true }); } catch { /* skip */ }
+    // Codex records the real path (/private/var/… for /var/…).
+    const real = (() => { try { return realpathSync(dir); } catch { return dir; } })();
+    try { const t = readFileSync(p, 'utf8'); if (t.includes(`"cwd":"${dir}`) || t.includes(`"cwd":"${real}`)) rmSync(p, { force: true }); } catch { /* skip */ }
   }
 }
 

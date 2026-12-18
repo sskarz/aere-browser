@@ -240,6 +240,9 @@ public actor CodexAppServerClient: AgentChatClient {
         var params = Self.threadParams(options)
         let folder = options.projectFolder ?? launch.workingDirectory
         if let folder { params["cwd"] = folder.path }
+        if let note = options.roleNote, let instructions = await developerInstructions(adding: note, cwd: folder?.path) {
+            params["developerInstructions"] = instructions
+        }
         let answer: AgentJSON?
         do {
             answer = try await call("thread/start", params, timeout: Self.requestTimeout)
@@ -269,6 +272,23 @@ public actor CodexAppServerClient: AgentChatClient {
         ]
         if let model = options.model, !model.isEmpty { params["model"] = model }
         return params
+    }
+
+    /// (2026-12-17, Sanskar's pick: Codex project chats only) A thread's `developerInstructions` replace the person's own
+    /// `developer_instructions` from config.toml, so Aere's role note goes first and theirs follows, word for word, as
+    /// `config/read` gives it for the folder. When the config can't be read the note isn't sent (nil): the person's own
+    /// instructions are never dropped for it. Probed: Codex 0.178 delegated 0/21 with the role in Aere's MCP notes only
+    /// (it shows them cut off inside a tool namespace and doesn't act on them), 3/3 with this note.
+    private func developerInstructions(adding note: String, cwd: String?) async -> String? {
+        var params: [String: Any] = [:]
+        if let cwd { params["cwd"] = cwd }
+        guard let answer = try? await call("config/read", params, timeout: Self.requestTimeout),
+              let config = answer.object?["config"] as? [String: Any] else {
+            return nil
+        }
+        let own = (config["developer_instructions"] ?? config["developerInstructions"]) as? String
+        guard let own, !own.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return note }
+        return note + "\n\n" + own
     }
 
     // MARK: Session history
@@ -326,6 +346,9 @@ public actor CodexAppServerClient: AgentChatClient {
         params["threadId"] = id
         let folder = AgentChatResumeFolder.resolve(cwd, fallback: options.projectFolder ?? launch.workingDirectory)
         if let folder { params["cwd"] = folder.path }
+        if let note = options.roleNote, let instructions = await developerInstructions(adding: note, cwd: folder?.path) {
+            params["developerInstructions"] = instructions
+        }
         // Notifications for the thread (an unfinished item's `item/started`) may come before the answer.
         threadID = id
         let answer: AgentJSON?
