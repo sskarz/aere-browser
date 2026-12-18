@@ -860,8 +860,10 @@ final class BrowserRootView: NSView {
         if sidebar.frame.size != sidebarFrame.size { sidebar.needsLayout = true }
         sidebar.frame = sidebarFrame
         floatingOutline.frame = sidebarFrame
-        // (2026-12-18) Docked and floating, the sidebar rests at the same place: its backdrop is painted as there.
-        let resting = floatingSidebarFrame
+        // (2026-12-18) The backdrop is painted as where the sidebar rests in this arrangement (docked, or through a
+        // collapse / expand: the column; floating: the card), wherever a slide has it now.
+        let resting = floatsSidebar && transition == nil
+            ? floatingSidebarFrame : mirrored(NSRect(x: b, y: b, width: sidebarWidth, height: h - 2 * b))
         sidebar.backdropShift = CGSize(width: sidebarFrame.minX - resting.minX, height: sidebarFrame.minY - resting.minY)
         container.frame = containerFrame
         layoutAgentPane(card: containerFrame)

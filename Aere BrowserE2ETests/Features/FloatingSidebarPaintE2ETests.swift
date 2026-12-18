@@ -38,6 +38,18 @@ final class FloatingSidebarPaintE2ETests: AereE2ETestCase {
         }
     }
 
+    /// What the layers hold (what the window server shows), not a fresh draw: a layer painted mid-slide keeps that paint.
+    private func layerBitmap(of root: NSView) -> NSBitmapImageRep? {
+        guard let layer = root.layer else { return nil }
+        let w = Int(root.bounds.width), h = Int(root.bounds.height)
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0),
+              let gc = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        layer.render(in: gc.cgContext)
+        return rep
+    }
+
     private func close(_ a: NSColor, _ b: NSColor, tolerance: CGFloat = 3.0 / 255) -> Bool {
         abs(a.redComponent - b.redComponent) <= tolerance && abs(a.greenComponent - b.greenComponent) <= tolerance
             && abs(a.blueComponent - b.blueComponent) <= tolerance && abs(a.alphaComponent - b.alphaComponent) <= tolerance
@@ -74,6 +86,12 @@ final class FloatingSidebarPaintE2ETests: AereE2ETestCase {
             let rest = try backdrop(of: root.sidebar)
             let restColumn = column(rest, x: edge(root.sidebar), in: root.sidebar)
             XCTAssertTrue(restColumn.allSatisfy { $0.alphaComponent > 0.99 }, "\(side): opaque at rest")
+            root.sidebar.needsDisplay = true
+            root.window?.displayIfNeeded()
+            let restLayer = layerBitmap(of: root)
+            let edgeX = onRight ? root.sidebar.frame.maxX - 5 : root.sidebar.frame.minX + 5
+            let edgeYs = Array(stride(from: root.sidebar.frame.minY + root.sidebar.frame.height * 0.3,
+                                      to: root.sidebar.frame.maxY - 60, by: 40))
             root.setSidebarRevealed(false)
             root.advanceFloatingSlide(toFraction: 1)
 
@@ -90,6 +108,24 @@ final class FloatingSidebarPaintE2ETests: AereE2ETestCase {
                           "\(side): the part past the window's edge is painted too (alphas \(midColumn.map { $0.alphaComponent }))")
             XCTAssertTrue(zip(midColumn, restColumn).allSatisfy { close($0, $1) },
                           "\(side): painted mid-slide it is what it is at rest (what shows once it lands)")
+
+            // What the user saw: a real paint now (layer contents), then the slide lands without repainting.
+            root.sidebar.needsDisplay = true
+            root.window?.displayIfNeeded()
+            root.advanceFloatingSlide(toFraction: 1)
+            let landedLayer = try XCTUnwrap(layerBitmap(of: root), "\(side): the layers render")
+            let reference = try XCTUnwrap(restLayer)
+            XCTAssertFalse(edgeYs.isEmpty)
+            for y in edgeYs {
+                let got = try XCTUnwrap(landedLayer.colorAt(x: Int(edgeX), y: Int(y))?.usingColorSpace(.sRGB))
+                let want = try XCTUnwrap(reference.colorAt(x: Int(edgeX), y: Int(y))?.usingColorSpace(.sRGB))
+                XCTAssertTrue(close(got, want, tolerance: 6.0 / 255),
+                              "\(side): painted mid-slide, once landed its edge at y \(Int(y)) is what it is at rest (\(got) vs \(want))")
+            }
+            root.setSidebarRevealed(false)
+            root.advanceFloatingSlide(toFraction: 1)
+            root.setSidebarRevealed(true)
+            root.advanceFloatingSlide(toFraction: 0.08)
 
             // During a colour fade (the Space colour changing back to paper fades over the sidebar).
             root.sidebar.colorFade = (look: SpaceLook(theme: home.theme, color: nil), alpha: 0.5)
@@ -179,7 +215,14 @@ final class FloatingSidebarPaintE2ETests: AereE2ETestCase {
         XCTAssertTrue(browser.spaceSlide.isActive, "floating: a slide")
         browser.spaceSlide.advance(toFraction: 0.5)
         let mask = try XCTUnwrap(root.sidebar.layer?.mask as? CAShapeLayer, "the sidebar is clipped to its card")
-        XCTAssertEqual(mask.path?.boundingBox ?? .zero, root.sidebar.bounds.insetBy(dx: 0.75, dy: 0.75))
+        let maskPath = try XCTUnwrap(mask.path)
+        let b = root.sidebar.bounds
+        XCTAssertTrue(maskPath.contains(CGPoint(x: b.midX, y: b.midY)), "the card's inside shows")
+        for corner in [CGPoint(x: b.minX + 2, y: b.minY + 2), CGPoint(x: b.maxX - 2, y: b.minY + 2),
+                       CGPoint(x: b.minX + 2, y: b.maxY - 2), CGPoint(x: b.maxX - 2, y: b.maxY - 2)] {
+            XCTAssertFalse(maskPath.contains(corner), "nothing shows in the rounded corner at \(corner)")
+        }
+        XCTAssertFalse(maskPath.contains(CGPoint(x: b.minX + 0.2, y: b.midY)), "nor outside the outline's line")
         let clip = try XCTUnwrap(browser.spaceSlide.preview?.superview as? SlideClipView)
         XCTAssertTrue(clip.hasFloatingMask, "the preview is clipped to the card")
         XCTAssertNotNil(clip.layer?.mask)
