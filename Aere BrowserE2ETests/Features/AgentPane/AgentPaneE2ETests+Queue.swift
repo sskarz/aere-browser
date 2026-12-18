@@ -22,7 +22,7 @@ extension AgentPaneE2ETests {
         // (The turn shows as running at once; its prompt reaches the agent once the chat's picks are in.)
         let running = await waitUntil(timeout: 5) { chat.isRunning && pane.isTurnRunning && client.prompts.count == 1 }
         XCTAssertTrue(running)
-        XCTAssertEqual(pane.composer.placeholder, "Queue a message for Claude Code… ⌃return sends now")
+        XCTAssertEqual(pane.composer.placeholder, "Queue for Claude Code… ⌃return sends now")
 
         // Return queues: a grey row above the box; nothing goes while the agent only writes (no step runs).
         window.makeFirstResponder(pane.composer)

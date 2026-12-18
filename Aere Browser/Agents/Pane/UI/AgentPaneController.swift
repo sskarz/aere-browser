@@ -1833,7 +1833,8 @@ final class AgentPaneController {
         let name = chat.choice.displayName
         let style = chat.queueStyle
         let steers = style.returnDelivers == .intoTurn && chat.canSteer
-        let first = steers && !style.waitsForAStep ? "Steer \(name)" : "Queue a message for \(name)"
+        // (Play-test) Short, so the keys after it fit the box ("Queue a message for Claude Code… ⌃return sends now" was cut).
+        let first = steers && !style.waitsForAStep ? "Steer \(name)" : "Queue for \(name)"
         let keys = style.keysHint
         return keys.isEmpty ? "\(first)…" : "\(first)… \(keys)"
     }
