@@ -131,12 +131,19 @@ extension BrowserWindowController {
         let split = tab == nil ? splitLayout(of: space) : nil
         let rest = tab != nil || split != nil ? nil
             : showsProjectPage(space) ? projectPageSnapshotView(for: space) : restView(of: space, creating: false)
-        returnVideoForPush(showing: split.map { Set($0.tabs.map(\.id)) } ?? Set(tab.map { [$0.id] } ?? []))
+        let videoTarget = split.map { Set($0.tabs.map(\.id)) } ?? Set(tab.map { [$0.id] } ?? [])
+        // (2026-12-17) WebKit's video-only presentation leaves the web view out of any window, so the page goes into the
+        // card first and the video comes back to a web view already in place (given back first, WebKit placed it for
+        // one frame at the window's edge, over the sidebar). The lens fallback holds the web view itself in the panel:
+        // that one comes back before the push can take it.
+        let returnsBeforePush = autoPictureInPicture.miniplayer.presentation == .lens
+        if returnsBeforePush { returnVideoForPush(showing: videoTarget) }
         if rootView.container.beginSpacePush(tab: tab, direction: direction,
                                              face: onPaper ? AereTheme.Swatch.paper : AereTheme.Swatch.card, borrowing: rest,
                                              split: split) {
             pagePreviewCount += 1
         }
+        if !returnsBeforePush { returnVideoForPush(showing: videoTarget) }
     }
 
     /// (2026-12-17) The Split View `space` shows when switched to (its selected tab is a pane of it), as the card will lay

@@ -88,6 +88,7 @@ final class AgentChatLog {
     var thoughts: String { events.compactMap { if case .thoughtChunk(let text) = $0 { text } else { nil } }.joined() }
     var chunks: [String] { events.compactMap { if case .messageChunk(let text) = $0 { text } else { nil } } }
     var failures: [String] { events.compactMap { if case .failed(let text) = $0 { text } else { nil } } }
+    var notices: [String] { events.compactMap { if case .notice(let text) = $0 { text } else { nil } } }
     var exits: [Int32?] { events.compactMap { if case .exited(let status) = $0 { .some(status) } else { nil } } }
     var toolCalls: [AgentChatToolCall] { events.compactMap { if case .toolCall(let call) = $0 { call } else { nil } } }
     var toolUpdates: [AgentChatToolCall] { events.compactMap { if case .toolCallUpdate(let call) = $0 { call } else { nil } } }

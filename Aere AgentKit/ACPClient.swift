@@ -60,6 +60,16 @@ public actor ACPClient: AgentChatClient {
     private var exitedEmitted = false
     private var closed = false
     private var turnRunning = false
+    /// (PR 2) Events of the running turn that show something (text, thoughts, tools, a plan).
+    private var turnShown = 0
+    /// (PR 2) Stop was pressed while an OpenCode command was followed.
+    private var followStopped = false
+    /// (Review) The store read in flight while a command is followed (Stop ends it at once).
+    private var followRead: AgentOpenCodeFollow.Read?
+    /// (Second review) When Stop came: the grace counts from then.
+    private var followStoppedAt: Date?
+    /// (Review) The commands the agent listed (`available_commands_update`): only those are followed.
+    private var listedCommands = Set<String>()
     /// (2026-12-15) The agent can say what it left running in the background (`backgroundFeed`), and what it said last.
     private var reportsBackgroundWork = false
     private var backgroundTasks = 0
@@ -156,6 +166,12 @@ public actor ACPClient: AgentChatClient {
         agentInfo.acceptsAdditionalDirectories = sessionCapabilities?["additionalDirectories"] is [String: Any]
         // (2026-12-16) `sessionCapabilities.delete` is an object (`{}`) when supported; absent or null: never call it.
         agentInfo.canDeleteSessions = sessionCapabilities?["delete"] is [String: Any]
+        // (2026-12-17, queueing) The ACP steering extension: `_meta.steering.supported` (claude-agent-acp).
+        if ((object["_meta"] as? [String: Any])?["steering"] as? [String: Any])?["supported"] as? Bool == true {
+            agentInfo.steering = .steeringRequest
+        } else if Self.steersWithAPrompt(agentName: agent?["name"] as? String ?? agent?["title"] as? String) {
+            agentInfo.steering = .promptDuringTurn
+        }
         info = agentInfo
         reportsBackgroundWork = (agent?["name"] as? String)?.hasSuffix("claude-agent-acp") == true
         // (Inkwell) `quota: {}` / `auth: {status: {}}` (ACP RFDs "Quotas and Limits", "auth/status"): asked once a session
@@ -401,19 +417,157 @@ public actor ACPClient: AgentChatClient {
         guard let sessionID, let info else { throw AgentChatError.notReady("The chat hasn't started yet.") }
         guard !turnRunning else { throw AgentChatError.notReady("It's still answering. Wait for it to finish, or press Stop.") }
         turnRunning = true
-        defer { turnRunning = false }
+        cancelAsked = false
+        followUps = []
+        defer { turnRunning = false; followUps = [] }
         let blocks = content.map { Self.block($0, embedded: info.acceptsEmbeddedContext, images: info.acceptsImages) }
-        let answer: AgentJSON?
+        turnShown = 0
+        followStopped = false
+        followStoppedAt = nil
+        let sentAt = Date().timeIntervalSince1970 * 1000
+        var answer: AgentJSON?
         do {
             answer = try await call("session/prompt", ["sessionId": sessionID, "prompt": blocks], timeout: nil)
+            // (2026-12-17, queueing) A message steered in with a second `session/prompt` (`promptDuringTurn`): the first
+            // answer came because the agent took it in; the turn goes on under its prompt, whose answer ends it.
+            while !followUps.isEmpty {
+                let next = followUps.removeFirst()
+                // (Review) Stopped: what the agent hadn't taken in yet is refused ("the running prompt is being
+                // cancelled"); it isn't marked read, so the pane sends it again or puts it back.
+                if cancelAsked {
+                    answer = AgentJSON(["stopReason": "cancelled"])
+                    break
+                }
+                continuation.yield(.steerRead)
+                do {
+                    answer = try await next.value
+                } catch is AgentRPCError where cancelAsked {
+                    answer = AgentJSON(["stopReason": "cancelled"])
+                }
+            }
         } catch let error as AgentRPCError {
             if Self.isAuthRequired(error) { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
             throw error.chatError
         }
         let reason = (answer?.object?["stopReason"] as? String).flatMap(AgentChatStopReason.init(rawValue:)) ?? .endTurn
         if let object = answer?.object { changeUsage { AgentChatUsageParsing.applyPromptAnswer(object, to: &$0) } }
-        continuation.yield(.turnEnded(reason))
-        return reason
+        // (PR 2) OpenCode answers one of its commands before it runs (`AgentOpenCodeFollow`): follow the run.
+        var ended = reason
+        if reason == .endTurn, turnShown == 0, info.name == "OpenCode", let name = Self.commandName(content), name != "compact",
+           listedCommands.contains(name.lowercased()) {
+            ended = await followOpenCode(since: sentAt - 1000)
+        }
+        continuation.yield(.turnEnded(ended))
+        return ended
+    }
+
+    /// The name of the command a message is ("/review …"), or nil.
+    private nonisolated static func commandName(_ content: [AgentChatContent]) -> String? {
+        guard case .text(let text)? = content.first else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") else { return nil }
+        let word = trimmed.dropFirst().prefix { !$0.isWhitespace }
+        return word.isEmpty || word.contains("/") ? nil : String(word)
+    }
+
+    /// Reads OpenCode's session until the command's run ends (`idle`), sending what it does as this turn's events.
+    private func followOpenCode(since: Double) async -> AgentChatStopReason {
+        guard let sessionID else { return .endTurn }
+        var seen = AgentOpenCodeFollow.Seen()
+        let started = Date()
+        var failures = 0
+        while !closed, Date().timeIntervalSince(started) < AgentOpenCodeFollow.longest {
+            // Stop: OpenCode's own end ("interrupted") is waited for a moment, then the turn ends without it.
+            if followStopped {
+                let stoppedAt = followStoppedAt ?? Date()
+                followStoppedAt = stoppedAt
+                if Date().timeIntervalSince(stoppedAt) > AgentOpenCodeFollow.stopGrace { return .cancelled }
+            }
+            let read = AgentOpenCodeFollow.Read()
+            followRead = read
+            // Once stopped, a read waits only as long as the stop's grace has left.
+            let timeout = followStoppedAt.map { max(0.5, AgentOpenCodeFollow.stopGrace - Date().timeIntervalSince($0)) } ?? AgentOpenCodeFollow.readTimeout
+            let messages = await AgentOpenCodeFollow.messages(program: launch.executable, environment: launch.environment,
+                                                             folder: launch.workingDirectory, session: sessionID, read: read,
+                                                             timeout: timeout)
+            followRead = nil
+            if let messages {
+                failures = 0
+                let step = AgentOpenCodeFollow.run(from: messages, since: since, seen: &seen)
+                for event in step.events { continuation.yield(event) }
+                if let outcome = step.outcome {
+                    if outcome == "interrupted" || followStopped { return .cancelled }
+                    if outcome != "succeeded" {
+                        let said = step.error.map { AgentChatText.line($0) } ?? "OpenCode couldn't finish the command (\(AgentChatText.line(outcome)))."
+                        continuation.yield(.failed(said))
+                    }
+                    return .endTurn
+                }
+            } else if !followStopped {
+                failures += 1
+                if failures >= 3 {
+                    continuation.yield(.notice("OpenCode ran the command on its own and didn't send its answer here. Reopen the chat to see it."))
+                    return .endTurn
+                }
+            }
+            // Stopped: read again at once (OpenCode's "interrupted" end is all that's waited for, `stopGrace` at most;
+            // a quarter second apart so a read that fails at once doesn't spin).
+            let pause = followStopped ? .milliseconds(250) : AgentOpenCodeFollow.pause(after: Date().timeIntervalSince(started))
+            try? await Task.sleep(for: pause)
+        }
+        return followStopped ? .cancelled : .endTurn
+    }
+
+    /// (2026-12-17, queueing) Messages steered in as a second `session/prompt` (`promptDuringTurn`), oldest first: each
+    /// one's answer, awaited by `prompt` in turn.
+    private var followUps: [Task<AgentJSON?, Error>] = []
+    /// `cancel()` came in this turn (a follow-up refused then ends the turn as stopped).
+    private var cancelAsked = false
+
+    /// Antigravity's `agy acp` takes a second `session/prompt` into the running turn (its changelog: "steering a running
+    /// turn by sending another prompt"; probed 2026-12-17). It advertises no `_session/steering`.
+    nonisolated static func steersWithAPrompt(agentName: String?) -> Bool {
+        guard let name = agentName?.lowercased() else { return false }
+        return name.contains("antigravity")
+    }
+
+    /// (2026-12-17, queueing) `_session/steering` {sessionId, prompt, _meta.steering.idleBehavior "promptRequired"}: the
+    /// agent answers `injected` (it reads the message at its next step) or `promptRequired` (no turn runs; nothing was
+    /// sent). Anything else (an error, an old adapter) is a refusal: the message waits for the turn's end.
+    public func steer(_ content: [AgentChatContent]) async -> AgentChatSteerOutcome {
+        guard let sessionID, let info, !closed else { return .refused(nil) }
+        guard info.steering == .steeringRequest || info.steering == .promptDuringTurn else { return .refused(nil) }
+        guard turnRunning else { return .noTurnRunning }
+        guard !cancelAsked else { return .noTurnRunning }
+        let blocks = content.map { Self.block($0, embedded: info.acceptsEmbeddedContext, images: info.acceptsImages) }
+        if info.steering == .promptDuringTurn {
+            let params: [String: Any] = ["sessionId": sessionID, "prompt": blocks]
+            let sending = AgentJSON(params)
+            // (Review) Strongly held, so the task runs on this actor and the prompts go out in the order steered.
+            followUps.append(Task { try await self.followUp(sending) })
+            return .joinedTurn
+        }
+        do {
+            let answer = try await call("_session/steering", [
+                "sessionId": sessionID, "prompt": blocks,
+                "_meta": ["steering": ["idleBehavior": "promptRequired"]],
+            ], timeout: Self.steerTimeout)
+            switch answer?.object?["outcome"] as? String {
+            case "injected": return .joinedTurn
+            case "promptRequired": return .noTurnRunning
+            default: return .refused(nil)
+            }
+        } catch let error as AgentRPCError {
+            return .refused(AgentChatText.line(error.message))
+        } catch {
+            return .refused(nil)
+        }
+    }
+
+    nonisolated static let steerTimeout: TimeInterval = 20
+
+    private func followUp(_ params: AgentJSON) async throws -> AgentJSON? {
+        try await channel.request("session/prompt", params.object ?? [:], timeout: nil)
     }
 
     public func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {
@@ -442,16 +596,23 @@ public actor ACPClient: AgentChatClient {
     }
 
     public func cancel() async {
+        if turnRunning { cancelAsked = true }
         for (key, waiting) in permissions {
             channel.reply(to: waiting.id, result: ["outcome": ["outcome": "cancelled"]])
             permissions[key] = nil
         }
         cancelQuestions()
+        if turnRunning {
+            followStopped = true
+            if followStoppedAt == nil { followStoppedAt = Date() }
+            followRead?.abort()
+        }
         if let sessionID { channel.notify("session/cancel", ["sessionId": sessionID]) }
     }
 
     public func close() async {
         closed = true
+        followRead?.abort()
         for (_, waiting) in permissions { channel.reply(to: waiting.id, result: ["outcome": ["outcome": "cancelled"]]) }
         permissions.removeAll()
         cancelQuestions()
@@ -685,13 +846,20 @@ public actor ACPClient: AgentChatClient {
               let update = params["update"] as? [String: Any], let kind = update["sessionUpdate"] as? String else { return }
         switch kind {
         case "agent_message_chunk":
-            if let text = Self.text(of: update["content"]), !text.isEmpty { continuation.yield(.messageChunk(text)) }
+            if let text = Self.text(of: update["content"]), !text.isEmpty {
+                turnShown += 1
+                continuation.yield(.messageChunk(text))
+            }
         case "user_message_chunk":
             // Only a reopened session's replay carries these (the person's own earlier messages).
             if let text = Self.text(of: update["content"]), !text.isEmpty { continuation.yield(.userMessageChunk(text)) }
         case "agent_thought_chunk":
-            if let text = Self.text(of: update["content"]), !text.isEmpty { continuation.yield(.thoughtChunk(text)) }
+            if let text = Self.text(of: update["content"]), !text.isEmpty {
+                turnShown += 1
+                continuation.yield(.thoughtChunk(text))
+            }
         case "tool_call":
+            turnShown += 1
             let id = (update["toolCallId"] as? String) ?? UUID().uuidString
             continuation.yield(.toolCall(merged(id, from: update)))
         case "tool_call_update":
@@ -714,6 +882,7 @@ public actor ACPClient: AgentChatClient {
                 return AgentChatCommand(name: AgentChatText.line(name), description: AgentChatText.line(($0["description"] as? String) ?? ""),
                                         hint: hint.map(AgentChatText.line))
             }
+            listedCommands = Set(commands.map { $0.name.lowercased() })
             continuation.yield(.commands(commands))
         case "usage_update":
             changeUsage { AgentChatUsageParsing.applyUsageUpdate(update, to: &$0) }

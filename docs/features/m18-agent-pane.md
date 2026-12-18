@@ -418,8 +418,127 @@ command that shows nothing, a failed start and Try again, a full window, a new a
 `testACoordinatorTriedAgainTwiceKeepsOneRecordAndOneTryAgain` (`+CoordinatorInbox`). Pictures:
 `docs/playtest/pr-agent-commands/`.
 
-Left for later: OpenCode's `/review the README wording` showed nothing in the play-test ("OpenCode ran /review."):
-check whether it ran a subagent or task whose output Aere doesn't show.
+### Agent commands, as in each terminal (2026-12-17, PR 2)
+
+Owner rule: someone used to a harness's commands uses them the same way in Aere; only the window differs. Every
+command of each agent's own terminal was checked against what the agent sends Aere (Claude Code's adapter 0.117.1,
+OpenCode 2.6.1 and Antigravity 1.5.29 over ACP, `available_commands_update`, probed in a scratch project; Codex 0.178's
+app-server schema and `codex-rs/tui/src/slash_command.rs`; the terminals' own command references). Each command is one of:
+
+- **Sent by the agent**: listed as it sends it and passed through as typed. The agent wins a name it shares with Aere.
+- **Aere's control** (`AgentPaneAereCommand`): the command of that terminal that is its window's own (a new chat, the
+  chat picker, the model picker…). Listed under "In Aere" after the agent's own, by that terminal's name and aliases,
+  only when the agent didn't send that name; typed or picked, it runs in Aere at once (in any phase) and never goes to
+  the agent. Or, for Codex, a **native call** of its app-server (`CodexAppServerClient.builtinCommands`).
+- **Terminal-only**: about the terminal itself (themes, vim, key maps, status line, voice, editor, IDE, terminal setup,
+  update, bug report, quit-the-app). Not listed.
+
+| Command (aliases) | Claude Code | Codex | OpenCode | Antigravity | In Aere |
+| --- | --- | --- | --- | --- | --- |
+| Skills, custom commands, plugins, MCP prompts | sent | `skills/list` (refreshed on `skills/changed`), run as `$name …` + a `skill` item | sent | sent | as the agent's |
+| /compact | sent | `thread/compact/start` | sent | sent | its turn ("Summarized the conversation") |
+| /review [text] | sent | `review/start` inline (uncommitted changes, or custom instructions) | sent (followed, see below) | — | its turn; Codex: a "Review: …" row and the answer |
+| /init, /goal, /loop, /schedule, /plan… (the agent's own) | sent | /goal: `thread/goal/get|set|clear` (+ pause, resume); /init: canned prompt, not listed | init, goal, automation sent | goal, schedule, plan… sent | as the agent's |
+| /mcp [verbose \| login <server>] | sent (adapter's) | `mcpServerStatus/list`; a server that needs a sign-in says "/mcp login <server>" (listing starts none), which gives its Sign in link (`mcpServer/oauth/login`, "Signed in to X." on `mcpServer/oauthLogin/completed`) | terminal (/mcps): Settings | sent? no: terminal | Codex: the list as its answer |
+| /status | Aere (one line: model, permissions, folder, context) | the client's status (model, effort, permissions, folder, account, context, limits, thread) | Aere | Aere (its terminal has none; sent, it reached the model) | |
+| /fork (/branch) | terminal | `thread/fork`, opened as a chat of its own ("Fork of …") | terminal | terminal | Codex only |
+| /skills | terminal (the "/" menu lists them) | the skills, as its answer | terminal | terminal | |
+| /clear (/reset, /new), /new | Aere: new chat here | Aere: /new, /clear | Aere: /new, /clear | Aere: /clear (/new) | a new chat with the same agent in the same folder; a project's: + New thread |
+| /resume (/continue), /sessions, /switch | Aere | Aere | Aere: /sessions (/resume, /continue) | Aere: /resume (/switch, /conversation) | Earlier chats (a project's: its Threads) |
+| /model [name], /models | sent (Aere's if not) | Aere | Aere: /models | Aere | the model chip's menu; with a name, that model |
+| /effort, /variants, /thinking | sent | in /model | Aere: /variants (/thinking, /effort) | Aere: /effort (/thinking) | the settings chip's menu |
+| /permissions (/allowed-tools) | Aere | Aere | — | Aere | the permission chip's menu (with a name, that mode) |
+| /usage (/cost, /stats, /quota) | sent; /cost, /stats: Aere | Aere | Aere: /usage (/stats) | Aere: /usage (/quota) | the usage meter |
+| /rename <name> | sent (Aere's if not) | Aere | Aere | Aere | renames the chat |
+| /mention | — | Aere | — | — | Add files |
+| /copy | Aere | Aere | Aere | Aere | the last answer on the pasteboard |
+| /login, /logout, /connect (/auth) | Aere | Aere: /logout | Aere: /connect (/login, /auth) | Aere: /logout | Settings ▸ AI Agents |
+| /help | Aere | — | Aere | Aere | puts "/" and what followed it in the box (the menu, filtered) |
+| /exit (/quit, /q) | Aere | — (terminal) | Aere | Aere | closes the chat (asks first; the coordinator stays) |
+| /diff | terminal | `command/exec` of git: not listed | terminal | terminal | |
+| /undo, /redo, /rewind | terminal | terminal (`thread/revert` exists; not wired) | terminal: undo is OpenCode's HTTP API only, not ACP | terminal | not listed |
+| /export, /btw, /cd, /agents, /hooks, /memory, /config, /settings, /doctor, /theme, /vim, /keymap, /statusline, /title, /ide, /voice, /terminal-setup… | terminal | terminal | terminal | terminal | not listed |
+
+Copilot gets /clear, /status, /copy, /help and /exit. The table lives in code as `AgentPaneAereCommand.entries(for:)` and
+`CodexAppServerClient.builtinCommands`.
+
+**Skills added while a chat runs.** Checked per agent with a skill made mid-chat, then "/name" in the same chat:
+Claude Code runs it (its adapter sends the list again only after the next turn) and OpenCode runs it (it never sends the
+list again); Antigravity runs only the skills it had when the chat started (it lists the new one in a new chat); Codex
+sends `skills/changed`. So while a chat runs, `AgentPaneSkillWatch` watches the skill folders that agent reads skills
+from (an FSEvents stream on each that exists, and only events inside one count; for one that isn't there yet, a vnode
+source on its nearest folder that is, one or two levels up, which only says an entry of that folder came or went and
+never looks inside the project; SKILL.md heads are read on the watch's own queue, only for the folders that changed) (the chat's folder and those above it up to its git project's top, and the person's own: Claude
+`.claude/skills`; OpenCode `.opencode/skills|skill`, `.claude/skills`, `.agents/skills`, `~/.config/opencode/…`;
+Antigravity `.agents/skills` and its `_agents`/`.agent` variants, `~/.gemini/…`) and adds the skills that appear there
+(name and description from SKILL.md's front matter) and the agent didn't list; for Antigravity marked "In a new chat".
+Skills there when the watch started are never added (what the agent didn't list then, it chose not to).
+
+**OpenCode's commands showed nothing (the play-test's `/review the README wording`).** OpenCode 2.6.1's ACP server
+answers a prompt that is one of its commands (`/review`, `/init`, `/goal`, a custom command, an MCP prompt; not
+`/compact`, not a skill) as soon as it is submitted (`packages/cli/src/acp/turn.ts`, `execute`: `if (prompt.command)
+return "succeeded"`) and closes the turn's events; the command then runs in the same session with nothing sent. Its run
+is in OpenCode's own store: `ACPClient` follows such a turn (an OpenCode command that ended with nothing shown) with
+`opencode api --standalone GET /api/session/<id>/message` every 1.5 s, sending the answer's text and its tool calls as
+the turn's events until OpenCode's `idle` message (its outcome: anything but succeeded says so), at most 30 minutes;
+Stop interrupts it (`session/cancel`). `--standalone` reads the store in a short-lived server of its own (no
+background service). `AgentOpenCodeFollow`. Remove when OpenCode streams a command's run over ACP.
+
+**Codex's review answer** comes whole in `item/completed` (no deltas), from a turn whose `turn/started` names the
+review's turn as its `rootTurnId`; a compaction's turn id comes only with `turn/started`. The client adopts the turn
+from `turn/started` (`rootTurnId ?? id`) when the call's answer had none, matches `turn/completed` on either, and
+shows an `agentMessage` that had no deltas when it completes.
+
+Tests: `AgentPaneUnitTests` (`AgentPaneTerminalCommandsUnitTests.swift`: Codex's list, skills, /compact, /review, /mcp
+with sign-in, /status, /goal, /fork against the fake `--codex`; OpenCode's follow against the fake `--opencode`; the
+table; the skill watch), `AgentPaneE2ETests+TerminalCommands` (Aere's controls with real keys, the "In Aere" heading,
+the agent winning a clash, Codex /fork, a new skill in the menu). Pictures: `docs/playtest/pr-agent-commands-2/`.
+
+What the play-test changed (real Claude Code, Codex 0.178, OpenCode 2.6.1, Antigravity; a chat, a coordinator, a
+thread):
+- Codex /fork: Codex opens a thread in one process at a time, and the process that forked keeps the copy loaded
+  (`thread/unsubscribe` doesn't let go: "already has an active writer"). The chat rests once the turn ends (it wakes as
+  itself), and the copy opens when its process has ended.
+- Codex /goal: an active goal makes Codex start turns of its own (`turn/started` with no prompt). They come as the agent
+  working outside a prompt (`.background(inTurn:)`), each answering in a reply of its own, and end none of ours.
+- OpenCode: a run that fails says OpenCode's own words (`error.message` of the `idle` message: "Free usage limit
+  reached. …"), and a command whose turn ended in a problem gets no "OpenCode ran /x." line.
+- Antigravity and Copilot get Aere's /status: their terminals have none, and sent, it reached the model as a message.
+- The skill watch never covers the home folder or "/": a skill folder whose agent folder isn't there yet (`~/.agents`)
+  is left out until the next chat. (Watching home covers ~/Documents, which macOS guards.) Test projects live in /tmp:
+  an agent started in ~/Documents waits on macOS's privacy prompt and the chat times out.
+
+What the review changed: the skill watch looks above a chat's folder only up to its git top (a folder in no repository,
+such as Aere's scratch chats in $TMPDIR, is only itself), climbs two levels at most and never watches /var, /tmp,
+~/Library, ~/Documents, ~/Desktop or ~/Downloads themselves; Codex reads a command only from the typed text (not a
+selection or file that comes with it); a prompt Codex takes into its own goal turn ends with that turn; Claude Code's
+reply never splits on its "in a turn" signal; an OpenCode run ends only on an `idle` after its own message, and Stop ends
+the follow within 5 s; text after an Aere command that takes nothing ("/new fix the login bug") stays in the box; a fork
+made while the chat can't rest says where the copy is instead of failing to open it.
+
+What the second review changed (PR 187): the skill watch never streams a project folder (or `.claude`, `~/.config`,
+`~/.gemini`): only the skill folders themselves, with a vnode source waiting for a missing one, reads off the main
+thread and stops whenever the agent goes; OpenCode's follow reads the store without tying up a thread, gives a read 10 s
+(a child that keeps its output open can't hold it), ends the read in flight on Stop, reads every 5 s after the first
+minute, and follows only commands OpenCode listed; Codex's own commands (/review, /compact, …) refuse files, pictures
+and a selection, which stay in the box, instead of dropping them; Stop reaches a /compact whose turn id came late; a
+goal's turn that starts right after ours ends answers in a row of its own; a fork made while Codex works on its own
+waits in Earlier chats instead of ending that work; a review whose answer comes only in `exitedReviewMode` shows it;
+an older `skills/list` answer can't replace a newer one; an alias follows its command when the agent sends the command
+itself (Claude Code's /cost and /stats stay Aere's usage meter); "/help rev" opens the menu filtered by "rev"; /copy's
+test writes to a pasteboard of its own.
+
+What the verification review changed: the skill watch starts its stream and vnode sources before it reads the folders,
+arms again when a folder appeared meanwhile, reads every folder when a waited-for one appears or FSEvents couldn't
+follow (dropped events, the root moved), and keeps its state in a core that FSEvents retains until `stop` ended it on
+the watch's queue; an OpenCode store read uses its own read source and closes the pipe only in its cancel handler
+(never under a read), a read ended before its process started terminates it once started, Stop's 5 s grace counts from
+the press and reads again at once, and closing the chat ends the read; a Codex review's fallback text never reaches a
+later turn, and a turn that starts while a compaction waits for its id is taken as ours only when it names a root or
+the call was `thread/compact/start` (a goal's turn isn't interrupted by Stop); an alias whose command the agent sends
+goes to it by that command's name ("/continue" → "/resume"); the person's own Codex command forwarded by the coordinator
+goes as the command alone; "/help /model and more" filters by "model"; in a test host the pane's pasteboard is a
+private one from the start.
 
 ## Session history and resume (2026-12-12)
 

@@ -578,7 +578,7 @@ Cards are entries that the person sees; none of them is sent to the agent.
   (server instructions and tool schemas are files it must open), Codex only the start of the instructions, Claude
   Code all of it. Why: an Antigravity coordinator asked to find game nights across many stores searched them all
   itself (2026-12-14), and one asked to mock up and build a feature read a plugin's "MANDATORY: Execute FIRST" skill
-  instead of ours and built it itself (2026-12-17, bugs-and-lessons 2324).
+  instead of ours and built it itself (2026-12-17, bugs-and-lessons 2326).
 - **Guardrails on agents messaging each other:**
   - At most 3 messages a minute from one sender.
   - An exact repeat is dropped.

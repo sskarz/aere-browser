@@ -663,6 +663,13 @@ final class AgentPaneController {
             self?.refreshChips()
         }
         pane.composer.onSubmit = { [weak self] in self?.sendFromComposer() }
+        // (2026-12-17) Writing while the agent works: each harness's own keys, and the queued rows' buttons.
+        pane.composer.onQueueKey = { [weak self] key in self?.queueKeyPressed(key) ?? false }
+        pane.queueView.onSendNow = { [weak self] id in self?.chat?.sendQueuedNow(id) }
+        pane.queueView.onEdit = { [weak self] id in
+            if self?.chat?.editQueued(id) == false { NSSound.beep() }
+        }
+        pane.queueView.onRemove = { [weak self] id in self?.chat?.removeQueued(id) }
         pane.composer.onLeaveDown = { [weak pane] in
             guard let list = pane?.recentList, !list.isHiddenOrHasHiddenAncestor, !list.rows.isEmpty else { return false }
             list.keyed.focusFirst()
@@ -678,6 +685,7 @@ final class AgentPaneController {
         composerDelegate.onChange = { [weak self, weak pane] in
             pane?.composerDidChange()
             self?.refreshCommandMenu()
+            self?.refreshSendWhileRunning()
         }
         pane.empty.onOpenSettings = { Self.openAgentSettings() }
         pane.recentList.onPick = { [weak self] item in self?.recentPicked(item) }
@@ -804,6 +812,7 @@ final class AgentPaneController {
             showPermissionCard()
             refreshChips()
             refreshUsage()
+            refreshQueue()
             return
         }
         if !AereSettings.shared.agentsEnabled {
@@ -986,7 +995,7 @@ final class AgentPaneController {
             pane.composer.placeholder = "Answer the card to let \(name) go on…"
         case .running:
             pane.status = "working · \(Self.elapsed(chat?.turnStartedAt))"
-            pane.composer.placeholder = "Steer \(name) after this turn…"
+            pane.composer.placeholder = chat.map { Self.whileWorkingPlaceholder($0) } ?? "Steer \(name) after this turn…"
         case .failed(let why):
             pane.status = AgentAttentionCaption.singleLine(why, limit: 60)
             pane.composer.placeholder = "Start a new chat to try again"
@@ -1003,7 +1012,9 @@ final class AgentPaneController {
         refreshProjectPage()
         pane.statusLabel.setAccessibilityValue(statusValue)
         pane.offersHistory = chat?.canListSessions ?? false
-        pane.sendButton.isEnabled = (chat?.phase == .ready || chat?.phase == .resting) && !pane.composerCard.isArchivedOff
+        pane.sendButton.isEnabled = (chat?.phase == .ready || chat?.phase == .resting || chat?.acceptsQueuedMessage == true)
+            && !pane.composerCard.isArchivedOff
+        refreshSendWhileRunning()
         refreshWorking()
         refreshEmpty()
         let ticking = running || chats.contains { $0.isRunning }
@@ -1300,6 +1311,7 @@ final class AgentPaneController {
         }
         refreshAll()
         showPermissionCard()
+        refreshQueue()
         if let chat, isOpen { chat.markSeen() }
         // (2026-12-16) The coordinator chat holds every report's card: on screen, they're seen (the coordinator's
         // read_reports says so).
@@ -1333,6 +1345,12 @@ final class AgentPaneController {
             guard let self, let chat else { return }
             if chat === self.chat { self.chatChanged(change) } else { self.otherChatChanged(chat, change) }
             if case .phase = change { ProjectSpaces.changed() } else if case .permission = change { ProjectSpaces.changed() }
+        }
+        // (PR 2) Codex `/fork`: the copy opens as a chat of its own (the earlier one goes on in the strip).
+        chat.onForked = { [weak self, weak chat] session in
+            guard let self, let chat else { return }
+            let title = chat.title.map { "Fork of " + $0 }
+            self.startChat(chat.choice, model: chat.model, resume: AgentPaneResume(id: session, cwd: chat.sessionWorkingFolder, title: title))
         }
     }
 
@@ -1470,7 +1488,7 @@ final class AgentPaneController {
                 AgentSessionManager.shared.sessions[id]?.setIdle(true)
             }
         case .name: refreshRecent()
-        case .entries, .reloaded, .plan, .options, .usage: break
+        case .entries, .reloaded, .plan, .options, .usage, .queue: break
         }
     }
 
@@ -1811,7 +1829,87 @@ final class AgentPaneController {
         case .permission:
             showPermissionCard()
             refreshWorking()
+        case .queue:
+            refreshQueue()
         }
+    }
+
+    // MARK: Queue (2026-12-17)
+
+    /// The box's words while the agent works, in its harness's terms.
+    static func whileWorkingPlaceholder(_ chat: AgentPaneChat) -> String {
+        let name = chat.choice.displayName
+        let style = chat.queueStyle
+        let steers = style.returnDelivers == .intoTurn && chat.canSteer
+        // (Play-test) Short, so the keys after it fit the box ("Queue a message for Claude Code… ⌃return sends now" was cut).
+        let first = steers && !style.waitsForAStep ? "Steer \(name)" : "Queue for \(name)"
+        let keys = style.keysHint
+        return keys.isEmpty ? "\(first)…" : "\(first)… \(keys)"
+    }
+
+    /// Send shows beside Stop while the agent works and the box has something to queue.
+    private func refreshSendWhileRunning() {
+        guard let pane = view else { return }
+        let hasDraft = !pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !(chat?.attachments.pending.isEmpty ?? true)
+        pane.composerCard.offersSendWhileRunning = (chat?.isBusy ?? false) && hasDraft
+        let steers = chat.map { $0.queueStyle.returnDelivers == .intoTurn && $0.canSteer && !$0.queueStyle.waitsForAStep } ?? false
+        pane.sendButton.toolTip = chat?.isBusy == true ? (steers ? "Steer (return)" : "Queue (return)") : "Send"
+    }
+
+    /// Messages queued from this pane (tests).
+    private(set) var queuedMessages = 0
+    /// When Esc was last pressed in a harness that stops on a second press (Copilot).
+    private var escapeArmedAt: Date?
+
+    /// The queued rows, the box's hint, and any text the chat put back into the box.
+    func refreshQueue() {
+        guard let pane = view else { return }
+        guard let chat else {
+            pane.queueView.show([])
+            return
+        }
+        if let restored = chat.takeDraftToRestore() {
+            // One per line, before what is typed (Claude Code's ↑, Codex's restore), the caret at the end.
+            let typed = pane.composer.string
+            let text = typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? restored.text : restored.text + "\n" + typed
+            pane.composer.string = text
+            pane.composer.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+            pane.composer.needsDisplay = true
+            chat.attachments.putBack(restored.files)
+            pane.composerDidChange()
+            refreshChips()
+            if pane.window != nil { browserWindowFocus(pane.composer) }
+        }
+        pane.queueView.show(AgentPaneQueueView.rows(for: chat.personQueue, style: chat.queueStyle, canSteer: chat.canSteer,
+                                                    agentName: chat.choice.displayName))
+        pane.needsLayout = true
+        refreshPhase()
+    }
+
+    /// A harness key in the box (see `AgentPaneQueueStyle`). True when it did something.
+    private func queueKeyPressed(_ key: AgentPaneQueueKey) -> Bool {
+        guard let pane = view, let chat, pane.popUpMenu == nil else { return false }
+        let style = chat.queueStyle
+        let typed = pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Take back: ↑ on the first line (Claude Code, Antigravity, Copilot), ⌥↑ (Codex), ⌃U (OpenCode).
+        if key == style.takeBackKey, !chat.personQueue.held.isEmpty {
+            if chat.takeBackQueued() > 0 { return true }
+            NSSound.beep()  // the box can't hold their files
+            return true
+        }
+        // Send what is queued now (Claude Code's ⌃Return): the draft is queued behind them first.
+        if key == style.sendNowKey, chat.isBusy || !chat.personQueue.isEmpty {
+            if !typed.isEmpty || !chat.attachments.pending.isEmpty, chat.acceptsQueuedMessage { sendFromComposer(.returnKey) }
+            chat.sendQueuedNow()
+            return true
+        }
+        // (Review) The other-way keys only while the agent works: before it, Tab, ⌥M (µ) and ⌃Q do their usual job.
+        guard chat.acceptsQueuedMessage, chat.isBusy else { return false }
+        if key == .leader { return style.otherWayKeys.contains(.leaderReturn) }
+        guard style.otherWayKeys.contains(key), !typed.isEmpty || !chat.attachments.pending.isEmpty else { return false }
+        sendFromComposer(key)
+        return true
     }
 
     /// The permission card of the chat on screen (its first waiting question), or none.
@@ -1953,12 +2051,60 @@ final class AgentPaneController {
     @objc private func stopPressed() { cancelTurn() }
 
     /// Return in the composer / Send.
-    func sendFromComposer() {
+    func sendFromComposer(_ key: AgentPaneQueueKey = .returnKey) {
         // (Agent experience PR A) An archived project's composer is off.
         guard view?.composerCard.isArchivedOff != true else { return }
         guard let pane = view, let chat, let browser, !isSending else { return }
         var text = pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        // (PR 2, agent commands) One of the agent's terminal commands that is Aere's control here runs here, whatever
+        // the chat is doing (as in its terminal); it never goes to the agent.
+        if let command = AgentPaneAereCommand.match(text, kind: chat.choice.kind, besides: chat.listedCommands) {
+            pane.closeMenu()
+            // What follows a command that takes nothing ("/new fix the login bug") stays in the box, never lost.
+            let kept = AgentPaneAereCommand.takesArgument(command.action) ? "" : command.argument
+            pane.composer.string = kept
+            pane.composer.needsDisplay = true
+            pane.composerDidChange()
+            runAereCommand(command.action, name: command.name, argument: command.argument, in: chat)
+            return
+        }
+        if let spelled = AgentPaneAereCommand.agentSpelling(text, kind: chat.choice.kind, besides: chat.listedCommands) { text = spelled }
         let hasFiles = !chat.attachments.pending.isEmpty
+        // (Review) Codex's own commands (/review, /compact, …) take only typed words: its app-server has no place for
+        // files, pictures or a selection there. They stay here for the next message rather than being dropped.
+        if chat.choice.kind == .codex, let slash = CodexAppServerClient.slash(text),
+           CodexAppServerClient.builtinCommands.contains(where: { $0.name == slash.name }),
+           hasFiles || (chipsOn.contains(.selection) && pickedSelection != nil) {
+            chat.showNote("Codex's /\(slash.name) takes only typed words. The files and selection stay here for your next message.")
+            return
+        }
+        // (2026-12-17) While the agent works (or starts), the message is queued the way its harness does it.
+        if chat.acceptsQueuedMessage {
+            guard !text.isEmpty || hasFiles else { return }
+            if text.isEmpty { text = AgentPaneChat.filesOnlyText(chat.attachments.pending.count) }
+            // A command waits for the turn's end (Claude Code holds commands until then).
+            let delivery: AgentPaneQueueDelivery = text.hasPrefix("/") ? .afterTurn : (chat.queueStyle.delivery(for: key) ?? .afterTurn)
+            pane.closeMenu()
+            let picked = chipsOn.contains(.selection) ? pickedSelection : nil
+            let gathered = AgentPaneContext.gather(selection: picked, from: browser,
+                                                   embedded: chat.agentInfo?.acceptsEmbeddedContext ?? false)
+            guard chat.queue(text, context: gathered.blocks, contextNames: gathered.names, delivery: delivery) else {
+                NSSound.beep()
+                return
+            }
+            queuedMessages += 1
+            if let session = chat.openSessionID {
+                AgentPaneContext.audit(gathered, session: session, agentName: chat.choice.displayName)
+            }
+            pane.composer.string = ""
+            pane.composer.needsDisplay = true
+            pane.composerDidChange()
+            refreshSendWhileRunning()
+            chipsOn = []
+            if picked != nil { pickedSelection = nil }
+            refreshChips()
+            return
+        }
         guard !text.isEmpty || hasFiles, chat.phase == .ready || chat.phase == .resting else { return }
         if text.isEmpty { text = AgentPaneChat.filesOnlyText(chat.attachments.pending.count) }
         pane.closeMenu()
@@ -1973,7 +2119,7 @@ final class AgentPaneController {
         pane.composer.string = ""
         pane.composer.needsDisplay = true
         pane.composerDidChange()
-        guard chat.send(text, context: gathered.blocks, contextNames: gathered.names) else {
+        guard chat.sendFromPerson(text, context: gathered.blocks, contextNames: gathered.names) else {
             if pane.composer.string.isEmpty {
                 pane.composer.string = typed
                 pane.composerDidChange()
@@ -1984,6 +2130,8 @@ final class AgentPaneController {
         if let session = chat.openSessionID {
             AgentPaneContext.audit(gathered, session: session, agentName: chat.choice.displayName)
         }
+        // (Review) Send leaves Stop's side now that the box is empty (a programmatic clear doesn't tell the delegate).
+        refreshSendWhileRunning()
         chipsOn = []
         if picked != nil { pickedSelection = nil }
         refreshChips()
@@ -2007,6 +2155,16 @@ final class AgentPaneController {
         let responder = browser?.window?.firstResponder as? NSView
         let focused = responder.map { $0.isDescendant(of: pane) } ?? false
         guard focused || pane.permissionCard != nil else { return false }
+        // (2026-12-17) Copilot stops on a second Esc within half a second ("Esc again to cancel").
+        if chat.queueStyle.escapeTwiceToStop, pane.permissionCard == nil {
+            if let armed = escapeArmedAt, Date().timeIntervalSince(armed) < 0.5 {
+                escapeArmedAt = nil
+            } else {
+                escapeArmedAt = Date()
+                pane.status = "esc again to stop"
+                return true
+            }
+        }
         escCancels += 1
         chat.cancel()
         return true
@@ -2678,6 +2836,131 @@ final class AgentPaneController {
     private(set) static var settingsOpens = 0
     static var testOpensSettings: (() -> Void)?
 
+    // MARK: Aere's commands (PR 2: the agent's terminal commands that are Aere's controls here)
+
+    /// Aere's commands run (tests).
+    private(set) var aereCommandsRun: [String] = []
+
+    /// Does what the agent's terminal command does, with Aere's own control (`AgentPaneAereCommand`).
+    private func runAereCommand(_ action: AgentPaneAereCommand, name: String, argument: String, in chat: AgentPaneChat) {
+        aereCommandsRun.append(name)
+        switch action {
+        case .newChat:
+            if chat.projectSpaceID != nil, !isThreadPane, let panel = browser?.projectDeskStorage?.threadsPanel {
+                // A project's chats: its New thread.
+                panel.openNewThreadCard()
+            } else if chat.projectSpaceID != nil {
+                chat.showNote("A project's new chat is a thread: press + New thread.")
+            } else {
+                startNewChat(like: chat)
+            }
+        case .earlierChats:
+            if isThreadPane || chat.projectSpaceID != nil {
+                chat.showNote("This project's chats are in its Threads list.")
+            } else {
+                toggleMenu("history")
+            }
+        case .model:
+            pickOrOpen(chat.modelOption, argument: argument, menu: "model", in: chat, what: "model")
+        case .permissions:
+            pickOrOpen(chat.permissionOption, argument: argument, menu: "permissions", in: chat, what: "permission mode")
+        case .options:
+            if chat.otherOptions.isEmpty {
+                chat.showNote("\(chat.choice.displayName) has no other settings for this model.")
+            } else {
+                toggleMenu("options")
+            }
+        case .usage:
+            guard let pane = view else { return }
+            var anchor: NSView = pane.usageButton
+            if isThreadPane, let bar = browser?.projectDeskStorage?.threadsPanel.threadBar.usageButton { anchor = bar }
+            else if pane.usageButton.isHidden, let header = browser?.projectDeskStorage?.header.usageButton, !header.isHidden { anchor = header }
+            if openMenuName == "usage" { pane.closeMenu() }
+            toggleUsageMenu(from: anchor)
+        case .rename:
+            if argument.isEmpty {
+                guard let pane = view else { return }
+                pane.composer.string = "/\(name) "
+                pane.composerDidChange()
+                chat.showNote("Type the new name after /\(name).")
+            } else {
+                chat.rename(argument)
+                refreshTitle()
+                chat.showNote("Renamed to \(AgentAttentionCaption.singleLine(argument, limit: 80)).")
+            }
+        case .attach:
+            chooseFiles()
+        case .copy:
+            guard let answer = chat.lastAnswerText else { return chat.showNote("There's no answer to copy yet.") }
+            // The pane's one pasteboard (a code block's Copy uses it too): tests swap in a private one.
+            let board = AgentPaneCodeBlockView.pasteboard
+            board.clearContents()
+            board.setString(answer, forType: .string)
+            chat.showNote("Copied the last answer.")
+        case .accounts:
+            Self.openAgentSettings()
+        case .help:
+            guard let pane = view else { return }
+            // "/help review": the menu, filtered by what was asked about (its first word, without a "/" of its own).
+            let asked = argument.split(whereSeparator: \.isWhitespace).first.map { String($0.drop { $0 == "/" }) } ?? ""
+            pane.composer.string = "/" + asked
+            pane.composerDidChange()
+            refreshCommandMenu()
+        case .close:
+            if chat.isCoordinator {
+                chat.showNote("The coordinator stays with its project. Close the project's page instead.")
+            } else {
+                closeChat(chat, ask: true)
+            }
+        case .status:
+            chat.showNote(statusLine(of: chat))
+        }
+    }
+
+    /// A new chat with the same agent in the same folder (the chat on screen goes on in the strip, as New Chat).
+    private func startNewChat(like current: AgentPaneChat) {
+        var place: AgentChatWorkplace = .none
+        if let folder = current.workplace.workingFolder, AgentWorkplaceMemory.isFolder(folder.path),
+           !AgentChatResumeFolder.isAereChatFolder(folder.standardizedFileURL) {
+            place = current.workplace.mode == .ownCopy ? current.workplace.folder.map { .ownCopy(of: $0) } ?? .sameFolder(folder)
+                : .sameFolder(folder)
+        }
+        if current.isDisposableWhenEmpty || current.isNewChat { closeChat(current, ask: false, reselect: false) }
+        let choice = readyChoices.first { $0.kind == current.choice.kind } ?? current.choice
+        if startChat(choice, model: current.model, workplace: place) == nil { select(nil) }
+    }
+
+    /// "/model sonnet": the choice whose name or value starts with it (or holds it); none or no argument: the chip's menu.
+    private func pickOrOpen(_ option: AgentChatConfigOption?, argument: String, menu: String, in chat: AgentPaneChat, what: String) {
+        guard let option else { return chat.showNote("\(chat.choice.displayName) doesn't offer a \(what) choice here.") }
+        let wanted = argument.lowercased()
+        guard !wanted.isEmpty else { return toggleMenu(menu) }
+        let match = option.choices.first { $0.value.lowercased() == wanted || $0.name.lowercased() == wanted }
+            ?? option.choices.first { $0.name.lowercased().hasPrefix(wanted) || $0.value.lowercased().hasPrefix(wanted) }
+            ?? option.choices.first { $0.name.lowercased().contains(wanted) || $0.value.lowercased().contains(wanted) }
+        guard let match else {
+            chat.showNote("No \(what) called “\(AgentAttentionCaption.singleLine(argument, limit: 60))”.", isProblem: true)
+            return toggleMenu(menu)
+        }
+        guard match.value != option.currentValue else { return chat.showNote("Already \(match.name).") }
+        chat.setOption(option.id, value: match.value)
+        chat.showNote("Switched to \(match.name).")
+    }
+
+    /// `/status` for an agent without one of its own over ACP: one line from what Aere knows.
+    private func statusLine(of chat: AgentPaneChat) -> String {
+        var parts = [chat.choice.displayName]
+        if let model = chat.modelOption { parts.append("Model: \(model.currentName)") }
+        if let permission = chat.permissionOption { parts.append("Permissions: \(permission.currentName)") }
+        if let folder = chat.sessionWorkingFolder ?? chat.workplace.workingFolder?.path {
+            parts.append("Folder: " + (folder as NSString).abbreviatingWithTildeInPath)
+        }
+        if let used = chat.usage.contextUsed, let size = chat.usage.contextSize, size > 0 {
+            parts.append("Context: \(Int((Double(used) / Double(size) * 100).rounded()))% (\(used.formatted()) of \(size.formatted()) tokens)")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     // MARK: Slash commands (the agent's own, as in its terminal)
 
     /// The agent's commands that start with what's typed after "/" (nil when the message isn't a bare "/word").
@@ -2690,9 +2973,13 @@ final class AgentPaneController {
     /// against an agent that lists thousands.
     static let maxListedCommands = 500
 
+    /// The agent's own commands (and skills seen on disk since it listed them), then the commands of its terminal that
+    /// are Aere's controls here (`AgentPaneAereCommand`), the agent's winning a name both have.
     private var matchingCommands: [AgentChatCommand] {
-        guard let query = commandQuery else { return [] }
-        return (chat?.commands ?? []).filter { query.isEmpty || $0.name.lowercased().hasPrefix(query) }
+        guard let query = commandQuery, let chat else { return [] }
+        let listed = chat.listedCommands
+        let all = listed + AgentPaneAereCommand.menuCommands(for: chat.choice.kind, besides: listed)
+        return all.filter { query.isEmpty || $0.name.lowercased().hasPrefix(query) }
             .prefix(Self.maxListedCommands).map { $0 }
     }
 
@@ -2761,9 +3048,18 @@ final class AgentPaneController {
 
     private func commandMenuItems() -> [AgentPaneMenuItem] {
         var items: [AgentPaneMenuItem] = [.heading("\(chat?.choice.displayName ?? "Agent") commands")]
+        // (PR 2) The agent's terminal commands that are Aere's controls come last, under their own heading.
+        let ownNames = Set((chat?.listedCommands ?? []).map(\.name))
+        var headed = false
         for command in matchingCommands {
+            if !headed, !ownNames.contains(command.name) {
+                headed = true
+                items.append(.heading("In Aere"))
+            }
+            var detail = command.description.isEmpty ? command.hint : command.description
+            if command.inNewChat { detail = "In a new chat" + (detail.map { " · " + $0 } ?? "") }
             items.append(AgentPaneMenuItem(kind: .action, id: "aere.agentPane.command.\(command.name)", title: "/" + command.name,
-                                           detail: command.description.isEmpty ? command.hint : command.description))
+                                           detail: detail))
         }
         return items
     }

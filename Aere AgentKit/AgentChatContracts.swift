@@ -118,6 +118,8 @@ nonisolated public struct AgentChatAgentInfo: Sendable, Equatable {
     /// (2026-12-16) The agent deletes one of its own sessions from its history (ACP `sessionCapabilities.delete`, an
     /// object when supported, stable since June 2026; codex `thread/delete`).
     public var canDeleteSessions = false
+    /// (2026-12-17, queueing) How the agent takes a message into a turn that runs (steering), if it can.
+    public var steering: AgentChatSteering = .none
 
     public init(name: String, version: String?, acceptsImages: Bool, acceptsEmbeddedContext: Bool,
                 canListSessions: Bool = false, canLoadSessions: Bool = false) {
@@ -128,6 +130,32 @@ nonisolated public struct AgentChatAgentInfo: Sendable, Equatable {
         self.canListSessions = canListSessions
         self.canLoadSessions = canLoadSessions
     }
+}
+
+/// (2026-12-17, queueing) How an agent takes a message while a turn runs, in its own protocol.
+nonisolated public enum AgentChatSteering: Sendable, Equatable {
+    /// It can't: a message waits for the turn to end.
+    case none
+    /// ACP `_session/steering` (advertised as `_meta.steering.supported` in `initialize`; claude-agent-acp): the message
+    /// joins the running turn and the agent reads it at its next step.
+    case steeringRequest
+    /// A second ACP `session/prompt` while one runs joins the running turn: the first prompt answers `end_turn` at once
+    /// and the second's answer ends the merged turn (Antigravity's `agy acp`, probed 2026-12-17 on 1.5.29; it has no
+    /// `_session/steering`).
+    case promptDuringTurn
+    /// codex app-server `turn/steer` {threadId, expectedTurnId, input}.
+    case codexTurnSteer
+}
+
+/// (2026-12-17, queueing) What became of a message steered into a running turn.
+nonisolated public enum AgentChatSteerOutcome: Sendable, Equatable {
+    /// The agent took it into the turn that runs; it reads it at its next step.
+    case joinedTurn
+    /// No turn was running any more (it ended meanwhile): send it as a new prompt.
+    case noTurnRunning
+    /// The agent can't take it into this turn (no steering, or this turn can't be steered: a review, a compaction):
+    /// it waits for the turn to end.
+    case refused(String?)
 }
 
 /// (Session history) One of the agent's OWN sessions, as the agent lists it: every session it knows, including ones
@@ -270,10 +298,14 @@ nonisolated public struct AgentChatCommand: Sendable, Equatable {
     public var description: String
     /// What to type after the name, or nil.
     public var hint: String?
-    public init(name: String, description: String, hint: String? = nil) {
+    /// (PR 2, agent commands) A skill added on disk while the chat runs that this agent only picks up in a new chat
+    /// (Antigravity): listed, marked so.
+    public var inNewChat: Bool
+    public init(name: String, description: String, hint: String? = nil, inNewChat: Bool = false) {
         self.name = name
         self.description = description
         self.hint = hint
+        self.inNewChat = inNewChat
     }
 }
 
@@ -506,6 +538,9 @@ nonisolated public enum AgentChatEvent: Sendable, Equatable {
     case userMessageChunk(String)
     /// (Session history) The reopened session's replay is over (always after its last replayed event).
     case historyLoaded
+    /// (2026-12-17, queueing) The agent took a message that was steered into the running turn into its conversation
+    /// (codex: the steer's `userMessage` item). Agents that don't say so are judged by their next step.
+    case steerRead
     /// The current prompt's turn ended.
     case turnEnded(AgentChatStopReason)
     /// What the agent still does on its own outside a prompt: how many commands it left running in the background (the
@@ -516,6 +551,11 @@ nonisolated public enum AgentChatEvent: Sendable, Equatable {
     case usage(AgentChatUsage)
     /// Something went wrong that the person should see (one line, already cleaned); the chat may continue.
     case failed(String)
+    /// (PR 2, agent commands) A line for the person outside any turn, not a problem (Codex: "Signed in to Linear.").
+    case notice(String)
+    /// (PR 2, agent commands) The agent copied this chat into a new session of its own (Codex `/fork`): Aere opens it
+    /// in a new chat.
+    case forkedSession(String)
     /// The agent program ended (exit status, or nil when it was killed). Always the last event.
     case exited(Int32?)
 }
@@ -550,6 +590,9 @@ public protocol AgentChatClient: AnyObject, Sendable {
     func newSession(_ options: AgentChatSessionOptions) async throws -> String
     /// ACP `session/prompt` / codex `turn/start`. Returns when the turn ends (its events have been yielded).
     func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason
+    /// (2026-12-17, queueing) Adds `content` to the turn that runs (`AgentChatAgentInfo.steering`). Never starts a turn:
+    /// with none running it answers `.noTurnRunning`. Default: `.refused`.
+    func steer(_ content: [AgentChatContent]) async -> AgentChatSteerOutcome
     /// Answers a `.permissionRequest` once; later answers for the same id are ignored.
     func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async
     /// ACP `session/cancel` / codex `turn/interrupt`; pending permission requests are answered `.cancelled`.
@@ -586,6 +629,8 @@ public protocol AgentChatClient: AnyObject, Sendable {
 
 extension AgentChatClient {
     public var processIdentifier: Int32? { nil }
+
+    public func steer(_ content: [AgentChatContent]) async -> AgentChatSteerOutcome { .refused(nil) }
 
     public func startForSessions() async throws -> AgentChatAgentInfo { try await start() }
 
