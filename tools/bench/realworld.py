@@ -1,9 +1,10 @@
 #!/usr/bin/env python3 -I
 """Real-world benchmark on PUBLIC websites: Aere vs Safari, Chrome, Zen, Ardia and Dia (2026-12-18).
 
-Companion to browserbench.py (Speedometer / JetStream / MotionMark). Nothing here is a made-up page: every page that is
-measured is a real public site; the only local pages are a blank start page (white, with a one-off colour used to find
-the page area) and, for cold start, a tiny marker page that reports the browser's first paint.
+Companion to browserbench.py (Speedometer / JetStream / MotionMark). The original suites measure only real public
+sites; their only local pages are a blank start page (white, with a one-off colour used to find the page area) and, for
+cold start, a tiny marker page that reports the browser's first paint. The Ardia-comparable suites (launch, tabops,
+memory, idle, power; below) use LOCAL pages only, as Ardia does, so no row there depends on the network.
 
   tools/bench/realworld.py --setup                       # venv with numpy + Pillow, visualmetrics from a pinned
                                                          # browsertime release (npm), macmon check; launches nothing
@@ -13,6 +14,7 @@ the page area) and, for cold start, a tiny marker page that reports the browser'
   tools/bench/realworld.py --aere-app "/Applications/Aere Browser.app" --aere-release \
         --browsers aere,safari,chrome,zen,ardia,dia [--profile dia=~/aere-bench-profiles/dia] \
         [--plan coldstart:3,loads:2,workflows:2,video:2,tabs:1] --out DIR
+  tools/bench/realworld.py ... --plan launch:5,tabops:5,memory:5,idle:3,power:3,video:3 --out DIR   # Ardia's rows
   tools/bench/realworld.py --summarize DIR/runs.jsonl
 
 Suites (each run starts its browser fresh through browserbench.Session: throwaway profile, Safari private window, the
@@ -34,6 +36,42 @@ Aere under test wiped; the page area is brought to --viewport, 1160x850, the sam
   tabs       TABS: the sites opened one per tab (⌘T, URL, Return), 60 s settle, then --tabs-idle seconds untouched:
              memory, idle CPU, wakeups, energy, power.
 
+Ardia-comparable rows (the rows ardia.dev/benchmarks publishes; Ardia drives Chromium over CDP, this measures every
+browser from outside: the screen, local marker pages that paint one solid colour, procstat, macmon, the window list).
+All pages here are LOCAL (127.0.0.1); `--plan launch:5,tabops:5,memory:5,idle:3,power:3,video:3` is Ardia's round.
+
+  launch     two cold launches per run, the screen recorded at --timing-fps (60) from just before `open`:
+             link: `open -a <app> <marker url>` with the browser not running -> the first frame with the marker colour
+               on screen (launch-link); the page's own FCP is kept as a cross-check (launch-link-fcp).
+             restore: a fresh launch whose one tab is left on the marker page, quit through the app's own Quit menu item
+               (profile kept), relaunched with no URL (Chrome: --restore-last-session; Zen: browser.startup.page=3) ->
+               the first frame with the marker colour (launch-restore). Safari is the owner's own profile and restores
+               only with a setting the harness never changes: null with a note. A browser that never paints the restored
+               tab gets a null with a note (as Ardia had for Dia).
+             Both: -> the first frame where the browser window's area (its frame once painted) has at least half of
+               its eventual change from the frame before `open` (launch-window).
+  tabops     one launch; each sample its own recording with its own clock check:
+             newtab: ⌘T, the marker URL typed, Return -> the first frame with its colour in the page area (newtab);
+               ⌘T -> the start page's colour gone (newtab-ui). 5 per run, the run's median counts.
+             switch: tab 1 orange, tab 2 green, ⌘1 / ⌘2 (Safari ⌃⇧⇥ / ⌃⇥) -> the first frame with the other colour
+               (switch); the page's visibilitychange + 2 rAF as a cross-check. 10 per run, the median counts.
+             newwindow: ⌘N (Safari private ⌘⇧N), ⌘L, the URL, Return -> the first frame with its colour in the new
+               window (newwindow); ⌘N -> the new window on screen (newwindow-ui). 5 per run, the median counts.
+  memory     local pages (60 boxes, 120 paragraphs, a 1 s timer; the tabs suite's public sites are NOT used): the
+             process tree's footprint (procstat) at 1 tab (+30 s), 10 tabs (+10 s), 20 tabs (+15 s), back to 1 tab
+             after closing 19 with ⌘W (+30 s).
+  idle       the same local pages; CPU % and wakeups/s (idle + interrupt) over --idle-window (60) s right after the
+             load and again --idle-settled-after (120) s after the last load, at 1 tab and at 20 tabs.
+  power      a long local page; macmon's whole-Mac power minus the session's idle baseline (mW), and the browser's
+             own energy (procstat ri_energy, Ardia's measure) over --power-seconds (60) each: idle with the window in
+             view; scrolling at 1000 px/s (pixel wheel events, 20 px every 20 ms, direction flipped every 10 s);
+             switching between two tabs twice a second; idle with the window MINIMIZED (⌘M, checked off screen).
+             The video row is the video suite's (power-video).
+  Validity of the timings: the viewport assert of the launch through the bb-go page (a link launch has no page before
+  it paints: its page size is recorded, not equalised), a black-flash clock check in EVERY recording (|syncLagMs| <=
+  100, else that sample is dropped), the QUIET lock held, the window in front. Times are frame times: they include the
+  capture pipeline's latency (about one frame, the same for every browser) and have the frame period's resolution.
+
 Fairness: browser order rotates every round; every browser runs as shipped (its own blocking on); versions are
 recorded at the start and the end; a run is INVALID only by these rules: the browser errored, the page area is not the
 common viewport, the window was not in front, the Mac was on battery, a page refused us (the final frame is kept, so a
@@ -41,11 +79,13 @@ captcha or "access denied" page is visible to the reviewer), or the clock check 
 
 Session rules (as browserbench.py): mains power; /tmp/aere-bench/QUIET for the whole session; starts only when no build
 or E2E run is going; only pids it started are ever signalled. Results: <out>/runs.jsonl, <out>/summary.md,
+<out>/rows.json (the Ardia-comparable rows: id, label, unit, per browser median / min / max / n or a note),
 <out>/videos/ (the cut recordings) and <out>/frames/ (last frame of every load).
 """
 import argparse
 import html
 import json
+import math
 import os
 import re
 import shutil
@@ -122,16 +162,79 @@ TABS = ["https://en.wikipedia.org/wiki/Web_browser", "https://www.youtube.com/",
         "https://developer.mozilla.org/en-US/", "https://news.ycombinator.com/", "https://www.washingtonpost.com/",
         "https://www.google.com/maps"]
 
-SUITES = ["coldstart", "loads", "workflows", "video", "tabs"]
+SUITES = ["coldstart", "loads", "workflows", "video", "tabs", "launch", "tabops", "memory", "idle", "power"]
 DEFAULT_PLAN = "coldstart:3,loads:2,workflows:2,video:2,tabs:1"
-EST_MIN = {"coldstart": 0.8, "loads": 10.5, "workflows": 11.0, "video": 7.0, "tabs": 9.0}   # one browser, one round
+ARDIA_PLAN = "launch:5,tabops:5,memory:5,idle:3,power:3,video:3"   # the rows ardia.dev/benchmarks publishes
+EST_MIN = {"coldstart": 0.8, "loads": 10.5, "workflows": 11.0, "video": 7.0, "tabs": 9.0,   # one browser, one round
+           "launch": 1.8, "tabops": 3.5, "memory": 3.5}
 CALIB = "ff00ff"          # the start page's colour while the page area is found
 LOAD_SECONDS = 20         # recording after the Return key of each load
 SYNC_MAX_MS = 100         # recording clock check: more than this off is INVALID
 
+# Ardia-comparable rows: marker colours (sRGB) and the palette a recorded pixel is matched against. A pixel counts as
+# a marker colour when that colour is its nearest palette entry and it is within MATCH_DIST: a display profile or P3
+# capture shifts colours by tens of units, never across this palette.
+MARKS = {"green": (0, 200, 0), "blue": (0, 64, 255), "orange": (255, 128, 0), "violet": (140, 0, 255)}
+PALETTE = dict(MARKS, white=(255, 255, 255), light=(225, 225, 225), grey=(128, 128, 128), dark=(40, 40, 40),
+               black=(0, 0, 0), magenta=(255, 0, 255), red=(220, 0, 0), cyan=(0, 200, 220))
+MATCH_DIST = 110
+TIMING_REC_W = 640        # timing recordings: the whole screen, scaled to this width (cheap to encode)
+DECODE_W = 160            # ... and analysed at this width
+CHANGE_THRESHOLD = 40     # a pixel has "changed" when a channel moved by more than this
+MIN_WINDOW_PT = 300       # the smallest window / page (pt per side) a full-screen detection accepts
+RESTORE_ARGS = {"chrome": ["--restore-last-session"]}   # Ardia gave Chrome and Helium this; Ardia / Dia restore anyway
+RESTORE_UNSUPPORTED = {"safari": "Safari runs on the owner's own profile and restores its last session only with "
+                                 "Settings > General > Safari opens with: All windows from last session; the harness "
+                                 "never changes a setting, so this row is not measured"}
+SWITCH_KEYS = {"safari": ("ctrl+shift+tab", "ctrl+tab")}   # default ⌘1 / ⌘2; with two tabs ⌃⇥ / ⌃⇧⇥ toggle too
+NEW_WINDOW_KEYS = {"safari-private": "cmd+shift+n"}          # default ⌘N
+CONTENT_PARAS, LONG_PARAS = 120, 800
+# summary rows, Ardia's ids: (id, label, unit, per-run median first). Rows marked "x" are cross-checks.
+ARDIA_ROWS = [
+    ("launch-link", "Cold launch → page painted (link opened from another app)", "ms", False),
+    ("launch-window", "Cold launch → window on screen", "ms", False),
+    ("launch-restore", "Cold launch → restored tab painted", "ms", False),
+    ("newtab", "New tab → first paint", "ms", True),
+    ("switch", "Tab switch → shown", "ms", True),
+    ("newwindow", "New window → first paint", "ms", True),
+    ("memory-1", "Memory, 1 tab", "MB", False),
+    ("memory-10", "Memory, 10 tabs", "MB", False),
+    ("memory-20", "Memory, 20 tabs", "MB", False),
+    ("memory-closed", "Memory, back to 1 tab after 20", "MB", False),
+    ("idle-cpu-1", "Idle CPU, 1 tab", "%", False),
+    ("idle-cpu-20", "Idle CPU, 20 tabs", "%", False),
+    ("idle-wakeups-1", "Idle wakeups, 1 tab", "/s", False),
+    ("idle-wakeups-20", "Idle wakeups, 20 tabs", "/s", False),
+    ("idle-cpu-1-steady", "Idle CPU, 1 tab, settled (2 min after load)", "%", False),
+    ("idle-cpu-20-steady", "Idle CPU, 20 tabs, settled (2 min after the last load)", "%", False),
+    ("idle-wakeups-1-steady", "Idle wakeups, 1 tab, settled", "/s", False),
+    ("idle-wakeups-20-steady", "Idle wakeups, 20 tabs, settled", "/s", False),
+    ("power-idle-visible", "Power, idle, window in view (Mac above idle)", "mW", False),
+    ("power-idle-hidden", "Power, idle, window minimized (Mac above idle)", "mW", False),
+    ("power-scroll", "Power, scrolling (Mac above idle)", "mW", False),
+    ("power-switch", "Power, switching tabs (Mac above idle)", "mW", False),
+    ("power-video", "Power, playing a video (Mac above idle)", "mW", False),
+    ("energy-idle-visible", "Browser energy, idle, window in view (ri_energy)", "mW", False),
+    ("energy-idle-hidden", "Browser energy, idle, window minimized (ri_energy)", "mW", False),
+    ("energy-scroll", "Browser energy, scrolling (ri_energy)", "mW", False),
+    ("energy-switch", "Browser energy, switching tabs (ri_energy)", "mW", False),
+    ("energy-video", "Browser energy, playing a video (ri_energy)", "mW", False),
+    ("launch-link-fcp", "x: cold launch (link) → page's own FCP", "ms", False),
+    ("launch-restore-fcp", "x: cold launch (restore) → page's own FCP", "ms", False),
+    ("newtab-fcp", "x: new tab, Return → page's own FCP", "ms", True),
+    ("newtab-ui", "x: ⌘T → new tab shown", "ms", True),
+    ("switch-page", "x: tab switch → visibilitychange + 2 rAF (page clock)", "ms", True),
+    ("newwindow-ui", "x: ⌘N → new window on screen", "ms", True),
+]
+PAGE_REPORTED = {"launch-link-fcp", "launch-restore-fcp", "newtab-fcp", "switch-page"}   # no recording: no clock check
+
 
 def log(msg):
     bb.log(msg)
+
+
+class NotMeasurable(Exception):
+    """A row this browser cannot give (e.g. ⌘N opens no window): recorded as a null with a note, not an error."""
 
 
 # ---- parsers (offline-testable) -------------------------------------------------------------------------------
@@ -160,10 +263,20 @@ def schedule(plan, browsers):
     return out
 
 
-def estimate(plan, browsers, video_s, tabs_idle):
+def suite_minutes(video_s, tabs_idle, idle_window=60, idle_after=120, power_s=60, power_settle=10):
+    """Minutes of one run of each suite for one browser (launch, settle, quit and the cooldown included)."""
     est = dict(EST_MIN)
     est["video"] = video_s / 60 + 1.0
     est["tabs"] = len(TABS) * 6 / 60 + 1 + tabs_idle / 60 + 1
+    # 2 x (fresh window, then a wait until `idle_after` s after the load, then the settled window), 19 tabs, launch
+    est["idle"] = 2 * (max(idle_after, idle_window) + idle_window) / 60 + 19 * 2.5 / 60 + 1.5
+    # 20 s first settle, 4 phases of (settle + span), tab 2 and the minimize, launch and quit
+    est["power"] = (20 + 4 * (power_settle + power_s) + 15) / 60 + 1.5
+    return est
+
+
+def estimate(plan, browsers, video_s, tabs_idle, **kw):
+    est = suite_minutes(video_s, tabs_idle, **kw)
     return sum(est[s] * n * len(browsers) for s, n in plan.items())
 
 
@@ -295,6 +408,259 @@ def proc_delta(a, b, dt):
     return acc.delta(dt)
 
 
+# ---- frame analysis for the Ardia-comparable timings (offline-testable) ---------------------------------------
+# A decoded recording is {"w", "h", "t": [pts seconds], "frames": [rgb24 bytes]}; frame i's wall time is the
+# recording's start (ffmpeg's wall-clock input start) + t[i]. Regions are (x0, y0, x1, y1) in decoded pixels.
+
+def parse_showinfo(text):
+    """ffmpeg showinfo lines -> (w, h, [pts_time of each frame, in order])."""
+    size, times = None, []
+    for line in text.splitlines():
+        m = re.search(r"\bn:\s*\d+\s+pts:\s*-?\d+\s+pts_time:\s*([-0-9.e]+)", line)
+        if not m:
+            continue
+        times.append(float(m.group(1)))
+        if size is None:
+            s = re.search(r"\bs:(\d+)x(\d+)", line)
+            if s:
+                size = (int(s.group(1)), int(s.group(2)))
+    return (size[0], size[1], times) if size else (0, 0, times)
+
+
+def decode_frames(video, width=DECODE_W):
+    """The whole recording, scaled to `width` px (area average), as rgb24 frames with their pts."""
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", video, "-an",
+                        "-vf", f"scale={width}:-2:flags=area,showinfo", "-fps_mode", "passthrough",
+                        "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], capture_output=True, timeout=300)
+    w, h, times = parse_showinfo(r.stderr.decode(errors="replace"))
+    size = w * h * 3
+    if not size:
+        raise RuntimeError("could not decode the recording: " + r.stderr.decode(errors="replace")[-300:])
+    n = min(len(times), len(r.stdout) // size)
+    return {"w": w, "h": h, "t": times[:n], "frames": [r.stdout[i * size:(i + 1) * size] for i in range(n)]}
+
+
+def pt_region(rect, screen_pt, fw, fh, inset=0.0):
+    """A rect in screen points ({"x","y","w","h"}) -> a region in decoded pixels, clipped; `inset` trims that share
+    of the width and height off each side. None (the whole frame) stays None."""
+    if not rect:
+        return None
+    f = fw / screen_pt[0]
+    x, y, w, h = rect["x"] + rect["w"] * inset, rect["y"] + rect["h"] * inset, rect["w"] * (1 - 2 * inset), \
+        rect["h"] * (1 - 2 * inset)
+    x0, y0 = max(0, int(x * f)), max(0, int(y * f))
+    x1, y1 = min(fw, math.ceil((x + w) * f)), min(fh, math.ceil((y + h) * f))
+    return (x0, y0, x1, y1) if x1 > x0 and y1 > y0 else None
+
+
+def _pixels(frame, w, h, region, step):
+    x0, y0, x1, y1 = region or (0, 0, w, h)
+    for y in range(y0, y1, step):
+        row = y * w * 3
+        for x in range(x0, x1, step):
+            i = row + x * 3
+            yield frame[i], frame[i + 1], frame[i + 2]
+
+
+def colour_matcher(name, palette=None, max_dist=MATCH_DIST):
+    """fn(r, g, b) -> True when `name` is the pixel's nearest palette colour and within max_dist (memoised)."""
+    palette = palette or PALETTE
+    target = palette[name]
+    others = [v for k, v in palette.items() if k != name]
+    lim = max_dist * max_dist
+    cache = {}
+
+    def match(r, g, b):
+        key = (r >> 2, g >> 2, b >> 2)
+        hit = cache.get(key)
+        if hit is None:
+            d = (r - target[0]) ** 2 + (g - target[1]) ** 2 + (b - target[2]) ** 2
+            hit = d <= lim and all(d < (r - o[0]) ** 2 + (g - o[1]) ** 2 + (b - o[2]) ** 2 for o in others)
+            cache[key] = hit
+        return hit
+    return match
+
+
+def colour_series(fr, region, name, step=1):
+    """[(t, share of the region's pixels that are the marker colour `name`)]."""
+    match = colour_matcher(name)
+    out = []
+    for t, frame in zip(fr["t"], fr["frames"]):
+        n = hit = 0
+        for r, g, b in _pixels(frame, fr["w"], fr["h"], region, step):
+            n += 1
+            hit += match(r, g, b)
+        out.append((t, hit / n if n else 0.0))
+    return out
+
+
+def luma_series(fr, region, step=1):
+    """[(t, mean luma 0-255 of the region)]: the black clock-check flash, as flash_onset reads it."""
+    out = []
+    for t, frame in zip(fr["t"], fr["frames"]):
+        n = s = 0
+        for r, g, b in _pixels(frame, fr["w"], fr["h"], region, step):
+            n += 1
+            s += 0.299 * r + 0.587 * g + 0.114 * b
+        out.append((t, s / n if n else 0.0))
+    return out
+
+
+def changed_series(fr, region, ref_index, step=1, threshold=CHANGE_THRESHOLD):
+    """[(t, share of the region's pixels that differ from frame ref_index by more than `threshold` in a channel)]."""
+    ref = list(_pixels(fr["frames"][ref_index], fr["w"], fr["h"], region, step))
+    out = []
+    for t, frame in zip(fr["t"], fr["frames"]):
+        n = hit = 0
+        for (r, g, b), (r0, g0, b0) in zip(_pixels(frame, fr["w"], fr["h"], region, step), ref):
+            n += 1
+            hit += abs(r - r0) > threshold or abs(g - g0) > threshold or abs(b - b0) > threshold
+        out.append((t, hit / n if n else 0.0))
+    return out
+
+
+def last_index_before(times, t):
+    """Index of the last frame strictly before t (None when there is none)."""
+    idx = None
+    for i, x in enumerate(times):
+        if x < t:
+            idx = i
+        else:
+            break
+    return idx
+
+
+def rise_onset(series, t_from, t_to=None, rel=0.5, min_peak=0.3):
+    """(t, peak, why): the first frame at or after t_from (up to t_to) whose value reaches rel x the peak of that span.
+    why: None, or why there is no onset: nothing after the action, never seen (peak < min_peak), or already on
+    screen in the 0.5 s before the action."""
+    seg = [(t, v) for t, v in series if t >= t_from and (t_to is None or t <= t_to)]
+    if not seg:
+        return None, 0.0, "no frames after the action"
+    peak = max(v for _, v in seg)
+    if peak < min_peak:
+        return None, peak, "never seen"
+    level = rel * peak
+    before = [v for t, v in series if t_from - 0.5 <= t < t_from]
+    if before and max(before) >= level:
+        return None, peak, "already on screen before the action"
+    return next(t for t, v in seg if v >= level), peak, None
+
+
+def fall_onset(series, t_from, t_to=None, rel=0.5, min_base=0.3):
+    """(t, why): the first frame at or after t_from whose value is at most rel x its level in the 0.5 s before."""
+    before = sorted(v for t, v in series if t_from - 0.5 <= t < t_from)
+    if not before or before[len(before) // 2] < min_base:
+        return None, "the start colour was not on screen before the action"
+    base = before[len(before) // 2]
+    for t, v in series:
+        if t >= t_from and (t_to is None or t <= t_to) and v <= rel * base:
+            return t, None
+    return None, "never left the screen"
+
+
+def analyse_frames(fr, item, beacons):
+    """One timing recording -> timing records ({"row", "ms", "syncLagMs" | "clockUnchecked", "error" | "note"}).
+    item: start (wall s), screenPt, flash {key, setAt, region}, tAct (open / Return / switch key), tUi (⌘T / ⌘N) or
+    None, target (marker colour), before (the colour that should go at tUi) or None, paintRegion (None = whole
+    screen), windowRegion, rows {paint, window, ui, fcp, page}, i, nullNote (a never-seen paint is a note, not an
+    error: the restored tab), base (copied into each record), fcpKey, shownPrefix."""
+    start, sp, w, h = item["start"], item["screenPt"], fr["w"], fr["h"]
+    rows, base = item.get("rows", {}), dict(item.get("base", {}), i=item.get("i"))
+    out = []
+
+    def rec(row, ms=None, **kw):
+        if row:
+            r = dict(base, row=row, ms=None if ms is None else round(ms, 1), **kw)
+            out.append(r)
+            return r
+    t_act = item["tAct"] - start
+    fl = item.get("flash") or {}
+    clock = {"clockUnchecked": True}
+    if fl.get("key") and fr["t"]:
+        lser = luma_series(fr, pt_region(fl.get("region"), sp, w, h, inset=0.2))
+        onset = flash_onset(lser, start_after=fl["setAt"] - start - 0.05)
+        fb = beacons.get(fl["key"])
+        if onset is not None and fb:
+            clock = {"syncLagMs": round((start + onset) * 1000 - fb["at"])}
+    t_to = (fl["setAt"] - start) if fl.get("setAt") and fl["setAt"] > item["tAct"] else None
+    preg = pt_region(item.get("paintRegion"), sp, w, h)
+    if preg is None:
+        f = w / sp[0]
+        min_peak = (MIN_WINDOW_PT * f) ** 2 / (w * h)
+    else:
+        min_peak = 0.3
+    paint_t = None
+    if rows.get("paint"):
+        cs = colour_series(fr, preg, item["target"], step=1 if preg else 2)
+        paint_t, peak, why = rise_onset(cs, t_act, t_to, 0.5, min_peak)
+        if paint_t is not None:
+            rec(rows["paint"], (paint_t - t_act) * 1000, **clock)
+        elif why == "never seen" and item.get("nullNote"):
+            rec(rows["paint"], note=item["nullNote"])
+        else:
+            rec(rows["paint"], error=f"{item['target']} {why}", **clock)
+    wreg = pt_region(item.get("windowRegion"), sp, w, h)
+    if rows.get("window"):
+        ref = last_index_before(fr["t"], t_act)
+        if wreg is None or ref is None:
+            rec(rows["window"], error="no window to look at" if wreg is None else "no frame before the launch")
+        else:
+            ch = changed_series(fr, wreg, ref)
+            on, _, why = rise_onset(ch, t_act, paint_t if paint_t is not None else t_to, 0.5, 0.3)
+            if on is not None:
+                rec(rows["window"], (on - t_act) * 1000, **clock)
+            else:
+                rec(rows["window"], error=f"window {why}", **clock)
+    if rows.get("ui") and item.get("tUi") is not None:
+        t_ui = item["tUi"] - start
+        if item.get("before"):
+            fs = colour_series(fr, preg, item["before"])
+            on, why = fall_onset(fs, t_ui, t_act)
+        else:
+            ref = last_index_before(fr["t"], t_ui)
+            on, why = (None, "no window to look at") if wreg is None or ref is None else \
+                rise_onset(changed_series(fr, wreg, ref), t_ui, t_act, 0.5, 0.3)[::2]
+        if on is not None:
+            rec(rows["ui"], (on - t_ui) * 1000, **clock)
+        else:       # a cross-check (e.g. a command bar drawn over the old page): a note, never a reason
+            rec(rows["ui"], note=why)
+    if rows.get("fcp") and item.get("fcpKey"):
+        b = beacons.get(item["fcpKey"])
+        if b and isinstance(b.get("fcp"), (int, float)):
+            rec(rows["fcp"], b["timeOrigin"] + b["fcp"] - item["tAct"] * 1000, pageReported=True)
+    if rows.get("page") and item.get("shownPrefix"):
+        ats = [b["at"] for k, b in beacons.items() if k.startswith(item["shownPrefix"])
+               and isinstance(b.get("at"), (int, float)) and b["at"] >= item["tAct"] * 1000]
+        if ats:
+            rec(rows["page"], min(ats) - item["tAct"] * 1000, pageReported=True)
+    return out
+
+
+def timing_ok(t):
+    """A timing that counts: a value, no error, a cold launch really cold, and (unless the page reported it) its
+    recording clock checked and within SYNC_MAX_MS."""
+    if t.get("ms") is None or t.get("error") or t.get("alreadyRunning"):
+        return False
+    if t.get("pageReported"):
+        return True
+    lag = t.get("syncLagMs")
+    return lag is not None and abs(lag) <= SYNC_MAX_MS
+
+
+def stats(values):
+    v = sorted(x for x in values if isinstance(x, (int, float)))
+    if not v:
+        return None
+    return {"median": round(statistics.median(v), 2), "min": v[0], "max": v[-1], "n": len(v)}
+
+
+def fmt_stats(s, note=None):
+    if not s:
+        return "–" + (f" ({note[:90]})" if note else "")
+    return f"{s['median']:g} ({s['min']:g}–{s['max']:g}, n={s['n']})"
+
+
 # ---- the local start / marker pages ---------------------------------------------------------------------------
 
 BLANK_PAGE = """<!doctype html><meta charset="utf-8"><title>bb-blank {id}</title>
@@ -347,6 +713,101 @@ try {{
 </script>"""
 
 
+COLOR_PAGE = """<!doctype html><meta charset="utf-8"><title>bb-color {id}</title>
+<body style="margin:0;min-height:100vh;background:#{c};color:{fg};font:15px -apple-system,sans-serif">
+<p style="margin:0;padding:6px 10px">Aere benchmark marker</p>
+<script>
+const id = {id_json}, poll = {poll};
+let bg = '#{c}', last = '', shown = 0;
+const set = c => document.body.style.background = c;
+const send = d => navigator.sendBeacon('/beacon', JSON.stringify(d));
+const fcp = t => send({{id: id + '-fcp', timeOrigin: performance.timeOrigin, fcp: t, w: innerWidth, h: innerHeight,
+  dpr: devicePixelRatio, ua: navigator.userAgent}});
+try {{
+  new PerformanceObserver(l => {{ for (const e of l.getEntries()) if (e.name === 'first-contentful-paint') fcp(e.startTime); }})
+    .observe({{type: 'paint', buffered: true}});
+}} catch (e) {{ requestAnimationFrame(t => fcp(t)); }}
+document.addEventListener('visibilitychange', () => {{
+  if (document.visibilityState !== 'visible') return;
+  const k = ++shown;
+  requestAnimationFrame(() => requestAnimationFrame(t => send({{id: id + '-shown-' + k, at: performance.timeOrigin + t}})));
+}});
+(async () => {{
+  if (!poll) return;
+  await new Promise(r => setTimeout(r, 500));   // after the paint the launch rows measure
+  for (;;) {{
+    try {{
+      const s = await (await fetch('/state?id=' + id, {{cache: 'no-store'}})).text();
+      if (s !== last) {{
+        last = s;
+        if (s === 'stop') return;
+        if (s.startsWith('bg:')) {{ bg = s.slice(3); set(bg); }}
+        else if (s.startsWith('flash')) {{
+          set('#000');
+          requestAnimationFrame(t => {{
+            send({{id: id + '-' + s, at: performance.timeOrigin + t}});
+            setTimeout(() => set(bg), 300);
+          }});
+        }}
+      }}
+    }} catch (e) {{}}
+    await new Promise(r => setTimeout(r, 25));
+  }}
+}})();
+</script>"""
+
+CONTENT_PAGE = """<!doctype html><meta charset="utf-8"><title>bb-page {n}</title>
+<style>body{{margin:0;background:#fff;color:#222;font:15px/1.5 -apple-system,sans-serif}}
+.b{{display:inline-block;width:64px;height:40px;margin:4px;border-radius:6px}} p{{margin:8px 16px;max-width:880px}}</style>
+<h1 style="margin:12px 16px;font-size:22px">Aere benchmark page {n}</h1>
+<div id="clock" style="margin:0 16px;color:#666">0</div>
+<div style="margin:8px 12px">{boxes}</div>
+{paras}
+<script>
+const id = {id_json};
+const fcp = t => navigator.sendBeacon('/beacon', JSON.stringify({{id: id + '-fcp', timeOrigin: performance.timeOrigin,
+  fcp: t, w: innerWidth, h: innerHeight}}));
+try {{
+  new PerformanceObserver(l => {{ for (const e of l.getEntries()) if (e.name === 'first-contentful-paint') fcp(e.startTime); }})
+    .observe({{type: 'paint', buffered: true}});
+}} catch (e) {{ requestAnimationFrame(t => fcp(t)); }}
+let k = 0;
+setInterval(() => {{ document.getElementById('clock').textContent = String(++k); }}, 1000);
+</script>"""
+
+WORDS = ("browser window page tab memory power screen frame paint load idle timer engine layout style text image "
+         "network cache process thread energy battery scroll switch launch restore marker local server request "
+         "response render compositor display refresh pixel colour measure median sample round").split()
+
+
+def color_page(gid, c, poll):
+    """A page of one solid colour `c` (rrggbb) with one line of text (so it has a first contentful paint). It reports
+    its FCP and every time it is shown (visibilitychange + 2 rAF); with poll it follows /state (bg:#rrggbb, flashN,
+    stop) from 0.5 s after it starts."""
+    c = c if re.fullmatch(r"[0-9a-fA-F]{6}", c or "") else "ffffff"
+    luma = 0.299 * int(c[0:2], 16) + 0.587 * int(c[2:4], 16) + 0.114 * int(c[4:6], 16)
+    return COLOR_PAGE.format(id=html.escape(gid), id_json=json.dumps(gid), c=c, poll="true" if poll else "false",
+                             fg="#111" if luma > 140 else "#f4f4f4")
+
+
+def content_page(gid, n, long=False):
+    """Ardia's kind of test page, made here: 60 coloured boxes, 120 paragraphs (800 for the long page), a 1 s timer,
+    an FCP report. Deterministic for a given n: every browser gets the same bytes."""
+    seed = 1000003 * (n + 1)
+
+    def rnd():
+        nonlocal seed
+        seed = (seed * 1103515245 + 12345) % 2**31
+        return seed
+    boxes = "".join(f'<span class="b" style="background:hsl({(n * 37 + i * 6) % 360},65%,{55 + i % 3 * 10}%)"></span>'
+                    for i in range(60))
+    paras = []
+    for _ in range(LONG_PARAS if long else CONTENT_PARAS):
+        words = [WORDS[rnd() % len(WORDS)] for _ in range(30 + rnd() % 31)]
+        paras.append("<p>" + " ".join(words).capitalize() + ".</p>")
+    return CONTENT_PAGE.format(n=int(n), id_json=json.dumps(gid), boxes=boxes, paras="\n".join(paras))
+
+
 VIDEO_PAGE = """<!doctype html><meta charset="utf-8"><title>bb-video</title>
 <body style="margin:0;background:#000;overflow:hidden">
 <iframe src="{src}" style="border:0;width:100vw;height:100vh;display:block" referrerpolicy="strict-origin-when-cross-origin"
@@ -372,12 +833,26 @@ class Server(bb.LocalServer):
                               "text/html")
             elif u.path == "/video":
                 handler.reply(200, VIDEO_PAGE.format(src=html.escape(VIDEO, quote=True)), "text/html")
+            elif u.path == "/color":
+                handler.reply(200, color_page(q.get("id", ""), q.get("c", ""), q.get("poll") == "1"), "text/html")
+            elif u.path == "/page":
+                try:
+                    n = int(q.get("n", "1"))
+                except ValueError:
+                    n = 1
+                handler.reply(200, content_page(q.get("id", ""), n, q.get("long") == "1"), "text/html")
             else:
                 outer_get(handler)
         self.httpd.RequestHandlerClass.do_GET = do_get
 
     def url(self, path, gid):
         return f"http://127.0.0.1:{self.port}/{path}?id={urllib.parse.quote(gid)}"
+
+    def color_url(self, gid, colour, poll):
+        return self.url("color", gid) + f"&c={'%02x%02x%02x' % MARKS[colour]}&poll={1 if poll else 0}"
+
+    def page_url(self, gid, n, long=False):
+        return self.url("page", f"{gid}-p{n}") + f"&n={n}" + ("&long=1" if long else "")
 
 
 # ---- recorders ------------------------------------------------------------------------------------------------
@@ -408,15 +883,16 @@ class Macmon:
 class ScreenRecorder:
     """ffmpeg avfoundation screen capture of one rectangle (screen pixels), 30 fps, wall-clock timestamps."""
 
-    def __init__(self, screen_index, rect_px, path):
+    def __init__(self, screen_index, rect_px, path, fps=30, out_w=None):
         x, y, w, h = rect_px
         self.path = path
         self.log_path = path + ".log"
         self.err = open(self.log_path, "w")
+        scale = f"scale={int(out_w)}:-2" if out_w else "scale=trunc(iw/4)*2:trunc(ih/4)*2"
         self.p = subprocess.Popen(
-            ["ffmpeg", "-hide_banner", "-f", "avfoundation", "-capture_cursor", "0", "-framerate", "30",
+            ["ffmpeg", "-hide_banner", "-f", "avfoundation", "-capture_cursor", "0", "-framerate", str(fps),
              "-use_wallclock_as_timestamps", "1", "-i", f"{screen_index}:none",
-             "-vf", f"crop={w}:{h}:{x}:{y},scale=trunc(iw/4)*2:trunc(ih/4)*2", "-c:v", "libx264",
+             "-vf", f"crop={w}:{h}:{x}:{y},{scale}", "-c:v", "libx264",
              "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p", "-y", path],
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self.err)
 
@@ -461,6 +937,7 @@ class RealWorld(bb.Session):
         self.screen_index = None
         self.scale = None          # screen pixels per point
         self.baseline_w = None     # idle power of the Mac (W, sys_power) measured at the start
+        self.pending = []          # timing recordings of the current run, analysed after its browser quit
         self.runs_path = os.path.join(self.out, "runs.jsonl")
         os.makedirs(os.path.join(self.out, "videos"), exist_ok=True)
         os.makedirs(os.path.join(self.out, "frames"), exist_ok=True)
@@ -747,6 +1224,11 @@ class RealWorld(bb.Session):
 
     def measured(self, root, rec, body, sample_every=3):
         """Runs body() while sampling: procstat over the span (+ memory every few s for the peak), macmon."""
+        rec.update(self.span(root, body, sample_every))
+
+    def span(self, root, body, sample_every=3):
+        """measured() as a dict: process, peakFootprintMB, power, powerSamples, powerAboveIdleW."""
+        rec = {}
         a = self.stat(root)
         acc = ProcAccount(a)
         peak = [a["footprint"]]
@@ -778,7 +1260,8 @@ class RealWorld(bb.Session):
         rec["power"] = power
         rec["powerSamples"] = n
         if self.baseline_w and power.get("sys_power") is not None:
-            rec["powerAboveIdleW"] = round(power["sys_power"] - self.baseline_w, 2)
+            rec["powerAboveIdleW"] = round(power["sys_power"] - self.baseline_w, 3)
+        return rec
 
     def run_workflow(self, name, wf, rec, our_windows):
         root, wid, gid = self.start(name, rec, our_windows)
@@ -820,12 +1303,508 @@ class RealWorld(bb.Session):
         if self.shot(wid, path):
             rec.setdefault("frames", []).append(os.path.relpath(path, self.out))
 
+    # -- Ardia-comparable rows: helpers ------------------------------------------------------------------------
+    @property
+    def screen_pt(self):
+        return (self.capture_size[0] / self.scale, self.capture_size[1] / self.scale)
+
+    def wait_beacon(self, key, timeout):
+        end = time.time() + timeout
+        while time.time() < end:
+            b = self.server.beacons.get(key)
+            if b:
+                return b
+            time.sleep(0.05)
+        return None
+
+    @staticmethod
+    def sleep_until(t):
+        while time.time() < t:
+            time.sleep(min(1.0, max(0.0, t - time.time())))
+
+    def flash(self, gid, region):
+        """Turns the page `gid` black for 300 ms (its rAF time is reported): the recording's clock check."""
+        fid = f"flash{time.time_ns() % 10**7}"
+        self.server.state[gid] = fid
+        return {"key": f"{gid}-{fid}", "setAt": time.time(), "region": region}
+
+    def browser_windows(self, root, exclude=()):
+        return [w for w in self.windows() if w["pid"] == root and w["layer"] == 0 and w.get("alpha", 1) > 0
+                and w["w"] >= MIN_WINDOW_PT and w["h"] >= 200 and w["id"] not in exclude]
+
+    def sample(self, rec, tag, row, body):
+        """One timing sample in its own screen recording (the whole main screen, --timing-fps). body(item) does the
+        action and fills the item analyse_frames reads; the recording is analysed after the browser has quit (no
+        decoding while a browser is measured). A failure is recorded against `row` and the run goes on."""
+        path = os.path.join(self.out, "videos", tag + ".mp4")
+        recd = ScreenRecorder(self.screen_index, (0, 0, *self.capture_size), path, fps=self.args.timing_fps,
+                              out_w=TIMING_REC_W)
+        item = {"video": path, "start": recd.start_time(), "screenPt": self.screen_pt}
+        try:
+            if item["start"] is None:
+                raise RuntimeError("the screen recording did not start")
+            time.sleep(0.3)
+            body(item)
+        except NotMeasurable as e:
+            rec.setdefault("timings", []).append({"row": row, "i": item.get("i"), "ms": None, "note": str(e)})
+            item.pop("tAct", None)
+        except Exception as e:      # noqa: BLE001 — one sample's trouble is recorded; the run goes on
+            rec.setdefault("timings", []).append({"row": row, "i": item.get("i"), "ms": None, "error": repr(e)[:200]})
+            item.pop("tAct", None)
+        finally:
+            text = recd.stop()
+            item["start"] = item["start"] or parse_ffmpeg_start(text)
+            try:
+                os.remove(recd.log_path)
+            except OSError:
+                pass
+            if item.get("tAct") is not None and item["start"] and os.path.exists(path):
+                self.pending.append(item)
+            elif os.path.exists(path) and not self.args.keep_timing_videos:
+                os.remove(path)
+
+    def analyse_pending(self, rec):
+        """Decodes and reads the run's timing recordings (after the browser quit)."""
+        timings = rec.setdefault("timings", [])
+        beacons = dict(self.server.beacons)
+        for item in self.pending:
+            try:
+                timings.extend(analyse_frames(decode_frames(item["video"]), item, beacons))
+            except Exception as e:      # noqa: BLE001
+                timings.append({"row": item.get("rows", {}).get("paint"), "i": item.get("i"), "ms": None,
+                                "error": f"analysis: {e!r}"[:200]})
+            if self.args.keep_timing_videos:
+                rec.setdefault("timingVideos", []).append(os.path.relpath(item["video"], self.out))
+            else:
+                try:
+                    os.remove(item["video"])
+                except OSError:
+                    pass
+        self.pending = []
+        by_row = {}
+        for t in timings:
+            if timing_ok(t):
+                by_row.setdefault(t["row"], []).append(t["ms"])
+        log("      timings (median ms): " + ", ".join(f"{k} {statistics.median(v):g} (n={len(v)})"
+                                                     for k, v in by_row.items()))
+
+    def instances_running(self, name):
+        """Pids of this browser already running before a cold launch (an owner's own instance): not cold then."""
+        if name == "safari":
+            return sorted(bb.safari_pids())
+        if name == "aere":
+            match = self.aere_match()
+        else:
+            exe = os.path.join(bb.APPS["zen"], "Contents", "MacOS", "zen") if name == "zen" else bb.app_exe(bb.APPS[name])
+            match = lambda c: c == exe      # noqa: E731
+        return [p for p, c in bb.ps() if match(c)]
+
+    def prep_profile(self, name):
+        """A throwaway profile for a Chromium browser or Zen, as browserbench.Session.launch makes it."""
+        profile = self.profile_dir(name)
+        if self.profile_template(name):
+            bb.copy_profile_template(self.profile_template(name), profile)
+        else:
+            shutil.rmtree(profile, ignore_errors=True)
+            os.makedirs(profile)
+        if name == "dia" and self.profile_template(name):
+            bb.seed_dia_instance(self.profile_template(name), profile)
+        if name == "ardia":
+            bb.seed_ardia(profile)
+        return profile
+
+    @staticmethod
+    def chromium_data(name, profile):
+        return ["--data-dir", profile, "--no-onboarding"] if name == "ardia" else [f"--user-data-dir={profile}"]
+
+    def open_new(self, name, exe, open_args, needle):
+        before = {p for p, c in bb.ps() if c == exe}
+        self.last_open_at = time.time()
+        subprocess.run(["open", "-n", "-a", bb.APPS[name], *open_args], check=True)
+        pid = self.wait_new_pid(lambda c: c == exe, before, needle)
+        self.started.append(pid)
+        return pid
+
+    def launch_link(self, name, url, rec):
+        """`open -a <app> <url>` with the browser not running: the URL comes through LaunchServices, as a link
+        clicked in another app does (not in argv). Fresh profile; Safari in a normal window (its owner's profile)."""
+        self.cur_name = name
+        if name in ("safari", "aere"):          # browserbench's own launch already hands the URL to `open`
+            keep = self.safari_private
+            self.safari_private = False
+            try:
+                return self.launch(name, url, rec)
+            finally:
+                self.safari_private = keep
+        profile = self.prep_profile(name)
+        f = self.frame
+        if name in bb.CHROMIUM:
+            return self.open_new(name, bb.app_exe(bb.APPS[name]), [url, "--args", *self.chromium_data(name, profile),
+                                 "--no-first-run", "--no-default-browser-check", "--disable-sync",
+                                 f"--window-position={f['x']},{f['y']}", f"--window-size={f['w']},{f['h']}"], profile)
+        if name == "zen":
+            bb.write_zen_profile(profile, "about:blank", f)     # the routing file sends the link to the main window
+            return self.open_new(name, os.path.join(bb.APPS["zen"], "Contents", "MacOS", "zen"),
+                                 [url, "--args", "-profile", profile, "-new-instance"], profile)
+        raise ValueError(name)
+
+    def launch_restore(self, name, rec):
+        """Relaunch with no URL on the profile the last run left (its one tab on the marker page)."""
+        profile = self.profile_dir(name)
+        if name == "aere":
+            match = self.aere_match()
+            before = {p for p, c in bb.ps() if match(c)}
+            seen = ["-aere.install.celebrated", "YES"] if getattr(self.args, "aere_release", False) else []
+            self.last_open_at = time.time()
+            subprocess.run(["open", "-n", "-a", self.args.aere_app, "--args", "--skip-onboarding",
+                            "--external-links-as-tabs", *seen, *self.args.aere_arg], check=True)
+            pid = self.wait_new_pid(match, before, bb.AERE_NEEDLE)
+            self.started.append(pid)
+            return pid
+        if name in bb.CHROMIUM:
+            # no --window-size / --window-position: the restored window keeps the frame it was quit with
+            return self.open_new(name, bb.app_exe(bb.APPS[name]), ["--args", *self.chromium_data(name, profile),
+                                 "--no-first-run", "--no-default-browser-check", "--disable-sync",
+                                 *RESTORE_ARGS.get(name, [])], profile)
+        if name == "zen":
+            with open(os.path.join(profile, "user.js"), "a") as fh:     # a later user_pref wins: restore the session
+                fh.write('user_pref("browser.startup.page", 3);\n')
+            return self.open_new(name, os.path.join(bb.APPS["zen"], "Contents", "MacOS", "zen"),
+                                 ["--args", "-profile", profile, "-new-instance"], profile)
+        raise ValueError(name)
+
+    def quit_keep(self, name, root):
+        """Quits through the app's own Quit menu item (the session is saved as on a person's ⌘Q); the profile and
+        Aere's storage stay for the restore launch. SIGTERM only when the app is still up after 25 s."""
+        how = "menu"
+        self.bb("quit", root)
+        end = time.time() + 25
+        while time.time() < end and bb.alive(root):
+            time.sleep(0.25)
+        if bb.alive(root) and root in self.started:
+            how = "sigterm"
+            self.terminate([root], wait=10)
+        if root in self.started:
+            self.started.remove(root)
+        time.sleep(3)       # helpers end after the app
+        return how
+
+    def cold_launch(self, name, kind, gid, url, rec, our_windows):
+        """One recorded cold launch (kind link / restore) of a marker page `gid`. Returns the browser's pid."""
+        one = {"kind": kind}
+        rec.setdefault("launches", []).append(one)
+        others = self.instances_running(name)
+        base = {"launch": kind}
+        if others:
+            one["alreadyRunning"] = base["alreadyRunning"] = others[:5]
+        self.server.beacons.pop(f"{gid}-fcp", None)
+        self.server.state[gid] = "wait"
+        wait = 30 if kind == "link" else self.args.restore_wait
+        root = None
+
+        def body(item):
+            nonlocal root
+            item.update(target="green", i=len(rec["launches"]) - 1, fcpKey=f"{gid}-fcp", base=base,
+                        rows={"paint": f"launch-{kind}", "window": "launch-window", "fcp": f"launch-{kind}-fcp"})
+            if kind == "restore":
+                item["nullNote"] = f"the restored tab did not paint within {wait} s"
+            time.sleep(0.5)
+            self.last_open_at = None
+            root = self.launch_link(name, url, rec) if kind == "link" else self.launch_restore(name, rec)
+            if self.last_open_at is None:
+                raise RuntimeError("the launch recorded no `open` time")
+            item["tAct"] = self.last_open_at
+            b = self.wait_beacon(f"{gid}-fcp", wait)
+            one["painted"] = bool(b)
+            if b:
+                one["viewport"] = f'{b.get("w")}x{b.get("h")}@{b.get("dpr")}x'
+                rec.setdefault("ua", b.get("ua"))
+            time.sleep(1.5)
+            ws = self.browser_windows(root)
+            if ws:
+                win = max(ws, key=lambda w: w["w"] * w["h"])
+                our_windows.add(win["id"])
+                one["window"] = item["windowRegion"] = {k: win[k] for k in "xywh"}
+            if b:
+                item["flash"] = self.flash(gid, one.get("window"))
+                time.sleep(1.0)
+        self.sample(rec, f"r{rec['round']}-{name}-launch-{kind}", f"launch-{kind}", body)
+        if root is None:
+            raise RuntimeError(f"the {kind} launch did not start: " + str((rec.get("timings") or [{}])[-1].get("error")))
+        return root
+
+    def load_first_page(self, root, gid, rec, long=False):
+        """The start page (tab 1) goes to local content page 1 (it stops polling as it leaves); returns its load time."""
+        self.server.state[gid] = "go:" + self.server.page_url(gid, 1, long)
+        if not self.wait_beacon(f"{gid}-p1-fcp", 20):
+            raise RuntimeError("local page 1 did not load")
+        rec["pages"] = "local /page: 60 boxes, %d paragraphs, a 1 s timer; one URL per tab" % (
+            LONG_PARAS if long else CONTENT_PARAS)
+        return time.time()
+
+    def open_pages(self, root, wid, gid, ns, rec):
+        """Local content pages n in ns, one new tab each (⌘T, URL, Return), 1 s apart; returns the last load's time."""
+        for n in ns:
+            self.new_tab(root, wid, self.server.page_url(gid, n))
+            if not self.wait_beacon(f"{gid}-p{n}-fcp", 10):
+                rec.setdefault("pagesNotReported", []).append(n)
+            time.sleep(1.0)
+        return time.time()
+
+    def mem_sample(self, root, wid):
+        s = self.stat(root)
+        top = sorted(s["processes"], key=lambda p: -p.get("footprint", 0))[:12]
+        return {"footprintMB": round(s["footprint"] / 2**20), "processes": s["count"],
+                "webContent": s.get("webContent"), "front": self.front_state(wid)[0],
+                "top": [[p["name"], round(p.get("footprint", 0) / 2**20)] for p in top],
+                "at": time.strftime("%H:%M:%S")}
+
+    # -- Ardia-comparable rows: suites -------------------------------------------------------------------------
+    def run_launch(self, name, rec, our_windows):
+        if name == "safari" and bb.safari_pids():
+            raise RuntimeError("Safari is already running: not a cold start")
+        self.seq += 1
+        gid = f"ll-{name}-{os.getpid()}-{time.time_ns() % 10**9}"
+        root = self.cold_launch(name, "link", gid, self.server.color_url(gid, "green", True), rec, our_windows)
+        if name in RESTORE_UNSUPPORTED:
+            rec.setdefault("timings", []).append({"row": "launch-restore", "ms": None,
+                                                  "note": RESTORE_UNSUPPORTED[name]})
+            return root
+        self.quit(name, root, our_windows)
+        time.sleep(3)
+        # restore: a fresh launch through the bb-go page (common viewport, front window), its one tab sent to the
+        # marker page, the app's own Quit, then a launch with no URL
+        root, wid, sgid = self.start(name, rec, our_windows)
+        rgid = f"lr-{name}-{os.getpid()}-{time.time_ns() % 10**9}"
+        self.server.state[sgid] = "go:" + self.server.color_url(rgid, "green", True)
+        if not self.wait_beacon(f"{rgid}-fcp", 20):
+            raise RuntimeError("the marker page did not load before the quit")
+        time.sleep(5)        # session files are written on a timer (Chromium: 2.5 s)
+        rec["seedQuit"] = self.quit_keep(name, root)
+        time.sleep(2)
+        return self.cold_launch(name, "restore", rgid, None, rec, our_windows)
+
+    def run_tabops(self, name, rec, our_windows):
+        root, wid, gid = self.start(name, rec, our_windows)
+        rect = self.page_rect(root, wid, gid, rec)
+        tag = f"r{rec['round']}-{name}"
+        g1, g2 = f"{gid}-t1", f"{gid}-t2"
+        self.server.state[gid] = "go:" + self.server.color_url(g1, "orange", True)
+        if not self.wait_beacon(f"{g1}-fcp", 15):
+            raise RuntimeError("tab 1's marker page did not load")
+        time.sleep(1.5)
+        self.park_pointer()
+
+        # new tab: ⌘T, the URL, Return -> blue in the page area; the new tab closed again (⌘W)
+        for i in range(self.args.tabops_n):
+            gi = f"{gid}-n{i}"
+
+            def newtab(item, gi=gi, i=i):
+                item.update(rows={"paint": "newtab", "ui": "newtab-ui", "fcp": "newtab-fcp"}, target="blue",
+                            before="orange", paintRegion=rect, i=i, fcpKey=f"{gi}-fcp")
+                item["flash"] = self.flash(g1, rect)
+                time.sleep(1.0)
+                self.front(root, wid)
+                item["tUi"] = self.inp(root, "key", "cmd+t")["postedAt"]
+                time.sleep(0.8)
+                self.inp(root, "type", self.server.color_url(gi, "blue", False))
+                time.sleep(0.4)
+                item["tAct"] = self.inp(root, "key", "return")["postedAt"]
+                time.sleep(1.5)
+            self.sample(rec, f"{tag}-newtab{i}", "newtab", newtab)
+            self.front(root, wid)
+            self.inp(root, "key", "cmd+w")
+            time.sleep(1.0)
+
+        # tab switch: tab 1 orange, tab 2 green, alternate
+        self.new_tab(root, wid, self.server.color_url(g2, "green", True))
+        if not self.wait_beacon(f"{g2}-fcp", 15):
+            raise RuntimeError("tab 2's marker page did not load")
+        time.sleep(1.5)
+        keys = SWITCH_KEYS.get(name, ("cmd+1", "cmd+2"))
+        rec["switchKeys"] = list(keys)
+        shown = g2
+        for i in range(self.args.switch_n):
+            to = 0 if i % 2 == 0 else 1
+            tg, colour = (g1, "orange") if to == 0 else (g2, "green")
+
+            def switch(item, tg=tg, colour=colour, to=to, i=i, shown=shown):
+                item.update(rows={"paint": "switch", "page": "switch-page"}, target=colour, paintRegion=rect, i=i,
+                            shownPrefix=f"{tg}-shown-")
+                item["flash"] = self.flash(shown, rect)
+                time.sleep(1.0)
+                self.front(root, wid)
+                item["tAct"] = self.inp(root, "key", keys[to])["postedAt"]
+                time.sleep(1.0)
+            self.sample(rec, f"{tag}-switch{i}", "switch", switch)
+            shown = tg
+        self.front(root, wid)
+        if shown != g2:
+            self.inp(root, "key", keys[1])
+            time.sleep(0.6)
+        self.inp(root, "key", "cmd+w")          # tab 2 closes; tab 1 (orange) is shown again
+        time.sleep(1.0)
+
+        # new window: ⌘N, ⌘L, the URL, Return -> violet in the new window; the window closed again (its close button)
+        key = NEW_WINDOW_KEYS.get("safari-private" if name == "safari" and self.safari_private else name, "cmd+n")
+        rec["newWindowKey"] = key
+        for i in range(self.args.tabops_n):
+            gi = f"{gid}-w{i}"
+            opened = {}
+
+            def newwindow(item, gi=gi, i=i, opened=opened):
+                item.update(rows={"paint": "newwindow", "ui": "newwindow-ui"}, target="violet", i=i)
+                before = {w["id"] for w in self.windows() if w["pid"] == root}
+                item["flash"] = self.flash(g1, rect)
+                time.sleep(1.0)
+                self.front(root, wid)
+                item["tUi"] = self.inp(root, "key", key)["postedAt"]
+                time.sleep(1.2)
+                ws = self.browser_windows(root, exclude=before)
+                if not ws:      # nothing is typed then: the main window's page stays as it is
+                    raise NotMeasurable(f"{key} opened no new window")
+                nw = max(ws, key=lambda w: w["w"] * w["h"])
+                opened["w"] = nw
+                our_windows.add(nw["id"])
+                item["windowRegion"] = item["paintRegion"] = {k: nw[k] for k in "xywh"}
+                self.inp(root, "key", "cmd+l")
+                time.sleep(0.4)
+                self.inp(root, "type", self.server.color_url(gi, "violet", False))
+                time.sleep(0.4)
+                item["tAct"] = self.inp(root, "key", "return")["postedAt"]
+                time.sleep(1.5)
+            self.sample(rec, f"{tag}-newwindow{i}", "newwindow", newwindow)
+            nw = self.window_by_id(opened["w"]["id"]) if opened.get("w") else None
+            if nw and self.frame_is_unique(nw):
+                self.bb("close", root, f'frame:{nw["x"]},{nw["y"]},{nw["w"]},{nw["h"]}')
+                time.sleep(1.0)
+            self.front(root, wid)
+        return root
+
+    def run_memory(self, name, rec, our_windows):
+        root, wid, gid = self.start(name, rec, our_windows)
+        t = self.load_first_page(root, gid, rec)
+        self.park_pointer()
+        mem = rec["memory"] = {}
+        self.sleep_until(t + 30)
+        mem["1"] = self.mem_sample(root, wid)
+        t = self.open_pages(root, wid, gid, range(2, 11), rec)
+        self.park_pointer()
+        self.sleep_until(t + 10)
+        mem["10"] = self.mem_sample(root, wid)
+        t = self.open_pages(root, wid, gid, range(11, 21), rec)
+        self.park_pointer()
+        self.sleep_until(t + 15)
+        mem["20"] = self.mem_sample(root, wid)
+        self.front(root, wid)
+        for _ in range(19):                     # the active tab is the last one opened: back to tab 1
+            self.inp(root, "key", "cmd+w")
+            time.sleep(0.5)
+        if not self.window_by_id(wid):
+            raise RuntimeError("the window closed with the tabs")
+        t = time.time()
+        self.park_pointer()
+        self.sleep_until(t + 30)
+        mem["closed"] = self.mem_sample(root, wid)
+        return root
+
+    def idle_span(self, root, wid, seconds):
+        d = self.span(root, lambda: time.sleep(seconds), sample_every=15)
+        d["front"] = self.front_state(wid)[0]
+        return d
+
+    def run_idle(self, name, rec, our_windows):
+        root, wid, gid = self.start(name, rec, our_windows)
+        window, after = self.args.idle_window, self.args.idle_settled_after
+        t = self.load_first_page(root, gid, rec)
+        self.park_pointer()
+        idle = rec["idle"] = {"1": {}, "20": {}}
+        idle["1"]["fresh"] = self.idle_span(root, wid, window)
+        self.sleep_until(t + after)
+        idle["1"]["settled"] = self.idle_span(root, wid, window)
+        t = self.open_pages(root, wid, gid, range(2, 21), rec)
+        self.park_pointer()
+        idle["20"]["fresh"] = self.idle_span(root, wid, window)
+        self.sleep_until(t + after)
+        idle["20"]["settled"] = self.idle_span(root, wid, window)
+        return root
+
+    def run_power(self, name, rec, our_windows):
+        root, wid, gid = self.start(name, rec, our_windows)
+        rect = self.page_rect(root, wid, gid, rec)
+        P, S = self.args.power_seconds, self.args.power_settle
+        self.load_first_page(root, gid, rec, long=True)
+        self.park_pointer()
+        time.sleep(20)
+        ph = rec["phases"] = {}
+
+        def phase(key, body, visible=True):
+            try:
+                if visible:
+                    self.front(root, wid)
+                time.sleep(S)
+                d = self.span(root, body, sample_every=10)
+                if visible:
+                    d["front"] = self.front_state(wid)[0]
+                ph[key] = d
+            except Exception as e:      # noqa: BLE001 — one phase's trouble is recorded; the others go on
+                ph[key] = {"error": repr(e)[:200]}
+            log(f"      {key}: " + json.dumps({k: ph[key].get(k) for k in ("powerAboveIdleW", "error") if k in ph[key]}))
+
+        phase("idle-visible", lambda: time.sleep(P))
+        cx, cy = round(rect["x"] + rect["w"] / 2), round(rect["y"] + rect["h"] / 2)
+
+        def scroll():       # 20 px every 20 ms (1000 px/s), the direction flipped every 10 s
+            end, d = time.time() + P, 1
+            while time.time() < end:
+                steps = max(1, min(500, int((end - time.time()) * 50)))
+                self.inp(root, "scroll", cx, cy, 20 * d, steps, 20)
+                d = -d
+        phase("scroll", scroll)
+        self.park_pointer()
+        self.new_tab(root, wid, self.server.page_url(gid, 2))
+        if not self.wait_beacon(f"{gid}-p2-fcp", 15):
+            rec.setdefault("pagesNotReported", []).append(2)
+        keys = SWITCH_KEYS.get(name, ("cmd+1", "cmd+2"))
+        rec["switchKeys"] = list(keys)
+        count = [0]
+
+        def switch():       # two switches a second
+            end = time.time() + P
+            while time.time() < end:
+                self.inp(root, "key", keys[count[0] % 2])
+                count[0] += 1
+                time.sleep(0.5)
+        phase("switch", switch)
+        if "switch" in ph:
+            ph["switch"]["switches"] = count[0]
+        self.front(root, wid)
+        self.inp(root, "key", keys[0])
+        time.sleep(1.0)
+        # hidden: the window minimized (⌘M, else Window > Minimize), checked off screen before and after
+        self.inp(root, "key", "cmd+m")
+        time.sleep(2.0)
+        via = "cmd+m"
+        if self.window_by_id(wid):
+            self.bb("menu", root, "Window", "Minimize")
+            time.sleep(2.0)
+            via = "Window > Minimize"
+        if self.window_by_id(wid):
+            ph["idle-hidden"] = {"error": "the window could not be minimized"}
+        else:
+            phase("idle-hidden", lambda: time.sleep(P), visible=False)
+            ph["idle-hidden"]["hiddenVia"] = f"minimized ({via})"
+            ph["idle-hidden"]["stillHidden"] = self.window_by_id(wid) is None
+        return root
+
     # -- one run ---------------------------------------------------------------------------------------------
     def run_rw(self, suite, rnd, name, order, extra=None):
         rec = {"suite": suite, "round": rnd, "browser": name, "order": order,
                "startedAt": time.strftime("%Y-%m-%dT%H:%M:%S"), "onAC": bb.on_ac_power()}
         if extra:
             rec.update(extra)
+        rec["quietHeld"] = bool(self.quiet_owned and os.path.exists(bb.QUIET))
+        self.pending = []
         self.wait_idle(rec)
         self.note_system(rec, "before")
         our_windows, root = set(), None
@@ -843,6 +1822,8 @@ class RealWorld(bb.Session):
                 root = self.run_video(name, rec, our_windows)
             elif suite == "tabs":
                 root = self.run_tabs(name, rec, our_windows)
+            elif suite in ("launch", "tabops", "memory", "idle", "power"):
+                root = getattr(self, "run_" + suite)(name, rec, our_windows)
         except Exception as e:      # noqa: BLE001 — one browser's trouble mustn't lose the session
             rec["error"] = repr(e)
             log(f"      error: {e!r}")
@@ -854,6 +1835,11 @@ class RealWorld(bb.Session):
                     self.quit(name, r, our_windows)
                 except Exception as e:      # noqa: BLE001
                     rec["quitError"] = repr(e)
+            if self.pending:            # decoded only now: nothing is analysed while a browser is measured
+                try:
+                    self.analyse_pending(rec)
+                except Exception as e:      # noqa: BLE001
+                    rec["analysisError"] = repr(e)[:200]
             self.note_system(rec, "after")
         rec["validity"] = assess_rw(rec, self.viewport)
         with open(self.runs_path, "a") as f:
@@ -914,6 +1900,10 @@ class RealWorld(bb.Session):
                 json.dump({"versionsAtStart": self.versions(), "frame": self.frame, "viewport": self.viewport,
                            "args": vars(self.args), "screenScale": self.scale, "sites": SITES,
                            "workflows": WORKFLOWS, "video": VIDEO, "tabs": TABS,
+                           "timingFps": self.args.timing_fps, "screenPt": self.screen_pt,
+                           "localPages": {"marker": "/color (one solid colour, FCP + visibility reports)",
+                                          "content": f"/page ({CONTENT_PARAS} paragraphs, 60 boxes, 1 s timer; "
+                                                     f"long: {LONG_PARAS} paragraphs)"},
                            "startedAt": time.strftime("%Y-%m-%dT%H:%M:%S")}, f, indent=1)
             self.idle_baseline(self.args.baseline_seconds)
             for suite, rnd, order, name in schedule(plan, browsers):
@@ -955,9 +1945,11 @@ class RealWorld(bb.Session):
             step(self.release_quiet)
             log(f"released {bb.QUIET}")
         if os.path.exists(self.runs_path):
-            md = summarize(load(self.runs_path))
+            rows = load(self.runs_path)
+            md = summarize(rows)
             with open(os.path.join(self.out, "summary.md"), "w") as f:
                 f.write(md + "\n")
+            write_rows_json(rows, os.path.join(self.out, "rows.json"))
             print(md)
 
     def end_versions(self):
@@ -1022,7 +2014,43 @@ def assess_rw(rec, viewport):
             reasons.append(f'{one["site"]} {one["visit"]}: recording clock unchecked (no flash seen)')
     if rec.get("suite") in ("workflows", "video", "tabs") and not rec.get("error") and not rec.get("powerSamples"):
         reasons.append("no power samples (macmon)")
-    verdict = "VALID" if not reasons else ("PARTIAL" if rec.get("loads") and not rec.get("error") else "INVALID")
+    if not rec.get("quietHeld", True):
+        reasons.append(f"{bb.QUIET} not held")
+    if rec.get("analysisError"):
+        reasons.append("analysis: " + rec["analysisError"][:120])
+    for one in rec.get("launches", []):
+        if one.get("alreadyRunning"):
+            reasons.append(f'{one["kind"]} launch: already running (pids {one["alreadyRunning"]}): not a cold launch')
+    for t in rec.get("timings", []):
+        label = str(t.get("row")) + (f' #{t["i"]}' if t.get("i") is not None else "")
+        if t.get("error"):
+            reasons.append(f"{label}: {t['error'][:100]}")
+        elif t.get("ms") is not None and not t.get("pageReported"):
+            lag = t.get("syncLagMs")
+            if lag is None:
+                reasons.append(f"{label}: recording clock unchecked (no flash seen)")
+            elif abs(lag) > SYNC_MAX_MS:
+                reasons.append(f"{label}: recording clock off by {lag} ms")
+    for k, m in (rec.get("memory") or {}).items():
+        if not m.get("front", True):
+            reasons.append(f"memory {k}: the window was not in front")
+    if rec.get("pagesNotReported"):
+        reasons.append(f"local pages that never reported their paint: {rec['pagesNotReported']}")
+    for k, spans in (rec.get("idle") or {}).items():
+        for phase, sp in spans.items():
+            if not sp.get("front", True):
+                reasons.append(f"idle {k} tab(s) {phase}: the window was not in front")
+    for k, d in (rec.get("phases") or {}).items():
+        if d.get("error"):
+            reasons.append(f"power {k}: {d['error'][:100]}")
+        elif not d.get("powerSamples"):
+            reasons.append(f"power {k}: no power samples (macmon)")
+        elif d.get("front") is False:
+            reasons.append(f"power {k}: the window was not in front")
+        elif d.get("stillHidden") is False:
+            reasons.append(f"power {k}: the window came back on screen")
+    measured = rec.get("loads") or rec.get("timings") or rec.get("phases") or rec.get("memory") or rec.get("idle")
+    verdict = "VALID" if not reasons else ("PARTIAL" if measured and not rec.get("error") else "INVALID")
     return {"verdict": verdict, "reasons": reasons}
 
 
@@ -1044,6 +2072,85 @@ def med(values):
     m = statistics.median(v)
     spread = f" ({min(v):g}–{max(v):g})" if len(v) > 1 else ""
     return f"{m:g}{spread}"
+
+
+def ardia_values(runs):
+    """{row id: {browser: [values]}} and {row id: {browser: note}} from the VALID / PARTIAL runs."""
+    ids = [rid for rid, *_ in ARDIA_ROWS]
+    per_run = {rid for rid, _, _, pr in ARDIA_ROWS if pr}
+    vals, notes = {rid: {} for rid in ids}, {rid: {} for rid in ids}
+
+    def add(rid, b, v):
+        if rid in vals and isinstance(v, (int, float)):
+            vals[rid].setdefault(b, []).append(v)
+    for r in runs:
+        if r.get("validity", {}).get("verdict") not in ("VALID", "PARTIAL"):
+            continue
+        b = r["browser"]
+        by_row = {}
+        for t in r.get("timings", []):
+            if t.get("row") not in vals:
+                continue
+            if timing_ok(t):
+                by_row.setdefault(t["row"], []).append(t["ms"])
+            elif t.get("ms") is None and t.get("note"):
+                notes[t["row"]].setdefault(b, t["note"])
+        for rid, vs in by_row.items():
+            if rid in per_run:
+                add(rid, b, round(statistics.median(vs), 1))
+            else:
+                for v in vs:
+                    add(rid, b, v)
+        for k, m in (r.get("memory") or {}).items():
+            if m.get("front", True):
+                add(f"memory-{k}", b, m.get("footprintMB"))
+        for k, spans in (r.get("idle") or {}).items():
+            for phase, suffix in (("fresh", ""), ("settled", "-steady")):
+                sp = spans.get(phase) or {}
+                p = sp.get("process")
+                if p and sp.get("front", True):
+                    add(f"idle-cpu-{k}{suffix}", b, p.get("cpuPercent"))
+                    add(f"idle-wakeups-{k}{suffix}", b,
+                        round((p.get("idleWakeupsPerSec") or 0) + (p.get("interruptWakeupsPerSec") or 0), 1))
+        spans = dict(r.get("phases") or {})
+        if r.get("suite") == "video" and not r.get("error"):
+            spans["video"] = r
+        for ph, d in spans.items():
+            if d.get("error") or not d.get("powerSamples") or d.get("front") is False or d.get("stillHidden") is False:
+                continue
+            if d.get("powerAboveIdleW") is not None:
+                add(f"power-{ph}", b, round(d["powerAboveIdleW"] * 1000))
+            if (d.get("process") or {}).get("energyMilliwatts") is not None:
+                add(f"energy-{ph}", b, d["process"]["energyMilliwatts"])
+    return vals, notes
+
+
+def ardia_rows(runs, browsers):
+    """The rows in bench.json's shape: [{id, label, unit, browsers: {b: {median, min, max, n}}, notes: {b: note}}];
+    rows nobody measured are left out."""
+    vals, notes = ardia_values(runs)
+    out = []
+    for rid, label, unit, _ in ARDIA_ROWS:
+        cells = {b: stats(vals[rid].get(b, [])) for b in browsers}
+        row_notes = {b: notes[rid][b] for b in browsers if b in notes[rid] and not cells[b]}
+        if any(cells.values()) or row_notes:
+            out.append({"id": rid, "label": label, "unit": unit, "browsers": {b: c for b, c in cells.items() if c},
+                        "notes": row_notes})
+    return out
+
+
+def write_rows_json(rows, path):
+    """The Ardia-comparable rows as JSON (bench.json's row shape), next to summary.md."""
+    runs = [r for r in rows if r.get("suite") != "baseline"]
+    browsers = []
+    for r in runs:
+        if r["browser"] not in browsers:
+            browsers.append(r["browser"])
+    out = {"written": time.strftime("%Y-%m-%dT%H:%M:%S"), "browsers": browsers,
+           "method": "docs/features/benchmark-2026-12-18-plan.md (Ardia-comparable rows)",
+           "rows": ardia_rows(runs, browsers)}
+    with open(path, "w") as f:
+        json.dump(out, f, indent=1)
 
 
 def summarize(rows):
@@ -1098,6 +2205,19 @@ def summarize(rows):
                              f"{med([r.get('peakFootprintMB') for r in sel])} | "
                              f"{med([(x.get('interruptWakeupsPerSec') or 0) + (x.get('idleWakeupsPerSec') or 0) for x in p])} |")
         lines.append("")
+    rows_out = ardia_rows(runs, browsers)
+    if rows_out:
+        lines += ["## Ardia-comparable rows (median (min–max, n); lower is better)", "",
+                  "Launch rows count every launch; new tab, switch and new window count each run's median; memory, idle "
+                  "and power one value per run. Power is the whole Mac above the session's idle baseline (macmon); "
+                  "energy is the browser's own processes (ri_energy). Rows marked x: are cross-checks. – is no "
+                  "measurement (the note says why).", "",
+                  "| Row | " + " | ".join(bb.NAMES.get(b, b) for b in browsers) + " |",
+                  "| --- |" + " --- |" * len(browsers)]
+        for row in rows_out:
+            cells = [fmt_stats(row["browsers"].get(b), row["notes"].get(b)) for b in browsers]
+            lines.append(f"| {row['label']} ({row['unit']}) | " + " | ".join(cells) + " |")
+        lines.append("")
     bad = [r for r in runs if r.get("validity", {}).get("verdict") != "VALID"]
     if bad:
         lines += ["## Runs not fully valid", ""]
@@ -1136,6 +2256,147 @@ def setup():
 
 
 # ---- self-test ------------------------------------------------------------------------------------------------
+
+def self_test_ardia_rows(expect):
+    """Offline checks of the Ardia-comparable rows: plan, pages, colour matching, onsets on synthetic recordings,
+    validity and the summary rows."""
+    plan = parse_plan(ARDIA_PLAN)
+    expect("ardia plan", plan, {"launch": 5, "tabops": 5, "memory": 5, "idle": 3, "power": 3, "video": 3})
+    expect("ardia plan order", [s for s, r, o, n in schedule(plan, ["a"]) if r == 1],
+           ["video", "launch", "tabops", "memory", "idle", "power"])
+    est = estimate(plan, ["a"] * 6, 360, 300)
+    expect("ardia estimate in hours", 8 < est / 60 < 14, True)
+    per = suite_minutes(360, 300, idle_window=60, idle_after=120, power_s=60, power_settle=10)
+    expect("idle minutes", round(per["idle"], 1), 8.3)
+    # pages
+    page = content_page("g-p3", 3)
+    expect("content page boxes / paragraphs", (page.count('class="b"'), page.count("<p>")), (60, CONTENT_PARAS))
+    expect("content page deterministic", page == content_page("g-p3", 3) and page != content_page("g-p4", 4), True)
+    expect("long page", content_page("g", 1, True).count("<p>"), LONG_PARAS)
+    cp = color_page("ll-x-1", "00c800", True)
+    expect("color page", ("#00c800" in cp, "bb-color ll-x-1" in cp, "const id = \"ll-x-1\", poll = true" in cp),
+           (True, True, True))
+    expect("color page bad colour", "background:#ffffff" in color_page("x", "red;x", False), True)
+    # ffmpeg showinfo (ffmpeg 9.1's line)
+    si = ("[Parsed_showinfo_1 @ 0x7974c0e1c0] n:   0 pts:      0 pts_time:0       duration:    256 "
+          "duration_time:0.0166667 fmt:rgb24 cl:left sar:10/9 s:16x10 i:P iskey:1 type:I checksum:755B7D00\n"
+          "[Parsed_showinfo_1 @ 0x7974c0e1c0] n:   1 pts:    256 pts_time:0.0166667 duration:    256 "
+          "duration_time:0.0166667 fmt:rgb24 cl:left sar:10/9 s:16x10 i:P iskey:0 type:P checksum:755B7D00\n"
+          "[Parsed_showinfo_1 @ 0x7974c0e1c0] color_range:tv color_space:unknown\n")
+    expect("showinfo", parse_showinfo(si), (16, 10, [0.0, 0.0166667]))
+    # colour matching: a display / P3 shift stays its colour; greys and other colours do not match
+    g, o = colour_matcher("green"), colour_matcher("orange")
+    expect("match green", (g(0, 200, 0), g(80, 197, 56), g(200, 200, 200), g(0, 64, 255)), (True, True, False, False))
+    expect("match orange", (o(240, 140, 40), o(255, 255, 255), o(220, 0, 0)), (True, False, False))
+    win = {"x": 200, "y": 100, "w": 400, "h": 300}
+    expect("pt region", (pt_region(win, (800, 400), 8, 4), pt_region(win, (800, 400), 8, 4, inset=0.2),
+                         pt_region(None, (800, 400), 8, 4)), ((2, 1, 6, 4), (2, 1, 6, 4), None))
+
+    def frame(bg, rects=(), w=16, h=8):
+        px = [bg] * (w * h)
+        for x0, y0, x1, y1, c in rects:
+            for y in range(y0, y1):
+                for x in range(x0, x1):
+                    px[y * w + x] = c
+        return bytes(v for p in px for v in p)
+    dark, light, green, black = (40, 40, 40), (225, 225, 225), MARKS["green"], (0, 0, 0)
+    ts = [round(0.1 * i, 3) for i in range(31)]
+
+    def launch_at(t, paints=True):
+        if t < 0.8:
+            return frame(dark)
+        c = light if t < 1.2 or not paints else black if 2.1 <= t < 2.4 else green
+        return frame(dark, [(4, 2, 12, 8, c)])     # the window: 400 x 300 pt at 200, 100
+    fr = {"w": 16, "h": 8, "t": ts, "frames": [launch_at(t) for t in ts]}
+    item = {"start": 1000.0, "screenPt": (800, 400), "tAct": 1000.5, "target": "green", "windowRegion": win,
+            "flash": {"key": "g-flash1", "setAt": 1002.0, "region": win}, "fcpKey": "g-fcp", "i": 0,
+            "rows": {"paint": "launch-link", "window": "launch-window", "fcp": "launch-link-fcp"},
+            "base": {"launch": "link"}}
+    beacons = {"g-flash1": {"at": 1002067.0}, "g-fcp": {"timeOrigin": 1000600.0, "fcp": 650.0}}
+    got = {t["row"]: t for t in analyse_frames(fr, item, beacons)}
+    expect("launch paint / window / fcp", (got["launch-link"]["ms"], got["launch-window"]["ms"],
+                                           got["launch-link-fcp"]["ms"]), (700.0, 300.0, 750.0))
+    expect("launch clock", (got["launch-link"].get("syncLagMs"), got["launch-link"]["launch"]), (33, "link"))
+    expect("launch timings ok", [timing_ok(got[r]) for r in ("launch-link", "launch-window", "launch-link-fcp")],
+           [True, True, True])
+    fr2 = {"w": 16, "h": 8, "t": ts, "frames": [launch_at(t, paints=False) for t in ts]}
+    item2 = dict(item, rows={"paint": "launch-restore", "window": "launch-window"}, flash={},
+                 nullNote="the restored tab did not paint within 20 s")
+    got2 = {t["row"]: t for t in analyse_frames(fr2, item2, {})}
+    expect("restore never painted: a note, no error", (got2["launch-restore"]["ms"], got2["launch-restore"].get("note"),
+                                                       got2["launch-restore"].get("error")),
+           (None, "the restored tab did not paint within 20 s", None))
+    expect("restore window, clock unchecked", (got2["launch-window"]["ms"], got2["launch-window"].get("clockUnchecked"),
+                                               timing_ok(got2["launch-window"])), (300.0, True, False))
+    # new tab: orange start page, its black flash at 0.3 s, ⌘T at 1.0 (a white new-tab page from 1.1), Return at
+    # 2.0, blue from 2.2
+    full = {"x": 0, "y": 0, "w": 800, "h": 400}
+
+    def newtab_at(t):
+        c = black if 0.3 <= t < 0.6 else MARKS["orange"] if t < 1.1 else (255, 255, 255) if t < 2.2 else MARKS["blue"]
+        return frame(c)
+    fr3 = {"w": 16, "h": 8, "t": ts, "frames": [newtab_at(t) for t in ts]}
+    item3 = {"start": 1000.0, "screenPt": (800, 400), "tUi": 1001.0, "tAct": 1002.0, "target": "blue",
+             "before": "orange", "paintRegion": full, "flash": {"key": "t1-flash2", "setAt": 1000.2, "region": full},
+             "rows": {"paint": "newtab", "ui": "newtab-ui"}, "i": 3}
+    got3 = {t["row"]: t for t in analyse_frames(fr3, item3, {"t1-flash2": {"at": 1000284.0}})}
+    expect("new tab paint / ui / clock", (got3["newtab"]["ms"], got3["newtab-ui"]["ms"], got3["newtab"]["syncLagMs"],
+                                          got3["newtab"]["i"]), (200.0, 100.0, 16, 3))
+    # a switch whose target colour was already showing: an error, not a time
+    item4 = dict(item3, target="orange", tAct=1000.8, rows={"paint": "switch"})
+    expect("switch already on screen", analyse_frames(fr3, item4, {})[0].get("error"),
+           "orange already on screen before the action")
+    # fall / rise helpers on their own
+    expect("rise", rise_onset([(0, 0), (0.1, 0), (0.2, 0.4), (0.3, 0.9)], 0.05), (0.3, 0.9, None))
+    expect("rise never", rise_onset([(0, 0), (0.1, 0.1)], 0.05)[2], "never seen")
+    expect("fall", fall_onset([(0, 1), (0.1, 1), (0.2, 0.9), (0.3, 0.2)], 0.15), (0.3, None))
+    # validity and the summary rows
+    v = assess_rw({"suite": "tabops", "viewport": "1160x850@2x", "timings": [
+        {"row": "switch", "i": 0, "ms": 20, "syncLagMs": 250}, {"row": "switch", "i": 1, "ms": 22, "syncLagMs": 8}]},
+        {"w": 1160, "h": 850})
+    expect("timing sync gate", (v["verdict"], len(v["reasons"])), ("PARTIAL", 1))
+    v = assess_rw({"suite": "launch", "launches": [{"kind": "link", "alreadyRunning": [12]}], "quietHeld": False,
+                   "timings": [{"row": "launch-restore", "ms": None, "note": "n/a"}]}, {"w": 1160, "h": 850})
+    expect("launch gates (warm, QUIET), a note is no reason", (v["verdict"], len(v["reasons"])), ("PARTIAL", 2))
+    v = assess_rw({"suite": "power", "phases": {"idle-hidden": {"powerSamples": 60, "stillHidden": False},
+                                                "scroll": {"powerSamples": 60, "front": True}}}, {"w": 1160, "h": 850})
+    expect("power gate", v["reasons"], ["power idle-hidden: the window came back on screen"])
+    ok = {"verdict": "VALID"}
+
+    def sw(ms):
+        return {"row": "switch", "ms": ms, "syncLagMs": 5}
+    span = {"process": {"cpuPercent": 0.2, "idleWakeupsPerSec": 4.0, "interruptWakeupsPerSec": 2.5}, "front": True}
+    rows = [{"suite": "baseline", "power": {"sys_power": 1.5}},
+            {"suite": "tabops", "round": 1, "browser": "aere", "validity": ok, "timings": [sw(10), sw(12), sw(14),
+                                                                                          dict(sw(9), syncLagMs=None)]},
+            {"suite": "tabops", "round": 2, "browser": "aere", "validity": ok, "timings": [sw(20)]},
+            {"suite": "launch", "round": 1, "browser": "safari", "validity": ok,
+             "timings": [{"row": "launch-link", "ms": 900.0, "syncLagMs": 20},
+                         {"row": "launch-restore", "ms": None, "note": RESTORE_UNSUPPORTED["safari"]}]},
+            {"suite": "memory", "round": 1, "browser": "aere", "validity": ok,
+             "memory": {"1": {"footprintMB": 300, "front": True}, "20": {"footprintMB": 900, "front": False}}},
+            {"suite": "idle", "round": 1, "browser": "aere", "validity": ok, "idle": {"1": {"fresh": span}}},
+            {"suite": "power", "round": 1, "browser": "aere", "validity": ok,
+             "phases": {"scroll": {"powerSamples": 60, "powerAboveIdleW": 0.1234, "front": True,
+                                   "process": {"energyMilliwatts": 55.5}}}},
+            {"suite": "video", "round": 1, "browser": "aere", "validity": ok, "powerSamples": 300,
+             "powerAboveIdleW": 0.5, "process": {"energyMilliwatts": 80.0}}]
+    out = {r["id"]: r for r in ardia_rows(rows[1:], ["aere", "safari"])}
+    expect("switch row: per-run medians", out["switch"]["browsers"]["aere"], {"median": 16.0, "min": 12.0,
+                                                                             "max": 20.0, "n": 2})
+    expect("restore row: Safari's note", (out["launch-restore"]["browsers"], "owner" in
+                                          out["launch-restore"]["notes"]["safari"]), ({}, True))
+    expect("memory rows", (out["memory-1"]["browsers"]["aere"]["median"], "memory-20" in out), (300, False))
+    expect("idle rows", (out["idle-cpu-1"]["browsers"]["aere"]["median"],
+                         out["idle-wakeups-1"]["browsers"]["aere"]["median"]), (0.2, 6.5))
+    expect("power rows", (out["power-scroll"]["browsers"]["aere"]["median"],
+                          out["energy-scroll"]["browsers"]["aere"]["median"],
+                          out["power-video"]["browsers"]["aere"]["median"]), (123, 55.5, 500))
+    md = summarize(rows)
+    expect("summary row", "| Tab switch → shown (ms) | 16 (12–20, n=2) | – |" in md, True)
+    expect("summary note", "| – (Safari runs on the owner's own profile" in md, True)
+    expect("fmt", (fmt_stats(stats([54, 50, 60])), fmt_stats(None)), ("54 (50–60, n=3)", "–"))
+
 
 def self_test():
     fails = []
@@ -1200,6 +2461,7 @@ def self_test():
     expect("summary cold start", "| Aere | 510 (500–520) |" in md, True)
     est = estimate(parse_plan(DEFAULT_PLAN), ["a"] * 6, 360, 300)
     expect("estimate in hours", 6 < est / 60 < 12, True)
+    self_test_ardia_rows(expect)
     for f in fails:
         print("FAIL", f)
     print("self-test:", "FAILED" if fails else "ok")
@@ -1218,12 +2480,27 @@ if __name__ == "__main__":
     ap.add_argument("--profile", action="append", default=[], metavar="NAME=DIR",
                     help="keep a Chromium browser's signed-in profile (caches emptied before each launch)")
     ap.add_argument("--browsers", default="aere,safari,chrome,zen,ardia,dia")
-    ap.add_argument("--plan", default=DEFAULT_PLAN)
+    ap.add_argument("--plan", default=DEFAULT_PLAN,
+                    help=f"suite:rounds,... (suites: {', '.join(SUITES)}); default {DEFAULT_PLAN}; Ardia's rows: "
+                         f"{ARDIA_PLAN}")
     ap.add_argument("--sites", default="",
                     help="only these SITES keys for loads (comma-separated), e.g. a short dry run: wikipedia,cnn")
     ap.add_argument("--video-seconds", type=int, default=360)
     ap.add_argument("--tabs-idle", type=int, default=300)
     ap.add_argument("--baseline-seconds", type=int, default=180)
+    ap.add_argument("--timing-fps", type=int, default=60,
+                    help="launch / tabops: screen recording rate (the timings' resolution is one frame)")
+    ap.add_argument("--keep-timing-videos", action="store_true",
+                    help="keep every launch / tabops recording in <out>/videos (default: deleted once analysed)")
+    ap.add_argument("--restore-wait", type=int, default=20,
+                    help="launch: seconds a restored tab gets to paint before its row is a null with a note")
+    ap.add_argument("--tabops-n", type=int, default=5, help="tabops: new tabs and new windows per run")
+    ap.add_argument("--switch-n", type=int, default=10, help="tabops: tab switches per run")
+    ap.add_argument("--idle-window", type=int, default=60, help="idle: seconds of each CPU / wakeups window")
+    ap.add_argument("--idle-settled-after", type=int, default=120,
+                    help="idle: the settled window starts this many seconds after the last load")
+    ap.add_argument("--power-seconds", type=int, default=60, help="power: seconds of each phase")
+    ap.add_argument("--power-settle", type=int, default=10, help="power: seconds of rest before each phase")
     ap.add_argument("--viewport", default=bb.DEFAULT_VIEWPORT)
     ap.add_argument("--frame", default="100,50,1400,1000")
     ap.add_argument("--settle", type=int, default=15,
@@ -1243,6 +2520,7 @@ if __name__ == "__main__":
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--summarize", metavar="RUNS_JSONL")
+    ap.add_argument("--rows-json", metavar="PATH", help="with --summarize: also write the Ardia-comparable rows")
     a = ap.parse_args()
     if a.self_test:
         sys.exit(self_test())
@@ -1251,6 +2529,8 @@ if __name__ == "__main__":
         sys.exit(0)
     if a.summarize:
         print(summarize(load(a.summarize)))
+        if a.rows_json:
+            write_rows_json(load(a.summarize), a.rows_json)
         sys.exit(0)
     browsers = a.browsers.split(",")
     bad = [b for b in browsers if b not in bb.ORDER]
@@ -1262,6 +2542,8 @@ if __name__ == "__main__":
         if unknown:
             sys.exit(f"--sites: unknown {unknown} (known: {', '.join(key for key, _, _ in SITES)})")
         SITES[:] = [site for site in SITES if site[0] in keys]   # in place: the loads suite, estimate and summary share it
+    if a.timing_fps not in (30, 60) or min(a.tabops_n, a.switch_n, a.idle_window, a.power_seconds) < 1:
+        sys.exit("--timing-fps is 30 or 60; --tabops-n, --switch-n, --idle-window, --power-seconds at least 1")
     try:
         plan = parse_plan(a.plan)
         bb.kept_profiles(a.profile, check=True)
@@ -1270,7 +2552,11 @@ if __name__ == "__main__":
     if a.dry_run:
         print("plan:", plan, "| browsers:", ", ".join(browsers))
         print("order:", " -> ".join(f"{s}:r{r}" for s, r, o, n in schedule(plan, browsers) if n == o[0]))
-        print(f"estimated total: {estimate(plan, browsers, a.video_seconds, a.tabs_idle):.0f} min "
+        kw = {"idle_window": a.idle_window, "idle_after": a.idle_settled_after, "power_s": a.power_seconds,
+              "power_settle": a.power_settle}
+        per = suite_minutes(a.video_seconds, a.tabs_idle, **kw)
+        print("per run and browser:", ", ".join(f"{s} {per[s]:.1f} min" for s in plan))
+        print(f"estimated total: {estimate(plan, browsers, a.video_seconds, a.tabs_idle, **kw):.0f} min "
               f"(+ {a.baseline_seconds // 60} min idle baseline)")
         sys.exit(0)
     a.benchmarks, a.rounds, a.expect_fps, a.mm_fps, a.no_ax = "", 0, None, "auto", False
