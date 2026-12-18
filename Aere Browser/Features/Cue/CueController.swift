@@ -1,55 +1,55 @@
 //
-//  PlumeController.swift
+//  CueController.swift
 //  Aere Browser
 //
-//  (Plume, 2026-12-18) Voice control for one browser window, step 1 of docs/features/plume-voice.md: Aere's own
-//  commands, Spaces, sites and searches, spoken. Experimental: Settings ▸ AI ▸ "Plume voice control", off by default,
+//  (Cue, 2026-12-18) Voice control for one browser window, step 1 of docs/features/cue-voice.md: Aere's own
+//  commands, Spaces, sites and searches, spoken. Experimental: Settings ▸ AI ▸ "Cue voice control", off by default,
 //  and only while "Use on-device AI" is on. Never in private windows.
 //
 //  How a turn goes:
-//    resting ──(hold ⌃⌥, or click Plume)──▶ listening (words write out as they come)
+//    resting ──(hold ⌃⌥, or click Cue)──▶ listening (words write out as they come)
 //    listening ──(let go of ⌃⌥, or click again)──▶ thinking ──▶ done ("New Tab") | confused | failed ──▶ resting
-//    Esc at any point while Plume is busy stops everything; nothing runs.
+//    Esc at any point while Cue is busy stops everything; nothing runs.
 //  A hold shorter than `minimumHold` is a stray tap and ends quietly. Pressing any other key while ⌃⌥ is held means a
 //  ⌃⌥ shortcut, not talking: listening ends quietly and the key goes on as usual.
 //
-//  Plume acts only through things the person could do themselves: `BrowserShortcut`s (the same path as their keys),
+//  Cue acts only through things the person could do themselves: `BrowserShortcut`s (the same path as their keys),
 //  switching Space, opening a tab, scrolling, and (step 2) a real click on a button or link of the shown page, found
-//  by name (PlumePage.swift; Apple's on-device model picks only when the words don't settle it, PlumePicker.swift).
+//  by name (CuePage.swift; Apple's on-device model picks only when the words don't settle it, CuePicker.swift).
 //  Nothing final happens without a yes: closing a tab is undone with ⇧⌘T, and before pressing an item that could be
-//  final (buy, send, delete…) Plume asks ("Press “Buy now”?"): Return or a spoken "yes" presses, Esc, "no", silence
+//  final (buy, send, delete…) Cue asks ("Press “Buy now”?"): Return or a spoken "yes" presses, Esc, "no", silence
 //  or 20 s leave it alone, any other words are a new command. "ask my agent to …" puts the words in the agent pane's
-//  message box for the person to send (step 3); Plume never sends anything to an agent itself. While Plume looks for an item it is still "thinking", so Esc stops it
+//  message box for the person to send (step 3); Cue never sends anything to an agent itself. While Cue looks for an item it is still "thinking", so Esc stops it
 //  before anything is pressed.
 //
 
 import AppKit
 import Foundation
 
-/// What a window does for Plume (the window controller; a recorder in unit tests).
+/// What a window does for Cue (the window controller; a recorder in unit tests).
 @MainActor
-protocol PlumeActing: AnyObject {
-    var plumeSpaces: [(id: UUID, name: String)] { get }
-    var plumeIsPrivate: Bool { get }
-    func plumePerform(_ shortcut: BrowserShortcut) -> Bool
-    func plumeSwitchSpace(_ id: UUID)
-    func plumeOpen(_ url: URL)
-    func plumeShow(_ state: PlumeState)
+protocol CueActing: AnyObject {
+    var cueSpaces: [(id: UUID, name: String)] { get }
+    var cueIsPrivate: Bool { get }
+    func cuePerform(_ shortcut: BrowserShortcut) -> Bool
+    func cueSwitchSpace(_ id: UUID)
+    func cueOpen(_ url: URL)
+    func cueShow(_ state: CueState)
     /// Scrolls the shown page.
-    func plumeScroll(_ scroll: PlumeScroll) async -> PlumeScrollResult
+    func cueScroll(_ scroll: CueScroll) async -> CueScrollResult
     /// The shown page's buttons and links, nil when there's no page to read.
-    func plumePageItems() async -> PlumePageList?
+    func cuePageItems() async -> CuePageList?
     /// Presses `item` of `list` like a click of the person's own, only while `stillWanted()` (checked right before the
     /// click, after every wait) and only in the tab the list was read from.
-    func plumePress(_ item: PlumePageItem, in list: PlumePageList, stillWanted: @escaping () -> Bool) async -> PlumePressResult
+    func cuePress(_ item: CuePageItem, in list: CuePageList, stillWanted: @escaping () -> Bool) async -> CuePressResult
     /// Puts `request` in the agent pane's message box (opening the pane) for the person to send. False when no
     /// message box can show (no agent set up).
-    func plumeHandOff(_ request: String) -> Bool
+    func cueHandOff(_ request: String) -> Bool
 }
 
-/// What Plume is doing; the mascot draws it and its accessibility value is `code`.
-enum PlumeState: Equatable {
-    /// Plume is turned off (or this is a private window): nothing is shown.
+/// What Cue is doing; the mascot draws it and its accessibility value is `code`.
+enum CueState: Equatable {
+    /// Cue is turned off (or this is a private window): nothing is shown.
     case off
     case resting
     case listening(String)
@@ -74,7 +74,7 @@ enum PlumeState: Equatable {
         }
     }
 
-    /// The line in Plume's bubble (empty when there is none).
+    /// The line in Cue's bubble (empty when there is none).
     var line: String {
         switch self {
         case .off, .resting: ""
@@ -93,12 +93,12 @@ enum PlumeState: Equatable {
 }
 
 @MainActor
-final class PlumeController {
-    weak var owner: PlumeActing?
-    let listener: PlumeListening
-    private(set) var state: PlumeState = .off
-    /// The last thing Plume understood (tests, the play-test log). Never logged with the words.
-    private(set) var lastIntent: PlumeIntent?
+final class CueController {
+    weak var owner: CueActing?
+    let listener: CueListening
+    private(set) var state: CueState = .off
+    /// The last thing Cue understood (tests, the play-test log). Never logged with the words.
+    private(set) var lastIntent: CueIntent?
     private(set) var turns = 0
     /// Whether VoiceOver is running (tests replace it).
     var voiceOverIsOn: () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled }
@@ -115,21 +115,21 @@ final class PlumeController {
     private var startTask: Task<Void, Never>?
     private var pageTask: Task<Void, Never>?
     private var turnID = 0
-    /// The last item Plume pressed (tests, the play-test log).
-    private(set) var lastPressed: PlumePageItem?
+    /// The last item Cue pressed (tests, the play-test log).
+    private(set) var lastPressed: CuePageItem?
     /// A press that could be final, waiting for the person's yes (`asking`).
-    private(set) var pendingPress: (item: PlumePageItem, list: PlumePageList)?
-    /// How long Plume waits for that yes before leaving the item alone.
+    private(set) var pendingPress: (item: CuePageItem, list: CuePageList)?
+    /// How long Cue waits for that yes before leaving the item alone.
     var askTimeout: TimeInterval = 20
     private var askTimer: DispatchWorkItem?
     /// Picks the item the words mean when they don't settle it (Apple's on-device model; tests replace it).
-    var picker: (String, [PlumePageItem]) async -> PlumePick = { target, items in
-        await PlumePicker.pick(target, from: items)
+    var picker: (String, [CuePageItem]) async -> CuePick = { target, items in
+        await CuePicker.pick(target, from: items)
     }
 
     private var settingsObserver: NSObjectProtocol?
 
-    init(listener: PlumeListening) {
+    init(listener: CueListening) {
         self.listener = listener
         listener.onHeard = { [weak self] heard in self?.heard(heard) }
         settingsObserver = NotificationCenter.default.addObserver(forName: AereSettings.didChangeNotification, object: nil,
@@ -146,19 +146,19 @@ final class PlumeController {
     }
 
     /// The real microphone, or the scripted listener under tests.
-    static func makeListener(isTesting: Bool) -> PlumeListening {
+    static func makeListener(isTesting: Bool) -> CueListening {
         // A play-test's sound file goes through the real recognizer even in test mode.
-        if let file = PlumeSpeechListener.audioFileFromLaunch { return PlumeSpeechListener(audioFile: file) }
-        return isTesting || AereLaunchOptions.current.isUITesting ? PlumeScriptedListener() : PlumeSpeechListener()
+        if let file = CueSpeechListener.audioFileFromLaunch { return CueSpeechListener(audioFile: file) }
+        return isTesting || AereLaunchOptions.current.isUITesting ? CueScriptedListener() : CueSpeechListener()
     }
 
-    /// Plume's switch: "Use on-device AI" AND "Plume voice control", and not a private window.
+    /// Cue's switch: "Use on-device AI" AND "Cue voice control", and not a private window.
     var isEnabled: Bool {
-        guard let owner, !owner.plumeIsPrivate else { return false }
+        guard let owner, !owner.cueIsPrivate else { return false }
         return AereSettings.shared.aiFeatureEnabled(.voiceControl)
     }
 
-    /// Settings changed (or the window opened): show or hide Plume.
+    /// Settings changed (or the window opened): show or hide Cue.
     func refresh() {
         if isEnabled {
             if state == .off { set(.resting) }
@@ -170,14 +170,14 @@ final class PlumeController {
 
     // MARK: Input
 
-    /// Key events from `BrowserWindow.sendEvent`, before anything else. Returns true if Plume used the event.
+    /// Key events from `BrowserWindow.sendEvent`, before anything else. Returns true if Cue used the event.
     func handle(_ event: NSEvent) -> Bool {
         guard state != .off else { return false }
         switch event.type {
         case .flagsChanged:
             let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
             if flags == [.control, .option] {
-                // ⌃⌥ is VoiceOver's own key: with VoiceOver on, Plume is started by clicking it (or its button) only.
+                // ⌃⌥ is VoiceOver's own key: with VoiceOver on, Cue is started by clicking it (or its button) only.
                 if heldSince == nil, !state.isBusy, !voiceOverIsOn() {
                     heldSince = Date()
                     begin()
@@ -219,9 +219,9 @@ final class PlumeController {
             }
             return false
         case .leftMouseDown, .rightMouseDown:
-            // A click anywhere but Plume itself while it asks: the person moved on (Plume's own click starts listening,
+            // A click anywhere but Cue itself while it asks: the person moved on (Cue's own click starts listening,
             // so they can say yes).
-            if case .asking = state, !clickIsOnPlume(event) { answerAsk(false) }
+            if case .asking = state, !clickIsOnCue(event) { answerAsk(false) }
             return false
         default:
             return false
@@ -229,7 +229,7 @@ final class PlumeController {
     }
 
     /// Whether a click lands on the mascot or its bubble (the window says; tests have none).
-    var clickIsOnPlume: (NSEvent) -> Bool = { _ in false }
+    var clickIsOnCue: (NSEvent) -> Bool = { _ in false }
 
     /// The window stopped being key: a ⌃⌥ release would never reach it, so a held turn ends quietly.
     func windowResignedKey() {
@@ -238,7 +238,7 @@ final class PlumeController {
         cancel(quietly: true)
     }
 
-    /// A click on Plume: start listening, or stop and act.
+    /// A click on Cue: start listening, or stop and act.
     func toggleFromClick() {
         guard state != .off else { return }
         if case .listening = state { end() } else if !state.isBusy { begin() }
@@ -259,7 +259,7 @@ final class PlumeController {
                 try await self.listener.start()
             } catch {
                 guard mine == self.turnID else { return }
-                let failure = (error as? PlumeListenFailure) ?? .failed(String(describing: type(of: error)))
+                let failure = (error as? CueListenFailure) ?? .failed(String(describing: type(of: error)))
                 self.heldSince = nil
                 self.listener.cancel()
                 self.clearAsk()
@@ -303,7 +303,7 @@ final class PlumeController {
         clearAsk()
     }
 
-    private func heard(_ heard: PlumeHeard) {
+    private func heard(_ heard: CueHeard) {
         switch heard {
         case .partial(let words):
             latestWords = words
@@ -334,39 +334,39 @@ final class PlumeController {
         }
         // Answering "Press “Buy now”?" by voice; any other words leave it alone and are a new command.
         if pendingPress != nil {
-            if let yes = PlumeIntentParser.answer(trimmed) { return answerAsk(yes) }
+            if let yes = CueIntentParser.answer(trimmed) { return answerAsk(yes) }
             clearAsk()
         }
-        let intent = PlumeIntentParser.parse(trimmed, spaces: owner.plumeSpaces)
+        let intent = CueIntentParser.parse(trimmed, spaces: owner.cueSpaces)
         lastIntent = intent
         switch intent {
         case .command(let shortcut):
-            if owner.plumePerform(shortcut) {
+            if owner.cuePerform(shortcut) {
                 finishTurn(.done(intent.doneLine))
             } else {
                 finishTurn(.confused("I can't do “\(shortcut.title)” here"))
             }
         case .switchSpace(let id, _):
-            owner.plumeSwitchSpace(id)
+            owner.cueSwitchSpace(id)
             finishTurn(.done(intent.doneLine))
         case .open(let url):
-            owner.plumeOpen(url)
+            owner.cueOpen(url)
             finishTurn(.done(intent.doneLine))
         case .search(let query):
             guard let url = AddressResolver.searchURL(for: query, template: AereSettings.shared.searchTemplate) else {
                 finishTurn(.confused("I couldn't search for that"))
                 return
             }
-            owner.plumeOpen(url)
+            owner.cueOpen(url)
             finishTurn(.done(intent.doneLine))
         case .scroll(let scroll):
             onPage { owner in
-                switch await owner.plumeScroll(scroll) {
-                case .moved: return PlumeState.done(scroll.doneLine)
+                switch await owner.cueScroll(scroll) {
+                case .moved: return CueState.done(scroll.doneLine)
                 case .alreadyThere:
-                    return PlumeState.done(scroll == .down || scroll == .bottom ? "Already at the bottom" : "Already at the top")
-                case .cannotScroll: return PlumeState.confused("This page doesn't scroll")
-                case .noPage: return PlumeState.confused("There's no page to scroll")
+                    return CueState.done(scroll == .down || scroll == .bottom ? "Already at the bottom" : "Already at the top")
+                case .cannotScroll: return CueState.confused("This page doesn't scroll")
+                case .noPage: return CueState.confused("There's no page to scroll")
                 }
             }
         case .press(let name):
@@ -374,7 +374,7 @@ final class PlumeController {
             let mine = turnID
             onPage { [weak self] owner in await self?.press(name, owner: owner, turn: mine) }
         case .handOff(let request):
-            if owner.plumeHandOff(request) {
+            if owner.cueHandOff(request) {
                 finishTurn(.done(intent.doneLine))
             } else {
                 finishTurn(.confused("Set up an agent first, then ask again"))
@@ -387,7 +387,7 @@ final class PlumeController {
     // MARK: The page
 
     /// Runs page work (still "thinking", so Esc stops it), then shows its result unless the turn was stopped.
-    private func onPage(_ work: @escaping @MainActor (PlumeActing) async -> PlumeState?) {
+    private func onPage(_ work: @escaping @MainActor (CueActing) async -> CueState?) {
         guard let owner else { return finishTurn(.confused("I couldn't do that here")) }
         let mine = turnID
         pageTask = Task { @MainActor [weak self] in
@@ -399,11 +399,11 @@ final class PlumeController {
     }
 
     /// Finds the item `name` names on the page and presses it. Nil when the turn was stopped meanwhile.
-    private func press(_ name: String, owner: PlumeActing, turn mine: Int) async -> PlumeState? {
-        guard let list = await owner.plumePageItems() else { return .confused("I can't read this page") }
+    private func press(_ name: String, owner: CueActing, turn mine: Int) async -> CueState? {
+        guard let list = await owner.cuePageItems() else { return .confused("I can't read this page") }
         guard mine == turnID else { return nil }
-        var chosen: PlumePageItem?
-        switch PlumePageMatcher.decide(name, in: list.items) {
+        var chosen: CuePageItem?
+        switch CuePageMatcher.decide(name, in: list.items) {
         case .sure(let item):
             chosen = item
         case .unsure(let shortlist):
@@ -412,9 +412,9 @@ final class PlumeController {
             case .noneFits: chosen = nil
             case .noAnswer:
                 // No model: the best word match, when it is a fair one and not a coin toss between twins.
-                chosen = PlumePageMatcher.fallback(name, shortlist: shortlist)
+                chosen = CuePageMatcher.fallback(name, shortlist: shortlist)
                 if chosen == nil, shortlist.count > 1,
-                   PlumePageMatcher.score(target: name, name: shortlist[0].name) >= PlumePageMatcher.fallbackScore {
+                   CuePageMatcher.score(target: name, name: shortlist[0].name) >= CuePageMatcher.fallbackScore {
                     return mine == turnID ? .confused("There's more than one “\(Self.short(name))” here") : nil
                 }
             }
@@ -429,8 +429,8 @@ final class PlumeController {
     }
 
     /// Presses now (a clear match, or a yes to the question).
-    private func pressNow(_ item: PlumePageItem, in list: PlumePageList, owner: PlumeActing, turn mine: Int) async -> PlumeState? {
-        let result = await owner.plumePress(item, in: list) { [weak self] in
+    private func pressNow(_ item: CuePageItem, in list: CuePageList, owner: CueActing, turn mine: Int) async -> CueState? {
+        let result = await owner.cuePress(item, in: list) { [weak self] in
             guard let self else { return false }
             return mine == self.turnID && !Task.isCancelled
         }
@@ -454,7 +454,7 @@ final class PlumeController {
 
     // MARK: Asking first
 
-    private func ask(_ item: PlumePageItem, list: PlumePageList) -> PlumeState {
+    private func ask(_ item: CuePageItem, list: CuePageList) -> CueState {
         pendingPress = (item, list)
         askTimer?.cancel()
         let timer = DispatchWorkItem { [weak self] in
@@ -501,7 +501,7 @@ final class PlumeController {
         text.count > 40 ? String(text.prefix(39)) + "…" : text
     }
 
-    private func finishTurn(_ result: PlumeState) {
+    private func finishTurn(_ result: CueState) {
         set(result)
         restTimer?.cancel()
         let timer = DispatchWorkItem { [weak self] in
@@ -513,9 +513,9 @@ final class PlumeController {
         DispatchQueue.main.asyncAfter(deadline: .now() + resultLinger, execute: timer)
     }
 
-    private func set(_ new: PlumeState) {
+    private func set(_ new: CueState) {
         guard new != state else { return }
         state = new
-        owner?.plumeShow(new)
+        owner?.cueShow(new)
     }
 }

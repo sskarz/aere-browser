@@ -44,8 +44,8 @@ nonisolated enum AIFeature: String, CaseIterable, Sendable, Equatable, Hashable 
     case askTabsHistory
     /// (2026-12-10) Offer to move a new tab to the Space it fits best (SpaceSuggest). Automatic: off by default.
     case spaceSuggest
-    /// (Plume, 2026-12-18) Talk to Aere: hold ⌃⌥ (or click Plume) and say a command. Experimental: off by default even
-    /// when AI is on (docs/features/plume-voice.md).
+    /// (Cue, 2026-12-18) Talk to Aere: hold ⌃⌥ (or click Cue) and say a command. Experimental: off by default even
+    /// when AI is on (docs/features/cue-voice.md).
     case voiceControl
 
     var id: String { rawValue }
@@ -79,7 +79,7 @@ nonisolated enum AIFeature: String, CaseIterable, Sendable, Equatable, Hashable 
         case .tidyDownloads: "Give downloads readable names (on power or battery ≥ 50 %)"
         case .askTabsHistory: "Find tabs and History from the Command Bar"
         case .spaceSuggest: "Suggest a better Space for new tabs (on power or battery ≥ 50 %)"
-        case .voiceControl: "Plume voice control (experimental)"
+        case .voiceControl: "Cue voice control (experimental)"
         }
     }
 }

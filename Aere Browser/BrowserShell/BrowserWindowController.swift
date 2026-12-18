@@ -165,9 +165,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     let historySwipe = HistorySwipeController()
     /// The slide between two Spaces (a swipe following the fingers, or a click / command), SpaceSlide.swift.
     lazy var spaceSlide = SpaceSlideController(window: self)
-    /// (Plume, 2026-12-18) Voice control for this window (BrowserWindowController+Plume.swift).
-    private(set) lazy var plume: PlumeController = {
-        let controller = PlumeController(listener: PlumeController.makeListener(isTesting: isTesting))
+    /// (Cue, 2026-12-18) Voice control for this window (BrowserWindowController+Cue.swift).
+    private(set) lazy var cue: CueController = {
+        let controller = CueController(listener: CueController.makeListener(isTesting: isTesting))
         controller.owner = self
         return controller
     }()
@@ -259,7 +259,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             return self.handleEscape()
         }
         tabSwitcher.owner = self
-        startPlume()
+        startCue()
         window.tabSwitcherFlagsHandler = { [weak self] flags in self?.tabSwitcher.flagsChanged(flags) }
         window.tabSwitcherKeyHandler = { [weak self] event in self?.tabSwitcher.handleKey(event) ?? false }
         window.undoManagerProvider = { [weak self] responder in self?.tidyUndoManager(forResponder: responder) }
@@ -3319,7 +3319,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     func windowDidResignKey(_ notification: Notification) {
         HandoffController.shared.windowResignedKey(self)
         tabSwitcher.cancel()
-        plume.windowResignedKey()
+        cue.windowResignedKey()
         rootView.sidebar.clearPress()
     }
 

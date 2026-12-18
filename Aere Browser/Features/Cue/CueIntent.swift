@@ -1,14 +1,14 @@
 //
-//  PlumeIntent.swift
+//  CueIntent.swift
 //  Aere Browser
 //
-//  (Plume, 2026-12-18) What a spoken sentence asks Aere to do, read without any model: Aere's own commands (the same
+//  (Cue, 2026-12-18) What a spoken sentence asks Aere to do, read without any model: Aere's own commands (the same
 //  `BrowserShortcut`s the keyboard and menus run), "switch to <Space>", "open <site>", "search for <words>", "tab 3".
-//  Pure (no window, no model), so the unit tier tests it (docs/features/plume-voice.md). Main-actor like
+//  Pure (no window, no model), so the unit tier tests it (docs/features/cue-voice.md). Main-actor like
 //  `BrowserShortcut`, whose titles it reads.
 //
 //  Rules:
-//    • Words are lower-cased, punctuation dropped, polite openers and closers removed ("hey plume", "please",
+//    • Words are lower-cased, punctuation dropped, polite openers and closers removed ("hey cue", "please",
 //      "can you", "for me", "thanks"), so "Could you open a new tab for me, please?" reads as "open a new tab".
 //    • Aere's commands are matched as whole sentences against `phrases` (after the filler words "the", "a", "this",
 //      "my" are dropped). A command never matches inside a longer sentence: "close the tab with my bank" is not
@@ -17,15 +17,15 @@
 //    • A site: "github dot com" → github.com; a typed-looking address as is; a well-known site's spoken name
 //      (`knownSites`: gmail, youtube, github…); anything else is searched, never guessed ("go to sleep" searches).
 //    • "scroll down / up", "go to the top / bottom" scroll the page; "click / press / tap / select X" and "open the X
-//      link" press the item named X on the page (PlumePage.swift finds it; nothing is guessed here).
+//      link" press the item named X on the page (CuePage.swift finds it; nothing is guessed here).
 //    • "ask my agent to X" (or "tell my agent …", "agent, …") puts X, as spoken, in the agent pane's message box; the
-//      person sends it. Plume never sends to an agent by itself.
+//      person sends it. Cue never sends to an agent by itself.
 //    • Anything else is `.unknown`, which the controller says plainly ("I didn't catch a command") and never guesses.
 //
 
 import Foundation
 
-enum PlumeIntent: Equatable {
+enum CueIntent: Equatable {
     /// One of Aere's own commands, run like its key.
     case command(BrowserShortcut)
     /// Switch to the Space with this id (matched by name).
@@ -35,15 +35,15 @@ enum PlumeIntent: Equatable {
     /// Search the web for these words in a new tab.
     case search(String)
     /// Scroll the page.
-    case scroll(PlumeScroll)
+    case scroll(CueScroll)
     /// Press the button or link with this name on the page (the spoken name, cleaned).
     case press(String)
     /// "ask my agent to …": the rest goes into the agent pane's message box, for the person to send.
     case handOff(String)
-    /// Nothing Plume knows how to do (the words, cleaned).
+    /// Nothing Cue knows how to do (the words, cleaned).
     case unknown(String)
 
-    /// A short line for Plume's bubble once it acted (and for tests).
+    /// A short line for Cue's bubble once it acted (and for tests).
     var doneLine: String {
         switch self {
         case .command(let shortcut): shortcut.title
@@ -72,7 +72,7 @@ enum PlumeIntent: Equatable {
     }
 }
 
-enum PlumeIntentParser {
+enum CueIntentParser {
     /// Spoken sentences for Aere's commands, after `normalize` and dropping the filler words. Several per command.
     static let phrases: [(words: [String], shortcut: BrowserShortcut)] = [
         (["new tab", "open new tab", "open tab", "make new tab"], .newTab),
@@ -111,7 +111,7 @@ enum PlumeIntentParser {
     ]
 
     /// Spoken sentences for scrolling, after `normalize` and dropping the filler words.
-    static let scrollPhrases: [(words: [String], scroll: PlumeScroll)] = [
+    static let scrollPhrases: [(words: [String], scroll: CueScroll)] = [
         (["scroll down", "scroll", "page down", "down", "go down", "scroll down page", "keep scrolling", "more"], .down),
         (["scroll up", "page up", "up", "go up", "scroll back up"], .up),
         (["scroll to top", "go to top", "top", "back to top", "top of page", "go to top of page", "scroll to top of page"], .top),
@@ -124,7 +124,7 @@ enum PlumeIntentParser {
                                          ["hit"], ["select"], ["choose"], ["pick"], ["follow"]]
 
     private static let fillers: Set<String> = ["the", "a", "an", "this", "that", "my", "current", "page's"]
-    private static let openers = ["hey plume", "plume", "okay", "ok", "please", "could you", "can you", "would you",
+    private static let openers = ["hey cue", "cue", "okay", "ok", "please", "could you", "can you", "would you",
                                   "will you", "i want to", "i'd like to", "id like to", "let's", "lets", "go ahead and"]
     private static let closers = ["please", "for me", "thanks", "thank you", "now"]
     private static let numberWords = ["one": 1, "first": 1, "two": 2, "second": 2, "three": 3, "third": 3, "four": 4,
@@ -166,7 +166,7 @@ enum PlumeIntentParser {
     }
 
     /// What `text` asks for. `spaces` are this window's Spaces (id, name), searched by name.
-    static func parse(_ text: String, spaces: [(id: UUID, name: String)] = []) -> PlumeIntent {
+    static func parse(_ text: String, spaces: [(id: UUID, name: String)] = []) -> CueIntent {
         let normalized = normalize(text)
         guard !normalized.isEmpty else { return .unknown("") }
         let sentence = Self.core(normalized)

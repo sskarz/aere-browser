@@ -1,22 +1,22 @@
 //
-//  PlumePage.swift
+//  CuePage.swift
 //  Aere Browser
 //
-//  (Plume step 2, 2026-12-18) Pressing things on the page the person is looking at, by voice: "click sign in",
-//  "press the next button", "scroll down". Plume reads the page's visible buttons and links (`PlumePageScript.items`,
+//  (Cue step 2, 2026-12-18) Pressing things on the page the person is looking at, by voice: "click sign in",
+//  "press the next button", "scroll down". Cue reads the page's visible buttons and links (`CuePageScript.items`,
 //  run in Aere's own script world, main frame only), matches the spoken name against them without any model
-//  (`PlumePageMatcher`), and only when that isn't clear asks Apple's on-device model to pick one from a short list
-//  (`PlumePicker`). The press is a real click at the item's middle, like the person's own; when something covers that
-//  point (an overlay, a banner) Plume says so rather than pressing what the person can't see.
+//  (`CuePageMatcher`), and only when that isn't clear asks Apple's on-device model to pick one from a short list
+//  (`CuePicker`). The press is a real click at the item's middle, like the person's own; when something covers that
+//  point (an overlay, a banner) Cue says so rather than pressing what the person can't see.
 //
-//  Plume's own reader, not the agent driver's: the agent driver only works in agent tabs, with its own grants; this
+//  Cue's own reader, not the agent driver's: the agent driver only works in agent tabs, with its own grants; this
 //  is the person's tab and the person's own voice, so it does just what their hand would.
 //
 //  Rules:
 //    • Never types, never reads or touches password fields (the list has no text fields at all).
-//    • "Final" items are never pressed without the person's yes (`PlumePageItem.isFinal`): buy / pay / send / delete /
-//      post …, any submit button of a password form other than signing in, and alert-dialog answers. Plume asks first
-//      (PlumeController's `asking`).
+//    • "Final" items are never pressed without the person's yes (`CuePageItem.isFinal`): buy / pay / send / delete /
+//      post …, any submit button of a password form other than signing in, and alert-dialog answers. Cue asks first
+//      (CueController's `asking`).
 //    • Items the page hides (aria-hidden, inert, disabled, zero size, invisible) are left out.
 //
 
@@ -24,8 +24,8 @@ import AppKit
 import Foundation
 import WebKit
 
-/// One button or link on the page, as Plume read it.
-struct PlumePageItem: Equatable {
+/// One button or link on the page, as Cue read it.
+struct CuePageItem: Equatable {
     /// Its place in the page's list (the script keeps the element under this number).
     var index: Int
     /// What it's called (its label, text or title), at most 80 characters.
@@ -56,12 +56,12 @@ struct PlumePageItem: Equatable {
     /// In an alert dialog only these are safe; anything else ("Yes", "OK", "Continue") answers it.
     static let safeAlertWords: Set<String> = ["cancel", "no", "close", "dismiss", "back"]
 
-    /// Pressing it could be final: never done without the person's yes (Plume asks first).
+    /// Pressing it could be final: never done without the person's yes (Cue asks first).
     /// "Sign in" and a plain "Cancel" are not final; "Sign out", "Check out", "Cancel order" are, and so is a form's
     /// "Sign up" button (a "Sign up" link only opens the sign-up page), any other button of a password form, and any
     /// button of an alert dialog but its Cancel / No / Close.
     var isFinal: Bool {
-        let words = PlumePageMatcher.words(name)
+        let words = CuePageMatcher.words(name)
         let signsIn = (words.contains("sign") || words.contains("log")) && (words.contains("in") || words.contains("on"))
             || ["login", "signin"].contains(words.joined())
         // A password form's own button: signing in is fine; changing a password or closing an account is not.
@@ -82,12 +82,12 @@ struct PlumePageItem: Equatable {
 
 /// The page's items, the tab they were read from and the number of the read (unique across tabs and windows: a press
 /// names the read it came from, and a newer read of that page makes it stale).
-struct PlumePageList: Equatable {
+struct CuePageList: Equatable {
     var generation: Int
-    var items: [PlumePageItem]
+    var items: [CuePageItem]
     var tabID: UUID?
 
-    init(generation: Int, items: [PlumePageItem], tabID: UUID? = nil) {
+    init(generation: Int, items: [CuePageItem], tabID: UUID? = nil) {
         self.generation = generation
         self.items = items
         self.tabID = tabID
@@ -95,7 +95,7 @@ struct PlumePageList: Equatable {
 }
 
 /// What a press did.
-enum PlumePressResult: Equatable {
+enum CuePressResult: Equatable {
     case pressed
     /// The page changed since it was read (the item is gone, or another tab is shown now).
     case gone
@@ -109,7 +109,7 @@ enum PlumePressResult: Equatable {
 }
 
 /// What a scroll did.
-enum PlumeScrollResult: Equatable {
+enum CueScrollResult: Equatable {
     case moved
     case alreadyThere
     /// Nothing on the page scrolls.
@@ -118,7 +118,7 @@ enum PlumeScrollResult: Equatable {
 }
 
 /// "scroll down", "page up", "go to the top".
-enum PlumeScroll: String, Equatable {
+enum CueScroll: String, Equatable {
     case down, up, top, bottom
 
     var doneLine: String {
@@ -132,7 +132,7 @@ enum PlumeScroll: String, Equatable {
 }
 
 /// Matching a spoken name to the page's items, without a model.
-enum PlumePageMatcher {
+enum CuePageMatcher {
     /// How sure a match must be to press it without asking the model.
     static let sureScore = 0.85
     /// With no model, the best of several close matches is pressed only from this score up.
@@ -146,11 +146,11 @@ enum PlumePageMatcher {
 
     enum Decision: Equatable {
         /// One clear match.
-        case sure(PlumePageItem)
+        case sure(CuePageItem)
         /// Several close ones (best first): the model picks. Without a model, see `fallback`.
-        case unsure([PlumePageItem])
+        case unsure([CuePageItem])
         /// Nothing matched by words: the model looks at the on-screen items (best guess for misheard words).
-        case none([PlumePageItem])
+        case none([CuePageItem])
     }
 
     private static let dropped: Set<String> = ["the", "a", "an", "button", "link", "tab", "on", "that", "this", "says",
@@ -182,13 +182,13 @@ enum PlumePageMatcher {
 
     /// With no model, the best of `shortlist` when it is a fair match and not one of two items with the same name
     /// (two on-screen "Next" links: pressing either would be a guess).
-    static func fallback(_ target: String, shortlist: [PlumePageItem]) -> PlumePageItem? {
+    static func fallback(_ target: String, shortlist: [CuePageItem]) -> CuePageItem? {
         guard let best = shortlist.first, score(target: target, name: best.name) >= fallbackScore else { return nil }
         if let runnerUp = shortlist.dropFirst().first, words(runnerUp.name) == words(best.name) { return nil }
         return best
     }
 
-    static func decide(_ target: String, in items: [PlumePageItem]) -> Decision {
+    static func decide(_ target: String, in items: [CuePageItem]) -> Decision {
         let ranked = items.map { item in
             (item: item, score: score(target: target, name: item.name) + (item.inView ? 0.05 : 0))
         }
@@ -206,9 +206,9 @@ enum PlumePageMatcher {
     }
 }
 
-/// The scripts Plume runs in the page (Aere's script world, main frame). `callAsyncJavaScript` makes each argument key
+/// The scripts Cue runs in the page (Aere's script world, main frame). `callAsyncJavaScript` makes each argument key
 /// a variable of its own, so callers pass one key, `args`, holding the script's values (`args.gen`, `args.i`, `args.dir`).
-enum PlumePageScript {
+enum CuePageScript {
     /// Read numbers, unique in this run of the app (so two tabs never share one).
     private static var lastGeneration = 0
     static func nextGeneration() -> Int {
@@ -216,7 +216,7 @@ enum PlumePageScript {
         return lastGeneration
     }
 
-    /// The visible buttons and links, on-screen ones first; keeps the elements in `globalThis.__aerePlume` (Aere's
+    /// The visible buttons and links, on-screen ones first; keeps the elements in `globalThis.__aereCue` (Aere's
     /// world only) under read number `args.gen`. Returns JSON `{gen, items: [{i, name, kind, inView, submits, secret,
     /// alert}]}`.
     static let items = #"""
@@ -277,7 +277,7 @@ enum PlumePageScript {
     }
     const shown = found.filter(f => f.inView).concat(found.filter(f => !f.inView)).slice(0, MAX);
     const gen = args.gen;
-    globalThis.__aerePlume = { gen, els: shown.map(f => new WeakRef(f.el)) };
+    globalThis.__aereCue = { gen, els: shown.map(f => new WeakRef(f.el)) };
     return JSON.stringify({ gen, items: shown.map((f, i) => ({ i, name: f.name, kind: f.kind, inView: f.inView,
       submits: f.submits, secret: f.secret, alert: f.alert })) });
     """#
@@ -286,7 +286,7 @@ enum PlumePageScript {
     /// Never clicks by itself: Swift checks the turn is still wanted, then clicks for real. JSON `{ok, x, y}`, or
     /// `{ok:false, why}` with why = stale / gone / covered (something else is where the click would land).
     static let locate = #"""
-    const P = globalThis.__aerePlume;
+    const P = globalThis.__aereCue;
     if (!P || P.gen !== args.gen) return JSON.stringify({ ok: false, why: 'stale' });
     const ref = P.els[args.i], el = ref && ref.deref();
     if (!el || !el.isConnected) return JSON.stringify({ ok: false, why: 'gone' });
@@ -325,17 +325,17 @@ enum PlumePageScript {
     """#
 
     /// Decodes `items`' answer.
-    static func list(from answer: Any?, tabID: UUID?) -> PlumePageList? {
+    static func list(from answer: Any?, tabID: UUID?) -> CuePageList? {
         guard let text = answer as? String, let data = text.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let generation = object["gen"] as? Int, let raw = object["items"] as? [[String: Any]] else { return nil }
-        let items = raw.compactMap { entry -> PlumePageItem? in
+        let items = raw.compactMap { entry -> CuePageItem? in
             guard let index = entry["i"] as? Int, let name = entry["name"] as? String, !name.isEmpty else { return nil }
-            return PlumePageItem(index: index, name: name, kind: entry["kind"] as? String ?? "button",
+            return CuePageItem(index: index, name: name, kind: entry["kind"] as? String ?? "button",
                                  inView: entry["inView"] as? Bool ?? false, submitsForm: entry["submits"] as? Bool ?? false,
                                  inPasswordForm: entry["secret"] as? Bool ?? false, inAlert: entry["alert"] as? Bool ?? false)
         }
-        return PlumePageList(generation: generation, items: items, tabID: tabID)
+        return CuePageList(generation: generation, items: items, tabID: tabID)
     }
 
     static func object(_ answer: Any?) -> [String: Any]? {
@@ -345,7 +345,7 @@ enum PlumePageScript {
 }
 
 @MainActor
-enum PlumePageInput {
+enum CuePageInput {
     /// A real click (move, press, release) at `point` in the web view's own (flipped) coordinates: the person's own
     /// click, so it counts as theirs (it is: they asked for it).
     static func click(at point: CGPoint, in webView: WKWebView) {

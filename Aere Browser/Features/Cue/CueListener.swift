@@ -1,15 +1,15 @@
 //
-//  PlumeListener.swift
+//  CueListener.swift
 //  Aere Browser
 //
-//  (Plume, 2026-12-18) Where Plume's words come from.
-//    • `PlumeSpeechListener`: the microphone through Apple's on-device recognizer (SpeechAnalyzer + SpeechTranscriber,
+//  (Cue, 2026-12-18) Where Cue's words come from.
+//    • `CueSpeechListener`: the microphone through Apple's on-device recognizer (SpeechAnalyzer + SpeechTranscriber,
 //      macOS 26). Partial ("volatile") words arrive while you talk and are shown at once; final words replace them.
 //      Nothing is sent anywhere: the recognizer runs on this Mac (its language files may download once, through the
 //      system). Audio is never kept.
-//    • `PlumeScriptedListener`: the XCTest host and `--ui-testing`. Tests push partial and final words; the
+//    • `CueScriptedListener`: the XCTest host and `--ui-testing`. Tests push partial and final words; the
 //      microphone is never touched under tests.
-//  The listener only hears. What the words mean is `PlumeIntentParser`; what happens is `PlumeController`.
+//  The listener only hears. What the words mean is `CueIntentParser`; what happens is `CueController`.
 //
 
 import AVFoundation
@@ -17,13 +17,13 @@ import Foundation
 import Speech
 
 /// What the listener heard. `partial` is the whole utterance so far (a snapshot, not a delta).
-enum PlumeHeard: Equatable {
+enum CueHeard: Equatable {
     case partial(String)
     case final(String)
-    case failed(PlumeListenFailure)
+    case failed(CueListenFailure)
 }
 
-enum PlumeListenFailure: Error, Equatable {
+enum CueListenFailure: Error, Equatable {
     /// The person said no to the microphone (System Settings ▸ Privacy & Security ▸ Microphone).
     case microphoneDenied
     /// The recognizer doesn't support this Mac's language yet.
@@ -33,7 +33,7 @@ enum PlumeListenFailure: Error, Equatable {
     /// Anything else (an error type name, never a message built from audio).
     case failed(String)
 
-    /// A plain line for Plume's bubble.
+    /// A plain line for Cue's bubble.
     var line: String {
         switch self {
         case .microphoneDenied: "Aere needs the microphone to hear you (System Settings ▸ Privacy ▸ Microphone)"
@@ -54,10 +54,10 @@ enum PlumeListenFailure: Error, Equatable {
 }
 
 @MainActor
-protocol PlumeListening: AnyObject {
+protocol CueListening: AnyObject {
     /// Called on the main actor for each partial / final result or failure.
-    var onHeard: ((PlumeHeard) -> Void)? { get set }
-    /// Starts hearing. Throws `PlumeListenFailure` when it can't.
+    var onHeard: ((CueHeard) -> Void)? { get set }
+    /// Starts hearing. Throws `CueListenFailure` when it can't.
     func start() async throws
     /// The person stopped talking: finish the words heard so far (a `.final` follows, possibly empty).
     func finish()
@@ -69,13 +69,13 @@ protocol PlumeListening: AnyObject {
 
 /// Under tests: words come from `hear(_:)`; `start` never touches the microphone.
 @MainActor
-final class PlumeScriptedListener: PlumeListening {
-    var onHeard: ((PlumeHeard) -> Void)?
+final class CueScriptedListener: CueListening {
+    var onHeard: ((CueHeard) -> Void)?
     private(set) var isListening = false
     private(set) var startCount = 0
     private var latest = ""
     /// Set to make the next `start` fail.
-    var nextStartFailure: PlumeListenFailure?
+    var nextStartFailure: CueListenFailure?
 
     func start() async throws {
         startCount += 1
@@ -110,9 +110,9 @@ final class PlumeScriptedListener: PlumeListening {
 
 /// Apple's on-device recognizer on the default microphone (or, for play-tests, on a sound file instead).
 @MainActor
-final class PlumeSpeechListener: PlumeListening {
-    var onHeard: ((PlumeHeard) -> Void)?
-    /// (Play-tests) `--plume-audio-file=<path>` in the Dev build: each turn hears this file (a `say -o` recording)
+final class CueSpeechListener: CueListening {
+    var onHeard: ((CueHeard) -> Void)?
+    /// (Play-tests) `--cue-audio-file=<path>` in the Dev build: each turn hears this file (a `say -o` recording)
     /// through the real recognizer instead of the microphone, which is never opened.
     let audioFile: URL?
 
@@ -123,7 +123,7 @@ final class PlumeSpeechListener: PlumeListening {
     /// The play-test sound file, Dev build only (the shipped app ignores the switch).
     static var audioFileFromLaunch: URL? {
         guard AereBuildIdentity.current.isDev else { return nil }
-        let prefix = "--plume-audio-file="
+        let prefix = "--cue-audio-file="
         guard let raw = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix(prefix) && $0.count > prefix.count })
         else { return nil }
         return URL(fileURLWithPath: String(raw.dropFirst(prefix.count)))
@@ -150,10 +150,10 @@ final class PlumeSpeechListener: PlumeListening {
         settled = ""
         volatile = ""
         if audioFile == nil {
-            guard await AVCaptureDevice.requestAccess(for: .audio) else { throw PlumeListenFailure.microphoneDenied }
+            guard await AVCaptureDevice.requestAccess(for: .audio) else { throw CueListenFailure.microphoneDenied }
         }
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) else {
-            throw PlumeListenFailure.languageNotSupported
+            throw CueListenFailure.languageNotSupported
         }
         // `.fastResults` too: with `.volatileResults` alone the recognizer held every word back until the input ended
         // (checked 2026-12-18 on macOS 27.2 with audio fed in real time), so the bubble showed nothing while you talked.
@@ -164,11 +164,11 @@ final class PlumeSpeechListener: PlumeListening {
                 try await request.downloadAndInstall()
             }
         } catch {
-            throw PlumeListenFailure.notReady
+            throw CueListenFailure.notReady
         }
         guard mine == generation, !finishRequested else { return endedWhilePreparing(mine) }
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
-            throw PlumeListenFailure.notReady
+            throw CueListenFailure.notReady
         }
         guard mine == generation, !finishRequested else { return endedWhilePreparing(mine) }
         let analyzer = SpeechAnalyzer(modules: [transcriber])
@@ -212,7 +212,7 @@ final class PlumeSpeechListener: PlumeListening {
             }
         } catch {
             cancel()
-            throw (error as? PlumeListenFailure) ?? PlumeListenFailure.failed(String(describing: type(of: error)))
+            throw (error as? CueListenFailure) ?? CueListenFailure.failed(String(describing: type(of: error)))
         }
     }
 
@@ -247,7 +247,7 @@ final class PlumeSpeechListener: PlumeListening {
         let node = engine.inputNode
         let micFormat = node.outputFormat(forBus: 0)
         guard let converter = AVAudioConverter(from: micFormat, to: format) else {
-            throw PlumeListenFailure.failed("AVAudioConverter")
+            throw CueListenFailure.failed("AVAudioConverter")
         }
         Self.installTap(on: node, micFormat: micFormat, format: format, converter: converter, continuation: continuation)
         engine.prepare()
@@ -262,12 +262,12 @@ final class PlumeSpeechListener: PlumeListening {
         let fileFormat = file.processingFormat
         guard let converter = AVAudioConverter(from: fileFormat, to: format),
               let source = AVAudioPCMBuffer(pcmFormat: fileFormat, frameCapacity: AVAudioFrameCount(file.length)) else {
-            throw PlumeListenFailure.failed("AVAudioConverter")
+            throw CueListenFailure.failed("AVAudioConverter")
         }
         try file.read(into: source)
         let capacity = AVAudioFrameCount(Double(source.frameLength) * format.sampleRate / fileFormat.sampleRate) + 1024
         guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else {
-            throw PlumeListenFailure.failed("AVAudioPCMBuffer")
+            throw CueListenFailure.failed("AVAudioPCMBuffer")
         }
         var fed = false
         var error: NSError?
@@ -280,7 +280,7 @@ final class PlumeSpeechListener: PlumeListening {
             status.pointee = .haveData
             return source
         }
-        if let error { throw PlumeListenFailure.failed(error.domain) }
+        if let error { throw CueListenFailure.failed(error.domain) }
         continuation.yield(AnalyzerInput(buffer: out, bufferStartTime: nil))
     }
 
