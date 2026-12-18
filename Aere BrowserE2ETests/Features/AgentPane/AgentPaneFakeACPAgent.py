@@ -80,6 +80,10 @@ def opencode_api():
         sys.stderr.write("unknown request\n")
         sys.exit(2)
     messages = sessions.get(parts[2], [])
+    if os.path.exists(os.path.join(os.environ.get("HOME", "/tmp"), "opencode-api-hangs")):
+        # (Review) A child that keeps the output open after this exits: the read must not wait for it.
+        subprocess.Popen(["/bin/sleep", "8"], stdout=sys.stdout, stderr=subprocess.DEVNULL, start_new_session=True)
+        sys.exit(0)
     print(json.dumps({"data": list(reversed(messages)), "cursor": None}))
     sys.exit(0)
 
@@ -833,7 +837,11 @@ def cx_prompt(msg):
         reply.append(t)
         cx_notify("item/agentMessage/delta", {"threadId": thread, "turnId": turn_id, "itemId": "m1", "delta": t})
 
-    if "addskill" in text:
+    if "slowcompact" in text:
+        # The next /compact runs until it is interrupted (Stop before its id came).
+        state["slow_compact"] = True
+        delta("ok")
+    elif "addskill" in text:
         CX_SKILLS.append({"name": "new-skill", "description": "Made just now", "path": "/skills/new/SKILL.md", "scope": "repo", "enabled": True})
         cx_notify("skills/changed", {})
         delta("added")
@@ -1134,7 +1142,18 @@ def codex_main():
         elif method == "thread/compact/start":
             send({"id": msg["id"], "result": {}})
             state["turn"] += 1
-            cx_turn(msg, "turn-%d" % state["turn"], None, [{"type": "contextCompaction", "id": "cc1"}])
+            if state.pop("slow_compact", False):
+                def slow(turn_id):
+                    thread = state["thread"]
+                    cancelled.clear()
+                    cx_notify("item/agentMessage/delta", {"threadId": thread, "turnId": turn_id, "itemId": "cc0", "delta": "compacting"})
+                    time.sleep(1.0)  # the test presses Stop now, before the id comes
+                    cx_notify("turn/started", {"threadId": thread, "turn": {"id": turn_id, "status": "inProgress", "items": []}})
+                    cancelled.wait(10)
+                    cx_notify("turn/completed", {"threadId": thread, "turn": {"id": turn_id, "status": "interrupted" if cancelled.is_set() else "completed", "items": []}})
+                threading.Thread(target=slow, args=("turn-%d" % state["turn"],), daemon=True).start()
+            else:
+                cx_turn(msg, "turn-%d" % state["turn"], None, [{"type": "contextCompaction", "id": "cc1"}])
         elif method == "review/start":
             params = msg.get("params") or {}
             state["review_params"] = params
@@ -1144,10 +1163,11 @@ def codex_main():
             target = params.get("target") or {}
             what = target.get("instructions") or "current changes"
             text = "Review of %s: no issues found." % what
-            cx_turn(msg, root + "-inner", root, [
-                {"type": "enteredReviewMode", "id": "r1", "review": what},
-                {"type": "exitedReviewMode", "id": "r2", "review": text},
-                {"type": "agentMessage", "id": "m-review", "text": text, "phase": None}])
+            items = [{"type": "enteredReviewMode", "id": "r1", "review": what},
+                     {"type": "exitedReviewMode", "id": "r2", "review": text}]
+            if "quietly" not in what:  # "quietly": the answer only in exitedReviewMode
+                items.append({"type": "agentMessage", "id": "m-review", "text": text, "phase": None})
+            cx_turn(msg, root + "-inner", root, items)
         elif method == "mcpServerStatus/list":
             send({"id": msg["id"], "result": {"data": [
                 {"name": "aere", "authStatus": "unsupported", "runtimeStatus": "connected", "tools": {"tabs": {}, "navigate": {}}, "resources": [], "resourceTemplates": []},

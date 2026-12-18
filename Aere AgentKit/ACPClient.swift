@@ -64,6 +64,10 @@ public actor ACPClient: AgentChatClient {
     private var turnShown = 0
     /// (PR 2) Stop was pressed while an OpenCode command was followed.
     private var followStopped = false
+    /// (Review) The store read in flight while a command is followed (Stop ends it at once).
+    private var followRead: AgentOpenCodeFollow.Read?
+    /// (Review) The commands the agent listed (`available_commands_update`): only those are followed.
+    private var listedCommands = Set<String>()
     /// (2026-12-15) The agent can say what it left running in the background (`backgroundFeed`), and what it said last.
     private var reportsBackgroundWork = false
     private var backgroundTasks = 0
@@ -421,7 +425,8 @@ public actor ACPClient: AgentChatClient {
         if let object = answer?.object { changeUsage { AgentChatUsageParsing.applyPromptAnswer(object, to: &$0) } }
         // (PR 2) OpenCode answers one of its commands before it runs (`AgentOpenCodeFollow`): follow the run.
         var ended = reason
-        if reason == .endTurn, turnShown == 0, info.name == "OpenCode", let name = Self.commandName(content), name != "compact" {
+        if reason == .endTurn, turnShown == 0, info.name == "OpenCode", let name = Self.commandName(content), name != "compact",
+           listedCommands.contains(name.lowercased()) {
             ended = await followOpenCode(since: sentAt - 1000)
         }
         continuation.yield(.turnEnded(ended))
@@ -450,8 +455,15 @@ public actor ACPClient: AgentChatClient {
                 if stoppedAt == nil { stoppedAt = Date() }
                 if let stoppedAt, Date().timeIntervalSince(stoppedAt) > AgentOpenCodeFollow.stopGrace { return .cancelled }
             }
-            if let messages = await AgentOpenCodeFollow.messages(program: launch.executable, environment: launch.environment,
-                                                                folder: launch.workingDirectory, session: sessionID) {
+            let read = AgentOpenCodeFollow.Read()
+            followRead = read
+            // Once stopped, a read waits only as long as the stop's grace has left.
+            let timeout = stoppedAt.map { max(0.5, AgentOpenCodeFollow.stopGrace - Date().timeIntervalSince($0)) } ?? AgentOpenCodeFollow.readTimeout
+            let messages = await AgentOpenCodeFollow.messages(program: launch.executable, environment: launch.environment,
+                                                             folder: launch.workingDirectory, session: sessionID, read: read,
+                                                             timeout: timeout)
+            followRead = nil
+            if let messages {
                 failures = 0
                 let step = AgentOpenCodeFollow.run(from: messages, since: since, seen: &seen)
                 for event in step.events { continuation.yield(event) }
@@ -463,14 +475,16 @@ public actor ACPClient: AgentChatClient {
                     }
                     return .endTurn
                 }
-            } else {
+            } else if !followStopped {
                 failures += 1
                 if failures >= 3 {
                     continuation.yield(.notice("OpenCode ran the command on its own and didn't send its answer here. Reopen the chat to see it."))
                     return .endTurn
                 }
             }
-            try? await Task.sleep(for: AgentOpenCodeFollow.interval)
+            // Stopped: read again at once (OpenCode's "interrupted" end is all that's waited for, `stopGrace` at most).
+            let pause = followStopped ? AgentOpenCodeFollow.interval : AgentOpenCodeFollow.pause(after: Date().timeIntervalSince(started))
+            try? await Task.sleep(for: pause)
         }
         return followStopped ? .cancelled : .endTurn
     }
@@ -506,7 +520,10 @@ public actor ACPClient: AgentChatClient {
             permissions[key] = nil
         }
         cancelQuestions()
-        if turnRunning { followStopped = true }
+        if turnRunning {
+            followStopped = true
+            followRead?.abort()
+        }
         if let sessionID { channel.notify("session/cancel", ["sessionId": sessionID]) }
     }
 
@@ -781,6 +798,7 @@ public actor ACPClient: AgentChatClient {
                 return AgentChatCommand(name: AgentChatText.line(name), description: AgentChatText.line(($0["description"] as? String) ?? ""),
                                         hint: hint.map(AgentChatText.line))
             }
+            listedCommands = Set(commands.map { $0.name.lowercased() })
             continuation.yield(.commands(commands))
         case "usage_update":
             changeUsage { AgentChatUsageParsing.applyUsageUpdate(update, to: &$0) }

@@ -1977,6 +1977,14 @@ final class AgentPaneController {
             return
         }
         let hasFiles = !chat.attachments.pending.isEmpty
+        // (Review) Codex's own commands (/review, /compact, …) take only typed words: its app-server has no place for
+        // files, pictures or a selection there. They stay here for the next message rather than being dropped.
+        if chat.choice.kind == .codex, let slash = CodexAppServerClient.slash(text),
+           CodexAppServerClient.builtinCommands.contains(where: { $0.name == slash.name }),
+           hasFiles || (chipsOn.contains(.selection) && pickedSelection != nil) {
+            chat.showNote("Codex's /\(slash.name) takes only typed words. The files and selection stay here for your next message.")
+            return
+        }
         guard !text.isEmpty || hasFiles, chat.phase == .ready || chat.phase == .resting else { return }
         if text.isEmpty { text = AgentPaneChat.filesOnlyText(chat.attachments.pending.count) }
         pane.closeMenu()
@@ -2752,14 +2760,17 @@ final class AgentPaneController {
             chooseFiles()
         case .copy:
             guard let answer = chat.lastAnswerText else { return chat.showNote("There's no answer to copy yet.") }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(answer, forType: .string)
+            // The pane's one pasteboard (a code block's Copy uses it too): tests swap in a private one.
+            let board = AgentPaneCodeBlockView.pasteboard
+            board.clearContents()
+            board.setString(answer, forType: .string)
             chat.showNote("Copied the last answer.")
         case .accounts:
             Self.openAgentSettings()
         case .help:
             guard let pane = view else { return }
-            pane.composer.string = "/"
+            // "/help review": the menu, filtered by what was asked about.
+            pane.composer.string = "/" + argument
             pane.composerDidChange()
             refreshCommandMenu()
         case .close:

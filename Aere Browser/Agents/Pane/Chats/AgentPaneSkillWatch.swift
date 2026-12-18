@@ -58,24 +58,37 @@ final class AgentPaneSkillWatch {
         return [folder.standardizedFileURL]
     }
 
+    typealias Found = (name: String, description: String)
+
     /// The skills in `folders` (each a folder with a SKILL.md): their front matter's name (else the folder's) and description.
-    nonisolated static func skills(in folders: [URL]) -> [(name: String, description: String)] {
-        var found: [(name: String, description: String)] = []
+    nonisolated static func skills(in folders: [URL]) -> [Found] {
+        merge(folders.map { skills(inFolder: $0) })
+    }
+
+    /// The skills of one skill folder (500 at most), in name order.
+    nonisolated static func skills(inFolder folder: URL) -> [Found] {
+        var found: [Found] = []
+        guard let entries = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        else { return [] }
+        for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }).prefix(500) {
+            let file = entry.appendingPathComponent("SKILL.md")
+            guard let handle = try? FileHandle(forReadingFrom: file) else { continue }
+            let head = (try? handle.read(upToCount: 16 * 1024)) ?? Data()
+            try? handle.close()
+            let meta = frontMatter(String(decoding: head, as: UTF8.self))
+            let name = meta["name"] ?? entry.lastPathComponent
+            guard !name.isEmpty, !name.contains(where: { $0.isWhitespace || $0 == "/" }) else { continue }
+            found.append((name, AgentAttentionCaption.singleLine(meta["description"] ?? "", limit: 300)))
+        }
+        return found
+    }
+
+    /// Each folder's skills in turn, the first of a name winning (as the agents read them).
+    nonisolated static func merge(_ lists: [[Found]]) -> [Found] {
+        var found: [Found] = []
         var names = Set<String>()
-        let files = FileManager.default
-        for folder in folders {
-            guard let entries = try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { continue }
-            for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }).prefix(500) {
-                let file = entry.appendingPathComponent("SKILL.md")
-                guard let handle = try? FileHandle(forReadingFrom: file) else { continue }
-                let head = (try? handle.read(upToCount: 16 * 1024)) ?? Data()
-                try? handle.close()
-                let meta = frontMatter(String(decoding: head, as: UTF8.self))
-                let name = meta["name"] ?? entry.lastPathComponent
-                guard !name.isEmpty, !name.contains(where: { $0.isWhitespace || $0 == "/" }), !names.contains(name.lowercased()) else { continue }
-                names.insert(name.lowercased())
-                found.append((name, AgentAttentionCaption.singleLine(meta["description"] ?? "", limit: 300)))
-            }
+        for list in lists {
+            for skill in list where names.insert(skill.name.lowercased()).inserted { found.append(skill) }
         }
         return found
     }
@@ -109,84 +122,218 @@ final class AgentPaneSkillWatch {
         return values
     }
 
-    private let folders: [URL]
-    private let onChange: ([(name: String, description: String)]) -> Void
-    nonisolated(unsafe) private var stream: FSEventStreamRef?
-    /// Skills there when the watch started: never added.
-    private var startedWith = Set<String>()
-    /// Rescans (tests).
-    private(set) var scans = 0
+    // MARK: The watch
+    //
+    // (Review) Only the skill folders themselves are watched: an FSEvents stream on each that exists (a new skill is a
+    // folder with a SKILL.md inside it), and only events under one of them count. A skill folder that isn't there yet is
+    // waited for with a vnode source on its nearest folder that is (one or two levels up, never recursive, never the
+    // home folder or the system's), which says only that an entry of that folder came or went; when the missing one
+    // appears, the watch is set up again. Reading SKILL.md files happens on the watch's own queue, coalesced and only
+    // for the folders that changed; the list reaches `onChange` on the main thread.
 
-    /// Starts watching `folders`; `onChange` gets the skills that appeared since (none: an empty list).
-    init?(folders: [URL], home: URL = FileManager.default.homeDirectoryForCurrentUser,
-          onChange: @escaping ([(name: String, description: String)]) -> Void) {
-        guard !folders.isEmpty else { return nil }
-        self.folders = folders
-        self.onChange = onChange
-        startedWith = Set(Self.skills(in: folders).map { $0.name.lowercased() })
-        let roots = Self.watchRoots(for: folders, home: home)
-        guard !roots.isEmpty else { return nil }
-        var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
-        let callback: FSEventStreamCallback = { _, info, count, paths, _, _ in
-            guard let info else { return }
-            let list = unsafeBitCast(paths, to: NSArray.self) as? [String] ?? []
-            // Only a change in a skills folder counts (a project's own files change all the time).
-            guard list.prefix(count).contains(where: { $0.contains("/skills") || $0.contains("/skill/") || $0.hasSuffix("/skill") }) else { return }
-            let watch = Unmanaged<AgentPaneSkillWatch>.fromOpaque(info).takeUnretainedValue()
-            MainActor.assumeIsolated { watch.rescan() }
-        }
-        guard let stream = FSEventStreamCreate(nil, callback, &context, Array(roots) as CFArray,
-                                               FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.3,
-                                               FSEventStreamCreateFlags(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagNoDefer))
-        else { return nil }
-        self.stream = stream
-        FSEventStreamSetDispatchQueue(stream, .main)
-        FSEventStreamStart(stream)
+    /// What is watched for `folders`: the ones that exist (streamed), and for each missing one its nearest existing
+    /// folder, two levels up at most (`skills`, then `.claude`, then the project folder), unless that is the home
+    /// folder, "/", a system folder or one macOS guards (~/Documents, ~/Desktop, ~/Downloads, ~/Library themselves).
+    /// A skill folder with neither (`~/.agents` missing) is left out, and seen in the next chat.
+    struct Plan: Equatable {
+        var streamed: [String] = []
+        var parents: [String] = []
     }
 
-    /// FSEvents watches folders that exist: each skill folder's nearest one that does, two levels up at most (`skills`,
-    /// then `.claude`, then the project folder), and never the home folder, "/", the system's folders or the folders
-    /// macOS guards (~/Documents, ~/Desktop, ~/Downloads themselves). A skill folder with no such folder yet
-    /// (`~/.agents` missing) is left out, and seen in the next chat.
-    nonisolated static func watchRoots(for folders: [URL], home: URL) -> [String] {
+    nonisolated static func plan(for folders: [URL], home: URL) -> Plan {
         let homePath = home.standardizedFileURL.path
         let refused = Set([homePath, "/", "/private", "/var", "/private/var", "/tmp", "/private/tmp", "/Users", "/Volumes",
                            "/var/folders", "/private/var/folders"]
                           + ["Documents", "Desktop", "Downloads", "Library"].map { home.appendingPathComponent($0).standardizedFileURL.path })
-        var roots: [String] = []
+        var plan = Plan()
+        let files = FileManager.default
         for folder in folders {
-            var dir = folder.standardizedFileURL
-            var climbed = 0
-            while !FileManager.default.fileExists(atPath: dir.path), climbed < 2 {
+            let path = folder.standardizedFileURL.path
+            var isFolder: ObjCBool = false
+            if files.fileExists(atPath: path, isDirectory: &isFolder) {
+                if isFolder.boolValue, !refused.contains(path), !plan.streamed.contains(path) { plan.streamed.append(path) }
+                continue
+            }
+            var dir = folder.standardizedFileURL.deletingLastPathComponent()
+            var climbed = 1
+            while !files.fileExists(atPath: dir.path), climbed < 2 {
                 dir = dir.deletingLastPathComponent()
                 climbed += 1
             }
-            guard !refused.contains(dir.path), dir.pathComponents.count > 2, FileManager.default.fileExists(atPath: dir.path),
-                  !roots.contains(dir.path) else { continue }
-            roots.append(dir.path)
+            guard !refused.contains(dir.path), dir.pathComponents.count > 2, files.fileExists(atPath: dir.path),
+                  !plan.parents.contains(dir.path) else { continue }
+            plan.parents.append(dir.path)
         }
-        return roots
+        return plan
     }
 
-    /// Reads the folders again (also from tests).
-    func rescan() {
+    /// `path` with its symbolic links resolved as FSEvents reports it (/tmp → /private/tmp), else as given.
+    nonisolated static func realPath(_ path: String) -> String {
+        guard let resolved = realpath(path, nil) else { return path }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
+    /// Whether `event` (a path FSEvents reported) is in `folder` (a real path).
+    nonisolated static func event(_ event: String, isIn folder: String) -> Bool {
+        let path = event.hasSuffix("/") && event.count > 1 ? String(event.dropLast()) : event
+        return path == folder || path.hasPrefix(folder + "/")
+    }
+
+    private let folders: [URL]
+    private let home: URL
+    private let onChange: ([Found]) -> Void
+    /// The watch's own queue: everything below the main-thread flags is touched only on it.
+    private let queue = DispatchQueue(label: "aere.agentPane.skillWatch", qos: .utility)
+    nonisolated(unsafe) private var stream: FSEventStreamRef?
+    nonisolated(unsafe) private var parentSources: [DispatchSourceFileSystemObject] = []
+    nonisolated(unsafe) private var plan = Plan()
+    /// Each streamed folder's real path → its skills, as last read.
+    nonisolated(unsafe) private var byFolder: [String: [Found]] = [:]
+    nonisolated(unsafe) private var dirty = Set<String>()
+    nonisolated(unsafe) private var scanQueued = false
+    /// Skills there when the watch started: never added.
+    nonisolated(unsafe) private var startedWith = Set<String>()
+    nonisolated(unsafe) private var ended = false
+    /// (Main thread) Set up and watching (tests wait for it); stopped.
+    private(set) var isWatching = false
+    private var stopped = false
+    /// Folder reads (tests).
+    nonisolated(unsafe) private(set) var scans = 0
+
+    /// Starts watching `folders` (set up on the watch's queue); `onChange` gets, on the main thread, the skills that
+    /// appeared since (none: an empty list). Nil when there's nothing it could watch.
+    init?(folders: [URL], home: URL = FileManager.default.homeDirectoryForCurrentUser,
+          onChange: @escaping ([(name: String, description: String)]) -> Void) {
+        let plan = Self.plan(for: folders, home: home)
+        guard !plan.streamed.isEmpty || !plan.parents.isEmpty else { return nil }
+        self.folders = folders
+        self.home = home
+        self.onChange = onChange
+        queue.async { [self] in
+            startedWith = Set(Self.skills(in: folders).map { $0.name.lowercased() })
+            arm()
+            DispatchQueue.main.async { [self] in
+                MainActor.assumeIsolated { if !stopped { isWatching = true } }
+            }
+        }
+    }
+
+    /// (Queue) Watches what the plan says now, and reads the streamed folders.
+    nonisolated private func arm() {
+        disarm()
+        guard !ended else { return }
+        plan = Self.plan(for: folders, home: home)
+        let streamed = plan.streamed.map(Self.realPath)
+        byFolder = [:]
+        for path in streamed { byFolder[path] = Self.skills(inFolder: URL(fileURLWithPath: path, isDirectory: true)) }
+        if !streamed.isEmpty {
+            var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
+            let callback: FSEventStreamCallback = { _, info, count, paths, _, _ in
+                guard let info else { return }
+                let list = (unsafeBitCast(paths, to: NSArray.self) as? [String] ?? []).prefix(count)
+                Unmanaged<AgentPaneSkillWatch>.fromOpaque(info).takeUnretainedValue().changed(Array(list))
+            }
+            if let stream = FSEventStreamCreate(nil, callback, &context, streamed as CFArray,
+                                                FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.3,
+                                                FSEventStreamCreateFlags(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagNoDefer)) {
+                self.stream = stream
+                FSEventStreamSetDispatchQueue(stream, queue)
+                FSEventStreamStart(stream)
+            }
+        }
+        for parent in plan.parents {
+            let fd = open(parent, O_EVTONLY)
+            guard fd >= 0 else { continue }
+            let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .delete, .rename], queue: queue)
+            source.setEventHandler { [weak self] in self?.parentChanged() }
+            source.setCancelHandler { close(fd) }
+            source.resume()
+            parentSources.append(source)
+        }
+    }
+
+    /// (Queue) Ends every stream and source.
+    nonisolated private func disarm() {
+        if let stream {
+            self.stream = nil
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+        }
+        parentSources.forEach { $0.cancel() }
+        parentSources = []
+    }
+
+    /// (Queue) FSEvents: only a change inside a skill folder counts.
+    nonisolated private func changed(_ paths: [String]) {
+        let hit = byFolder.keys.filter { folder in paths.contains { Self.event($0, isIn: folder) } }
+        guard !hit.isEmpty else { return }
+        dirty.formUnion(hit)
+        queueScan()
+    }
+
+    /// (Queue) An entry of a waited-for skill folder's parent came or went: set up again if what is there changed.
+    nonisolated private func parentChanged() {
+        guard Self.plan(for: folders, home: home) != plan else { return }
+        arm()
+        queueScan()
+    }
+
+    /// (Queue) One read for a burst of changes.
+    nonisolated private func queueScan() {
+        guard !scanQueued, !ended else { return }
+        scanQueued = true
+        queue.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.scan() }
+    }
+
+    /// (Queue) Reads the changed folders again and hands the new skills to the main thread.
+    nonisolated private func scan() {
+        scanQueued = false
+        guard !ended else { return }
         scans += 1
-        onChange(Self.skills(in: folders).filter { !startedWith.contains($0.name.lowercased()) })
+        for path in dirty where byFolder[path] != nil {
+            byFolder[path] = Self.skills(inFolder: URL(fileURLWithPath: path, isDirectory: true))
+        }
+        dirty = []
+        let order = plan.streamed.map(Self.realPath)
+        let found = Self.merge(order.map { byFolder[$0] ?? [] }).filter { !startedWith.contains($0.name.lowercased()) }
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.stopped else { return }
+                self.onChange(found)
+            }
+        }
+    }
+
+    /// Reads every folder again now (tests).
+    func rescan() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.dirty = Set(self.byFolder.keys)
+            self.scan()
+        }
     }
 
     func stop() {
-        guard let stream else { return }
-        self.stream = nil
-        FSEventStreamStop(stream)
-        FSEventStreamInvalidate(stream)
-        FSEventStreamRelease(stream)
+        guard !stopped else { return }
+        stopped = true
+        isWatching = false
+        queue.async { [self] in
+            ended = true
+            disarm()
+        }
     }
 
     deinit {
+        // `stop` normally ran; the queue's last block holds `self` until it has.
+        let stream = self.stream
+        let sources = parentSources
         if let stream {
             FSEventStreamStop(stream)
             FSEventStreamInvalidate(stream)
             FSEventStreamRelease(stream)
         }
+        sources.forEach { $0.cancel() }
     }
 }

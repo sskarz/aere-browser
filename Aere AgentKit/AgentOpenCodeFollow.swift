@@ -18,8 +18,54 @@ import Foundation
 nonisolated public enum AgentOpenCodeFollow {
     /// How often the store is read while a command runs (tests make it shorter), and for how long at most.
     nonisolated(unsafe) public static var interval: Duration = .milliseconds(1500)
+    /// (Review) After the first minute, a long run is read less often.
+    static let laterInterval: Duration = .seconds(5)
     static let longest: TimeInterval = 30 * 60
-    static let readTimeout: TimeInterval = 20
+    /// (Review) A read that hasn't answered by then gives up (tests make it shorter).
+    nonisolated(unsafe) public static var readTimeout: TimeInterval = 10
+
+    /// How long to wait before the next read, `elapsed` seconds into the run.
+    static func pause(after elapsed: TimeInterval) -> Duration { elapsed < 60 ? interval : max(interval, laterInterval) }
+
+    /// (Review) One read of the store, ended exactly once: by its output's end, its deadline or Stop (`abort`). Whatever
+    /// ends it first answers; the process is terminated and its pipe closed, so a child of it that kept the pipe open
+    /// can't hold the follow.
+    public final class Read: @unchecked Sendable {
+        private let lock = NSLock()
+        private var done: CheckedContinuation<Data?, Never>?
+        private var finished = false
+        private var process: Process?
+        private var pipe: Pipe?
+        public init() {}
+
+        fileprivate func begin(_ process: Process, _ pipe: Pipe, _ done: CheckedContinuation<Data?, Never>) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !finished else { return false }
+            self.process = process
+            self.pipe = pipe
+            self.done = done
+            return true
+        }
+
+        fileprivate func finish(_ data: Data?) {
+            lock.lock()
+            guard !finished else { lock.unlock(); return }
+            finished = true
+            let done = self.done, process = self.process, pipe = self.pipe
+            self.done = nil
+            self.process = nil
+            self.pipe = nil
+            lock.unlock()
+            pipe?.fileHandleForReading.readabilityHandler = nil
+            if let process, process.isRunning { process.terminate() }
+            try? pipe?.fileHandleForReading.close()
+            done?.resume(returning: data)
+        }
+
+        /// Stop: ends the read now, with no answer.
+        public func abort() { finish(nil) }
+    }
 
     /// What was already turned into events: each message's text so far, each tool call's last state.
     public struct Seen {
@@ -130,7 +176,8 @@ nonisolated public enum AgentOpenCodeFollow {
 
     /// `opencode api --standalone GET /api/session/<id>/message`: the session's newest messages, or nil when OpenCode
     /// couldn't say (no such command in this version, the store unreadable).
-    static func messages(program: URL, environment: [String: String], folder: URL?, session: String) async -> [[String: Any]]? {
+    static func messages(program: URL, environment: [String: String], folder: URL?, session: String, read: Read = Read(),
+                         timeout: TimeInterval = readTimeout) async -> [[String: Any]]? {
         guard session.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else { return nil }
         let process = Process()
         process.executableURL = program
@@ -141,24 +188,69 @@ nonisolated public enum AgentOpenCodeFollow {
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
+        // Read as it comes (no thread blocked on it); the answer is whole at the pipe's end, after the process exited.
+        let collected = Collected()
         let data: Data? = await withCheckedContinuation { done in
-            let reader = Task.detached { output.fileHandleForReading.readDataToEndOfFile() }
-            process.terminationHandler = { _ in
-                Task { done.resume(returning: await reader.value) }
+            guard read.begin(process, output, done) else { return done.resume(returning: nil) }
+            output.fileHandleForReading.readabilityHandler = { handle in
+                let chunk = handle.availableData
+                if chunk.isEmpty {
+                    handle.readabilityHandler = nil
+                    collected.ended(read: read)
+                } else if collected.append(chunk) > 32 * 1024 * 1024 {
+                    read.finish(nil)  // not a page of messages
+                }
             }
+            process.terminationHandler = { ended in collected.exited(read: read, status: ended.terminationStatus) }
             do {
                 try process.run()
             } catch {
-                reader.cancel()
                 try? output.fileHandleForWriting.close()
-                done.resume(returning: nil)
+                read.finish(nil)
                 return
             }
-            let pid = process.processIdentifier
-            DispatchQueue.global().asyncAfter(deadline: .now() + readTimeout) { if process.isRunning, process.processIdentifier == pid { process.terminate() } }
+            try? output.fileHandleForWriting.close()
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { read.finish(nil) }
         }
-        guard let data, process.terminationStatus == 0,
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        guard let data, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return object["data"] as? [[String: Any]]
+    }
+}
+
+/// (Review) A read's output and how it ended: the answer counts once the pipe ended and the process exited with 0.
+private final class Collected: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+    private var pipeEnded = false
+    private var exitStatus: Int32?
+
+    func append(_ chunk: Data) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        data.append(chunk)
+        return data.count
+    }
+
+    func ended(read: AgentOpenCodeFollow.Read) {
+        lock.lock()
+        pipeEnded = true
+        lock.unlock()
+        check(read)
+    }
+
+    func exited(read: AgentOpenCodeFollow.Read, status: Int32) {
+        lock.lock()
+        exitStatus = status
+        lock.unlock()
+        check(read)
+    }
+
+    private func check(_ read: AgentOpenCodeFollow.Read) {
+        lock.lock()
+        let status = pipeEnded ? exitStatus : nil
+        let answer = data
+        lock.unlock()
+        guard let status else { return }  // the other end comes next (or the deadline)
+        read.finish(status == 0 ? answer : nil)
     }
 }

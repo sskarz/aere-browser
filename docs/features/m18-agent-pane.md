@@ -453,7 +453,7 @@ app-server schema and `codex-rs/tui/src/slash_command.rs`; the terminals' own co
 | /mention | — | Aere | — | — | Add files |
 | /copy | Aere | Aere | Aere | Aere | the last answer on the pasteboard |
 | /login, /logout, /connect (/auth) | Aere | Aere: /logout | Aere: /connect (/login, /auth) | Aere: /logout | Settings ▸ AI Agents |
-| /help | Aere | — | Aere | Aere | puts "/" in the box (the menu) |
+| /help | Aere | — | Aere | Aere | puts "/" and what followed it in the box (the menu, filtered) |
 | /exit (/quit, /q) | Aere | — (terminal) | Aere | Aere | closes the chat (asks first; the coordinator stays) |
 | /diff | terminal | `command/exec` of git: not listed | terminal | terminal | |
 | /undo, /redo, /rewind | terminal | terminal (`thread/revert` exists; not wired) | terminal: undo is OpenCode's HTTP API only, not ACP | terminal | not listed |
@@ -465,8 +465,10 @@ Copilot gets /clear, /status, /copy, /help and /exit. The table lives in code as
 **Skills added while a chat runs.** Checked per agent with a skill made mid-chat, then "/name" in the same chat:
 Claude Code runs it (its adapter sends the list again only after the next turn) and OpenCode runs it (it never sends the
 list again); Antigravity runs only the skills it had when the chat started (it lists the new one in a new chat); Codex
-sends `skills/changed`. So while a chat runs, `AgentPaneSkillWatch` watches (FSEvents, no polling) the folders that
-agent reads skills from (the chat's folder and those above it up to its git project's top, and the person's own: Claude
+sends `skills/changed`. So while a chat runs, `AgentPaneSkillWatch` watches the skill folders that agent reads skills
+from (an FSEvents stream on each that exists, and only events inside one count; for one that isn't there yet, a vnode
+source on its nearest folder that is, one or two levels up, which only says an entry of that folder came or went and
+never looks inside the project; SKILL.md heads are read on the watch's own queue, only for the folders that changed) (the chat's folder and those above it up to its git project's top, and the person's own: Claude
 `.claude/skills`; OpenCode `.opencode/skills|skill`, `.claude/skills`, `.agents/skills`, `~/.config/opencode/…`;
 Antigravity `.agents/skills` and its `_agents`/`.agent` variants, `~/.gemini/…`) and adds the skills that appear there
 (name and description from SKILL.md's front matter) and the agent didn't list; for Antigravity marked "In a new chat".
@@ -513,6 +515,18 @@ selection or file that comes with it); a prompt Codex takes into its own goal tu
 reply never splits on its "in a turn" signal; an OpenCode run ends only on an `idle` after its own message, and Stop ends
 the follow within 5 s; text after an Aere command that takes nothing ("/new fix the login bug") stays in the box; a fork
 made while the chat can't rest says where the copy is instead of failing to open it.
+
+What the second review changed (PR 187): the skill watch never streams a project folder (or `.claude`, `~/.config`,
+`~/.gemini`): only the skill folders themselves, with a vnode source waiting for a missing one, reads off the main
+thread and stops whenever the agent goes; OpenCode's follow reads the store without tying up a thread, gives a read 10 s
+(a child that keeps its output open can't hold it), ends the read in flight on Stop, reads every 5 s after the first
+minute, and follows only commands OpenCode listed; Codex's own commands (/review, /compact, …) refuse files, pictures
+and a selection, which stay in the box, instead of dropping them; Stop reaches a /compact whose turn id came late; a
+goal's turn that starts right after ours ends answers in a row of its own; a fork made while Codex works on its own
+waits in Earlier chats instead of ending that work; a review whose answer comes only in `exitedReviewMode` shows it;
+an older `skills/list` answer can't replace a newer one; an alias follows its command when the agent sends the command
+itself (Claude Code's /cost and /stats stay Aere's usage meter); "/help rev" opens the menu filtered by "rev"; /copy's
+test writes to a pasteboard of its own.
 
 ## Session history and resume (2026-12-12)
 

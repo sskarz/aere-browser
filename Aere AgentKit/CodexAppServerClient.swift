@@ -129,6 +129,11 @@ public actor CodexAppServerClient: AgentChatClient {
     private var streamedMessages: Set<String> = []
     /// The review row of a running `/review` (`enteredReviewMode` → `exitedReviewMode`).
     private var reviewToolID: String?
+    /// (Review) What `exitedReviewMode` said, shown when no agent message came during the review; and whether one did.
+    private var reviewFallback: String?
+    private var reviewSaid = false
+    /// (Review) Each `skills/list` asked; only the newest answer is used.
+    private var skillsGeneration = 0
     /// `mcpServer/oauth/login` attempts → the server's name.
     private var mcpLogins: [String: String] = [:]
     /// Codex's built-ins that have an app-server call of their own.
@@ -535,6 +540,11 @@ public actor CodexAppServerClient: AgentChatClient {
         if case .text(let typed)? = content.first, let slash = Self.slash(typed) {
             let along = parts.dropFirst().joined(separator: "\n\n")
             if Self.builtinCommands.contains(where: { $0.name == slash.name }) {
+                // (Review) Codex's own commands have no place for files, pictures or other text: refused, not dropped.
+                // (Aere's pane keeps them in the box before they get here; this is for every other caller.)
+                guard along.isEmpty, images.isEmpty else {
+                    throw AgentChatError.agentError("Codex's /\(slash.name) takes only typed words: send the files or other text in a message of their own.")
+                }
                 return try await runBuiltin(slash.name, slash.rest, threadID: threadID, turn: turn)
             }
             if let skill = skills.first(where: { $0.name == slash.name }) {
@@ -607,6 +617,9 @@ public actor CodexAppServerClient: AgentChatClient {
             if AgentChatText.looksSignedOut(message) { throw AgentChatError.notSignedIn(message) }
             throw AgentChatError.agentError(message)
         default:
+            // (Review) A review whose answer came only in `exitedReviewMode`: show that.
+            if let fallback = reviewFallback, !reviewSaid { continuation.yield(.messageChunk(fallback)) }
+            reviewFallback = nil
             continuation.yield(.turnEnded(.endTurn))
             return .endTurn
         }
@@ -615,7 +628,7 @@ public actor CodexAppServerClient: AgentChatClient {
     // MARK: Commands (PR 2)
 
     /// "/name rest" at the start of the message (the name: no spaces, no slash); nil for anything else.
-    nonisolated static func slash(_ text: String) -> (name: String, rest: String)? {
+    public nonisolated static func slash(_ text: String) -> (name: String, rest: String)? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix("/") else { return nil }
         let word = trimmed.dropFirst().prefix { !$0.isWhitespace }
@@ -629,8 +642,12 @@ public actor CodexAppServerClient: AgentChatClient {
         var params: [String: Any] = [:]
         if let sessionCwd { params["cwds"] = [sessionCwd] }
         if reload { params["forceReload"] = true }
-        if let answer = try? await call("skills/list", params, timeout: Self.requestTimeout)?.object,
-           let entries = answer["data"] as? [[String: Any]] {
+        skillsGeneration += 1
+        let generation = skillsGeneration
+        let answer = try? await call("skills/list", params, timeout: Self.requestTimeout)?.object
+        // A newer `skills/changed` asked again meanwhile: its answer wins, whichever comes back first.
+        guard generation == skillsGeneration else { return }
+        if let answer, let entries = answer["data"] as? [[String: Any]] {
             var found: [Skill] = []
             for entry in entries {
                 for skill in (entry["skills"] as? [[String: Any]]) ?? [] {
@@ -916,6 +933,7 @@ public actor CodexAppServerClient: AgentChatClient {
         case "item/agentMessage/delta":
             if let delta = params["delta"] as? String, !delta.isEmpty {
                 if let item = params["itemId"] as? String, streamedMessages.count < 10_000 { streamedMessages.insert(item) }
+                reviewSaid = true
                 continuation.yield(.messageChunk(delta))
             }
         case "turn/started":
@@ -923,7 +941,13 @@ public actor CodexAppServerClient: AgentChatClient {
             guard let turn = params["turn"] as? [String: Any], let id = turn["id"] as? String else { return }
             let root = (turn["rootTurnId"] as? String) ?? id
             if let active = activeTurn, active.startsTurn {
-                if active.id == nil { active.id = root }
+                if active.id == nil {
+                    active.id = root
+                    // (Review) Stop came before the id did (a compaction's comes only here): interrupt it now.
+                    if active.cancelRequested, active.finished == nil, let threadID {
+                        Task { _ = try? await self.call("turn/interrupt", ["threadId": threadID, "turnId": root], timeout: Self.requestTimeout) }
+                    }
+                }
                 if active.id == root { return }
             }
             ownTurnID = id
@@ -951,6 +975,7 @@ public actor CodexAppServerClient: AgentChatClient {
             } else if (item["type"] as? String) == "agentMessage", let id = item["id"] as? String,
                       streamedMessages.remove(id) == nil, let text = item["text"] as? String, !text.isEmpty {
                 // (PR 2) A message that came whole (a review's answer): no deltas went before it.
+                reviewSaid = true
                 continuation.yield(.messageChunk(text))
             }
         case "thread/tokenUsage/updated":
@@ -1067,6 +1092,8 @@ public actor CodexAppServerClient: AgentChatClient {
         case "enteredReviewMode":
             // (PR 2) A review's row, ended by `exitedReviewMode` (its answer comes as the agent's message).
             reviewToolID = id
+            reviewSaid = false
+            reviewFallback = nil
             call.title = AgentChatText.line("Review: " + ((item["review"] as? String) ?? "current changes"))
             call.kind = "think"
             call.status = .inProgress
@@ -1076,6 +1103,7 @@ public actor CodexAppServerClient: AgentChatClient {
         case "exitedReviewMode":
             guard finished, let open = reviewToolID, var review = tools[open] else { return nil }
             reviewToolID = nil
+            if let text = item["review"] as? String, !text.isEmpty { reviewFallback = text }
             review.status = .completed
             tools[open] = review
             return review

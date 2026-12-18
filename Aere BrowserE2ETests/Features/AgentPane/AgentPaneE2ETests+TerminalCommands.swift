@@ -57,9 +57,17 @@ extension AgentPaneE2ETests {
         try await paneSend("Hello", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
         let answer = try XCTUnwrap(panes.chat?.lastAnswerText)
-        NSPasteboard.general.clearContents()
+        // A private pasteboard: tests running alongside watch the real clipboard, which this one never touches.
+        let board = NSPasteboard(name: NSPasteboard.Name("aere.test.copy.\(UUID().uuidString)"))
+        AgentPaneCodeBlockView.pasteboard = board
+        addTeardownBlock { @MainActor in
+            AgentPaneCodeBlockView.pasteboard = .general
+            board.releaseGlobally()
+        }
+        let general = NSPasteboard.general.changeCount
         try await paneRunCommand("/copy", controller: controller, window: window)
-        XCTAssertEqual(NSPasteboard.general.string(forType: .string), answer)
+        XCTAssertEqual(board.string(forType: .string), answer)
+        XCTAssertEqual(NSPasteboard.general.changeCount, general, "the real clipboard is untouched")
         XCTAssertEqual(notices(panes.chat).last, "Copied the last answer.")
         XCTAssertEqual(client.prompts.count, 1, "Aere's command never goes to the agent")
         XCTAssertEqual(pane.composer.string, "", "the box is empty after it")
@@ -80,6 +88,13 @@ extension AgentPaneE2ETests {
         try await paneRunCommand("/rename Release notes", controller: controller, window: window)
         XCTAssertEqual(panes.chat?.title, "Release notes")
 
+        // /help with words: the menu, filtered by them.
+        try await paneRunCommand("/help ren", controller: controller, window: window)
+        XCTAssertEqual(pane.composer.string, "/ren")
+        pane.composer.string = ""
+        pane.composerDidChange()
+        pane.closeMenu()
+
         // The agent's own /status goes to it, as typed.
         try await paneSend("/status", controller: controller, window: window)
         _ = await waitUntil(timeout: 3) { client.prompts.count == 2 }
@@ -96,7 +111,32 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(try paneView(controller).composer.string, "Fix the login bug")
         XCTAssertEqual(panes.chat?.choice.kind, .claude)
         XCTAssertTrue(panes.chats.contains { $0 === first }, "the earlier chat stays")
-        XCTAssertEqual(panes.aereCommandsRun, ["copy", "model", "permissions", "resume", "rename", "reset"])
+        XCTAssertEqual(panes.aereCommandsRun, ["copy", "model", "permissions", "resume", "rename", "help", "reset"])
+    }
+
+    func testCodexsOwnCommandsKeepFilesForTheNextMessage() async throws {
+        let rig = paneRig()
+        rig.launcher.choiceList = [AgentPaneAgentKind.claude, .codex].map { kind in
+            AgentPaneAgentChoice(kind: kind, displayName: "Agent \(kind.rawValue)", isAvailable: true, unavailableReason: nil, models: [])
+        }
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        try await panePickAgent(.codex, window: window)
+        let panes = controller.agentPaneController
+        let ready = await waitUntil(timeout: 5) { panes.chat?.choice.kind == .codex && panes.chat?.phase == .ready }
+        XCTAssertTrue(ready)
+        let chat = try XCTUnwrap(panes.chat)
+        let client = try XCTUnwrap(rig.launcher.clients.last)
+        let sent = client.prompts.count
+        _ = try chat.attachments.add(data: Data("notes".utf8), name: "notes.txt", mimeType: "text/plain")
+        let pane = try paneView(controller)
+        pane.composer.string = "/review the notes"
+        pane.composerDidChange()
+        panes.sendFromComposer()
+        XCTAssertEqual(notices(chat).last, "Codex's /review takes only typed words. The files and selection stay here for your next message.")
+        XCTAssertEqual(chat.attachments.pending.map(\.name), ["notes.txt"], "the file stays")
+        XCTAssertEqual(pane.composer.string, "/review the notes", "and so do the words")
+        XCTAssertEqual(client.prompts.count, sent, "nothing went to Codex")
     }
 
     func testCodexForkOpensTheCopyAsAChatOfItsOwn() async throws {
@@ -118,6 +158,22 @@ extension AgentPaneE2ETests {
         }
         XCTAssertTrue(separate, paneTranscriptText(controller))
         XCTAssertTrue(paneTranscriptText(controller).hasSuffix("A: Working on the goal."), paneTranscriptText(controller))
+        // (Review) The same when the agent's turn starts right after this turn's end marker, before its answer is handled.
+        try await paneSend("[goal-turn]", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let both = await waitUntil(timeout: 3) { self.paneTranscriptText(controller).hasSuffix("A: Working on the goal.") }
+        XCTAssertTrue(both, paneTranscriptText(controller))
+        XCTAssertTrue(paneTranscriptText(controller).contains("A: Goal set.\n"), paneTranscriptText(controller))
+        // A fork while Codex works on its own: resting would end that work, so the copy waits in Earlier chats.
+        client.emitForTests(.background(tasks: 0, inTurn: true))
+        client.emitForTests(.forkedSession("fake-claude-new-fork0"))
+        let noted = await waitUntil(timeout: 3) {
+            self.notices(first).last == "The copy is in Earlier chats: open it there once this chat is done."
+        }
+        XCTAssertTrue(noted, paneTranscriptText(controller))
+        XCTAssertTrue(panes.chat === first)
+        XCTAssertEqual(first.phase, .ready)
+        client.emitForTests(.background(tasks: 0, inTurn: false))
         first.rename("Plan")
         // What CodexAppServerClient sends after `thread/fork`.
         client.emitForTests(.forkedSession("fake-claude-new-fork1"))
@@ -141,6 +197,9 @@ extension AgentPaneE2ETests {
         try FileManager.default.createDirectory(at: skills, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: skills.deletingLastPathComponent().deletingLastPathComponent()) }
         chat.watchSkillsForTests([skills])
+        // The watch sets itself up on its own queue: a skill made before that counts as one it started with.
+        let watching = await waitUntil(timeout: 5) { chat.skillWatch?.isWatching == true }
+        XCTAssertTrue(watching)
         let made = skills.appendingPathComponent("tidy-readme", isDirectory: true)
         try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
         try "---\nname: tidy-readme\ndescription: Tidies the README\n---\n".write(to: made.appendingPathComponent("SKILL.md"), atomically: true, encoding: .utf8)

@@ -49,6 +49,10 @@ enum AgentPaneAereCommand: Equatable {
         var description: String
         var hint: String? = nil
         var action: AgentPaneAereCommand
+        /// Aliases that stay Aere's even when the agent sends the main name itself: commands of the terminal's own that
+        /// Aere maps on purpose (Claude Code's /cost and /stats are the usage meter here). Any other alias follows its
+        /// name: when the agent sends the name, the alias is the agent's too.
+        var keptAliases: [String] = []
     }
 
     /// Each agent's terminal commands that are Aere's controls here (checked against each terminal's command list: Claude
@@ -69,7 +73,8 @@ enum AgentPaneAereCommand: Equatable {
                 // Claude Code's adapter sends its own /model, /usage and /rename (they win); /cost and /stats are the meter.
                 Entry(name: "model", description: "Choose the model", hint: "[model]", action: .model),
                 rename,
-                Entry(name: "usage", aliases: ["cost", "stats"], description: "Show your plan's usage", action: .usage),
+                Entry(name: "usage", aliases: ["cost", "stats"], description: "Show your plan's usage", action: .usage,
+                      keptAliases: ["cost", "stats"]),
                 Entry(name: "permissions", aliases: ["allowed-tools"], description: "Choose what Claude may do without asking",
                       action: .permissions),
                 status, copy, help, exit,
@@ -132,7 +137,7 @@ enum AgentPaneAereCommand: Equatable {
     /// The Aere control `text` runs ("/name" or "/name argument", by a name or alias), with its argument; nil when it's
     /// none, or when the agent sent a command of that name itself.
     /// Whether the command uses what follows its name ("/model haiku", "/permissions plan", "/rename Notes").
-    static func takesArgument(_ action: AgentPaneAereCommand) -> Bool { [.model, .permissions, .rename].contains(action) }
+    static func takesArgument(_ action: AgentPaneAereCommand) -> Bool { [.model, .permissions, .rename, .help].contains(action) }
 
     static func match(_ text: String, kind: AgentPaneAgentKind, besides sent: [AgentChatCommand]) -> (action: AgentPaneAereCommand, name: String, argument: String)? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -140,6 +145,7 @@ enum AgentPaneAereCommand: Equatable {
         let word = String(trimmed.dropFirst().prefix { !$0.isWhitespace }).lowercased()
         guard !word.isEmpty, !sent.contains(where: { $0.name.lowercased() == word }) else { return nil }
         guard let entry = entries(for: kind).first(where: { $0.name == word || $0.aliases.contains(word) }) else { return nil }
+        if word != entry.name, sent.contains(where: { $0.name.lowercased() == entry.name }), !entry.keptAliases.contains(word) { return nil }
         let argument = trimmed.dropFirst(1 + word.count).trimmingCharacters(in: .whitespacesAndNewlines)
         return (entry.action, word, argument)
     }

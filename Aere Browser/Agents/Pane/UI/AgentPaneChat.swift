@@ -546,6 +546,8 @@ final class AgentPaneChat {
     private var agentInTurn = false
     /// (PR 2) The next answer text starts a reply of its own (the agent began a turn by itself).
     private var startsNewReply = false
+    /// (Review) This turn's `.turnEnded` came while the chat still reads as running (the answer is handled a moment later).
+    private var turnEndedEarly = false
     /// How a project thread's finished turn waits for what it left in the background.
     private enum BackgroundHold {
         case none, waiting
@@ -1753,6 +1755,7 @@ final class AgentPaneChat {
         turnTookOverHold = holdBeforeMessage != .none
         holdBeforeMessage = .none
         setPhase(.running)
+        turnEndedEarly = false
         turnStartedAt = Date()
         lastChunkAt = nil
         revealGap = 0.1
@@ -2106,7 +2109,8 @@ final class AgentPaneChat {
     private func backgroundChanged(tasks: Int, inTurn: Bool) {
         // (PR 2) A turn the agent starts on its own (Codex working toward a /goal) answers in a reply of its own. Not
         // while our own turn runs: Claude Code says it's in a turn for every prompt too, and its reply stays one row.
-        if inTurn, !agentInTurn, phase != .running { startsNewReply = true }
+        // (Review) Also once this turn's end marker came, though its answer isn't handled yet: the goal's turn follows.
+        if inTurn, !agentInTurn, phase != .running || turnEndedEarly { startsNewReply = true }
         backgroundTasks = tasks
         agentInTurn = inTurn
         if phase == .ready { scheduleRest() }
@@ -2536,6 +2540,7 @@ final class AgentPaneChat {
             // `prompt`'s answer ends the turn; this marks where its events end in the stream (#1747).
             clientSendsTurnEnded = true
             turnEndsSeen += 1
+            if phase == .running { turnEndedEarly = true }
         case .background(let tasks, let inTurn):
             backgroundChanged(tasks: tasks, inTurn: inTurn)
         case .usage(let reported):
@@ -3049,8 +3054,9 @@ final class AgentPaneChat {
     /// ("already has an active writer"; `thread/unsubscribe` doesn't let go of it). So this chat rests first (it wakes
     /// as itself when used again), and the copy opens once its process has ended.
     private func handOverFork(_ id: String) {
-        guard rest() else {
-            // Still busy (a question waits): opened now, Codex would refuse it. It's in Earlier chats.
+        // Working on its own (Codex's goal turn, a command in the background): resting would end that work.
+        guard !agentInTurn, backgroundTasks == 0, rest() else {
+            // Still busy (a question waits, or it works on its own): opened now, Codex would refuse it.
             appendEntry(.notice(text: "The copy is in Earlier chats: open it there once this chat is done.", isProblem: false))
             return
         }
@@ -3294,6 +3300,8 @@ final class AgentPaneChat {
         holdBeforeMessage = .none
         backgroundTasks = 0
         agentInTurn = false
+        // (Review) Every way the agent goes (a failure, a switch, a restart) ends the watch too; a new agent starts its own.
+        stopSkillWatch()
         revealAll()
         if !keepsFiles { attachments.removeAll() }
         releaseSlot()

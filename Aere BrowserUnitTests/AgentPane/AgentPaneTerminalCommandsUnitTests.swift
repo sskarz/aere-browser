@@ -50,6 +50,21 @@ extension AgentPaneUnitTests {
         await client.close()
     }
 
+    func testStopBeforeACompactionsTurnIDCameStillInterruptsIt() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(codex: true, scratch: scratch)
+        _ = await waitUntil { !self.commands(log).isEmpty }
+        try await ask(client, "slowcompact")
+        _ = await waitUntil { log.turnEnds.count == 1 }
+        let turn = Task { try await client.prompt([.text("/compact")]) }
+        let started = await waitUntil { log.text.hasSuffix("compacting") }
+        XCTAssertTrue(started, log.text)
+        await client.cancel()  // the compaction's id comes only with its turn/started, a moment later
+        let reason = try await turn.value
+        XCTAssertEqual(reason, .cancelled, "Stop reached Codex once the id came")
+        await client.close()
+    }
+
     func testCodexCompactAndReviewAreItsOwnTurns() async throws {
         let scratch = try makeScratch()
         let (client, log, _) = try await startFake(codex: true, scratch: scratch)
@@ -72,6 +87,22 @@ extension AgentPaneUnitTests {
         try await ask(client, "/review")
         _ = await waitUntil { log.turnEnds.count == 3 }
         XCTAssertTrue(log.text.hasSuffix("Review of current changes: no issues found."), log.text)
+
+        // (Review) No agent message during the review: what exitedReviewMode said is the answer.
+        try await ask(client, "/review quietly")
+        _ = await waitUntil { log.turnEnds.count == 4 }
+        XCTAssertTrue(log.text.hasSuffix("found.Review of quietly: no issues found."), log.text)
+
+        // (Review) A file with a built-in: refused, never quietly dropped.
+        let file = AgentChatAttachment(fileURL: scratch.folder.appendingPathComponent("notes.txt"), name: "notes.txt",
+                                       mimeType: "text/plain", byteCount: 5, text: "notes")
+        do {
+            _ = try await client.prompt([.text("/review the notes"), .attachment(file)])
+            XCTFail("refused")
+        } catch AgentChatError.agentError(let message) {
+            XCTAssertTrue(message.hasPrefix("Codex's /review takes only typed words"), message)
+        }
+        XCTAssertEqual(log.turnEnds.count, 4, "no turn started")
         await client.close()
     }
 
@@ -115,9 +146,16 @@ extension AgentPaneUnitTests {
             _ = await waitUntil { log.turnEnds.count == ends + 1 }
             XCTAssertEqual(String(log.text.dropFirst(before)), answer, typed)
         }
-        // Only what was typed is the command: a selection that comes with it is never read as its words.
+        // Only what was typed is the command: a selection that comes with it is never read as its words, nor dropped:
+        // the command is refused (Aere's pane keeps the selection for the next message before it gets here).
+        do {
+            _ = try await client.prompt([.text("/goal"), .text("a picked selection /goal clear")])
+            XCTFail("refused")
+        } catch AgentChatError.agentError(let message) {
+            XCTAssertTrue(message.hasPrefix("Codex's /goal takes only typed words"), message)
+        }
         let before = log.text.count
-        _ = try await client.prompt([.text("/goal"), .text("a picked selection")])
+        _ = try await client.prompt([.text("/goal")])
         _ = await waitUntil { log.turnEnds.count == 8 }
         XCTAssertEqual(String(log.text.dropFirst(before)), "No goal set.")
 
@@ -154,11 +192,14 @@ extension AgentPaneUnitTests {
         let info = try await client.start()
         XCTAssertEqual(info.name, "OpenCode")
         _ = try await client.newSession(AgentChatSessionOptions(mcpServer: AgentChatMCPServer(command: "/usr/bin/true", environment: [:]), projectFolder: nil))
+        // OpenCode lists its commands ("review" among them); only those are followed.
+        _ = try await ask(client, "commands")
+        _ = await waitUntil { log.turnEnds.count == 1 && !self.commands(log).isEmpty }
 
         let reason = try await ask(client, "/review the README wording")
         XCTAssertEqual(reason, .endTurn)
-        _ = await waitUntil { log.turnEnds.count == 1 }
-        XCTAssertEqual(log.text, "The README has one typo: teh.", "the answer, as it grew")
+        _ = await waitUntil { log.turnEnds.count == 2 }
+        XCTAssertEqual(log.text, "commands sentThe README has one typo: teh.", "the answer, as it grew")
         XCTAssertEqual(log.toolCalls.first?.title, "git diff")
         XCTAssertEqual(log.toolCalls.first?.kind, "execute")
         XCTAssertEqual(log.toolUpdates.last?.status, .completed)
@@ -166,16 +207,39 @@ extension AgentPaneUnitTests {
 
         // A run that ends badly says so.
         _ = try await ask(client, "/review fail")
-        _ = await waitUntil { log.turnEnds.count == 2 }
+        _ = await waitUntil { log.turnEnds.count == 3 }
         XCTAssertEqual(log.failures.last, "OpenCode couldn't finish the command (error).")
         // OpenCode's own words, when it said what went wrong.
         _ = try await ask(client, "/review limit")
-        _ = await waitUntil { log.turnEnds.count == 3 }
-        XCTAssertEqual(log.failures.last, "Free usage limit reached. Switch models.")
-        // A plain message isn't followed.
-        _ = try await ask(client, "hello")
         _ = await waitUntil { log.turnEnds.count == 4 }
+        XCTAssertEqual(log.failures.last, "Free usage limit reached. Switch models.")
+        // A plain message isn't followed, nor a "/word" that isn't one of OpenCode's commands (a path, a typo).
+        _ = try await ask(client, "hello")
+        _ = await waitUntil { log.turnEnds.count == 5 }
         XCTAssertTrue(log.text.hasSuffix("ok: hello"), log.text)
+        let unlisted = try await ask(client, "/nothing here")
+        XCTAssertEqual(unlisted, .endTurn)
+
+        // (Review) A read whose child keeps its output open never holds the follow: each gives up at its deadline…
+        let hangs = scratch.folder.appendingPathComponent("opencode-api-hangs")
+        try Data().write(to: hangs)
+        let savedTimeout = AgentOpenCodeFollow.readTimeout
+        AgentOpenCodeFollow.readTimeout = 1
+        _ = try await ask(client, "/review hangs")
+        XCTAssertEqual(log.notices.last, "OpenCode ran the command on its own and didn't send its answer here. Reopen the chat to see it.")
+        // … and Stop ends the read in flight at once (a 10-second read here), the turn within the stop's grace.
+        AgentOpenCodeFollow.readTimeout = 10
+        let store = scratch.folder.appendingPathComponent("opencode-store.json")
+        try? FileManager.default.removeItem(at: store)
+        let turn = Task { try await client.prompt([.text("/review stopped")]) }
+        _ = await waitUntil { FileManager.default.fileExists(atPath: store.path) }
+        let stoppedAt = Date()
+        await client.cancel()
+        let stopped = try await turn.value
+        XCTAssertEqual(stopped, .cancelled)
+        XCTAssertLessThan(Date().timeIntervalSince(stoppedAt), AgentOpenCodeFollow.stopGrace + 2)
+        AgentOpenCodeFollow.readTimeout = savedTimeout
+        try FileManager.default.removeItem(at: hangs)
         await client.close()
     }
 
@@ -218,6 +282,9 @@ extension AgentPaneUnitTests {
         XCTAssertNil(AgentPaneAereCommand.match("/status", kind: .claude, besides: sent))
         // An alias the agent didn't send is still Aere's (Claude Code sends /usage, not /cost).
         XCTAssertEqual(AgentPaneAereCommand.match("/cost", kind: .claude, besides: [AgentChatCommand(name: "usage", description: "")])?.action, .usage)
+        // Any other alias follows its name: the agent sent /resume, so /continue is its too.
+        XCTAssertNil(AgentPaneAereCommand.match("/continue", kind: .claude, besides: [AgentChatCommand(name: "resume", description: "")]))
+        XCTAssertEqual(AgentPaneAereCommand.match("/continue", kind: .claude, besides: [])?.action, .earlierChats)
     }
 
     func testATypedCommandMatchesByNameOrAliasWithItsArgument() throws {
@@ -249,16 +316,23 @@ extension AgentPaneUnitTests {
         let app = home.appendingPathComponent("code/app", isDirectory: true)
         try FileManager.default.createDirectory(at: home.appendingPathComponent(".claude/skills"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
-        let roots = AgentPaneSkillWatch.watchRoots(for: [
-            home.appendingPathComponent(".claude/skills"),    // there: itself
+        let plan = AgentPaneSkillWatch.plan(for: [
+            home.appendingPathComponent(".claude/skills"),    // there: itself, streamed
             home.appendingPathComponent(".agents/skills"),    // not there, nor ~/.agents: left out (not the home folder)
-            app.appendingPathComponent(".claude/skills"),     // not there: the chat's folder
+            app.appendingPathComponent(".claude/skills"),     // not there: the chat's folder, its entries only
         ], home: home)
-        XCTAssertEqual(roots, [home.appendingPathComponent(".claude/skills").standardizedFileURL.path, app.standardizedFileURL.path])
+        XCTAssertEqual(plan.streamed, [home.appendingPathComponent(".claude/skills").standardizedFileURL.path])
+        XCTAssertEqual(plan.parents, [app.standardizedFileURL.path], "never streamed: only its own entries are watched")
         // Nor the folders macOS guards, nor the system's.
         try FileManager.default.createDirectory(at: home.appendingPathComponent("Documents"), withIntermediateDirectories: true)
-        XCTAssertEqual(AgentPaneSkillWatch.watchRoots(for: [home.appendingPathComponent("Documents/.claude/skills"),
-                                                           URL(fileURLWithPath: "/var/folders/.claude/skills")], home: home), [])
+        XCTAssertEqual(AgentPaneSkillWatch.plan(for: [home.appendingPathComponent("Documents/.claude/skills"),
+                                                     URL(fileURLWithPath: "/var/folders/.claude/skills")], home: home),
+                       AgentPaneSkillWatch.Plan())
+        // Only events inside a skill folder count (not a project under ~/code/skills/…, nor a sibling).
+        XCTAssertTrue(AgentPaneSkillWatch.event("/p/.claude/skills/new/", isIn: "/p/.claude/skills"))
+        XCTAssertTrue(AgentPaneSkillWatch.event("/p/.claude/skills", isIn: "/p/.claude/skills"))
+        XCTAssertFalse(AgentPaneSkillWatch.event("/p/.claude/skills-old/x", isIn: "/p/.claude/skills"))
+        XCTAssertFalse(AgentPaneSkillWatch.event("/code/skills/app/src/main.swift", isIn: "/p/.claude/skills"))
     }
 
     func testEachAgentWatchesTheFoldersItReadsSkillsFrom() throws {
@@ -296,9 +370,31 @@ extension AgentPaneUnitTests {
         var seen: [(name: String, description: String)] = []
         let watch = try XCTUnwrap(AgentPaneSkillWatch(folders: [skills]) { seen = $0 })
         defer { watch.stop() }
+        let watching = await waitUntil(timeout: 5) { watch.isWatching }
+        XCTAssertTrue(watching)
         try make("brand-new", "Made mid-chat")
         let found = await waitUntil(timeout: 5) { seen.map(\.name) == ["brand-new"] }
         XCTAssertTrue(found, "FSEvents saw it: \(seen)")
         XCTAssertEqual(seen.first?.description, "Made mid-chat")
+    }
+
+    func testASkillFolderMadeMidChatIsWatchedFromThen() async throws {
+        let scratch = try makeScratch()
+        // Only the project folder is there: its own entries are watched (never recursively) until `.claude/skills` is.
+        let project = scratch.folder.appendingPathComponent("project", isDirectory: true)
+        try FileManager.default.createDirectory(at: project.appendingPathComponent("src"), withIntermediateDirectories: true)
+        let skills = project.appendingPathComponent(".claude/skills", isDirectory: true)
+        var seen: [(name: String, description: String)] = []
+        let watch = try XCTUnwrap(AgentPaneSkillWatch(folders: [skills], home: scratch.folder.appendingPathComponent("home")) { seen = $0 })
+        defer { watch.stop() }
+        let watching = await waitUntil(timeout: 5) { watch.isWatching }
+        XCTAssertTrue(watching)
+        // A project's own files changing reads nothing.
+        try "x".write(to: project.appendingPathComponent("src/main.swift"), atomically: true, encoding: .utf8)
+        let dir = skills.appendingPathComponent("first-skill", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try "---\nname: first-skill\ndescription: The folder's first\n---\n".write(to: dir.appendingPathComponent("SKILL.md"), atomically: true, encoding: .utf8)
+        let found = await waitUntil(timeout: 5) { seen.map(\.name) == ["first-skill"] }
+        XCTAssertTrue(found, "the new folder was watched once it was there: \(seen)")
     }
 }
