@@ -13,7 +13,11 @@ About 6.4 s. Any click or key skips it straight to the setup guide.
 
 ## Rules
 - Only on the first-run setup guide (not replays, not "Import from Another Browser").
-- Never under Reduce Motion ("Always reduce motion" too), the E2E/UI-test hosts, or `--no-first-ink`.
+- Once per Mac: `aere.firstInk.shown` is set when it starts, so an interrupted setup guide doesn't replay it.
+- Never under Reduce Motion ("Always reduce motion" too), the E2E/UI-test hosts, or `--no-first-ink`, and not
+  when Aere was opened for an app's sign-in (Sign-in Slip windows stay on top).
+- A forced `--show-onboarding` launch skips it unless `--first-ink` is also passed
+  (`pt start --onboarding -- --first-ink` play-tests it; `--first-ink` ignores the once-only flag).
 - Windows come from `CGWindowListCopyWindowInfo` bounds only: no Screen Recording permission, no window titles,
   no pixels. Every sketch is the same generic ink, never a window's real content.
 

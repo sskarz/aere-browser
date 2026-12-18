@@ -953,8 +953,11 @@ final class AereAppController {
             window.center()
         }
         // (First Ink) On the very first launch the overlay plays over every screen and lands on the welcome page.
-        if !replay, scene == .welcome, FirstInkController.shouldPlay(options: launchOptions),
+        if !replay, scene == .welcome,
+           FirstInkController.shouldPlay(options: launchOptions, alreadyShown: AereSettings.shared.firstInkShown,
+                                         launchedForSignIn: AppSignInCenter.shared.launchedForSignIn),
            let mark = controller.welcomeMarkScreenRect() {
+            AereSettings.shared.markFirstInkShown()
             let ink = FirstInkController(windowFrame: window.frame, markRect: mark,
                                          dark: AereTheme.Swatch.isDark(NSApp.effectiveAppearance)) { [weak self, weak controller] skipped in
                 guard let self, let controller, let window = controller.window else { return }

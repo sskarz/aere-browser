@@ -239,11 +239,18 @@ struct FirstInkSketch {
 /// Plays First Ink over every screen, then hands over to the onboarding window.
 @MainActor
 final class FirstInkController {
-    /// Whether this launch should play it (first-run onboarding only; never under tests or Reduce Motion).
-    static func shouldPlay(options: AereLaunchOptions, arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
+    /// Whether this launch should play it: first-run onboarding only, once per Mac, never under tests or Reduce
+    /// Motion, and not when the app was opened for an app's sign-in (those windows stay on top). A forced
+    /// `--show-onboarding` launch plays it only with `--first-ink` (play-tests); `--no-first-ink` always wins.
+    static func shouldPlay(options: AereLaunchOptions, arguments: [String] = ProcessInfo.processInfo.arguments,
+                           alreadyShown: Bool = false, launchedForSignIn: Bool = false,
+                           reduceMotion: Bool = AereTheme.reduceMotion) -> Bool {
         if arguments.contains("--no-first-ink") { return false }
         if options.isXCTestHost || options.isUITesting || options.isNonIntrusiveTesting { return false }
-        return !AereTheme.reduceMotion && !NSScreen.screens.isEmpty
+        if reduceMotion || NSScreen.screens.isEmpty { return false }
+        if arguments.contains("--first-ink") { return true }
+        if options.showOnboarding || alreadyShown || launchedForSignIn { return false }
+        return true
     }
 
     private let landingFrame: CGRect     // the onboarding window, global
@@ -334,7 +341,7 @@ final class FirstInkController {
     private func finish(skipped: Bool) {
         guard !finished else { return }
         finished = true
-        overlays.forEach { view(of: $0)?.stop() }
+        overlays.forEach { view(of: $0)?.stop(); $0.ignoresMouseEvents = true }
         onDone(skipped)
         let windows = overlays
         overlays = []
@@ -383,6 +390,8 @@ final class FirstInkView: NSView {
         super.viewDidMoveToWindow()
         guard window != nil, link == nil else { return }
         let link = displayLink(target: self, selector: #selector(step(_:)))
+        // Each frame redraws a whole screen on the CPU: 60 fps is plenty, even on ProMotion displays.
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
         link.add(to: .main, forMode: .common)
         self.link = link
     }
@@ -397,6 +406,8 @@ final class FirstInkView: NSView {
         onTick?(CACurrentMediaTime() - startTime)
     }
 
+    /// The first click skips even when Aere isn't the active app yet.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { onSkip?() }
     override func rightMouseDown(with event: NSEvent) { onSkip?() }
     override func keyDown(with event: NSEvent) { onSkip?() }
@@ -529,7 +540,8 @@ private struct FirstInkPainter {
         if fill > 0 {
             // checker shadow, Space-colour bezel (as they gather), card
             let lift: CGFloat = 8 + 6 * CGFloat(ScribbleEase.segment(t, T.gatherStart - 0.2, 0.3))
-            if let checker = ScribbleTexture.checker(ink, scale: scale * size) {
+            // Tile resolution in quarter steps, so a shrinking window reuses a few cached tiles, not one per frame.
+            if let checker = ScribbleTexture.checker(ink, scale: max(0.5, (scale * size * 4).rounded() / 4)) {
                 ctx.saveGState()
                 ctx.addPath(CGPath(roundedRect: local.offsetBy(dx: lift, dy: lift), cornerWidth: 18, cornerHeight: 18, transform: nil))
                 ctx.clip()

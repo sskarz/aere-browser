@@ -387,6 +387,8 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     /// (First Ink) The welcome page's mark in screen coordinates, where the first-launch overlay lands it.
     func welcomeMarkScreenRect() -> CGRect? {
         guard let window else { return nil }
+        // The window hasn't been shown yet, so ask for the layout that sizes the canvas.
+        window.contentView?.needsLayout = true
         window.contentView?.layoutSubtreeIfNeeded()
         guard canvas.bounds.width > 200, canvas.bounds.height > 200 else { return nil }
         let stage = OnboardingStage(bounds: canvas.bounds)

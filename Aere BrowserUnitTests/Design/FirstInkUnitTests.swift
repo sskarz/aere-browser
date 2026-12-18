@@ -71,5 +71,24 @@ final class FirstInkUnitTests: AereUnitTestCase {
     func testNeverUnderTests() {
         XCTAssertFalse(FirstInkController.shouldPlay(options: .current), "the unit-test host never plays the overlay")
         XCTAssertFalse(FirstInkController.shouldPlay(options: .current, arguments: ["--no-first-ink"]))
+        XCTAssertFalse(FirstInkController.shouldPlay(options: .current, arguments: ["--first-ink"]),
+                       "--first-ink never overrides the test host")
+    }
+
+    func testPlaysOnlyOnceAndOnlyOnARealFirstLaunch() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "needs a screen")
+        func plays(_ args: [String], shown: Bool = false, signIn: Bool = false, reduceMotion: Bool = false) -> Bool {
+            let options = AereLaunchOptions.parse(arguments: ["Aere"] + args, environment: [:], createDirectories: false)
+            return FirstInkController.shouldPlay(options: options, arguments: ["Aere"] + args, alreadyShown: shown,
+                                                 launchedForSignIn: signIn, reduceMotion: reduceMotion)
+        }
+        XCTAssertTrue(plays([]), "a real first launch plays it")
+        XCTAssertFalse(plays([], shown: true), "never twice")
+        XCTAssertFalse(plays([], signIn: true), "an app's sign-in window stays on top")
+        XCTAssertFalse(plays([], reduceMotion: true), "Reduce Motion skips it")
+        XCTAssertFalse(plays(["--show-onboarding"]), "a forced onboarding launch doesn't play it by itself")
+        XCTAssertTrue(plays(["--show-onboarding", "--first-ink"], shown: true), "--first-ink forces it (play-tests)")
+        XCTAssertFalse(plays(["--first-ink"], reduceMotion: true), "Reduce Motion wins over --first-ink")
+        XCTAssertFalse(plays(["--first-ink", "--no-first-ink"]))
     }
 }
