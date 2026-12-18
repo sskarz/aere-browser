@@ -20,7 +20,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -198,7 +198,7 @@ async function runCodex(dir, prompt, mcp, timeout) {
     const item = e.item ?? {};
     if (item.type === 'agent_message') out.answer = String(item.text ?? '');
     else if (item.type === 'mcp_tool_call') out.tools.push(`${item.server}.${item.tool}`);
-    else if (item.type === 'command_execution') out.tools.push(`shell:${String(item.command ?? '').slice(0, 80)}`);
+    else if (item.type === 'command_execution') out.tools.push(`shell:${String(item.command ?? '').slice(0, 300)}`);
     else if (item.type === 'file_change') out.tools.push('edit');
     else if (item.type === 'tool_call') out.tools.push(`call:${item.tool ?? item.name ?? '?'}`);
   });
@@ -214,7 +214,9 @@ function cleanCodex(dir) {
   let names = []; try { names = readdirSync(day); } catch { return; }
   for (const n of names) {
     const p = join(day, n);
-    try { if (readFileSync(p, 'utf8').includes(`"cwd":"${dir}`)) rmSync(p, { force: true }); } catch { /* skip */ }
+    // Codex records the real path (/private/var/… for /var/…).
+    const real = (() => { try { return realpathSync(dir); } catch { return dir; } })();
+    try { const t = readFileSync(p, 'utf8'); if (t.includes(`"cwd":"${dir}`) || t.includes(`"cwd":"${real}`)) rmSync(p, { force: true }); } catch { /* skip */ }
   }
 }
 
