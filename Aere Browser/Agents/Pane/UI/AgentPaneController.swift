@@ -1510,7 +1510,13 @@ final class AgentPaneController {
     /// line). A project's chats show none: the project's settings say where its chats work.
     private func refreshWorkplaceLine() {
         guard let pane = view else { return }
-        let plain = chat.flatMap { $0.projectSpaceID == nil ? $0 : nil }
+        // (2026-12-18) A project thread reopened from history comes back as a plain chat in the project's scratch
+        // folder, whose name is only an id ("project-bf05bd2b-…"): it shows no folder either.
+        let plain = chat.flatMap { chat -> AgentPaneChat? in
+            guard chat.projectSpaceID == nil else { return nil }
+            if let folder = chat.workplace.folder, AereProjects.isScratchFolder(folder) { return nil }
+            return chat
+        }
         pane.workplaceLine = plain?.workplace.line
         pane.workplaceName = plain?.workplace.folderName
     }
