@@ -155,6 +155,11 @@ nonisolated final class BridgeHelperProcess: @unchecked Sendable {
     private var errBuffer = Data()
     private var lines: [Data] = []
     private var exit: Int32?
+    /// (Agent tool timing) Uptime nanoseconds just before the process started and when it exited (set on the
+    /// termination handler's queue, so a busy main actor doesn't skew it), and whether stdout reached its end.
+    private var startNanos: UInt64 = 0
+    private var exitNanos: UInt64?
+    private var stdoutEnded = false
 
     init(helper: URL, arguments: [String], environment: [String: String], directory: URL) {
         process.executableURL = helper
@@ -172,7 +177,13 @@ nonisolated final class BridgeHelperProcess: @unchecked Sendable {
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             guard let self else { return }
-            if data.isEmpty { handle.readabilityHandler = nil; return }
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                self.lock.lock()
+                self.stdoutEnded = true
+                self.lock.unlock()
+                return
+            }
             self.lock.lock()
             self.outBuffer.append(data)
             while let newline = self.outBuffer.firstIndex(of: 0x0A) {
@@ -191,10 +202,15 @@ nonisolated final class BridgeHelperProcess: @unchecked Sendable {
         }
         process.terminationHandler = { [weak self] process in
             guard let self else { return }
+            let now = DispatchTime.now().uptimeNanoseconds
             self.lock.lock()
             self.exit = process.terminationStatus
+            self.exitNanos = now
             self.lock.unlock()
         }
+        lock.lock()
+        startNanos = DispatchTime.now().uptimeNanoseconds
+        lock.unlock()
         try process.run()
     }
 
@@ -231,6 +247,20 @@ nonisolated final class BridgeHelperProcess: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return exit
+    }
+
+    /// Milliseconds from just before the start to the exit (nil while it runs).
+    var wallMilliseconds: Double? {
+        lock.lock()
+        defer { lock.unlock() }
+        return exitNanos.map { Double($0 &- startNanos) / 1_000_000 }
+    }
+
+    /// stdout reached its end (everything the helper printed is in `stdoutText`).
+    var outputEnded: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stdoutEnded
     }
 
     /// Takes the first complete stdout line matching `predicate`.
