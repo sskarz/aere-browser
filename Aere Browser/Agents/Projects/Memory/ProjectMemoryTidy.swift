@@ -52,9 +52,17 @@ enum ProjectMemoryTidy {
     /// `-AereMemoryTidyChats <n>`.
     static var minimumHours: Double = launchHours
     static var minimumChats: Int = launchChats
-    /// (Review) Launch arguments arrive as strings: read through `double(forKey:)` / `integer(forKey:)`.
-    private static var launchHours: Double { UserDefaults.standard.double(forKey: "AereMemoryTidyHours").nonZero ?? 24 }
-    private static var launchChats: Int { UserDefaults.standard.integer(forKey: "AereMemoryTidyChats") > 0 ? UserDefaults.standard.integer(forKey: "AereMemoryTidyChats") : 5 }
+    /// (Review) Launch arguments arrive as strings: read through `double(forKey:)` / `integer(forKey:)`. Like the other
+    /// test hooks they only count in the Dev build: the shipped Release app keeps 24 hours and 5 chats.
+    private static var launchHours: Double {
+        guard AereBuildIdentity.current.isDev else { return 24 }
+        return UserDefaults.standard.double(forKey: "AereMemoryTidyHours").nonZero ?? 24
+    }
+    private static var launchChats: Int {
+        guard AereBuildIdentity.current.isDev else { return 5 }
+        let chats = UserDefaults.standard.integer(forKey: "AereMemoryTidyChats")
+        return chats > 0 ? chats : 5
+    }
     static var maxDuration: TimeInterval = 15 * 60
     static let checkEvery: TimeInterval = 10 * 60
     /// Battery under this (and not charging): no automatic tidy.

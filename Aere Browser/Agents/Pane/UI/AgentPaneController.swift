@@ -1882,7 +1882,7 @@ final class AgentPaneController {
             pane.composer.string = text
             pane.composer.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
             pane.composer.needsDisplay = true
-            chat.attachments.putBack(restored.files)
+            chat.putBackIntoBox(restored.files)
             pane.composerDidChange()
             refreshChips()
             if pane.window != nil { browserWindowFocus(pane.composer) }

@@ -10,8 +10,9 @@ opened; "Needs you" collects what's waiting on the person; `@agent` in the Comma
 optional Lead (an ordinary agent session with Aere's project MCP tools and skill) and "Hand to…" (see
 `project-lead.md`).
 
-Rules this follows (owner): Aere provides only UI, skill and MCP and never changes how a harness behaves; no model
-names in code; plain-language UI in the Notebook style, light and dark.
+Rules this follows (owner): Aere provides only UI, skill and MCP and never changes how a harness behaves (one
+owner-approved exception: a Codex project chat gets a fixed two-sentence role note as developer instructions, ahead of
+the person's own; `ProjectMCPTools.roleNote`); no model names in code; plain-language UI in the Notebook style, light and dark.
 
 ## What people see
 
