@@ -1073,10 +1073,17 @@ async function runACP(command, commandArgs, task, variant, { dir, timeout }) {
   for (const c of calls.values()) {
     const raw = c.raw ?? {};
     // OpenCode runs MCP tools in code mode: one "execute" call whose code calls tools.<server>.<tool>(…).
-    const viaCode = typeof raw.code === 'string' ? [...raw.code.matchAll(/\btools\.(\w+)\.(\w+)\s*\(/g)].map((x) => `${x[1]}.${x[2]}`) : [];
+    // Its shell is tools.shell({ command }), the command written in the code or passed in an input block (inputs.x).
+    const code = typeof raw.code === 'string' ? raw.code : '';
+    const viaCode = [...code.matchAll(/\btools\.(\w+)(?:\.(\w+))?\s*\(/g)].map((x) => x[2] ? `${x[1]}.${x[2]}` : x[1]);
     if (viaCode.length) out.tools.push(...viaCode);
     else out.tools.push(String(c.title || c.kind || 'tool'));
-    if (viaCode.length && viaCode.every((t) => t.startsWith('aere.'))) continue;
+    if (viaCode.includes('shell')) {
+      const literal = [...code.matchAll(/\bcommand\s*:\s*(`(?:[^`\\]|\\.)*`|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/g)].map((x) => x[1].slice(1, -1));
+      const inputs = raw.inputs && typeof raw.inputs === 'object' ? Object.values(raw.inputs).filter((v) => typeof v === 'string') : [];
+      out.shell.push(...literal, ...inputs);
+    }
+    if (viaCode.length && viaCode.every((t) => t.startsWith('aere.') || t === 'shell' || t === 'search')) continue;
     const shellText = raw.command ?? raw.cmd ?? raw.CommandLine ?? raw.commandLine;
     if (shellText) out.shell.push(Array.isArray(shellText) ? shellText.join(' ') : String(shellText));
     else if (!/aere|^mcp tool/i.test(c.title) && !/^aere/i.test(String(raw.ServerName ?? raw.server ?? ''))) out.others.push(`${c.title} ${JSON.stringify(raw)}`);
