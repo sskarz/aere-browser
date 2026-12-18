@@ -861,7 +861,7 @@ public actor ACPClient: AgentChatClient {
     }
 
     /// Antigravity's own `/usage` (agy 1.5.31+), only when the agent lists it: asked once the command shows up and after
-    /// each reply, at most once a minute. It runs in a side session of its own, opened once per chat and reused (agy writes
+    /// each reply, at most once a minute. It runs in a side session of its own, opened once per chat and always reused (agy writes
     /// a small store for every session it opens, and ACP can't remove it), never in the chat, so the chat's history and
     /// the agent's context don't change; agy answers it without the model, and a session with no model turn isn't kept in
     /// its list. Aere reads only what agy prints.
@@ -891,8 +891,9 @@ public actor ACPClient: AgentChatClient {
         let prompt: [[String: Any]] = [["type": "text", "text": "/usage"]]
         let answered = (try? await call("session/prompt", ["sessionId": id, "prompt": prompt], timeout: Self.requestTimeout)) != nil
         usageReading = false
-        // A side session that stopped answering is opened afresh next time.
-        guard answered else { usageSessionID = nil; return }
+        // No answer (an error, or slow past the time limit): stop that check and keep the session for the next one, so a
+        // failing check never opens a new session (and a new file) each time.
+        guard answered else { channel.notify("session/cancel", ["sessionId": id]); return }
         guard let pools = AgentChatUsageParsing.antigravityQuota(usageAnswer) else { return }
         changeUsage { $0.pools = pools }
     }
