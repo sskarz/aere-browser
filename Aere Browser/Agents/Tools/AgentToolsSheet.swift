@@ -321,8 +321,10 @@ final class AgentToolsSheetController: NSObject {
     }
 
     func copyCommand(_ server: AgentToolsServer) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(server.target, forType: .string)
+        // The agent pane's copy board: the real clipboard, or the test session's own board under tests.
+        let board = AgentPaneCodeBlockView.pasteboard
+        board.clearContents()
+        board.setString(server.target, forType: .string)
         view.setMessage(server.isRemote ? "Copied its address." : "Copied what it runs.")
     }
 
