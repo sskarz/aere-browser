@@ -452,10 +452,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             // (M13a QA, #201) A tab muted from its row shows muted here, so this button unmutes it (both mutes).
             if tab.state.isAudioMuted {
                 tab.setAudioMuted(false)
+                tab.state.personMutedMedia = false
                 if muted { tab.callInAereWorld("return window.__aereMedia.setMuted(false);") }
                 self.updateMediaControls()
                 return
             }
+            tab.state.personMutedMedia = !muted  // (Dog-ear) their mute keeps the tab awake
             tab.callInAereWorld("return window.__aereMedia.setMuted(\(!muted));")
         }
         // (Media controls 2026-12-13) Skips, the timeline and previous / next track act on the card's tab.

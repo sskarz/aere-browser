@@ -91,8 +91,53 @@ open many tabs are unaffected; tests that turn them on reset `BackgroundTabBudge
 (`resetIdleTabHooks()`) and `startTestSession` re-reads the flags for every session. The defaults above are the proposal
 the numbers below will confirm or change.
 
-No Settings switch was added: the Settings audits (`SettingsTabsE2ETests` keeps a table of every `aere.settings.*` id and
-its tab, `AuditsE2ETests` presses each control) would need edits outside this stream's paths.
+(2026-12-18) A Settings choice now exists: see Dog-ear below.
+
+## Dog-ear (2026-12-18): the setting and what keeps a tab awake
+
+Aere's name for tab sleeping is **Dog-ear** (like folding a page corner: the tab lets go of its memory and battery and
+opens right where you left off). Benchmark report 2026-12-18: with 30 idle real-site tabs Aere used 29 s CPU over 5 min
+(Ardia 18 s) and woke 307 times/s (Chromium browsers 197–260). Owner (2026-12-18): address it, keep the memory lead,
+don't break audio / video / PiP or tabs people expect alive.
+
+**Settings ▸ Browsing ▸ "Put unused tabs to sleep"** (`TabSleepSetting.swift`, `aere.settings.tabSleep`, key
+`aere.tabs.sleepPace`), one choice for all three rules:
+
+| Choice | Budget | Glance (hidden after < 15 s shown) | Idle sweep |
+|---|---|---|---|
+| Sooner | 5 | 60 s | 10 min |
+| Normally (default) | 10 | 120 s | 30 min |
+| Later | 20 | 10 min | 2 h |
+| Never | off | off | off (memory pressure still applies) |
+
+Applied at once (`AereAppController.applyTabSleepSetting`: `BackgroundTabBudget.configuration` and
+`Workspace.setHibernationThreshold`, which re-paces the sweep timer). Launch flags win for the rule they name
+(`AereLaunchOptions.backgroundTabFlags` / `hasHibernationFlag`). Under the XCTest host nothing changes until a test
+passes a flag or picks a choice.
+
+**What keeps a tab awake for the idle rules** is now one function, `Workspace.awakeReason` (memory pressure keeps its
+own `mayUnloadUnderPressure`):
+
+- prompt / HTTP sign-in, password or address banner, an agent's hold, PiP or the miniplayer (as before);
+- **playback** (`Workspace.playsSound`): anything WebKit hears (`_isPlayingAudio`), playing media the page plays unmuted
+  (the media controls follow it), any playing media in a tab the person muted from its row, and a player the person
+  muted with Aere's media card or miniplayer (`TabWebState.personMutedMedia`). **Changed:** a main-frame player muted
+  by the page while WebKit hears nothing (`isSilentForSure`, e.g. a muted autoplay preview) no longer keeps a hidden
+  tab awake; `WebKitTab.checkCanSleep` lets WebKit's `.playing` through only in that case (playback only inside a
+  frame never counts as silent). WebKit keeps answering `.playing` for a muted autoplay video it paused itself in a
+  hidden tab (the tracker then sees nothing playing): that counts as silent only when every player in the page is muted,
+  none is in PiP and the page has no frame or embed (`WebKitTab.onlyMutedPagePlayersScript`);
+- **loading:** only for a minute after the tab was last used (`loadingGrace`). Before, a hidden page that never
+  finished loading (ads, trackers) was never put to sleep and its sidebar row kept animating;
+- **notifications (new):** a site the person allowed to send notifications stays awake, so its messages keep coming,
+  and doesn't count toward the budget;
+- the page's own answer (`checkCanSleep`): camera / microphone, audible playback, a running page download, typed text.
+
+Every decision is logged without addresses (`TabSleepLog`, category `tab-sleep`):
+`log show --last 15m --predicate 'subsystem BEGINSWITH "com.sanskarthapa.Aere-Browser" AND category == "tab-sleep"'`.
+
+Tests: `PerformanceE2ETests+DogEar.swift` (silent video sleeps, sound and person-muted tabs stay; notification sites
+stay; the setting drives every rule, survives a relaunch, flags win).
 
 ## Numbers
 
