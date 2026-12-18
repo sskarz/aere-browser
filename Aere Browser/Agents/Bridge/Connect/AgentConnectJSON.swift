@@ -244,6 +244,15 @@ nonisolated struct AgentConnectJSON {
         return Locations(servers: servers, serversObject: object, aere: aeres.last, aereCount: aeres.count)
     }
 
+    /// (PR MCP servers & skills) The object whose `{` is at `index` (a member's value), with its members' ranges in the
+    /// whole file.
+    static func object(at index: Int, in scan: Scan) throws -> ObjectInfo {
+        guard index < scan.clean.count, scan.clean[index] == UInt8(ascii: "{") else { throw Failure(reason: "that value isn't an object") }
+        var sub = Scanner(bytes: scan.bytes)
+        sub.i = index
+        return try sub.object(depth: 1)
+    }
+
     /// `command` / `args` / `env.AERE_CLIENT_TOKEN` of the `aere` entry, when there is one.
     static func existingEntry(in scan: Scan) throws -> (command: String?, args: [String]?, raw: String, token: String?)? {
         let locations = try locate(in: scan)

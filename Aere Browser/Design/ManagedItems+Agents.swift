@@ -171,6 +171,30 @@ nonisolated extension ManagedItems {
             noSource: "An entry in the agent’s own settings, with Aere’s skills beside it."
         ),
         .init(
+            name: "Agent's MCP server",
+            found: "Settings ▸ AI Agents, “Tools & skills” on the agent's row (or /mcp in its chat).",
+            made: "+ Add a server…: it shows what it runs, then the agent's own command adds it.",
+            opened: nil,
+            renamed: nil,
+            closed: nil,
+            removed: "Remove on its line, Remove… on right-click, or ⌫, then Remove. One from the person's account or a plugin says where it is removed instead.",
+            removal: .confirm(because: "It lives in the agent's own settings: the agent's own command removes it, and only adding it again brings it back."),
+            sources: [],
+            noSource: "In the agent's own settings, read and changed through its own command line (or its config file)."
+        ),
+        .init(
+            name: "Agent's skill",
+            found: "Settings ▸ AI Agents, “Tools & skills” on the agent's row.",
+            made: "Add a skill… copies a folder with a SKILL.md into the agent's skills folder.",
+            opened: "Show in Finder, Return or a double-click.",
+            renamed: nil,
+            closed: nil,
+            removed: "Move to Trash on its line or on right-click, or ⌫. Aere's own skill goes with Disconnect.",
+            removal: .undo,
+            sources: [],
+            noSource: "A folder in the agent's own skills folder."
+        ),
+        .init(
             name: "ChatGPT sign-in",
             found: "Settings ▸ AI Agents, under Codex.",
             made: "Sign In.",

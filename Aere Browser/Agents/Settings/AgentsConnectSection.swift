@@ -17,6 +17,10 @@
 //                                                    Aere's own entry and skills only (`AgentConnectFlow.disconnect`)
 //    `aere.settings.agents.connectMessage`           the result of the last action ("Codex is connected.", or what failed)
 //    `aere.settings.agents.connectNote`              what connecting does, in one line
+//    `aere.settings.agents.tools.<target>`           (PR MCP servers & skills) "Tools & skills" on Claude Code, Codex, OpenCode
+//                                                    and Antigravity when they are on this Mac: their MCP servers and skills
+//                                                    (`AgentToolsSheetController`); also "Tools & Skills…" in the row's menu,
+//                                                    and Return on a row with no other button
 //
 //  (Settings redesign) There is no "Install skill" button and no preview card any more: a connected agent that takes a
 //  skill (Claude Code, Codex, Antigravity) gets it by itself, when it is connected here and, for one connected some other
@@ -74,6 +78,8 @@ final class AgentsConnectSection: AgentsSectionView {
     private var logos: [AereAgent: AgentBrandLogoView] = [:]
     private var rowViews: [AereAgent: KeyedItemView] = [:]
     private var moreButtons: [AereAgent: ScribbleMenuButton] = [:]
+    /// (PR MCP servers & skills) "Tools & skills" on an agent that is on this Mac (`aere.settings.agents.tools.<agent>`).
+    private var toolsButtons: [AereAgent: ScribbleNSButton] = [:]
     private let keyed = KeyedItemList(markIdentifier: "aere.settings.agents.agentFocusMark")
     let subtitleLabel = ScribbleLabels.body("New chats start with the one you used last", size: 12, swatch: .inkSecondary)
     /// Looks for the agents again (what "Agent programs on this Mac" did).
@@ -144,6 +150,13 @@ final class AgentsConnectSection: AgentsSectionView {
             let connect = ScribbleNSButton.make("Connect", identifier: "aere.settings.agents.connect.\(raw)", target: self,
                                                 action: #selector(connectPressed(_:)))
             connect.tag = Self.index(of: agent)
+            let tools = ScribbleNSButton.make("Tools & skills", identifier: "aere.settings.agents.tools.\(raw)", target: self,
+                                              action: #selector(toolsPressed(_:)))
+            tools.tag = Self.index(of: agent)
+            tools.setAccessibilityLabel("\(agent.displayName) tools and skills")
+            tools.isHidden = true
+            toolsButtons[agent] = tools
+            row.addSubview(tools)
             nameLabels[agent] = name
             statusLabels[agent] = status
             connectButtons[agent] = connect
@@ -348,6 +361,22 @@ final class AgentsConnectSection: AgentsSectionView {
 
     // MARK: Actions
 
+    /// (PR MCP servers & skills) The agent's MCP servers and skills (`AgentToolsSheetController`).
+    @objc private func toolsPressed(_ sender: NSButton) {
+        if let agent = Self.agent(at: sender.tag) { openTools(agent) }
+    }
+
+    private func hasTools(_ agent: AereAgent) -> Bool {
+        guard AgentToolsServices.kinds.contains(agent.paneKind) else { return false }
+        let value = state(of: agent).value
+        return ["connected", "notConnected", "connectedNeedsSetup", "ready", "signedOut"].contains(value)
+    }
+
+    func openTools(_ agent: AereAgent) {
+        guard agentsOn, let window, hasTools(agent) else { return }
+        AgentToolsSheetController.present(agent.paneKind, in: window)
+    }
+
     @objc private func connectPressed(_ sender: NSButton) {
         if let agent = Self.agent(at: sender.tag) { press(agent) }
     }
@@ -403,6 +432,9 @@ final class AgentsConnectSection: AgentsSectionView {
         case nil: nil
         }
         if let action { menu.own.append(.action(.init(action, "aere.menu.agent.connect") { [weak self] in self?.press(agent) })) }
+        if hasTools(agent) {
+            menu.own.append(.action(.init("Tools & Skills…", "aere.menu.agent.tools") { [weak self] in self?.openTools(agent) }))
+        }
         menu.own.append(.action(.init("Check Again", "aere.menu.agent.refresh") { [weak self] in self?.refreshPressed() }))
         if isConnected(agent) {
             menu.delete = [.init("Disconnect…", "aere.menu.agent.disconnect") { [weak self] in self?.askDisconnect(agent) }]
@@ -618,7 +650,9 @@ final class AgentsConnectSection: AgentsSectionView {
             rowViews[agent]?.isHidden = !available
             let canRemove = agentsOn && (isConnected(agent) || hasLeftovers(agent)) && working != agent
             moreButtons[agent]?.isHidden = !canRemove
-            rowViews[agent]?.onOpen = button == nil ? nil : { [weak self] in self?.press(agent) }
+            toolsButtons[agent]?.isHidden = !available || !hasTools(agent)
+            rowViews[agent]?.onOpen = button == nil ? (hasTools(agent) ? { [weak self] in self?.openTools(agent) } : nil)
+                                                    : { [weak self] in self?.press(agent) }
             rowViews[agent]?.onDelete = canRemove ? { [weak self] in self?.askDisconnect(agent) } : nil
             switch button {
             case .setUp?:
@@ -695,7 +729,10 @@ final class AgentsConnectSection: AgentsSectionView {
             let connectWidth = max(connectSize.width, 104)
             let more = moreButtons[agent].flatMap { $0.isHidden ? nil : $0 }
             let moreSize = more?.intrinsicContentSize ?? .zero
-            let buttonsRight = more == nil ? rowWidth : rowWidth - moreSize.width - 8
+            let moreRight = more == nil ? rowWidth : rowWidth - moreSize.width - 8
+            let tools = toolsButtons[agent].flatMap { $0.isHidden ? nil : $0 }
+            let toolsSize = tools?.intrinsicContentSize ?? .zero
+            let buttonsRight = tools == nil ? moreRight : moreRight - toolsSize.width - 8
             let textRight = connect.isHidden ? buttonsRight : buttonsRight - connectWidth - 12
             let textWidth = max(40, textRight - textX)
             let nameHeight = ceil(name.fittingSize.height)
@@ -707,6 +744,8 @@ final class AgentsConnectSection: AgentsSectionView {
                 rowViews[agent]?.cover(NSRect(x: 0, y: y, width: rowWidth, height: rowHeight), outset: NSSize(width: 8, height: 0))
                 more?.frame = NSRect(x: rowWidth - moreSize.width, y: y + (rowHeight - moreSize.height) / 2, width: moreSize.width,
                                      height: moreSize.height)
+                tools?.frame = NSRect(x: moreRight - toolsSize.width, y: y + (rowHeight - toolsSize.height) / 2, width: toolsSize.width,
+                                      height: toolsSize.height)
                 connect.frame = NSRect(x: buttonsRight - connectWidth, y: y + (rowHeight - connectSize.height) / 2,
                                        width: connectWidth, height: connectSize.height)
                 let top = y + (rowHeight - block) / 2

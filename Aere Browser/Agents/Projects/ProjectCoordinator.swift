@@ -64,6 +64,10 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
         case question(thread: UUID, threadTitle: String, requestID: String, question: AgentChatQuestion, answer: String?)
         /// (Agent experience PR C) An artifact this chat made or changed, or (in the coordinator chat) one of a thread's.
         case artifact(ArtifactCard)
+        /// (PR MCP servers & skills) A Claude Code chat's folder has `.mcp.json` servers the person hasn't answered for:
+        /// "Use these servers" / "Don't", asked before the agent starts, as Claude Code asks in Terminal. `answer`:
+        /// "used" / "declined" (nil: it still waits).
+        case projectServers(folder: String, servers: [ClaudeProjectServer], answer: String?)
     }
 
     var id = UUID()
@@ -76,13 +80,14 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
              .permission(let thread, _, _, _, _, _, _),
              .question(let thread, _, _, _, _): thread
         case .report(let thread, _, _), .ended(let thread, _, _, _): thread
-        case .reportedBack, .plan, .catchUp, .artifact: nil
+        case .reportedBack, .plan, .catchUp, .artifact, .projectServers: nil
         }
     }
 
     var isWaiting: Bool {
         if case .permission(_, _, _, _, _, _, nil) = kind { return true }
         if case .question(_, _, _, _, nil) = kind { return true }
+        if case .projectServers(_, _, nil) = kind { return true }
         return false
     }
 }

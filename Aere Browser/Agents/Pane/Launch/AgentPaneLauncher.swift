@@ -229,6 +229,27 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         }
     }
 
+    /// (PR MCP servers & skills) The agent's own command line program (`claude`, `codex`, `agy`, `opencode`) for "Tools &
+    /// skills", with the same full login environment its chats get. Nil when it isn't on this Mac.
+    func toolsProgram(_ kind: AgentPaneAgentKind) async -> AgentToolsProgram? {
+        let detection = await cachedDetection()
+        let path: String? = switch kind {
+        case .claude: AgentAdapterInstaller.programPath("claude", detection)
+        case .codex: AgentAdapterInstaller.programPath("codex", detection)
+        case .antigravity: AgentAntigravityRuntime.programPath(detection)
+        case .opencode: AgentOpenCodeRuntime.programPath(detection)
+        case .copilot: nil
+        }
+        guard let path else { return nil }
+        let plan = Plan(kind: kind, protocolKind: .acp, executable: URL(fileURLWithPath: path), arguments: [], keyVariable: nil,
+                        loginPath: detection.loginPath,
+                        environment: Self.agentEnvironment(login: loginEnvironment, loginPath: detection.loginPath))
+        guard let launch = try? Self.launch(plan: plan, credential: nil, workingDirectory: URL(fileURLWithPath: NSHomeDirectory())) else {
+            return nil
+        }
+        return AgentToolsProgram(executable: launch.executable, environment: launch.environment)
+    }
+
     /// (2026-12-13) `codex app-server` for Codex's own account calls (Settings' "ChatGPT plan" line): the `codex` program
     /// the chat would run (on the login PATH, else the copy Aere installed) with the same full login environment, in the
     /// home folder. Nil when Codex isn't set up.

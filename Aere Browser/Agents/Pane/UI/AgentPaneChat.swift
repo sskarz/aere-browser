@@ -1311,6 +1311,128 @@ final class AgentPaneChat {
         scheduleFlush()
     }
 
+    // MARK: A folder's MCP servers (PR MCP servers & skills)
+
+    /// The card the start waits on, and how to carry on.
+    private var projectServersWaiter: (id: UUID, resume: CheckedContinuation<Void, Never>)?
+    /// The folder the waiting card asks about, and for an own copy the project's folder whose answers it shares.
+    private var projectServersPlace: (folder: URL, source: URL?)?
+    /// Cards whose answer is being saved (a second press does nothing meanwhile).
+    private var projectServersSaving: Set<UUID> = []
+
+    /// (Review) Every chat that waits on a .mcp.json card: an answer in one re-checks the others in the same folder.
+    private static var waitingOnProjectServers: [WeakPaneChat] = []
+    private struct WeakPaneChat { weak var chat: AgentPaneChat? }
+
+    /// Before Claude Code starts in `folder`: a card asks about the `.mcp.json` servers nobody has answered for yet
+    /// (`ClaudeProjectServers`), and the start waits for the answer, as Claude Code waits in Terminal.
+    /// The chat waits for the person's answer on the .mcp.json card before its agent starts ("Needs you").
+    var isAskingAboutProjectServers: Bool { projectServersWaiter != nil }
+
+    /// (Review) An own copy's folder in the project it was copied from (its answers count for the copy too).
+    private var projectServersSource: URL? {
+        guard workplace.mode == .ownCopy, let copy = workplace.copy, let project = workplace.folder,
+              let working = workplace.workingFolder else { return nil }
+        let copyPath = copy.standardizedFileURL.path, workingPath = working.standardizedFileURL.path
+        guard workingPath == copyPath || workingPath.hasPrefix(copyPath + "/") else { return nil }
+        let inside = String(workingPath.dropFirst(copyPath.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return inside.isEmpty ? project : project.appendingPathComponent(inside, isDirectory: true)
+    }
+
+    private static func unansweredProjectServers(in folder: URL, source: URL?, home: URL, claudeDir: URL?) async -> [ClaudeProjectServer] {
+        // ~/.claude.json can be tens of MB: read off the main thread.
+        await Task.detached(priority: .userInitiated) {
+            if let source, let left = try? await ClaudeProjectServers.unanswered(inCopy: folder, source: source, home: home, claudeDir: claudeDir) {
+                return left
+            }
+            return ClaudeProjectServers.unanswered(in: folder, home: home, claudeDir: claudeDir)
+        }.value
+    }
+
+    private func askAboutProjectServers(in folder: URL, source: URL? = nil) async {
+        // Most folders have no .mcp.json: nothing more to read.
+        guard FileManager.default.fileExists(atPath: folder.appendingPathComponent(".mcp.json").path) else { return }
+        let home = AgentToolsServices.home
+        let claudeDir = await AgentToolsServices.claudeDir()
+        let servers = await Self.unansweredProjectServers(in: folder, source: source, home: home, claudeDir: claudeDir)
+        guard !servers.isEmpty, phase == .starting, projectServersWaiter == nil else { return }
+        let card = AgentPaneCard(kind: .projectServers(folder: folder.path, servers: servers, answer: nil))
+        appendEntry(.card(card))
+        // (Review) The note before (a woken chat's "picking up where it left off…") comes back after the answer.
+        let noteBefore = startingNote
+        setStartingNote("waiting for your answer about this folder's MCP servers…")
+        projectServersPlace = (folder, source)
+        Self.waitingOnProjectServers.removeAll { $0.chat == nil || $0.chat === self }
+        Self.waitingOnProjectServers.append(WeakPaneChat(chat: self))
+        await withCheckedContinuation { continuation in projectServersWaiter = (card.id, continuation) }
+        setStartingNote(noteBefore)
+    }
+
+    /// The waiting card goes on: answered here, elsewhere, or the chat closed.
+    private func finishProjectServersWait(_ id: UUID? = nil) {
+        guard let waiter = projectServersWaiter, id == nil || waiter.id == id else { return }
+        projectServersWaiter = nil
+        projectServersPlace = nil
+        Self.waitingOnProjectServers.removeAll { $0.chat == nil || $0.chat === self }
+        waiter.resume.resume()
+    }
+
+    /// "Use these servers" / "Don't": recorded where Claude Code keeps it (off the main thread), then the agent starts.
+    func answerProjectServers(_ id: UUID, use: Bool) {
+        guard let card = card(id), case .projectServers(let folder, let servers, nil) = card.kind,
+              !projectServersSaving.contains(id) else { return }
+        projectServersSaving.insert(id)
+        let names = servers.map(\.name)
+        let place = URL(fileURLWithPath: folder, isDirectory: true)
+        let source = projectServersWaiter?.id == id ? projectServersPlace?.source : nil
+        let home = AgentToolsServices.home
+        Task { [weak self] in
+            // Saved off the main thread, one answer at a time (`ProjectServersRecorder`).
+            let failure: String?
+            do {
+                try await ProjectServersRecorder.shared.record(names, use: use, in: place, home: home)
+                // An own copy's answer is the project's too: other copies of it don't ask again.
+                if let source { try? await ProjectServersRecorder.shared.record(names, use: use, in: source, home: home) }
+                failure = nil
+            } catch {
+                failure = error.localizedDescription
+            }
+            guard let self else { return }
+            self.projectServersSaving.remove(id)
+            var answer = use ? "used" : "declined"
+            if let failure {
+                // Not saved: Claude Code decides as it would on its own (in Terminal it would ask).
+                answer = "notSaved"
+                self.appendEntry(.notice(text: "Aere couldn't save your answer in this folder's .claude/settings.local.json: "
+                                         + failure, isProblem: true))
+            }
+            self.updateCard(id) { $0.kind = .projectServers(folder: folder, servers: servers, answer: answer) }
+            self.finishProjectServersWait(id)
+            await Self.recheckProjectServerWaits()
+        }
+    }
+
+    /// (Review) After an answer: every chat still waiting looks again, and goes on when its folder has nothing left to
+    /// ask (answered in another chat, or on an older card); a card with fewer servers left shows only those.
+    private static func recheckProjectServerWaits() async {
+        waitingOnProjectServers.removeAll { $0.chat == nil }
+        let home = AgentToolsServices.home
+        let claudeDir = await AgentToolsServices.claudeDir()
+        for chat in waitingOnProjectServers.compactMap(\.chat) {
+            guard let waiter = chat.projectServersWaiter, let place = chat.projectServersPlace,
+                  !chat.projectServersSaving.contains(waiter.id) else { continue }
+            let left = await unansweredProjectServers(in: place.folder, source: place.source, home: home, claudeDir: claudeDir)
+            guard chat.projectServersWaiter?.id == waiter.id, let card = chat.card(waiter.id),
+                  case .projectServers(let folder, let servers, nil) = card.kind else { continue }
+            if left.isEmpty {
+                chat.updateCard(waiter.id) { $0.kind = .projectServers(folder: folder, servers: servers, answer: "elsewhere") }
+                chat.finishProjectServersWait(waiter.id)
+            } else if left.map(\.name) != servers.map(\.name) {
+                chat.updateCard(waiter.id) { $0.kind = .projectServers(folder: folder, servers: left, answer: nil) }
+            }
+        }
+    }
+
     /// (PR 4) Changes the card `id` in place.
     func updateCard(_ id: UUID, _ change: (inout AgentPaneCard) -> Void) {
         guard let index = entries.firstIndex(where: { if case .card(let card) = $0.kind { card.id == id } else { false } }),
@@ -1519,6 +1641,9 @@ final class AgentPaneChat {
         case .question(let t, let title, let request, let question, nil) where !ProjectCoordinator.isLive(card: card.id):
             card.kind = .question(thread: t, threadTitle: title, requestID: request, question: question,
                                   answer: "No longer asked (Aere restarted)")
+        // (Review) A .mcp.json card saved while it waited: nothing waits on it after a relaunch (a new start asks again).
+        case .projectServers(let folder, let servers, nil):
+            card.kind = .projectServers(folder: folder, servers: servers, answer: "notAnswered")
         default: return saved
         }
         return .card(card)
@@ -1631,6 +1756,11 @@ final class AgentPaneChat {
                 workplace = made
                 setStartingNote(nil)
                 if let note = AgentWorkbench.notes(for: made) { appendEntry(.notice(text: note, isProblem: false)) }
+            }
+            if choice.kind == .claude, let folder = workplace.workingFolder {
+                // (PR MCP servers & skills) Claude Code asks about the folder's .mcp.json servers before it starts.
+                await askAboutProjectServers(in: folder, source: projectServersSource)
+                guard phase == .starting else { return }
             }
             let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: workplace.workingFolder,
                                                  profileID: profileID)
@@ -3539,6 +3669,12 @@ final class AgentPaneChat {
                 guard AereSettings.shared.agentsEnabled else {
                     throw AgentChatError.launchFailed("Agents are switched off. Turn them on in Settings ▸ Agents.")
                 }
+                // (Review) Claude Code starts again in the folder: a server added to its .mcp.json since is asked about
+                // first, as at a fresh start (cheap: nothing is read when the folder has no .mcp.json).
+                if self.choice.kind == .claude, let folder = self.workplace.workingFolder ?? self.keptFolder {
+                    await self.askAboutProjectServers(in: folder, source: self.projectServersSource)
+                    guard self.phase == .starting else { return }
+                }
                 let client = try launcher.makeClient(for: self.choice.kind, model: self.model,
                                                      projectFolder: self.workplace.workingFolder ?? self.keptFolder,
                                                      profileID: self.profileID)
@@ -3655,6 +3791,15 @@ final class AgentPaneChat {
         guard phase != .closed else { return }
         closeCount += 1
         stopSkillWatch()
+        if let waiter = projectServersWaiter {
+            // The card stays in the transcript, no longer waiting.
+            updateCard(waiter.id) { card in
+                if case .projectServers(let folder, let servers, nil) = card.kind {
+                    card.kind = .projectServers(folder: folder, servers: servers, answer: "closed")
+                }
+            }
+            finishProjectServersWait(waiter.id)
+        }
         settleArtifactCards()
         // The client's close answers every question it still holds `cancelled`.
         let waiting = permissionQueue

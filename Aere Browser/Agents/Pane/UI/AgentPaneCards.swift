@@ -162,11 +162,44 @@ final class AgentPaneCardRow: AgentPaneRowView {
             }
             if items.contains(where: { $0.started == nil }), items.count > 1 { add("Start all", "startAll", primary: true) }
             value = "plan"
+        case .projectServers(let folder, let servers, let answer):
+            // (PR MCP servers & skills) Claude Code's own question in Terminal, before it starts this folder's servers.
+            isNeedsYou = answer == nil
+            let name = URL(fileURLWithPath: folder).lastPathComponent
+            heading.stringValue = switch answer {
+            case nil: "NEEDS YOU · \(name)'S MCP SERVERS"
+            case "used": "USING \(name)'S MCP SERVERS"
+            case "declined": "NOT USING \(name)'S MCP SERVERS"
+            default: "\(name)'S MCP SERVERS"
+            }
+            let intro = servers.count == 1 ? "This folder's .mcp.json adds an MCP server to Claude Code. Use it in this chat?"
+                : "This folder's .mcp.json adds \(servers.count) MCP servers to Claude Code. Use them in this chat?"
+            let lines = servers.map { "• \($0.name): \($0.line)" }.joined(separator: "\n")
+            let after = switch answer {
+            case nil: "\nOnly say yes for servers you trust: they run on this Mac. Claude Code remembers the answer for this folder."
+            case "used": "\nClaude Code uses them in this folder (as if you said yes in Terminal)."
+            case "declined": "\nClaude Code leaves them off in this folder. Turn them on later from /mcp."
+            case "notSaved": "\nYour answer couldn't be saved, so Claude Code decides as it would on its own."
+            case "elsewhere": "\nAnswered in another chat in this folder."
+            case "notAnswered": "\nNot answered: Aere quit first. A new chat here asks again."
+            default: "\nNot answered: the chat closed first."
+            }
+            body.stringValue = (answer == nil ? intro + "\n" : "") + lines + after
+            if answer == nil {
+                add(servers.count == 1 ? "Use this server" : "Use these servers", "use", primary: true)
+                add("Don't", "decline")
+            }
+            value = answer ?? "waiting"
         case .artifact, .threadStarted, .asked, .forwarded, .report, .ended, .reportedBack:
             break  // ArtifactCardRow draws the first, ProjectNoteLineRow the rest
         }
         ScribbleLabels.identify(self, "aere.card.\(entry.id)", label: heading.stringValue.isEmpty ? body.stringValue : heading.stringValue)
         setAccessibilityValue(value)
+        // Became a waiting card, or was answered: listen to the views around it only while it waits.
+        if isObservingSurroundings != (isNeedsYou && window != nil) {
+            observeSurroundings()
+            if isNeedsYou { noteWhereItIs() }
+        }
         needsLayout = true
         needsDisplay = true
         onHeightChange?()
@@ -187,12 +220,14 @@ final class AgentPaneCardRow: AgentPaneRowView {
     /// another card). "View thread" is never held back.
     private var shownAt = ProcessInfo.processInfo.systemUptime
     private var lastWindowOrigin: NSPoint?
-    private weak var watchedClip: NSClipView?
     /// Presses ignored by the guard (tests).
     private(set) var ignoredEarlyPresses = 0
 
     /// Starts the guard again (the card appeared, changed or moved under the pointer).
     func rearmGuard() { shownAt = ProcessInfo.processInfo.systemUptime }
+
+    /// (Tests) As if the card had stood still for `seconds` since the guard last started, without waiting that long.
+    func ageGuardForTests(by seconds: TimeInterval) { shownAt -= seconds }
 
     private var acceptsAnswer: Bool {
         noteWhereItIs()
@@ -203,7 +238,11 @@ final class AgentPaneCardRow: AgentPaneRowView {
         return true
     }
 
-    /// Rearms the guard when the card is somewhere else in its window than when last looked at.
+    /// Rearms the guard when the card is somewhere else in its window than when last looked at. Looked at whenever the
+    /// card or any view around it changes frame or scrolls, so a move starts the guard when it happens: (PR MCP servers
+    /// & skills) only the card's own frame and the transcript's scroll were heard, so a move of the pane around it (the
+    /// pane sliding in, the window resized) was first seen at the next press, taken for a move just then, and that press
+    /// was ignored however long the card had stood still. The look at a press stays as a backstop.
     private func noteWhereItIs() {
         guard window != nil else {
             lastWindowOrigin = nil
@@ -218,20 +257,37 @@ final class AgentPaneCardRow: AgentPaneRowView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        let center = NotificationCenter.default
-        if let watchedClip { center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: watchedClip) }
-        center.removeObserver(self, name: NSView.frameDidChangeNotification, object: self)
-        watchedClip = nil
         lastWindowOrigin = nil
+        observeSurroundings()
         guard window != nil else { return }
         rearmGuard()
         noteWhereItIs()
+    }
+
+    /// Whether this row listens to the views around it now.
+    private var isObservingSurroundings = false
+
+    /// (Review) Only a card that waits for an answer listens to every view up to the window's (an answered card has no
+    /// press to guard, and a long transcript holds many).
+    private func observeSurroundings() {
+        let center = NotificationCenter.default
+        if isObservingSurroundings {
+            center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: nil)
+            center.removeObserver(self, name: NSView.frameDidChangeNotification, object: nil)
+            isObservingSurroundings = false
+        }
+        guard window != nil, isNeedsYou else { return }
+        isObservingSurroundings = true
         postsFrameChangedNotifications = true
         center.addObserver(self, selector: #selector(surroundingsMoved(_:)), name: NSView.frameDidChangeNotification, object: self)
-        if let clip = enclosingScrollView?.contentView {
-            clip.postsBoundsChangedNotifications = true
-            center.addObserver(self, selector: #selector(surroundingsMoved(_:)), name: NSView.boundsDidChangeNotification, object: clip)
-            watchedClip = clip
+        if let clip = enclosingScrollView?.contentView { clip.postsBoundsChangedNotifications = true }
+        // Every view up to the window's: a move or scroll of any of them moves the card (a view moved to another place
+        // leaves the window for a moment, and this runs again there).
+        var around = superview
+        while let view = around {
+            center.addObserver(self, selector: #selector(surroundingsMoved(_:)), name: NSView.frameDidChangeNotification, object: view)
+            center.addObserver(self, selector: #selector(surroundingsMoved(_:)), name: NSView.boundsDidChangeNotification, object: view)
+            around = view.superview
         }
     }
 

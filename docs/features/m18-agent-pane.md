@@ -540,6 +540,83 @@ goes to it by that command's name ("/continue" → "/resume"); the person's own 
 goes as the command alone; "/help /model and more" filters by "model"; in a test host the pane's pasteboard is a
 private one from the start.
 
+### MCP servers & skills, as in each agent (2026-12-17)
+
+Each agent's own MCP servers and skills, in plain words: Settings ▸ AI Agents ▸ Your agents ▸ **Tools & skills** on the
+rows of Claude Code, Codex, OpenCode and Antigravity (`aere.settings.agents.tools.<agent>`, also "Tools & Skills…" on
+right-click and Return on a row with no other button), or **/mcp** in a chat (OpenCode's terminal calls it /mcps too) when
+the agent didn't list a /mcp of its own; from a chat the chat's folder is shown, so the project's own servers and skills
+are there too. A sheet (`AgentToolsSheetController`, `aere.agentTools`) lists what the agent really has, read through the
+agent's OWN command line, never a list of Aere's (`Agents/Tools/`):
+
+| Agent | Servers listed by | Add | Remove | Sign in |
+| --- | --- | --- | --- | --- |
+| Claude Code 2.1.345 | `claude mcp list` (text: "name: target - ✔ Connected"); scope from its own files, read only (~/.claude.json `mcpServers`, `projects[<folder>].mcpServers`, the folder's `.mcp.json`) | `claude mcp add --scope local\|user NAME -- CMD…` / `--transport http NAME URL` (local, its default, needs a project) | `claude mcp remove NAME --scope …`; claude.ai connectors and plugins' servers say where instead (claude.ai/customize/connectors, /plugin) | `claude mcp login NAME` |
+| Codex 0.178.0 | `codex mcp list --json` (a project's `.codex/config.toml` servers are shown as shared) | `codex mcp add NAME -- CMD…` / `--url URL` (user only) | `codex mcp remove NAME` | `codex mcp login NAME` (opens the browser itself) |
+| Antigravity 1.5.29 | `agy mcp list` (a table, read by its column headings) | `agy mcp add NAME -- CMD…` / `NAME URL` (user only, ~/.gemini/config/mcp_config.json) | `agy mcp remove NAME` | none: the sheet says to add its key as a header (-H) |
+| OpenCode 2.6.1 | its config files (`opencode mcp list` only lists what its running service has connected: none standalone) — ~/.config/opencode/opencode.json(c), config.json, the project's opencode.json(c) and .opencode/, `mcp.servers.<name>` (2.6) or `mcp.<name>` | `opencode mcp add [--global] NAME -- CMD…` / `--url URL` (the project, its default) | no command: Aere takes that one entry out of the file, byte for byte (`AgentToolsConfigEdit`: comments, order and the rest stay) | `opencode mcp auth NAME` in Terminal (said plainly) |
+
+- **Before adding**, the form shows exactly what the server will run ("It runs npx -y …" / "It connects to …") and the
+  agent's own command that adds it ("Claude Code adds it with: claude mcp add --scope user …"), as the terminal would run
+  it (`aere.agentTools.preview`). The scope buttons follow the agent's own default (Claude Code and OpenCode: this project
+  first, when there is one).
+- **Removing** asks first (`aere.agentTools.removeAsk`): the server lives in the agent's own settings, so Undo can't bring
+  it back; adding it again does.
+- **Skills** (`AgentToolsSkills`): every folder with a SKILL.md in the agent's skills folders (Claude ~/.claude/skills +
+  .claude/skills; Codex ~/.agents/skills, ~/.codex/skills + the project's; OpenCode ~/.config/opencode/skills|skill,
+  ~/.claude/skills, ~/.agents/skills + the project's .opencode/, .claude/, .agents/; Antigravity ~/.gemini/skills,
+  ~/.gemini/config/skills, ~/.agents/skills, ~/.gemini/antigravity-cli/skills + the project's .agents/skills), with its
+  name and description from the front matter and which other agents read the same folder. Show in Finder (Return), Move
+  to Trash (⌫, with the 8 s Undo), and "Add a skill…", which copies a chosen folder with a SKILL.md into the agent's own
+  folder. Aere's own skills ("aere", "aere-projects") are listed but go with Disconnect.
+- Every command runs with the same login environment as the agent's chats (`AgentPaneLauncher.toolsProgram`), in the
+  project folder for a project scope and otherwise in the agent's own config folder (~/.claude, ~/.codex,
+  ~/.config/opencode, ~/.gemini; never the home folder itself, which an agent run there would look through:
+  `AgentToolsProgram.workFolder`); output goes to files, not pipes (a server a command starts can't keep Aere waiting).
+  A list or a sign-in still waiting stops when the sheet closes; an add or remove finishes, and its result shows in the
+  next sheet that opens; everything stops when Aere quits. A command that takes too long ends with its whole process
+  group. The skills list is read off the main thread too. Names go after `--` in each agent's remove command. Config files are
+  read and edited off the main thread, and written with their own permissions from the start; a file changed meanwhile
+  is left as it is ("Try again"). OpenCode's remove edits only the file and place the server was listed from, keeps every
+  comment, and leaves a config that still parses. The agent's own servers come first; Aere's own
+  "aere" server, like Aere's skills, is listed but goes with Disconnect. Claude Code run outside a trusted folder says a
+  user server is "Not checked": the sheet says "Checked when a chat starts".
+
+**A folder's .mcp.json** (`ClaudeProjectServers`). Claude Code in Terminal asks before it starts a folder's `.mcp.json`
+servers the person hasn't answered for. A Claude Code chat in such a folder now asks too, before the agent starts: a card
+"Needs you · <folder>'s MCP servers" lists each server and what it runs, with **Use these servers** / **Don't**
+(`AgentPaneCard.Kind.projectServers`, `aere.card.<id>.use` / `.decline`); the chat waits ("Needs you · This folder's MCP servers" in the
+chats list, "waiting for your answer about this folder's MCP servers…" in the pane) and starts the agent after the
+answer. A chat closed first leaves the card "Not answered"; an answer that can't be saved says so (Claude Code then
+decides as it would on its own). In an own copy the answer file (`.claude/settings.local.json`) isn't counted as work
+that keeps the copy (`AgentWorktrees.workStatus`). The answer is kept where Claude Code keeps it, so the
+agent then does exactly what it would in Terminal: checked on 2.1.345, that is the folder's `.claude/settings.local.json`
+(`enabledMcpjsonServers` / `disabledMcpjsonServers`). Older versions kept the same lists in ~/.claude.json
+`projects[<folder>]`, and 2.1.345 moves them from there into settings.local.json when it next runs (lesson 2328), so
+both are read and only settings.local.json is written (read, changed and written back in one step, every other key
+kept; an empty file counts as none). Only the person's own answers count: the folder's settings.local.json, Claude
+Code's user settings.json and ~/.claude.json, never the repository's committed `.claude/settings.json`, which could
+otherwise switch its own servers on. `enableAllProjectMcpServers` answers yes for all, settings.local.json's value
+winning over the user's. When Aere makes settings.local.json first in a git project, it adds it to that
+project's own `.git/info/exclude` (local, never committed; a worktree's goes in the shared git folder), unless git already
+ignores it, so it isn't committed by accident. Claude Code 2.1.345 uses git's global ignore file for this; Aere changes
+nothing outside the project. git runs there only in a git project, only when git is really installed (no Apple
+install dialog), with the person's environment minus git overrides and a time limit; the line is appended, never
+rewritten. Answers are saved one at a time (two chats answering at once are both saved; a file changed meanwhile is read
+again once), and ~/.claude.json's old per-folder `enableAllProjectMcpServers` counts after local and user.
+An own copy shares its project folder's answers (copied into the copy, where Claude Code reads them), and an answer
+there counts for the project folder too. An answer in one chat lets every other chat waiting on the same folder go on
+("Answered in another chat"); a chat woken later asks about servers added meanwhile; a card saved while it waited comes
+back after a relaunch as "Not answered", with no buttons. When CLAUDE_CONFIG_DIR (in the
+environment Aere's chats run with) moves Claude Code's own folder, its settings.json, .claude.json and skills are read
+there (`AgentToolsServices.claudeDir()`); OpenCode still reads ~/.claude/skills. The card takes the first press once it
+has stood still for the guard's half second, also after the pane around it moved (lesson 2330).
+
+Tests: `AgentToolsUnitTests` (each agent's real list output, the commands, OpenCode's edits, skills, the approval files,
+/mcp), `AgentSettingsE2ETests.testToolsAndSkillsListAddAndRemoveFromAnAgentsRow`,
+`AgentPaneE2ETests.testAFoldersMcpServersAreAskedAboutAndSlashMcpOpensTools`,
+`AgentPaneE2ETests.testTheMcpJsonCardTakesTheFirstClick`, `AgentProjectServersUnitTests`. Pictures: `docs/playtest/pr-mcp-skills/`.
+
 ## Session history and resume (2026-12-12)
 
 Owner: "an interface for people's agents" with session history that isn't Aere-specific, and "if I just used Claude

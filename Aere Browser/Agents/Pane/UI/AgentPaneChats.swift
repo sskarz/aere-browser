@@ -51,6 +51,8 @@ struct AgentPaneChatStatus: Equatable {
     @MainActor
     static func of(_ chat: AgentPaneChat, needsYou: Bool, now: Date = Date()) -> AgentPaneChatStatus {
         switch chat.phase {
+        case .starting where chat.isAskingAboutProjectServers:
+            return AgentPaneChatStatus(kind: .needsYou, line: "Needs you · This folder's MCP servers")
         case .idle, .starting:
             return AgentPaneChatStatus(kind: .starting, line: chat.startingNote.map { "Starting · \($0)" } ?? "Starting…")
         case .ready where chat.pendingPermission != nil, .resting where chat.pendingPermission != nil:
