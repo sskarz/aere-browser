@@ -224,9 +224,26 @@ final class AgentPaneAttachmentStore {
     }
 
     /// (2026-12-17, queueing) The files of queued messages taken back into the box: waiting again, ahead of what waits.
-    func putBack(_ files: [AgentPaneAttachment]) {
-        guard !files.isEmpty else { return }
-        pending = Array((files + pending).prefix(Self.maxFiles))
+    /// (Review) Answers the files past `maxFiles` that the box can't hold (still on disk), so the chat can name them.
+    @discardableResult
+    func putBack(_ files: [AgentPaneAttachment]) -> [AgentPaneAttachment] {
+        guard !files.isEmpty else { return [] }
+        return fill(with: files + pending)
+    }
+
+    /// `all` becomes what waits, up to `maxFiles`; answers the rest.
+    private func fill(with all: [AgentPaneAttachment]) -> [AgentPaneAttachment] {
+        pending = Array(all.prefix(Self.maxFiles))
+        return Array(all.dropFirst(Self.maxFiles))
+    }
+
+    /// (Review) What the chat says when files couldn't go back into the box. Nil when none were left out.
+    nonisolated static func leftOutNotice(_ files: [AgentPaneAttachment]) -> String? {
+        guard !files.isEmpty else { return nil }
+        let names = files.map(\.name).joined(separator: ", ")
+        return files.count == 1
+            ? "\(names) didn't fit back in the box (\(maxFiles) files at most): attach it again to send it."
+            : "\(files.count) files didn't fit back in the box (\(maxFiles) at most): \(names). Attach them again to send them."
     }
 
     /// (2026-12-17, queueing) A queued message was removed before it went: its copies go.
@@ -242,11 +259,14 @@ final class AgentPaneAttachmentStore {
 
     /// (Review) Files `takePending` gave a message that never went (its chat couldn't start): back in the box, ahead of
     /// any added since, while they are still on disk.
-    func giveBack(_ files: [AgentPaneAttachment]) {
+    /// (Review) Answers the files past `maxFiles` that the box can't hold, like `putBack`.
+    @discardableResult
+    func giveBack(_ files: [AgentPaneAttachment]) -> [AgentPaneAttachment] {
         let back = files.filter { file in
             FileManager.default.fileExists(atPath: file.fileURL.path) && !pending.contains(where: { $0.id == file.id })
         }
-        pending = Array((back + pending).prefix(Self.maxFiles))
+        guard !back.isEmpty else { return [] }
+        return fill(with: back + pending)
     }
 
     /// (Nightly review) A new chat box starting again hands its files to the next box without reading them: each moves

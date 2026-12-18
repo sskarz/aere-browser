@@ -742,6 +742,17 @@ final class AgentPaneChat {
         return draftToRestore
     }
 
+    /// (Review) Files going back into the box (a restored draft): any past its 10 are named in the chat, never dropped
+    /// unsaid.
+    func putBackIntoBox(_ files: [AgentPaneAttachment]) {
+        sayLeftOut(attachments.putBack(files))
+    }
+
+    private func sayLeftOut(_ files: [AgentPaneAttachment]) {
+        guard let text = AgentPaneAttachmentStore.leftOutNotice(files) else { return }
+        appendEntry(.notice(text: text, isProblem: true))
+    }
+
     /// The person wrote `text` while the agent works (or starts): it waits in the queue and reaches the agent the way
     /// `delivery` says (into the turn, or after it). The files in the box go with it. False when the chat can't take it
     /// (ended, failed, set aside, or 20 already wait).
@@ -3737,7 +3748,7 @@ final class AgentPaneChat {
         if let words = textAfterWake { keepUnsent([words]) }
         // (Review) Their files too: back with the box's files (on disk until the chat closes).
         if !filesAfterWake.isEmpty {
-            attachments.giveBack(filesAfterWake)
+            sayLeftOut(attachments.giveBack(filesAfterWake))
             if textAfterWake == nil { keepUnsent([]) }
         }
         textAfterWake = nil
