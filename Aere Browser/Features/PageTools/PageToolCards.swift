@@ -324,6 +324,16 @@ final class SitePermissionsCard: OverlayCardView {
 /// click, read by VoiceOver as text (its message is its value), hidden until shown, and hidden again after a delay.
 class TransientCardView: ScribbleDrawnView {
     private var hideWork: DispatchWorkItem?
+    /// (Ink Pop) Its entrance, exit and marks (docs/features/toast-motion.md).
+    private(set) lazy var motor = ToastMotor(view: self, edge: motionEdge, face: { ($0 as? TransientCardView)?.faceRect ?? $0.bounds })
+    /// The page edge it comes from.
+    var motionEdge: ToastMotion.Edge { .top }
+    var ink: ToastInk { motor.ink }
+    /// The card's face inside its checker offset.
+    var faceRect: NSRect {
+        let off = AereTheme.compactShadowOffset
+        return NSRect(x: 1, y: 1, width: bounds.width - off - 2, height: bounds.height - off - 2)
+    }
 
     init(identifier: String, label: String) {
         super.init(frame: .zero)
@@ -338,15 +348,30 @@ class TransientCardView: ScribbleDrawnView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    /// Hides the card (or runs `hide`) after `delay`, replacing a pending one.
+    /// Hides the card (or runs `hide`) after `delay`, replacing a pending one. (Ink Pop) It goes at once, as before;
+    /// its exit plays on a ghost.
     func scheduleHide(after delay: TimeInterval, _ hide: (() -> Void)? = nil) {
         hideWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            if let hide { hide() } else { self.isHidden = true }
+            if let hide { hide() } else { self.motor.leave { self.isHidden = true } }
         }
         hideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    override func layout() {
+        super.layout()
+        layoutMarks()
+        motor.layoutDidFinish()
+    }
+
+    /// Sets the marks' paths for the current size (subclasses).
+    func layoutMarks() {}
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        ink.restyle()
     }
 
     /// Draws the card inside its checker offset; returns the context, the face and the appearance for a mark on it.
@@ -376,14 +401,55 @@ final class ZoomIndicatorView: TransientCardView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     static let size = NSSize(width: 96, height: 40)
+    override var motionEdge: ToastMotion.Edge { .none }
+    /// The zoom it shows (the roll's direction).
+    private var shownZoom: Double?
 
     func show(zoom: Double) {
         let text = "\(Int((zoom * 100).rounded())) %"
-        label.stringValue = text
+        let again = motor.isShowing
+        let previous = shownZoom
+        shownZoom = zoom
         setAccessibilityValue(text)
         isHidden = false
         needsLayout = true
         scheduleHide(after: 1.5)
+        // (Ink Pop) Pops in; stepped again while it shows, the number rolls (from below when zooming in) and a small
+        // red "+" or "−" flicks up from the corner.
+        let plan = ToastMotion.plan(for: self)
+        guard again, let previous, label.stringValue != text, let plan, !plan.reduced else {
+            label.stringValue = text
+            motor.show(again: again)
+            return
+        }
+        let zoomedIn = zoom > previous
+        ToastMotion.roll(self, band: label.frame.insetBy(dx: 4, dy: -3).intersection(faceRect.insetBy(dx: 3, dy: 3)),
+                         host: ink.root, up: zoomedIn, duration: AereMotion.Timing.Toast.zoomRoll) { label.stringValue = text }
+        flick(plus: zoomedIn, dark: ink.dark)
+    }
+
+    /// The small red "+" / "−" that flicks up from the top-right corner and fades.
+    private func flick(plus: Bool, dark: Bool) {
+        typealias T = AereMotion.Timing.Toast
+        let face = faceRect
+        let center = CGPoint(x: face.maxX - 6, y: face.minY + 6)
+        let mark = ToastMotion.shapeLayer(stroke: AereTheme.Swatch.accent.cgColor(dark: dark), width: 2)
+        mark.bounds = CGRect(x: -6, y: -6, width: 12, height: 12)
+        mark.position = center
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: -4, y: 0))
+        path.addLine(to: CGPoint(x: 4, y: 0))
+        if plus {
+            path.move(to: CGPoint(x: 0, y: -4))
+            path.addLine(to: CGPoint(x: 0, y: 4))
+        }
+        mark.path = path
+        mark.opacity = 0
+        ToastMotion.add(ToastMotion.basic("position.y", from: center.y, to: center.y - 10, duration: T.zoomFlick,
+                                          timing: ToastMotion.easeOut), to: mark, key: "aere.toast.flick", delay: T.zoomFlickStart)
+        ToastMotion.add(ToastMotion.basic("opacity", from: 1, to: 0, duration: T.zoomFlick, timing: ToastMotion.linear),
+                        to: mark, key: "aere.toast.flickFade", delay: T.zoomFlickStart)
+        ToastMotion.addTemporary(mark, to: ink.root, lifetime: T.zoomFlickStart + T.zoomFlick)
     }
 
     override func layout() {

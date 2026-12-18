@@ -81,6 +81,42 @@ final class AINoticeView: NSView {
     /// How long a toast stays (test hook). Long enough to read it and reach its button.
     static var toastSeconds: TimeInterval = 10
     private var hideWork: DispatchWorkItem?
+    /// (Ink Pop) Only a notice shown as a toast (`presentAINotice`) moves; one inside a feature card doesn't.
+    private(set) var motor: ToastMotor?
+    /// The three waiting dots (ink, ink, red) beside the title of "still downloading" (`showsWaitingDots`).
+    private(set) var waitingDots: [CAShapeLayer] = []
+    private static let dotsColumn: CGFloat = 30
+
+    /// (Ink Pop) Makes the notice a moving toast: it rises from the bottom and sinks away; with `waiting`, three dots
+    /// beside the title wave while it shows. Before sizing it (the text moves over for the dots).
+    func becomeToast(waiting: Bool) {
+        guard motor == nil else { return }
+        let motor = ToastMotor(view: self, edge: .bottom, face: { view in
+            NSRect(x: 1.5, y: 1.5, width: view.bounds.width - AereTheme.shadowOffset - 3,
+                   height: view.bounds.height - AereTheme.shadowOffset - 3)
+        })
+        self.motor = motor
+        if waiting {
+            waitingDots = (0..<3).map { motor.ink.dot($0 == 2 ? .accent : .ink, radius: 2.4) }
+        }
+        needsLayout = true
+        motor.show(again: false) { [weak self] show in self?.wave() }
+    }
+
+    private var textInset: CGFloat { waitingDots.isEmpty ? 0 : Self.dotsColumn }
+
+    /// The dots' gentle wave (each 4 pt up, staggered), repeating on the render server while the notice shows.
+    private func wave() {
+        typealias T = AereMotion.Timing.Toast
+        let period = 1 / T.waveHz
+        for (i, dot) in waitingDots.enumerated() {
+            let animation = ToastMotion.sampled("transform.translation.y", duration: period, count: 36) {
+                -ToastMotionMath.wave($0, index: i, hz: T.waveHz, height: Double(T.waveHeight))
+            }
+            animation.repeatCount = .infinity
+            ToastMotion.add(animation, to: dot, key: "aere.toast.wave", delay: T.waveStart)
+        }
+    }
 
     convenience init?(failure: AIFailure) {
         guard let content = AINotice.content(for: failure) else { return nil }
@@ -162,10 +198,12 @@ final class AINoticeView: NSView {
 
     @objc private func closePressed() { dismiss() }
 
-    /// Removes the notice now (its timer goes with it).
-    func dismiss() {
+    /// Removes the notice now (its timer goes with it). (Ink Pop) A toast's exit plays on a ghost unless `animated` is
+    /// false (replaced by another notice).
+    func dismiss(animated: Bool = true) {
         hideWork?.cancel()
-        removeFromSuperview()
+        guard animated, let motor else { return removeFromSuperview() }
+        motor.leave { self.removeFromSuperview() }
     }
 
     override func viewDidMoveToSuperview() {
@@ -183,7 +221,7 @@ final class AINoticeView: NSView {
     }
 
     func height(forWidth width: CGFloat) -> CGFloat {
-        let textWidth = width - 2 * Self.pad - AereTheme.shadowOffset
+        let textWidth = width - 2 * Self.pad - AereTheme.shadowOffset - textInset
         titleLabel.preferredMaxLayoutWidth = titleWidth(textWidth)
         messageLabel.preferredMaxLayoutWidth = textWidth
         var height = Self.pad + titleLabel.fittingSize.height + 6 + messageLabel.fittingSize.height + Self.pad
@@ -199,26 +237,35 @@ final class AINoticeView: NSView {
 
     override func layout() {
         super.layout()
-        let width = bounds.width - 2 * Self.pad - AereTheme.shadowOffset
+        let inset = textInset
+        let width = bounds.width - 2 * Self.pad - AereTheme.shadowOffset - inset
+        let x = Self.pad + inset
         titleLabel.preferredMaxLayoutWidth = titleWidth(width)
         messageLabel.preferredMaxLayoutWidth = width
         var y = Self.pad
         let titleHeight = titleLabel.fittingSize.height
-        titleLabel.frame = NSRect(x: Self.pad, y: y, width: titleWidth(width), height: titleHeight)
-        closeButton?.frame = NSRect(x: Self.pad + width - Self.closeSide + 4, y: Self.pad - 3,
+        titleLabel.frame = NSRect(x: x, y: y, width: titleWidth(width), height: titleHeight)
+        closeButton?.frame = NSRect(x: x + width - Self.closeSide + 4, y: Self.pad - 3,
                                     width: Self.closeSide, height: Self.closeSide)
         y += titleHeight + 6
         let messageHeight = messageLabel.fittingSize.height
-        messageLabel.frame = NSRect(x: Self.pad, y: y, width: width, height: messageHeight)
+        messageLabel.frame = NSRect(x: x, y: y, width: width, height: messageHeight)
         y += messageHeight + 10
         if let actionButton {
-            actionButton.frame = NSRect(x: Self.pad, y: y, width: min(width, actionButton.intrinsicContentSize.width + 6), height: 34)
+            actionButton.frame = NSRect(x: x, y: y, width: min(width, actionButton.intrinsicContentSize.width + 6), height: 34)
         }
+        // The waiting dots sit in their column, on the title's first line.
+        let lineMiddle = titleLabel.frame.minY + (titleLabel.font.map { ceil($0.ascender - $0.descender + $0.leading) } ?? 18) / 2
+        for (i, dot) in waitingDots.enumerated() {
+            dot.position = CGPoint(x: Self.pad - 0.5 + CGFloat(i) * 8, y: lineMiddle)
+        }
+        motor?.layoutDidFinish()
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
+        motor?.ink.restyle()
     }
 
     override func draw(_ dirtyRect: NSRect) {

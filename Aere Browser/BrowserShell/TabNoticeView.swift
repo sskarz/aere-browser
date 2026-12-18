@@ -63,7 +63,11 @@ final class TabNoticeView: ScribbleDrawnView {
         var noteIdentifier: String? = nil
         var credentials: CredentialSpec? = nil
         var disclosure: DisclosureSpec? = nil
+        /// (Ink Pop) A small mark before the text ("Pop-up blocked": a window, crossed out).
+        var glyph: Glyph? = nil
     }
+
+    enum Glyph { case blockedWindow }
 
     /// (M12e) How long a guarded card ignores its buttons after it appeared.
     static var answerDelay: TimeInterval = 0.5
@@ -108,6 +112,78 @@ final class TabNoticeView: ScribbleDrawnView {
     private let disclosureActionButton: ScribbleNSButton?
     /// (Pages 2026-12-13) The disclosure is open (tests read it).
     private(set) var isDisclosed = false
+
+    // MARK: Ink Pop (docs/features/toast-motion.md)
+
+    /// A banner drops in from the top of the page and sinks back when it goes; nothing else moves.
+    private(set) lazy var motor = ToastMotor(view: self, edge: .top, face: { ($0 as? TabNoticeView)?.cardRect ?? $0.bounds },
+                                             picture: { view in
+        guard let notice = view as? TabNoticeView else { return view.bounds }
+        let card = notice.cardRect, off = AereTheme.shadowOffset
+        return NSRect(x: card.minX - 3, y: card.minY - 3, width: card.width + off + 6, height: card.height + off + 6)
+    })
+    /// The blocked-window glyph: a group (so it can pop and shake) holding the window and the red slash.
+    private var glyphGroup: CALayer?
+    private(set) var glyphSlash: CAShapeLayer?
+    private static let glyphColumn: CGFloat = 32
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        guard content.isBanner, superview != nil else { return }
+        motor.show(again: false) { [weak self] show in self?.glyphFlourish() }
+    }
+
+    override func viewWillMove(toSuperview newSuperview: NSView?) {
+        // Going away: its exit plays on a ghost in the page it leaves.
+        if content.isBanner, newSuperview == nil, superview != nil { motor.leave(hide: nil) }
+        super.viewWillMove(toSuperview: newSuperview)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if content.isBanner { motor.ink.restyle() }
+    }
+
+    private func layoutGlyph() {
+        guard content.glyph == .blockedWindow else { return }
+        let ink = motor.ink
+        let group: CALayer
+        if let glyphGroup { group = glyphGroup } else {
+            group = ink.group()
+            group.bounds = CGRect(x: 0, y: 0, width: 30, height: 30)
+            let window = ink.stroke(.ink, width: 1.6, in: group)
+            let frame = CGRect(x: 5, y: 7.5, width: 20, height: 15)
+            let path = CGMutablePath()
+            path.addPath(ScribblePen.roughRoundedRect(frame, radius: 3.5, seed: AereTheme.seed(for: "popupGlyph"), wobble: 0.5,
+                                                      outline: true).cgPath)
+            ScribblePen.stroke(path, CGPoint(x: frame.minX, y: frame.minY + 4.5), CGPoint(x: frame.maxX, y: frame.minY + 4.5),
+                               seed: AereTheme.seed(for: "popupGlyph.bar"))
+            window.path = path
+            let slash = ink.stroke(.accent, width: 2.6, in: group)
+            slash.path = ScribblePen.curve(through: ScribblePen.linePoints(from: CGPoint(x: 3, y: 25), to: CGPoint(x: 27, y: 5),
+                                                                          seed: AereTheme.seed(for: "popupGlyph.slash"),
+                                                                          wobble: 0.4, step: 3)).cgPath
+            glyphGroup = group
+            glyphSlash = slash
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        group.position = CGPoint(x: cardRect.minX + 24 + 10, y: (titleLabel.frame.minY + messageLabel.frame.maxY) / 2)
+        CATransaction.commit()
+    }
+
+    /// Pop-up blocked: the glyph pops in, the slash draws across it, a short "nope" shake.
+    private func glyphFlourish() {
+        typealias T = AereMotion.Timing.Toast
+        guard let group = glyphGroup, let slash = glyphSlash else { return }
+        ToastMotion.add(ToastMotion.spring("transform.scale", from: 0.3, to: 1, zeta: 0.4, omega: 30, duration: 0.45),
+                        to: group, key: "aere.toast.glyphPop", delay: T.glyphAt)
+        ToastMotion.add(ToastMotion.basic("opacity", from: 0, to: 1, duration: 0.04, timing: ToastMotion.linear),
+                        to: group, key: "aere.toast.glyphIn", delay: T.glyphAt)
+        ToastMotion.draw(slash, delay: T.slashStart, duration: T.slash, timing: ToastMotion.easeOut)
+        ToastMotion.add(ToastMotion.sampled("transform.translation.x", duration: T.nope, ToastMotionMath.nope),
+                        to: group, key: "aere.toast.nope", delay: T.nopeAt)
+    }
 
     /// (#1404) Changes the title and message of a shown notice in place (its buttons and press guard stay as they are).
     func updateText(title: String, message: String) {
@@ -301,8 +377,10 @@ final class TabNoticeView: ScribbleDrawnView {
         super.layout()
         let width = min(440, max(240, bounds.width - 48))
         let inner = width - 48
-        titleLabel.preferredMaxLayoutWidth = inner
-        messageLabel.preferredMaxLayoutWidth = inner
+        // (Ink Pop) Room for the glyph before the title and message.
+        let shift: CGFloat = content.glyph == nil ? 0 : Self.glyphColumn
+        titleLabel.preferredMaxLayoutWidth = inner - shift
+        messageLabel.preferredMaxLayoutWidth = inner - shift
         warningLabel.preferredMaxLayoutWidth = inner
         noteLabel.preferredMaxLayoutWidth = inner
         disclosureLabel.preferredMaxLayoutWidth = inner
@@ -334,9 +412,9 @@ final class TabNoticeView: ScribbleDrawnView {
             : max(24, (bounds.height - height) * 0.3)
         cardRect = NSRect(x: (bounds.width - width) / 2, y: y, width: width, height: height)
         var cursor = cardRect.minY + 26
-        titleLabel.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: inner, height: titleHeight)
+        titleLabel.frame = NSRect(x: cardRect.minX + 24 + shift, y: cursor, width: inner - shift, height: titleHeight)
         cursor += titleHeight + 14
-        messageLabel.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: inner, height: messageHeight)
+        messageLabel.frame = NSRect(x: cardRect.minX + 24 + shift, y: cursor, width: inner - shift, height: messageHeight)
         cursor += messageHeight
         for (label, labelHeight) in [(warningLabel, warningHeight), (noteLabel, noteHeight)] where labelHeight > 0 {
             cursor += 8
@@ -360,7 +438,7 @@ final class TabNoticeView: ScribbleDrawnView {
         }
         if detailHeight > 0 {
             cursor += 8
-            detailLabel.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: inner, height: detailHeight)
+            detailLabel.frame = NSRect(x: cardRect.minX + 24 + shift, y: cursor, width: inner - shift, height: detailHeight)
             cursor += detailHeight
         }
         if let input {
@@ -396,6 +474,10 @@ final class TabNoticeView: ScribbleDrawnView {
             disclosureButton.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: size.width, height: size.height)
         }
         needsDisplay = true
+        if content.isBanner {
+            layoutGlyph()
+            motor.layoutDidFinish()
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
