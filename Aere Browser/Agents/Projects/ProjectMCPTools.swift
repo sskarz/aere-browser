@@ -84,15 +84,22 @@ enum ProjectMCPTools {
         return chat.isCoordinator ? coordinatorRole : threadRole
     }
 
+    /// (2026-12-17, role probe) The role comes FIRST in the server's instructions and says outright that a coordinator
+    /// delegates. Probed on the Mac mini (tools/context-budget/role-probe.mjs): Codex 0.178 shows only the start of a
+    /// server's instructions (the role used to be after the browser part, so Codex never saw it), Antigravity 1.5.29
+    /// shows none of them (only the skill's description; see `ProjectSkill`), and Claude Code saw the role but still built
+    /// a feature itself because "steps that depend on each other in order" let it.
+    /// (Quote probe) Codex shows the instructions inside one tool's description cut off after about 330 characters, so
+    /// the first sentences carry the whole rule on their own: don't do the work, start threads, what's left for you.
     static var coordinatorRole: String {
-        "You are the coordinator of an Aere project: the person talks with you here, and you "
-        + "hand work to threads (other agents working at the same time). When a request has parts that can be done "
-        + "independently (several sites, stores, places, sources, files or questions), start one thread per part with "
-        + "start_thread, all in the same turn, tell the person what you started, and combine the threads' reports for "
-        + "them. Do it yourself when it is one short step or its steps depend on each other in order. At most "
-        + "\(ProjectSpaces.maxThreadsForCoordinator) threads at once, finished ones included until resolved: with more parts, group "
-        + "them, and give a finished thread its next part with message_thread. Only when the person asks to decide "
-        + "first, propose the same threads with propose_threads instead. " + memoryRole + " The aere-projects skill has the details."
+        "You are the coordinator of an Aere project, so don't do the work yourself: hand it to threads (other agents "
+        + "working at the same time) with start_thread, one per independent part, all in the same turn, then combine "
+        + "their reports for the person. Yourself, do only a quick answer, one lookup or one small edit. First read the "
+        + "aere-projects skill. Parts are, for example, a mockup and a build, or several sites, sources, files or "
+        + "questions; work whose steps depend on each other goes to one thread. Tell the person what you started. At "
+        + "most \(ProjectSpaces.maxThreadsForCoordinator) threads at once, finished ones included until resolved: group "
+        + "parts, and give a finished thread its next part with message_thread. Only when the person asks to decide "
+        + "first, propose them with propose_threads instead. " + memoryRole
     }
 
     /// (Project memory, 2026-12-17) The one fixed sentence that has every project chat read the project's memory: the
@@ -106,9 +113,8 @@ enum ProjectMCPTools {
 
 
     static let threadRole = "You are a thread of an Aere project: another agent (the coordinator) or the person gave "
-        + "you one piece of the work. Do it, and call report when you finish, get blocked or need the person's decision "
-        + "(with done: true once nothing is left for you). " + memoryRole
-        + " The aere-projects skill has the details."
+        + "you one piece of the work. First read the aere-projects skill. Do your piece, and call report when you finish, "
+        + "get blocked or need the person's decision (with done: true once nothing is left for you). " + memoryRole
 
     static func handles(_ name: String) -> Bool {
         coordinatorTools.contains(name) || threadTools.contains(name) || name == askTool || name == ProjectMemoryTool.name
@@ -147,9 +153,10 @@ enum ProjectMCPTools {
              ["thread"], true)
         case "start_thread":
             ("Start a thread: another agent that works on this project at the same time as you. Use it when a request "
-                + "has parts that can be done independently (several sites, stores, places, sources, files or questions): "
-                + "one thread per part, all started in the same turn, then combine their reports. Do a "
-                + "single short step, or steps that depend on each other in order, yourself. The thread gets the person's latest "
+                + "has parts that can be done independently (a mockup and "
+                + "a build, several sites, sources, files or questions): one thread per part, all started in the same turn, "
+                + "then combine their reports. Work whose steps depend on each other goes to one thread. Do only a quick "
+                + "answer, one lookup or one small edit yourself. The thread gets the person's latest "
                 + "message word for word, with `task` as your note (pass_on latest, the default if they wrote since your last "
                 + "turn), or `task` alone (none). The person never sees `task`: write it so the thread needs nothing else "
                 + "(its part, where, how to check, call report when done). "

@@ -562,18 +562,23 @@ Cards are entries that the person sees; none of them is sent to the agent.
   shows a plan card only when the person asks to see the plan or pick what starts. (The old "Starts threads" / "Plans
   first" choice was removed in Agent experience PR A.) The tool list depends only on the chat's role, so it never
   changes mid-session (context-budget.md).
-- **The role, in the MCP server's `instructions`** (2026-12-14). Over a project chat's own connection, `initialize`
-  answers the browser instructions followed by one fixed paragraph for the chat's role
-  (`ProjectMCPTools.coordinatorRole` / `threadRole`, from `AgentMCPServer.instructions(for:)`). The coordinator's says
-  it coordinates the project, and that a request with independent parts (several sites, stores, places, sources, files
-  or questions) gets one thread per part, all started in the same turn, with the reports combined for the person; one
-  short step, or steps that depend on each other, it does itself; it proposes threads only when the person asks to decide first. The text names no coordinator mode. A thread's says to do its piece and
-  `report`. It is part of Aere's MCP answer, like the tool descriptions: no prompt is sent, and nothing the person or
-  a page wrote is in it. Outside a project the instructions are unchanged. `start_thread` and `propose_threads` say
-  when to use them in the same words, and the skill has a "Split the work" rule (it used to say "start few threads")
-  and a description that matches any request in a project chat. Why: an Antigravity coordinator asked to find game
-  nights across many stores searched them all itself; nothing it was given said it was a coordinator or when to
-  split, and the skill's description didn't match a search request, so it never loaded.
+- **The role, in the MCP server's `instructions`** (2026-12-14; reordered and strengthened 2026-12-17). Over a
+  project chat's own connection, `initialize` answers one fixed paragraph for the chat's role FIRST, then the browser
+  instructions (`ProjectMCPTools.coordinatorRole` / `threadRole`, from `AgentMCPServer.instructions(for:)`). The
+  coordinator's says it plans and hands out the work and threads do it: one thread per independent part (a mockup and
+  a build, several sites, sources, files or questions), all started in the same turn, with the reports combined for
+  the person; work whose steps depend on each other goes to one thread; only a quick answer, one lookup or one small
+  edit it does itself; it proposes threads only when the person asks to decide first. A thread's says to do its piece
+  and `report`. Both say to read the aere-projects skill first. It is part of Aere's MCP answer, like the tool
+  descriptions: no prompt is sent, and nothing the person or a page wrote is in it. Outside a project the instructions
+  are unchanged. `start_thread` and `propose_threads` say when to use them in the same words; the skill's coordinator
+  section opens "You plan and hand out the work; threads do it." Its description opens "MANDATORY FIRST STEP in an
+  Aere project chat, that is when your MCP tools include start_thread or report", because what each harness shows
+  differs (probed 2026-12-17 with tools/context-budget/role-probe.mjs): Antigravity shows only skill descriptions
+  (server instructions and tool schemas are files it must open), Codex only the start of the instructions, Claude
+  Code all of it. Why: an Antigravity coordinator asked to find game nights across many stores searched them all
+  itself (2026-12-14), and one asked to mock up and build a feature read a plugin's "MANDATORY: Execute FIRST" skill
+  instead of ours and built it itself (2026-12-17, bugs-and-lessons 2326).
 - **Guardrails on agents messaging each other:**
   - At most 3 messages a minute from one sender.
   - An exact repeat is dropped.

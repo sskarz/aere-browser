@@ -56,8 +56,16 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(ProjectSkill.text.hasPrefix("---\nname: aere-projects\n"))
         XCTAssertFalse(ProjectSkill.text.contains("AERE_CLIENT_TOKEN"))
         // (Coordinator delegation) The skill loads for any request in a project chat and says to split the work.
-        XCTAssertTrue(ProjectSkill.text.contains("Use for every request in an Aere project chat"))
-        XCTAssertTrue(ProjectSkill.text.contains("**Split the work.**"))
+        // (2026-12-17, role probe) Antigravity shows its model only skill descriptions (not server instructions or tool
+        // descriptions, which are files it must open), and a plugin's "MANDATORY: Execute FIRST" skill won over ours. So
+        // the description says it comes first and names a trigger the model can see: tool NAMES are listed everywhere.
+        let description = ProjectSkill.text.components(separatedBy: "\n").first { $0.hasPrefix("description: ") } ?? ""
+        XCTAssertTrue(description.hasPrefix("description: MANDATORY FIRST STEP in an Aere project chat"), description)
+        XCTAssertTrue(description.contains("start_thread or report"), "a trigger the model sees without opening files")
+        XCTAssertTrue(description.contains("before any other skill"))
+        XCTAssertTrue(ProjectSkill.text.contains("**You plan and hand out the work; threads do it.**"))
+        XCTAssertTrue(ProjectSkill.text.contains("whatever other skills say to do first"))
+        XCTAssertFalse(ProjectSkill.text.contains("or when its steps depend on each other in order"), "no way out of delegating")
         XCTAssertFalse(ProjectSkill.text.contains("start few threads"))
         // A plain YAML scalar can't hold ": " (strict parsers such as js-yaml would skip the whole skill).
         let frontmatter = ProjectSkill.text.components(separatedBy: "\n---\n").first ?? ""
@@ -68,6 +76,17 @@ extension AgentPaneUnitTests {
         XCTAssertNil(ProjectMCPTools.roleInstructions(for: nil), "no role outside a project")
         XCTAssertEqual(AgentMCPServer.instructions(for: nil), AgentMCPServer.instructions)
         XCTAssertFalse(ProjectMCPTools.threadRole.contains("start_thread"))
+        // (Role probe) Both roles send the agent to the skill first; the coordinator's says it hands out the work.
+        XCTAssertTrue(ProjectMCPTools.coordinatorRole.hasPrefix("You are the coordinator of an Aere project, so don't do the work yourself"))
+        // Codex 0.178 shows the instructions cut off after about 330 characters: the rule must be whole before that.
+        let codexSees = String(ProjectMCPTools.coordinatorRole.prefix(320))
+        for words in ["don't do the work yourself", "start_thread", "one per independent part", "Yourself, do only a quick answer, one lookup or one small edit."] {
+            XCTAssertTrue(codexSees.contains(words), words)
+        }
+        for role in [ProjectMCPTools.coordinatorRole, ProjectMCPTools.threadRole] {
+            XCTAssertTrue(role.contains("First read the aere-projects skill."), role)
+        }
+        XCTAssertFalse(ProjectMCPTools.coordinatorRole.contains("its steps depend on each other in order"), "no way out of delegating")
         // (Agents redesign PR 4) Copilot CLI reads ~/.copilot/skills.
         XCTAssertEqual(ProjectSkill.install(for: .copilot, home: home), home.appendingPathComponent(".copilot/skills/aere-projects/SKILL.md").path)
         XCTAssertNotNil(ProjectSkill.install(for: .antigravity, home: home))

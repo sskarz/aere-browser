@@ -149,9 +149,9 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         let fixtures: [(String, String, [[String: Any]])] = [
             ("plain", base, AgentMCPTools.definitions() + artifactTools()),
             // Claude Code has its own question tool, so no ask_person (`ProjectMCPTools.hasOwnQuestionTool`).
-            ("coordinator", base + "\n\n" + ProjectMCPTools.coordinatorRole,
+            ("coordinator", ProjectMCPTools.coordinatorRole + "\n\n" + base,
              AgentMCPTools.definitions() + projectTools(coordinatorNames) + artifactTools()),
-            ("thread", base + "\n\n" + ProjectMCPTools.threadRole,
+            ("thread", ProjectMCPTools.threadRole + "\n\n" + base,
              AgentMCPTools.definitions() + projectTools(threadNames(ask: false)) + artifactTools(thread: true)),
         ]
         let note = ProjectInbox.noteMessage([

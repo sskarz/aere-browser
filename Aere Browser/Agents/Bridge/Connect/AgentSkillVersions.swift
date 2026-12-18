@@ -35,6 +35,7 @@ nonisolated enum AgentSkillVersions {
             "22d19f68b8c1c70883ee85d74ad0a663518f1a86835ccaca45afcd0994378511",  // Project memory, part 1
             "535dc1c54ddb314dfcc249b0650701e37f29ec69452c77ce1dfa57caef302c2a",  // Project memory, part 1 review: rules
             "cda224c6763bb572652076a39f8824d515a872f8bfa8bc397f33a9f0a9833d3b",  // Project memory, part 3: background tidy
+            "105610a4e9f9e63a75acdea14ca2b1231e2b611e0c7c80b35463063ffb54755a",  // Role on every harness: MANDATORY FIRST STEP
         ],
         "aere-artifacts": [
             "2019799b6f84f69cdc51ccd4f207dcf46ad62050b971b97dbf12bf44bdb8146e",
