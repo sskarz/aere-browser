@@ -188,6 +188,13 @@ extension BrowserWindowController {
             var failure: Error?
             do { outcome = try await planner.plan(for: tabs, hadExistingGroups: hadGroups) } catch { failure = error }
             guard let self, self.tidy.token == token else { return }
+            // (Ink Threads) Groups named in the run's last answer: their threads ink in before the rows move (Esc still
+            // stops it meanwhile; nothing has moved yet).
+            let wait = outcome == nil ? 0 : self.rootView.sidebar.tidyThreads.settleDelay()
+            if wait > 0 {
+                try? await Task.sleep(for: .seconds(wait))
+                guard self.tidy.token == token else { return }
+            }
             self.finishTidy(outcome: outcome, failure: failure, candidates: candidates, stamp: stamp, space: space,
                             calls: planner.calls)
         }

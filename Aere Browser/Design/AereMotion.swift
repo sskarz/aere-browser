@@ -193,6 +193,9 @@ enum AereMotion {
             static let lineWidth: CGFloat = 1.5
             /// The threads' view: the margin up to the icons.
             static let marginWidth: CGFloat = 10
+            /// A plan named in its last answer waits for the threads to ink in (at most this), then holds a beat.
+            static let settleMaximum: TimeInterval = 1.1
+            static let settleHold: TimeInterval = 0.15
         }
 
         /// (2026-12-17, Ink Pop, docs/features/toast-motion.md) Toasts and notices: they spring in from their page edge,

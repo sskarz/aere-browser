@@ -59,6 +59,8 @@ final class TidyThreadsView: NSView {
         var beads: [CALayer] = []
         /// When it was added (a thread younger than its draw goes without a fade).
         let born = CACurrentMediaTime()
+        /// When its inking (draw + bead) is over (media time; 0 = nothing playing).
+        var inkedUntil: CFTimeInterval = 0
 
         init(ids: Set<UUID>, name: String?, lane: Int, shape: CAShapeLayer) {
             self.ids = ids
@@ -90,6 +92,8 @@ final class TidyThreadsView: NSView {
     private(set) var typedFolders: [UUID] = []
     /// Folders whose name typing actually played (motion on).
     private(set) var typingPlayed: [UUID] = []
+    /// Runs whose plan waited for the threads to finish inking (motion on).
+    private(set) var settleCount = 0
     /// Threads shown now, and how many of them are named.
     var threadCount: Int { threads.count }
     var namedCount: Int { threads.filter { $0.name != nil }.count }
@@ -190,6 +194,7 @@ final class TidyThreadsView: NSView {
         if name != nil {
             inkedCount += 1
             bead(along: thread, delay: T.draw * 0.8)
+            thread.inkedUntil = CACurrentMediaTime() + T.draw * 0.8 + T.bead
         }
     }
 
@@ -201,6 +206,7 @@ final class TidyThreadsView: NSView {
         ToastMotion.add(ToastMotion.basic("strokeColor", from: from, to: thread.shape.strokeColor, duration: T.ink),
                         to: thread.shape, key: "aere.tidyThreads.ink", delay: delay)
         bead(along: thread, delay: delay)
+        thread.inkedUntil = CACurrentMediaTime() + delay + T.bead
     }
 
     /// A red bead runs the thread once (its group was just named).
@@ -287,6 +293,19 @@ final class TidyThreadsView: NSView {
         guard !threads.isEmpty else { return }
         untangleCount += 1
         removeAll(untangle: true)
+    }
+
+    /// (Play-test finding, 2026-12-18) How long the plan should wait so the threads finish inking before the rows move.
+    /// With fewer than 12 tabs the planner names its groups in the same answer that ends the run, so without this the
+    /// threads drew and let go in the same moment and were never seen. 0 without motion (tests, Reduce Motion) and when
+    /// every thread has finished already (the embedding pipeline names them a call earlier).
+    func settleDelay() -> TimeInterval {
+        guard animates else { return 0 }
+        let now = CACurrentMediaTime()
+        let left = threads.map { $0.inkedUntil - now }.max() ?? 0
+        guard left > 0 else { return 0 }
+        settleCount += 1
+        return min(T.settleMaximum, left + T.settleHold)
     }
 
     /// The plan is about to go in: the threads let go where they are (before the rows move under them), and the rows'

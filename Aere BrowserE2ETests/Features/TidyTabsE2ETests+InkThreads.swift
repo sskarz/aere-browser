@@ -148,6 +148,7 @@ extension TidyTabsE2ETests {
             let rows = folderIDs.compactMap { sidebar.row(for: $0) as? FolderRowView }
             XCTAssertEqual(rows.count, 3)
             let threads = try threads()
+            XCTAssertEqual(threads.settleCount, 1, "The plan waited for the threads named in the last answer to ink in")
             XCTAssertEqual(Set(threads.typingPlayed), Set(folderIDs), "Each new folder's name is typed in")
             let typed = await waitUntil(timeout: 3) { rows.allSatisfy { $0.layer?.mask == nil } }
             XCTAssertTrue(typed, "The mask goes once the name is typed")
