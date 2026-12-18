@@ -30,4 +30,35 @@ final class AgentRedirectSiteTests: XCTestCase {
         XCTAssertFalse(stays("https://192.168.1.1", "https://192.168.1.1:8443"))
 
     }
+
+    /// (Security audit SEC-G1) A redirect carries act only to the same host apart from "www."; a sibling host on the
+    /// site gets read at most, so act there asks on a card.
+    func testRedirectCarriesActOnlyToTheSameHost() throws {
+        final class Session: AgentSessionContext {
+            let id = AgentSessionID(rawValue: UUID().uuidString), taskID = UUID(), usesSignedInSessions = false
+            let agent = AgentIdentity(displayName: "Unit", clientID: "unit", kind: .mcp)
+            let profileID = UUID()
+        }
+        // A safety of its own, so nothing of the app's is left changed.
+        let appSafety = AgentSafety.swapForTests()
+        defer { AgentSafety.putBackForTests(appSafety) }
+        let safety = try XCTUnwrap(AgentSafety.shared), grants = safety.grants
+        let session = Session()
+
+        grants.add(origin: "https://a.example.com", level: .act, scope: .session, session: session)
+        let sibling = try XCTUnwrap(safety.carryGrant(from: "https://a.example.com", to: "https://b.example.com", session: session))
+        XCTAssertEqual(sibling.level, .read)
+        XCTAssertNotEqual(grants.heldLevel(origin: "https://b.example.com", session: session), .act, "act on a sibling host asks")
+        XCTAssertEqual(grants.heldLevel(origin: "https://b.example.com", session: session), .read)
+
+        grants.add(origin: "https://www.example.org", level: .act, scope: .session, session: session)
+        let bare = try XCTUnwrap(safety.carryGrant(from: "https://www.example.org", to: "https://example.org", session: session))
+        XCTAssertEqual(bare.level, .act)
+        XCTAssertEqual(grants.heldLevel(origin: "https://example.org", session: session), .act, "www.x → x keeps act")
+
+        XCTAssertTrue(AgentSafety.redirectKeepsHost(from: "http://example.com", to: "https://www.example.com"))
+        XCTAssertTrue(AgentSafety.redirectKeepsHost(from: "https://WWW.Example.com", to: "https://example.com"))
+        XCTAssertFalse(AgentSafety.redirectKeepsHost(from: "https://www.google.com", to: "https://mail.google.com"))
+        XCTAssertFalse(AgentSafety.redirectKeepsHost(from: "https://example.com", to: "https://www.www.example.com"))
+    }
 }

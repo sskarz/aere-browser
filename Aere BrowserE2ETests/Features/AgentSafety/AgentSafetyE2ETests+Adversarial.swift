@@ -270,7 +270,8 @@ extension AgentSafetyE2ETests {
 
     /// (2026-12-18, redirects) A hop within the same site (a.agents.localhost → b.agents.localhost: one registrable
     /// name, both on the loopback listener) is covered by the grant the tab went there with: no card, and the new origin
-    /// gets the same level; an "always" grant is carried for this session only (a page never saves a grant).
+    /// gets read (SEC-G1: act is carried only to the same host apart from "www."); an "always" grant is carried for this
+    /// session only (a page never saves a grant).
     func testSameSiteRedirectIsCoveredWithoutACard() async throws {
         _ = realRig()
         let session = try await openAgentSession()
@@ -283,8 +284,9 @@ extension AgentSafetyE2ETests {
         let reply = try await navigateTask(session, "\(from)/agents/samesite-hop").value
         XCTAssertTrue(reply.effect.contains("Final"), reply.effect)
         XCTAssertEqual(safety.presenter.shownCount, 0, "no card within one site")
-        XCTAssertEqual(safety.grants.coverage(origin: to, needed: .act, session: session)?.scope, .session,
-                       "the same level, for this session only")
+        XCTAssertNil(safety.grants.coverage(origin: to, needed: .act, session: session), "act on another host still asks")
+        XCTAssertEqual(safety.grants.coverage(origin: to, needed: .read, session: session)?.scope, .session,
+                       "read, for this session only")
         let rows = await auditRows(session: nil)
         XCTAssertTrue(rows.contains { $0.action.hasPrefix("gate redirect") && $0.decision.hasPrefix("allowed:same site as") },
                       "\(rows.map(\.decision))")
