@@ -234,7 +234,7 @@ final class PageNoticeView: TransientCardView {
         ToastMotion.add(ToastMotion.basic("path", from: circle(3), to: circle(12), duration: T.infoRipple, timing: ToastMotion.easeOut),
                         to: ring, key: "aere.toast.ripple", delay: T.infoRippleStart)
         ToastMotion.add(ToastMotion.basic("opacity", from: 0.7, to: 0, duration: T.infoRipple, timing: ToastMotion.linear),
-                        to: ring, key: "aere.toast.rippleFade", delay: T.infoRippleStart)
+                        to: ring, key: "aere.toast.rippleFade", delay: T.infoRippleStart, unseenUntilStart: true)
         ToastMotion.addTemporary(ring, to: ink.root, lifetime: T.infoRippleStart + T.infoRipple)
     }
 

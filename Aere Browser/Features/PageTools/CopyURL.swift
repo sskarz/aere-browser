@@ -200,7 +200,7 @@ final class CopiedToastView: TransientCardView {
                                           to: NSValue(caTransform3D: end), duration: T.copyGhost, timing: ToastMotion.easeOut),
                         to: copy, key: "aere.toast.copyRise", delay: T.copyGhostStart)
         ToastMotion.add(ToastMotion.basic("opacity", from: 0.75, to: 0, duration: T.copyGhost, timing: ToastMotion.linear),
-                        to: copy, key: "aere.toast.copyFade", delay: T.copyGhostStart)
+                        to: copy, key: "aere.toast.copyFade", delay: T.copyGhostStart, unseenUntilStart: true)
         ToastMotion.addTemporary(copy, to: ink.root, lifetime: T.copyGhostStart + T.copyGhost)
     }
 

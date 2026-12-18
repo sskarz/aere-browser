@@ -188,10 +188,13 @@ enum ToastMotion {
         return shape
     }
 
-    /// Adds `animation` to `layer`, starting `delay` seconds from now (held at its first value until then).
-    static func add(_ animation: CAAnimation, to layer: CALayer, key: String, delay: TimeInterval = 0) {
+    /// Adds `animation` to `layer`, starting `delay` seconds from now (held at its first value until then, unless
+    /// `unseenUntilStart`: then the layer keeps its model value, opacity 0 for a burst, ripple or floating copy, so it
+    /// isn't seen before its moment; play-test finding).
+    static func add(_ animation: CAAnimation, to layer: CALayer, key: String, delay: TimeInterval = 0,
+                    unseenUntilStart: Bool = false) {
         animation.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + delay
-        if delay > 0 { animation.fillMode = .backwards }
+        if delay > 0, !unseenUntilStart { animation.fillMode = .backwards }
         layer.add(animation, forKey: key)
     }
 
@@ -264,7 +267,8 @@ enum ToastMotion {
         shape.path = end
         shape.opacity = 0
         add(basic("path", from: start, to: end, duration: T.burst, timing: easeOut), to: shape, key: "aere.toast.burst", delay: delay)
-        add(basic("opacity", from: 1, to: 0, duration: T.burst, timing: easeIn), to: shape, key: "aere.toast.burstFade", delay: delay)
+        add(basic("opacity", from: 1, to: 0, duration: T.burst, timing: easeIn), to: shape, key: "aere.toast.burstFade", delay: delay,
+            unseenUntilStart: true)
         addTemporary(shape, to: host, lifetime: delay + T.burst)
     }
 

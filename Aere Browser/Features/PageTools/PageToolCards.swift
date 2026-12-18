@@ -448,7 +448,7 @@ final class ZoomIndicatorView: TransientCardView {
         ToastMotion.add(ToastMotion.basic("position.y", from: center.y, to: center.y - 10, duration: T.zoomFlick,
                                           timing: ToastMotion.easeOut), to: mark, key: "aere.toast.flick", delay: T.zoomFlickStart)
         ToastMotion.add(ToastMotion.basic("opacity", from: 1, to: 0, duration: T.zoomFlick, timing: ToastMotion.linear),
-                        to: mark, key: "aere.toast.flickFade", delay: T.zoomFlickStart)
+                        to: mark, key: "aere.toast.flickFade", delay: T.zoomFlickStart, unseenUntilStart: true)
         ToastMotion.addTemporary(mark, to: ink.root, lifetime: T.zoomFlickStart + T.zoomFlick)
     }
 
