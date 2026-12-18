@@ -165,6 +165,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     let historySwipe = HistorySwipeController()
     /// The slide between two Spaces (a swipe following the fingers, or a click / command), SpaceSlide.swift.
     lazy var spaceSlide = SpaceSlideController(window: self)
+    /// (Plume, 2026-12-18) Voice control for this window (BrowserWindowController+Plume.swift).
+    private(set) lazy var plume: PlumeController = {
+        let controller = PlumeController(listener: PlumeController.makeListener(isTesting: isTesting))
+        controller.owner = self
+        return controller
+    }()
     /// (#660) The pending neighbour warming (SpaceWarming.swift), tabs woken ahead of a switch, live page previews shown.
     var neighbourWarmWork: DispatchWorkItem?
     var warmWakeCount = 0
@@ -253,6 +259,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             return self.handleEscape()
         }
         tabSwitcher.owner = self
+        startPlume()
         window.tabSwitcherFlagsHandler = { [weak self] flags in self?.tabSwitcher.flagsChanged(flags) }
         window.tabSwitcherKeyHandler = { [weak self] event in self?.tabSwitcher.handleKey(event) ?? false }
         window.undoManagerProvider = { [weak self] responder in self?.tidyUndoManager(forResponder: responder) }

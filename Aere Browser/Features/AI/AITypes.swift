@@ -44,18 +44,24 @@ nonisolated enum AIFeature: String, CaseIterable, Sendable, Equatable, Hashable 
     case askTabsHistory
     /// (2026-12-10) Offer to move a new tab to the Space it fits best (SpaceSuggest). Automatic: off by default.
     case spaceSuggest
+    /// (Plume, 2026-12-18) Talk to Aere: hold ⌃⌥ (or click Plume) and say a command. Experimental: off by default even
+    /// when AI is on (docs/features/plume-voice.md).
+    case voiceControl
 
     var id: String { rawValue }
 
     var kind: AIWorkKind {
         switch self {
         case .historyPageText, .tidyTitlesAutomatic, .tidyDownloads, .spaceSuggest: .automatic
-        case .tidyTabs, .summarise, .askPage, .linkPreview, .historySearch, .tidyTitles, .askTabsHistory: .userStarted
+        case .tidyTabs, .summarise, .askPage, .linkPreview, .historySearch, .tidyTitles, .askTabsHistory, .voiceControl: .userStarted
         }
     }
 
-    /// Automatic features start off; user-started ones are on as soon as AI is on.
-    var defaultOn: Bool { kind == .userStarted }
+    /// Experimental features start off even though the person starts them.
+    var isExperimental: Bool { self == .voiceControl }
+
+    /// Automatic and experimental features start off; user-started ones are on as soon as AI is on.
+    var defaultOn: Bool { kind == .userStarted && !isExperimental }
 
     /// The `UserDefaults` key of this feature's switch.
     var defaultsKey: String { "aere.ai.feature.\(rawValue)" }
@@ -73,6 +79,7 @@ nonisolated enum AIFeature: String, CaseIterable, Sendable, Equatable, Hashable 
         case .tidyDownloads: "Give downloads readable names (on power or battery ≥ 50 %)"
         case .askTabsHistory: "Find tabs and History from the Command Bar"
         case .spaceSuggest: "Suggest a better Space for new tabs (on power or battery ≥ 50 %)"
+        case .voiceControl: "Plume voice control (experimental)"
         }
     }
 }

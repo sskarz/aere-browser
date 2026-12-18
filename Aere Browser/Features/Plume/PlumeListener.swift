@@ -1,0 +1,258 @@
+//
+//  PlumeListener.swift
+//  Aere Browser
+//
+//  (Plume, 2026-12-18) Where Plume's words come from.
+//    • `PlumeSpeechListener`: the microphone through Apple's on-device recognizer (SpeechAnalyzer + SpeechTranscriber,
+//      macOS 26). Partial ("volatile") words arrive while you talk and are shown at once; final words replace them.
+//      Nothing is sent anywhere: the recognizer runs on this Mac (its language files may download once, through the
+//      system). Audio is never kept.
+//    • `PlumeScriptedListener`: the XCTest host and `--ui-testing`. Tests push partial and final words; the
+//      microphone is never touched under tests.
+//  The listener only hears. What the words mean is `PlumeIntentParser`; what happens is `PlumeController`.
+//
+
+import AVFoundation
+import Foundation
+import Speech
+
+/// What the listener heard. `partial` is the whole utterance so far (a snapshot, not a delta).
+enum PlumeHeard: Equatable {
+    case partial(String)
+    case final(String)
+    case failed(PlumeListenFailure)
+}
+
+enum PlumeListenFailure: Error, Equatable {
+    /// The person said no to the microphone (System Settings ▸ Privacy & Security ▸ Microphone).
+    case microphoneDenied
+    /// The recognizer doesn't support this Mac's language yet.
+    case languageNotSupported
+    /// The recognizer's language files aren't on this Mac and couldn't be fetched.
+    case notReady
+    /// Anything else (an error type name, never a message built from audio).
+    case failed(String)
+
+    /// A plain line for Plume's bubble.
+    var line: String {
+        switch self {
+        case .microphoneDenied: "Aere needs the microphone to hear you (System Settings ▸ Privacy ▸ Microphone)"
+        case .languageNotSupported: "I can't understand this Mac's language yet"
+        case .notReady: "Speech isn't ready on this Mac yet"
+        case .failed: "I couldn't listen just now"
+        }
+    }
+
+    var code: String {
+        switch self {
+        case .microphoneDenied: "microphoneDenied"
+        case .languageNotSupported: "languageNotSupported"
+        case .notReady: "notReady"
+        case .failed: "failed"
+        }
+    }
+}
+
+@MainActor
+protocol PlumeListening: AnyObject {
+    /// Called on the main actor for each partial / final result or failure.
+    var onHeard: ((PlumeHeard) -> Void)? { get set }
+    /// Starts hearing. Throws `PlumeListenFailure` when it can't.
+    func start() async throws
+    /// The person stopped talking: finish the words heard so far (a `.final` follows, possibly empty).
+    func finish()
+    /// Drop everything at once (Esc Esc); no `.final` follows.
+    func cancel()
+}
+
+// MARK: - Tests
+
+/// Under tests: words come from `hear(_:)`; `start` never touches the microphone.
+@MainActor
+final class PlumeScriptedListener: PlumeListening {
+    var onHeard: ((PlumeHeard) -> Void)?
+    private(set) var isListening = false
+    private(set) var startCount = 0
+    private var latest = ""
+    /// Set to make the next `start` fail.
+    var nextStartFailure: PlumeListenFailure?
+
+    func start() async throws {
+        startCount += 1
+        if let failure = nextStartFailure {
+            nextStartFailure = nil
+            throw failure
+        }
+        latest = ""
+        isListening = true
+    }
+
+    /// The words so far, as the real recognizer reports them (each call is the whole utterance).
+    func hear(_ words: String) {
+        guard isListening else { return }
+        latest = words
+        onHeard?(.partial(words))
+    }
+
+    /// The tap block runs on the audio thread, so it is built outside the main actor: convert and hand over, nothing else.
+    nonisolated private static func installTap(on node: AVAudioInputNode, micFormat: AVAudioFormat, format: AVAudioFormat,
+                                               converter: AVAudioConverter,
+                                               continuation: AsyncStream<AnalyzerInput>.Continuation) {
+        node.installTap(onBus: 0, bufferSize: 2048, format: micFormat) { buffer, _ in
+            let ratio = format.sampleRate / micFormat.sampleRate
+            let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
+            guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
+            var fed = false
+            var error: NSError?
+            converter.convert(to: out, error: &error) { _, status in
+                if fed {
+                    status.pointee = .noDataNow
+                    return nil
+                }
+                fed = true
+                status.pointee = .haveData
+                return buffer
+            }
+            if error == nil, out.frameLength > 0 {
+                continuation.yield(AnalyzerInput(buffer: out, bufferStartTime: nil))
+            }
+        }
+    }
+
+    func finish() {
+        guard isListening else { return }
+        isListening = false
+        onHeard?(.final(latest))
+    }
+
+    func cancel() {
+        isListening = false
+        latest = ""
+    }
+}
+
+// MARK: - The microphone
+
+/// Apple's on-device recognizer on the default microphone.
+@MainActor
+final class PlumeSpeechListener: PlumeListening {
+    var onHeard: ((PlumeHeard) -> Void)?
+    private var engine: AVAudioEngine?
+    private var analyzer: SpeechAnalyzer?
+    private var input: AsyncStream<AnalyzerInput>.Continuation?
+    private var resultsTask: Task<Void, Never>?
+    /// Final text of earlier segments of this utterance (the recognizer finalizes in pieces).
+    private var settled = ""
+    /// The newest volatile text after `settled`.
+    private var volatile = ""
+    private var generation = 0
+
+    func start() async throws {
+        cancel()
+        generation += 1
+        let mine = generation
+        settled = ""
+        volatile = ""
+        guard await AVCaptureDevice.requestAccess(for: .audio) else { throw PlumeListenFailure.microphoneDenied }
+        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) else {
+            throw PlumeListenFailure.languageNotSupported
+        }
+        let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults],
+                                            attributeOptions: [])
+        do {
+            if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+                try await request.downloadAndInstall()
+            }
+        } catch {
+            throw PlumeListenFailure.notReady
+        }
+        guard mine == generation else { return }  // cancelled while preparing
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+            throw PlumeListenFailure.notReady
+        }
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        try? await analyzer.prepareToAnalyze(in: format)
+        let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
+        self.analyzer = analyzer
+        input = continuation
+        resultsTask = Task { @MainActor [weak self] in
+            do {
+                for try await result in transcriber.results {
+                    guard let self, mine == self.generation else { return }
+                    let text = String(result.text.characters)
+                    if result.isFinal {
+                        self.settled = Self.join(self.settled, text)
+                        self.volatile = ""
+                    } else {
+                        self.volatile = text
+                    }
+                    self.onHeard?(.partial(Self.join(self.settled, self.volatile)))
+                }
+                guard let self, mine == self.generation else { return }
+                self.onHeard?(.final(Self.join(self.settled, self.volatile)))
+            } catch {
+                guard let self, mine == self.generation else { return }
+                self.onHeard?(.failed(.failed(String(describing: type(of: error)))))
+            }
+        }
+        do {
+            try await analyzer.start(inputSequence: stream)
+            try startMicrophone(into: continuation, format: format)
+        } catch {
+            cancel()
+            throw (error as? PlumeListenFailure) ?? PlumeListenFailure.failed(String(describing: type(of: error)))
+        }
+    }
+
+    /// Taps the default input, converts each buffer to the recognizer's format and feeds it.
+    private func startMicrophone(into continuation: AsyncStream<AnalyzerInput>.Continuation, format: AVAudioFormat) throws {
+        let engine = AVAudioEngine()
+        let node = engine.inputNode
+        let micFormat = node.outputFormat(forBus: 0)
+        guard let converter = AVAudioConverter(from: micFormat, to: format) else {
+            throw PlumeListenFailure.failed("AVAudioConverter")
+        }
+        Self.installTap(on: node, micFormat: micFormat, format: format, converter: converter, continuation: continuation)
+        engine.prepare()
+        try engine.start()
+        self.engine = engine
+    }
+
+    func finish() {
+        stopMicrophone()
+        input?.finish()
+        input = nil
+        if let analyzer {
+            Task { try? await analyzer.finalizeAndFinishThroughEndOfInput() }
+        }
+        analyzer = nil
+    }
+
+    func cancel() {
+        generation += 1
+        stopMicrophone()
+        input?.finish()
+        input = nil
+        resultsTask?.cancel()
+        resultsTask = nil
+        if let analyzer {
+            Task { await analyzer.cancelAndFinishNow() }
+        }
+        analyzer = nil
+    }
+
+    private func stopMicrophone() {
+        guard let engine else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        self.engine = nil
+    }
+
+    private static func join(_ a: String, _ b: String) -> String {
+        let left = a.trimmingCharacters(in: .whitespaces)
+        let right = b.trimmingCharacters(in: .whitespaces)
+        if left.isEmpty { return right }
+        if right.isEmpty { return left }
+        return left + " " + right
+    }
+}

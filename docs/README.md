@@ -70,7 +70,8 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [Tidy Tabs](features/m16-tidy-tabs.md) ·
 [Summarise and Ask](features/m16-summarise-ask.md) ·
 [previews, Ask rows, History search](features/m16-previews-ask-history.md) ·
-[AI extras](features/m16-ai-extras.md)
+[AI extras](features/m16-ai-extras.md) ·
+[Plume voice control (experimental)](features/plume-voice.md)
 
 **Motion**
 [smooth sidebar collapse](features/smooth-sidebar-collapse.md) ·

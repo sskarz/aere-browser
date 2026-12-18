@@ -32,6 +32,8 @@ final class BrowserRootView: NSView {
     var downloadFlight: DownloadFlightView?
     /// Flights started (tests).
     var flightsStarted = 0
+    /// (Plume, 2026-12-18) The voice helper at the page card's bottom-left corner (hidden while Plume is off).
+    let plume = PlumeView()
     /// The find bar while it is open (⌘F).
     private(set) var findBar: FindBarView?
     /// (M16c) The Ask on Page answer card, under the find bar while it is open.
@@ -203,7 +205,7 @@ final class BrowserRootView: NSView {
         bezel.thickness = Self.bezelThickness
         bezel.theme = .paper
         floatingShadow.isHidden = true
-        [sidebar, container, floatingShadow, header, zoomIndicator, pageNotice, sharedSpaceOffer, resizeHandle, bezel, downloadTag].forEach(addSubview)
+        [sidebar, container, floatingShadow, header, zoomIndicator, pageNotice, sharedSpaceOffer, plume, resizeHandle, bezel, downloadTag].forEach(addSubview)
         agentPaneDivider.isHidden = true
         setAccessibilityValue(layoutDescription)
     }
@@ -876,6 +878,11 @@ final class BrowserRootView: NSView {
         let zoomSize = ZoomIndicatorView.size
         zoomIndicator.frame = NSRect(x: card.midX - zoomSize.width / 2, y: card.minY + 14, width: zoomSize.width,
                                      height: zoomSize.height)
+        if !plume.isHidden {
+            let plumeWidth = plume.preferredWidth(maxWidth: max(PlumeView.mascotSize, card.width - 32))
+            plume.frame = NSRect(x: card.minX + 14, y: card.maxY - PlumeView.height - 12, width: plumeWidth,
+                                 height: PlumeView.height)
+        }
         let noticeWidth = pageNotice.preferredWidth(maxWidth: max(120, card.width - 40))
         pageNotice.frame = NSRect(x: card.midX - noticeWidth / 2, y: card.maxY - PageNoticeView.height - 16,
                                   width: noticeWidth, height: PageNoticeView.height)

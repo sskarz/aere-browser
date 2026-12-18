@@ -1,0 +1,300 @@
+//
+//  PlumeController.swift
+//  Aere Browser
+//
+//  (Plume, 2026-12-18) Voice control for one browser window, step 1 of docs/features/plume-voice.md: Aere's own
+//  commands, Spaces, sites and searches, spoken. Experimental: Settings ▸ AI ▸ "Plume voice control", off by default,
+//  and only while "Use on-device AI" is on. Never in private windows.
+//
+//  How a turn goes:
+//    resting ──(hold ⌃⌥, or click Plume)──▶ listening (words write out as they come)
+//    listening ──(let go of ⌃⌥, or click again)──▶ thinking ──▶ done ("New Tab") | confused | failed ──▶ resting
+//    Esc at any point while Plume is busy stops everything; nothing runs.
+//  A hold shorter than `minimumHold` is a stray tap and ends quietly. Pressing any other key while ⌃⌥ is held means a
+//  ⌃⌥ shortcut, not talking: listening ends quietly and the key goes on as usual.
+//
+//  Plume acts only through things the person could do themselves: `BrowserShortcut`s (the same path as their keys),
+//  switching Space, opening a tab. Nothing final happens in step 1 (closing a tab is undone with ⇧⌘T).
+//
+
+import AppKit
+import Foundation
+
+/// What a window does for Plume (the window controller; a recorder in unit tests).
+@MainActor
+protocol PlumeActing: AnyObject {
+    var plumeSpaces: [(id: UUID, name: String)] { get }
+    var plumeIsPrivate: Bool { get }
+    func plumePerform(_ shortcut: BrowserShortcut) -> Bool
+    func plumeSwitchSpace(_ id: UUID)
+    func plumeOpen(_ url: URL)
+    func plumeShow(_ state: PlumeState)
+}
+
+/// What Plume is doing; the mascot draws it and its accessibility value is `code`.
+enum PlumeState: Equatable {
+    /// Plume is turned off (or this is a private window): nothing is shown.
+    case off
+    case resting
+    case listening(String)
+    case thinking(String)
+    case done(String)
+    /// Heard words, but no command in them.
+    case confused(String)
+    case failed(String)
+
+    var code: String {
+        switch self {
+        case .off: "off"
+        case .resting: "resting"
+        case .listening: "listening"
+        case .thinking: "thinking"
+        case .done: "done"
+        case .confused: "confused"
+        case .failed: "failed"
+        }
+    }
+
+    /// The line in Plume's bubble (empty when there is none).
+    var line: String {
+        switch self {
+        case .off, .resting: ""
+        case .listening(let words): words.isEmpty ? "Listening…" : words
+        case .thinking(let words): words
+        case .done(let line), .confused(let line), .failed(let line): line
+        }
+    }
+
+    var isBusy: Bool {
+        switch self {
+        case .listening, .thinking: true
+        default: false
+        }
+    }
+}
+
+@MainActor
+final class PlumeController {
+    weak var owner: PlumeActing?
+    let listener: PlumeListening
+    private(set) var state: PlumeState = .off
+    /// The last thing Plume understood (tests, the play-test log). Never logged with the words.
+    private(set) var lastIntent: PlumeIntent?
+    private(set) var turns = 0
+    /// Holds shorter than this are stray taps.
+    var minimumHold: TimeInterval = 0.25
+    /// How long to wait for the recognizer's final words after letting go before using the last partial ones.
+    var finalWait: TimeInterval = 2.0
+    /// How long a result stays in the bubble.
+    var resultLinger: TimeInterval = 2.5
+    private var heldSince: Date?
+    private var latestWords = ""
+    private var finalTimer: DispatchWorkItem?
+    private var restTimer: DispatchWorkItem?
+    private var startTask: Task<Void, Never>?
+    private var turnID = 0
+
+    private var settingsObserver: NSObjectProtocol?
+
+    init(listener: PlumeListening) {
+        self.listener = listener
+        listener.onHeard = { [weak self] heard in self?.heard(heard) }
+        settingsObserver = NotificationCenter.default.addObserver(forName: AereSettings.didChangeNotification, object: nil,
+                                                                  queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+
+    deinit {
+        MainActor.assumeIsolated {
+            if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
+            listener.cancel()
+        }
+    }
+
+    /// The real microphone, or the scripted listener under tests.
+    static func makeListener(isTesting: Bool) -> PlumeListening {
+        isTesting || AereLaunchOptions.current.isUITesting ? PlumeScriptedListener() : PlumeSpeechListener()
+    }
+
+    /// Plume's switch: "Use on-device AI" AND "Plume voice control", and not a private window.
+    var isEnabled: Bool {
+        guard let owner, !owner.plumeIsPrivate else { return false }
+        return AereSettings.shared.aiFeatureEnabled(.voiceControl)
+    }
+
+    /// Settings changed (or the window opened): show or hide Plume.
+    func refresh() {
+        if isEnabled {
+            if state == .off { set(.resting) }
+        } else if state != .off {
+            stopEverything()
+            set(.off)
+        }
+    }
+
+    // MARK: Input
+
+    /// Key events from `BrowserWindow.sendEvent`, before anything else. Returns true if Plume used the event.
+    func handle(_ event: NSEvent) -> Bool {
+        guard state != .off else { return false }
+        switch event.type {
+        case .flagsChanged:
+            let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            if flags == [.control, .option] {
+                if heldSince == nil, !state.isBusy {
+                    heldSince = Date()
+                    begin()
+                }
+            } else if let since = heldSince {
+                heldSince = nil
+                if Date().timeIntervalSince(since) < minimumHold { cancel(quietly: true) } else { end() }
+            }
+            return false
+        case .keyDown:
+            if event.keyCode == 53, state.isBusy {  // Esc
+                cancel(quietly: false)
+                return true
+            }
+            if heldSince != nil {
+                // A ⌃⌥ shortcut, not talking: stop listening quietly and let the key through.
+                heldSince = nil
+                cancel(quietly: true)
+            }
+            return false
+        default:
+            return false
+        }
+    }
+
+    /// A click on Plume: start listening, or stop and act.
+    func toggleFromClick() {
+        guard state != .off else { return }
+        if case .listening = state { end() } else if !state.isBusy { begin() }
+    }
+
+    // MARK: A turn
+
+    func begin() {
+        guard isEnabled else { return }
+        restTimer?.cancel()
+        turnID += 1
+        let mine = turnID
+        latestWords = ""
+        set(.listening(""))
+        startTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await self.listener.start()
+            } catch {
+                guard mine == self.turnID else { return }
+                let failure = (error as? PlumeListenFailure) ?? .failed(String(describing: type(of: error)))
+                self.heldSince = nil
+                self.finishTurn(.failed(failure.line))
+            }
+        }
+    }
+
+    /// The person stopped talking: finish the words and act on them.
+    func end() {
+        guard case .listening = state else { return }
+        set(.thinking(latestWords))
+        listener.finish()
+        let mine = turnID
+        let timer = DispatchWorkItem { [weak self] in
+            guard let self, mine == self.turnID, case .thinking = self.state else { return }
+            self.act(on: self.latestWords)
+        }
+        finalTimer = timer
+        DispatchQueue.main.asyncAfter(deadline: .now() + finalWait, execute: timer)
+    }
+
+    /// Esc, a stray tap, or a ⌃⌥ shortcut: nothing runs.
+    func cancel(quietly: Bool) {
+        guard state.isBusy else { return }
+        stopEverything()
+        if quietly { set(.resting) } else { finishTurn(.done("Stopped")) }
+    }
+
+    private func stopEverything() {
+        turnID += 1
+        heldSince = nil
+        startTask?.cancel()
+        startTask = nil
+        finalTimer?.cancel()
+        finalTimer = nil
+        listener.cancel()
+        latestWords = ""
+    }
+
+    private func heard(_ heard: PlumeHeard) {
+        switch heard {
+        case .partial(let words):
+            latestWords = words
+            if case .listening = state { set(.listening(words)) }
+            if case .thinking = state { set(.thinking(words)) }
+        case .final(let words):
+            if !words.isEmpty { latestWords = words }
+            if case .thinking = state { act(on: latestWords) }
+        case .failed(let failure):
+            guard state.isBusy else { return }
+            stopEverything()
+            finishTurn(.failed(failure.line))
+        }
+    }
+
+    /// Reads the words and does what they ask.
+    func act(on words: String) {
+        finalTimer?.cancel()
+        finalTimer = nil
+        turnID += 1
+        turns += 1
+        let trimmed = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let owner, !trimmed.isEmpty else {
+            finishTurn(.confused("I didn't hear anything"))
+            return
+        }
+        let intent = PlumeIntentParser.parse(trimmed, spaces: owner.plumeSpaces)
+        lastIntent = intent
+        switch intent {
+        case .command(let shortcut):
+            if owner.plumePerform(shortcut) {
+                finishTurn(.done(intent.doneLine))
+            } else {
+                finishTurn(.confused("I can't do “\(shortcut.title)” here"))
+            }
+        case .switchSpace(let id, _):
+            owner.plumeSwitchSpace(id)
+            finishTurn(.done(intent.doneLine))
+        case .open(let url):
+            owner.plumeOpen(url)
+            finishTurn(.done(intent.doneLine))
+        case .search(let query):
+            guard let url = AddressResolver.searchURL(for: query, template: AereSettings.shared.searchTemplate) else {
+                finishTurn(.confused("I couldn't search for that"))
+                return
+            }
+            owner.plumeOpen(url)
+            finishTurn(.done(intent.doneLine))
+        case .unknown:
+            finishTurn(.confused("I didn't catch a command in “\(trimmed)”"))
+        }
+    }
+
+    private func finishTurn(_ result: PlumeState) {
+        set(result)
+        restTimer?.cancel()
+        let timer = DispatchWorkItem { [weak self] in
+            guard let self, !self.state.isBusy, self.state != .off else { return }
+            self.set(self.isEnabled ? .resting : .off)
+        }
+        restTimer = timer
+        DispatchQueue.main.asyncAfter(deadline: .now() + resultLinger, execute: timer)
+    }
+
+    private func set(_ new: PlumeState) {
+        guard new != state else { return }
+        state = new
+        owner?.plumeShow(new)
+    }
+}

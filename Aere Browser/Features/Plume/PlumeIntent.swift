@@ -1,0 +1,196 @@
+//
+//  PlumeIntent.swift
+//  Aere Browser
+//
+//  (Plume, 2026-12-18) What a spoken sentence asks Aere to do, read without any model: Aere's own commands (the same
+//  `BrowserShortcut`s the keyboard and menus run), "switch to <Space>", "open <site>", "search for <words>", "tab 3".
+//  Pure (no window, no model), so the unit tier tests it (docs/features/plume-voice.md). Main-actor like
+//  `BrowserShortcut`, whose titles it reads.
+//
+//  Rules:
+//    • Words are lower-cased, punctuation dropped, polite openers and closers removed ("hey plume", "please",
+//      "can you", "for me", "thanks"), so "Could you open a new tab for me, please?" reads as "open a new tab".
+//    • Aere's commands are matched as whole sentences against `phrases` (after the filler words "the", "a", "this",
+//      "my" are dropped). A command never matches inside a longer sentence: "close the tab with my bank" is not
+//      "close tab".
+//    • "switch to X" / "go to X" / "open X" pick a Space whose name is X first, then a site.
+//    • A site: "github dot com" → github.com; a typed-looking address as is; one plain word (gmail, youtube) → that
+//      word's ".com"; anything longer is searched.
+//    • Anything else is `.unknown`, which the controller says plainly ("I didn't catch a command") and never guesses.
+//
+
+import Foundation
+
+enum PlumeIntent: Equatable {
+    /// One of Aere's own commands, run like its key.
+    case command(BrowserShortcut)
+    /// Switch to the Space with this id (matched by name).
+    case switchSpace(UUID, name: String)
+    /// Open this address in a new tab.
+    case open(URL)
+    /// Search the web for these words in a new tab.
+    case search(String)
+    /// Nothing Plume knows how to do (the words, cleaned).
+    case unknown(String)
+
+    /// A short line for Plume's bubble once it acted (and for tests).
+    var doneLine: String {
+        switch self {
+        case .command(let shortcut): shortcut.title
+        case .switchSpace(_, let name): "Switched to \(name)"
+        case .open(let url): "Opening \(url.host() ?? url.absoluteString)"
+        case .search(let words): "Searching for \(words)"
+        case .unknown: "I didn't catch a command"
+        }
+    }
+
+    /// A stable word for accessibility values, logs and tests (never the user's words).
+    var code: String {
+        switch self {
+        case .command(let shortcut): "command.\(shortcut.id)"
+        case .switchSpace: "space"
+        case .open: "open"
+        case .search: "search"
+        case .unknown: "unknown"
+        }
+    }
+}
+
+enum PlumeIntentParser {
+    /// Spoken sentences for Aere's commands, after `normalize` and dropping the filler words. Several per command.
+    static let phrases: [(words: [String], shortcut: BrowserShortcut)] = [
+        (["new tab", "open new tab", "open tab", "make new tab"], .newTab),
+        (["new window", "open new window"], .newWindow),
+        (["new private window", "open private window", "private window", "new incognito window"], .newIncognitoWindow),
+        (["new note", "make note", "take note"], .newNote),
+        (["close tab", "close it"], .closeTab),
+        (["close window"], .closeWindow),
+        (["reopen tab", "reopen closed tab", "undo close tab", "bring back tab", "reopen last tab"], .reopenClosedTab),
+        (["next tab", "go to next tab"], .nextTab),
+        (["previous tab", "go to previous tab"], .previousTab),
+        (["last tab", "go to last tab"], .selectTab(9)),
+        (["duplicate tab"], .duplicateTab),
+        (["go back", "back", "back page", "previous page"], .back),
+        (["go forward", "forward", "next page"], .forward),
+        (["reload", "refresh", "reload page", "refresh page"], .reload),
+        (["stop", "stop loading"], .stop),
+        (["copy link", "copy url", "copy address", "copy page link"], .copyURL),
+        (["find", "find on page", "search page"], .find),
+        (["zoom in", "make it bigger", "bigger"], .zoomIn),
+        (["zoom out", "make it smaller", "smaller"], .zoomOut),
+        (["actual size", "reset zoom", "normal size"], .zoomReset),
+        (["reader", "reader mode", "reader view", "open reader"], .reader),
+        (["print", "print page"], .print),
+        (["save page", "save page as"], .savePageAs),
+        (["summarise page", "summarize page", "summarise", "summarize", "sum up page"], .summarisePage),
+        (["show history", "open history", "history"], .showHistory),
+        (["show library", "open library", "library", "show downloads", "open downloads", "downloads"], .showLibrary),
+        (["toggle sidebar", "hide sidebar", "show sidebar"], .toggleSidebar),
+        (["split view", "add split view", "split screen", "split"], .addSplitPane),
+        (["close split view", "remove split view", "unsplit"], .removeSplitPane),
+        (["group tabs", "tidy tabs", "group today tabs", "organise tabs", "organize tabs"], .tidyTabs),
+        (["capture", "take screenshot", "screenshot", "capture region"], .captureRegion),
+        (["agent", "open agent", "agent pane", "show agent", "open agent pane"], .toggleAgentPane),
+        (["recent tabs", "show recent tabs"], .recentTabs),
+    ]
+
+    private static let fillers: Set<String> = ["the", "a", "an", "this", "that", "my", "current", "page's"]
+    private static let openers = ["hey plume", "plume", "okay", "ok", "please", "could you", "can you", "would you",
+                                  "will you", "i want to", "i'd like to", "id like to", "let's", "lets", "go ahead and"]
+    private static let closers = ["please", "for me", "thanks", "thank you", "now"]
+    private static let numberWords = ["one": 1, "first": 1, "two": 2, "second": 2, "three": 3, "third": 3, "four": 4,
+                                      "fourth": 4, "five": 5, "fifth": 5, "six": 6, "sixth": 6, "seven": 7,
+                                      "seventh": 7, "eight": 8, "eighth": 8, "nine": 9, "ninth": 9]
+
+    /// Lower-case words with punctuation gone and the polite openers / closers removed.
+    static func normalize(_ text: String) -> String {
+        let lowered = text.lowercased().replacingOccurrences(of: "’", with: "'")
+        let kept = lowered.unicodeScalars.map { scalar -> Character in
+            CharacterSet.alphanumerics.contains(scalar) || scalar == "'" || scalar == "." || scalar == "-" ? Character(scalar) : " "
+        }
+        var words = String(kept).split(separator: " ").map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
+            .filter { !$0.isEmpty }
+        var changed = true
+        while changed, !words.isEmpty {
+            changed = false
+            for opener in openers {
+                let parts = opener.split(separator: " ").map(String.init)
+                if words.count > parts.count, Array(words.prefix(parts.count)) == parts {
+                    words.removeFirst(parts.count)
+                    changed = true
+                }
+            }
+            for closer in closers {
+                let parts = closer.split(separator: " ").map(String.init)
+                if words.count > parts.count, Array(words.suffix(parts.count)) == parts {
+                    words.removeLast(parts.count)
+                    changed = true
+                }
+            }
+        }
+        return words.joined(separator: " ")
+    }
+
+    /// The sentence without filler words, for matching whole commands.
+    static func core(_ normalized: String) -> String {
+        normalized.split(separator: " ").map(String.init).filter { !fillers.contains($0) }.joined(separator: " ")
+    }
+
+    /// What `text` asks for. `spaces` are this window's Spaces (id, name), searched by name.
+    static func parse(_ text: String, spaces: [(id: UUID, name: String)] = []) -> PlumeIntent {
+        let normalized = normalize(text)
+        guard !normalized.isEmpty else { return .unknown("") }
+        let core = core(normalized)
+        for entry in phrases where entry.words.contains(core) {
+            return .command(entry.shortcut)
+        }
+        if let n = tabNumber(core) { return .command(.selectTab(n)) }
+        let words = normalized.split(separator: " ").map(String.init)
+        // "search for X", "search X", "google X", "look up X"
+        for lead in [["search", "for"], ["search", "the", "web", "for"], ["search"], ["google"], ["look", "up"]]
+        where words.count > lead.count && Array(words.prefix(lead.count)) == lead {
+            let query = words.dropFirst(lead.count).joined(separator: " ")
+            return .search(query)
+        }
+        // "switch to X", "go to X", "open X", "take me to X", "show X"
+        for lead in [["switch", "to"], ["go", "to"], ["take", "me", "to"], ["open", "up"], ["open"], ["show", "me"],
+                     ["visit"]]
+        where words.count > lead.count && Array(words.prefix(lead.count)) == lead {
+            var target = Array(words.dropFirst(lead.count))
+            if target.first == "the" || target.first == "my" { target.removeFirst() }
+            if target.last == "space", target.count > 1 { target.removeLast() }
+            guard !target.isEmpty else { break }
+            let name = target.joined(separator: " ")
+            if let space = spaces.first(where: { normalize($0.name) == name }) {
+                return .switchSpace(space.id, name: space.name)
+            }
+            if let url = siteURL(target) { return .open(url) }
+            return .search(name)
+        }
+        return .unknown(normalized)
+    }
+
+    /// "tab 3", "go to tab three", "third tab" ("last tab" is a phrase above; tab 9 is the last tab, like ⌘9).
+    static func tabNumber(_ core: String) -> Int? {
+        var words = core.split(separator: " ").map(String.init)
+        if words.first == "go", words.dropFirst().first == "to" { words.removeFirst(2) }
+        if words.first == "switch", words.dropFirst().first == "to" { words.removeFirst(2) }
+        func number(_ word: String) -> Int? { Int(word) ?? numberWords[word] }
+        if words.count == 2, words[0] == "tab", let n = number(words[1]), (1...9).contains(n) { return n }
+        if words.count == 2, words[1] == "tab", let n = number(words[0]), (1...9).contains(n) { return n }
+        return nil
+    }
+
+    /// The address spoken words name, or nil when they should be searched.
+    static func siteURL(_ words: [String]) -> URL? {
+        // "github dot com", "news dot ycombinator dot com"
+        let joined = words.joined(separator: " ").replacingOccurrences(of: " dot ", with: ".")
+        if !joined.contains(" "), joined.contains("."), let url = AddressResolver.url(from: joined) { return url }
+        // One plain word: its .com (gmail → gmail.com, which sends you on to the right place).
+        if words.count == 1, let word = words.first, word.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }),
+           word.count >= 2 {
+            return URL(string: "https://\(word).com")
+        }
+        return nil
+    }
+}

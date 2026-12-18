@@ -33,6 +33,7 @@ final class AISettingsPageView: NSView, AereSettingsPage, NSTextFieldDelegate {
             ("When you ask", [.tidyTabs, .tidyTitles, .summarise, .askPage, .linkPreview, .askTabsHistory]),
             ("History", [.historySearch, .historyPageText]),
             ("Automatically · only when plugged in or above 50 % battery", [.tidyTitlesAutomatic, .tidyDownloads, .spaceSuggest]),
+            ("Experimental", [.voiceControl]),
         ]
         let placed = Set(groups.flatMap(\.features))
         let rest = AIFeature.allCases.filter { !placed.contains($0) }
@@ -145,6 +146,7 @@ final class AISettingsPageView: NSView, AereSettingsPage, NSTextFieldDelegate {
         case .tidyTitlesAutomatic: ("Shorten new titles", "Shortens the titles of new pages as they load.")
         case .tidyDownloads: ("Name downloads", "Renames finished downloads readably; Undo keeps the original.")
         case .spaceSuggest: ("Suggest a Space", "Offers to move a new tab to a Space it fits better.")
+        case .voiceControl: ("Plume voice control", "Hold ⌃⌥ and say a command: “new tab”, “switch to Work”, “open github.com”. Speech stays on this Mac.")
         }
     }
 
