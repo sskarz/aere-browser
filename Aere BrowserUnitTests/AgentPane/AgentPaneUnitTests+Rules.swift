@@ -87,6 +87,16 @@ extension AgentPaneUnitTests {
             XCTAssertTrue(role.contains("First read the aere-projects skill."), role)
         }
         XCTAssertFalse(ProjectMCPTools.coordinatorRole.contains("its steps depend on each other in order"), "no way out of delegating")
+        // (Sanskar's pick, Codex project chats only) Codex's own role note: short, fixed, and only for a project chat.
+        XCTAssertTrue(ProjectMCPTools.coordinatorNote.contains("start_thread"))
+        XCTAssertTrue(ProjectMCPTools.threadNote.contains("report"))
+        for note in [ProjectMCPTools.coordinatorNote, ProjectMCPTools.threadNote] {
+            XCTAssertTrue(note.contains("read the aere-projects skill"), note)
+            XCTAssertLessThan(note.utf8.count, 320, "two sentences, not a second copy of the role")
+        }
+        for kind in AgentPaneAgentKind.allCases {
+            XCTAssertNil(ProjectMCPTools.roleNote(for: nil, kind: kind), "no note outside a project")
+        }
         // (Agents redesign PR 4) Copilot CLI reads ~/.copilot/skills.
         XCTAssertEqual(ProjectSkill.install(for: .copilot, home: home), home.appendingPathComponent(".copilot/skills/aere-projects/SKILL.md").path)
         XCTAssertNotNil(ProjectSkill.install(for: .antigravity, home: home))

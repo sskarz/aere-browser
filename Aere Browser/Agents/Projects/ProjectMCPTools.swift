@@ -116,6 +116,23 @@ enum ProjectMCPTools {
         + "you one piece of the work. First read the aere-projects skill. Do your piece, and call report when you finish, "
         + "get blocked or need the person's decision (with done: true once nothing is left for you). " + memoryRole
 
+    /// (2026-12-17, Sanskar's pick on the card "Let Aere give Codex its coordinator role as a short instruction?":
+    /// "Yes, Codex project chats only") The one exception to "no injected prompts": Codex reads Aere's MCP notes but
+    /// never acted on them (0 of 21 probe runs; see `AgentChatSessionOptions.roleNote`), so a Codex project chat also gets
+    /// this fixed two-sentence note as its developer instructions. Nil for every other agent, outside a project and for the
+    /// background tidy. Fixed text, nothing the person or a page wrote.
+    static func roleNote(for id: AgentSessionID?, kind: AgentPaneAgentKind) -> String? {
+        guard kind == .codex, !ProjectMemoryTidy.isTidy(id), let id, let chat = ProjectSpaces.chat(withSession: id),
+              chat.projectSpaceID != nil else { return nil }
+        return chat.isCoordinator ? coordinatorNote : threadNote
+    }
+
+    static let coordinatorNote = "You are the coordinator of an Aere project: read the aere-projects skill, and don't do "
+        + "the work yourself. Hand each request to threads with Aere's start_thread tool (one per independent part, all in "
+        + "the same turn), then combine their reports; do only a quick answer, one lookup or one small edit yourself."
+    static let threadNote = "You are a thread of an Aere project: read the aere-projects skill and do the piece of work "
+        + "you were given. Call Aere's report tool when you finish, get blocked or need the person's decision."
+
     static func handles(_ name: String) -> Bool {
         coordinatorTools.contains(name) || threadTools.contains(name) || name == askTool || name == ProjectMemoryTool.name
             || ProjectMemoryTidy.chatTools.contains(name)

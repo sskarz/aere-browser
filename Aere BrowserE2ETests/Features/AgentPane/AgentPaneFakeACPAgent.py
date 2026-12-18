@@ -140,6 +140,9 @@ CLAUDE_BACKGROUND = "--claude-background" in args
 ACCOUNT_FILE = arg_value("--account-file")
 LOGIN_MODE = arg_value("--login") or "browser"
 USAGE = "--usage" in args
+# codex: the person's own developer_instructions that config/read returns; --no-config-read answers it as unknown.
+DEV_INSTRUCTIONS = arg_value("--dev-instructions")
+NO_CONFIG_READ = "--no-config-read" in args
 FAKE_AUTH_QUERY = ("response_type=code&client_id=app_fakeCodexClient&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"
                    "&scope=openid+profile+email+offline_access&code_challenge=fakeChallenge-123_abc&code_challenge_method=S256"
                    "&id_token_add_organizations=true&codex_cli_simplified_flow=true&state=fakeState-XYZ_789&originator=codex_cli_rs")
@@ -1070,6 +1073,10 @@ def codex_main():
         elif method == "account/logout":
             cx_write_account(None)
             send({"id": msg["id"], "result": {}})
+        elif method == "config/read" and not NO_CONFIG_READ:
+            state["config_read"] = msg.get("params") or {}
+            send({"id": msg["id"], "result": {"config": {"model": THREAD_MODEL, "developer_instructions": DEV_INSTRUCTIONS},
+                                              "origins": {}}})
         elif method == "thread/start":
             params = msg["params"]
             state["thread_params"] = params
