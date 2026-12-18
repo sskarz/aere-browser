@@ -58,7 +58,10 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
     override func menu(for event: NSEvent) -> NSMenu? { itemMenu?() }
     var item: AgentPaneMenuItem {
         didSet {
-            measuredWidth = nil
+            // (Review) Only what `wordsWidth` reads clears the memo: a row reused while the person types keeps it.
+            if oldValue.kind != item.kind || oldValue.title != item.title || oldValue.detail != item.detail
+                || oldValue.shortcut != item.shortcut || (oldValue.logo == nil) != (item.logo == nil)
+                || oldValue.value != item.value { measuredWidth = nil }
             isEnabled = item.isEnabled
             if item.kind == .choice || item.kind == .toggle { setAccessibilityValue(item.isOn ? "on" : "off") }
             if item.kind == .meter { setAccessibilityValue(item.value) }

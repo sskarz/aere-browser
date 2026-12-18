@@ -238,7 +238,7 @@ final class AgentPaneAttachmentStore {
     }
 
     /// (Review) What the chat says when files couldn't go back into the box. Nil when none were left out.
-    nonisolated static func leftOutNotice(_ files: [AgentPaneAttachment]) -> String? {
+    static func leftOutNotice(_ files: [AgentPaneAttachment]) -> String? {
         guard !files.isEmpty else { return nil }
         let names = files.map(\.name).joined(separator: ", ")
         return files.count == 1
