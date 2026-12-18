@@ -80,7 +80,8 @@ final class FirstInkUnitTests: AereUnitTestCase {
         func plays(_ args: [String], shown: Bool = false, signIn: Bool = false, reduceMotion: Bool = false) -> Bool {
             let options = AereLaunchOptions.parse(arguments: ["Aere"] + args, environment: [:], createDirectories: false)
             return FirstInkController.shouldPlay(options: options, arguments: ["Aere"] + args, alreadyShown: shown,
-                                                 launchedForSignIn: signIn, reduceMotion: reduceMotion)
+                                                 launchedForSignIn: signIn, reduceMotion: reduceMotion,
+                                                 underTests: false)  // the unit host itself is an XCTest host
         }
         XCTAssertTrue(plays([]), "a real first launch plays it")
         XCTAssertFalse(plays([], shown: true), "never twice")

@@ -244,10 +244,10 @@ final class FirstInkController {
     /// `--show-onboarding` launch plays it only with `--first-ink` (play-tests); `--no-first-ink` always wins.
     static func shouldPlay(options: AereLaunchOptions, arguments: [String] = ProcessInfo.processInfo.arguments,
                            alreadyShown: Bool = false, launchedForSignIn: Bool = false,
-                           reduceMotion: Bool = AereTheme.reduceMotion) -> Bool {
+                           reduceMotion: Bool? = nil, underTests: Bool? = nil) -> Bool {
         if arguments.contains("--no-first-ink") { return false }
-        if options.isXCTestHost || options.isUITesting || options.isNonIntrusiveTesting { return false }
-        if reduceMotion || NSScreen.screens.isEmpty { return false }
+        if underTests ?? (options.isXCTestHost || options.isUITesting || options.isNonIntrusiveTesting) { return false }
+        if (reduceMotion ?? AereTheme.reduceMotion) || NSScreen.screens.isEmpty { return false }
         if arguments.contains("--first-ink") { return true }
         if options.showOnboarding || alreadyShown || launchedForSignIn { return false }
         return true
