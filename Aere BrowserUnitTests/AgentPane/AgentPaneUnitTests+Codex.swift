@@ -200,8 +200,9 @@ extension AgentPaneUnitTests {
         let note = "You are the coordinator of an Aere project."
         let both = try await developerInstructions(["--dev-instructions", "Answer in French."], note: note)
         XCTAssertEqual(both as? String, note + "\n\nAnswer in French.", "the person's own instructions stay, after the note")
-        let resumed = try await developerInstructions(["--dev-instructions", "Answer in French."], note: note, resume: true)
-        XCTAssertEqual(resumed as? String, note + "\n\nAnswer in French.", "a reopened chat gets the note too")
+        // Another rule and no replayed turns, so only the resume's own params can match.
+        let resumed = try await developerInstructions(["--no-turns", "--dev-instructions", "Answer in German."], note: note, resume: true)
+        XCTAssertEqual(resumed as? String, note + "\n\nAnswer in German.", "a reopened chat gets the note too")
         let alone = try await developerInstructions([], note: note)
         XCTAssertEqual(alone as? String, note)
         let unreadable = try await developerInstructions(["--no-config-read", "--dev-instructions", "Answer in French."], note: note)

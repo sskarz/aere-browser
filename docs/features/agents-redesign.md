@@ -587,6 +587,7 @@ Cards are entries that the person sees; none of them is sent to the agent.
   replace the person's own `developer_instructions`, so Aere reads them with `config/read` for the folder and sends
   the note followed by theirs, word for word; if the config can't be read, no note is sent. Delegated 3 of 3 with it.
   Every other agent keeps the no-injected-prompts rule; the background memory tidy gets no note (bugs-and-lessons 2327).
+  Codex through the `codex-acp` adapter (when installed) has no such field and gets no note.
 - **Guardrails on agents messaging each other:**
   - At most 3 messages a minute from one sender.
   - An exact repeat is dropped.

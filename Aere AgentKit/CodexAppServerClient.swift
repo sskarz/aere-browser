@@ -348,6 +348,9 @@ public actor CodexAppServerClient: AgentChatClient {
         if let folder { params["cwd"] = folder.path }
         if let note = options.roleNote, let instructions = await developerInstructions(adding: note, cwd: folder?.path) {
             params["developerInstructions"] = instructions
+            // The config read was a wait: check again that nothing closed or took this chat meanwhile.
+            guard !closed else { throw AgentChatError.notReady("The agent hasn't started yet.") }
+            guard threadID == nil else { throw AgentChatError.protocolError("This chat already has a thread.") }
         }
         // Notifications for the thread (an unfinished item's `item/started`) may come before the answer.
         threadID = id
