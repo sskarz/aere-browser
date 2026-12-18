@@ -16,7 +16,8 @@ extension PerformanceE2ETests {
     }
 
     private func openWebKitTab(_ path: String, secondary: Bool = false) async throws -> WebKitTab {
-        try XCTUnwrap(try await openTabAndWait(fixtureURL(path, secondary: secondary)) as? WebKitTab)
+        let tab = try await openTabAndWait(fixtureURL(path, secondary: secondary))
+        return try XCTUnwrap(tab as? WebKitTab)
     }
 
     private func kept(_ tab: BrowserTabHandle) -> [TabSleepLog.Reason] {
