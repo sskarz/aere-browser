@@ -440,7 +440,7 @@ app-server schema and `codex-rs/tui/src/slash_command.rs`; the terminals' own co
 | /review [text] | sent | `review/start` inline (uncommitted changes, or custom instructions) | sent (followed, see below) | — | its turn; Codex: a "Review: …" row and the answer |
 | /init, /goal, /loop, /schedule, /plan… (the agent's own) | sent | /goal: `thread/goal/get|set|clear` (+ pause, resume); /init: canned prompt, not listed | init, goal, automation sent | goal, schedule, plan… sent | as the agent's |
 | /mcp [verbose \| login <server>] | sent (adapter's) | `mcpServerStatus/list`; a server that needs it gets a Sign in link (`mcpServer/oauth/login`, "Signed in to X." on `mcpServer/oauthLogin/completed`) | terminal (/mcps): Settings | sent? no: terminal | Codex: the list as its answer |
-| /status | Aere (one line: model, permissions, folder, context) | the client's status (model, effort, permissions, folder, account, context, limits, thread) | Aere | — | |
+| /status | Aere (one line: model, permissions, folder, context) | the client's status (model, effort, permissions, folder, account, context, limits, thread) | Aere | Aere (its terminal has none; sent, it reached the model) | |
 | /fork (/branch) | terminal | `thread/fork`, opened as a chat of its own ("Fork of …") | terminal | terminal | Codex only |
 | /skills | terminal (the "/" menu lists them) | the skills, as its answer | terminal | terminal | |
 | /clear (/reset, /new), /new | Aere: new chat here | Aere: /new, /clear | Aere: /new, /clear | Aere: /clear (/new) | a new chat with the same agent in the same folder; a project's: + New thread |
@@ -459,7 +459,7 @@ app-server schema and `codex-rs/tui/src/slash_command.rs`; the terminals' own co
 | /undo, /redo, /rewind | terminal | terminal (`thread/revert` exists; not wired) | terminal: undo is OpenCode's HTTP API only, not ACP | terminal | not listed |
 | /export, /btw, /cd, /agents, /hooks, /memory, /config, /settings, /doctor, /theme, /vim, /keymap, /statusline, /title, /ide, /voice, /terminal-setup… | terminal | terminal | terminal | terminal | not listed |
 
-Copilot gets /clear, /copy, /help and /exit. The table lives in code as `AgentPaneAereCommand.entries(for:)` and
+Copilot gets /clear, /status, /copy, /help and /exit. The table lives in code as `AgentPaneAereCommand.entries(for:)` and
 `CodexAppServerClient.builtinCommands`.
 
 **Skills added while a chat runs.** Checked per agent with a skill made mid-chat, then "/name" in the same chat:
@@ -491,6 +491,20 @@ Tests: `AgentPaneUnitTests` (`AgentPaneTerminalCommandsUnitTests.swift`: Codex's
 with sign-in, /status, /goal, /fork against the fake `--codex`; OpenCode's follow against the fake `--opencode`; the
 table; the skill watch), `AgentPaneE2ETests+TerminalCommands` (Aere's controls with real keys, the "In Aere" heading,
 the agent winning a clash, Codex /fork, a new skill in the menu). Pictures: `docs/playtest/pr-agent-commands-2/`.
+
+What the play-test changed (real Claude Code, Codex 0.178, OpenCode 2.6.1, Antigravity; a chat, a coordinator, a
+thread):
+- Codex /fork: Codex opens a thread in one process at a time, and the process that forked keeps the copy loaded
+  (`thread/unsubscribe` doesn't let go: "already has an active writer"). The chat rests once the turn ends (it wakes as
+  itself), and the copy opens when its process has ended.
+- Codex /goal: an active goal makes Codex start turns of its own (`turn/started` with no prompt). They come as the agent
+  working outside a prompt (`.background(inTurn:)`), each answering in a reply of its own, and end none of ours.
+- OpenCode: a run that fails says OpenCode's own words (`error.message` of the `idle` message: "Free usage limit
+  reached. …"), and a command whose turn ended in a problem gets no "OpenCode ran /x." line.
+- Antigravity and Copilot get Aere's /status: their terminals have none, and sent, it reached the model as a message.
+- The skill watch never covers the home folder or "/": a skill folder whose agent folder isn't there yet (`~/.agents`)
+  is left out until the next chat. (Watching home covers ~/Documents, which macOS guards.) Test projects live in /tmp:
+  an agent started in ~/Documents waits on macOS's privacy prompt and the chat times out.
 
 ## Session history and resume (2026-12-12)
 

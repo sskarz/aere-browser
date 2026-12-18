@@ -447,11 +447,14 @@ public actor ACPClient: AgentChatClient {
             if let messages = await AgentOpenCodeFollow.messages(program: launch.executable, environment: launch.environment,
                                                                 folder: launch.workingDirectory, session: sessionID) {
                 failures = 0
-                let step = AgentOpenCodeFollow.events(from: messages, since: since, seen: &seen)
+                let step = AgentOpenCodeFollow.run(from: messages, since: since, seen: &seen)
                 for event in step.events { continuation.yield(event) }
                 if let outcome = step.outcome {
                     if outcome == "interrupted" || followStopped { return .cancelled }
-                    if outcome != "succeeded" { continuation.yield(.failed("OpenCode couldn't finish the command (\(AgentChatText.line(outcome))).")) }
+                    if outcome != "succeeded" {
+                        let said = step.error.map { AgentChatText.line($0) } ?? "OpenCode couldn't finish the command (\(AgentChatText.line(outcome)))."
+                        continuation.yield(.failed(said))
+                    }
                     return .endTurn
                 }
             } else {

@@ -106,6 +106,16 @@ extension AgentPaneE2ETests {
         try await paneSend("Hello", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
         let first = try XCTUnwrap(panes.chat)
+        // A turn Codex starts on its own (an active /goal) answers in a reply of its own, not inside the last one.
+        let replies = first.entries.filter { if case .agent = $0.kind { true } else { false } }.count
+        client.emitForTests(.background(tasks: 0, inTurn: true))
+        client.emitForTests(.messageChunk("Working on the goal."))
+        client.emitForTests(.background(tasks: 0, inTurn: false))
+        let separate = await waitUntil(timeout: 3) {
+            first.entries.filter { if case .agent = $0.kind { true } else { false } }.count == replies + 1
+        }
+        XCTAssertTrue(separate, paneTranscriptText(controller))
+        XCTAssertTrue(paneTranscriptText(controller).hasSuffix("A: Working on the goal."), paneTranscriptText(controller))
         first.rename("Plan")
         // What CodexAppServerClient sends after `thread/fork`.
         client.emitForTests(.forkedSession("fake-claude-new-fork1"))
@@ -114,6 +124,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(rig.launcher.clients.last?.loaded, ["fake-claude-new-fork1"], "the copy is reopened")
         XCTAssertEqual(panes.chat?.title, "Fork of Plan")
         XCTAssertTrue(panes.chats.contains { $0 === first })
+        // Codex opens a thread in one process at a time: the first chat let its agent go (it wakes when used again).
+        XCTAssertEqual(first.phase, .resting)
     }
 
     func testASkillAddedWhileTheChatRunsShowsInTheMenu() async throws {

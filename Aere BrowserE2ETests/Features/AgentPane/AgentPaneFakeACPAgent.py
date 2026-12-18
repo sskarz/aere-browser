@@ -484,7 +484,11 @@ def opencode_command_run(session, text):
     write()
     time.sleep(0.3)
     answer["content"][1]["text"] = "The README has one typo: teh."
-    messages.append({"id": "i1", "type": "idle", "outcome": "error" if "fail" in text else "succeeded", "time": {"created": now()}})
+    idle = {"id": "i1", "type": "idle", "outcome": "error" if "fail" in text else "succeeded", "time": {"created": now()}}
+    if "limit" in text:
+        idle["outcome"] = "failed"
+        idle["error"] = {"type": "provider.free-limit", "message": "Free usage limit reached. Switch models.", "status": 429}
+    messages.append(idle)
     write()
 
 
@@ -1168,6 +1172,12 @@ def codex_main():
                 goal["status"] = params["status"]
             state["goal"] = goal
             send({"id": msg["id"], "result": {"goal": goal}})
+            if "keep working" in (params.get("objective") or ""):
+                # Like codex: an active goal starts turns of its own.
+                thread = state["thread"]
+                cx_notify("turn/started", {"threadId": thread, "turn": {"id": "goal-turn", "status": "inProgress", "items": []}})
+                cx_notify("item/agentMessage/delta", {"threadId": thread, "turnId": "goal-turn", "itemId": "g1", "delta": "Working on the goal."})
+                cx_notify("turn/completed", {"threadId": thread, "turn": {"id": "goal-turn", "status": "completed", "items": []}})
         elif method == "thread/goal/clear":
             state["goal"] = None
             send({"id": msg["id"], "result": {"cleared": True}})

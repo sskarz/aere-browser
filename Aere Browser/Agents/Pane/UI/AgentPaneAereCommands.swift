@@ -111,12 +111,14 @@ enum AgentPaneAereCommand: Equatable {
                 Entry(name: "effort", aliases: ["thinking"], description: "Choose how hard the model thinks", action: .options),
                 Entry(name: "permissions", description: "Choose what Antigravity may do", action: .permissions),
                 Entry(name: "usage", aliases: ["quota"], description: "Show your quota", action: .usage),
+                // (Play-test) Its terminal has none; sent, it reached the model as a message.
+                status,
                 copy,
                 Entry(name: "logout", description: "Sign out (Settings ▸ AI Agents)", action: .accounts),
                 help, exit,
             ]
         case .copilot:
-            return [clear, copy, help, exit]
+            return [clear, status, copy, help, exit]
         }
     }
 

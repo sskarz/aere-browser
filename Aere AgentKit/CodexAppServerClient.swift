@@ -113,8 +113,14 @@ public actor CodexAppServerClient: AgentChatClient {
         var cancelRequested = false
         var finished: (status: String, message: String?)?
         var waiter: CheckedContinuation<(status: String, message: String?), Never>?
+        /// (PR 2) A turn this client started (`turn/start`, `review/start`, `thread/compact/start`): one whose id comes
+        /// only with `turn/started` is this one. A built-in Aere answers itself starts none.
+        var startsTurn = false
     }
     private var activeTurn: Turn?
+    /// (PR 2) A turn Codex started on its own (working toward a `/goal`): its events show as the agent working
+    /// outside a prompt (`.background`), its text as a reply of its own.
+    private var ownTurnID: String?
 
     /// (PR 2, agent commands) The thread's skills (`skills/list`), as commands.
     private struct Skill { var name: String; var description: String; var path: String }
@@ -564,6 +570,7 @@ public actor CodexAppServerClient: AgentChatClient {
     /// Starts a turn with `method` (`turn/start`, `review/start`, `thread/compact/start`) and waits for its end. A
     /// compaction's answer has no turn: its id comes with `turn/started`.
     private func awaitTurn(_ turn: Turn, threadID: String, starting method: String, _ params: [String: Any]) async throws -> AgentChatStopReason {
+        turn.startsTurn = true
         let answer: AgentJSON?
         do {
             answer = try await call(method, params, timeout: nil)
@@ -653,6 +660,8 @@ public actor CodexAppServerClient: AgentChatClient {
             guard let id = ((forked?["thread"] as? [String: Any])?["id"] as? String), !id.isEmpty else {
                 throw AgentChatError.protocolError("Codex didn't fork the chat.")
             }
+            // The copy opens in a chat of its own; the pane lets this process go first, since Codex opens a thread in
+            // one process at a time.
             continuation.yield(.forkedSession(id))
             return answer("Copied this chat into a new one.")
         default:  // skills
@@ -905,8 +914,14 @@ public actor CodexAppServerClient: AgentChatClient {
             }
         case "turn/started":
             // (PR 2) A compaction's turn: its id only comes here. A review's inner turn names the review's as its root.
-            guard let active = activeTurn, active.id == nil, let turn = params["turn"] as? [String: Any] else { return }
-            active.id = (turn["rootTurnId"] as? String) ?? (turn["id"] as? String)
+            guard let turn = params["turn"] as? [String: Any], let id = turn["id"] as? String else { return }
+            let root = (turn["rootTurnId"] as? String) ?? id
+            if let active = activeTurn, active.startsTurn {
+                if active.id == nil { active.id = root }
+                if active.id == root { return }
+            }
+            ownTurnID = id
+            continuation.yield(.background(tasks: 0, inTurn: true))
         case "skills/changed":
             Task { await self.refreshCommands(reload: true) }
         case "mcpServer/oauthLogin/completed":
@@ -960,7 +975,12 @@ public actor CodexAppServerClient: AgentChatClient {
             let status = (turn["status"] as? String) ?? "completed"
             let message = (turn["error"] as? [String: Any])?["message"] as? String
             let done = (status: status, message: message)
-            guard let active = activeTurn else { return }
+            if let own = ownTurnID, (turn["id"] as? String) == own {
+                ownTurnID = nil
+                continuation.yield(.background(tasks: 0, inTurn: false))
+                return
+            }
+            guard let active = activeTurn, active.startsTurn else { return }
             if let id = active.id, let completed = turn["id"] as? String, id != completed, (turn["rootTurnId"] as? String) != id { return }
             active.finished = done
             active.waiter?.resume(returning: done)

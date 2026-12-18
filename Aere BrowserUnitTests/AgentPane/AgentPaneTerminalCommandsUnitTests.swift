@@ -112,6 +112,14 @@ extension AgentPaneUnitTests {
             XCTAssertEqual(String(log.text.dropFirst(before)), answer, typed)
         }
 
+        // An active goal makes Codex start turns of its own: they show as the agent working outside a prompt.
+        try await ask(client, "/goal keep working")
+        let worked = await waitUntil { log.text.hasSuffix("Working on the goal.") || log.text.contains("Working on the goal.") }
+        XCTAssertTrue(worked, log.text)
+        let background = log.events.compactMap { if case .background(_, let inTurn) = $0 { inTurn } else { nil } }
+        XCTAssertEqual(background, [true, false], "\(log.events)")
+        XCTAssertEqual(log.turnEnds.count, 8, "its own turn ends none of ours")
+
         try await ask(client, "/fork")
         let forked = await waitUntil { log.events.contains { if case .forkedSession("thr-fork") = $0 { true } else { false } } }
         XCTAssertTrue(forked, "\(log.events)")
@@ -151,9 +159,13 @@ extension AgentPaneUnitTests {
         _ = try await ask(client, "/review fail")
         _ = await waitUntil { log.turnEnds.count == 2 }
         XCTAssertEqual(log.failures.last, "OpenCode couldn't finish the command (error).")
+        // OpenCode's own words, when it said what went wrong.
+        _ = try await ask(client, "/review limit")
+        _ = await waitUntil { log.turnEnds.count == 3 }
+        XCTAssertEqual(log.failures.last, "Free usage limit reached. Switch models.")
         // A plain message isn't followed.
         _ = try await ask(client, "hello")
-        _ = await waitUntil { log.turnEnds.count == 3 }
+        _ = await waitUntil { log.turnEnds.count == 4 }
         XCTAssertTrue(log.text.hasSuffix("ok: hello"), log.text)
         await client.close()
     }
@@ -202,6 +214,7 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(model.argument, "gpt-deep")
         XCTAssertEqual(AgentPaneAereCommand.match("/reset", kind: .claude, besides: [])?.action, .newChat, "Claude's alias")
         XCTAssertEqual(AgentPaneAereCommand.match("/quota", kind: .antigravity, besides: [])?.action, .usage, "Antigravity's alias")
+        XCTAssertEqual(AgentPaneAereCommand.match("/status", kind: .antigravity, besides: [])?.action, .status, "Aere's, where the agent has none")
         XCTAssertEqual(AgentPaneAereCommand.match("/q", kind: .opencode, besides: [])?.action, .close)
         XCTAssertNil(AgentPaneAereCommand.match("/sessions", kind: .claude, besides: []), "not Claude Code's")
         XCTAssertNil(AgentPaneAereCommand.match("/theme", kind: .claude, besides: []), "terminal cosmetics aren't listed")
@@ -216,6 +229,20 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(meta["description"], "Tidies the README")
         XCTAssertEqual(AgentPaneSkillWatch.frontMatter("---\nname: \"quoted\"\n---")["name"], "quoted")
         XCTAssertEqual(AgentPaneSkillWatch.frontMatter("no front matter"), [:])
+    }
+
+    func testTheWatchNeverCoversTheHomeFolder() throws {
+        let scratch = try makeScratch()
+        let home = scratch.folder.appendingPathComponent("home", isDirectory: true)
+        let app = home.appendingPathComponent("code/app", isDirectory: true)
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".claude/skills"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        let roots = AgentPaneSkillWatch.watchRoots(for: [
+            home.appendingPathComponent(".claude/skills"),    // there: itself
+            home.appendingPathComponent(".agents/skills"),    // not there, nor ~/.agents: left out (not the home folder)
+            app.appendingPathComponent(".claude/skills"),     // not there: the chat's folder
+        ], home: home)
+        XCTAssertEqual(roots, [home.appendingPathComponent(".claude/skills").standardizedFileURL.path, app.standardizedFileURL.path])
     }
 
     func testEachAgentWatchesTheFoldersItReadsSkillsFrom() throws {

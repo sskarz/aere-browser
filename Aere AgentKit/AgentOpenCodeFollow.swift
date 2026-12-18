@@ -32,13 +32,23 @@ nonisolated public enum AgentOpenCodeFollow {
     /// The command's run from a page of messages (newest first): events for what is new since `seen`, and the run's end
     /// (`idle`) with its outcome when it came. Only messages made at or after `since` (ms since 1970) count.
     public static func events(from messages: [[String: Any]], since: Double, seen: inout Seen) -> (events: [AgentChatEvent], outcome: String?) {
+        let step = run(from: messages, since: since, seen: &seen)
+        return (step.events, step.outcome)
+    }
+
+    /// As `events(from:since:seen:)`, plus what OpenCode said went wrong when the run failed ("Free usage limit
+    /// reached. …", its `error.message`).
+    public static func run(from messages: [[String: Any]], since: Double, seen: inout Seen)
+        -> (events: [AgentChatEvent], outcome: String?, error: String?) {
         var events: [AgentChatEvent] = []
         var outcome: String?
+        var error: String?
         for message in messages.reversed() {
             guard let created = (message["time"] as? [String: Any])?["created"] as? Double, created >= since else { continue }
             switch message["type"] as? String {
             case "idle":
                 outcome = (message["outcome"] as? String) ?? "succeeded"
+                error = ((message["error"] as? [String: Any])?["message"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             case "assistant":
                 let id = (message["id"] as? String) ?? "\(created)"
                 for (index, part) in ((message["content"] as? [[String: Any]]) ?? []).enumerated() {
@@ -66,7 +76,7 @@ nonisolated public enum AgentOpenCodeFollow {
                 continue
             }
         }
-        return (events, outcome)
+        return (events, outcome, error)
     }
 
     /// One of OpenCode's tool parts as a tool call.

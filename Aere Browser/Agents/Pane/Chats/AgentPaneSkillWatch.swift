@@ -116,18 +116,14 @@ final class AgentPaneSkillWatch {
     private(set) var scans = 0
 
     /// Starts watching `folders`; `onChange` gets the skills that appeared since (none: an empty list).
-    init?(folders: [URL], onChange: @escaping ([(name: String, description: String)]) -> Void) {
+    init?(folders: [URL], home: URL = FileManager.default.homeDirectoryForCurrentUser,
+          onChange: @escaping ([(name: String, description: String)]) -> Void) {
         guard !folders.isEmpty else { return nil }
         self.folders = folders
         self.onChange = onChange
         startedWith = Set(Self.skills(in: folders).map { $0.name.lowercased() })
-        // FSEvents watches folders that exist: each skill folder's nearest one that does.
-        var roots = Set<String>()
-        for folder in folders {
-            var dir = folder
-            while !FileManager.default.fileExists(atPath: dir.path), dir.pathComponents.count > 2 { dir = dir.deletingLastPathComponent() }
-            roots.insert(dir.path)
-        }
+        let roots = Self.watchRoots(for: folders, home: home)
+        guard !roots.isEmpty else { return nil }
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
         let callback: FSEventStreamCallback = { _, info, count, paths, _, _ in
             guard let info else { return }
@@ -144,6 +140,24 @@ final class AgentPaneSkillWatch {
         self.stream = stream
         FSEventStreamSetDispatchQueue(stream, .main)
         FSEventStreamStart(stream)
+    }
+
+    /// FSEvents watches folders that exist: each skill folder's nearest one that does, but never the home folder or
+    /// "/" (that would watch all of them, ~/Documents included, which macOS guards): a skill folder whose agent folder
+    /// (`~/.agents`) isn't there yet is left out, and seen in the next chat.
+    nonisolated static func watchRoots(for folders: [URL], home: URL) -> [String] {
+        let homePath = home.standardizedFileURL.path
+        var roots: [String] = []
+        for folder in folders {
+            var dir = folder.standardizedFileURL
+            while !FileManager.default.fileExists(atPath: dir.path), dir.path != homePath, dir.pathComponents.count > 2 {
+                dir = dir.deletingLastPathComponent()
+            }
+            guard dir.path != homePath, dir.pathComponents.count > 2, FileManager.default.fileExists(atPath: dir.path),
+                  !roots.contains(dir.path) else { continue }
+            roots.append(dir.path)
+        }
+        return roots
     }
 
     /// Reads the folders again (also from tests).

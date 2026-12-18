@@ -544,6 +544,8 @@ final class AgentPaneChat {
     private(set) var backgroundTasks = 0
     /// The agent is in a turn, one it started by itself included (only agents that say so).
     private var agentInTurn = false
+    /// (PR 2) The next answer text starts a reply of its own (the agent began a turn by itself).
+    private var startsNewReply = false
     /// How a project thread's finished turn waits for what it left in the background.
     private enum BackgroundHold {
         case none, waiting
@@ -1953,7 +1955,14 @@ final class AgentPaneChat {
         settleTurnTools(failed: reason != .endTurn)
         // (PR agent commands) A command that showed nothing ("/compact") still says it ran, with what changed.
         let command = commandTurn
-        let silent = command.map { command in !entries.contains(where: { $0.id > command.entry && Self.showsOutput($0) }) } ?? false
+        // A problem it reported (OpenCode's "Free usage limit reached.") isn't a quiet run either.
+        let silent = command.map { command in
+            !entries.contains(where: { entry in
+                guard entry.id > command.entry else { return false }
+                if case .notice(_, true) = entry.kind { return true }
+                return Self.showsOutput(entry)
+            })
+        } ?? false
         switch reason {
         case .endTurn:
             AgentPaneSignInMemory.set(choice.kind, needsSignIn: false)   // It answered, so it's signed in.
@@ -2080,6 +2089,10 @@ final class AgentPaneChat {
         if !isSetAside, let agentSessionID, let last = AgentPaneLastChat.load(), last.sessionID == agentSessionID { AgentPaneLastChat.save(last) }
         if phase == .running { setPhase(.ready) }
         ProjectCoordinator.persist(self)
+        if let fork = forkedTo {
+            forkedTo = nil
+            handOverFork(fork)
+        }
         lastEndedTurnWasQuietCommand = endsQuietCommandTurn
         commandTurn = nil
         if !waitsForBackground { ProjectInbox.turnEnded(self, outcome: outcome) }
@@ -2088,6 +2101,8 @@ final class AgentPaneChat {
 
     /// The agent said what it still does outside a prompt.
     private func backgroundChanged(tasks: Int, inTurn: Bool) {
+        // (PR 2) A turn the agent starts on its own (Codex working toward a /goal) answers in a reply of its own.
+        if inTurn, !agentInTurn { startsNewReply = true }
         backgroundTasks = tasks
         agentInTurn = inTurn
         if phase == .ready { scheduleRest() }
@@ -2530,7 +2545,8 @@ final class AgentPaneChat {
         case .notice(let message):
             appendEntry(.notice(text: AgentAttentionCaption.singleLine(message, limit: 300), isProblem: false))
         case .forkedSession(let id):
-            onForked?(id)
+            // Opened once this turn ends (`handOverFork`).
+            if phase == .running { forkedTo = id } else { handOverFork(id) }
         case .exited(let code):
             let why = code.map { "The agent stopped (exit \($0))." } ?? "The agent stopped."
             if phase == .starting {
@@ -2703,7 +2719,9 @@ final class AgentPaneChat {
     /// row gets one note and later chunks are dropped. O(chunk) per chunk: the length is tracked, not recounted.
     private func appendReply(_ text: String) {
         guard !text.isEmpty else { return }
-        guard let last = entries.indices.last, case .agent = entries[last].kind else {
+        let fresh = startsNewReply
+        startsNewReply = false
+        guard !fresh, let last = entries.indices.last, case .agent = entries[last].kind else {
             let first = text.utf16.count <= Self.maxReplyCharacters ? text : String(text.prefix(Self.maxReplyCharacters))
             appendEntry(.agent(text: first))
             if first.utf16.count < text.utf16.count {
@@ -3018,6 +3036,26 @@ final class AgentPaneChat {
 
     /// The agent can close and come back: it reopens sessions, and this one is on its disk (Claude Code and Codex write
     /// a session only with its first prompt; until then the chat just stays running).
+    /// (PR 2, Codex /fork) The copy Codex made, opened in a chat of its own once this turn ends.
+    private var forkedTo: String?
+    /// The close of the agent's process when the chat last rested.
+    private var restClosing: Task<Void, Never>?
+
+    /// Codex keeps the copy it made loaded in this chat's process, and won't open it in another one while it does
+    /// ("already has an active writer"; `thread/unsubscribe` doesn't let go of it). So this chat rests first (it wakes
+    /// as itself when used again), and the copy opens once its process has ended.
+    private func handOverFork(_ id: String) {
+        guard rest() else {
+            onForked?(id)
+            return
+        }
+        let closing = restClosing
+        Task { [weak self] in
+            await closing?.value
+            self?.onForked?(id)
+        }
+    }
+
     var canRest: Bool {
         (agentInfo?.canLoadSessions ?? false) && agentSessionID != nil && sessionOnDisk && client != nil
     }
@@ -3070,7 +3108,7 @@ final class AgentPaneChat {
                 keptFolderCleanup = { earlier?(); removal() }
             }
         }
-        Task { await client.close() }
+        restClosing = Task { await client.close() }
         if let id = sessionID {
             AgentPaneServices.keys?.revokeKey(for: id)
             AgentSessionManager.shared.sessions[id]?.setIdle(true)
