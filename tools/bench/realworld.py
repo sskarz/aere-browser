@@ -682,6 +682,8 @@ class RealWorld(bb.Session):
         os.remove(raw)
         os.remove(recd.log_path)
         frames = os.path.join(self.out, "vm-frames", tag)
+        # visualmetrics makes only the last folder of --dir and, without -v, exits 1 silently when its parent is missing
+        os.makedirs(os.path.dirname(frames), exist_ok=True)
         r = subprocess.run([os.path.join(VENV, "bin", "python3"), "-I", os.path.join(VM_DIR, "visualmetrics-portable.py"),
                             "--video", cut, "--dir", frames, "--json", "--force", "--perceptual",
                             "--screenshot", os.path.join(self.out, "frames", tag + ".jpg")],
@@ -689,7 +691,7 @@ class RealWorld(bb.Session):
         shutil.rmtree(frames, ignore_errors=True)
         metrics = parse_visualmetrics(r.stdout)
         if not metrics:
-            raise RuntimeError("visualmetrics gave no result: " + (r.stderr or r.stdout)[-300:])
+            raise RuntimeError(f"visualmetrics gave no result (exit {r.returncode}): " + (r.stderr or r.stdout)[-300:])
         one.update(metrics)
         one["video"] = os.path.relpath(cut, self.out)
 
@@ -1190,6 +1192,8 @@ if __name__ == "__main__":
                     help="keep a Chromium browser's signed-in profile (caches emptied before each launch)")
     ap.add_argument("--browsers", default="aere,safari,chrome,zen,ardia,dia")
     ap.add_argument("--plan", default=DEFAULT_PLAN)
+    ap.add_argument("--sites", default="",
+                    help="only these SITES keys for loads (comma-separated), e.g. a short dry run: wikipedia,cnn")
     ap.add_argument("--video-seconds", type=int, default=360)
     ap.add_argument("--tabs-idle", type=int, default=300)
     ap.add_argument("--baseline-seconds", type=int, default=180)
@@ -1225,6 +1229,12 @@ if __name__ == "__main__":
     bad = [b for b in browsers if b not in bb.ORDER]
     if bad:
         sys.exit(f"--browsers: unknown {bad} (known: {', '.join(bb.ORDER)})")
+    if a.sites:
+        keys = a.sites.split(",")
+        unknown = [k for k in keys if k not in [key for key, _, _ in SITES]]
+        if unknown:
+            sys.exit(f"--sites: unknown {unknown} (known: {', '.join(key for key, _, _ in SITES)})")
+        SITES[:] = [site for site in SITES if site[0] in keys]   # in place: the loads suite, estimate and summary share it
     try:
         plan = parse_plan(a.plan)
         bb.kept_profiles(a.profile, check=True)

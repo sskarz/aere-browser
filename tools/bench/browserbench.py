@@ -79,6 +79,7 @@ Results: <out>/runs.jsonl (one line per run), <out>/summary.md, screenshots in <
 """
 import argparse
 import json
+import tempfile
 import os
 import plistlib
 import shutil
@@ -100,6 +101,7 @@ APPS = {"safari": "/Applications/Safari.app", "chrome": "/Applications/Google Ch
 # NAME=TEMPLATE the throwaway folder starts as a copy of TEMPLATE (a profile signed in once: Dia needs its owner's
 # sign-in), minus its caches and its saved sessions, so every launch still starts alike and nothing carries over.
 CHROMIUM = ("chrome", "ardia", "dia")
+TITLE_NOT_PAGE = ("ardia", "dia")   # window titles are not the page title (host / app name): found by pid + frame
 QUIET = "/tmp/aere-bench/QUIET"
 ORDER = ["aere", "safari", "chrome", "zen", "ardia", "dia"]
 AERE_NEEDLE = "--skip-onboarding"    # the bench app is always started with it; an owner's own launch never is
@@ -389,6 +391,56 @@ def copy_profile_template(template, dest):
     empty_chromium_caches(dest)
 
 
+# Ardia (0.2.51) ignores --user-data-dir: it keeps everything in ~/Library/Application Support/com.ardia.browser
+# unless started with `--data-dir <path>` (its own switch; unknown --switches still go to Chromium). Its first launch
+# shows onboarding (skipped with --no-onboarding) and opens a URL handed in from outside in a small "Little Ardia"
+# window whose title is not the page's; this seed (its session.json settings) opens it as a tab of the main window.
+ARDIA_SEED = {"settings": {"openLinksInLittleArdia": False, "littleArdiaOpensNewTabLinks": False}, "version": 11}
+
+
+def seed_ardia(data_dir):
+    os.makedirs(data_dir, exist_ok=True)
+    with open(os.path.join(data_dir, "session.json"), "w") as f:
+        json.dump(ARDIA_SEED, f)
+
+
+def dia_instance_domain(user_data_dir):
+    """Dia keeps per-profile app state (onboarding done, what's-new seen) in the defaults domain
+    com.dia.instance.<djb2 of the --user-data-dir path as given>. A copied template under another path starts with an
+    empty one, so Dia shows its onboarding / "Meet the new Splits!" tab in front of the page under test."""
+    h = 5381
+    for c in user_data_dir.encode():
+        h = (h * 33 + c) & 0xFFFFFFFFFFFFFFFF
+    return f"com.dia.instance.{h}"
+
+
+def seed_dia_instance(template, profile):
+    """Copies the template's Dia instance defaults (minus its saved windows and machine id) to the copy's domain."""
+    src, dst = dia_instance_domain(template), dia_instance_domain(profile)
+    if src == dst:
+        raise RuntimeError("a Dia copy must not share the template's path")
+    with tempfile.TemporaryDirectory() as tmp:
+        plist = os.path.join(tmp, "dia.plist")
+        if subprocess.run(["defaults", "export", src, plist], capture_output=True).returncode != 0:
+            return False
+        with open(plist, "rb") as f:
+            d = plistlib.load(f)
+        for k in ("persistedWindowData", "machineID"):
+            d.pop(k, None)
+        with open(plist, "wb") as f:
+            plistlib.dump(d, f)
+        subprocess.run(["defaults", "delete", dst], capture_output=True)
+        return subprocess.run(["defaults", "import", dst, plist], capture_output=True).returncode == 0
+
+
+def drop_dia_instance(profile, template=None):
+    """Deletes a throwaway copy's Dia instance domain (never the template's)."""
+    dst = dia_instance_domain(profile)
+    if template and dst == dia_instance_domain(template):
+        return
+    subprocess.run(["defaults", "delete", dst], capture_output=True)
+
+
 def empty_chromium_caches(profile):
     """Removes the CHROMIUM_CACHES entries of a COPIED profile (each root's top level, Default and Profile * folders;
     Dia's roots are the folder and its "User Data")."""
@@ -594,6 +646,22 @@ class Session:
             time.sleep(0.25)
         return None
 
+    def find_window_of_page(self, pids, gid, our_windows, timeout=45):
+        """Dia and Ardia title their windows with the site's host, not the page title: wait until the bb-go page
+        reports its viewport (so it is loaded and showing), then take that process's window: a new one if there is
+        one, else the largest (a fresh process with a throwaway profile has only ours)."""
+        end = time.time() + timeout
+        while time.time() < end:
+            if gid in self.server.viewports:
+                ws = [w for w in self.windows() if w["pid"] in pids and w["layer"] == 0 and w.get("alpha", 1) > 0
+                      and w["w"] >= 300 and w["h"] >= 300]
+                fresh = [w for w in ws if w["id"] not in our_windows]
+                pick = fresh or ws
+                if pick:
+                    return max(pick, key=lambda w: w["w"] * w["h"])
+            time.sleep(0.25)
+        return None
+
     def frame_is_unique(self, w, tol=3.0):
         """The close button is found by frame (+-3 pt): never press it when another window of the same app has that
         frame too (an owner's window of the same size), so a close can only hit the window this run opened."""
@@ -766,8 +834,12 @@ class Session:
             match = self.aere_match()
             before = {p for p, c in ps() if match(c)}
             self.last_open_at = time.time()   # realworld.py cold start counts from here
+            # (beta 37) a first launch from /Applications with no data shows the "Aere is installed" card before the
+            # browser starts; the wiped published app is a first launch every time, so it is marked as already seen
+            # (argument domain only: nothing is written)
+            seen = ["-aere.install.celebrated", "YES"] if getattr(self.args, "aere_release", False) else []
             subprocess.run(["open", "-n", "-a", self.args.aere_app, url, "--args", "--skip-onboarding",
-                            "--external-links-as-tabs", *self.args.aere_arg], check=True)
+                            "--external-links-as-tabs", *seen, *self.args.aere_arg], check=True)
             pid = self.wait_new_pid(match, before, AERE_NEEDLE)
             self.started.append(pid)
             return pid
@@ -777,11 +849,16 @@ class Session:
         else:
             shutil.rmtree(profile, ignore_errors=True)
             os.makedirs(profile)
+        if name == "dia" and self.profile_template(name):
+            seed_dia_instance(self.profile_template(name), profile)
+        if name == "ardia":
+            seed_ardia(profile)
         if name in CHROMIUM:
             exe = app_exe(APPS[name])
             before = {p for p, c in ps() if c == exe}
             self.last_open_at = time.time()   # realworld.py cold start counts from here
-            subprocess.run(["open", "-n", "-a", APPS[name], "--args", f"--user-data-dir={profile}",
+            data = ["--data-dir", profile, "--no-onboarding"] if name == "ardia" else [f"--user-data-dir={profile}"]
+            subprocess.run(["open", "-n", "-a", APPS[name], "--args", *data,
                             "--no-first-run", "--no-default-browser-check", "--disable-sync",
                             f"--window-position={f['x']},{f['y']}", f"--window-size={f['w']},{f['h']}", url],
                            check=True)
@@ -821,6 +898,19 @@ class Session:
             subprocess.run(["open", "-a", APPS["safari"], url], check=True)
         elif name == "aere":
             subprocess.run(["open", "-a", self.args.aere_app, url], check=True)
+        elif name == "ardia":
+            # a second launch on the same --data-dir does not hand its URL over: a new tab, like a person (⌘T, URL)
+            w = self.window_by_id(wid) if wid else None
+            if not w:
+                raise RuntimeError("Ardia's window is gone")
+            self.bb("raise", root, f'frame:{w["x"]},{w["y"]},{w["w"]},{w["h"]}')
+            time.sleep(0.8)
+            env = dict(os.environ, BB_FRONT_PID=str(root))
+            for a, pause in ((("key", "cmd+t"), 0.8), (("type", url), 0.4), (("key", "return"), 0)):
+                r = subprocess.run([self.bbtool, *a], capture_output=True, text=True, timeout=120, env=env)
+                if '"error"' in r.stdout or r.returncode != 0:
+                    raise RuntimeError(f"Ardia new tab ({a[0]}): {(r.stdout + r.stderr).strip()[:200]}")
+                time.sleep(pause)
         elif name in CHROMIUM:
             subprocess.run(["open", "-n", "-a", APPS[name], "--args",
                             f"--user-data-dir={self.profile_dir(name)}", url], check=True)
@@ -917,6 +1007,8 @@ class Session:
             time.sleep(2)
             if name == "zen":       # prefs.js is written at quit; read it before the throwaway profile goes
                 self.zen_gfx = zen_gfx_info(self.profile_dir(name))
+            if name == "dia":
+                drop_dia_instance(self.profile_dir(name), self.profile_template(name))
             shutil.rmtree(self.profile_dir(name), ignore_errors=True)
         if name == "aere":
             time.sleep(2)
@@ -932,6 +1024,13 @@ class Session:
                 return v[0], v[1]
             time.sleep(0.2)
         return None
+
+    def ax_match(self, w, gid):
+        """How bbtool finds our window through accessibility: by the page title, or for Ardia (its AX window title is
+        always "Ardia"; Dia's is the site's host) by the window's current frame."""
+        if getattr(self, "cur_name", None) in TITLE_NOT_PAGE and w.get("w"):
+            return f'frame:{w["x"]},{w["y"]},{w["w"]},{w["h"]}'
+        return f"title:bb-go {gid}"
 
     def fit_viewport(self, root, w, gid):
         """Brings the window to the common PAGE size (args.viewport), not a common window size: Safari's sidebar and
@@ -958,7 +1057,7 @@ class Session:
             if not (300 <= f["w"] <= 3200 and 300 <= f["h"] <= 2400):
                 raise RuntimeError(f"cannot reach a {tw}x{th} page: window would be {f['w']}x{f['h']}")
             t_set = time.time()
-            self.bb("setframe", root, f"title:bb-go {gid}", f["x"], f["y"], f["w"], f["h"])
+            self.bb("setframe", root, self.ax_match(w, gid), f["x"], f["y"], f["w"], f["h"])
             via = "accessibility"
             time.sleep(0.7)
             nw = self.window_by_id(w["id"])
@@ -972,6 +1071,7 @@ class Session:
         """Opens a bb-go page for `to`, sets the window frame, brings it to front and releases the page.
         Returns the window id (the same window keeps its id through the navigation)."""
         self.seq += 1 if first else 0
+        self.cur_name = name
         gid = f"{name}-{os.getpid()}-{time.time_ns() % 10**9}"
         url = self.server.go_url(gid, to, settle, label)
         if first:
@@ -979,7 +1079,10 @@ class Session:
         else:
             self.open_more(name, url, root, self.cur_wid)
         pids = {root}
-        w = self.find_window(pids, f"bb-go {gid}", timeout=25 if (first and name == "zen") else 45)
+        if name in TITLE_NOT_PAGE:
+            w = self.find_window_of_page(pids, gid, our_windows, timeout=45)
+        else:
+            w = self.find_window(pids, f"bb-go {gid}", timeout=25 if (first and name == "zen") else 45)
         if not w and first and name == "zen":
             # the start page did not show the home page (Zen's own startup won): hand the URL in; the routing
             # file sends it to the main window, and the Little Zen check below still applies
@@ -1004,7 +1107,7 @@ class Session:
         rec.setdefault("windowFrames", []).append({k: w[k] for k in "xywh"})
         front, over = self.front_state(w["id"])
         if not front and not self.no_ax:
-            self.bb("raise", root, f"title:bb-go {gid}")   # window raise + app frontmost (window level only)
+            self.bb("raise", root, self.ax_match(self.window_by_id(self.cur_wid) or {}, gid))   # window raise + app frontmost (window level only)
             time.sleep(1)
             front, over = self.front_state(w["id"])
             rec["raisedVia"] = "accessibility"
