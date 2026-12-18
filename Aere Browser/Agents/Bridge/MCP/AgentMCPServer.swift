@@ -78,7 +78,10 @@ final class AgentMCPServer {
     /// and memory tools stay with the chat's own keyed server (any program under the agent could start this one).
     let boundByCaller: Bool
     /// The session whose project / artifact tools and role this connection offers: the chat's, for its keyed server only.
-    private var toolSession: AgentSessionID? { boundByCaller ? nil : paneSessionID }
+    /// (Review) A memory tidy's session keeps its own gate even if a bound connection ever reached it.
+    private var toolSession: AgentSessionID? {
+        boundByCaller && !ProjectMemoryTidy.isTidy(paneSessionID) ? nil : paneSessionID
+    }
     private var opening: Task<any AgentSessionHandle, Error>?
     private var calls: [String: Task<Void, Never>] = [:]
     private(set) var resources: [AgentBridgeResource] = []

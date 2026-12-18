@@ -61,6 +61,16 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(gone)
         XCTAssertEqual(AgentServices.shared.sessions?.openSessionIDs.contains(chatSessionID), true, "the chat's session outlives the helper")
 
+        // Disconnect (the Connect key revoked) ends the current bound connection too: `client` is still the key's.
+        let third = try startHelper(["mcp"], scratch: scratch, key: token)
+        let thirdClient = BridgeMCPClient(helper: third)
+        _ = await thirdClient.initialize(name: "Antigravity")
+        let thirdReply = await thirdClient.call("tabs")
+        XCTAssertFalse(try XCTUnwrap(thirdReply).isToolError)
+        AgentClientTokens.shared.revoke(clientID: entry.clientID)
+        let disconnected = await waitUntil(timeout: 10) { third.exitCode != nil }
+        XCTAssertTrue(disconnected, "Disconnect ends a bound connection")
+
         // The chat closing (its key revoked, `AgentPaneChat` does it; the rig's keys are fakes) ends a bound connection too.
         let again = try startHelper(["mcp"], scratch: scratch, key: token)
         let second = BridgeMCPClient(helper: again)

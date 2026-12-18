@@ -57,7 +57,9 @@ weighted tokens. The two MCP tools were the leaner of the two, so (Sanskar's pic
 - **A chat agent's global MCP server** (2026-12-18): an agent in an Aere chat also sees its global `aere` MCP entry
   (Settings ▸ Agents ▸ Connect, beside the chat's own `aere_<hex>` server) and may pick it (Antigravity did). Run
   under the chat's agent, that `aere mcp` connection is bound to the chat's session the same way: the chat's tabs and
-  grants, no consent card, and it ends with the chat. It keeps what that entry always offered, the browser tools; the
+  grants, no consent card. It ends when the chat rests or closes; Disconnect (Settings ▸ Agents ▸ Connect) ends the
+  current connection, though, like the command line, a later one under the chat's agent is bound again. The binding
+  is decided when the connection opens and never outlives the chat's session. It keeps what that entry always offered, the browser tools; the
   chat's project, artifact and memory tools stay with the chat's own keyed server, since any program under the agent
   could start this one. This rests on the harness starting its MCP servers under the agent program Aere launched.
   Aere never edits the harness's config to hide the entry. Another Aere (a test copy and the real app) never
