@@ -5,6 +5,17 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.40)</title>
+            <pubDate>Fri, 18 Dec 2026 23:51:12 +0000</pubDate>
+            <sparkle:version>986</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.40</link>
+            <description sparkle:format="markdown"><![CDATA[First Ink, a new first-launch welcome: on a fresh install, paper blooms over the screen, redraws your windows in ink and folds into the setup guide. Updating doesn't show it.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.40/Aere-Browser-1.0.0-986.dmg" length="29050015" type="application/octet-stream" sparkle:edSignature="iNhtqky4mHHXLGOO6tW9Q7OpsbiSizXDoAsuAtTetCLflVmbWB6fMrTh6eYtRzdrGdmWzPEr+dYLW6TSykEOBQ=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.39)</title>
             <pubDate>Fri, 18 Dec 2026 23:25:49 +0000</pubDate>
             <sparkle:version>984</sparkle:version>
@@ -102,17 +113,6 @@
             <description sparkle:format="markdown"><![CDATA[Speedups and cleanup: the threads panel and sidebar refresh faster, and each page load spends less time on filter lists and link cleaning.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.31/Aere-Browser-1.0.0-901.dmg" length="24783372" type="application/octet-stream" sparkle:edSignature="LxUBJRRUtSKeHzVEZSRuoxuO7GuTzLic/yAv0YK5ob/jQACKU1jzCqidFYq3JHZYUd5aYP4sNRQJDeAN9Gw3Bg=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.30)</title>
-            <pubDate>Tue, 15 Dec 2026 07:49:08 +0000</pubDate>
-            <sparkle:version>899</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.30</link>
-            <description sparkle:format="markdown"><![CDATA[Security and reliability fixes: no more crash when reopening a long chat with artifacts, permission cards no longer hide part of a command, safer sign-in windows, and "Clear put-away tabs" keeps your Notes and Sketchbooks.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.30/Aere-Browser-1.0.0-899.dmg" length="24784985" type="application/octet-stream" sparkle:edSignature="E/e6ZdU304iAyNc5M8Dy9VWaDKEPyZwxdQFXlLxZe+vqmKDOMHop0ZoCaBtX6Aov8MEU1ZW4/U1QRCa7DF7lBQ=="/>
         </item>
     </channel>
 </rss>
