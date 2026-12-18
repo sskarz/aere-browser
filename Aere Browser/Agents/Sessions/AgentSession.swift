@@ -47,6 +47,11 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
     var lastCallAt: Date
     /// The session's tabs, oldest first (a pop-up an agent tab opened joins them).
     private(set) var tabIDs: [UUID] = []
+    /// (Lend a tab) The person's own tabs they handed to this session ("Let an Agent Use This Tab" in a tab's right-click
+    /// menu, `AgentSessionManager.lend`). Also in `tabIDs`. They stay the person's: never closed with the session, never
+    /// moved under a project's thread, and they go back to the person, open, when the session ends or they take one
+    /// back (`takeBack`).
+    private(set) var lentTabIDs: Set<UUID> = []
     private(set) var isClosed = false
 
     private unowned let manager: AgentSessionManager
@@ -74,6 +79,49 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             ProjectSpaces.changed()  // (Project Spaces, step 2) the tab moves under its thread in a project's sidebar
         }
         if tab.state.agentAwakeUntil == nil { refreshAwake(tab.id) }
+    }
+
+    /// The session's own tabs (the agent opened them, or a page of the session did), without the ones the person lent.
+    var ownTabIDs: [UUID] { tabIDs.filter { !lentTabIDs.contains($0) } }
+
+    func isLent(_ tabID: UUID) -> Bool { lentTabIDs.contains(tabID) }
+
+    /// (Lend a tab) Adopts a tab the person lent (`AgentSessionManager.lend`). It is noted as lent before it joins, so
+    /// the project sidebar's refresh `adopt` asks for never moves it under the thread.
+    func adoptLent(_ tab: WebKitTab) {
+        lentTabIDs.insert(tab.id)
+        adopt(tab)
+    }
+
+    /// (Lend a tab) The person takes back a tab they lent ("Take This Tab Back" in its right-click menu): it leaves the
+    /// session the way `end()` lets each tab go (the ring goes, the driver detaches, the input host lets its web view
+    /// go) and stays open where it is. Calls waiting on it end at once and its grant cards go; the agent's next call on
+    /// it fails (`.noSuchTab`: not one of this session's tabs). Also undoes a lend whose attach failed. False when
+    /// `tabID` isn't a tab lent to this session.
+    @discardableResult
+    func takeBack(_ tabID: UUID) -> Bool {
+        guard lentTabIDs.contains(tabID) else { return false }
+        AgentSafetyServices.checker?.tabWasPaused(tabID)  // its grant cards are dismissed
+        cancelInflight(tab: tabID, with: AgentError.make(.noSuchTab, "The user took this tab back.",
+                                                         "Call tabs to see this session's tabs."))
+        lentTabIDs.remove(tabID)
+        tabIDs.removeAll { $0 == tabID }
+        if let tab = AgentTabLookup.tab(AgentTabID(tabID)), tab.state.agentControl?.sessionID == id {
+            if tab.state.agentControl?.isPaused == true { AgentAttentionModel.shared.pausedChanged(id, tab: tabID, paused: false) }
+            tab.state.agentControl = nil
+            tab.state.agentAwakeUntil = nil
+            AgentOffscreenHost.shared.release(tab.webView)
+        }
+        if currentTabID == tabID {
+            currentTabID = nil
+            NotificationCenter.default.post(name: Self.currentTabDidChangeNotification, object: self)
+        }
+        if let driver = AgentServices.shared.driver {
+            Task { @MainActor in await driver.detach(AgentTabID(tabID)) }
+        }
+        AgentSafety.shared?.purgeTabState()
+        ProjectSpaces.changed()
+        return true
     }
 
     // MARK: Sleep holds (review round 2026-12-11, #1696)
@@ -117,6 +165,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         let gone = tabIDs.filter { !live.contains($0) }
         guard !gone.isEmpty else { return }
         tabIDs.removeAll { gone.contains($0) }
+        lentTabIDs.subtract(gone)
         AgentSafety.shared?.purgeTabState()  // (#1689) safety's per-tab bookkeeping of the closed tabs
         if let driver = AgentServices.shared.driver {
             Task { @MainActor in for uuid in gone { await driver.detach(AgentTabID(uuid)) } }
@@ -176,6 +225,11 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
 
     private func ensureNotPaused(_ tab: WebKitTab) throws {
         if tab.state.agentControl?.isPaused == true { throw AgentError.pausedByUser }
+        // (Lend a tab) Taken back (or the session's control gone) while the call waited.
+        guard tab.state.agentControl?.sessionID == id else {
+            throw AgentError.make(.noSuchTab, "Tab \(AgentTabID(tab.id)) isn't one of this session's tabs.",
+                                  "Call tabs to see this session's tabs.")
+        }
     }
 
     func requireChecker() throws -> any AgentSafetyChecking {
@@ -770,13 +824,15 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
 
     // MARK: Ending
 
-    /// Every tab leaves agent control (the ring goes, scripts detach); the tabs stay open.
+    /// Every tab leaves agent control (the ring goes, scripts detach); the tabs stay open. A tab the person lent goes back
+    /// to them, open, wherever it is (never in the close list below).
     func end() {
         guard !isClosed else { return }
         isClosed = true
         cancelInflight(tab: nil, with: AgentError.make(.noSession, "This session ended.", "Open a new session."))
         let driver = AgentServices.shared.driver
         let ids = tabIDs
+        let lent = lentTabIDs
         for uuid in ids {
             if let tab = AgentTabLookup.tab(AgentTabID(uuid)), tab.state.agentControl?.sessionID == id {
                 tab.state.agentControl = nil
@@ -788,10 +844,12 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             Task { @MainActor in for uuid in ids { await driver.detach(AgentTabID(uuid)) } }
         }
         tabIDs = []
+        lentTabIDs = []
         currentTabID = nil
         // (2026-12-12, review) A pane chat's pages in the person's sidebar use the hidden Agent profile's data: they
         // close with the session instead of staying as unmarked tabs the person might sign in on.
-        BrowserWindowController.closeEndedAgentTabs(ids, home: homeWindow)
+        // (Lend a tab) Never a tab the person lent: it is theirs and stays open.
+        BrowserWindowController.closeEndedAgentTabs(ids.filter { !lent.contains($0) }, home: homeWindow)
         AgentSafetyServices.checker?.sessionDidEnd(id)
     }
 

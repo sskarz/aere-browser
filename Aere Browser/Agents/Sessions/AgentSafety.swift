@@ -8,7 +8,8 @@
 //
 //  Rules this file keeps:
 //    - Nothing a tool call carries (URL text, step fields, page text) can create or widen a grant: grants come from
-//      the Aere-drawn card (`AgentGrantPresenter`) or the user typing an address (`userTyped`), nowhere else.
+//      the Aere-drawn card (`AgentGrantPresenter`), the user typing an address (`userTyped`) or the user lending a
+//      tab of theirs (`userLent`, read on its page's origin), nowhere else.
 //    - Fail closed: no session behind a tab, no checker, a driver that can't describe a ref, Agents off = refuse.
 //    - Private windows, hard-blocked pages and password / card / one-time-code fields are refused whatever the grants.
 //    - Cheap while Agents are off: `install()` sets hooks and one observer; the daily audit prune timer exists only
@@ -61,6 +62,9 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
 
     /// The user typed `url` into an agent tab (the address pill / Command Bar): read for the session on that origin.
     static func userTyped(_ url: URL, in tab: WebKitTab) { shared?.userTyped(url, in: tab) }
+    /// (Lend a tab) The person handed their tab on `url` to the agent behind it (`AgentSessionManager.lend`): read for
+    /// the session on that origin, the same grant as typing an address. Acting still asks the card.
+    static func userLent(_ url: URL, in tab: WebKitTab) { shared?.userLent(url, in: tab) }
     /// (Review round, #1688) `AgentProfileHooks.profileWasDeleted` (through Agents/Settings): its cached folder grants go.
     static func profileWasDeleted(_ profileID: UUID) { shared?.grants.profileWasDeleted(profileID) }
 
@@ -260,6 +264,15 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         strictRefreshIfNeeded(session)
         leases[session.id, default: [:]][origin] = Date().addingTimeInterval(Self.leaseSeconds)
         writeAudit(session: session, tool: .navigate, origin: origin, action: "user typed \(AgentAuditText.cleanedURL(url))",
+                   decision: "allowed", scope: .session, profileID: session.profileID)
+    }
+
+    func userLent(_ url: URL, in tab: WebKitTab) {
+        guard isEnabled, !tab.profile.isIncognito, let session = session(of: tab),
+              AgentHardBlocks.reason(for: url) == nil, let origin = AgentOrigin.string(of: url) else { return }
+        grants.add(origin: origin, level: .read, scope: .session, session: session)
+        strictRefreshIfNeeded(session)
+        writeAudit(session: session, tool: .tabs, origin: origin, action: "user lent a tab on \(AgentAuditText.cleanedURL(url))",
                    decision: "allowed", scope: .session, profileID: session.profileID)
     }
 

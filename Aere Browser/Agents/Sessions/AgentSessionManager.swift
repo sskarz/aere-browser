@@ -237,6 +237,73 @@ final class AgentSessionManager: AgentSessionProviding {
         return tab
     }
 
+    // MARK: Lending a tab (the person's own tab, by their choice)
+
+    /// Why a tab showing `url` can't be lent to an agent (nil = it can): only an http(s) page that isn't hard-blocked.
+    static func lendRefusal(for url: URL?) -> String? {
+        guard let url, AgentOrigin.string(of: url) != nil else { return "Only a web page can be handed to an agent." }
+        if let reason = AgentHardBlocks.reason(for: url) { return "Agents can't use this page: \(reason)." }
+        return nil
+    }
+
+    /// The open sessions a tab can be lent to, oldest first, named as the monitor names them (a second "Claude Code"
+    /// reads "Claude Code · 2", `AgentMonitorController.displayNames`).
+    func lendChoices() -> [(session: AgentSession, name: String)] {
+        let open = openOrder.compactMap { sessions[$0] }.filter { !$0.isClosed }
+        let names = open.map { AgentAttentionCaption.singleLine($0.agent.displayName, limit: 40) }
+        var totals: [String: Int] = [:]
+        for name in names { totals[name, default: 0] += 1 }
+        var seen: [String: Int] = [:]
+        var choices: [(session: AgentSession, name: String)] = []
+        for (session, name) in zip(open, names) {
+            let count = (seen[name] ?? 0) + 1
+            seen[name] = count
+            choices.append((session, totals[name, default: 1] > 1 && count > 1 ? "\(name) · \(count)" : name))
+        }
+        return choices
+    }
+
+    /// (Lend a tab) The person hands one of their own tabs to `session` ("Let an Agent Use This Tab" in the tab's
+    /// right-click menu). It is their explicit choice for that tab, so it is consent for it. The same steps as a new
+    /// agent tab (`openAgentTab`): marked, adopted, the driver attached, never treated as hidden. The tab keeps its place
+    /// (window, Space, folder) and its own data, never the Agent profile's; the session gets read on its page's origin
+    /// for the session, as when the person types an address in an agent tab, and acting still asks the usual card. It
+    /// goes back to the person, open, when the session ends or they take it back (`AgentSession.takeBack`). Refused:
+    /// Agents off, an ended session, a private window, a tab an agent already has, a page agents may never use.
+    func lend(_ tab: WebKitTab, to session: AgentSession) async throws {
+        guard AereSettings.shared.agentsEnabled else {
+            throw AgentError.make(.agentsOff, "Agents are switched off in Aere.")
+        }
+        guard !session.isClosed, sessions[session.id] === session else {
+            throw AgentError.make(.noSession, "This session ended.")
+        }
+        guard !tab.isClosed else { throw AgentError.make(.noSuchTab, "The tab was closed.") }
+        guard !tab.profile.isIncognito else { throw AgentError.make(.blocked, "Private windows are off limits to agents.") }
+        guard tab.state.agentControl == nil else { throw AgentError.make(.blocked, "An agent already uses this tab.") }
+        let url = tab.state.currentItemURL ?? tab.state.url
+        if let reason = Self.lendRefusal(for: url) { throw AgentError.make(.blocked, reason) }
+        guard let driver = AgentServices.shared.driver else {
+            throw AgentError.make(.unsupported, "This build of Aere can't drive pages yet.")
+        }
+        tab.state.agentControl = session.controlState
+        session.adoptLent(tab)
+        AgentSafety.wireDriver(driver)  // the upload folders are set before the first attach
+        do {
+            try await driver.attach(AgentTabID(tab.id))
+        } catch {
+            session.takeBack(tab.id)  // unmarked and out of the session again; the tab stays open
+            if let error = error as? AgentError { throw error }
+            throw AgentError.make(.internalError, "The driver couldn't attach: \(error.localizedDescription)")
+        }
+        // Ended or taken back while the driver attached: either one already gave the tab back.
+        guard !session.isClosed, tab.state.agentControl?.sessionID == session.id else {
+            throw AgentError.make(.noSession, "The session ended before it could use the tab.")
+        }
+        if let url { AgentSafety.userLent(url, in: tab) }
+        // The tab may sit behind other windows or in a background Space: WebKit mustn't treat its page as hidden.
+        if let webView = tab.webView { WebKitTab.ignoreWindowOcclusion(webView) }
+    }
+
     func tabDidOpenChild(parent: WebKitTab, child: WebKitTab) {
         guard let state = parent.state.agentControl, let session = sessions[state.sessionID] else { return }
         session.adopt(child)

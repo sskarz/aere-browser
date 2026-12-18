@@ -457,3 +457,34 @@ contenteditable still render (#1672).
 ## Review round (2026-12-11): orchestrator's merge check
 
 - **#1706 A page's own hop after the destination loaded failed the agent's `navigate`.** `AgentSession.navigate` turned any main-frame denial since the call began into "Aere refused this navigation". With the event-driven wait (#1647) and the later QA changes, `AgentSafetyE2ETests.testCardSpamIsBoundedAndClearedByClosingTheTab` (a page that sends `location.href` to an ungranted site 50 times right after loading) got the overflow denials of the page's own navigations before `navigate` returned, and failed every time in isolation. Fix: once the tab's committed address is the destination (fragment ignored, `AgentSession.sameDocumentAddress`), later denials belong to navigations the page started and don't fail the call; a denied destination or redirect hop still does. The test passed 8 of 8 repeats after the fix.
+
+## Lending a tab to an agent (2026-12-18)
+
+Until now an agent only clicked and typed in tabs it opened itself. The person can now hand **one of their own tabs** to a
+running agent: right-click the tab in the sidebar ▸ **Let an Agent Use This Tab** ▸ the agent. Choosing that tab is the
+person's consent for it. Code: `AgentSessionManager.lend(_:to:)`, `lendRefusal(for:)`, `lendChoices()`;
+`AgentSession.lentTabIDs` / `adoptLent` / `takeBack`; `AgentSafety.userLent`; the menu in
+`BrowserWindowController+SidebarMenus.swift` (`agentLendEntries`). Tests: `AgentSafetyE2ETests+LendTab.swift`.
+
+- **The menu.** The submenu lists the open sessions, oldest first, named as the monitor names them (a second "Claude Code"
+  reads "Claude Code · 2"); with none it holds one disabled "No agent is running". There is no entry in a private window,
+  with Agents off, on a tab an agent already uses (its own or one lent to it), on a folder, note or Sketchbook, or on a page
+  agents may never open (not http(s), or hard-blocked). Identifiers: `aere.menu.lendTab`, `aere.menu.lendTab.<n>`,
+  `aere.menu.lendTab.none`, `aere.menu.takeTabBack`. A refusal shows as a page notice and leaves the tab alone.
+- **Handing it over** follows `openAgentTab`'s steps for a new tab: `agentControl` set, `adoptLent` (noted as lent, then
+  `adopt`), `AgentSafety.wireDriver`, `driver.attach` (a failed attach takes the tab back at once), then
+  `WebKitTab.ignoreWindowOcclusion`. The tab keeps its window, Space, folder and its own website data; nothing moves it to
+  the Agents Space or under a project's thread (`ProjectSpaces` uses `AgentSession.ownTabIDs`, which leaves lent tabs out).
+  `lend` refuses private tabs, a tab with `agentControl` already set, hard-blocked or non-web pages, an ended session and
+  Agents off.
+- **What the agent may do.** The session gets **read** on the tab's current origin for the session (`AgentSafety.userLent`,
+  the same grant and audit row as typing an address in an agent tab, `userTyped`). Acting still asks the usual Allow card.
+  The agent finds the tab with `tabs` (it lists every live tab of the session); no prompt or instruction is added.
+- **Getting it back.** Take over / Give back and Stop work as on any agent tab (Stop pauses it; it stays open). **Take This
+  Tab Back** in the tab's menu calls `AgentSession.takeBack`: calls waiting on the tab end (`.noSuchTab`), its grant cards
+  go, `agentControl` and `agentAwakeUntil` are cleared, the input host lets its web view go, the driver detaches, and the tab
+  stays open where it is; the agent's next call on it is `.noSuchTab`. When the session ends (`AgentSession.end()`), a lent
+  tab is unmarked like the others but is **never** in the list `BrowserWindowController.closeEndedAgentTabs` closes, even for
+  a pane chat's session; the person keeps it, open.
+- **Left as is.** The read grant stays with the session after a take back (as a typed address's does). A pop-up the agent
+  opens from a lent tab is an ordinary tab of the session (it uses the lent tab's data, so it is never closed with a chat).
