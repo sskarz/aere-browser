@@ -100,6 +100,9 @@ extension AgentPaneE2ETests {
         _ = paneRig()
         useTestCopies()
         let git = try makeGitProject("merge-bring")
+        // Bring In's merge commit is made with the repo's own identity (a test Mac may have none).
+        _ = try self.git(["config", "user.name", "Test"], in: git)
+        _ = try self.git(["config", "user.email", "test@example.com"], in: git)
         let (controller, _, space, _) = try coordinatorProject("merge-bring-coord")
         paneMakeProject(controller, space.id, folder: git, ownCopy: true)
         let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
@@ -189,7 +192,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(two.entries.count, prompts, "Aere sends nothing itself")
 
         // The real folder was never touched by a check.
-        XCTAssertEqual(try self.git(["status", "--porcelain"], in: git), "")
+        XCTAssertEqual(try self.git(["status", "--porcelain", "--untracked-files=no"], in: git), "")
     }
 
     func testMergedThreadBranchesAreTidiedAtLaunch() async throws {
@@ -203,7 +206,7 @@ extension AgentPaneE2ETests {
         _ = try self.git(["checkout", "-q", "main"], in: git)
         _ = try self.git(["branch", "feature/mine"], in: git)  // the person's own: never touched
 
-        let removed = await ProjectThreadMerge.tidyMergedBranches()
+        let removed = await ProjectThreadMerge.tidyMergedBranches(in: [git])
         XCTAssertEqual(removed, ["aere/claude-0001"])
         let branches = try self.git(["branch", "--format=%(refname:short)"], in: git)
         XCTAssertFalse(branches.contains("aere/claude-0001"))

@@ -145,10 +145,14 @@ extension BrowserWindowController {
         case .folderHasChanges:
             rootView.pageNotice.show("\(where_) has uncommitted changes. Commit or put them aside, then bring \(source.label)'s work in.", kind: .problem)
         case .conflicts(let files):
-            if let chat { Task { await ProjectThreadMerge.recheck(chat) } }
+            if let chat { Task { await ProjectThreadMerge.recheck(chat) } } else {
+                ProjectThreadMerge.found(files, target: ProjectThreadMerge.check(of: key)?.target ?? "its branch", for: key)
+            }
             rootView.pageNotice.show("\(source.label)'s branch now conflicts in \(files.prefix(3).joined(separator: ", ")). Nothing was changed.", kind: .problem)
         case .failed(let why):
             rootView.pageNotice.show("Couldn't bring \(source.label)'s work in: \(why). Nothing was changed.", kind: .problem)
+        case .needsLook(let why):
+            rootView.pageNotice.show("Bringing \(source.label)'s work in stopped partway (\(why)). Look at \(where_) before going on.", kind: .problem)
         }
         ProjectSpaces.changed()
     }

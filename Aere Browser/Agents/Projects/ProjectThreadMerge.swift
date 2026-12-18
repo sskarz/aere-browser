@@ -4,7 +4,7 @@
 //
 //  (2026-12-18, thread safety PR 2) Bringing a thread's work back, and knowing before that whether it fits:
 //    • Check. When a thread with its own copy reports, Aere asks git, read only (`git merge-tree --write-tree`, which
-//      changes no file and no branch), whether its branch merges into the branch the project's folder is on, and into each
+//      changes no working file, branch or index: it only adds objects git keeps anyway), whether its branch merges into the branch the project's folder is on, and into each
 //      other open thread's branch. Its row and `list_threads` say "Merges cleanly into main", "Conflicts with main in
 //      README.md" or "Merges cleanly into main; conflicts with t2 in README.md"; the coordinator is told when it changes.
 //    • Bring In. The person's thread menu: "Bring In…" merges the thread's branch into the folder's branch (`git merge
@@ -51,11 +51,27 @@ enum ProjectThreadMerge {
 
     /// The last check of each thread (thread key).
     private static var checks: [UUID: Check] = [:]
+    /// (Review) Bumped by every check started and every forget: an older check that finishes late is dropped.
+    private static var generations: [UUID: Int] = [:]
 
     static func check(of key: UUID) -> Check? { checks[key] }
 
     /// Its work was brought in (or there's none): no line, no menu item, until it reports again.
-    static func forget(_ key: UUID) { checks[key] = nil }
+    static func forget(_ key: UUID) {
+        generations[key, default: 0] += 1
+        checks[key] = nil
+        ProjectThreadEdits.clearAlerts(of: key)
+    }
+
+    /// (Review) Bring In found conflicts the last check didn't (a saved thread can't be checked again): no Bring In now.
+    static func found(_ files: [String], target: String, for key: UUID) {
+        generations[key, default: 0] += 1
+        var check = checks[key] ?? Check(target: target, ahead: 1, conflicts: [])
+        check.target = target
+        check.conflicts = files
+        checks[key] = check
+        ProjectSpaces.changed()
+    }
 
     // MARK: Git
 
@@ -69,16 +85,18 @@ enum ProjectThreadMerge {
     /// The files merging `theirs` into `ours` would conflict in (empty: clean), without touching anything. Nil: git
     /// couldn't say (too old for `merge-tree --write-tree`, a missing branch).
     nonisolated static func conflicts(merging theirs: String, into ours: String, in root: URL) async -> [String]? {
-        guard let result = await gitStatus(["merge-tree", "--write-tree", "--name-only", "--no-messages", ours, theirs], in: root),
+        guard let result = await gitStatus(["-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only", "--no-messages",
+                                            ours, theirs], in: root),
               !result.timedOut else { return nil }
-        switch result.status {
+        switch result.status ?? -1 {
         case 0: return []
         case 1:
             // The tree's id, then one conflicted file per line.
             let lines = result.output.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
             var files: [String] = []
             for line in lines.dropFirst() where !files.contains(line) { files.append(line) }
-            return files
+            // (Review) A conflict git named no file for is never "clean".
+            return files.isEmpty ? nil : files
         default: return nil
         }
     }
@@ -144,11 +162,18 @@ enum ProjectThreadMerge {
     /// After a thread reported: its check again; the row, list_threads and (when it changed) the coordinator get it.
     static func recheck(_ chat: AgentPaneChat) async {
         guard let source = source(of: chat), let space = chat.projectSpaceID else { return }
-        let found = await check(source, besides: chat.projectKey, in: space)
-        guard found != checks[chat.projectKey] else { return }
-        checks[chat.projectKey] = found
+        let key = chat.projectKey
+        generations[key, default: 0] += 1
+        let generation = generations[key]
+        let found = await check(source, besides: key, in: space)
+        // (Review) A newer check, or Bring In, came while git answered: this one is old.
+        guard generations[key] == generation else { return }
+        let before = checks[key]
+        guard found != before else { return }
+        checks[key] = found
         ProjectSpaces.changed()
-        if let found {
+        // (Review) The coordinator hears only when what it says changes (a new commit alone doesn't).
+        if let found, found.line != before?.line {
             ProjectInbox.tellCoordinator(about: chat, what: "has its branch \(source.branch) checked", text: found.line + ".")
         }
     }
@@ -160,7 +185,11 @@ enum ProjectThreadMerge {
         case nothingToBring
         case folderHasChanges
         case conflicts([String])
+        /// Git refused or failed, and the folder is as it was.
         case failed(String)
+        /// (Review) Git failed and the folder isn't as it was (a merge left half-done, or a merge commit made): the person
+        /// looks at it.
+        case needsLook(String)
     }
 
     /// Merges `source` into the branch its folder is on, when that is safe (see the file's header).
@@ -172,14 +201,39 @@ enum ProjectThreadMerge {
             return .failed("git couldn't check it for conflicts")
         }
         guard files.isEmpty else { return .conflicts(files) }
+        let head = await gitStatus(["rev-parse", "HEAD"], in: source.root, timeout: 10)?.output.trimmingCharacters(in: .whitespacesAndNewlines)
         let message = "Bring in \(source.label)'s work from \(source.branch)"
-        guard let result = await gitStatus(["merge", "--no-ff", "--no-edit", "-m", message, source.branch], in: source.root, timeout: 120),
-              result.status == 0 else {
-            // Nothing half-done is left in the person's folder.
-            _ = await gitStatus(["merge", "--abort"], in: source.root)
-            return .failed("git couldn't merge it")
+        // (Review) `--no-overwrite-ignore`: an ignored file of the person's (a .env) at a path the branch adds stops the merge.
+        let result = await gitRun(["merge", "--no-ff", "--no-edit", "--no-overwrite-ignore", "-m", message, source.branch],
+                                  in: source.root, timeout: 120)
+        if result?.status == 0 { return .broughtIn(commits: count, target: target) }
+        let why = result.map(Self.firstLine) ?? "git isn't there"
+        // Nothing half-done is left in the person's folder, when git can take it back.
+        if await isMerging(source.root) { _ = await gitStatus(["merge", "--abort"], in: source.root, timeout: 30) }
+        let after = await gitStatus(["rev-parse", "HEAD"], in: source.root, timeout: 10)?.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        if await isMerging(source.root) || head == nil || after != head {
+            return .needsLook(why)
         }
-        return .broughtIn(commits: count, target: target)
+        return .failed(why)
+    }
+
+    /// Runs git with what it said on its error output too (for its reason).
+    nonisolated private static func gitRun(_ arguments: [String], in folder: URL, timeout: TimeInterval) async -> AgentDetector.RunResult? {
+        guard let git = await AgentWorktrees.gitPath() else { return nil }
+        return await AgentDetector.run(git, ["-C", folder.path] + arguments, environment: AgentWorktrees.environment, timeout: timeout,
+                                       includeErrors: true)
+    }
+
+    /// Git's reason, one line ("it took too long" when it did).
+    nonisolated private static func firstLine(_ result: AgentDetector.RunResult) -> String {
+        if result.timedOut { return "it took too long" }
+        let line = result.output.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
+        return String((line.map(AgentWorktrees.plainLine) ?? "git stopped (exit \(result.status ?? -1))").prefix(200))
+    }
+
+    /// A merge is half-done in the folder (git's MERGE_HEAD is there).
+    nonisolated private static func isMerging(_ root: URL) async -> Bool {
+        await gitStatus(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], in: root, timeout: 10)?.status == 0
     }
 
     /// What the person's message asks a thread whose branch conflicts.
@@ -191,15 +245,16 @@ enum ProjectThreadMerge {
     // MARK: Tidy
 
     /// At launch: `aere/…` branches no copy is on and that are merged into the folder's branch go (`git branch -d`).
-    static func tidyMergedBranches() async -> [String] {
+    /// `folders`: (tests) only these git projects (nil: every open project's).
+    static func tidyMergedBranches(in folders: [URL]? = nil) async -> [String] {
         var removed: [String] = []
         var roots: [URL] = []
-        for project in AereProjects.allOpen() {
-            for folder in project.folders where folder.isGit {
-                guard case .project(let root) = await AgentWorktrees.kind(of: folder.url), !roots.contains(root) else { continue }
-                roots.append(root)
-            }
+        for url in folders ?? AereProjects.allOpen().flatMap({ $0.folders.filter(\.isGit).map(\.url) }) {
+            guard case .project(let root) = await AgentWorktrees.kind(of: url), !roots.contains(root) else { continue }
+            roots.append(root)
         }
+        // (Review) A branch an open chat will make its copy on again stays, merged or not.
+        let wanted = Set(ProjectSpaces.allChats.flatMap { [$0.workplace.branch, $0.workplace.copyStartPoint].compactMap { $0 } })
         for root in roots {
             guard let head = await AgentWorktrees.branch(of: root),
                   let merged = await gitStatus(["for-each-ref", "--format=%(refname:short)", "--merged", head, "refs/heads/aere/"], in: root),
@@ -208,7 +263,8 @@ enum ProjectThreadMerge {
             let inUse = Set(worktrees.output.split(separator: "\n").compactMap { line -> String? in
                 line.hasPrefix("branch refs/heads/") ? String(line.dropFirst("branch refs/heads/".count)) : nil
             })
-            for branch in merged.output.split(separator: "\n").map(String.init) where branch.hasPrefix("aere/") && branch != head && !inUse.contains(branch) {
+            for branch in merged.output.split(separator: "\n").map(String.init)
+            where branch.hasPrefix("aere/") && branch != head && !inUse.contains(branch) && !wanted.contains(branch) {
                 if await gitStatus(["branch", "-d", branch], in: root, timeout: 10)?.status == 0 { removed.append(branch) }
             }
         }
@@ -216,5 +272,8 @@ enum ProjectThreadMerge {
     }
 
     /// (Tests) Forgets the checks.
-    static func resetForTests() { checks = [:] }
+    static func resetForTests() {
+        checks = [:]
+        generations = [:]
+    }
 }

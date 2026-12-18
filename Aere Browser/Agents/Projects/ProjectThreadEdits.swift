@@ -21,8 +21,8 @@ enum ProjectThreadEdits {
     private static var pending: [UUID: [String: [String]]] = [:]
     /// Files each thread changed (thread key: resolved absolute path: when), newest kept.
     private static var edited: [UUID: [String: Date]] = [:]
-    /// The warnings on each thread's row, newest first.
-    private static var alerts: [UUID: [String]] = [:]
+    /// The warnings on each thread's row, newest first, with when each was last seen (they fade after `overlapWindow`).
+    private static var warnings: [UUID: [(text: String, at: Date)]] = [:]
     /// What the coordinator was already told ("key|kind|path").
     private static var told: Set<String> = []
 
@@ -42,6 +42,8 @@ enum ProjectThreadEdits {
             var known = calls[call.id] ?? []
             for path in paths where !known.contains(path) { known.append(path) }
             calls[call.id] = Array(known.prefix(40))
+            // Steps that never finish (the agent stopped) aren't kept forever.
+            if calls.count > 50, let stale = calls.keys.first(where: { $0 != call.id }) { calls[stale] = nil }
             pending[key] = calls
         }
         switch call.status {
@@ -73,7 +75,7 @@ enum ProjectThreadEdits {
         mine[path] = now
         if mine.count > maxPaths, let oldest = mine.min(by: { $0.value < $1.value })?.key { mine[oldest] = nil }
         edited[key] = mine
-        checkOutsideCopy(path, by: chat, in: space)
+        checkOutsideCopy(path, by: chat, in: space, now: now)
         checkOverlap(path, by: chat, in: space, now: now)
     }
 
@@ -89,7 +91,7 @@ enum ProjectThreadEdits {
     }
 
     /// A thread with its own copy changed the real folder.
-    private static func checkOutsideCopy(_ path: String, by chat: AgentPaneChat, in space: UUID) {
+    private static func checkOutsideCopy(_ path: String, by chat: AgentPaneChat, in space: UUID, now: Date) {
         let place = chat.workplace
         guard place.mode == .ownCopy || place.mode == .workbench, let mine = place.workingFolder.map(real),
               !inside(path, mine), let folder = projectFolder(of: path, in: space) else { return }
@@ -97,8 +99,9 @@ enum ProjectThreadEdits {
         if place.mode == .workbench, ProjectThreadSafety.directFolders(of: place).map(real).contains(where: { inside(path, $0) }) { return }
         let relative = String(path.dropFirst(folder.count + 1))
         let name = (path as NSString).lastPathComponent
-        warn(chat.projectKey, "Changed the real folder, not its copy: \(name)")
-        tellOnce("\(chat.projectKey)|outside|\(path)", about: chat, what: "changed the project's real folder instead of its own copy",
+        warn(chat.projectKey, "Changed the real folder, not its copy: \(name)", at: now)
+        // (Review) Once per thread, not once per file.
+        tellOnce("\(chat.projectKey)|outside", about: chat, what: "changed the project's real folder instead of its own copy",
                  text: "\(relative) in \(ProjectSpaces.shortPath(URL(fileURLWithPath: folder)))")
     }
 
@@ -111,19 +114,20 @@ enum ProjectThreadEdits {
         for other in ProjectSpaces.threads(in: space) where other !== chat {
             guard let when = edited[other.projectKey]?[path], now.timeIntervalSince(when) <= overlapWindow,
                   let otherID = ProjectSpaces.threadID(of: other), let myID = ProjectSpaces.threadID(of: chat) else { continue }
-            warn(chat.projectKey, "Also changed by \(otherID): \(name)")
-            warn(other.projectKey, "Also changed by \(myID): \(name)")
+            warn(chat.projectKey, "Also changed by \(otherID): \(name)", at: now)
+            warn(other.projectKey, "Also changed by \(myID): \(name)", at: now)
+            // (Review) Once per pair of threads: the rows name each later file.
             let pair = [chat.projectKey.uuidString, other.projectKey.uuidString].sorted().joined(separator: "+")
-            tellOnce("\(pair)|overlap|\(path)", about: chat, what: "changed a file \(otherID) also changed",
+            tellOnce("\(pair)|overlap", about: chat, what: "changed a file \(otherID) also changed",
                      text: "\(relative) in \(ProjectSpaces.shortPath(URL(fileURLWithPath: folder))). Make sure neither undid the other's work.")
         }
     }
 
-    private static func warn(_ key: UUID, _ text: String) {
-        var list = alerts[key] ?? []
-        list.removeAll { $0 == text }
-        list.insert(text, at: 0)
-        alerts[key] = Array(list.prefix(3))
+    private static func warn(_ key: UUID, _ text: String, at now: Date) {
+        var list = warnings[key] ?? []
+        list.removeAll { $0.text == text }
+        list.insert((text, now), at: 0)
+        warnings[key] = Array(list.prefix(3))
         ProjectSpaces.changed()
     }
 
@@ -135,9 +139,18 @@ enum ProjectThreadEdits {
     // MARK: Reading
 
     /// The newest warning on a thread's row (nil: none).
-    static func alert(of key: UUID) -> String? { alerts[key]?.first }
+    static func alert(of key: UUID, now: Date = Date()) -> String? { alerts(of: key, now: now).first }
 
-    static func alerts(of key: UUID) -> [String] { alerts[key] ?? [] }
+    /// A thread's warnings, newest first; one not seen again for `overlapWindow` is gone.
+    static func alerts(of key: UUID, now: Date = Date()) -> [String] {
+        (warnings[key] ?? []).filter { now.timeIntervalSince($0.at) <= overlapWindow }.map(\.text)
+    }
+
+    /// (Review) Its work was brought in: its warnings go.
+    static func clearAlerts(of key: UUID) {
+        guard warnings.removeValue(forKey: key) != nil else { return }
+        ProjectSpaces.changed()
+    }
 
     /// The files a thread changed, newest first, as names under its folder ("src/App.tsx").
     static func changedFiles(of chat: AgentPaneChat, limit: Int = 5) -> [String] {
@@ -153,7 +166,7 @@ enum ProjectThreadEdits {
     static func resetForTests() {
         pending = [:]
         edited = [:]
-        alerts = [:]
+        warnings = [:]
         told = []
     }
 }

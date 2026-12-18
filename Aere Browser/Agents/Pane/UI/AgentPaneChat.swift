@@ -748,6 +748,8 @@ final class AgentPaneChat {
     /// (Thread safety PR 2) Words Aere suggests the person send (Ask tN to Fix Conflicts): put in the box, before what is
     /// typed, for the person to read, change and send. Never sent by Aere.
     func suggestInBox(_ text: String) {
+        // (Review) Asked twice: in the box once.
+        if draftToRestore?.text.contains(text) == true { return }
         draftToRestore = (draftToRestore.map { $0.text + "\n" + text } ?? text, draftToRestore?.files ?? [])
         onChange?(.queue)
     }
