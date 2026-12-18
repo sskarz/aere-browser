@@ -533,11 +533,27 @@ case "key":
 case "type":
     // type <text>: the text as typed characters (unicode key events through the HID tap), 15 ms apart.
     guard args.count == 3 else { fail("usage: type <text>") }
+    // (2026-12-18) A character the US layout has gets its real key code (and Shift), like a person typing: Ardia's
+    // command bar ignored unicode-only events on key code 0. Anything else is sent as a unicode event, as before.
+    let plain: [Character: CGKeyCode] = ["a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
+        "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22,
+        "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34,
+        "p": 35, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47,
+        "`": 50, " ": 49]
+    let shifted: [Character: Character] = [":": ";", "?": "/", "&": "7", "%": "5", "+": "=", "#": "3", "~": "`",
+        "_": "-", "!": "1", "@": "2", "$": "4", "^": "6", "*": "8", "(": "9", ")": "0", "\"": "'", "<": ",", ">": ".",
+        "{": "[", "}": "]", "|": "\\"]
     for ch in args[2] {
         let utf16 = Array(String(ch).utf16)
         checkFront()
+        var code: CGKeyCode = 0
+        var shift = false
+        if let c = plain[ch] { code = c }
+        else if let base = shifted[ch], let c = plain[base] { code = c; shift = true }
+        else if ch.isUppercase, let lower = Character(ch.lowercased()) as Character?, let c = plain[lower] { code = c; shift = true }
         for down in [true, false] {
-            let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
+            let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
+            e?.flags = shift ? .maskShift : []
             e?.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
             e?.post(tap: .cghidEventTap)
         }

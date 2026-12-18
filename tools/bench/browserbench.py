@@ -251,6 +251,7 @@ class LocalServer:
         self.state = {}
         self.beacons = {}
         self.viewports = {}      # page id -> (innerWidth, innerHeight, time of the report)
+        self.polled = {}         # page id -> time of its last /state poll (pages whose window title is not theirs)
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -278,6 +279,7 @@ class LocalServer:
                     self.reply(200, '<!doctype html><title>bb-probe {}</title><p>Aere browserbench: Safari private '
                                'window probe.</p>'.format(urllib.parse.quote(q.get("id", ""))), "text/html")
                 elif u.path == "/state":
+                    outer.polled[q.get("id")] = time.time()
                     if "w" in q and "h" in q:       # the waiting page reports its viewport every 0.5 s
                         try:
                             outer.viewports[q.get("id")] = (int(q["w"]), int(q["h"]), time.time())

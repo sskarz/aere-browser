@@ -564,15 +564,28 @@ class RealWorld(bb.Session):
         gid = f"{name}-{os.getpid()}-{time.time_ns() % 10**9}"
         blank = self.server.url("blank", gid)
         settle = self.args.settle if settle is None else settle
+        since = time.time()
         root, wid = self.go(name, None, blank, "real-world run", settle, True, rec, our_windows)
-        if not self.find_window({root}, f"bb-blank {gid}", timeout=20):
+        if not self.page_up(root, f"bb-blank {gid}", gid, since, 20):
             raise RuntimeError("the start page did not load")
         return root, wid, gid
 
+    def page_up(self, root, title, gid, since, timeout):
+        """The page `gid` is showing: its window title (most browsers), or for Dia / Ardia, whose window titles are
+        the host / app name, a /state poll from it after `since`."""
+        if getattr(self, "cur_name", None) in bb.TITLE_NOT_PAGE:
+            end = time.time() + timeout
+            while time.time() < end:
+                if self.server.polled.get(gid, 0) > since:
+                    return True
+                time.sleep(0.2)
+            return False
+        return bool(self.find_window({root}, title, timeout=timeout))
+
     def to_blank(self, root, wid, gid):
         self.server.state[gid] = "white"
-        self.nav(root, wid, self.server.url("blank", gid))
-        if not self.find_window({root}, f"bb-blank {gid}", timeout=15):
+        since = self.nav(root, wid, self.server.url("blank", gid))
+        if not self.page_up(root, f"bb-blank {gid}", gid, since, 15):
             raise RuntimeError("could not get back to the start page")
         time.sleep(1.5)
 
@@ -599,7 +612,11 @@ class RealWorld(bb.Session):
             raise RuntimeError("the marker page never reported its first paint")
         rec["coldStartMs"] = round(b["timeOrigin"] + b["fcp"] - t_open * 1000)
         rec["ua"] = b.get("ua")
-        w = self.find_window({root}, f"bb-mark {gid}", timeout=10)
+        if name in bb.TITLE_NOT_PAGE:
+            ws = [x for x in self.windows() if x["pid"] == root and x["layer"] == 0 and x["w"] >= 300 and x["h"] >= 300]
+            w = max(ws, key=lambda x: x["w"] * x["h"]) if ws else None
+        else:
+            w = self.find_window({root}, f"bb-mark {gid}", timeout=10)
         if w:
             our_windows.add(w["id"])
         time.sleep(3)
