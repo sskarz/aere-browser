@@ -231,6 +231,10 @@ enum AgentSessionCallers {
         return AgentSessionManager.shared.sessions[id]
     }
 
+    /// (2026-12-18) The helper modes a chat's own agent is bound to its chat in: the command line, `aere script` and
+    /// `aere mcp` (the agent's global Connect entry beside the chat's own server). A chat key's MCP is bound by its key.
+    nonisolated static func modeBindsToChat(_ mode: String) -> Bool { ["cli", "script", "mcp"].contains(mode) }
+
     /// Which chat's agent program (by `agentPIDs`, nil = not running) the caller chain runs under: the nearest one,
     /// so an agent started by another chat's agent counts as its own chat's.
     nonisolated static func chatIndex(callerChain: [pid_t], agentPIDs: [pid_t?]) -> Int? {

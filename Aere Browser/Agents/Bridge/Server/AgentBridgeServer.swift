@@ -346,14 +346,17 @@ final class AgentBridgeClient {
         // A key Connect issued makes the client verified; anything else (none, malformed, unknown) is no key.
         let known = paneSession == nil ? AgentClientTokens.shared.entry(forToken: token) : nil
         // (Lean agent tools, step 3) The command line or a script run under an Aere chat's own agent is that chat's.
-        let chatSession = paneSession == nil && (modeName == "cli" || modeName == "script")
+        // (2026-12-18) So is the agent's global `aere mcp` server (its Connect entry, beside the chat's own server): an
+        // agent that picks it still works in its chat's session, with no consent card and no tabs outside the chat.
+        let chatSession = paneSession == nil && AgentSessionCallers.modeBindsToChat(modeName)
             ? AgentSessionCallers.chatSession(underCaller: caller?.parentPID) : nil
         server?.noteHello(mode: modeName, parent: parent, caller: caller, clientID: known?.clientID)
         switch modeName {
         case "mcp":
             let mcp = AgentMCPServer(send: { [connection] in connection.send(encoding: $0) },
                                      close: { [weak self] in self?.end(forced: false) },
-                                     client: known, caller: caller, paneSession: paneSession)
+                                     client: known, caller: caller,
+                                     paneSession: paneSession ?? chatSession, boundByCaller: paneSession == nil && chatSession != nil)
             mode = .mcp(mcp)
             connection.send(AgentBridgeWire.line(["ready": true]))
         case "cli":

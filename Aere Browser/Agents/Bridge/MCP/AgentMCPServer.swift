@@ -73,6 +73,12 @@ final class AgentMCPServer {
     /// (Phase 5) The Agent pane's chat this connection belongs to (its key came in the hello): the session is the chat's own,
     /// already open, needs no consent card and outlives this connection (the pane closes it).
     let paneSessionID: AgentSessionID?
+    /// (2026-12-18) The agent's global `aere mcp` entry, bound to its chat's session by the caller chain (no chat key):
+    /// it keeps what that entry always offered, the browser tools and their instructions; the chat's project, artifact
+    /// and memory tools stay with the chat's own keyed server (any program under the agent could start this one).
+    let boundByCaller: Bool
+    /// The session whose project / artifact tools and role this connection offers: the chat's, for its keyed server only.
+    private var toolSession: AgentSessionID? { boundByCaller ? nil : paneSessionID }
     private var opening: Task<any AgentSessionHandle, Error>?
     private var calls: [String: Task<Void, Never>] = [:]
     private(set) var resources: [AgentBridgeResource] = []
@@ -88,20 +94,21 @@ final class AgentMCPServer {
     private func listedTools() -> [[String: Any]] {
         toolListCount += 1
         if let offeredTools { return offeredTools }
-        let tools = Self.toolDefinitions(for: paneSessionID)
+        let tools = Self.toolDefinitions(for: toolSession)
         // A pane chat's list is kept once Aere knows the chat (before that, its project tools can't be known yet).
-        if paneSessionID.map({ ProjectSpaces.chat(withSession: $0) != nil || ProjectMemoryTidy.isTidy($0) }) ?? true { offeredTools = tools }
+        if toolSession.map({ ProjectSpaces.chat(withSession: $0) != nil || ProjectMemoryTidy.isTidy($0) }) ?? true { offeredTools = tools }
         return tools
     }
 
     init(send: @escaping (@escaping @Sendable () -> Data) -> Void, close: @escaping () -> Void, client: AgentClientTokens.Entry? = nil,
-         caller: AgentBridgeCaller? = nil, paneSession: (any AgentSessionHandle)? = nil) {
+         caller: AgentBridgeCaller? = nil, paneSession: (any AgentSessionHandle)? = nil, boundByCaller: Bool = false) {
         self.send = send
         self.close = close
         self.client = client
         self.caller = caller
         self.session = paneSession
         self.paneSessionID = paneSession?.id
+        self.boundByCaller = boundByCaller && paneSession != nil
         Self.live[ObjectIdentifier(self)] = { [weak self] in self }
     }
 
@@ -211,7 +218,7 @@ final class AgentMCPServer {
             "protocolVersion": version,
             "capabilities": ["tools": ["listChanged": false], "resources": [:] as [String: Any]],
             "serverInfo": ["name": "aere", "version": Self.serverVersion],
-            "instructions": Self.instructions(for: paneSessionID),
+            "instructions": Self.instructions(for: toolSession),
         ])
         startConsent()
     }
@@ -230,7 +237,7 @@ final class AgentMCPServer {
 
     private func toolsCall(_ id: Any, _ params: [String: Any]) {
         // (Project memory, part 3) The background tidy's session: only its own three tools, checked first.
-        if ProjectMemoryTidy.isTidy(paneSessionID) {
+        if ProjectMemoryTidy.isTidy(toolSession) {
             guard let name = params["name"] as? String, ProjectMemoryTidy.toolNames.contains(name) else {
                 return reply(id: id, error: -32602, "The memory tidy can use only memory, list_chats and search_chats.")
             }
@@ -337,7 +344,7 @@ final class AgentMCPServer {
 
     /// (Project Spaces, step 3) A project tool: only for a pane chat of a project (`ProjectMCPTools` checks which).
     private func projectToolCall(_ id: Any, name: String, arguments: [String: Any]) {
-        guard let paneSessionID else {
+        guard let paneSessionID = toolSession else {
             return reply(id: id, error: -32602, "Unknown tool \(name). Project and artifact tools are only for Aere's own agent chats.")
         }
         guard let key = Self.key(id) else { return }
