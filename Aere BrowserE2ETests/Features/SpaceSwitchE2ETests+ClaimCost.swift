@@ -117,6 +117,11 @@ extension SpaceSwitchE2ETests {
             XCTFail("\(label): a preview"); return false
         }
         let fresh = browser.spaceSlide.makePreview(for: target, inputs: inputs)
+        // (2026-12-17) The shown preview also wears the target's chrome (the Group Tabs mark…), put on at the claim.
+        fresh.ghost.applyChrome(browser.sidebarChrome(for: target, selected: inputs.selected),
+                                updateCardLike: browser.rootView.sidebar.updateCard)
+        SpaceSlideController.hideFromAccessibility(fresh.ghost.extensionsToolbar)
+        fresh.ghost.layoutSubtreeIfNeeded()
         XCTAssertEqual(dump(shown), dump(fresh.ghost), "\(label): the preview shown is what a fresh build gives")
         XCTAssertEqual(browser.rootView.sidebar.lookOverlay?.look, fresh.sidebarOverlay.look, "\(label): sidebar look")
         XCTAssertEqual(browser.rootView.bezel.lookOverlay?.look, fresh.ringOverlay.look, "\(label): ring look")

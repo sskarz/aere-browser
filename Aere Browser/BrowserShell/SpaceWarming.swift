@@ -60,8 +60,9 @@ extension BrowserWindowController {
 
     /// (#667) The tab whose live page a slide shows in the card now.
     var previewedItemIDs: Set<UUID> {
-        guard let id = rootView.container.spacePreviewTab?.id else { return [] }
-        return [id]
+        var ids = Set(rootView.container.spacePreviewSplitTabs.map(\.id))
+        if let id = rootView.container.spacePreviewTab?.id { ids.insert(id) }
+        return ids
     }
 
     /// Wakes the neighbours' selected tabs after `neighbourDelay` (a later call replaces an earlier one).
@@ -83,22 +84,107 @@ extension BrowserWindowController {
         guard SpaceWarming.isEnabled, !isIncognito || workspace.visibleSpaces.count > 1 else { return }
         if AereAppController.shared.memoryPressure.level != .normal { return }
         for direction in [-1, 1] {
-            if let space = swipeTarget(direction) { warmSelectedTab(of: space) }
+            guard let space = swipeTarget(direction) else { continue }
+            warmSelectedTab(of: space)
+            // (2026-12-17) A neighbour showing a Sketchbook or a note has its view ready for the push. (A Split View's
+            // panes are not warmed: at most two warm tabs per window; the claim wakes them.)
+            _ = restView(of: space, creating: true)
         }
     }
 
     /// A slide towards `space` begins: its tab is woken and its live page goes into the card.
     func beginSpacePagePreview(for space: Space, direction: Int) {
         guard SpaceWarming.isEnabled else { return }
+        // (2026-12-17) Leaving a project's page: its picture is taken now, at the claim, not in the landing frame.
+        if showsProjectDesk, projectPageCapturedAtClaim != currentSpaceID {
+            captureProjectPageForPush()
+            projectPageCapturedAtClaim = currentSpaceID
+        }
         // The live page when the target has one, else the paper face (Easel, Note, Split View, start page): the push
         // always has something to bring in.
-        let tab = warmSelectedTab(of: space)
+        // (2026-12-17) A project's page shows there, not its selected tab: no page comes in (and none is woken for it).
+        let tab = showsProjectPage(space) ? nil : warmSelectedTab(of: space)
         // (Round 3 QA) An Easel's canvas and the start page (an empty Space) are drawn on the paper, not the card: the
         // blank face that comes in is that colour, so landing swaps nothing but the content.
         let kind = space.selectedItemID.flatMap { workspace.items[$0] }?.kind
         let onPaper = kind == .easel || (kind == nil && workspace.todayItems(in: space).isEmpty)
-        if rootView.container.beginSpacePush(tab: tab, direction: direction, face: onPaper ? AereTheme.Swatch.paper : AereTheme.Swatch.card) {
+        // (2026-12-17, no pop-in) Not a page: the push brings in what the Space shows at rest (its Sketchbook's canvas, its
+        // note, the start page), so the card changes nothing when the slide lands.
+        let split = tab == nil ? splitLayout(of: space) : nil
+        let rest = tab != nil || split != nil ? nil
+            : showsProjectPage(space) ? projectPageSnapshotView(for: space) : restView(of: space, creating: false)
+        returnVideoForPush(showing: split.map { Set($0.tabs.map(\.id)) } ?? Set(tab.map { [$0.id] } ?? []))
+        if rootView.container.beginSpacePush(tab: tab, direction: direction,
+                                             face: onPaper ? AereTheme.Swatch.paper : AereTheme.Swatch.card, borrowing: rest,
+                                             split: split) {
             pagePreviewCount += 1
         }
+    }
+
+    /// (2026-12-17) The Split View `space` shows when switched to (its selected tab is a pane of it), as the card will lay
+    /// it out, its panes' tabs woken (as selecting it wakes them). nil: not a Split View, or the Space shows its project's
+    /// page.
+    func splitLayout(of space: Space) -> SplitContainerView.Layout? {
+        guard SpaceWarming.isEnabled, space.id != currentSpaceID, !showsProjectPage(space), let selected = space.selectedItemID,
+              let item = workspace.items[selected], item.isSelectable, workspace.isItem(item, visibleIn: space),
+              let group = workspace.splitGroup(containing: selected), group.spaceID == space.id else { return nil }
+        let tabs = group.itemIDs.compactMap { workspace.items[$0] }.compactMap { workspace.tab(for: $0) }
+        guard tabs.count == group.itemIDs.count, tabs.count > 1 else { return nil }
+        for tab in tabs where !tab.isLoaded {
+            tab.wake()
+            warmWakeCount += 1
+        }
+        return .init(tabs: tabs, fractions: group.fractions, focusedIndex: group.itemIDs.firstIndex(of: selected) ?? 0,
+                     kind: group.layout, gridFractions: group.gridFractions)
+    }
+
+    /// (2026-12-17, no pop-in) A video playing in the miniplayer that the slide's target shows goes back into its page at
+    /// the claim, so the page lands with its video, not WebKit's "playing in picture in picture" placeholder for a
+    /// moment. While the slide runs both Spaces count as shown; a cancelled slide puts it back
+    /// (`settleVideoAfterCancelledPush`), a landing pops out what was left behind (`refreshSelection`).
+    func returnVideoForPush(showing target: Set<UUID>) {
+        guard !target.isEmpty, !isAwayFromScreen, AereSettings.shared.autoPictureInPicture,
+              let active = autoPictureInPicture.miniplayer.activeOrPendingItemID, target.contains(active) else { return }
+        videoPushTarget = target
+        autoPictureInPicture.update(displayed: autoPictureInPictureShown, workspace: workspace, enabled: true)
+    }
+
+    /// The slide that brought a video back was cancelled, aborted or turned to the other side: what the window shows
+    /// decides again.
+    func settleVideoAfterCancelledPush() {
+        guard !videoPushTarget.isEmpty else { return }
+        videoPushTarget = []
+        autoPictureInPicture.update(displayed: autoPictureInPictureShown, workspace: workspace,
+                                    enabled: AereSettings.shared.autoPictureInPicture)
+    }
+
+    /// (2026-12-17) `space` opens on its Agents side with a project open: switching there shows the project's page.
+    func showsProjectPage(_ space: Space) -> Bool {
+        guard !isIncognito, AereSettings.shared.agentsEnabled, ProjectSides.side(of: space.id) == .agents,
+              let project = AereProjects.project(AereProjects.openProject(in: space.id)) else { return false }
+        return project.profileID == space.profileID
+    }
+
+    /// (2026-12-17) The view `space` shows in the card at rest when that isn't a page: its selected Sketchbook's canvas,
+    /// its selected note's editor, or (nothing to select) the start page. nil for a page, a Split View, a project's
+    /// Agents side, or a view this window hasn't made yet (`creating` makes it, as selecting it would: neighbour warming
+    /// does, so the slide's claim never builds one).
+    func restView(of space: Space, creating: Bool) -> NSView? {
+        if !isIncognito, AereSettings.shared.agentsEnabled, ProjectSides.side(of: space.id) == .agents { return nil }
+        if let id = space.selectedItemID, let item = workspace.items[id], item.isSelectable,
+           workspace.isItem(item, visibleIn: space) {
+            switch item.kind {
+            case .easel:
+                return creating ? easelCanvas(for: id) : easelCanvases[id]
+            case .note:
+                guard let editor = creating ? noteEditor(for: id) : noteEditors[id] else { return nil }
+                editor.reloadIfStale(workspace.noteDocument(id))  // what selecting it shows
+                return editor
+            default:
+                return nil
+            }
+        }
+        guard workspace.todayItems(in: space).isEmpty else { return nil }
+        return rootView.container.startPageForPush(creating: creating)
     }
 }

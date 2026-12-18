@@ -108,7 +108,6 @@ final class SplitContainerView: FlippedDrawnView {
             pane.unbind()
             pane.removeFromSuperview()
         }
-        for (pane, tab) in zip(next, layout.tabs) where pane.tab !== tab { pane.bind(to: tab) }
         panes = next
         for (index, pane) in panes.enumerated() {
             pane.index = index
@@ -121,6 +120,11 @@ final class SplitContainerView: FlippedDrawnView {
         fractions = layout.fractions.count == panes.count ? layout.fractions
             : Array(repeating: 1 / Double(max(1, panes.count)), count: panes.count)
         gridFractions = layout.gridFractions.count == 2 ? layout.gridFractions : [0.5, 0.5]
+        // (2026-12-17, no pop-in) The panes have their frames before a page goes in: a web view put into a new pane
+        // while it was still zero-sized was resized from nothing to its full size, and WebKit drew one frame with no text.
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        for (pane, tab) in zip(next, layout.tabs) where pane.tab !== tab { pane.bind(to: tab) }
         setFocused(layout.focusedIndex)
         needsLayout = true
         layoutSubtreeIfNeeded()

@@ -65,6 +65,8 @@ final class AgentPaneController {
     private(set) var isDesk = false
     /// The desk took the chat from beside the page: leaving the Agents side puts it back there (not away).
     private var deskWasBeside = false
+    /// (2026-12-17) Leaving the desk puts the pane back beside the page (it was open there before the desk took it).
+    var returnsBesideWhenLeavingDesk: Bool { deskWasBeside }
     /// (2026-12-16) The desk took a chat the person has as a tab: leaving the Agents side makes it that tab again.
     private var deskWasTab = false
     /// (2026-12-16, review) The chat the person had beside the page (or as a tab) when the desk took the pane: it is the
