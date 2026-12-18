@@ -278,13 +278,22 @@ final class AgentGrantPresenter {
     }
 
     /// Callback form (the gate's `askUser`).
+    /// `holdsCall`: the agent's call waits for this answer (a download's or a pop-up's card doesn't hold one), so the
+    /// time counts as the session waiting on the person (`AgentUserWait`, left out of a script's time limit).
     func enqueue(_ question: AgentGrantQuestion, tab: WebKitTab?, session: AgentSessionID, agent: String,
-                 resume: @escaping (AgentGrantAnswer) -> Void) {
+                 holdsCall: Bool = true, resume: @escaping (AgentGrantAnswer) -> Void) {
         guard queue.count < Self.maxQueued else {
             overflowDenials += 1
             return resume(.deny)
         }
-        queue.append(Pending(question: question, session: session, agentName: agent, tab: tab, resume: resume))
+        // (2026-12-18, card waits) The session waits on the person from now until the answer (any way it comes): a
+        // script's time limit leaves this out (`AgentUserWait`).
+        let waitToken = holdsCall ? AgentUserWait.shared.begin(AgentUserWait.key(session: session)) : nil
+        let answered: (AgentGrantAnswer) -> Void = { answer in
+            if let waitToken { AgentUserWait.shared.end(waitToken) }
+            resume(answer)
+        }
+        queue.append(Pending(question: question, session: session, agentName: agent, tab: tab, resume: answered))
         showNextIfNeeded()
     }
 

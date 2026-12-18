@@ -60,14 +60,21 @@ extension AgentDriver {
         // (QA) A tab that closes mid-action ends the action (its page calls would never answer).
         return try await untilTabCloses(ctx.tab) {
             let fragment = try await body(ctx)
-            return await self.finishAction(ctx, fragment: fragment)
+            return try await self.finishAction(ctx, fragment: fragment)
         }
     }
 
-    /// Settles, computes the diff and writes the effect line.
-    private func finishAction(_ ctx: AgentActionContext, fragment: String, failure: String? = nil) async -> AgentActionReply {
+    /// Settles, computes the diff and writes the effect line. (2026-12-18, card waits) A card the action raised about its
+    /// own page (a link, a submit or a redirect to a site that asks) is waited for first: on Allow the navigation is
+    /// settled from the answer on, so the reply carries the new page; on a no the effect line says the person refused.
+    private func finishAction(_ ctx: AgentActionContext, fragment: String, failure: String? = nil) async throws -> AgentActionReply {
         let tab = ctx.tab
-        let outcome = await settle(ctx)
+        var outcome = await settle(ctx)
+        // A redirect of an allowed navigation can ask again: a few rounds at most.
+        for _ in 0..<3 where outcome != .prompt {
+            guard try await awaitPageQuestions(ctx) == true else { break }
+            outcome = await settleAfterAllow(ctx)
+        }
         var diff: String?
         var revision = ctx.state.revision
         if outcome != .prompt, blockingPrompt(tab) == nil {
@@ -111,6 +118,22 @@ extension AgentDriver {
         var sawDownloadEvent = false
         var seen = Set<String>()
         for event in AgentGateObserver.shared.events(for: tab.id, from: ctx.gateMark) {
+            // (2026-12-18, card waits) The answer to a card about the page is said once, by its question.
+            if event.viaCard, event.isMainFrame, [.navigation, .redirect, .formSubmission].contains(event.kind) { continue }
+            if event.isPageQuestion {
+                let target = "\(event.kind.rawValue) to \(Self.shortURL(event.url))"
+                let line: String?
+                switch event.answer {
+                case true?: line = nil
+                case false? where event.answeredAtOnce: line = "\(target) was blocked"
+                case false? where Date().timeIntervalSince(event.askedAt) >= AgentGrantPresenter.answerTimeout - 1:
+                    line = "\(target) got no answer from the user"
+                case false?: line = "\(target) was refused by the user"
+                case nil: line = "\(target) is still waiting for the user's OK (read the page again after they answer)"
+                }
+                if let line, seen.insert(line).inserted { text += " → \(line)" }
+                continue
+            }
             let last = event.url?.lastPathComponent ?? ""
             // (Review round) `lastPathComponent` is percent-decoded (%0A is a real line break): one line.
             let name = AgentUntrustedText.line(last.isEmpty ? (event.url?.host(percentEncoded: false) ?? "a file") : last, limit: 80)
@@ -132,6 +155,45 @@ extension AgentDriver {
         }
         for note in ctx.notes { text += " → \(note)" }
         return text
+    }
+
+    /// (2026-12-18, card waits) The most an action waits for the person's answer to its cards, seconds: under the 60 s
+    /// that some harnesses (Codex) give a tool call, so the agent hears back instead of timing out.
+    nonisolated static let cardWaitCap: TimeInterval = 45
+
+    /// (2026-12-18, card waits) Waits until the person answered every card this action raised about its tab's own page
+    /// (the card's own timeout is a no). nil: nothing was asked; true: allowed (the page goes on); false: refused.
+    /// Ends early when the tab closes, the call is cancelled, the session stops or the person takes the tab over.
+    func awaitPageQuestions(_ ctx: AgentActionContext) async throws -> Bool? {
+        let tab = ctx.tab, observer = AgentGateObserver.shared
+        guard !observer.unansweredPageQuestions(for: tab.id, from: ctx.gateMark).isEmpty else { return nil }
+        // One allowance per action, whatever number of steps ask: past it the reply says the card is still up.
+        let deadline = ctx.cardWaitDeadline ?? Date().addingTimeInterval(min(AgentGrantPresenter.answerTimeout + 1, Self.cardWaitCap))
+        ctx.cardWaitDeadline = deadline
+        let left = deadline.timeIntervalSinceNow
+        guard left > 0 else { return false }
+        let answered = try await AgentTabEvents.waitFor(tab, timeout: left) { () -> Bool? in
+            if tab.isClosed { throw AgentDriveGuard.closed }
+            try ctx.ensureStillDriving("card")
+            return observer.unansweredPageQuestions(for: tab.id, from: ctx.gateMark).isEmpty ? true : nil
+        }
+        guard answered != nil else { return false }
+        let last = observer.events(for: tab.id, from: ctx.gateMark).last { $0.isPageQuestion }
+        return last?.answer == true
+    }
+
+    /// After an Allow: the navigation gets its own time from the answer on (it was held while the card was up).
+    @discardableResult
+    func settleAfterAllow(_ ctx: AgentActionContext, quiet: Double = 80, cap: Double = 800, paint: Bool = true) async -> AgentSettleOutcome {
+        ctx.navigationClock = Date()
+        let tab = ctx.tab
+        // WebKit starts the load once the decision is in: wait for it (2 s at most) so the settle sees it. (Review) A
+        // load already running when the action began doesn't count.
+        _ = try? await AgentTabEvents.waitFor(tab, timeout: 2) { () -> Bool? in
+            ctx.navigated || (tab.state.isLoading && !ctx.loadingBefore) || tab.state.navigationFailure != nil
+                || tab.isClosed ? true : nil
+        }
+        return await settle(ctx, quiet: quiet, cap: cap, paint: paint)
     }
 
     private func currentFingerprint(_ tab: WebKitTab) async -> String? {
@@ -790,13 +852,15 @@ extension AgentDriver {
                 if index < steps.count - 1 {
                     // Between steps: a short settle (a navigation is waited for), not the full one.
                     await settle(ctx, quiet: 30, cap: 300, paint: false)
+                    // (2026-12-18, card waits) A step that asked about leaving the page waits for the person's answer.
+                    if try await awaitPageQuestions(ctx) == true { await settleAfterAllow(ctx, quiet: 30, cap: 300, paint: false) }
                     let now = await originAfterStep(ctx, start: startOrigin)
                     if let startOrigin, now != startOrigin {
                         let failure = "error batch stopped after step \(index + 1) of \(steps.count): the page moved to another site "
                             + "(\(now.map(AgentOrigin.display) ?? "no address")), and the remaining \(steps.count - index - 1) step"
                             + "\(steps.count - index - 1 == 1 ? " was" : "s were") checked only against \(AgentOrigin.display(startOrigin)). "
                             + "Read the page, then send the rest as a new call. Done: \(done.joined(separator: "; "))."
-                        return await finishAction(ctx, fragment: "", failure: failure)
+                        return try await finishAction(ctx, fragment: "", failure: failure)
                     }
                 }
             } catch let error as AgentError {
@@ -806,10 +870,10 @@ extension AgentDriver {
                 var failure = "error batch step \(index + 1) of \(steps.count) (\(name)): \(error.message)"
                 if let next = error.nextStep { failure += " \(next)" }
                 if !done.isEmpty { failure += " Done before: \(done.joined(separator: "; "))." }
-                return await finishAction(ctx, fragment: "", failure: failure)
+                return try await finishAction(ctx, fragment: "", failure: failure)
             }
         }
-        return await finishAction(ctx, fragment: "batch \(steps.count): " + done.joined(separator: "; "))
+        return try await finishAction(ctx, fragment: "batch \(steps.count): " + done.joined(separator: "; "))
     }
 
     /// Where the main document is after a batch step: an allowed main-frame navigation to another origin since the

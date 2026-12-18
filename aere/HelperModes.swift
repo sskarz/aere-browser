@@ -27,8 +27,11 @@ nonisolated enum HelperText {
 }
 
 nonisolated enum HelperHello {
-    static func send(_ fd: Int32, mode: String, argv: [String]? = nil, files: [String: String]? = nil) -> Bool {
+    /// `extra`: more hello keys (script mode's `"cardWaits": true`, 2026-12-18).
+    static func send(_ fd: Int32, mode: String, argv: [String]? = nil, files: [String: String]? = nil,
+                     extra: [String: Any] = [:]) -> Bool {
         var hello: [String: Any] = ["protocol": AereAgentKit.version, "mode": mode, "parent": HelperEnvironment.parentName()]
+        hello.merge(extra) { _, new in new }
         if let token = HelperEnvironment.clientToken { hello["token"] = token }
         if let argv { hello["argv"] = argv }
         if let files { hello["files"] = files }

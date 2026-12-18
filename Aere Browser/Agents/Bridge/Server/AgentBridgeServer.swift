@@ -219,6 +219,8 @@ final class AgentBridgeClient {
     private var scriptFixedSession: (any AgentSessionHandle)?
     /// The script is MCP's `browser_script` (its pictures aren't saved).
     private var scriptFromMCP = false
+    /// (2026-12-18) The script helper reads `waiting` lines (its hello said `"cardWaits": true`).
+    private var scriptHearsCardWaits = false
     private var scriptClient: AgentClientTokens.Entry?
     private var scriptParent = "shell"
     private var scriptQueue: [Data] = []
@@ -295,6 +297,8 @@ final class AgentBridgeClient {
         let parent = AgentBridgeText.cleaned(hello["parent"] as? String ?? "", limit: 60)
         let modeName = hello["mode"] as? String ?? ""
         let token = hello["token"] as? String
+        // (2026-12-18) A script helper that reads `waiting` lines says so (an older one would take one for its answer).
+        scriptHearsCardWaits = hello["cardWaits"] as? Bool == true
         // (2026-12-17, PR 2) A one-time key of MCP's browser_script: only for script mode, only from a helper Aere itself
         // started (its parent is this process), and only while that call runs.
         if AgentScriptKeys.isScriptKey(token) {
@@ -386,13 +390,45 @@ final class AgentBridgeClient {
     }
 
     /// (Perf) The picture's base64 and the JSON are made on the connection's write queue, in order with what follows.
-    private func sendAnswer(_ answer: AgentBridgeCLI.Answer) {
+    /// `userWait` (script calls, 2026-12-18): seconds the call waited on one of its cards, which the helper leaves out of
+    /// the script's `--timeout`.
+    private func sendAnswer(_ answer: AgentBridgeCLI.Answer, userWait: TimeInterval = 0) {
         let output = answer.output, exitCode = answer.exitCode, png = answer.png
         connection.send(encoding: {
             var line: [String: Any] = ["output": output, "exitCode": exitCode]
             if let png { line["png"] = png.base64EncodedString() }
+            if userWait > 0 { line["userWait"] = (userWait * 1000).rounded() / 1000 }
             return AgentBridgeWire.line(line)
         })
+    }
+
+    /// (2026-12-18, card waits) While a script call runs: a `{"waiting": true|false, "userWait": s}` line whenever one
+    /// of its cards (its session's grant cards, its client's consent card) starts or stops waiting on the person, so the
+    /// helper's `--timeout` pauses meanwhile. Returns the stop function and the call's card seconds so far.
+    private func watchCardWaits(clientKey: String?, fixed: (any AgentSessionHandle)?, clientID: String?)
+        -> (stop: () -> Void, seconds: () -> TimeInterval) {
+        let started = Date()
+        let waits = AgentUserWait.shared
+        let keys: @MainActor () -> [String] = {
+            var keys = clientKey.map { [$0] } ?? []
+            if let id = fixed?.id ?? clientID.flatMap({ AgentBridgeCLI.shared.sessionIDs[$0] }) {
+                keys.append(AgentUserWait.key(session: id))
+            }
+            return keys
+        }
+        final class Last { var waiting = false }
+        let last = Last()
+        let report: @MainActor () -> Void = { [weak self] in
+            let waiting = waits.isWaiting(keys())
+            guard waiting != last.waiting, let self, case .script = self.mode, self.scriptHearsCardWaits else { return }
+            last.waiting = waiting
+            let seconds = (waits.seconds(keys(), from: started) * 1000).rounded() / 1000
+            self.connection.send(AgentBridgeWire.line(["waiting": waiting, "userWait": seconds]))
+        }
+        let token = waits.observe(report)
+        // A card already up when the call starts (an earlier call's) pauses the limit from the start.
+        report()
+        return ({ waits.stopObserving(token) }, { waits.seconds(keys(), from: started) })
     }
 
     /// `aere script`: runs the oldest queued call when none is running; ends the connection once the helper's input
@@ -411,17 +447,21 @@ final class AgentBridgeClient {
         }
         let files = (object["files"] as? [String: Any])?.compactMapValues { $0 as? String } ?? [:]
         let client = scriptClient, session = scriptSession, name = scriptParent, fixed = scriptFixedSession, keyScript = scriptFromMCP
+        let clientID = fixed == nil ? (client?.clientID ?? session) : nil
+        let watch = watchCardWaits(clientKey: clientID.map(AgentUserWait.key(client:)), fixed: fixed, clientID: clientID)
         cliTask = Task { @MainActor [weak self] in
             let answer = await AgentBridgeCLI.shared.run(argv: argv, files: files, parent: name, client: client,
                                                          caller: self?.caller, scriptSession: session, fixedSession: fixed,
                                                          savesPictures: !keyScript)
+            let userWait = watch.seconds()
+            watch.stop()
             guard let self, case .script = self.mode else {
                 // (Review) The connection ended while this call ran (the helper was killed right after Allow): the
                 // session the call may have just opened must not outlive it.
                 if let session { AgentBridgeCLI.shared.closeSessions(clientIDs: [session]) }
                 return
             }
-            self.sendAnswer(answer)
+            self.sendAnswer(answer, userWait: userWait)
             self.cliTask = nil
             self.runNextScriptCall()
         }

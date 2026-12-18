@@ -99,9 +99,22 @@ enum AgentScriptRunner {
         async let out = Self.read(output.fileHandleForReading)
         async let err = Self.read(errors.fileHandleForReading)
         // The helper stops itself at its limit; this is the backstop (and the caller cancelling the call).
+        // (2026-12-18, card waits) Like the helper's own limit, it leaves out the time the session's cards waited on the
+        // person (`AgentUserWait`), up to `AgentUserWait.maxExtension`.
+        let waitKey = AgentUserWait.key(session: session.id)
         let backstop = Task.detached {
-            try? await Task.sleep(for: .seconds(limit + 10))
-            if process.isRunning { process.terminate() }
+            let started = Date()
+            while !Task.isCancelled {
+                let (cards, waiting) = await MainActor.run {
+                    (min(AgentUserWait.maxExtension, AgentUserWait.shared.seconds([waitKey], from: started)),
+                     AgentUserWait.shared.isWaiting([waitKey]))
+                }
+                let elapsed = Date().timeIntervalSince(started)
+                let due = limit + 10 + cards
+                if elapsed >= limit + 10 + AgentUserWait.maxExtension || (elapsed >= due && !waiting) { break }
+                try? await Task.sleep(for: .seconds(waiting ? 1 : min(max(due - elapsed, 0.2), 5)))
+            }
+            if !Task.isCancelled, process.isRunning { process.terminate() }
         }
         let status = await withTaskCancellationHandler {
             await exited.status()

@@ -250,7 +250,10 @@ extension AgentSafety {
             question = .open(origin: origin)
         }
         let needed: AgentGrantLevel = post ? .act : .read
-        presenter.enqueue(question, tab: tab, session: session.id, agent: session.agent.displayName) { [weak self] answer in
+        // (2026-12-18, card waits) Only a question about the tab's own page holds the agent's call (an action waits for it).
+        let holdsCall = request.isMainFrame && [.navigation, .redirect, .formSubmission].contains(request.kind)
+        presenter.enqueue(question, tab: tab, session: session.id, agent: session.agent.displayName,
+                          holdsCall: holdsCall) { [weak self] answer in
             guard let self else { return completion(false) }
             var note = GateNote(decision: "allowed", asked: answer.auditWord)
             switch answer {

@@ -44,6 +44,19 @@ final class AgentGateObserver {
         var outcome: Outcome
         /// (Review round) A main-frame request (a batch stops when one leaves the site it started on).
         var isMainFrame = false
+        /// (2026-12-18, card waits) An `.asked` event's answer once the person gave it (a timed-out card is a no).
+        var answer: Bool?
+        /// (2026-12-18) An `.allowed` / `.denied` event that is the answer to a card (already said by its `.asked` event).
+        var viaCard = false
+        /// (2026-12-18) The question was answered before any card was up (a full queue, no window, allowed less than
+        /// needed): no person said it; and when it was asked.
+        var answeredAtOnce = false
+        var askedAt = Date()
+
+        /// A question about this tab's own page (a link, a submit, a redirect), which an action waits for.
+        var isPageQuestion: Bool {
+            outcome == .asked && isMainFrame && [.navigation, .redirect, .formSubmission].contains(kind)
+        }
     }
 
     /// Events from index `base` on (absolute indices: a mark is `base + events.count` when taken).
@@ -53,6 +66,10 @@ final class AgentGateObserver {
     private(set) var base = 0
     private var liveMarks: [Int] = []
     private var depth = 0
+    /// (2026-12-18) Bumped whenever `events` restarts, so an answer that comes after its event was dropped marks nothing.
+    private var epoch = 0
+    /// True while a card's answer is being delivered (its `didDecide` is the answer, not a decision of its own).
+    private var deliveringAnswer = false
     private var savedDecide: (@MainActor (WebKitTab, AgentNavigationRequest, Bool) -> Void)?
     private var savedAsk: (@MainActor (WebKitTab, AgentNavigationRequest, String, @escaping @MainActor (Bool) -> Void) -> Void)?
 
@@ -68,17 +85,31 @@ final class AgentGateObserver {
         savedAsk = AgentNavigationHooks.askUser
         events.removeAll()
         base = 0
+        epoch += 1
         liveMarks.removeAll()
         AgentNavigationHooks.didDecide = { [weak self] tab, request, allowed in
             self?.events.append(Event(tab: tab.id, kind: request.kind, url: request.url, outcome: allowed ? .allowed : .denied,
-                                      isMainFrame: request.isMainFrame))
+                                      isMainFrame: request.isMainFrame, viaCard: self?.deliveringAnswer ?? false))
             self?.savedDecide?(tab, request, allowed)
         }
         if savedAsk != nil {
             AgentNavigationHooks.askUser = { [weak self] tab, request, reason, answer in
-                self?.events.append(Event(tab: tab.id, kind: request.kind, url: request.url, outcome: .asked,
-                                          isMainFrame: request.isMainFrame))
-                self?.savedAsk?(tab, request, reason, answer)
+                guard let self else { return answer(false) }
+                let index = mark, epoch = epoch, tabID = tab.id
+                events.append(Event(tab: tab.id, kind: request.kind, url: request.url, outcome: .asked,
+                                    isMainFrame: request.isMainFrame))
+                // (2026-12-18, card waits) The answer is noted on the question and wakes the action waiting for it.
+                final class Asking { var returned = false }
+                let asking = Asking()
+                savedAsk?(tab, request, reason) { [weak self] allowed in
+                    guard let self else { return answer(allowed) }
+                    noteAnswer(index, epoch: epoch, allowed, atOnce: !asking.returned)
+                    deliveringAnswer = true
+                    answer(allowed)
+                    deliveringAnswer = false
+                    AgentTabEvents.signal(tabID)
+                }
+                asking.returned = true
             }
         }
         return mark
@@ -98,6 +129,17 @@ final class AgentGateObserver {
         AgentNavigationHooks.askUser = savedAsk
         savedDecide = nil
         savedAsk = nil
+    }
+
+    private func noteAnswer(_ index: Int, epoch: Int, _ allowed: Bool, atOnce: Bool) {
+        guard epoch == self.epoch, index >= base, index - base < events.count else { return }
+        events[index - base].answer = allowed
+        events[index - base].answeredAtOnce = atOnce
+    }
+
+    /// (2026-12-18, card waits) The questions about `tab`'s own page since `index` that the person hasn't answered yet.
+    func unansweredPageQuestions(for tab: UUID, from index: Int) -> [Event] {
+        events(for: tab, from: index).filter { $0.isPageQuestion && $0.answer == nil }
     }
 
     func events(for tab: UUID, from index: Int) -> [Event] {
