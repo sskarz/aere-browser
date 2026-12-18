@@ -1311,6 +1311,47 @@ final class AgentPaneChat {
         scheduleFlush()
     }
 
+    // MARK: A folder's MCP servers (PR MCP servers & skills)
+
+    /// The card the start waits on, and how to carry on.
+    private var projectServersWaiter: (id: UUID, resume: CheckedContinuation<Void, Never>)?
+
+    /// Before Claude Code starts in `folder`: a card asks about the `.mcp.json` servers nobody has answered for yet
+    /// (`ClaudeProjectServers`), and the start waits for the answer, as Claude Code waits in Terminal.
+    /// The chat waits for the person's answer on the .mcp.json card before its agent starts ("Needs you").
+    var isAskingAboutProjectServers: Bool { projectServersWaiter != nil }
+
+    private func askAboutProjectServers(in folder: URL) async {
+        // ~/.claude.json can be tens of MB: read off the main thread.
+        let home = AgentToolsServices.home
+        let servers = await Task.detached(priority: .userInitiated) { ClaudeProjectServers.unanswered(in: folder, home: home) }.value
+        guard !servers.isEmpty, phase == .starting else { return }
+        let card = AgentPaneCard(kind: .projectServers(folder: folder.path, servers: servers, answer: nil))
+        appendEntry(.card(card))
+        setStartingNote("waiting for your answer about this folder's MCP servers…")
+        await withCheckedContinuation { continuation in projectServersWaiter = (card.id, continuation) }
+        setStartingNote(nil)
+    }
+
+    /// "Use these servers" / "Don't": recorded where Claude Code keeps it, then the agent starts.
+    func answerProjectServers(_ id: UUID, use: Bool) {
+        guard let card = card(id), case .projectServers(let folder, let servers, nil) = card.kind else { return }
+        var answer = use ? "used" : "declined"
+        do {
+            try ClaudeProjectServers.record(servers.map(\.name), use: use, in: URL(fileURLWithPath: folder, isDirectory: true))
+        } catch {
+            // Not saved: Claude Code decides as it would on its own (in Terminal it would ask).
+            answer = "notSaved"
+            appendEntry(.notice(text: "Aere couldn't save your answer in this folder's .claude/settings.local.json: "
+                                + error.localizedDescription, isProblem: true))
+        }
+        updateCard(id) { $0.kind = .projectServers(folder: folder, servers: servers, answer: answer) }
+        if let waiter = projectServersWaiter, waiter.id == id {
+            projectServersWaiter = nil
+            waiter.resume.resume()
+        }
+    }
+
     /// (PR 4) Changes the card `id` in place.
     func updateCard(_ id: UUID, _ change: (inout AgentPaneCard) -> Void) {
         guard let index = entries.firstIndex(where: { if case .card(let card) = $0.kind { card.id == id } else { false } }),
@@ -1631,6 +1672,11 @@ final class AgentPaneChat {
                 workplace = made
                 setStartingNote(nil)
                 if let note = AgentWorkbench.notes(for: made) { appendEntry(.notice(text: note, isProblem: false)) }
+            }
+            if choice.kind == .claude, let folder = workplace.workingFolder {
+                // (PR MCP servers & skills) Claude Code asks about the folder's .mcp.json servers before it starts.
+                await askAboutProjectServers(in: folder)
+                guard phase == .starting else { return }
             }
             let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: workplace.workingFolder,
                                                  profileID: profileID)
@@ -3653,6 +3699,16 @@ final class AgentPaneChat {
         guard phase != .closed else { return }
         closeCount += 1
         stopSkillWatch()
+        if let waiter = projectServersWaiter {
+            projectServersWaiter = nil
+            // The card stays in the transcript, no longer waiting.
+            updateCard(waiter.id) { card in
+                if case .projectServers(let folder, let servers, nil) = card.kind {
+                    card.kind = .projectServers(folder: folder, servers: servers, answer: "closed")
+                }
+            }
+            waiter.resume.resume()
+        }
         settleArtifactCards()
         // The client's close answers every question it still holds `cancelled`.
         let waiting = permissionQueue

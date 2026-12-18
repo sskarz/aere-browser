@@ -162,6 +162,32 @@ final class AgentPaneCardRow: AgentPaneRowView {
             }
             if items.contains(where: { $0.started == nil }), items.count > 1 { add("Start all", "startAll", primary: true) }
             value = "plan"
+        case .projectServers(let folder, let servers, let answer):
+            // (PR MCP servers & skills) Claude Code's own question in Terminal, before it starts this folder's servers.
+            isNeedsYou = answer == nil
+            let name = URL(fileURLWithPath: folder).lastPathComponent
+            heading.stringValue = switch answer {
+            case nil: "NEEDS YOU · \(name)'S MCP SERVERS"
+            case "used": "USING \(name)'S MCP SERVERS"
+            case "declined": "NOT USING \(name)'S MCP SERVERS"
+            default: "\(name)'S MCP SERVERS"
+            }
+            let intro = servers.count == 1 ? "This folder's .mcp.json adds an MCP server to Claude Code. Use it in this chat?"
+                : "This folder's .mcp.json adds \(servers.count) MCP servers to Claude Code. Use them in this chat?"
+            let lines = servers.map { "• \($0.name): \($0.line)" }.joined(separator: "\n")
+            let after = switch answer {
+            case nil: "\nOnly say yes for servers you trust: they run on this Mac. Claude Code remembers the answer for this folder."
+            case "used": "\nClaude Code uses them in this folder (as if you said yes in Terminal)."
+            case "declined": "\nClaude Code leaves them off in this folder. Turn them on later from /mcp."
+            case "notSaved": "\nYour answer couldn't be saved, so Claude Code decides as it would on its own."
+            default: "\nNot answered: the chat closed first."
+            }
+            body.stringValue = (answer == nil ? intro + "\n" : "") + lines + after
+            if answer == nil {
+                add(servers.count == 1 ? "Use this server" : "Use these servers", "use", primary: true)
+                add("Don't", "decline")
+            }
+            value = answer ?? "waiting"
         case .artifact, .threadStarted, .asked, .forwarded, .report, .ended, .reportedBack:
             break  // ArtifactCardRow draws the first, ProjectNoteLineRow the rest
         }

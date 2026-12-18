@@ -358,12 +358,27 @@ nonisolated enum AgentWorktrees {
 
     // MARK: When the chat closes
 
+    /// `git status --porcelain` without Claude Code's own per-folder answers (`.claude/settings.local.json`, which Aere's
+    /// .mcp.json card writes there as Claude Code would): they aren't work, so a copy holding only them is still clean.
+    nonisolated static func workStatus(_ status: String, in copy: URL) -> String {
+        status.split(separator: "\n", omittingEmptySubsequences: true).filter { line in
+            let path = line.dropFirst(3).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+            guard line.hasPrefix("?? ") else { return true }
+            if path == ".claude/settings.local.json" { return false }
+            if path == ".claude/" {
+                let names = (try? FileManager.default.contentsOfDirectory(atPath: copy.appendingPathComponent(".claude").path)) ?? []
+                return names.filter { $0 != ".DS_Store" } != ["settings.local.json"]
+            }
+            return true
+        }.joined(separator: "\n")
+    }
+
     static func state(of workplace: AgentChatWorkplace) async -> CopyState {
         guard workplace.mode == .ownCopy, let copy = workplace.copy, FileManager.default.fileExists(atPath: copy.path) else {
             return CopyState(hasUncommittedChanges: false, hasCommits: false, exists: false)
         }
         // Unknown means "keep it": a copy is only removed when git says it's clean.
-        let status = try? await git(["status", "--porcelain", "--untracked-files=normal"], in: copy)
+        let status = (try? await git(["status", "--porcelain", "--untracked-files=normal"], in: copy)).map { workStatus($0, in: copy) }
         let current = await branch(of: copy)
         // Commits on the copy's own branch or wherever the copy is now (the agent may have switched branches).
         var commits = true
@@ -603,7 +618,8 @@ nonisolated enum AgentWorktrees {
                     continue
                 }
                 let project = URL(fileURLWithPath: common, isDirectory: true).deletingLastPathComponent()
-                guard let status = try? await git(["status", "--porcelain", "--untracked-files=normal"], in: copy), status.isEmpty else {
+                guard let status = try? await git(["status", "--porcelain", "--untracked-files=normal"], in: copy),
+                      workStatus(status, in: copy).isEmpty else {
                     result.kept.append(copy)
                     continue
                 }

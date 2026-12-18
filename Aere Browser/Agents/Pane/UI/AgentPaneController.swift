@@ -2116,6 +2116,14 @@ final class AgentPaneController {
         // (2026-12-17) Only pasted text: the pasted words are the message (`AgentPaneChat.send` puts them in).
         let realFiles = chat.attachments.pending.filter { !AgentPastedText.goesInline($0) }
         if text.isEmpty, !realFiles.isEmpty { text = AgentPaneChat.filesOnlyText(realFiles.count) }
+        // (PR MCP servers & skills) "/mcp" the agent doesn't take itself opens its Tools & skills.
+        if AgentToolsChatCommand.opensTools(text, kind: chat.choice.kind, agentCommands: chat.commands), let window = browser.window {
+            pane.closeMenu()
+            pane.composer.string = ""
+            pane.composerDidChange()
+            AgentToolsSheetController.present(chat.choice.kind, project: chat.workplace.workingFolder, in: window)
+            return
+        }
         pane.closeMenu()
         // (2026-12-12) Only a picked selection goes with the message; the agent looks up the page, tabs and history
         // itself (MCP tools `page`, `browser`, `history`).

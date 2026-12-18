@@ -1,0 +1,435 @@
+//
+//  AgentTools.swift
+//  Aere Browser
+//
+//  (PR MCP servers & skills, 2026-12-17) "Tools & skills": the MCP servers and skills each agent really has, in plain
+//  words, read and changed through the agent's OWN command line where it has one, else its own config file in its own
+//  format. Aere never keeps a list of its own: what the sheet shows is what the agent itself would use in Terminal.
+//
+//    Claude Code  `claude mcp list` (status) + its config files read-only (scope), `claude mcp add/remove/login`
+//    Codex        `codex mcp list --json`, `codex mcp add/remove/login`
+//    Antigravity  `agy mcp list`, `agy mcp add/remove` (no sign-in command)
+//    OpenCode     its config files (`opencode mcp list` only lists servers its running service has connected),
+//                 `opencode mcp add [--global]`; no remove command, so Aere removes the entry from its config file,
+//                 editing only that entry's bytes (`AgentToolsConfigEdit`)
+//
+//  Skills are folders with a SKILL.md in each agent's skills folders (`AgentToolsSkills`).
+//
+//  This file: the model (`AgentToolsServer`, `AgentToolsDraft`), the harness protocol, where each agent's program is
+//  (`AgentToolsServices`), and the small process runner (`AgentToolsCLI`) every harness uses.
+//
+
+import Darwin
+import Foundation
+
+// MARK: - Model
+
+/// Where a server or skill applies, in the agent's own terms.
+nonisolated enum AgentToolsScope: String, Sendable, Equatable, CaseIterable {
+    /// The agent's user scope: every folder.
+    case everywhere
+    /// This project only, private to the person (Claude Code's "local", OpenCode's project config).
+    case project
+    /// This project, shared with everyone who has it (Claude Code's `.mcp.json`, Codex's `.codex/config.toml`).
+    case projectShared
+    /// From the person's account (Claude Code's claude.ai connectors).
+    case account
+    /// Came with a plugin the agent installed.
+    case plugin
+
+    var words: String {
+        switch self {
+        case .everywhere: "Everywhere"
+        case .project: "This project"
+        case .projectShared: "This project · shared"
+        case .account: "From your account"
+        case .plugin: "From a plugin"
+        }
+    }
+}
+
+/// One MCP server an agent has.
+nonisolated struct AgentToolsServer: Sendable, Equatable, Identifiable {
+    enum Status: Sendable, Equatable {
+        case connected
+        case needsSignIn
+        case failed(String?)
+        case disabled
+        /// A project's `.mcp.json` server the person hasn't said yes or no to yet.
+        case pendingApproval
+        case notChecked
+        case unknown
+
+        var words: String {
+            switch self {
+            case .connected: "Connected"
+            case .needsSignIn: "Needs sign-in"
+            case .failed(let why): why.map { "Couldn't connect: \($0)" } ?? "Couldn't connect"
+            case .disabled: "Turned off"
+            case .pendingApproval: "Waiting for your OK"
+            case .notChecked: "Checked when a chat starts"
+            case .unknown: ""
+            }
+        }
+
+        /// The accessibility value of a row's status.
+        var value: String {
+            switch self {
+            case .connected: "connected"
+            case .needsSignIn: "needsSignIn"
+            case .failed: "failed"
+            case .disabled: "disabled"
+            case .pendingApproval: "pending"
+            case .notChecked: "notChecked"
+            case .unknown: "unknown"
+            }
+        }
+    }
+
+    var name: String
+    /// What it runs ("npx -y @foo/server"), or the address it connects to.
+    var target: String
+    var isRemote: Bool
+    var scope: AgentToolsScope
+    var status: Status = .unknown
+    /// Why Aere can't remove it here, and where to do it instead (nil: removable here).
+    var managedElsewhere: String?
+
+    var id: String { scope.rawValue + "/" + name }
+    var isRemovable: Bool { managedElsewhere == nil }
+
+    /// "Runs npx -y @foo/server" / "Connects to https://…".
+    var targetLine: String {
+        if target.isEmpty { return "" }
+        return isRemote ? "Connects to \(target)" : "Runs \(target)"
+    }
+}
+
+/// A server the person is about to add.
+nonisolated struct AgentToolsDraft: Sendable, Equatable {
+    var name: String
+    /// What they typed: a command line, or an http(s) address.
+    var commandOrURL: String
+    var scope: AgentToolsScope
+
+    var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var trimmedTarget: String { commandOrURL.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var isURL: Bool {
+        let lower = trimmedTarget.lowercased()
+        return (lower.hasPrefix("https://") || lower.hasPrefix("http://")) && !trimmedTarget.contains(" ")
+    }
+
+    /// The command and its arguments, split as a shell would (quotes and backslashes; nothing is expanded).
+    var words: [String] { AgentToolsDraft.split(trimmedTarget) }
+
+    /// What is wrong with it, in one sentence (nil: it can be added).
+    func problem(existing: [AgentToolsServer]) -> String? {
+        let name = trimmedName
+        if name.isEmpty { return "Give it a name." }
+        if name.range(of: "^[A-Za-z0-9][A-Za-z0-9_.-]*$", options: .regularExpression) == nil {
+            return "Use letters, numbers, dashes, dots or underscores in the name."
+        }
+        if trimmedTarget.isEmpty { return "Type the command it runs, or its address." }
+        if !isURL, words.isEmpty { return "Type the command it runs, or its address." }
+        if existing.contains(where: { $0.name == name && ($0.scope == scope || scope == .everywhere) }) {
+            return "There's already a server called \(name)."
+        }
+        return nil
+    }
+
+    /// Shell-like word splitting: spaces separate words; '…' and "…" keep them together; \ escapes the next character.
+    static func split(_ line: String) -> [String] {
+        var words: [String] = []
+        var current = ""
+        var inWord = false
+        var quote: Character?
+        var escaped = false
+        for char in line {
+            if escaped {
+                // In double quotes a backslash only escapes $ ` " \ (as in a shell): "\d+" stays \d+.
+                if quote == "\"" && !"$`\"\\".contains(char) { current.append("\\") }
+                current.append(char); escaped = false; inWord = true; continue
+            }
+            if char == "\\" && quote != "'" { escaped = true; inWord = true; continue }
+            if let open = quote {
+                if char == open { quote = nil } else { current.append(char) }
+                continue
+            }
+            if char == "'" || char == "\"" { quote = char; inWord = true; continue }
+            if char.isWhitespace {
+                if inWord { words.append(current); current = ""; inWord = false }
+                continue
+            }
+            current.append(char)
+            inWord = true
+        }
+        if inWord { words.append(current) }
+        return words
+    }
+
+    /// A word as a terminal would need it typed (quoted only when it must be).
+    static func shellQuoted(_ word: String) -> String {
+        if word.isEmpty { return "''" }
+        let plain = word.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || "-_./=:@%+,".unicodeScalars.contains($0) }
+        return plain ? word : "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+}
+
+/// A command a harness runs: its program's own words (the agent's program is added in front by the runner).
+nonisolated struct AgentToolsCommand: Sendable, Equatable {
+    var arguments: [String]
+    /// Where it runs (the project folder for a project scope).
+    var folder: URL?
+}
+
+// MARK: - The harness
+
+/// One agent's MCP servers and skills, through its own command line or config files.
+nonisolated protocol AgentToolsHarness: Sendable {
+    var kind: AgentPaneAgentKind { get }
+    /// The scopes a new server can go in, the agent's own default first (`project` only when there is a project).
+    func addScopes(project: URL?) -> [AgentToolsScope]
+    /// Every server the agent has here.
+    func servers(project: URL?) async throws -> [AgentToolsServer]
+    /// The agent's own command that adds `draft` (shown before adding, as the terminal would run it).
+    func addCommand(_ draft: AgentToolsDraft, project: URL?) -> AgentToolsCommand
+    func add(_ draft: AgentToolsDraft, project: URL?) async throws
+    func remove(_ server: AgentToolsServer, project: URL?) async throws
+    /// The agent's own sign-in for a server, when it has one (nil: `signInHelp` says where to do it).
+    func signInCommand(_ server: AgentToolsServer, project: URL?) -> AgentToolsCommand?
+    func signIn(_ server: AgentToolsServer, project: URL?) async throws
+    /// Where to sign in when the agent has no command for it.
+    func signInHelp(_ server: AgentToolsServer) -> String
+    /// The program's name as typed in Terminal ("claude", "codex", "agy", "opencode").
+    var programName: String { get }
+}
+
+nonisolated struct AgentToolsFailure: LocalizedError, Equatable {
+    var message: String
+    var errorDescription: String? { message }
+    init(_ message: String) { self.message = message }
+}
+
+// MARK: - Where each agent's program is
+
+/// An agent's own program, with the environment its chats run with.
+nonisolated struct AgentToolsProgram: Sendable, Equatable {
+    var executable: URL
+    /// Put before the harness's own words (tests: a fake script run by python3).
+    var prefix: [String] = []
+    var environment: [String: String]
+    /// The agent's own config folder under `home` (".claude", ".codex", ".config/opencode", ".gemini"), set by
+    /// `AgentToolsServices.makeHarness`.
+    var configFolder: String? = nil
+    /// The home folder its config lives in (the environment's HOME).
+    var home: URL {
+        URL(fileURLWithPath: environment["HOME"] ?? NSHomeDirectory(), isDirectory: true)
+    }
+
+    /// Where a command with no project runs: the agent's own config folder, never the home folder itself (an agent
+    /// run there reads and may look through the whole home folder: ~/Documents, ~/Desktop… and their privacy prompts).
+    /// A folder of Aere's own in the temporary folder when the agent has no config folder yet.
+    var workFolder: URL {
+        if let configFolder {
+            let own = configFolder.hasPrefix("/") ? URL(fileURLWithPath: configFolder, isDirectory: true)
+                : home.appendingPathComponent(configFolder, isDirectory: true)
+            var isDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: own.path, isDirectory: &isDirectory), isDirectory.boolValue { return own }
+        }
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("aere-agent-tools", isDirectory: true)
+        try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        return scratch
+    }
+}
+
+@MainActor
+enum AgentToolsServices {
+    /// (Tests) A harness of their own for each agent (nil: the real ones).
+    static var testHarness: ((AgentPaneAgentKind) -> (any AgentToolsHarness)?)?
+    /// (Tests) Where skills live instead of the home folder.
+    static var testHome: URL?
+    /// (Tests) Programs to run instead of the agents' own.
+    static var testProgram: ((AgentPaneAgentKind) -> AgentToolsProgram?)?
+
+    /// The agents this view is for, in the roster's order.
+    nonisolated static let kinds: [AgentPaneAgentKind] = [.claude, .codex, .opencode, .antigravity]
+
+    static func program(for kind: AgentPaneAgentKind) async -> AgentToolsProgram? {
+        if let testProgram { return testProgram(kind) }
+        return await AgentPaneLauncher.shared.toolsProgram(kind)
+    }
+
+    /// The harness for `kind`, or nil when the agent isn't on this Mac (or isn't one of the four).
+    static func harness(for kind: AgentPaneAgentKind) async -> (any AgentToolsHarness)? {
+        if let testHarness { return testHarness(kind) }
+        guard kinds.contains(kind), let program = await program(for: kind) else { return nil }
+        return makeHarness(kind, program: program)
+    }
+
+    nonisolated static func makeHarness(_ kind: AgentPaneAgentKind, program: AgentToolsProgram,
+                                        runner: @escaping AgentToolsRunner = AgentToolsCLI.run) -> (any AgentToolsHarness)? {
+        var program = program
+        if program.configFolder == nil {
+            switch kind {
+            case .claude: program.configFolder = program.environment["CLAUDE_CONFIG_DIR"].flatMap { $0.isEmpty ? nil : $0 } ?? ".claude"
+            case .codex: program.configFolder = ".codex"
+            case .opencode: program.configFolder = ".config/opencode"
+            case .antigravity: program.configFolder = ".gemini"
+            case .copilot: break
+            }
+        }
+        switch kind {
+        case .claude: return ClaudeToolsHarness(program: program, run: runner)
+        case .codex: return CodexToolsHarness(program: program, run: runner)
+        case .antigravity: return AntigravityToolsHarness(program: program, run: runner)
+        case .opencode: return OpenCodeToolsHarness(program: program, run: runner)
+        case .copilot: return nil
+        }
+    }
+
+    static var home: URL { testHome ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true) }
+}
+
+// MARK: - Running the agent's program
+
+nonisolated struct AgentToolsRunResult: Sendable, Equatable {
+    var status: Int32?
+    var output: String
+    var errors: String
+    var timedOut = false
+
+    var succeeded: Bool { status == 0 && !timedOut }
+    /// The most useful line to show when it failed.
+    var reason: String {
+        if timedOut { return "it took too long" }
+        let text = (errors.isEmpty ? output : errors).trimmingCharacters(in: .whitespacesAndNewlines)
+        let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        // An error line first ("Error: …"), else the first line.
+        let line = lines.first { $0.lowercased().hasPrefix("error") } ?? lines.first ?? "it stopped with code \(status ?? -1)"
+        return String(line.prefix(240))
+    }
+}
+
+/// Runs `program` with `arguments` in `folder`, waiting at most `timeout` seconds.
+typealias AgentToolsRunner = @Sendable (_ program: AgentToolsProgram, _ arguments: [String], _ folder: URL?,
+                                                    _ timeout: TimeInterval) async -> AgentToolsRunResult
+
+nonisolated enum AgentToolsCLI {
+    static let listTimeout: TimeInterval = 60
+    static let changeTimeout: TimeInterval = 60
+    /// A sign-in waits for the person to finish in their browser.
+    static let signInTimeout: TimeInterval = 600
+
+    /// How many programs this started (tests: nothing runs while Agents are off).
+    nonisolated(unsafe) private static var _launches = 0
+    private static let lock = NSLock()
+    static var launches: Int { lock.withLock { _launches } }
+    /// Sign-ins still waiting for the browser: stopped when the sheet that started them closes.
+    nonisolated(unsafe) private static var signIns: [Process] = []
+
+    /// Stops every sign-in still waiting (the sheet closed: nobody is waiting for it any more).
+    static func stopSignIns() {
+        let running = lock.withLock { () -> [Process] in defer { signIns = [] }; return signIns }
+        for process in running where process.isRunning { process.terminate() }
+    }
+
+    static let run: AgentToolsRunner = { program, arguments, folder, timeout in
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: runBlocking(program, arguments, folder: folder, timeout: timeout))
+            }
+        }
+    }
+
+    private static func runBlocking(_ program: AgentToolsProgram, _ arguments: [String], folder: URL?,
+                                    timeout: TimeInterval) -> AgentToolsRunResult {
+        lock.withLock { _launches += 1 }
+        let temp = FileManager.default.temporaryDirectory
+        let outURL = temp.appendingPathComponent("aere-agent-tools-\(UUID().uuidString).out")
+        let errURL = temp.appendingPathComponent("aere-agent-tools-\(UUID().uuidString).err")
+        defer {
+            try? FileManager.default.removeItem(at: outURL)
+            try? FileManager.default.removeItem(at: errURL)
+        }
+        // Files, not pipes: a grandchild that outlives the program (a server it started) can't keep Aere waiting.
+        guard FileManager.default.createFile(atPath: outURL.path, contents: nil, attributes: [.posixPermissions: 0o600]),
+              FileManager.default.createFile(atPath: errURL.path, contents: nil, attributes: [.posixPermissions: 0o600]),
+              let out = try? FileHandle(forWritingTo: outURL), let err = try? FileHandle(forWritingTo: errURL) else {
+            return AgentToolsRunResult(status: nil, output: "", errors: "Aere couldn't make a temporary file.")
+        }
+        let process = Process()
+        process.executableURL = program.executable
+        process.arguments = program.prefix + arguments
+        var environment = program.environment
+        // No colours or prompts: the agent talks to a file, not a terminal.
+        environment["NO_COLOR"] = "1"
+        process.environment = environment
+        process.currentDirectoryURL = folder ?? program.workFolder
+        process.standardOutput = out
+        process.standardError = err
+        process.standardInput = FileHandle.nullDevice
+        let finished = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in finished.signal() }
+        do { try process.run() } catch {
+            try? out.close()
+            try? err.close()
+            return AgentToolsRunResult(status: nil, output: "", errors: (error as NSError).localizedDescription)
+        }
+        let isSignIn = timeout >= signInTimeout
+        if isSignIn { lock.withLock { signIns.append(process) } }
+        defer { if isSignIn { lock.withLock { signIns.removeAll { $0 === process } } } }
+        var timedOut = false
+        if finished.wait(timeout: .now() + timeout) == .timedOut {
+            timedOut = true
+            process.terminate()
+            if finished.wait(timeout: .now() + 1) == .timedOut {
+                kill(process.processIdentifier, SIGKILL)
+                _ = finished.wait(timeout: .now() + 1)
+            }
+        }
+        try? out.close()
+        try? err.close()
+        let output = String(decoding: ((try? Data(contentsOf: outURL)) ?? Data()).prefix(2_000_000), as: UTF8.self)
+        let errors = String(decoding: ((try? Data(contentsOf: errURL)) ?? Data()).prefix(200_000), as: UTF8.self)
+        return AgentToolsRunResult(status: timedOut ? nil : process.terminationStatus, output: Self.plain(output),
+                                   errors: Self.plain(errors), timedOut: timedOut)
+    }
+
+    /// Drops terminal colour codes.
+    static func plain(_ text: String) -> String {
+        guard text.contains("\u{1B}") else { return text }
+        return text.replacingOccurrences(of: "\u{1B}\\[[0-9;?]*[A-Za-z]", with: "", options: .regularExpression)
+    }
+}
+
+// MARK: - Shared helpers
+
+nonisolated enum AgentToolsFiles {
+    /// A JSON object file (JSONC allowed), or nil when it's missing or isn't one.
+    static func jsonObject(at url: URL) -> [String: Any]? {
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
+        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { return object }
+        guard let scan = try? AgentConnectJSON.scan(data) else { return nil }
+        return try? AgentConnectJSON.parse(scan)
+    }
+
+    /// Writes `data` over `url` in one step (a temporary file next to it, then a rename), keeping its permissions.
+    static func replace(_ url: URL, with data: Data) throws {
+        let manager = FileManager.default
+        // A link (a dotfiles repo's) is followed: its file is replaced, the link stays.
+        let target = (try? manager.destinationOfSymbolicLink(atPath: url.path)).map {
+            URL(fileURLWithPath: $0, relativeTo: url.deletingLastPathComponent()).standardizedFileURL
+        } ?? url
+        // Written beside the file, with its permissions (a config holding keys may be 0600), then renamed over it.
+        let permissions = (try? manager.attributesOfItem(atPath: target.path)[.posixPermissions]) as? NSNumber
+        let temporary = target.deletingLastPathComponent()
+            .appendingPathComponent(".\(target.lastPathComponent).aere-\(UUID().uuidString.prefix(8))")
+        try data.write(to: temporary, options: [])
+        if let permissions { try? manager.setAttributes([.posixPermissions: permissions], ofItemAtPath: temporary.path) }
+        if rename(temporary.path, target.path) != 0 {
+            let code = errno
+            try? manager.removeItem(at: temporary)
+            throw AgentToolsFailure("Aere couldn't save \(url.lastPathComponent) (\(String(cString: strerror(code)))).")
+        }
+    }
+}

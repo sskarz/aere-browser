@@ -201,7 +201,7 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
         // The Agents side and Settings ▸ AI Agents.
         "Project", "Thread", "Agent chat", "Artifact", "Comment on an artifact", "Folder of a project", "What a project’s agents may do without asking",
         "Note in a project’s memory", "Copy of a folder an agent worked in", "Connection to an agent", "API key", "Site an agent may use",
-        "Agent that connects without asking", "Agent at work",
+        "Agent that connects without asking", "Agent at work", "Agent's MCP server", "Agent's skill",
     ]
 
     /// The items with a right-click menu on every row that shows them.
@@ -214,7 +214,7 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
         // The Agents side and Settings ▸ AI Agents.
         "Thread", "Agent chat", "Artifact", "Comment on an artifact", "What a project’s agents may do without asking",
         "Note in a project’s memory", "Copy of a folder an agent worked in", "Connection to an agent", "API key", "Site an agent may use",
-        "Agent that connects without asking", "Agent at work",
+        "Agent that connects without asking", "Agent at work", "Agent's MCP server", "Agent's skill",
     ]
 
     /// Each item has the menu and the keys, has a gap that says they are missing, or says why they make no sense for it
