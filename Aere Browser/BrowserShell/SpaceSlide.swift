@@ -81,6 +81,9 @@ final class SpaceSlideController: NSObject {
     private var canvasSize = CGSize.zero
 
     private(set) var preview: SidebarView?
+    /// (2026-12-17) A slide's visuals came down in this run-loop turn (landed, aborted, retargeted): its layout isn't
+    /// done until this turn's end, so nothing may be committed early (`hideMiniplayerBeforeSlide`).
+    private var visualsEndedThisTurn = false
     /// The selection the preview shows (its chrome follows that item's page).
     private var previewSelection: UUID?
     private var previewClip: NSView?
@@ -166,13 +169,10 @@ final class SpaceSlideController: NSObject {
             root?.container.flipSpacePush(direction: wanted)
             return
         }
-        let hadVisuals = preview != nil
         tearDownVisuals()
         owner?.settleVideoAfterCancelledPush()  // the other side: a video brought back for this one is out of sight
         direction = wanted
         guard let space = owner?.swipeTarget(wanted) else { return }
-        // (2026-12-17) Before anything of the slide is built (committed only when nothing of a slide was showing).
-        owner?.hideMiniplayerBeforeSlide(to: space, commitsNow: !hadVisuals)
         buildPreview(for: space)
     }
 
@@ -184,11 +184,9 @@ final class SpaceSlideController: NSObject {
         let spaces = owner.workspace.visibleSpaces
         guard let from = spaces.firstIndex(where: { $0.id == owner.currentSpaceID }),
               let to = spaces.firstIndex(where: { $0.id == id }), from != to else { return false }
-        let hadVisuals = preview != nil
         abort()
         originSpaceID = owner.currentSpaceID
         direction = to > from ? 1 : -1
-        owner.hideMiniplayerBeforeSlide(to: spaces[to], commitsNow: !hadVisuals)  // (2026-12-17) see there
         buildPreview(for: spaces[to])
         guard preview != nil else { return false }
         startedCount += 1
@@ -412,6 +410,8 @@ final class SpaceSlideController: NSObject {
         func lap(_ into: inout Double) { let now = CACurrentMediaTime(); into += now - mark; mark = now }
 
         guard let inputs = previewInputs(for: space) else { return }
+        // (2026-12-17) Before anything of the slide is built; committed at once only when no slide came down this turn.
+        owner.hideMiniplayerBeforeSlide(to: space, commitsNow: !visualsEndedThisTurn)
         lap(&breakdown.inputs)
         let made: PreparedSpacePreview
         if let ready = takePrepared(for: space, matching: inputs.key) {
@@ -575,6 +575,10 @@ final class SpaceSlideController: NSObject {
     }
 
     private func tearDownVisuals(endsPagePreview: Bool = true) {
+        if preview != nil || previewClip != nil, !visualsEndedThisTurn {
+            visualsEndedThisTurn = true
+            DispatchQueue.main.async { [weak self] in self?.visualsEndedThisTurn = false }
+        }
         targetSpaceID = nil
         cardMap = nil
         shownCardProgress = 0

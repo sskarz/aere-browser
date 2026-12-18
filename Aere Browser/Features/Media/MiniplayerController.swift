@@ -587,8 +587,7 @@ final class MiniplayerController {
     @discardableResult
     func hideBeforeReturn(of itemID: UUID) -> Bool {
         guard hostedItemID == itemID, videoOnlySession != nil, panel.isVisible, panel.alphaValue > 0.01 else { return false }
-        panel.endInteraction()
-        panel.hideAtOnce()
+        panel.hideAtOnce()  // input stays until the return ends it (`endVideoOnly`), so a shown-again panel still works
         DispatchQueue.main.async { [weak self] in
             guard let self, self.hostedItemID != nil, self.panel.isVisible, self.panel.alphaValue < 1 else { return }
             miniplayerReturnLog.debug("return didn't happen: panel shown again")

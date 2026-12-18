@@ -174,8 +174,8 @@ extension BrowserWindowController {
     /// (2026-12-17) First thing at a slide's claim, before any of the slide is built: when the target will take its video
     /// back from the miniplayer (`returnVideoForPush`, later in the claim), the panel goes clear now and, with
     /// `commitsNow`, that is sent to the screen at once: WebKit's hand-over (a black frame in the panel) lands while the
-    /// claim is still running, before the claim's own commit. Only committed when nothing of a slide is on screen yet
-    /// (a flush mid-slide would show it half built).
+    /// claim is still running, before the claim's own commit. Only committed when no slide came down in this turn (a
+    /// flush then would show its landing before AppKit's layout pass).
     func hideMiniplayerBeforeSlide(to space: Space, commitsNow: Bool) {
         guard SpaceWarming.isEnabled, !isAwayFromScreen, AereSettings.shared.autoPictureInPicture,
               let active = autoPictureInPicture.miniplayer.activeOrPendingItemID, space.id != currentSpaceID else { return }
