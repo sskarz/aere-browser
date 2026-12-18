@@ -162,11 +162,26 @@ enum CuePageMatcher {
         return String(kept).split(separator: " ").map(String.init)
     }
 
-    /// 0…1: how well `name` matches the spoken `target`.
+    /// Words Apple's recognizer often hears in place of short button words (the Mac mini check on `say` recordings,
+    /// 2026-12-18: "click the sign in button" came back "sign and", "press buy now" came back "by now"). Only the
+    /// spoken side is rewritten, and only as a second try that scores a little lower than the words as heard.
+    private static let soundAlikes: [String: String] = ["by": "buy", "bye": "buy", "and": "in", "inn": "in",
+                                                        "sine": "sign", "know": "no"]
+
+    /// 0…1: how well `name` matches the spoken `target`: the words as heard, or their sound-alikes a little lower.
     static func score(target: String, name: String) -> Double {
         let spoken = words(target).filter { !dropped.contains($0) }
         let named = words(name)
+        let heard = score(spoken: spoken, named: named)
+        let respelled = spoken.map { soundAlikes[$0] ?? $0 }
+        guard respelled != spoken, heard < 1 else { return heard }
+        return max(heard, 0.97 * score(spoken: respelled, named: named))
+    }
+
+    private static func score(spoken: [String], named: [String]) -> Double {
         guard !spoken.isEmpty, !named.isEmpty else { return 0 }
+        // "check out" for "Checkout", "log in" for "Login".
+        if spoken.joined() == named.joined() { return spoken.count == named.count ? 1 : 0.95 }
         let spokenText = spoken.joined(separator: " ")
         let namedText = named.joined(separator: " ")
         if spokenText == namedText { return 1 }

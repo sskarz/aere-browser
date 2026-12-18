@@ -306,6 +306,17 @@ final class CueUnitTests: AereUnitTestCase {
         XCTAssertEqual(onScreen.count, 4, "the model sees the on-screen items only")
     }
 
+    /// What the real recognizer heard on the Mac mini: "sign and" for "sign in", "by now" for "buy now".
+    func testMisheardButtonWordsStillMatch() {
+        let items = [item(0, "Sign in"), item(1, "Buy now"), item(2, "Checkout"), item(3, "Terms and conditions", kind: "link")]
+        XCTAssertEqual(CuePageMatcher.decide("the sign and button", in: items), .sure(items[0]))
+        XCTAssertEqual(CuePageMatcher.decide("by now", in: items), .sure(items[1]))
+        XCTAssertEqual(CuePageMatcher.decide("check out", in: items), .sure(items[2]))
+        XCTAssertEqual(CuePageMatcher.decide("terms and conditions", in: items), .sure(items[3]), "words as heard win")
+        XCTAssertEqual(CuePageMatcher.score(target: "sign in", name: "Sign in"), 1)
+        XCTAssertLessThan(CuePageMatcher.score(target: "sign and", name: "Sign in"), 1, "a sound-alike scores a little lower")
+    }
+
     func testFinalItemsAreKnown() {
         XCTAssertTrue(item(0, "Buy now").isFinal)
         XCTAssertTrue(item(0, "Place your order").isFinal)
