@@ -203,6 +203,14 @@ extension AgentSettingsE2ETests {
             let target = home.appendingPathComponent(".claude/skills/lint-helper/SKILL.md")
             XCTAssertTrue(FileManager.default.fileExists(atPath: target.path), "copied into Claude Code's own skills folder")
             XCTAssertTrue(FileManager.default.fileExists(atPath: source.appendingPathComponent("SKILL.md").path), "the original stays")
+            // The test's own skill never stays in the Trash, even when a check below fails.
+            addTeardownBlock {
+                MainActor.assumeIsolated {
+                    if let trashed = AgentToolsSheetController.lastTrashed, trashed.lastPathComponent.hasPrefix("lint-helper") {
+                        try? FileManager.default.removeItem(at: trashed)
+                    }
+                }
+            }
             press("aere.agentTools.removeSkill.lint-helper", in: panel)
             panel.layoutIfNeeded()
             XCTAssertNil(driver.findView(identifier: "aere.agentTools.skill.lint-helper", in: panel))

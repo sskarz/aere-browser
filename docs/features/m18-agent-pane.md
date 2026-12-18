@@ -573,7 +573,11 @@ agent's OWN command line, never a list of Aere's (`Agents/Tools/`):
   project folder for a project scope and otherwise in the agent's own config folder (~/.claude, ~/.codex,
   ~/.config/opencode, ~/.gemini; never the home folder itself, which an agent run there would look through:
   `AgentToolsProgram.workFolder`); output goes to files, not pipes (a server a command starts can't keep Aere waiting).
-  A sign-in still waiting for the browser stops when the sheet closes. The agent's own servers come first; Aere's own
+  Every agent command the sheet started (with whatever it started) ends when the sheet closes or Aere quits; a command
+  that takes too long ends with its process group. Names go after `--` in each agent's remove command. Config files are
+  read and edited off the main thread, and written with their own permissions from the start; a file changed meanwhile
+  is left as it is ("Try again"). OpenCode's remove edits only the file and place the server was listed from, keeps every
+  comment, and leaves a config that still parses. The agent's own servers come first; Aere's own
   "aere" server, like Aere's skills, is listed but goes with Disconnect. Claude Code run outside a trusted folder says a
   user server is "Not checked": the sheet says "Checked when a chat starts".
 
@@ -589,7 +593,15 @@ agent then does exactly what it would in Terminal: checked on 2.1.345, that is t
 (`enabledMcpjsonServers` / `disabledMcpjsonServers`). Older versions kept the same lists in ~/.claude.json
 `projects[<folder>]`, and 2.1.345 moves them from there into settings.local.json when it next runs (lesson 2327), so
 both are read and only settings.local.json is written (read, changed and written back in one step, every other key
-kept). `enableAllProjectMcpServers` in any Claude Code settings file answers yes for all. When CLAUDE_CONFIG_DIR (in the
+kept; an empty file counts as none). Only the person's own answers count: the folder's settings.local.json, Claude
+Code's user settings.json and ~/.claude.json, never the repository's committed `.claude/settings.json`, which could
+otherwise switch its own servers on. `enableAllProjectMcpServers` answers yes for all, settings.local.json's value
+winning over the user's. When Aere makes settings.local.json first in a git project, it adds
+`**/.claude/settings.local.json` to git's global ignore file, as Claude Code 2.1.345 does (unless git already ignores it).
+An own copy shares its project folder's answers (copied into the copy, where Claude Code reads them), and an answer
+there counts for the project folder too. An answer in one chat lets every other chat waiting on the same folder go on
+("Answered in another chat"); a chat woken later asks about servers added meanwhile; a card saved while it waited comes
+back after a relaunch as "Not answered", with no buttons. When CLAUDE_CONFIG_DIR (in the
 environment Aere's chats run with) moves Claude Code's own folder, its settings.json, .claude.json and skills are read
 there (`AgentToolsServices.claudeDir()`); OpenCode still reads ~/.claude/skills. The card takes the first press once it
 has stood still for the guard's half second, also after the pane around it moved (lesson 2329).
@@ -597,7 +609,7 @@ has stood still for the guard's half second, also after the pane around it moved
 Tests: `AgentToolsUnitTests` (each agent's real list output, the commands, OpenCode's edits, skills, the approval files,
 /mcp), `AgentSettingsE2ETests.testToolsAndSkillsListAddAndRemoveFromAnAgentsRow`,
 `AgentPaneE2ETests.testAFoldersMcpServersAreAskedAboutAndSlashMcpOpensTools`,
-`AgentPaneE2ETests.testTheMcpJsonCardTakesTheFirstClick`. Pictures: `docs/playtest/pr-mcp-skills/`.
+`AgentPaneE2ETests.testTheMcpJsonCardTakesTheFirstClick`, `AgentProjectServersUnitTests`. Pictures: `docs/playtest/pr-mcp-skills/`.
 
 ## Session history and resume (2026-12-12)
 

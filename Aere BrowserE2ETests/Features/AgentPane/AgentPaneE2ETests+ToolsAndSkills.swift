@@ -142,10 +142,10 @@ extension AgentPaneE2ETests {
         window.layoutIfNeeded()
         XCTAssertNotEqual(row.convert(NSPoint.zero, to: nil), before, "the card moved in its window")
         XCTAssertEqual(row.frame, frame, "with its own frame as it was")
-        // Long after that, with nothing moving: as a person reads the card before answering.
-        let shown = ProcessInfo.processInfo.systemUptime
-        _ = await waitUntil(timeout: 3) { ProcessInfo.processInfo.systemUptime - shown > 0.8 }
+        // Long after that, with nothing moving: as a person reads the card before answering (the guard aged rather than
+        // waited for; a move first seen at the press would start it again and the click below would be ignored).
         window.layoutIfNeeded()
+        row.ageGuardForTests(by: AgentPanePermissionCard.answerGuardDelay + 1)
         let use = try XCTUnwrap(driver.findView(identifier: "aere.card.\(entry.id).use", in: window))
         paneClick(use, in: window)
         let answered = await waitUntil(timeout: 3) { waitingCard() == nil }

@@ -65,6 +65,10 @@ final class AgentToolsSheetController: NSObject {
         view.controller = self
     }
 
+    private static var quitObserver: NSObjectProtocol?
+    /// (Tests) Where the last skill moved to the Trash is there (nil once Undo put it back), so a test can clean up.
+    private(set) static var lastTrashed: URL?
+
     /// Opens the sheet for `kind` on `window` (`project`: the chat's folder). One sheet at a time.
     @discardableResult
     static func present(_ kind: AgentPaneAgentKind, project: URL? = nil, in window: NSWindow) -> AgentToolsSheetController {
@@ -90,6 +94,11 @@ final class AgentToolsSheetController: NSObject {
         panel.appearance = window.effectiveAppearance
         self.panel = panel
         Self.current = self
+        // A sign-in still waiting for the browser (or any other of the agent's commands) ends when Aere quits.
+        if Self.quitObserver == nil {
+            Self.quitObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
+                                                                       object: nil, queue: nil) { _ in AgentToolsCLI.stopAll() }
+        }
         parentCloseObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window,
                                                                      queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.close() }
@@ -114,7 +123,7 @@ final class AgentToolsSheetController: NSObject {
             self.parentCloseObserver = nil
         }
         ItemDeleteConfirm.withdraw(askedIn: view)
-        AgentToolsCLI.stopSignIns()
+        AgentToolsCLI.stopAll()
         if let panel, let parent = panel.sheetParent { parent.endSheet(panel) }
         panel?.orderOut(nil)
         panel = nil
@@ -308,11 +317,15 @@ final class AgentToolsSheetController: NSObject {
     }
 
     private func addSkill(from folder: URL, to destination: URL) {
-        do {
-            let added = try AgentToolsSkills.add(folder, to: destination)
-            reload(message: "\(added.lastPathComponent) is added to \(agentName)'s skills (\(Self.shortPath(destination))).")
-        } catch {
-            view.setMessage(error.localizedDescription)
+        // The copy is made off the main thread (a skill may hold many files).
+        Task { [weak self] in
+            do {
+                let added = try await AgentToolsFiles.offMain { try AgentToolsSkills.add(folder, to: destination) }
+                guard let self, self.panel != nil else { return }
+                self.reload(message: "\(added.lastPathComponent) is added to \(self.agentName)'s skills (\(Self.shortPath(destination))).")
+            } catch {
+                self?.view.setMessage(error.localizedDescription)
+            }
         }
     }
 
@@ -330,10 +343,12 @@ final class AgentToolsSheetController: NSObject {
         } catch {
             return view.setMessage("\(skill.name) couldn't be moved to the Trash: \(error.localizedDescription)")
         }
+        Self.lastTrashed = trashed
         reload()
         let folder = skill.folder
         ItemUndoToast.show("Moved \(skill.name) to the Trash.", in: panel, failure: "It couldn't be put back: look for it in the Trash.") { [weak self] in
             guard let trashed, AgentToolsSkills.putBack(trashed, to: folder) else { return false }
+            if Self.lastTrashed == trashed { Self.lastTrashed = nil }
             self?.reload(message: "\(skill.name) is back.")
             return true
         }

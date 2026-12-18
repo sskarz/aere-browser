@@ -45,19 +45,24 @@ nonisolated struct ClaudeToolsHarness: AgentToolsHarness {
     func servers(project: URL?) async throws -> [AgentToolsServer] {
         let result = await run(program, ["mcp", "list"], project ?? program.workFolder, AgentToolsCLI.listTimeout)
         guard result.succeeded else { throw AgentToolsFailure("Claude Code couldn't list its servers: \(result.reason).") }
-        let config = AgentToolsFiles.jsonObject(at: configFile) ?? [:]
-        let user = Set(((config["mcpServers"] as? [String: Any]) ?? [:]).keys)
-        var local: Set<String> = []
-        var shared: Set<String> = []
-        if let project {
-            let projects = config["projects"] as? [String: Any] ?? [:]
-            for path in Self.keys(for: project) {
-                if let entry = projects[path] as? [String: Any], let servers = entry["mcpServers"] as? [String: Any] {
-                    local.formUnion(servers.keys)
+        // ~/.claude.json can be large: read and parsed off the main thread.
+        let configFile = configFile
+        let (user, local, shared) = await AgentToolsFiles.offMain { () -> (Set<String>, Set<String>, Set<String>) in
+            let config = AgentToolsFiles.jsonObject(at: configFile) ?? [:]
+            let user = Set(((config["mcpServers"] as? [String: Any]) ?? [:]).keys)
+            var local: Set<String> = []
+            var shared: Set<String> = []
+            if let project {
+                let projects = config["projects"] as? [String: Any] ?? [:]
+                for path in Self.keys(for: project) {
+                    if let entry = projects[path] as? [String: Any], let servers = entry["mcpServers"] as? [String: Any] {
+                        local.formUnion(servers.keys)
+                    }
                 }
+                let file = AgentToolsFiles.jsonObject(at: project.appendingPathComponent(".mcp.json"))
+                shared = Set(((file?["mcpServers"] as? [String: Any]) ?? [:]).keys)
             }
-            let file = AgentToolsFiles.jsonObject(at: project.appendingPathComponent(".mcp.json"))
-            shared = Set(((file?["mcpServers"] as? [String: Any]) ?? [:]).keys)
+            return (user, local, shared)
         }
         return Self.parseList(result.output).map { line in
             var server = AgentToolsServer(name: line.name, target: line.target, isRemote: line.isRemote, scope: .everywhere,
@@ -114,7 +119,8 @@ nonisolated struct ClaudeToolsHarness: AgentToolsHarness {
     func remove(_ server: AgentToolsServer, project: URL?) async throws {
         guard server.isRemovable else { throw AgentToolsFailure(server.managedElsewhere ?? "") }
         let folder = server.scope == .everywhere ? program.workFolder : (project ?? program.workFolder)
-        let result = await run(program, ["mcp", "remove", server.name, "--scope", Self.scopeWord(server.scope)], folder,
+        // "--" before the name: a name starting with "-" is a name, not an option (Claude Code 2.1.345 takes it).
+        let result = await run(program, ["mcp", "remove", "--scope", Self.scopeWord(server.scope), "--", server.name], folder,
                                AgentToolsCLI.changeTimeout)
         guard result.succeeded else { throw AgentToolsFailure("Claude Code couldn't remove \(server.name): \(result.reason).") }
     }
@@ -199,7 +205,9 @@ nonisolated struct CodexToolsHarness: AgentToolsHarness {
     func servers(project: URL?) async throws -> [AgentToolsServer] {
         let result = await run(program, ["mcp", "list", "--json"], project ?? program.workFolder, AgentToolsCLI.listTimeout)
         guard result.succeeded else { throw AgentToolsFailure("Codex couldn't list its servers: \(result.reason).") }
-        let projectConfig = project.flatMap { try? String(contentsOf: $0.appendingPathComponent(".codex/config.toml"), encoding: .utf8) }
+        let projectConfig = await AgentToolsFiles.offMain {
+            project.flatMap { try? String(contentsOf: $0.appendingPathComponent(".codex/config.toml"), encoding: .utf8) }
+        }
         return Self.parseList(result.output).map { server in
             var server = server
             if let projectConfig, Self.declares(server.name, in: projectConfig) {
@@ -244,7 +252,8 @@ nonisolated struct CodexToolsHarness: AgentToolsHarness {
 
     func remove(_ server: AgentToolsServer, project: URL?) async throws {
         guard server.isRemovable else { throw AgentToolsFailure(server.managedElsewhere ?? "") }
-        let result = await run(program, ["mcp", "remove", server.name], program.workFolder, AgentToolsCLI.changeTimeout)
+        // "--": a name starting with "-" stays a name (Codex 0.178 takes it).
+        let result = await run(program, ["mcp", "remove", "--", server.name], program.workFolder, AgentToolsCLI.changeTimeout)
         guard result.succeeded else { throw AgentToolsFailure("Codex couldn't remove \(server.name): \(result.reason).") }
     }
 
@@ -315,7 +324,8 @@ nonisolated struct AntigravityToolsHarness: AgentToolsHarness {
     }
 
     func remove(_ server: AgentToolsServer, project: URL?) async throws {
-        let result = await run(program, ["mcp", "remove", server.name], program.workFolder, AgentToolsCLI.changeTimeout)
+        // "--": a name starting with "-" stays a name (agy 1.5.29 takes it).
+        let result = await run(program, ["mcp", "remove", "--", server.name], program.workFolder, AgentToolsCLI.changeTimeout)
         guard result.succeeded else { throw AgentToolsFailure("Antigravity couldn't remove \(server.name): \(result.reason).") }
     }
 
@@ -359,37 +369,57 @@ nonisolated struct OpenCodeToolsHarness: AgentToolsHarness {
     }
 
     func servers(project: URL?) async throws -> [AgentToolsServer] {
-        var found: [AgentToolsServer] = []
-        for scope in [AgentToolsScope.project, .everywhere] {
-            for file in files(for: scope, project: project) {
-                guard let object = AgentToolsFiles.jsonObject(at: file) else { continue }
-                for server in Self.servers(in: object, scope: scope) where !found.contains(where: { $0.name == server.name }) {
-                    found.append(server)
+        let places = [AgentToolsScope.project, .everywhere].map { ($0, files(for: $0, project: project)) }
+        // The files are read and parsed off the main thread.
+        return await AgentToolsFiles.offMain {
+            var found: [AgentToolsServer] = []
+            for (scope, files) in places {
+                for file in files {
+                    guard let object = AgentToolsFiles.jsonObject(at: file) else { continue }
+                    for var server in Self.servers(in: object, scope: scope) where !found.contains(where: { $0.name == server.name }) {
+                        server.sourceFile = file
+                        found.append(server)
+                    }
                 }
             }
+            return found.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         }
-        return found.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    /// The servers of one config file: `mcp.servers.<name>` (OpenCode 2.6), or `mcp.<name>` (before).
+    /// The servers of one config file: `mcp.servers.<name>` (OpenCode 2.6), or `mcp.<name>` (before), each with where it
+    /// is in the file (`sourcePath`).
     static func servers(in object: [String: Any], scope: AgentToolsScope) -> [AgentToolsServer] {
         guard let mcp = object["mcp"] as? [String: Any] else { return [] }
-        var entries: [(String, [String: Any])] = []
+        var entries: [(String, [String: Any], [String])] = []
         if let servers = mcp["servers"] as? [String: Any] {
-            entries += servers.compactMap { key, value in (value as? [String: Any]).map { (key, $0) } }
+            entries += servers.compactMap { key, value in (value as? [String: Any]).map { (key, $0, ["mcp", "servers", key]) } }
         }
         for (key, value) in mcp where key != "servers" {
-            if let entry = value as? [String: Any], entry["type"] != nil || entry["command"] != nil || entry["url"] != nil {
-                entries.append((key, entry))
-            }
+            if let entry = value as? [String: Any], isServer(entry) { entries.append((key, entry, ["mcp", key])) }
         }
-        return entries.map { name, entry in
+        return entries.map { name, entry, path in
             let url = entry["url"] as? String
             let command: [String] = (entry["command"] as? [String]) ?? (entry["command"] as? String).map { [$0] + ((entry["args"] as? [String]) ?? []) } ?? []
             let target = url ?? command.map(AgentToolsDraft.shellQuoted).joined(separator: " ")
             let off = (entry["enabled"] as? Bool) == false
-            return AgentToolsServer(name: name, target: target, isRemote: url != nil, scope: scope, status: off ? .disabled : .unknown)
+            var server = AgentToolsServer(name: name, target: target, isRemote: url != nil, scope: scope, status: off ? .disabled : .unknown)
+            server.sourcePath = path
+            return server
         }.sorted { $0.name < $1.name }
+    }
+
+    /// An older `mcp.<name>` entry is a server only when it says what it runs or where it connects (`mcp.servers` is
+    /// the newer form's block, never a server).
+    static func isServer(_ entry: [String: Any]) -> Bool {
+        entry["type"] != nil || entry["command"] != nil || entry["url"] != nil
+    }
+
+    /// Where `name` is in one config file's object, by the same rules as the list (nil: not there).
+    static func path(of name: String, in object: [String: Any]) -> [String]? {
+        guard let mcp = object["mcp"] as? [String: Any] else { return nil }
+        if (mcp["servers"] as? [String: Any])?[name] is [String: Any] { return ["mcp", "servers", name] }
+        if name != "servers", let entry = mcp[name] as? [String: Any], isServer(entry) { return ["mcp", name] }
+        return nil
     }
 
     func addCommand(_ draft: AgentToolsDraft, project: URL?) -> AgentToolsCommand {
@@ -409,18 +439,22 @@ nonisolated struct OpenCodeToolsHarness: AgentToolsHarness {
         guard result.succeeded else { throw AgentToolsFailure("OpenCode couldn't add \(draft.trimmedName): \(result.reason).") }
     }
 
-    /// OpenCode has no remove command: the entry is taken out of the file that has it, nothing else changes.
+    /// OpenCode has no remove command: the entry is taken out of the file the list found it in, at the place it was
+    /// found (`sourceFile`, `sourcePath`), nothing else changes. Off the main thread; a file changed meanwhile is left
+    /// as it is.
     func remove(_ server: AgentToolsServer, project: URL?) async throws {
-        for file in files(for: server.scope, project: project) {
-            guard let data = try? Data(contentsOf: file) else { continue }
-            for path in [["mcp", "servers", server.name], ["mcp", server.name]] {
-                if let edited = try AgentToolsConfigEdit.removing(path, from: data) {
-                    try AgentToolsFiles.replace(file, with: edited)
-                    return
-                }
+        let candidates = server.sourceFile.map { [$0] } ?? files(for: server.scope, project: project)
+        try await AgentToolsFiles.offMain {
+            for file in candidates {
+                guard let data = try? Data(contentsOf: file), let object = AgentToolsFiles.jsonObject(from: data),
+                      let path = Self.path(of: server.name, in: object),
+                      server.sourcePath == nil || server.sourcePath == path else { continue }
+                guard let edited = try AgentToolsConfigEdit.removing(path, from: data) else { continue }
+                try AgentToolsFiles.replace(file, with: edited, unchangedFrom: data)
+                return
             }
+            throw AgentToolsFailure("OpenCode's settings don't list \(server.name) any more.")
         }
-        throw AgentToolsFailure("OpenCode's settings don't list \(server.name) any more.")
     }
 
     func signInCommand(_ server: AgentToolsServer, project: URL?) -> AgentToolsCommand? { nil }
@@ -441,54 +475,90 @@ nonisolated enum AgentToolsConfigEdit {
         guard !path.isEmpty else { return nil }
         let scan = try AgentConnectJSON.scan(data)
         var object = scan.root
+        guard var open = scan.clean.firstIndex(of: UInt8(ascii: "{")) else { return nil }
         for (depth, key) in path.enumerated() {
             guard let index = object.members.lastIndex(where: { $0.key == key }) else { return nil }
             let member = object.members[index]
-            if depth == path.count - 1 {
-                var bytes = scan.bytes
-                let range: Range<Int>
-                if index + 1 < object.members.count {
-                    // This member, its comma and the rest of its line; a comment before the next member stays.
-                    let next = object.members[index + 1].keyRange.lowerBound
-                    let blank: Set<UInt8> = [0x20, 0x09]
-                    guard let comma = (member.valueRange.upperBound..<next).first(where: { scan.clean[$0] == UInt8(ascii: ",") }) else {
-                        return nil
-                    }
-                    var start = member.keyRange.lowerBound
-                    while start > 0, blank.contains(scan.bytes[start - 1]) { start -= 1 }
-                    let ownLine = start == 0 || scan.bytes[start - 1] == 0x0A
-                    var end = comma + 1
-                    while end < next, blank.contains(scan.bytes[end]) { end += 1 }
-                    if ownLine, end < next, scan.bytes[end] == 0x0A {
-                        end += 1  // the whole line goes
-                    } else {
-                        start = member.keyRange.lowerBound  // shares its line: only the member and its comma
-                        end = comma + 1
-                        while end < next, blank.contains(scan.bytes[end]) { end += 1 }
-                    }
-                    range = start..<end
-                } else if index > 0 {
-                    // The last one: it goes, and the comma after the one before it (a comment between them stays).
-                    let before = object.members[index - 1].valueRange.upperBound
-                    bytes.removeSubrange(member.keyRange.lowerBound..<member.valueRange.upperBound)
-                    if let comma = (before..<member.keyRange.lowerBound).first(where: { scan.clean[$0] == UInt8(ascii: ",") }) {
-                        bytes.remove(at: comma)
-                    }
-                    return Data(bytes)
-                } else {
-                    // The only one: up to the closing brace (a trailing comma goes too), and the blank space before it
-                    // (never a comment), so the object reads "{}".
-                    var start = member.keyRange.lowerBound
-                    let blank: Set<UInt8> = [0x20, 0x09, 0x0A, 0x0D]
-                    while start > 0, blank.contains(scan.bytes[start - 1]) { start -= 1 }
-                    range = start..<object.close
-                }
-                bytes.removeSubrange(range)
-                return Data(bytes)
-            }
+            if depth == path.count - 1 { return Data(removing(index, of: object, open: open, in: scan)) }
             guard let nested = try? AgentConnectJSON.object(at: member.valueRange.lowerBound, in: scan) else { return nil }
+            open = member.valueRange.lowerBound
             object = nested
         }
         return nil
+    }
+
+    private static let space = UInt8(ascii: " "), tab = UInt8(ascii: "\t"), newline = UInt8(ascii: "\n"), cr = UInt8(ascii: "\r")
+    private static let comma = UInt8(ascii: ","), slash = UInt8(ascii: "/"), star = UInt8(ascii: "*")
+
+    private static func isWhite(_ byte: UInt8) -> Bool { byte == space || byte == tab || byte == newline || byte == cr }
+
+    /// The first byte from `start` (before `limit`) that is neither white space nor inside a comment.
+    private static func skipTrivia(_ b: [UInt8], from start: Int, to limit: Int) -> Int {
+        var i = start
+        while i < limit {
+            if isWhite(b[i]) {
+                i += 1
+            } else if b[i] == slash, i + 1 < limit, b[i + 1] == slash {
+                while i < limit, b[i] != newline, b[i] != cr { i += 1 }
+            } else if b[i] == slash, i + 1 < limit, b[i + 1] == star {
+                i += 2
+                while i + 1 < limit, !(b[i] == star && b[i + 1] == slash) { i += 1 }
+                i = min(limit, i + 2)
+            } else {
+                break
+            }
+        }
+        return i
+    }
+
+    /// The object's bytes without member `index`: its key and value, its comma (the one after it, a trailing one
+    /// included; for the last member without one, the comma before it) and, when it had its line to itself, that line.
+    /// A comment before, after or beside it stays. Nothing else left: the object reads "{}".
+    private static func removing(_ index: Int, of object: AgentConnectJSON.ObjectInfo, open: Int,
+                                 in scan: AgentConnectJSON.Scan) -> [UInt8] {
+        let b = scan.bytes
+        let member = object.members[index]
+        let limit = index + 1 < object.members.count ? object.members[index + 1].keyRange.lowerBound : object.close
+        let afterValue = skipTrivia(b, from: member.valueRange.upperBound, to: limit)
+        let commaAfter: Int? = afterValue < limit && b[afterValue] == comma ? afterValue : nil
+        var commaBefore: Int?
+        if commaAfter == nil, index > 0 {
+            let before = skipTrivia(b, from: object.members[index - 1].valueRange.upperBound, to: member.keyRange.lowerBound)
+            if before < member.keyRange.lowerBound, b[before] == comma { commaBefore = before }
+        }
+        // A comment between the value and its comma stays: only up to the value then.
+        let ownEnd = commaAfter.map { gap in
+            (member.valueRange.upperBound..<gap).allSatisfy { isWhite(b[$0]) } ? gap + 1 : member.valueRange.upperBound
+        } ?? member.valueRange.upperBound
+        var start = member.keyRange.lowerBound
+        var lineStart = start
+        while lineStart > open + 1, b[lineStart - 1] == space || b[lineStart - 1] == tab { lineStart -= 1 }
+        var lineEnd = ownEnd
+        while lineEnd < limit, b[lineEnd] == space || b[lineEnd] == tab { lineEnd += 1 }
+        let startsLine = b[lineStart - 1] == newline || b[lineStart - 1] == cr
+        var end: Int
+        if startsLine, lineEnd < b.count, b[lineEnd] == newline || b[lineEnd] == cr {
+            // Its own line: the whole line goes (no blank line left).
+            start = lineStart
+            end = lineEnd + (b[lineEnd] == cr && lineEnd + 1 < b.count && b[lineEnd + 1] == newline ? 2 : 1)
+        } else {
+            // It shares its line (with a comment, the brace or another member): only it, its comma and the blanks after
+            // (or, when the comma before it goes, the blanks between that comma and it).
+            end = lineEnd
+            if let commaBefore, lineStart == commaBefore + 1 { start = lineStart }
+        }
+        // A comma kept by the comment rule above (after a comment): it goes on its own.
+        let strayComma = ownEnd == member.valueRange.upperBound ? commaAfter : nil
+        let removed: (Int) -> Bool = { ($0 >= start && $0 < end) || $0 == commaBefore || $0 == strayComma }
+        // Nothing but white space left between the braces: "{}".
+        if ((open + 1)..<object.close).allSatisfy({ removed($0) || isWhite(b[$0]) }) {
+            start = open + 1
+            end = object.close
+            commaBefore = nil
+        }
+        var drop = Set(start..<end)
+        if let commaBefore { drop.insert(commaBefore) }
+        if let strayComma { drop.insert(strayComma) }
+        return b.indices.filter { !drop.contains($0) }.map { b[$0] }
     }
 }

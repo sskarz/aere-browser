@@ -105,7 +105,7 @@ final class AgentToolsUnitTests: AereUnitTestCase {
         XCTAssertNil(web.folder)
 
         try await harness.remove(try XCTUnwrap(servers.first { $0.name == "here" }), project: project)
-        XCTAssertEqual(recorder.calls.last?.args, ["mcp", "remove", "here", "--scope", "local"])
+        XCTAssertEqual(recorder.calls.last?.args, ["mcp", "remove", "--scope", "local", "--", "here"], "the name after --")
         XCTAssertEqual(recorder.calls.last?.folder, project)
         do {
             try await harness.remove(try XCTUnwrap(servers.first { $0.name == "claude.ai Gmail" }), project: project)
@@ -159,7 +159,7 @@ final class AgentToolsUnitTests: AereUnitTestCase {
         try await harness.signIn(servers[1], project: nil)
         XCTAssertEqual(recorder.calls.last?.args, ["mcp", "login", "docs"])
         try await harness.remove(servers[2], project: nil)
-        XCTAssertEqual(recorder.calls.last?.args, ["mcp", "remove", "off"])
+        XCTAssertEqual(recorder.calls.last?.args, ["mcp", "remove", "--", "off"])
         // With no project it runs in the agent's own config folder (else one of Aere's own), never the home folder.
         XCTAssertNotEqual(recorder.calls.last?.folder?.standardizedFileURL, home.standardizedFileURL)
         XCTAssertEqual(recorder.calls.last?.folder?.lastPathComponent, "aere-agent-tools", "no ~/.codex yet")
@@ -188,6 +188,13 @@ final class AgentToolsUnitTests: AereUnitTestCase {
                        ["mcp", "add", "fs", "--", "npx", "-y", "fs", "/work"])
         XCTAssertNil(harness.signInCommand(servers[1], project: nil), "agy has no sign-in command: the sheet says where instead")
         XCTAssertFalse(harness.signInHelp(servers[1]).isEmpty)
+    }
+
+    func testAntigravityRemovesANameThatLooksLikeAnOption() async throws {
+        let recorder = Recorder()
+        let harness = AntigravityToolsHarness(program: program(home: URL(fileURLWithPath: "/tmp")), run: recorder.runner)
+        try await harness.remove(AgentToolsServer(name: "-x", target: "", isRemote: false, scope: .everywhere), project: nil)
+        XCTAssertEqual(recorder.calls.last?.args, ["mcp", "remove", "--", "-x"])
     }
 
     // MARK: OpenCode
@@ -232,6 +239,84 @@ final class AgentToolsUnitTests: AereUnitTestCase {
         XCTAssertNotNil(try JSONSerialization.jsonObject(with: Data(projectAfter.utf8)), projectAfter)
         let again = try await harness.servers(project: project)
         XCTAssertEqual(again.map(\.name), ["first"])
+    }
+
+    /// A server named "servers" is removed where the list found it, never the whole `mcp.servers` block of another file.
+    func testOpenCodeRemovesAServerOnlyWhereItWasListed() async throws {
+        let home = try scratch()
+        let folder = home.appendingPathComponent(".config/opencode")
+        let first = #"{"mcp":{"servers":{"keep":{"type":"local","command":["keep"]}}}}"#
+        try write(first, folder.appendingPathComponent("opencode.json"))
+        try write(#"{"mcp":{"servers":{"servers":{"type":"local","command":["s"]},"other":{"type":"local","command":["o"]}}}}"#,
+                  folder.appendingPathComponent("opencode.jsonc"))
+        let harness = OpenCodeToolsHarness(program: program(home: home), run: Recorder().runner)
+        let servers = try await harness.servers(project: nil)
+        XCTAssertEqual(servers.map(\.name), ["keep", "other", "servers"])
+        let named = try XCTUnwrap(servers.first { $0.name == "servers" })
+        XCTAssertEqual(named.sourceFile?.lastPathComponent, "opencode.jsonc")
+        XCTAssertEqual(named.sourcePath, ["mcp", "servers", "servers"])
+        try await harness.remove(named, project: nil)
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("opencode.json"), encoding: .utf8), first, "the other file stays")
+        let left = try await harness.servers(project: nil)
+        XCTAssertEqual(left.map(\.name), ["keep", "other"])
+        // Without where it was listed, the same rules: mcp.servers is never taken for a server called "servers".
+        let unknown = AgentToolsServer(name: "servers", target: "", isRemote: false, scope: .everywhere)
+        do {
+            try await harness.remove(unknown, project: nil)
+            XCTFail("nothing called servers is left")
+        } catch {}
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("opencode.json"), encoding: .utf8), first)
+        XCTAssertNil(OpenCodeToolsHarness.path(of: "servers", in: ["mcp": ["servers": ["a": ["type": "local"]]]]))
+        XCTAssertNil(OpenCodeToolsHarness.path(of: "theme", in: ["mcp": ["theme": ["dark": true]]]), "an older entry must say what it runs")
+        XCTAssertEqual(OpenCodeToolsHarness.path(of: "old", in: ["mcp": ["old": ["url": "https://o.test"]]]), ["mcp", "old"])
+    }
+
+    /// The write keeps a 0600 file 0600, and leaves a file changed meanwhile as it is.
+    func testAWriteKeepsPermissionsAndRefusesAFileChangedMeanwhile() throws {
+        let home = try scratch()
+        let file = home.appendingPathComponent("config.json")
+        try write(#"{"a":1}"#, file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        let original = try Data(contentsOf: file)
+        try AgentToolsFiles.replace(file, with: Data(#"{"a":2}"#.utf8), unchangedFrom: original)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), #"{"a":2}"#)
+        XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+        do {
+            try AgentToolsFiles.replace(file, with: Data(#"{"a":3}"#.utf8), unchangedFrom: original)
+            XCTFail("the file changed since it was read")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("changed while Aere was editing it"), error.localizedDescription)
+        }
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), #"{"a":2}"#)
+        let left = try FileManager.default.contentsOfDirectory(atPath: home.path).filter { $0.contains(".aere-") }
+        XCTAssertEqual(left, [], "no temporary file left behind")
+    }
+
+    /// Comments before, after and between members stay, and every result still reads as JSONC.
+    func testConfigEditKeepsCommentsAndStaysReadable() throws {
+        func remove(_ text: String, _ path: [String]) throws -> String {
+            let out = try XCTUnwrap(AgentToolsConfigEdit.removing(path, from: Data(text.utf8)))
+            let result = String(decoding: out, as: UTF8.self)
+            XCTAssertNotNil(AgentToolsFiles.jsonObject(from: out), "still JSONC: \(result)")
+            return result
+        }
+        let before = "{\n  \"mcp\": {\n    // GitHub tools\n    \"github\": { \"type\": \"local\" }\n  }\n}"
+        XCTAssertEqual(try remove(before, ["mcp", "github"]), "{\n  \"mcp\": {\n    // GitHub tools\n  }\n}", "a comment before the only one")
+        let after = "{\n  \"mcp\": {\n    \"github\": { \"type\": \"local\" } // tools\n  }\n}"
+        XCTAssertEqual(try remove(after, ["mcp", "github"]), "{\n  \"mcp\": {\n    // tools\n  }\n}", "a comment after it, on its line")
+        let below = "{\n  \"mcp\": {\n    \"github\": { \"type\": \"local\" },\n    // more to come\n  }\n}"
+        XCTAssertEqual(try remove(below, ["mcp", "github"]), "{\n  \"mcp\": {\n    // more to come\n  }\n}", "a comment on the next line")
+        let block = "{\"mcp\": {/* only */ \"github\": 1}}"
+        XCTAssertEqual(try remove(block, ["mcp", "github"]), "{\"mcp\": {/* only */ }}", "a comment before it on its line")
+        let between = "{\n  \"a\": 1,\n  // about b\n  \"b\": 2,\n  // about c\n  \"c\": 3\n}"
+        XCTAssertEqual(try remove(between, ["b"]), "{\n  \"a\": 1,\n  // about b\n  // about c\n  \"c\": 3\n}")
+        XCTAssertEqual(try remove(between, ["c"]), "{\n  \"a\": 1,\n  // about b\n  \"b\": 2\n  // about c\n}", "the last: the comma before it goes")
+        XCTAssertEqual(try remove(between, ["a"]), "{\n  // about b\n  \"b\": 2,\n  // about c\n  \"c\": 3\n}")
+        let trailing = "{\n  \"a\": 1,\n  \"b\": 2,\n}"
+        XCTAssertEqual(try remove(trailing, ["b"]), "{\n  \"a\": 1,\n}", "a trailing comma goes with the last one")
+        XCTAssertEqual(try remove("{\"a\": 1, \"b\": 2}", ["b"]), "{\"a\": 1}")
+        XCTAssertEqual(try remove("{\"a\": 1, \"b\": 2}", ["a"]), "{\"b\": 2}")
+        XCTAssertEqual(try remove("{\r\n  \"a\": {\r\n    \"y\": 2\r\n  }\r\n}", ["a", "y"]), "{\r\n  \"a\": {}\r\n}", "Windows line ends")
     }
 
     func testConfigEditKeepsEverythingElse() throws {
@@ -319,7 +404,7 @@ final class AgentToolsUnitTests: AereUnitTestCase {
         XCTAssertEqual(ClaudeProjectServers.unanswered(in: folder, home: home).map(\.name), ["probe"])
         // Recorded in the folder's settings.local.json; every other key kept.
         try write(#"{"permissions":{"allow":["Bash(ls)"]},"disabledMcpjsonServers":["probe"]}"#, ClaudeProjectServers.localSettings(folder))
-        try ClaudeProjectServers.record(["probe"], use: true, in: folder)
+        try ClaudeProjectServers.record(["probe"], use: true, in: folder, home: home)
         let saved = try XCTUnwrap(AgentToolsFiles.jsonObject(at: ClaudeProjectServers.localSettings(folder)))
         XCTAssertEqual(saved["enabledMcpjsonServers"] as? [String], ["probe"])
         XCTAssertEqual(saved["disabledMcpjsonServers"] as? [String], [], "a yes takes it off the no list")
@@ -336,7 +421,7 @@ final class AgentToolsUnitTests: AereUnitTestCase {
         // A new file is made when there was none.
         let fresh = home.appendingPathComponent("fresh", isDirectory: true)
         try FileManager.default.createDirectory(at: fresh, withIntermediateDirectories: true)
-        try ClaudeProjectServers.record(["a"], use: false, in: fresh)
+        try ClaudeProjectServers.record(["a"], use: false, in: fresh, home: home)
         XCTAssertEqual(AgentToolsFiles.jsonObject(at: ClaudeProjectServers.localSettings(fresh))?["disabledMcpjsonServers"] as? [String], ["a"])
     }
 

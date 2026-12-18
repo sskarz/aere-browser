@@ -94,6 +94,10 @@ nonisolated struct AgentToolsServer: Sendable, Equatable, Identifiable {
     var status: Status = .unknown
     /// Why Aere can't remove it here, and where to do it instead (nil: removable here).
     var managedElsewhere: String?
+    /// (OpenCode) The config file that lists it, and where in that file (`mcp.servers.<name>` or `mcp.<name>`): it is
+    /// removed there and nowhere else.
+    var sourceFile: URL?
+    var sourcePath: [String]?
 
     var id: String { scope.rawValue + "/" + name }
     var isRemovable: Bool { managedElsewhere == nil }
@@ -334,13 +338,25 @@ nonisolated enum AgentToolsCLI {
     nonisolated(unsafe) private static var _launches = 0
     private static let lock = NSLock()
     static var launches: Int { lock.withLock { _launches } }
-    /// Sign-ins still waiting for the browser: stopped when the sheet that started them closes.
-    nonisolated(unsafe) private static var signIns: [Process] = []
+    /// The programs still running (a list, a change, a sign-in waiting for the browser): stopped when the sheet that
+    /// started them closes (one sheet at a time) and when Aere quits.
+    nonisolated(unsafe) private static var running: [Process] = []
 
-    /// Stops every sign-in still waiting (the sheet closed: nobody is waiting for it any more).
-    static func stopSignIns() {
-        let running = lock.withLock { () -> [Process] in defer { signIns = [] }; return signIns }
-        for process in running where process.isRunning { process.terminate() }
+    /// Stops every program still running, with whatever it started (nobody is waiting for them any more).
+    static func stopAll() {
+        let processes = lock.withLock { () -> [Process] in defer { running = [] }; return running }
+        for process in processes where process.isRunning { stop(process) }
+    }
+
+    /// Ends `process` and its process group (Foundation starts each program as the leader of its own group, so a
+    /// server or browser helper it started goes too): asked first, then made to, a second later.
+    private static func stop(_ process: Process) {
+        let pid = process.processIdentifier
+        guard pid > 0 else { return }
+        if killpg(pid, SIGTERM) != 0 { process.terminate() }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
+            if killpg(pid, SIGKILL) != 0, process.isRunning { kill(pid, SIGKILL) }
+        }
     }
 
     static let run: AgentToolsRunner = { program, arguments, folder, timeout in
@@ -385,15 +401,16 @@ nonisolated enum AgentToolsCLI {
             try? err.close()
             return AgentToolsRunResult(status: nil, output: "", errors: (error as NSError).localizedDescription)
         }
-        let isSignIn = timeout >= signInTimeout
-        if isSignIn { lock.withLock { signIns.append(process) } }
-        defer { if isSignIn { lock.withLock { signIns.removeAll { $0 === process } } } }
+        lock.withLock { running.append(process) }
+        defer { lock.withLock { running.removeAll { $0 === process } } }
         var timedOut = false
         if finished.wait(timeout: .now() + timeout) == .timedOut {
+            // Its whole process group: a server it started could otherwise go on without anyone waiting for it.
             timedOut = true
-            process.terminate()
+            let pid = process.processIdentifier
+            if killpg(pid, SIGTERM) != 0 { process.terminate() }
             if finished.wait(timeout: .now() + 1) == .timedOut {
-                kill(process.processIdentifier, SIGKILL)
+                if killpg(pid, SIGKILL) != 0 { kill(pid, SIGKILL) }
                 _ = finished.wait(timeout: .now() + 1)
             }
         }
@@ -415,27 +432,55 @@ nonisolated enum AgentToolsCLI {
 // MARK: - Shared helpers
 
 nonisolated enum AgentToolsFiles {
+    /// Runs file and JSON work off the main thread: here a nonisolated async function runs on its caller's actor
+    /// (SWIFT_APPROACHABLE_CONCURRENCY), so without this ~/.claude.json would be read and parsed on the main thread.
+    @concurrent
+    static func offMain<T: Sendable>(_ work: @Sendable () throws -> T) async rethrows -> T { try work() }
+
     /// A JSON object file (JSONC allowed), or nil when it's missing or isn't one.
     static func jsonObject(at url: URL) -> [String: Any]? {
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
+        (try? Data(contentsOf: url)).flatMap(jsonObject(from:))
+    }
+
+    /// `data` as a JSON object (JSONC allowed), or nil when it isn't one.
+    static func jsonObject(from data: Data) -> [String: Any]? {
+        guard !data.isEmpty else { return nil }
         if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { return object }
         guard let scan = try? AgentConnectJSON.scan(data) else { return nil }
         return try? AgentConnectJSON.parse(scan)
     }
 
     /// Writes `data` over `url` in one step (a temporary file next to it, then a rename), keeping its permissions.
-    static func replace(_ url: URL, with data: Data) throws {
+    /// `unchangedFrom`: the bytes the change was made from; when the file no longer holds them (changed meanwhile, by
+    /// the agent or the person), nothing is written and it says so.
+    static func replace(_ url: URL, with data: Data, unchangedFrom original: Data? = nil) throws {
         let manager = FileManager.default
         // A link (a dotfiles repo's) is followed: its file is replaced, the link stays.
         let target = (try? manager.destinationOfSymbolicLink(atPath: url.path)).map {
             URL(fileURLWithPath: $0, relativeTo: url.deletingLastPathComponent()).standardizedFileURL
         } ?? url
-        // Written beside the file, with its permissions (a config holding keys may be 0600), then renamed over it.
-        let permissions = (try? manager.attributesOfItem(atPath: target.path)[.posixPermissions]) as? NSNumber
+        // Written beside the file, made with its permissions from the start (a config holding keys may be 0600, and
+        // must never be readable by others even for a moment), then renamed over it.
+        let mode = ((try? manager.attributesOfItem(atPath: target.path)[.posixPermissions]) as? NSNumber)?.uint16Value ?? 0o644
         let temporary = target.deletingLastPathComponent()
             .appendingPathComponent(".\(target.lastPathComponent).aere-\(UUID().uuidString.prefix(8))")
-        try data.write(to: temporary, options: [])
-        if let permissions { try? manager.setAttributes([.posixPermissions: permissions], ofItemAtPath: temporary.path) }
+        let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode_t(mode))
+        guard descriptor >= 0 else {
+            throw AgentToolsFailure("Aere couldn't save \(url.lastPathComponent) (\(String(cString: strerror(errno)))).")
+        }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        do {
+            _ = fchmod(descriptor, mode_t(mode))  // the umask may have taken bits away
+            try handle.write(contentsOf: data)
+            try handle.close()
+        } catch {
+            try? manager.removeItem(at: temporary)
+            throw AgentToolsFailure("Aere couldn't save \(url.lastPathComponent) (\(error.localizedDescription)).")
+        }
+        if let original, (try? Data(contentsOf: target)) != original {
+            try? manager.removeItem(at: temporary)
+            throw AgentToolsFailure("\(url.lastPathComponent) changed while Aere was editing it, so Aere left it as it is. Try again.")
+        }
         if rename(temporary.path, target.path) != 0 {
             let code = errno
             try? manager.removeItem(at: temporary)

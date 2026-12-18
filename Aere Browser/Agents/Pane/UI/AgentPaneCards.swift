@@ -180,6 +180,8 @@ final class AgentPaneCardRow: AgentPaneRowView {
             case "used": "\nClaude Code uses them in this folder (as if you said yes in Terminal)."
             case "declined": "\nClaude Code leaves them off in this folder. Turn them on later from /mcp."
             case "notSaved": "\nYour answer couldn't be saved, so Claude Code decides as it would on its own."
+            case "elsewhere": "\nAnswered in another chat in this folder."
+            case "notAnswered": "\nNot answered: Aere quit first. A new chat here asks again."
             default: "\nNot answered: the chat closed first."
             }
             body.stringValue = (answer == nil ? intro + "\n" : "") + lines + after
@@ -193,6 +195,11 @@ final class AgentPaneCardRow: AgentPaneRowView {
         }
         ScribbleLabels.identify(self, "aere.card.\(entry.id)", label: heading.stringValue.isEmpty ? body.stringValue : heading.stringValue)
         setAccessibilityValue(value)
+        // Became a waiting card, or was answered: listen to the views around it only while it waits.
+        if isObservingSurroundings != (isNeedsYou && window != nil) {
+            observeSurroundings()
+            if isNeedsYou { noteWhereItIs() }
+        }
         needsLayout = true
         needsDisplay = true
         onHeightChange?()
@@ -218,6 +225,9 @@ final class AgentPaneCardRow: AgentPaneRowView {
 
     /// Starts the guard again (the card appeared, changed or moved under the pointer).
     func rearmGuard() { shownAt = ProcessInfo.processInfo.systemUptime }
+
+    /// (Tests) As if the card had stood still for `seconds` since the guard last started, without waiting that long.
+    func ageGuardForTests(by seconds: TimeInterval) { shownAt -= seconds }
 
     private var acceptsAnswer: Bool {
         noteWhereItIs()
@@ -247,13 +257,27 @@ final class AgentPaneCardRow: AgentPaneRowView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        let center = NotificationCenter.default
-        center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: nil)
-        center.removeObserver(self, name: NSView.frameDidChangeNotification, object: nil)
         lastWindowOrigin = nil
+        observeSurroundings()
         guard window != nil else { return }
         rearmGuard()
         noteWhereItIs()
+    }
+
+    /// Whether this row listens to the views around it now.
+    private var isObservingSurroundings = false
+
+    /// (Review) Only a card that waits for an answer listens to every view up to the window's (an answered card has no
+    /// press to guard, and a long transcript holds many).
+    private func observeSurroundings() {
+        let center = NotificationCenter.default
+        if isObservingSurroundings {
+            center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: nil)
+            center.removeObserver(self, name: NSView.frameDidChangeNotification, object: nil)
+            isObservingSurroundings = false
+        }
+        guard window != nil, isNeedsYou else { return }
+        isObservingSurroundings = true
         postsFrameChangedNotifications = true
         center.addObserver(self, selector: #selector(surroundingsMoved(_:)), name: NSView.frameDidChangeNotification, object: self)
         if let clip = enclosingScrollView?.contentView { clip.postsBoundsChangedNotifications = true }
