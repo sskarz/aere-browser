@@ -475,6 +475,18 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertEqual(agent.prompts, ["First"], "nothing left to send")
     }
 
+    /// (Review) Written before the agent started (or while it waits for a slot): nothing runs to steer, so it goes after
+    /// the turn, whatever the key asked for.
+    func testAMessageWrittenBeforeTheAgentRunsGoesAfterTheTurn() {
+        let choice = AgentPaneAgentChoice(kind: .claude, displayName: "claude", isAvailable: true, unavailableReason: nil, models: [])
+        let chat = AgentPaneChat(choice: choice, workplace: .sameFolder(FileManager.default.temporaryDirectory))
+        addTeardownBlock { MainActor.assumeIsolated { chat.close() } }
+        XCTAssertEqual(chat.phase, .idle)
+        XCTAssertTrue(chat.queue("Before it starts", delivery: .intoTurn))
+        XCTAssertEqual(chat.personQueue.items.map(\.delivery), [.afterTurn])
+        XCTAssertTrue(chat.personQueue.heldForTheTurn.isEmpty, "never shown as steering")
+    }
+
     /// Nothing is queued in a deleted chat (its Undo shows), nor past twenty.
     func testADeletedChatOrAFullQueueTakesNoMore() async {
         let agent = FakeAgent()

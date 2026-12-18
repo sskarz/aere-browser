@@ -770,7 +770,8 @@ final class AgentPaneChat {
         let text = inlined.text
         let files = inlined.files
         // Before the agent started, or while the message waits for a slot, nothing runs to steer: after the turn.
-        let way: AgentPaneQueueDelivery = phase == .running && canSteer ? delivery : (phase == .running ? .afterTurn : delivery)
+        // (Review) Kept as `.intoTurn` it would sit under "Steering" until a step of the next turn ran.
+        let way: AgentPaneQueueDelivery = phase == .running && canSteer ? delivery : .afterTurn
         personQueue.add(text, files: files, context: context, contextNames: contextNames, delivery: way)
         hasUnseenFinish = false
         if let project = projectSpaceID { ProjectMessageGuard.personWrote(in: project) }
