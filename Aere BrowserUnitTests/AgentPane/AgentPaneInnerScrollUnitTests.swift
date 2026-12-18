@@ -26,8 +26,12 @@ final class AgentPaneInnerScrollUnitTests: AereUnitTestCase {
         return try XCTUnwrap(NSEvent(cgEvent: cg))
     }
 
+    /// The block's scroll view, laid out (the tests have no window).
     private func innerScroll(of view: NSView) throws -> AgentPaneInnerScrollView {
-        try XCTUnwrap(view.subviews.compactMap { $0 as? AgentPaneInnerScrollView }.first)
+        let scroll = try XCTUnwrap(view.subviews.compactMap { $0 as? AgentPaneInnerScrollView }.first)
+        scroll.tile()
+        XCTAssertGreaterThan(scroll.contentView.bounds.width, 0, "the scroll view is laid out")
+        return scroll
     }
 
     /// The bug: a long, narrow table (the screenshot's university list) fills the pane; up and down over it now scroll the chat.
@@ -55,6 +59,12 @@ final class AgentPaneInnerScrollUnitTests: AereUnitTestCase {
         scroll.scrollWheel(with: try wheel(dy: 0, phase: 4))
         scroll.scrollWheel(with: try wheel(dy: -8, momentum: 2))
         XCTAssertEqual(catcher.caught.count, 5, "the whole swipe goes on to the chat")
+        // Momentum of a chat flick that carried the table under the pointer goes on too.
+        catcher.caught = []
+        scroll.scrollWheel(with: try wheel(dy: -8, momentum: 1))
+        scroll.scrollWheel(with: try wheel(dy: -4, momentum: 2))
+        scroll.scrollWheel(with: try wheel(momentum: 3))
+        XCTAssertEqual(catcher.caught.count, 3, "a flick's momentum from elsewhere goes on to the chat")
         // Sideways over a table that fits goes on too (as over plain text).
         XCTAssertFalse(scroll.keeps(dx: -20, dy: 0))
     }
@@ -80,6 +90,13 @@ final class AgentPaneInnerScrollUnitTests: AereUnitTestCase {
         scroll.scrollWheel(with: try wheel(dy: -25, phase: 2))
         XCTAssertTrue(catcher.caught.isEmpty, "a sideways swipe stays with the table")
         scroll.scrollWheel(with: try wheel(phase: 4))
+        // A swipe whose first event hasn't moved yet is settled by its first move.
+        scroll.scrollWheel(with: try wheel(phase: 1))
+        scroll.scrollWheel(with: try wheel(dx: -15, phase: 2))
+        scroll.scrollWheel(with: try wheel(dx: -15, phase: 2))
+        scroll.scrollWheel(with: try wheel(phase: 4))
+        XCTAssertEqual(catcher.caught.count, 1, "only the still first event went on; the sideways swipe stayed")
+        catcher.caught = []
         // Began up and down: it all goes to the chat, even a sideways drift.
         scroll.scrollWheel(with: try wheel(dy: -15, phase: 1))
         scroll.scrollWheel(with: try wheel(dx: -25, phase: 2))
@@ -125,6 +142,8 @@ final class AgentPaneInnerScrollUnitTests: AereUnitTestCase {
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         XCTAssertTrue(AereProjects.isScratchFolder(scratch))
         XCTAssertTrue(AereProjects.isScratchFolder(URL(fileURLWithPath: scratch.path + "/")))
+        XCTAssertTrue(AereProjects.isScratchFolder(URL(fileURLWithPath: scratch.resolvingSymlinksInPath().path, isDirectory: true)),
+                      "the same folder spelled through /private")
         XCTAssertFalse(AereProjects.isScratchFolder(root.appendingPathComponent("notes", isDirectory: true)))
         XCTAssertFalse(AereProjects.isScratchFolder(URL(fileURLWithPath: "/tmp/elsewhere/project-bf05bd2b", isDirectory: true)),
                        "a person's own folder named project-… still shows")
