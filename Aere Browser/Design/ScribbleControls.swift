@@ -26,6 +26,9 @@ class ScribbleNSButton: ScribbleDrawnButton {
     var seed = 1 { didSet { if seed != oldValue { needsDisplay = true } } }
     /// Label size in points (13 by default; small pills such as a project's "Needs you" use less).
     var titleSize: CGFloat = 13 { didSet { if titleSize != oldValue { needsDisplay = true; invalidateIntrinsicContentSize() } } }
+    /// Room kept between the face's edge and the label on each side before the label wraps (12 by default; a tight row
+    /// of buttons, such as the agent monitor's, uses less).
+    var labelInset: CGFloat = 12 { didSet { if labelInset != oldValue { needsDisplay = true } } }
 
     private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
     private var trackingArea: NSTrackingArea?
@@ -50,6 +53,12 @@ class ScribbleNSButton: ScribbleDrawnButton {
     }
 
     var titleFont: NSFont { AereTheme.nsBodyFont(size: titleSize, weight: style == .primary ? .semibold : .medium) }
+
+    /// The narrowest frame width that draws `text` (the title when nil) on one line, without wrapping (see `draw`).
+    func oneLineWidth(for text: String? = nil) -> CGFloat {
+        let size = ((text ?? title) as NSString).size(withAttributes: [.font: titleFont])
+        return ceil(size.width) + 2 * labelInset + AereTheme.shadowOffset + 3 + 1
+    }
 
     /// (PR agent commands) The button's size when it may be at most `maxWidth` wide: a title too long for one line wraps
     /// and the button grows taller (a permission card's "Yes, and don't ask again for …" never gets cut off).
@@ -130,7 +139,7 @@ class ScribbleNSButton: ScribbleDrawnButton {
         }()
         let attributes: [NSAttributedString.Key: Any] = [.font: titleFont, .foregroundColor: labelColor]
         let size = (title as NSString).size(withAttributes: attributes)
-        let room = faceRect.width - 24
+        let room = faceRect.width - 2 * labelInset
         if size.width > room, room > 20 {
             // (PR agent commands) Too long for one line (`fittingSize`): wrapped, centred.
             let paragraph = NSMutableParagraphStyle()

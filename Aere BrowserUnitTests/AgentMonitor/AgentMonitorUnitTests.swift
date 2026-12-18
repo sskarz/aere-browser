@@ -59,4 +59,51 @@ final class AgentMonitorUnitTests: AereUnitTestCase {
         XCTAssertEqual(AgentAttentionCaption.singleLine(long, limit: 600), whole(long, limit: 600))
         XCTAssertEqual(AgentAttentionCaption.singleLine(long), whole(long, limit: Int.max))
     }
+
+    /// (2026-12-18) The monitor card's buttons: every label (Pause's "Resume" too) on one line, all four inside the
+    /// row, side by side; after the session ended Take over and Expand stay equal halves.
+    func testMonitorButtonLabelsFitOnOneLine() {
+        let card = AgentMonitorCardView(frame: .zero)
+        card.layout(aspect: 0.625, thumbnailCount: 0)
+        let pad = AgentMonitorLayout.pad
+        let rowEnd = pad + AgentMonitorLayout.viewportWidth
+        let row = [card.takeOverButton, card.pauseButton, card.stopButton, card.expandButton]
+        for button in row {
+            XCTAssertGreaterThanOrEqual(button.frame.width, button.oneLineWidth(), "\(button.title) on one line")
+            XCTAssertGreaterThanOrEqual(button.titleSize, 12, "\(button.title) stays readable")
+        }
+        XCTAssertGreaterThanOrEqual(card.pauseButton.frame.width, card.pauseButton.oneLineWidth(for: "Resume"))
+        XCTAssertEqual(row.first?.frame.minX ?? 0, pad, accuracy: 0.5)
+        XCTAssertEqual(row.last?.frame.maxX ?? 0, rowEnd, accuracy: 0.5)
+        for (left, right) in zip(row, row.dropFirst()) {
+            XCTAssertGreaterThan(right.frame.minX, left.frame.maxX, "\(left.title) | \(right.title) side by side")
+        }
+
+        card.layout(aspect: 0.625, thumbnailCount: 0, ended: true)
+        XCTAssertEqual(card.takeOverButton.frame.width, card.expandButton.frame.width, accuracy: 1)
+        XCTAssertEqual(card.expandButton.frame.maxX, rowEnd, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(card.takeOverButton.frame.width, card.takeOverButton.oneLineWidth())
+    }
+
+    /// (2026-12-18) A session with no tab of its own (only reading the person's page): no empty lens box saying
+    /// "Starting…" and no buttons, just the name and caption; a tab arriving brings both back and re-arms the press guard.
+    func testMonitorCardWithoutATabHasNoLensOrButtons() {
+        let card = AgentMonitorCardView(frame: .zero)
+        card.layout(aspect: 0.625, thumbnailCount: 0)
+        let withPage = card.frame.height
+        let row = [card.takeOverButton, card.pauseButton, card.stopButton, card.expandButton]
+
+        XCTAssertTrue(card.layout(aspect: 0.625, thumbnailCount: 0, hasPage: false), "the buttons went: the guard re-arms")
+        XCTAssertTrue(card.viewport.isHidden)
+        XCTAssertTrue(card.ring.isHidden)
+        XCTAssertTrue(row.allSatisfy(\.isHidden))
+        XCTAssertLessThan(card.captionLabel.frame.minY, AgentMonitorLayout.headerHeight + 10, "caption right under the name")
+        XCTAssertLessThan(card.frame.height, withPage - 150, "the card shrinks to name + caption")
+        XCTAssertGreaterThan(card.faceRect.maxY, card.captionLabel.frame.maxY, "caption inside the card")
+
+        XCTAssertTrue(card.layout(aspect: 0.625, thumbnailCount: 0), "a tab arrived: the buttons are back")
+        XCTAssertFalse(card.viewport.isHidden)
+        XCTAssertFalse(row.contains(where: \.isHidden))
+        XCTAssertEqual(card.frame.height, withPage)
+    }
 }
