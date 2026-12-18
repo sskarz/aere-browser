@@ -327,6 +327,13 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     }
 
     func checkCanHibernate(_ completion: @escaping @MainActor (Bool) -> Void) {
+        checkCanHibernate(allowingSilentPlayback: false, completion)
+    }
+
+    /// `allowingSilentPlayback` (Dog-ear, the idle rules only): media WebKit reports as playing doesn't keep the tab
+    /// awake when WebKit says nothing is heard (`Workspace.isSilentForSure`: a muted autoplay preview). Memory pressure and
+    /// the archive keep the stricter answer.
+    private func checkCanHibernate(allowingSilentPlayback: Bool, _ completion: @escaping @MainActor (Bool) -> Void) {
         // (M18, review round #1696) An agent tab sleeps only once its session's hold has passed (not while a call runs on
         // it, nor while it is the session's current tab), and never while its web view is in a visible window (the
         // monitor's lens, the off-screen input host, a window that shows it).
@@ -338,7 +345,11 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         // Never cut off a call or a recording.
         if webView.cameraCaptureState != .none || webView.microphoneCaptureState != .none { return completion(false) }
         webView.requestMediaPlaybackState { [weak self] playback in
-            guard playback != .playing, let self else { return completion(false) }
+            guard let self else { return completion(false) }
+            if playback == .playing, !(allowingSilentPlayback && Workspace.isSilentForSure(self.state) && !self.isHostedInMiniplayer
+                                       && self.state.media?.isInPictureInPicture != true) {
+                return completion(false)
+            }
             let url = self.state.url
             self.callInAereWorld("return [window.scrollX, window.scrollY];") { [weak self] value in
                 if let pair = value as? [NSNumber], pair.count == 2 {
@@ -354,7 +365,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// `false` for either; the 30-minute sweep asks it too.
     func checkCanSleep(_ completion: @escaping @MainActor (Bool) -> Void) {
         guard !hasDownloadInProgress else { return completion(false) }
-        checkCanHibernate { [weak self] allowed in
+        checkCanHibernate(allowingSilentPlayback: true) { [weak self] allowed in
             guard allowed, let self, self.webView != nil else { return completion(false) }
             // Only a boolean comes back: the values typed are never read out of the page.
             self.callInAereWorld(Self.dirtyFormScript) { value in

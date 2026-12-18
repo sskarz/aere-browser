@@ -342,7 +342,9 @@ final class Workspace {
     let store: AereStore?
     let engine: TabEngine
     let isIncognito: Bool
-    let hibernationThreshold: TimeInterval
+    /// Idle time before the idle sweep puts a background tab to sleep (0 = never). The launch's value until the app
+    /// applies Settings ▸ Browsing ▸ "Put unused tabs to sleep" (`setHibernationThreshold`, `TabSleepSetting.swift`).
+    private(set) var hibernationThreshold: TimeInterval
     /// Idle time before a Today item is archived (0 = never). The launch's value (12 h, `--archive-threshold-seconds`)
     /// until the app applies Settings ▸ Browsing ▸ "Archive Today tabs after" (`setArchiveClock`).
     private(set) var archiveThreshold: TimeInterval
@@ -454,6 +456,8 @@ final class Workspace {
     private(set) var importedFolderOrigins: [UUID: FolderOrigin] = [:]
     private var observers: [WeakObserver] = []
     private var timers: [Timer] = []
+    /// (Dog-ear) The idle sweep's timer (also in `timers`), replaced when the threshold changes.
+    private var hibernationTimer: Timer?
     private var isShutDown = false
     /// How long a tab's place waits to be saved after its page moved within itself, and the longest that wait grows to on
     /// a page that keeps moving (a map, an address that follows the scrolling).
@@ -2715,10 +2719,7 @@ final class Workspace {
             // (M14) The one timer Live Folders use (nothing happens on a tick without a live folder).
             schedule(every: liveFolders.refreshInterval) { $0.liveFolders.refreshAll() }
         }
-        if hibernationThreshold > 0 {
-            let interval = min(60, max(0.25, hibernationThreshold / 4))
-            schedule(every: interval) { $0.hibernationSweep() }
-        }
+        scheduleHibernationSweep()
         // (2026-12-13) Always for a saved, non-private workspace: the setting may turn archiving on later (Never → a
         // time). A sweep with archiving off does nothing. The pace is set here from the launch value (every 5 min for
         // 12 h); every choice is 12 h or longer, so a later choice never needs a faster sweep.
@@ -2728,7 +2729,29 @@ final class Workspace {
         }
     }
 
-    private func schedule(every interval: TimeInterval, _ body: @escaping @MainActor (Workspace) -> Void) {
+    /// The idle sweep, every quarter of the threshold (at most every minute); none while the threshold is 0 (Never).
+    private func scheduleHibernationSweep() {
+        if let hibernationTimer {
+            hibernationTimer.invalidate()
+            timers.removeAll { $0 === hibernationTimer }
+            self.hibernationTimer = nil
+        }
+        guard hibernationThreshold > 0, !isShutDown else { return }
+        let interval = min(60, max(0.25, hibernationThreshold / 4))
+        hibernationTimer = schedule(every: interval) { $0.hibernationSweep() }
+    }
+
+    /// (Dog-ear) Settings ▸ Browsing ▸ "Put unused tabs to sleep" changed the idle time (0 = never). Applies from the
+    /// next sweep; a tab's idle clock is its last use, so a shorter time can put several old tabs to sleep at once
+    /// (each still asked whether it is busy).
+    func setHibernationThreshold(_ threshold: TimeInterval) {
+        guard threshold.isFinite, threshold >= 0, threshold != hibernationThreshold else { return }
+        hibernationThreshold = threshold
+        scheduleHibernationSweep()
+    }
+
+    @discardableResult
+    private func schedule(every interval: TimeInterval, _ body: @escaping @MainActor (Workspace) -> Void) -> Timer {
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.isShutDown else { return }
@@ -2738,45 +2761,97 @@ final class Workspace {
         timer.tolerance = interval * 0.2
         RunLoop.main.add(timer, forMode: .common)
         timers.append(timer)
+        return timer
     }
 
     /// Frees the web view of every loaded tab that isn't selected anywhere and has been idle for the
-    /// hibernation threshold — unless it plays media, records, or shows a dialog.
+    /// hibernation threshold — unless it is busy (`awakeReason`) or the page says so (`checkCanSleep`).
     func hibernationSweep(now: Date = Date()) {
+        guard hibernationThreshold > 0 else { return }
         let selected = selectedItemIDs.union(warmItemIDs).union(previewedItemIDs)
         for item in items.values where item.kind == .tab {
             guard let tab = item.tab, tab.isLoaded, !selected.contains(item.id),
-                  now.timeIntervalSince(item.lastActiveAt) >= hibernationThreshold,
-                  Self.mayUnloadUnderPressure(tab.state) else { continue }
+                  now.timeIntervalSince(item.lastActiveAt) >= hibernationThreshold else { continue }
+            if let reason = awakeReason(item, tab, loadingGrace: hibernationThreshold, now: now) {
+                TabSleepLog.kept(item.id, reason, rule: "idle")
+                continue
+            }
             // (Many-tab idle) The stricter check too: a download the page started or text typed into a form keeps it.
             tab.checkCanSleep { [weak self, weak item] allowed in
-                guard let self, let item, allowed, let tab = item.tab, tab.isLoaded,
+                guard let self, let item, let tab = item.tab, tab.isLoaded,
                       !self.selectedItemIDs.contains(item.id), !self.previewedItemIDs.contains(item.id) else { return }
+                guard allowed else { return TabSleepLog.kept(item.id, .pageBusy, rule: "idle") }
                 self.hibernate(item, tab)
+                TabSleepLog.slept(item.id, rule: "idle")
             }
         }
     }
 
+    /// (Dog-ear) Why a loaded background tab must stay awake for the idle rules (the idle sweep, the budget, the glance
+    /// rule), or nil when it may be asked to sleep. Stricter than memory pressure in one way (a site allowed to send
+    /// notifications stays awake, so its messages keep coming) and looser in two: a page playing video WITHOUT sound
+    /// that nobody can see or hear (a muted autoplay preview) may sleep, and a page still "loading" `loadingGrace`
+    /// seconds after it was last used (ads and trackers that never finish) counts as loaded.
+    func awakeReason(_ item: SidebarItem, _ tab: BrowserTabHandle, loadingGrace: TimeInterval = 60,
+                     now: Date = Date()) -> TabSleepLog.Reason? {
+        let state = tab.state
+        if state.pendingPrompt != nil || state.httpAuthPrompt != nil { return .prompt }
+        if state.passwordOffer != nil || state.addressOffer != nil { return .saveBanner }
+        if !state.agentAllowsSleep() { return .agent }
+        if state.media?.isInPictureInPicture == true || (tab as? WebKitTab)?.isHostedInMiniplayer == true { return .pictureInPicture }
+        if Self.playsSound(state) { return .playback }
+        if state.isLoading, now.timeIntervalSince(item.lastActiveAt) < loadingGrace { return .loading }
+        if let origin = PasswordPolicy.origin(of: state.url), !tab.profile.isIncognito,
+           permissionDecision(.notifications, origin: origin, profileID: tab.profile.id) == true { return .notifications }
+        return nil
+    }
+
+    /// (Dog-ear) Playback that keeps a hidden tab awake: anything WebKit hears (`_isPlayingAudio`, every frame), and any
+    /// playing media unless it is silent for sure (`isSilentForSure`). A muted autoplay preview is silent; a video the
+    /// page plays unmuted (the media controls follow it) and a tab the person muted are not.
+    static func playsSound(_ state: TabWebState) -> Bool {
+        if state.isPlayingAudio { return true }
+        guard state.media?.isPlaying == true else { return false }
+        return !isSilentForSure(state)
+    }
+
+    /// (Dog-ear) Nothing can be heard and nobody asked for it: WebKit reports whether the page makes sound (all frames)
+    /// and says it doesn't, the person didn't mute the tab, and the page's own player, if it plays, is muted by the page.
+    /// Without WebKit's report (an older WebKit) nothing counts as silent.
+    static func isSilentForSure(_ state: TabWebState) -> Bool {
+        guard state.reportsPlayingAudio, !state.isPlayingAudio, !state.isAudioMuted else { return false }
+        guard let media = state.media, media.isPlaying else { return true }
+        return media.isMuted
+    }
+
     /// (Many-tab idle) Puts a background tab to sleep for the budget or the glance rule (`BackgroundTabBudget`):
-    /// refused (`completion(false)`) while a window shows it or a Space slide previews it, while it loads, while its
-    /// state says it is busy (`mayUnloadUnderPressure`: prompts, save banners, audio, media, PiP) and when the tab
-    /// itself says so (`checkCanSleep`: camera, microphone, media playback, a running page download, typed form
-    /// text), and while it is a neighbour-warm tab (also when it became one while the answer was pending). Goes through the same `hibernate` as the idle sweep.
-    func sleepBackgroundTab(_ item: SidebarItem, isWanted: @escaping @MainActor () -> Bool = { true },
+    /// refused (`completion(false)`) while a window shows it or a Space slide previews it, while it is a neighbour-warm
+    /// tab (also when it became one while the answer was pending), while `awakeReason` names a reason (prompts, save
+    /// banners, sound, PiP, agents, a load that is still young, notifications) and when the tab itself says so
+    /// (`checkCanSleep`: camera, microphone, audible playback, a running page download, typed form text). Goes through
+    /// the same `hibernate` as the idle sweep.
+    func sleepBackgroundTab(_ item: SidebarItem, rule: String = "budget", isWanted: @escaping @MainActor () -> Bool = { true },
                             completion: @escaping @MainActor (Bool) -> Void) {
         func mayStillSleep(_ item: SidebarItem) -> BrowserTabHandle? {
-            guard !isShutDown, item.kind == .tab, let tab = item.tab, tab.isLoaded, !tab.state.isLoading,
+            guard !isShutDown, item.kind == .tab, let tab = item.tab, tab.isLoaded,
                   !selectedItemIDs.contains(item.id), !previewedItemIDs.contains(item.id),
-                  !warmItemIDs.contains(item.id), Self.mayUnloadUnderPressure(tab.state) else { return nil }
+                  !warmItemIDs.contains(item.id) else { return nil }
+            if let reason = awakeReason(item, tab) {
+                TabSleepLog.kept(item.id, reason, rule: rule)
+                return nil
+            }
             return tab
         }
         guard let tab = mayStillSleep(item) else { return completion(false) }
         tab.checkCanSleep { [weak self, weak item] allowed in
-            guard let self, let item, allowed, isWanted(), let tab = mayStillSleep(item) else {
-                completion(false)
-                return
+            guard let self, let item else { return completion(false) }
+            guard allowed else {
+                TabSleepLog.kept(item.id, .pageBusy, rule: rule)
+                return completion(false)
             }
+            guard isWanted(), let tab = mayStillSleep(item) else { return completion(false) }
             self.hibernate(item, tab)
+            TabSleepLog.slept(item.id, rule: rule)
             completion(true)
         }
     }
