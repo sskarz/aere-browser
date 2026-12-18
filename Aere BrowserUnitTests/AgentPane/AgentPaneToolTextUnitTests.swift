@@ -92,6 +92,11 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
                       call(#"mcp__aere__memory {"command":"create","path":"/memories/a.md","file_text":"x"}"#, "other"),
                       call("/bin/zsh -lc 'aere read'", "execute")]
         XCTAssertEqual(AgentPaneToolText.summary(of: memory, dropped: 0), "Used the project's memory 2 times, used the browser")
+        // (2026-12-18) Nor are thread or artifact calls.
+        let project = [call(#"mcp__aere__resolve_thread {"thread":"t1"}"#, "other"),
+                       call(#"mcp__aere__resolve_thread {"thread":"t2"}"#, "other"),
+                       call(#"mcp__aere__list_artifacts {}"#, "other")]
+        XCTAssertEqual(AgentPaneToolText.summary(of: project, dropped: 0), "Worked with the project's threads 2 times, worked on artifacts")
         var failed = AgentPaneActivity(tools: [call("npm test", "execute", .failed, summary: "Run the tests")])
         failed.isRunning = false
         XCTAssertEqual(failed.summary, "Couldn't run the tests", "one failed step isn't counted twice")

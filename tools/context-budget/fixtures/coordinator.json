@@ -265,7 +265,7 @@
             "type" : "boolean"
           },
           "stop" : {
-            "description" : "Even if it's working or waiting on the person (stops it). Only when the person asked.",
+            "description" : "Stops a thread still working or waiting on the person. Only after a refusal, once the person said to stop it.",
             "type" : "boolean"
           },
           "thread" : {

@@ -220,7 +220,7 @@ enum ProjectMCPTools {
                 + "Use it when the person asks, or when its work is done and nothing is left for anyone. reopen: true reopens one.",
              ["thread": thread,
               "reopen": ["type": "boolean"],
-              "stop": ["type": "boolean", "description": "Even if it's working or waiting on the person (stops it). Only when the person asked."]],
+              "stop": ["type": "boolean", "description": "Stops a thread still working or waiting on the person. Only after a refusal, once the person said to stop it."]],
              ["thread"], false)
         case "ask_coordinator":
             ("Ask your project's coordinator a question (it plans the project's work). It answers with message_thread. "
@@ -491,6 +491,10 @@ enum ProjectMCPTools {
         return .asleep(record)
     }
 
+    /// (2026-12-18) When `resolve_thread` last refused a working thread (`stop` counts only within `stopWindow` of it).
+    private static var stopRefusals: [UUID: Date] = [:]
+    static let stopWindow: TimeInterval = 30 * 60
+
     /// The coordinator's note on a thread it resolved (the row reads "Resolved · By the coordinator").
     static let resolvedByCoordinator = "By the coordinator"
 
@@ -518,11 +522,18 @@ enum ProjectMCPTools {
             // (Review) A thread whose agent ended or never started has nothing at stake: it resolves like one at rest.
             let idle = ProjectThreadResolving.isAtRest(chat)
                 || (chat.hasFailed && chat.pendingPermission == nil && !chat.hasMessageWaiting)
-            if !idle, !stop {
-                let why = chat.pendingPermission != nil ? "is waiting on the person" : "is still working"
-                return error("\(label) \(why), so it wasn't resolved. Resolve it only when the person asks to stop it: then call "
-                             + "again with stop: true.")
+            if !idle {
+                // (2026-12-18 play-test) Models read "resolve t3" as leave to stop it, and passed stop at once: stop counts
+                // only after a refusal for that thread, whose words have the coordinator ask the person.
+                let refused = stopRefusals[chat.projectKey].map { Date().timeIntervalSince($0) < stopWindow } ?? false
+                if !stop || !refused {
+                    stopRefusals[chat.projectKey] = Date()
+                    let why = chat.pendingPermission != nil ? "is waiting on the person" : "is still working"
+                    return error("\(label) \(why), so it wasn't resolved. Tell the person and ask whether to stop it. Only once "
+                                 + "they say to stop it, call again with stop: true.")
+                }
             }
+            stopRefusals[chat.projectKey] = nil
             guard let owner = ProjectSpaces.controller(of: chat) else { return error("\(label) isn't open in a window any more.") }
             // (Review) A thread nobody has written in yet has no record: save it first, or resolving would only close it.
             ProjectCoordinator.saveNow(chat)

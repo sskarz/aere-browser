@@ -205,13 +205,16 @@ extension AgentPaneE2ETests {
         XCTAssertNotEqual(ProjectChatStore.record(key)?.resolved, true)
         XCTAssertEqual(rig.launcher.clients.filter(\.isAlive).count, programs - 1, "reopening starts nothing until it's written to")
 
-        // A thread at work: only with stop.
+        // A thread at work: only with stop, and only after a refusal (which asks the coordinator to ask the person).
         let sent = await projectCall(mcp, "message_thread", ["thread": "t1", "text": "[slow] And the header"])
         XCTAssertFalse(sent.isError, sent.text)
         let busy = await waitUntil(timeout: 8) {
             ProjectSpaces.threads(in: space.id).first { $0.projectKey == key }?.phase == .running
         }
         XCTAssertTrue(busy)
+        let early = await projectCall(mcp, "resolve_thread", ["thread": "t1", "stop": true])
+        XCTAssertTrue(early.isError, "stop right away is refused: \(early.text)")
+        XCTAssertNotEqual(ProjectChatStore.record(key)?.resolved, true)
         let refused = await projectCall(mcp, "resolve_thread", ["thread": "t1"])
         XCTAssertTrue(refused.isError, refused.text)
         XCTAssertTrue(refused.text.contains("still working"), refused.text)
