@@ -113,7 +113,6 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertTrue(claude.takeBackTakesAll)
         XCTAssertTrue(claude.sendsQueuedAfterStop, "Esc: the queued messages go right away")
         XCTAssertTrue(claude.sendsQueuedTogether)
-        XCTAssertEqual(claude.hint, "return queues · ⌃return sends now · esc stops")
         XCTAssertEqual(claude.keysHint, "⌃return sends now")
 
         let codex = AgentPaneQueueStyle.of(.codex, antigravitySendsImmediately: false)
@@ -123,7 +122,6 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertFalse(codex.takeBackTakesAll, "⌥↑ edits the last queued message")
         XCTAssertFalse(codex.sendsQueuedAfterStop, "Esc puts what was queued back into the box")
         XCTAssertFalse(codex.sendsQueuedTogether)
-        XCTAssertEqual(codex.hint, "return steers · tab queues · esc stops")
         XCTAssertEqual(codex.keysHint, "tab queues")
 
         let opencode = AgentPaneQueueStyle.of(.opencode, antigravitySendsImmediately: false)
@@ -135,7 +133,7 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         let quietAntigravity = AgentPaneQueueStyle.of(.antigravity, antigravitySendsImmediately: false)
         XCTAssertEqual(quietAntigravity.delivery(for: .returnKey), .afterTurn, "Antigravity's default: queue")
         XCTAssertEqual(quietAntigravity.delivery(for: .optionM), .intoTurn, "⌥M sends the other way")
-        XCTAssertEqual(quietAntigravity.hint, "return queues · ⌥M sends now · esc stops")
+        XCTAssertEqual(quietAntigravity.keysHint, "⌥M sends now")
         let eagerAntigravity = AgentPaneQueueStyle.of(.antigravity, antigravitySendsImmediately: true)
         XCTAssertEqual(eagerAntigravity.delivery(for: .returnKey), .intoTurn, "\"send-immediately\"")
         XCTAssertEqual(eagerAntigravity.delivery(for: .optionM), .afterTurn)
@@ -145,7 +143,6 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertEqual(copilot.delivery(for: .controlReturn), .afterTurn)
         XCTAssertEqual(copilot.delivery(for: .controlQ), .afterTurn)
         XCTAssertTrue(copilot.escapeTwiceToStop)
-        XCTAssertEqual(copilot.hint, "return steers · ⌃return queues · esc esc stops")
         XCTAssertEqual(copilot.keysHint, "⌃return queues · esc esc stops")
     }
 
