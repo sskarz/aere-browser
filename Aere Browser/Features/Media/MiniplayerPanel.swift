@@ -470,6 +470,7 @@ final class MiniplayerPanel: NSPanel {
 
     /// Positions the panel relative to `hostWindow`'s screen (default bottom-right) and orders it safely.
     func present(relativeTo hostWindow: NSWindow?) {
+        showOpaque()  // (2026-12-17) a slide's return may have left it clear (`hideAtOnce`)
         cancelSnapAnimation()
         isDragging = false
         cornerResize = nil
@@ -519,6 +520,20 @@ final class MiniplayerPanel: NSPanel {
         if frame.origin != clamped.origin {
             setFrameOrigin(clamped.origin)
         }
+    }
+
+    /// Fully opaque at once, replacing a fade still running (a plain set doesn't reliably stop a window's animation).
+    func showOpaque() {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            animator().alphaValue = 1
+        }
+    }
+
+    /// (2026-12-17) Clear now (WindowServer applies a window's alpha at once, ahead of the video's layers leaving it);
+    /// it stays ordered in until its video-only session ends, as before. `present` / `showOpaque` bring it back.
+    func hideAtOnce() {
+        alphaValue = 0
     }
 
     func dismiss() {
