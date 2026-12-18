@@ -77,7 +77,12 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(AgentMCPServer.instructions(for: nil), AgentMCPServer.instructions)
         XCTAssertFalse(ProjectMCPTools.threadRole.contains("start_thread"))
         // (Role probe) Both roles send the agent to the skill first; the coordinator's says it hands out the work.
-        XCTAssertTrue(ProjectMCPTools.coordinatorRole.hasPrefix("You are the coordinator of an Aere project: you plan and hand out the work"))
+        XCTAssertTrue(ProjectMCPTools.coordinatorRole.hasPrefix("You are the coordinator of an Aere project, so don't do the work yourself"))
+        // Codex 0.178 shows the instructions cut off after about 330 characters: the rule must be whole before that.
+        let codexSees = String(ProjectMCPTools.coordinatorRole.prefix(320))
+        for words in ["don't do the work yourself", "start_thread", "one per independent part", "Yourself, do only a quick answer, one lookup or one small edit."] {
+            XCTAssertTrue(codexSees.contains(words), words)
+        }
         for role in [ProjectMCPTools.coordinatorRole, ProjectMCPTools.threadRole] {
             XCTAssertTrue(role.contains("First read the aere-projects skill."), role)
         }

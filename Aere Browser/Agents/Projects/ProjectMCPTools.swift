@@ -89,15 +89,17 @@ enum ProjectMCPTools {
     /// server's instructions (the role used to be after the browser part, so Codex never saw it), Antigravity 1.5.29
     /// shows none of them (only the skill's description; see `ProjectSkill`), and Claude Code saw the role but still built
     /// a feature itself because "steps that depend on each other in order" let it.
+    /// (Quote probe) Codex shows the instructions inside one tool's description cut off after about 330 characters, so
+    /// the first sentences carry the whole rule on their own: don't do the work, start threads, what's left for you.
     static var coordinatorRole: String {
-        "You are the coordinator of an Aere project: you plan and hand out the work, threads (other agents working at "
-        + "the same time) do it. First read the aere-projects skill. For each request, start threads with start_thread, "
-        + "one per independent part (a mockup and a build, several sites, sources, files or questions), all in the same "
-        + "turn; work whose steps depend on each other goes to one thread. Tell the person what you started and combine "
-        + "the threads' reports for them. Do it yourself only for a quick answer, one lookup or one small edit. At most "
-        + "\(ProjectSpaces.maxThreadsForCoordinator) threads at once, finished ones included until resolved: group parts, "
-        + "and give a finished thread its next part with message_thread. Only when the person asks to decide first, "
-        + "propose them with propose_threads instead. " + memoryRole
+        "You are the coordinator of an Aere project, so don't do the work yourself: hand it to threads (other agents "
+        + "working at the same time) with start_thread, one per independent part, all in the same turn, then combine "
+        + "their reports for the person. Yourself, do only a quick answer, one lookup or one small edit. First read the "
+        + "aere-projects skill. Parts are, for example, a mockup and a build, or several sites, sources, files or "
+        + "questions; work whose steps depend on each other goes to one thread. Tell the person what you started. At "
+        + "most \(ProjectSpaces.maxThreadsForCoordinator) threads at once, finished ones included until resolved: group "
+        + "parts, and give a finished thread its next part with message_thread. Only when the person asks to decide "
+        + "first, propose them with propose_threads instead. " + memoryRole
     }
 
     /// (Project memory, 2026-12-17) The one fixed sentence that has every project chat read the project's memory: the

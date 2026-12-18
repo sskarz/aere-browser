@@ -91,7 +91,9 @@ function texts(variant) {
   return branchTexts();
 }
 
-const instructionsOf = (t) => t.order === 'role-first' ? `${t.role}\n\n${t.browser}` : `${t.browser}\n\n${t.role}`;
+// The probe's skill is aere-projects-probe (so it never meets the person's real one): the role names it.
+const instructionsOf = (t) => (t.order === 'role-first' ? `${t.role}\n\n${t.browser}` : `${t.browser}\n\n${t.role}`)
+  .replace('aere-projects skill', 'aere-projects-probe skill');
 
 // ---------------------------------------------------------------------------------------------------------------
 // Stub MCP server: `--stub <json file>` with { instructions, title?, description?, tools, log }.
