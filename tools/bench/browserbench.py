@@ -1241,7 +1241,8 @@ class Session:
         unconfirmed = []     # scores read once from the full window while the enlarged read returned nothing
 
         def check(elapsed, settled, title):
-            if "Results Summary" not in title and not settled:
+            # Dia cuts long window titles ("Speedometer 3.1 Results…"): "Results" is enough, the OCR read decides
+            if "Results" not in title and not settled:
                 return None
             path, lines = self.capture(wid, tag)
             if any("Error" == l["text"].strip() for l in lines):
