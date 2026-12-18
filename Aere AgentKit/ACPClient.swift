@@ -84,6 +84,8 @@ public actor ACPClient: AgentChatClient {
     private var usageAnswer = ""
     private var usageAskedAt: Date?
     private var usageAsking = false
+    /// Every side session's id: their updates never reach the chat, even one that comes before or after the run.
+    private var usageSessionIDs = Set<String>()
     private var nextPermission = 1
     /// Permission requests waiting for the person: our id → (the agent's request id, valid option ids).
     private var permissions: [String: (id: AgentJSON, options: Set<String>)] = [:]
@@ -232,6 +234,7 @@ public actor ACPClient: AgentChatClient {
         await adoptSettings(answer?.object ?? [:], id: id, options: options)
         adoptAntigravityTier(answer?.object ?? [:])
         askForAccountUsage()
+        askAntigravityUsage()
         return id
     }
 
@@ -324,6 +327,7 @@ public actor ACPClient: AgentChatClient {
         continuation.yield(.historyLoaded)
         adoptAntigravityTier(answer?.object ?? [:])
         askForAccountUsage()
+        askAntigravityUsage()
         return id
     }
 
@@ -859,7 +863,7 @@ public actor ACPClient: AgentChatClient {
     /// `session/close`), never in the chat, so the chat's history and the agent's context don't change; agy answers it
     /// without the model, and a session with no model turn isn't kept in its list. Aere reads only what agy prints.
     private func askAntigravityUsage() {
-        guard Self.isAntigravity(info?.name), listedCommands.contains("usage"), !usageAsking, !closed,
+        guard sessionID != nil, Self.isAntigravity(info?.name), listedCommands.contains("usage"), !usageAsking, !closed,
               usageAskedAt.map({ Date().timeIntervalSince($0) >= 60 }) ?? true else { return }
         usageAsking = true
         usageAskedAt = Date()
@@ -871,6 +875,7 @@ public actor ACPClient: AgentChatClient {
         defer { usageAsking = false; usageSessionID = nil; usageAnswer = "" }
         guard let opened = try? await call("session/new", ["cwd": cwd, "mcpServers": [Any]()], timeout: Self.requestTimeout),
               let id = opened.object?["sessionId"] as? String, !id.isEmpty else { return }
+        usageSessionIDs.insert(id)
         usageSessionID = id
         usageAnswer = ""
         let prompt: [[String: Any]] = [["type": "text", "text": "/usage"]]
@@ -896,6 +901,7 @@ public actor ACPClient: AgentChatClient {
             }
             return
         }
+        if let id = params["sessionId"] as? String, usageSessionIDs.contains(id) { return }
         guard (params["sessionId"] as? String) == sessionID || sessionID == nil,
               let update = params["update"] as? [String: Any], let kind = update["sessionUpdate"] as? String else { return }
         switch kind {

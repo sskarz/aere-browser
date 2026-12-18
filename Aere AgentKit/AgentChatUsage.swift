@@ -357,7 +357,7 @@ nonisolated public enum AgentChatUsageParsing {
         guard text.utf8.count <= 64 * 1024 else { return nil }
         var pools: [AgentChatUsage.Pool] = []
         var inQuota = false
-        for raw in text.split(separator: "\n", omittingEmptySubsequences: true) {
+        for raw in text.split(whereSeparator: \.isNewline) {
             let line = String(raw)
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("#") {
@@ -421,11 +421,20 @@ nonisolated public enum AgentChatUsageParsing {
     static func antigravityDate(_ text: String) -> Date? {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        for format in ["yyyy-MM-dd HH:mm zzz", "yyyy-MM-dd HH:mm:ss zzz", "yyyy-MM-dd HH:mm"] {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        for format in ["yyyy-MM-dd HH:mm zzz", "yyyy-MM-dd HH:mm:ss zzz"] {
             formatter.dateFormat = format
-            if let date = formatter.date(from: text.trimmingCharacters(in: .whitespaces)) { return date }
+            if let date = formatter.date(from: trimmed) { return date }
         }
-        return isoDate(text)
+        // A zone abbreviation the formatter doesn't know ("CET", "AEDT"): it's the Mac's own zone, so read it in that.
+        if let space = trimmed.lastIndex(of: " ") {
+            formatter.timeZone = .current
+            for format in ["yyyy-MM-dd HH:mm", "yyyy-MM-dd HH:mm:ss"] {
+                formatter.dateFormat = format
+                if let date = formatter.date(from: String(trimmed[..<space])) { return date }
+            }
+        }
+        return isoDate(trimmed)
     }
 
     private static func slug(_ name: String) -> String {
