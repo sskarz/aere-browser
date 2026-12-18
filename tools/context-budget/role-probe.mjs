@@ -86,9 +86,16 @@ function currentSkill() {
   return swiftText('Aere Browser/Agents/Projects/ProjectSkill.swift', 'static let text =', {}, BASE_COMMIT);
 }
 
+// `file:<path>` = this branch's texts with a JSON file's overrides on top: { role, skillDescription, startThread,
+// order } (to try wordings without rebuilding).
 function texts(variant) {
   if (variant === 'current') return { ...CURRENT, skill: currentSkill() };
-  return branchTexts();
+  const t = branchTexts();
+  if (!variant.startsWith('file:')) return t;
+  const o = JSON.parse(readFileSync(variant.slice(5), 'utf8'));
+  const out = { ...t, ...o };
+  if (o.skillDescription) out.skill = t.skill.replace(/^description: .*$/m, `description: ${o.skillDescription}`);
+  return out;
 }
 
 // The probe's skill is aere-projects-probe (so it never meets the person's real one): the role names it.
@@ -193,6 +200,7 @@ async function runCodex(dir, prompt, mcp, timeout) {
     else if (item.type === 'mcp_tool_call') out.tools.push(`${item.server}.${item.tool}`);
     else if (item.type === 'command_execution') out.tools.push(`shell:${String(item.command ?? '').slice(0, 80)}`);
     else if (item.type === 'file_change') out.tools.push('edit');
+    else if (item.type === 'tool_call') out.tools.push(`call:${item.tool ?? item.name ?? '?'}`);
   });
   const end = await waitFor(child, timeout);
   cleanCodex(dir);
