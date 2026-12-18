@@ -18,6 +18,9 @@
 //
 
 import AppKit
+import os
+
+private let miniplayerReturnLog = Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "media")
 import WebKit
 
 nonisolated struct MiniplayerMediaState: Equatable, Sendable {
@@ -436,7 +439,7 @@ final class MiniplayerController {
     /// Ends a technique-A session. `immediate`: the host goes now (tab closed, replaced, teardown: WebKit is told to
     /// come back inline and the container leaves at once, #957 / #958). Otherwise the panel stays until WebKit
     /// dismisses (Back to Tab, close keeping audio, shown again), at most `closeCap`.
-    private func endVideoOnly(_ session: VideoOnlyPresentation.Session, immediate: Bool) {
+    private func endVideoOnly(_ session: VideoOnlyPresentation.Session, immediate: Bool, exitDelay: TimeInterval = 0) {
         if session.isEnded {
             finishClosingPanelIfIdle()
             return
@@ -452,8 +455,18 @@ final class MiniplayerController {
         closingVideoOnlySession = session
         panel.endInteraction()
         closingTimer?.invalidate()
-        VideoOnlyPresentation.shared.exit(session)
-        guard !session.isEnded else { return }
+        if exitDelay > 0 {
+            // (2026-12-17) The panel was just hidden: WebKit takes the video once that is on screen. Ended meanwhile
+            // (shown again, torn down): nothing to ask.
+            DispatchQueue.main.asyncAfter(deadline: .now() + exitDelay) { [weak session] in
+                guard let session, !session.isEnded else { return }
+                miniplayerReturnLog.debug("return exit after hide")
+                VideoOnlyPresentation.shared.exit(session)
+            }
+        } else {
+            VideoOnlyPresentation.shared.exit(session)
+            guard !session.isEnded else { return }
+        }
         closingTimer = Timer.scheduledTimer(withTimeInterval: Self.closeCap, repeats: false) { [weak self, weak session] _ in
             MainActor.assumeIsolated {
                 guard let self, let session, session === self.closingVideoOnlySession else { return }
@@ -562,22 +575,31 @@ final class MiniplayerController {
     }
 
     /// Dismisses an active or pending miniplayer session for `itemID` (e.g. when the tab is displayed again).
-    /// `hidesFirst` (2026-12-17, a Space slide's return): the panel goes clear at once, in the same turn the video is
-    /// given back, so WebKit's hand-over (a black frame in the panel) is never seen and the page gets its video as early
-    /// as without it (a fade first left the page sliding in on WebKit's "playing in picture in picture" placeholder).
+    /// `hidesFirst` (2026-12-17, a Space slide's return): the panel goes clear at once and WebKit is asked for the video
+    /// one frame later (`hideSettle`), once the clear panel is on screen, so its hand-over (a black frame in the panel)
+    /// is never seen; the page still gets its video about as early as without it (a 60 ms fade first left the page
+    /// sliding in on WebKit's "playing in picture in picture" placeholder; giving it back in the same turn as the hide
+    /// still showed the black frame).
     func dismiss(itemID: UUID, restoreTabViewIfNeeded: Bool, hidesFirst: Bool = false) {
+        var hid = false
         if hidesFirst, hostedItemID == itemID, videoOnlySession != nil, panel.isVisible {
             panel.endInteraction()
             panel.hideAtOnce()
+            CATransaction.flush()
+            hid = true
         }
+        miniplayerReturnLog.debug("return hidesFirst=\(hidesFirst) hid=\(hid) alpha=\(self.panel.alphaValue) visible=\(self.panel.isVisible)")
         if pendingItemID == itemID, hostedItemID != itemID {
             restoreAndDetach(notifyRestoreView: restoreTabViewIfNeeded)
             return
         }
         guard hostedItemID == itemID else { return }
-        restoreAndDetach(notifyRestoreView: restoreTabViewIfNeeded)
+        restoreAndDetach(notifyRestoreView: restoreTabViewIfNeeded, exitDelay: hid ? Self.hideSettle : 0)
     }
 
+
+    /// How long a slide's return waits after hiding the panel before WebKit is asked for the video: one 60 Hz frame.
+    static let hideSettle: TimeInterval = 1.0 / 60
 
     /// Forgets `id` (e.g. tab closed, unloaded, or moved to another window).
     func forget(_ id: UUID) {
@@ -828,7 +850,7 @@ final class MiniplayerController {
 
     /// Ends a hosted or staged session: the web view leaves the lens with the frame size it always had (its pane
     /// takes it back as is). Nothing in the page is restored because nothing in it was changed.
-    private func restoreAndDetach(notifyRestoreView: Bool, immediate: Bool = false) {
+    private func restoreAndDetach(notifyRestoreView: Bool, immediate: Bool = false, exitDelay: TimeInterval = 0) {
         generation &+= 1
         stopPolling()
         hostedTabObserver?.cancel()
@@ -855,7 +877,7 @@ final class MiniplayerController {
         removeStyleSheet()
         VideoOnlyPresentation.shared.cancelPendingClaim()
         if let session {
-            endVideoOnly(session, immediate: immediate)
+            endVideoOnly(session, immediate: immediate, exitDelay: exitDelay)
         } else if closingVideoOnlySession == nil || immediate {
             panel.removeVideoOnlyHost()
             panel.dismiss()
