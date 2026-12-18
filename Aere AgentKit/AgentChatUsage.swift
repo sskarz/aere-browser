@@ -341,6 +341,103 @@ nonisolated public enum AgentChatUsageParsing {
         return formatter.date(from: string)
     }
 
+    // MARK: Antigravity
+
+    /// (2026-12-18) Antigravity has no `quota/status`; its own `/usage` command (agy 1.5.31+, advertised in
+    /// `available_commands_update`) answers, with no model call, in markdown:
+    ///
+    ///     ### Quota
+    ///     - **Gemini Models**
+    ///       - Weekly Limit Remaining: 74% (resets 2026-12-21 13:01 PST)
+    ///       - Five Hour Limit Remaining: 96% (resets 2026-12-18 15:24 PST)
+    ///
+    /// One pool per model group, one meter per limit (what's used = 100 − what's left). Nil when there's no quota section
+    /// in a shape this knows, so a changed answer shows nothing rather than something wrong.
+    public static func antigravityQuota(_ text: String) -> [AgentChatUsage.Pool]? {
+        guard text.utf8.count <= 64 * 1024 else { return nil }
+        var pools: [AgentChatUsage.Pool] = []
+        var inQuota = false
+        for raw in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            let line = String(raw)
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("#") {
+                inQuota = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "# ")).lowercased() == "quota"
+                continue
+            }
+            guard inQuota else { continue }
+            if let name = antigravityGroup(line) {
+                guard pools.count < maxPools else { break }
+                pools.append(AgentChatUsage.Pool(id: slug(name), label: name))
+            } else if let meter = antigravityMeter(line), !pools.isEmpty, pools[pools.count - 1].meters.count < maxMeters {
+                pools[pools.count - 1].meters.append(meter)
+            }
+        }
+        let shown = pools.filter { !$0.meters.isEmpty }
+        return shown.isEmpty ? nil : shown.map { pool in
+            var pool = pool
+            if pool.meters.contains(where: { $0.status == "exceeded" }) { pool.state = "exhausted" }
+            return pool
+        }
+    }
+
+    /// "- **Gemini Models**" → "Gemini Models" (a top-level bullet only).
+    static func antigravityGroup(_ line: String) -> String? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard line.hasPrefix("- **"), trimmed.hasSuffix("**"), trimmed.count > 6 else { return nil }
+        return self.line(String(trimmed.dropFirst(4).dropLast(2)), limit: 60)
+    }
+
+    /// "  - Weekly Limit Remaining: 74% (resets 2026-12-21 13:01 PST)" → a "Weekly limit" meter at 26% used.
+    static func antigravityMeter(_ line: String) -> AgentChatUsage.Meter? {
+        guard line.first == " " || line.first == "\t" else { return nil }
+        var rest = Substring(line.trimmingCharacters(in: .whitespaces))
+        guard rest.hasPrefix("- "), let colon = rest.firstIndex(of: ":") else { return nil }
+        rest = rest.dropFirst(2)
+        let name = String(rest[rest.startIndex..<colon]).trimmingCharacters(in: .whitespaces)
+        var value = rest[rest.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        var resets: Date?
+        if let open = value.range(of: "(resets "), value.hasSuffix(")") {
+            resets = antigravityDate(String(value[open.upperBound..<value.index(before: value.endIndex)]))
+            value = String(value[..<open.lowerBound]).trimmingCharacters(in: .whitespaces)
+        }
+        guard value.hasSuffix("%"), let left = Double(value.dropLast()), left.isFinite, !name.isEmpty else { return nil }
+        let remaining = min(100, max(0, left))
+        var label = name
+        if label.lowercased().hasSuffix(" remaining") { label = String(label.dropLast(" remaining".count)) }
+        let words = label.lowercased()
+        let friendly: String
+        switch words {
+        case "five hour limit", "5 hour limit", "5-hour limit": friendly = "5-hour limit"
+        case "weekly limit": friendly = "Weekly limit"
+        case "daily limit": friendly = "Daily limit"
+        default: friendly = words.prefix(1).uppercased() + words.dropFirst()
+        }
+        guard let text = self.line(friendly, limit: 40) else { return nil }
+        return AgentChatUsage.Meter(id: slug(name), label: text, usedPercent: 100 - remaining, remaining: nil, resetsAt: resets,
+                                    status: remaining <= 0 ? "exceeded" : nil)
+    }
+
+    /// "2026-12-21 13:01 PST" (agy prints the Mac's own zone).
+    static func antigravityDate(_ text: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        for format in ["yyyy-MM-dd HH:mm zzz", "yyyy-MM-dd HH:mm:ss zzz", "yyyy-MM-dd HH:mm"] {
+            formatter.dateFormat = format
+            if let date = formatter.date(from: text.trimmingCharacters(in: .whitespaces)) { return date }
+        }
+        return isoDate(text)
+    }
+
+    private static func slug(_ name: String) -> String {
+        String(name.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "-" }.prefix(60))
+    }
+
+    /// `session/new`'s `_meta.antigravity.tier.name` ("Google AI Pro"): the plan the chat runs on.
+    public static func antigravityTier(_ answer: [String: Any]) -> String? {
+        let tier = ((answer["_meta"] as? [String: Any])?["antigravity"] as? [String: Any])?["tier"] as? [String: Any]
+        return line(tier?["name"], limit: 40)
+    }
+
     // MARK: Codex
 
     /// `thread/tokenUsage/updated`'s `tokenUsage`: the context is the last request's tokens in the model's window (as
