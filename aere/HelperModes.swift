@@ -178,7 +178,8 @@ nonisolated enum HelperCLI {
         if let base64 = answer["png"] as? String, let png = Data(base64Encoded: base64) {
             let path = out ?? defaultScreenshotPath()
             do {
-                try png.write(to: URL(fileURLWithPath: path))
+                // (Security audit SEC-G6) A chosen path: a .png name, never through a link, never over another kind of file.
+                if let out { try AgentScreenshotFile.write(png, toOutPath: out) } else { try png.write(to: URL(fileURLWithPath: path)) }
                 let note = Data("Saved the screenshot to \(path).\n".utf8)
                 (json ? FileHandle.standardError : FileHandle.standardOutput).write(note)
             } catch {

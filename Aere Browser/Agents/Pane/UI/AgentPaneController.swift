@@ -1882,7 +1882,7 @@ final class AgentPaneController {
             pane.composer.string = text
             pane.composer.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
             pane.composer.needsDisplay = true
-            chat.attachments.putBack(restored.files)
+            chat.putBackIntoBox(restored.files)
             pane.composerDidChange()
             refreshChips()
             if pane.window != nil { browserWindowFocus(pane.composer) }
@@ -2346,7 +2346,8 @@ final class AgentPaneController {
         reopenMenu(name)
     }
 
-    private func reopenMenu(_ name: String) {
+    /// `commands`: the "/" menu's matches when the caller has them already (they are worked out once per keystroke).
+    private func reopenMenu(_ name: String, commands: [AgentChatCommand]? = nil) {
         guard let pane = view, chat != nil else { return }
         let items: [AgentPaneMenuItem]
         let anchor: NSView
@@ -2356,7 +2357,7 @@ final class AgentPaneController {
         case "add": items = addMenuItems(); anchor = pane.composerCard.addButton
         case "model": items = modelMenuItems(); anchor = pane.composerCard.modelButton
         case "permissions": items = permissionMenuItems(); anchor = pane.composerCard.permissionButton
-        case "commands": items = commandMenuItems(); anchor = pane.composerCard
+        case "commands": items = commandMenuItems(commands ?? matchingCommands); anchor = pane.composerCard
         case "history": items = historyMenuItems(); anchor = pane.historyButton
         case "usage": items = usageMenuItems(); anchor = usageAnchor ?? pane.usageButton
         default: items = optionsMenuItems(); anchor = pane.composerCard.optionsButton
@@ -3019,7 +3020,7 @@ final class AgentPaneController {
         guard openMenuName == nil || openMenuName == "commands" else { return }
         // A menu that opens now has nothing highlighted; one that stays keeps its row while that still matches.
         if openMenuName != "commands" || !matches.contains(where: { $0.name == keyedCommand }) { keyedCommand = nil }
-        reopenMenu("commands")
+        reopenMenu("commands", commands: matches)
         showKeyedCommand()
     }
 
@@ -3066,12 +3067,12 @@ final class AgentPaneController {
         browserWindowFocus(pane.composer)
     }
 
-    private func commandMenuItems() -> [AgentPaneMenuItem] {
+    private func commandMenuItems(_ matches: [AgentChatCommand]) -> [AgentPaneMenuItem] {
         var items: [AgentPaneMenuItem] = [.heading("\(chat?.choice.displayName ?? "Agent") commands")]
         // (PR 2) The agent's terminal commands that are Aere's controls come last, under their own heading.
         let ownNames = Set((chat?.listedCommands ?? []).map(\.name))
         var headed = false
-        for command in matchingCommands {
+        for command in matches {
             if !headed, !ownNames.contains(command.name) {
                 headed = true
                 items.append(.heading("In Aere"))
@@ -3650,8 +3651,11 @@ enum AgentPaneFeature {
     /// Called once from `AgentSessionsFeature.install()`: one settings observer, no work while Agents is off.
     static func install() {
         guard observer == nil else { return }
-        // Files a crashed or force-quit run left behind for its chats.
-        AgentPaneAttachmentStore.removeLeftovers()
+        // Files a crashed or force-quit run left behind for its chats. Not in test hosts: parallel hosts share one root
+        // folder, and a host starting late would delete another host's files mid-test.
+        if !(AereLaunchOptions.current.isXCTestHost || AereLaunchOptions.current.isUITesting) {
+            AgentPaneAttachmentStore.removeLeftovers()
+        }
         // (Project Spaces, step 1 follow-up) Copies a quit or crashed run left behind, once launch has settled. Not under
         // tests (they sweep their own copies folder on purpose).
         if !(AereLaunchOptions.current.isXCTestHost || AereLaunchOptions.current.isUITesting) {

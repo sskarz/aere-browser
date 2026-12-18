@@ -224,9 +224,26 @@ final class AgentPaneAttachmentStore {
     }
 
     /// (2026-12-17, queueing) The files of queued messages taken back into the box: waiting again, ahead of what waits.
-    func putBack(_ files: [AgentPaneAttachment]) {
-        guard !files.isEmpty else { return }
-        pending = Array((files + pending).prefix(Self.maxFiles))
+    /// (Review) Answers the files past `maxFiles` that the box can't hold (still on disk), so the chat can name them.
+    @discardableResult
+    func putBack(_ files: [AgentPaneAttachment]) -> [AgentPaneAttachment] {
+        guard !files.isEmpty else { return [] }
+        return fill(with: files + pending)
+    }
+
+    /// `all` becomes what waits, up to `maxFiles`; answers the rest.
+    private func fill(with all: [AgentPaneAttachment]) -> [AgentPaneAttachment] {
+        pending = Array(all.prefix(Self.maxFiles))
+        return Array(all.dropFirst(Self.maxFiles))
+    }
+
+    /// (Review) What the chat says when files couldn't go back into the box. Nil when none were left out.
+    static func leftOutNotice(_ files: [AgentPaneAttachment]) -> String? {
+        guard !files.isEmpty else { return nil }
+        let names = files.map(\.name).joined(separator: ", ")
+        return files.count == 1
+            ? "\(names) didn't fit back in the box (\(maxFiles) files at most): attach it again to send it."
+            : "\(files.count) files didn't fit back in the box (\(maxFiles) at most): \(names). Attach them again to send them."
     }
 
     /// (2026-12-17, queueing) A queued message was removed before it went: its copies go.
@@ -242,11 +259,14 @@ final class AgentPaneAttachmentStore {
 
     /// (Review) Files `takePending` gave a message that never went (its chat couldn't start): back in the box, ahead of
     /// any added since, while they are still on disk.
-    func giveBack(_ files: [AgentPaneAttachment]) {
+    /// (Review) Answers the files past `maxFiles` that the box can't hold, like `putBack`.
+    @discardableResult
+    func giveBack(_ files: [AgentPaneAttachment]) -> [AgentPaneAttachment] {
         let back = files.filter { file in
             FileManager.default.fileExists(atPath: file.fileURL.path) && !pending.contains(where: { $0.id == file.id })
         }
-        pending = Array((back + pending).prefix(Self.maxFiles))
+        guard !back.isEmpty else { return [] }
+        return fill(with: back + pending)
     }
 
     /// (Nightly review) A new chat box starting again hands its files to the next box without reading them: each moves
@@ -364,8 +384,9 @@ enum AgentPastedText {
     static func goesInline(_ file: AgentPaneAttachment) -> Bool { file.isPastedText && file.byteCount <= maxInlineBytes }
 
     /// The message's text with the pasted texts after it (each in its own paragraph), and the files that still go as
-    /// files (other attachments, and pasted text too big to send inline).
-    static func inline(_ text: String, files: [AgentPaneAttachment]) -> (text: String, files: [AgentPaneAttachment]) {
+    /// files (other attachments, and pasted text too big to send inline). `typed`: (Nightly SEC-G3) what the person typed
+    /// themselves when pasted words joined it (nil: nothing was pasted), so a pasted page is never taken for their words.
+    static func inline(_ text: String, files: [AgentPaneAttachment]) -> (text: String, files: [AgentPaneAttachment], typed: String?) {
         var parts = text.isEmpty ? [] : [text]
         var rest: [AgentPaneAttachment] = []
         for file in files {
@@ -377,7 +398,8 @@ enum AgentPastedText {
             let body = pasted.trimmingCharacters(in: .newlines)
             if !body.isEmpty { parts.append(body) }
         }
-        return (parts.joined(separator: "\n\n"), rest)
+        let pasted = parts.count > (text.isEmpty ? 0 : 1)
+        return (parts.joined(separator: "\n\n"), rest, pasted ? text : nil)
     }
 
     // MARK: Showing a long message folded
@@ -391,9 +413,12 @@ enum AgentPastedText {
     /// ends the line when a long line is cut. `hiddenLines`: the lines not shown at all.
     static func folded(_ text: String) -> (shown: String, hiddenLines: Int)? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lines = text.components(separatedBy: "\n")
-        guard lines.count > foldedLines + 2 || text.count > foldedCharacters + 200 else { return nil }
-        var shown = lines.prefix(foldedLines).joined(separator: "\n")
+        // (Perf) One pass for what splitting the whole text gave: its line count and its first lines (a long paste is
+        // folded on every redraw of its row). Characters are counted only as far as the limit.
+        let lines = lineScan(text)
+        guard lines.count > foldedLines + 2
+            || text.index(text.startIndex, offsetBy: foldedCharacters + 200 + 1, limitedBy: text.endIndex) != nil else { return nil }
+        var shown = lines.head ?? text
         var cutInLine = false
         if shown.count > foldedCharacters {
             let cut = shown.prefix(foldedCharacters)
@@ -405,5 +430,33 @@ enum AgentPastedText {
         let shownLines = shown.components(separatedBy: "\n").count
         let hidden = max(0, lines.count - shownLines)
         return (shown + (cutInLine ? "…" : "\n…"), hidden)
+    }
+
+    /// `text.components(separatedBy: "\n")`'s count and its first `foldedLines` joined again, in one pass over the
+    /// bytes. That split is at every U+000A (in "\r\n" too, and before a combining mark), so the first lines are the
+    /// bytes before the `foldedLines`th newline. `head`: nil when the text has fewer lines (it is all of them).
+    static func lineScan(_ text: String) -> (count: Int, head: String?) {
+        var text = text
+        text.makeContiguousUTF8()
+        let scanned = text.utf8.withContiguousStorageIfAvailable { bytes -> (count: Int, head: String?) in
+            guard let start = bytes.baseAddress, !bytes.isEmpty else { return (1, nil) }
+            let base = UnsafeRawPointer(start)
+            let end = base + bytes.count
+            var at = base
+            var newlines = 0
+            var head: String?
+            while at < end, let hit = memchr(at, 0x0A, at.distance(to: end)) {
+                let found = UnsafeRawPointer(hit)
+                newlines += 1
+                if newlines == foldedLines {
+                    head = String(decoding: UnsafeBufferPointer(start: start, count: base.distance(to: found)), as: UTF8.self)
+                }
+                at = found + 1
+            }
+            return (newlines + 1, head)
+        }
+        if let scanned { return scanned }
+        let lines = text.components(separatedBy: "\n")
+        return (lines.count, lines.count > foldedLines ? lines.prefix(foldedLines).joined(separator: "\n") : nil)
     }
 }

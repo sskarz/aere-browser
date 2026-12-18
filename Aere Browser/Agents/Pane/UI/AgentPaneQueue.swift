@@ -118,17 +118,6 @@ struct AgentPaneQueueStyle: Equatable {
         return nil
     }
 
-    /// One line under the box while the agent works: what Return does and the other keys.
-    var hint: String {
-        var parts = [returnDelivers == .intoTurn && !waitsForAStep ? "return steers" : "return queues"]
-        if let other = otherWayKeys.first {
-            parts.append("\(Self.symbol(other)) \(returnDelivers == .intoTurn ? "queues" : "sends now")")
-        }
-        if sendNowKey != nil { parts.append("⌃return sends now") }
-        parts.append(escapeTwiceToStop ? "esc esc stops" : "esc stops")
-        return parts.joined(separator: " · ")
-    }
-
     /// (Play-test) The keys beyond Return, for the box's placeholder while the agent works (the bar's hint had no
     /// room beside the four chips and was cut off): "tab queues", "⌃return sends now", "esc esc stops".
     var keysHint: String {
@@ -192,9 +181,8 @@ struct AgentPaneQueuedMessage: Equatable, Identifiable {
     var contextNames: String?
     var delivery: AgentPaneQueueDelivery
     var state: State = .held
-    var queuedAt = Date()
-    /// When it was handed over (steered).
-    var handedOverAt: Date?
+    /// (Nightly SEC-G3) What the person typed, when pasted text joined it (`AgentPaneEntry.typed`).
+    var typed: String?
 }
 
 /// The person's queue in one chat: pure state, kept by `AgentPaneChat` (unit tested on its own).
@@ -236,35 +224,23 @@ struct AgentPaneMessageQueue: Equatable {
     /// Adds a message; nil when the queue is full.
     @discardableResult
     mutating func add(_ text: String, files: [AgentPaneAttachment], context: [AgentChatContent] = [], contextNames: String? = nil,
-                      delivery: AgentPaneQueueDelivery) -> AgentPaneQueuedMessage? {
+                      delivery: AgentPaneQueueDelivery, typed: String? = nil) -> AgentPaneQueuedMessage? {
         guard items.count < Self.maxItems else { return nil }
-        let item = AgentPaneQueuedMessage(id: nextID, text: text, files: files, context: context, contextNames: contextNames,
+        var item = AgentPaneQueuedMessage(id: nextID, text: text, files: files, context: context, contextNames: contextNames,
                                           delivery: delivery)
+        item.typed = typed
         nextID += 1
         items.append(item)
         return item
     }
 
     mutating func markHandedOver(_ ids: [Int]) {
-        for index in items.indices where ids.contains(items[index].id) {
-            items[index].state = .handedOver
-            items[index].handedOverAt = Date()
-        }
+        for index in items.indices where ids.contains(items[index].id) { items[index].state = .handedOver }
     }
 
     /// Back to held (the agent refused the steer, or no turn ran any more).
     mutating func markHeld(_ ids: [Int]) {
-        for index in items.indices where ids.contains(items[index].id) {
-            items[index].state = .held
-            items[index].handedOverAt = nil
-        }
-    }
-
-    /// Removes and returns the messages the agent has read (handed over ones, oldest first).
-    mutating func takeRead() -> [AgentPaneQueuedMessage] {
-        let read = handedOver
-        items.removeAll { $0.state == .handedOver }
-        return read
+        for index in items.indices where ids.contains(items[index].id) { items[index].state = .held }
     }
 
     /// Removes and returns everything (oldest first).

@@ -338,7 +338,8 @@ and protocol code:
   app-server`, `agy acp`, `copilot --acp --stdio`), the person's full Terminal environment (see "Antigravity replaces
   Gemini CLI") with Aere's keys kept out of arguments, the working folder, and Aere's MCP server in the
   session. No system prompt, instructions, tool policy, mode or permission is injected; ACP `session/new` sends only
-  `cwd` and `mcpServers`.
+  `cwd` and `mcpServers`. One owner-approved exception (2026-12-17): a Codex project chat gets a fixed two-sentence
+  role note as its `developerInstructions`, ahead of the person's own (`ProjectMCPTools.roleNote`).
 - Settings (model, mode, thinking) are only what the agent lists, changed only when the person picks one; the last
   pick per agent is applied again only if the agent still offers it. Permission questions always go to the person.
 

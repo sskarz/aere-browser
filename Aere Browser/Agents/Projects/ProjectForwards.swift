@@ -69,7 +69,8 @@ enum ProjectForwards {
     static func forward(from coordinator: AgentPaneChat, note: String) -> (text: String, forward: AgentPaneForward)? {
         guard let entry = latest(in: coordinator), case .user(let text, _) = entry.kind else { return nil }
         let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (text, AgentPaneForward(note: note.isEmpty ? nil : note, files: entry.attachments, key: key(coordinator, entry: entry.id)))
+        return (text, AgentPaneForward(note: note.isEmpty ? nil : note, files: entry.attachments, key: key(coordinator, entry: entry.id),
+                                       typed: entry.typed))
     }
 
     /// `key` went to `thread`: every thread with it says where else it went.

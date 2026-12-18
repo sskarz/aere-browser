@@ -45,8 +45,33 @@ final class AgentScriptKeys {
     var count: Int { keys.count }
 }
 
+/// (Security audit SEC-G4) Running scripts counted against a limit: each `aere script` child holds one of the bridge's
+/// `AgentBridgeLimits.maxConnections` slots for as long as it runs. Every `acquire()` that returned true is paired with
+/// one `release()`.
+@MainActor
+final class AgentScriptSlots {
+    let limit: Int
+    private(set) var running = 0
+
+    init(limit: Int) { self.limit = limit }
+
+    /// Takes a slot; false (and nothing taken) when `limit` are already running.
+    func acquire() -> Bool {
+        guard running < limit else { return false }
+        running += 1
+        return true
+    }
+
+    func release() { running = max(0, running - 1) }
+}
+
 @MainActor
 enum AgentScriptRunner {
+    /// (Security audit SEC-G4) At most this many `aere script` children at once, whatever the connections: scripts never
+    /// take more than this many of the bridge's slots.
+    static let slots = AgentScriptSlots(limit: 4)
+    static let busyMessage = "Aere is already running as many scripts as it allows at once; wait for one to finish."
+
     struct Outcome {
         var output: String
         var errors: String
@@ -59,6 +84,9 @@ enum AgentScriptRunner {
 
     /// Runs `code` with the session's rights; the result is the helper's own stdout, stderr and exit code.
     static func run(code: String, timeout: Double, session: any AgentSessionHandle) async -> Outcome {
+        guard slots.acquire() else { return Outcome(output: "", errors: busyMessage, exitCode: 1) }
+        // Every way out (finished, failed to start, timed out, cancelled) gives the slot back.
+        defer { slots.release() }
         guard let socket = AgentBridgeServer.shared.socketPath else {
             return Outcome(output: "", errors: "Aere's agent socket isn't running.", exitCode: 3)
         }

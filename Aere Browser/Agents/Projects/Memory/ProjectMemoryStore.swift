@@ -208,8 +208,17 @@ nonisolated enum ProjectMemoryStore {
         return (try? decoder.decode(Meta.self, from: data)) ?? Meta()
     }
 
+    private static let hexDigits = Array("0123456789abcdef".utf8)
+
     static func digest(_ text: String) -> String {
-        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+        // (Perf) Hex from a table: the same text as `String(format: "%02x")` per byte, without a format per byte.
+        var hex: [UInt8] = []
+        hex.reserveCapacity(64)
+        for byte in SHA256.hash(data: Data(text.utf8)) {
+            hex.append(hexDigits[Int(byte >> 4)])
+            hex.append(hexDigits[Int(byte & 0x0f)])
+        }
+        return String(decoding: hex, as: UTF8.self)
     }
 
     static func overview(of root: URL) -> Overview {
@@ -217,16 +226,76 @@ nonisolated enum ProjectMemoryStore {
     }
 
     private static func unlockedOverview(of root: URL) -> Overview {
-        let meta = Self.meta(in: root)
+        // (Perf) A note whose file and record are as the last overview of this folder found them is that overview's
+        // note again: not read, parsed and hashed on every look at the memory.
+        let key = root.standardizedFileURL.path
+        var memo = overviewMemos[key] ?? OverviewMemo()
+        let meta: Meta
+        let metaStamp = FileStamp(metaFile(root))
+        if let metaStamp, let kept = memo.meta, kept.stamp == metaStamp {
+            meta = kept.meta
+        } else {
+            meta = Self.meta(in: root)
+            memo.meta = metaStamp.map { (stamp: $0, meta: meta) }
+        }
         let index = read(indexName, in: root)
         var notes: [Note] = []
+        var keptNotes: [String: OverviewMemo.Kept] = [:]
         for name in fileNames(in: root) where name != indexName {
+            let stamp = FileStamp(root.appendingPathComponent(name))
+            let record = meta.files[name]
+            if let stamp, let kept = memo.notes[name], kept.stamp == stamp, kept.record == record {
+                notes.append(kept.note)
+                keptNotes[name] = kept
+                continue
+            }
             guard let text = read(name, in: root) else { continue }
-            notes.append(note(name, text: text, meta: meta.files[name], root: root))
+            let made = note(name, text: text, meta: record, root: root)
+            notes.append(made)
+            if let stamp { keptNotes[name] = OverviewMemo.Kept(stamp: stamp, record: record, note: made) }
         }
+        memo.notes = keptNotes
+        overviewMemos[key] = memo
         notes.sort { $0.at > $1.at }
         return Overview(index: index, indexLines: index.map(lineCount) ?? 0, indexBytes: index?.utf8.count ?? 0, notes: notes)
     }
+
+    /// (Perf) A file as `stat` sees it: a save (Aere's are atomic: a new file), an edit in Finder or a change of its
+    /// permissions changes it.
+    private struct FileStamp: Equatable {
+        var device: Int64
+        var inode: UInt64
+        var size: Int64
+        var modified: Int
+        var modifiedNanoseconds: Int
+        var changed: Int
+        var changedNanoseconds: Int
+
+        init?(_ url: URL) {
+            var info = stat()
+            guard stat(url.path, &info) == 0 else { return nil }
+            device = Int64(info.st_dev)
+            inode = UInt64(info.st_ino)
+            size = Int64(info.st_size)
+            modified = Int(info.st_mtimespec.tv_sec)
+            modifiedNanoseconds = Int(info.st_mtimespec.tv_nsec)
+            changed = Int(info.st_ctimespec.tv_sec)
+            changedNanoseconds = Int(info.st_ctimespec.tv_nsec)
+        }
+    }
+
+    /// (Perf) What the last overview of a folder read. Used under `lock` only.
+    private struct OverviewMemo {
+        struct Kept {
+            var stamp: FileStamp
+            var record: FileMeta?
+            var note: Note
+        }
+        var meta: (stamp: FileStamp, meta: Meta)?
+        var notes: [String: Kept] = [:]
+    }
+
+    nonisolated(unsafe) private static var overviewMemos: [String: OverviewMemo] = [:]
 
     private static func note(_ name: String, text: String, meta: FileMeta?, root: URL) -> Note {
         let front = frontMatter(text)
@@ -437,13 +506,14 @@ nonisolated enum ProjectMemoryStore {
     }
 
     static let ruleRefusal = "Only the person makes rules. A note with type: rule needs source: with the person's exact "
-        + "words from this project's chats (at least \(minQuoteCharacters) characters, as they wrote them); otherwise "
-        + "save it as an ordinary note, without type: rule."
+        + "words from this project's chats (at least \(minQuoteCharacters) characters, as they wrote them), and the note's "
+        + "text must be those words (at most a label like \"Rule: \" before them); otherwise save it as an ordinary "
+        + "note, without type: rule."
 
     /// Why a save by `by` can't leave this note a rule (nil: it may). `wasRule`: the note is a rule now. `text`: the
     /// whole new note.
     /// (Review) Agents never change a rule (only the person does, in the Memory section), and a new rule's text must
-    /// hold the person's quote, so a quote can't vouch for other words.
+    /// be the person's quote (`ruleBody`), so a quote can't vouch for other words.
     private static func ruleProblem(_ new: FrontMatter, text: String, wasRule: Bool, by: ProjectMemoryAuthor,
                                     personTexts: [String]) -> ProjectMemoryRefusal? {
         if by.isPerson { return nil }
@@ -453,11 +523,28 @@ nonisolated enum ProjectMemoryStore {
         }
         guard new.isRule else { return nil }
         if by.isTidy { return ProjectMemoryRefusal("The tidy can't make a rule: leave rules to the person.") }
-        guard isPersonQuote(new.source, personTexts: personTexts),
-              normalizedQuote(withoutFrontMatter(text)).contains(normalizedQuote(new.source ?? "")) else {
+        guard isPersonQuote(new.source, personTexts: personTexts), ruleBody(withoutFrontMatter(text), isQuote: new.source ?? "") else {
             return ProjectMemoryRefusal(ruleRefusal)
         }
         return nil
+    }
+
+    /// Longest lead-in a rule's text may put before the person's quote ("Rule: ", "From the person: ").
+    static let maxRuleLeadIn = 60
+    /// (Review) The only lead-ins a rule may put before the quote: labels, never words ("Never review PRs. <quote>").
+    static let ruleLeadIns: Set<String> = ["rule:", "rule -", "the person's rule:", "person's rule:", "from the person:",
+                                           "rule from the person:", "the person said:", "the person:"]
+
+    /// (Nightly SEC-G3) Whether a rule's text is the person's quote: the same words (normalized as the quote is), or
+    /// the quote after a short lead-in. Holding the quote isn't enough: other words around a lifted snippet would be
+    /// shown as the person's rule.
+    static func ruleBody(_ body: String, isQuote quote: String) -> Bool {
+        let body = normalizedQuote(body), wanted = normalizedQuote(quote)
+        guard !wanted.isEmpty else { return false }
+        if body == wanted { return true }
+        guard body.hasSuffix(wanted), body.count - wanted.count <= maxRuleLeadIn else { return false }
+        let lead = String(body.dropLast(wanted.count)).trimmingCharacters(in: .whitespaces)
+        return ruleLeadIns.contains(lead)
     }
 
     // MARK: Changing
@@ -832,6 +919,9 @@ nonisolated enum ProjectMemoryStore {
 
     /// A project's memory is gone (the project was deleted, or the person forgot it).
     static func removeAll(at root: URL) {
-        locked { _ = try? FileManager.default.removeItem(at: root) }
+        locked {
+            _ = try? FileManager.default.removeItem(at: root)
+            overviewMemos[root.standardizedFileURL.path] = nil
+        }
     }
 }

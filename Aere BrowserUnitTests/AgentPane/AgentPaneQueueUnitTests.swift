@@ -113,7 +113,6 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertTrue(claude.takeBackTakesAll)
         XCTAssertTrue(claude.sendsQueuedAfterStop, "Esc: the queued messages go right away")
         XCTAssertTrue(claude.sendsQueuedTogether)
-        XCTAssertEqual(claude.hint, "return queues · ⌃return sends now · esc stops")
         XCTAssertEqual(claude.keysHint, "⌃return sends now")
 
         let codex = AgentPaneQueueStyle.of(.codex, antigravitySendsImmediately: false)
@@ -123,7 +122,6 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertFalse(codex.takeBackTakesAll, "⌥↑ edits the last queued message")
         XCTAssertFalse(codex.sendsQueuedAfterStop, "Esc puts what was queued back into the box")
         XCTAssertFalse(codex.sendsQueuedTogether)
-        XCTAssertEqual(codex.hint, "return steers · tab queues · esc stops")
         XCTAssertEqual(codex.keysHint, "tab queues")
 
         let opencode = AgentPaneQueueStyle.of(.opencode, antigravitySendsImmediately: false)
@@ -135,7 +133,7 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         let quietAntigravity = AgentPaneQueueStyle.of(.antigravity, antigravitySendsImmediately: false)
         XCTAssertEqual(quietAntigravity.delivery(for: .returnKey), .afterTurn, "Antigravity's default: queue")
         XCTAssertEqual(quietAntigravity.delivery(for: .optionM), .intoTurn, "⌥M sends the other way")
-        XCTAssertEqual(quietAntigravity.hint, "return queues · ⌥M sends now · esc stops")
+        XCTAssertEqual(quietAntigravity.keysHint, "⌥M sends now")
         let eagerAntigravity = AgentPaneQueueStyle.of(.antigravity, antigravitySendsImmediately: true)
         XCTAssertEqual(eagerAntigravity.delivery(for: .returnKey), .intoTurn, "\"send-immediately\"")
         XCTAssertEqual(eagerAntigravity.delivery(for: .optionM), .afterTurn)
@@ -145,7 +143,6 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertEqual(copilot.delivery(for: .controlReturn), .afterTurn)
         XCTAssertEqual(copilot.delivery(for: .controlQ), .afterTurn)
         XCTAssertTrue(copilot.escapeTwiceToStop)
-        XCTAssertEqual(copilot.hint, "return steers · ⌃return queues · esc esc stops")
         XCTAssertEqual(copilot.keysHint, "⌃return queues · esc esc stops")
     }
 
@@ -473,6 +470,18 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertTrue(ready)
         await settle()
         XCTAssertEqual(agent.prompts, ["First"], "nothing left to send")
+    }
+
+    /// (Review) Written before the agent started (or while it waits for a slot): nothing runs to steer, so it goes after
+    /// the turn, whatever the key asked for.
+    func testAMessageWrittenBeforeTheAgentRunsGoesAfterTheTurn() {
+        let choice = AgentPaneAgentChoice(kind: .claude, displayName: "claude", isAvailable: true, unavailableReason: nil, models: [])
+        let chat = AgentPaneChat(choice: choice, workplace: .sameFolder(FileManager.default.temporaryDirectory))
+        addTeardownBlock { MainActor.assumeIsolated { chat.close() } }
+        XCTAssertEqual(chat.phase, .idle)
+        XCTAssertTrue(chat.queue("Before it starts", delivery: .intoTurn))
+        XCTAssertEqual(chat.personQueue.items.map(\.delivery), [.afterTurn])
+        XCTAssertTrue(chat.personQueue.heldForTheTurn.isEmpty, "never shown as steering")
     }
 
     /// Nothing is queued in a deleted chat (its Undo shows), nor past twenty.
