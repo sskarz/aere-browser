@@ -34,3 +34,13 @@ These ran on a separate play-test build (its own bundle id and data) on the Mac 
 
 - Real keys (E): Screen Sharing was on all evening, so the copy was driven only in the background (accessibility
   actions, no pointer or keyboard). The E2E test `testTheTerminalsOwnCommandsRunAsAeresControls` covers the keys.
+
+## After the second review (PR 187)
+
+Same test build, rebuilt with the fixes; all in /tmp/aere-pr2-play (a git project).
+
+- `review2-claude-new-skill-git-project.png`: Claude Code chat; `.claude/skills/pt-review2` made mid-chat shows in "/" (the watch streams only the skill folders; a README edit in the project read nothing).
+- `review2-opencode-skill-folder-made-mid-chat.png`: OpenCode chat; `.opencode/skill/` didn't exist when the chat started, was made mid-chat with a skill in it, and the skill showed (the vnode wait on `.opencode`).
+- `review2-codex-review.png`: Codex `/review the README wording` answers.
+- `review2-codex-compact-stopped.png`: Stop pressed 0.3 s after `/compact`: "Stopped." within a second, and the chat answers the next message.
+- `codex-goal-and-review.png` (retaken): "Goal set: …" and the goal's own turn ("I'll inspect the README…") are separate rows.
