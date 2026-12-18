@@ -190,7 +190,9 @@ async function runCodex(dir, prompt, mcp, timeout) {
   const toml = (v) => JSON.stringify(v);
   const args = ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'workspace-write', '-c', 'approval_policy="never"',
     '-c', `mcp_servers.aere.command=${toml(mcp.command)}`, '-c', `mcp_servers.aere.args=${toml(mcp.args)}`,
-    '-c', 'mcp_servers.aere.default_tools_approval_mode="approve"', prompt];
+    '-c', 'mcp_servers.aere.default_tools_approval_mode="approve"',
+    // Experiment: Aere's tools in Codex's own tool list instead of behind tool search / code mode.
+    ...(process.env.ROLE_PROBE_CODEX_DIRECT ? ['-c', 'mcp_servers.aere.omit_tools_from=["deferred","code_mode"]'] : []), prompt];
   const child = spawn('codex', args, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
   const out = { answer: '', tools: [] };
   lines(child, (e) => {
