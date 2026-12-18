@@ -135,6 +135,7 @@ extension AgentSafetyE2ETests {
     /// chat (Agent profile data in the person's sidebar) closes with it as before. (Review) `closeEndedAgentTabs` closes
     /// any tab of the list whose row carries a data profile; the lent tab's row is given the own tab's here, so only
     /// leaving lent tabs out of that list (`end()`) keeps it open. The grants kept for it go with the session.
+    func testEndingTheSessionGivesALentTabBackOpen() async throws {
         let fake = realRig()
         let browser = try self.browser
         let handle = try await AgentSessionManager.shared.openSession(for: .test("Pane Agent"), homeWindow: browser)
