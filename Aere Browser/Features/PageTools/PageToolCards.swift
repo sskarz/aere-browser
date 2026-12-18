@@ -398,8 +398,6 @@ final class ZoomIndicatorView: TransientCardView {
     init() {
         super.init(identifier: "aere.zoomIndicator", label: "Zoom")
         label.alignment = .center
-        label.wantsLayer = true
-        label.layer?.masksToBounds = true
         addSubview(label)
     }
 
@@ -408,6 +406,8 @@ final class ZoomIndicatorView: TransientCardView {
     static let size = NSSize(width: 96, height: 40)
     override var motionEdge: ToastMotion.Edge { .none }
     override var hasInkPop: Bool { true }
+    /// The last number roll (a newer one replaces it; tests read it).
+    private(set) weak var numberRoll: CALayer?
     /// The zoom it shows (the roll's direction).
     private var shownZoom: Double?
 
@@ -429,18 +429,20 @@ final class ZoomIndicatorView: TransientCardView {
             return
         }
         let zoomedIn = zoom > previous
-        // A push on the label's own layer: the old number leaves as the new one comes in (one transition per step;
-        // a quick ⌘+ ⌘+ replaces it, nothing piles up).
-        if let layer = label.layer {
-            let push = CATransition()
-            push.type = .push
-            // The label's layer is y-up: "from the bottom" comes in from below on screen.
-            push.subtype = zoomedIn ? .fromBottom : .fromTop
-            push.duration = AereMotion.Timing.Toast.zoomRoll
-            push.timingFunction = ToastMotion.easeInOut
-            layer.add(push, forKey: "aere.toast.roll")
-        }
+        // The number rolls: two small text layers slide in a clip over the label (no snapshot; a quick ⌘+ ⌘+
+        // replaces the last roll, nothing piles up). Zooming in, the new number comes in from below.
+        let old = label.stringValue
         label.stringValue = text
+        layoutSubtreeIfNeeded()
+        let font = label.font ?? AereTheme.nsBodyFont(size: 14, weight: .semibold)
+        let height = (text as NSString).size(withAttributes: [.font: font]).height
+        let rect = label.frame.insetBy(dx: 6, dy: 0).intersection(faceRect.insetBy(dx: 3, dy: 3))
+        if rect.width > 2, rect.height > 2 {
+            numberRoll = ToastMotion.rollText(old, to: text, font: font, color: ink.color(.ink), face: ink.color(.card), in: rect,
+                                              textLeft: rect.minX, textTop: label.frame.midY - height / 2, host: ink.root,
+                                              up: zoomedIn, duration: AereMotion.Timing.Toast.zoomRoll,
+                                              scale: window?.backingScaleFactor ?? 2, centered: true, replacing: numberRoll)
+        }
         flick(plus: zoomedIn, dark: ink.dark)
     }
 

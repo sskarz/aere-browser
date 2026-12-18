@@ -292,7 +292,7 @@ enum ToastMotion {
     @discardableResult
     static func rollText(_ old: String, to new: String, font: NSFont, color: CGColor, face: CGColor, in rect: CGRect,
                          textLeft: CGFloat, textTop: CGFloat, host: CALayer, up: Bool, duration: TimeInterval, scale: CGFloat,
-                         replacing previous: CALayer? = nil) -> CALayer {
+                         centered: Bool = false, replacing previous: CALayer? = nil) -> CALayer {
         if let previous, previous.superlayer != nil { previous.removeAllAnimations(); previous.removeFromSuperlayer() }
         let clip = plainLayer()
         clip.frame = rect
@@ -300,13 +300,17 @@ enum ToastMotion {
         clip.backgroundColor = face
         clip.zPosition = 20
         let travel = rect.height
-        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        // An NSColor (AppKit's key; a CGColor there would draw black or crash).
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor(cgColor: color) ?? NSColor.labelColor]
         for (text, from, to) in [(old, 0.0, up ? -travel : travel), (new, up ? travel : -travel, 0.0)] {
             let layer = CATextLayer()
             layer.actions = noActions
             layer.contentsScale = scale
             layer.string = NSAttributedString(string: text, attributes: attributes)
-            layer.frame = CGRect(x: textLeft - rect.minX, y: textTop - rect.minY, width: rect.maxX - textLeft, height: rect.height)
+            // Centred: each text in the middle of the clip (a number whose width changes); else from `textLeft`.
+            layer.alignmentMode = centered ? .center : .left
+            layer.frame = centered ? CGRect(x: 0, y: textTop - rect.minY, width: rect.width, height: rect.height)
+                : CGRect(x: textLeft - rect.minX, y: textTop - rect.minY, width: rect.maxX - textLeft, height: rect.height)
             let y = layer.position.y
             layer.position.y = y + to
             add(basic("position.y", from: y + from, to: y + to, duration: duration), to: layer, key: "aere.toast.roll")

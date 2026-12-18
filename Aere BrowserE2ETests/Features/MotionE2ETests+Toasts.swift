@@ -91,6 +91,21 @@ extension MotionE2ETests {
         XCTAssertNotNil(toast.strike.animation(forKey: "aere.toast.draw"))
         XCTAssertNotNil(toast.strike.path)
 
+        // The countdown rolls: a temporary clip of two text layers on the toast's ink, the title final at once.
+        ToastMotion.finishAll()
+        toast.undoTitle = "Undo · 7"
+        XCTAssertEqual(toast.undoTitle, "Undo · 7")
+        let roll = try XCTUnwrap(toast.countRoll, "the count rolls")
+        XCTAssertTrue(roll.superlayer === toast.motor.ink.root)
+        XCTAssertEqual(roll.sublayers?.count, 2)
+        XCTAssertTrue(roll.sublayers?.allSatisfy { $0 is CATextLayer && $0.animation(forKey: "aere.toast.roll") != nil } ?? false)
+        let rolled = (roll.sublayers?.last as? CATextLayer)?.string as? NSAttributedString
+        XCTAssertEqual(rolled?.string, "7")
+        XCTAssertTrue(rolled?.attribute(.foregroundColor, at: 0, effectiveRange: nil) is NSColor, "an NSColor, not a CGColor")
+        toast.undoTitle = "Undo · 6"
+        XCTAssertNil(roll.superlayer, "a newer roll replaces the last one")
+        ToastMotion.finishAll()
+
         let exits = ToastMotion.exitCount
         let undo = try XCTUnwrap(driver.findView(identifier: "aere.undoToast.undo", in: try XCTUnwrap(browser.window)) as? NSButton)
         undo.performClick(nil)
@@ -165,6 +180,13 @@ extension MotionE2ETests {
         ToastMotion.finishAll()
         zoom.show(zoom: 1.25)
         XCTAssertEqual(zoom.accessibilityValue() as? String, "125 %", "the value changes at once")
+        let roll = try XCTUnwrap(zoom.numberRoll, "the number rolls")
+        XCTAssertTrue(roll.superlayer === zoom.ink.root)
+        let incoming = try XCTUnwrap(roll.sublayers?.last as? CATextLayer)
+        XCTAssertEqual((incoming.string as? NSAttributedString)?.string, "125 %")
+        let slide = try XCTUnwrap(incoming.animation(forKey: "aere.toast.roll") as? CABasicAnimation)
+        XCTAssertGreaterThan(try XCTUnwrap(slide.fromValue as? CGFloat), try XCTUnwrap(slide.toValue as? CGFloat),
+                             "zooming in: the new number comes in from below (y grows downward here)")
         XCTAssertGreaterThanOrEqual(ToastMotion.liveFlourishCount, 1, "the flick (and the roll)")
         let settled = await waitUntil(timeout: 2) { ToastMotion.liveFlourishCount == 0 }
         XCTAssertTrue(settled, "flourish layers remove themselves")
@@ -261,14 +283,15 @@ extension MotionE2ETests {
         let browser = try browser
         let pane = browser.rootView.container.primaryPane
         let banner = { pane.subviews.first { $0.identifier?.rawValue == "aere.profileReloadNotice" } as? TabNoticeView }
-        let a = browser.openTab(url: fixtureURL("/page-a?title=A"))
-        let b = browser.openTab(url: fixtureURL("/page-a?title=B"), inBackground: true)
+        // Both pages loaded first: a commit clears a notice that isn't about the page's address.
+        let b = try await openTabAndWait(fixtureURL("/page-a?title=B"))
+        let a = try await openTabAndWait(fixtureURL("/page-a?title=A"))
         let hosted = await waitUntil(timeout: 5) { browser.rootView.container.hostedTab === a }
         XCTAssertTrue(hosted)
 
         // A new notice on the tab shown drops in.
         let entrances = ToastMotion.entranceCount
-        a.state.profileMoveNotice = ProfileMoveNotice(url: nil, fromProfile: "Home", toProfile: "Work")
+        a.state.profileMoveNotice = ProfileMoveNotice(url: a.state.url, fromProfile: "Home", toProfile: "Work")
         let shown = await waitUntil(timeout: 2) { banner() != nil }
         XCTAssertTrue(shown)
         pane.layoutSubtreeIfNeeded()

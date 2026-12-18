@@ -78,7 +78,7 @@ class UndoToastView: NSView {
     }
 
     /// The last count roll (a newer one replaces it).
-    private weak var countRoll: CALayer?
+    private(set) weak var countRoll: CALayer?
 
     /// Two small text layers slide over the changed end of the title (after the part both share), in the button's
     /// face colour: no snapshot, nothing drawn again.
