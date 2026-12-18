@@ -38,7 +38,9 @@ nonisolated enum AgentSkillVersions {
             "535dc1c54ddb314dfcc249b0650701e37f29ec69452c77ce1dfa57caef302c2a",  // Project memory, part 1 review: rules
             "cda224c6763bb572652076a39f8824d515a872f8bfa8bc397f33a9f0a9833d3b",  // Project memory, part 3: background tidy
             "105610a4e9f9e63a75acdea14ca2b1231e2b611e0c7c80b35463063ffb54755a",  // Role on every harness: MANDATORY FIRST STEP
+            "5a569d0fc1bf5efbcb4e556f8a1d1b16b3e07c5262cb7bfc64e508f9f97f5304",  // resolve_thread (the coordinator resolves threads)
             "2ebd5937c84446530291b535f8b7a514588803e6b7fe9961641b4c58cb74ddcc",  // SEC-G3: a memory rule is the quote itself
+            "3a4497975b921394e9b8725933002f392e6c7af1c3f037f8d56696b12bfe244e",  // resolve_thread + SEC-G3
         ],
         "aere-artifacts": [
             "2019799b6f84f69cdc51ccd4f207dcf46ad62050b971b97dbf12bf44bdb8146e",

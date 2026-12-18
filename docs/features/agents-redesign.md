@@ -555,7 +555,7 @@ Cards are entries that the person sees; none of them is sent to the agent.
 
 | Who | Tools |
 | --- | --- |
-| Coordinator | `list_threads`, `read_thread`, `start_thread`, `message_thread`, `read_reports`, `propose_threads` |
+| Coordinator | `list_threads`, `read_thread`, `start_thread`, `message_thread`, `read_reports`, `propose_threads`, `resolve_thread` (2026-12-18: resolves or reopens a thread on request, as the person's Resolve; a thread at work only with `stop`) |
 | Thread | `list_threads`, `read_thread`, `message_thread`, `ask_coordinator`, `report` |
 
 - **How the coordinator works**: it always has both `start_thread` and `propose_threads`; it starts threads itself and

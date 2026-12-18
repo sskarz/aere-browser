@@ -7,8 +7,9 @@
 //  belong to a project:
 //
 //  - the project's **coordinator** gets `list_threads`, `read_thread`, `start_thread`, `message_thread`,
-//    `read_reports` and `propose_threads` (a plan card the person starts). (Agent experience PR A, 2026-12-15) There is
-//    no coordinator mode any more: `start_thread` is always offered;
+//    `read_reports`, `propose_threads` (a plan card the person starts) and `resolve_thread` (resolves or reopens a thread,
+//    as the person's Resolve / Reopen; 2026-12-18). (Agent experience PR A, 2026-12-15) There is no coordinator mode any
+//    more: `start_thread` is always offered;
 //  - every **thread** gets `list_threads`, `read_thread`, `message_thread` (only when its work depends on that
 //    thread), `ask_coordinator` and `report`.
 //
@@ -22,7 +23,8 @@ import Foundation
 
 @MainActor
 enum ProjectMCPTools {
-    static let coordinatorTools = ["list_threads", "read_thread", "start_thread", "message_thread", "read_reports", "propose_threads"]
+    static let coordinatorTools = ["list_threads", "read_thread", "start_thread", "message_thread", "read_reports", "propose_threads",
+                                   "resolve_thread"]
     static let threadTools = ["list_threads", "read_thread", "message_thread", "ask_coordinator", "report"]
     /// What `read_thread` returns at most.
     static let maxReadEntries = 40
@@ -97,9 +99,9 @@ enum ProjectMCPTools {
         + "their reports for the person. Yourself, do only a quick answer, one lookup or one small edit. First read the "
         + "aere-projects skill. Parts are, for example, a mockup and a build, or several sites, sources, files or "
         + "questions; work whose steps depend on each other goes to one thread. Tell the person what you started. At "
-        + "most \(ProjectSpaces.maxThreadsForCoordinator) threads at once, finished ones included until resolved: group "
-        + "parts, and give a finished thread its next part with message_thread. Only when the person asks to decide "
-        + "first, propose them with propose_threads instead. " + memoryRole
+        + "most \(ProjectSpaces.maxThreadsForCoordinator) threads at once, finished ones included until resolved "
+        + "(resolve_thread): group parts, and give a finished thread its next part with message_thread. Only when the "
+        + "person asks to decide first, propose them with propose_threads instead. " + memoryRole
     }
 
     /// (Project memory, 2026-12-17) The one fixed sentence that has every project chat read the project's memory: the
@@ -212,6 +214,14 @@ enum ProjectMCPTools {
                                          "description": "Its first message (at most \(maxPlanTaskCharacters) characters)."]],
                  "required": ["agent", "task"]] as [String: Any]]],
              ["threads"], false)
+        case "resolve_thread":
+            // (2026-12-18, Sanskar: "claude projects coordinator can resolve and close threads upon request")
+            ("Resolve a thread, as the person's Resolve: its program ends and it moves to Resolved; a message reopens it. "
+                + "Use it when the person asks, or when its work is done and nothing is left for anyone. reopen: true reopens one.",
+             ["thread": thread,
+              "reopen": ["type": "boolean"],
+              "stop": ["type": "boolean", "description": "Stops a thread still working or waiting on the person. Only after a refusal, once the person said to stop it."]],
+             ["thread"], false)
         case "ask_coordinator":
             ("Ask your project's coordinator a question (it plans the project's work). It answers with message_thread. "
                 + "Use it when you're unsure what the project wants; for a decision only the person can make, use report.",
@@ -263,6 +273,7 @@ enum ProjectMCPTools {
         case "message_thread": return await messageThread(from: chat, in: space, arguments)
         case "read_reports": return readReports(in: space, arguments)
         case "propose_threads": return proposeThreads(from: chat, arguments)
+        case "resolve_thread": return resolveThreadTool(from: chat, in: space, arguments)
         case "ask_coordinator": return await askCoordinator(from: chat, in: space, arguments)
         case ProjectMemoryTool.name: return await ProjectMemoryTool.call(arguments, chat: chat, space: space)
         case askTool: return askPerson(from: chat, arguments)
@@ -478,6 +489,79 @@ enum ProjectMCPTools {
               let record = ProjectDeletion.shownRecords(in: space).first(where: { $0.role == .thread && $0.number == number }),
               !ProjectSpaces.allChats.contains(where: { $0.projectKey == record.key }) else { return nil }
         return .asleep(record)
+    }
+
+    /// (2026-12-18) When `resolve_thread` last refused a working thread (`stop` counts only within `stopWindow` of it).
+    private static var stopRefusals: [UUID: Date] = [:]
+    static let stopWindow: TimeInterval = 30 * 60
+
+    /// The coordinator's note on a thread it resolved (the row reads "Resolved · By the coordinator").
+    static let resolvedByCoordinator = "By the coordinator"
+
+    /// (2026-12-18) `resolve_thread`: the coordinator resolves (or reopens) a thread, as the person's Resolve / Reopen
+    /// does. A thread at work or waiting on the person is left alone unless `stop` is set (the person asked to end it).
+    private static func resolveThreadTool(from coordinator: AgentPaneChat, in space: UUID, _ arguments: [String: Any]) -> [String: Any] {
+        guard let id = arguments["thread"] as? String, let found = target(id, in: space) else {
+            return error("No such thread. list_threads shows their ids (t1, t2…).")
+        }
+        let reopen = arguments["reopen"] as? Bool == true
+        let stop = arguments["stop"] as? Bool == true
+        let full = ProjectSpaces.activeThreads(in: space).count >= ProjectSpaces.maxThreadsForCoordinator
+        let fullError = "This project already has \(ProjectSpaces.maxThreadsForCoordinator) open threads, the most at once. Resolve one first."
+        switch found {
+        case .live(let chat):
+            let label = ProjectSpaces.threadID(of: chat) ?? id
+            let resolved = ProjectCoordinator.isResolved(chat)
+            if reopen {
+                guard resolved else { return text("\(label) isn't resolved.") }
+                guard !full else { return error(fullError) }
+                ProjectCoordinator.reopenIfResolved(chat)
+                return text("Reopened \(label). It starts again when it gets a message.")
+            }
+            guard !resolved else { return text("\(label) is already resolved.") }
+            // (Review) A thread whose agent ended or never started has nothing at stake: it resolves like one at rest.
+            let idle = ProjectThreadResolving.isAtRest(chat)
+                || (chat.hasFailed && chat.pendingPermission == nil && !chat.hasMessageWaiting)
+            if !idle {
+                // (2026-12-18 play-test) Models read "resolve t3" as leave to stop it, and passed stop at once: stop counts
+                // only after a refusal for that thread (its words have the coordinator ask the person) AND the person
+                // writing in the coordinator chat since (review: a plain retry isn't the person's answer).
+                let refusedAt = stopRefusals[chat.projectKey].flatMap { Date().timeIntervalSince($0) < stopWindow ? $0 : nil }
+                let asked = refusedAt.map { refused in coordinator.personWroteAt.map { $0 > refused } ?? false } ?? false
+                if !stop || !asked {
+                    // A repeat with stop doesn't move the refusal on (the person's answer must come after the first one).
+                    if !stop || refusedAt == nil { stopRefusals[chat.projectKey] = Date() }
+                    let why = chat.pendingPermission != nil ? "is waiting on the person" : "is still working"
+                    return error("\(label) \(why), so it wasn't resolved. Tell the person and ask whether to stop it. Only once "
+                                 + "they say to stop it, call again with stop: true.")
+                }
+            }
+            stopRefusals[chat.projectKey] = nil
+            guard let owner = ProjectSpaces.controller(of: chat) else { return error("\(label) isn't open in a window any more.") }
+            // (Review) A thread nobody has written in yet has no record: save it first, or resolving would only close it.
+            ProjectCoordinator.saveNow(chat)
+            guard ProjectChatStore.record(chat.projectKey) != nil else { return error("Aere couldn't resolve \(label).") }
+            owner.resolveThread(chat, note: resolvedByCoordinator)
+            guard ProjectChatStore.record(chat.projectKey)?.resolved == true else {
+                return error("Aere couldn't resolve \(label).")
+            }
+            return text("Resolved \(label). Its program ended; a message reopens it.")
+        case .asleep(let record):
+            let label = "t\(record.number.map(String.init) ?? "?")"
+            if reopen {
+                // Nothing starts until it is written to (message_thread checks the limit then), as the person's Reopen.
+                guard record.resolved else { return text("\(label) isn't resolved.") }
+                guard var fresh = ProjectChatStore.record(record.key) else { return error("No such thread.") }
+                fresh.resolved = false
+                fresh.resolvedNote = nil
+                ProjectChatStore.save(fresh)
+                ProjectSpaces.changed()
+                return text("Reopened \(label). It starts again when it gets a message.")
+            }
+            guard !record.resolved else { return text("\(label) is already resolved.") }
+            ProjectCoordinator.resolve(record: record.key, note: resolvedByCoordinator)
+            return text("Resolved \(label).")
+        }
     }
 
     private static func messageThread(from sender: AgentPaneChat, in space: UUID, _ arguments: [String: Any]) async -> [String: Any] {
