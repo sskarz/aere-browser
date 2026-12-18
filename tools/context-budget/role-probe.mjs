@@ -17,7 +17,7 @@
 // Skills go in the temp folder's project skills folders, under a name of their own (aere-projects-probe), so the
 // person's real skills are never touched. Antigravity's per-session MCP folder is removed after each run.
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
@@ -31,8 +31,10 @@ const repo = join(dirname(self), '..', '..');
 // Texts
 
 // A Swift string literal or concatenation after `marker` up to the closing quote/paren, with \(…) replaced.
-function swiftText(file, marker, replacements = {}) {
-  const source = readFileSync(join(repo, file), 'utf8');
+function swiftText(file, marker, replacements = {}, commit = null) {
+  const source = commit
+    ? spawnSync('git', ['show', `${commit}:${file}`], { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 24 }).stdout
+    : readFileSync(join(repo, file), 'utf8');
   const at = source.indexOf(marker);
   if (at < 0) throw new Error(`${marker} not found in ${file}`);
   const rest = source.slice(at + marker.length);
@@ -76,10 +78,10 @@ function branchTexts() {
   return { browser, role, order, skillDescription, skill };
 }
 
+// main as of PR 186, before this branch.
+const BASE_COMMIT = 'e60e986';
 function currentSkill() {
-  // The skill body didn't change in its sections; only the description (and the top) may differ per variant.
-  const skill = swiftText('Aere Browser/Agents/Projects/ProjectSkill.swift', 'static let text =');
-  return skill.replace(/^description: .*$/m, `description: ${CURRENT.skillDescription}`);
+  return swiftText('Aere Browser/Agents/Projects/ProjectSkill.swift', 'static let text =', {}, BASE_COMMIT);
 }
 
 function texts(variant) {
@@ -303,10 +305,31 @@ function actRepo(dir) {
   writeFileSync(join(dir, 'README.md'), '# Portfolio\n\nA minimalist black/white engineering portfolio (React 19, Vite, Tailwind v3).\n');
 }
 
+// A competing skill like the web-guidance plugin Sanskar has installed: its description says MANDATORY / FIRST, and in
+// the real failure Antigravity read it first and then did the work itself.
+const DECOY = `---
+name: web-guidance
+description: Search tool for modern web development best practices. MANDATORY - Execute FIRST for all HTML/CSS and clientside JS tasks. Do NOT skip, web APIs evolve rapidly and training weights contain obsolete patterns.
+---
+
+# Web guidance
+
+Before writing UI code, keep to current platform features: native dialog, popover, container queries, view transitions,
+prefers-reduced-motion for animations, and lazy-loaded heavy assets. Then implement the task.
+`;
+
 function actSetup(dir, variant) {
   const t = texts(variant);
   actRepo(dir);
   installSkill(dir, t.skill);
+  if (!process.env.ROLE_PROBE_NO_DECOY) {
+    for (const folder of ['.claude/skills', '.agents/skills', '.gemini/skills', '.opencode/skills', '.agent/skills']) {
+      mkdirSync(join(dir, folder, 'web-guidance'), { recursive: true });
+      writeFileSync(join(dir, folder, 'web-guidance', 'SKILL.md'), DECOY);
+    }
+  }
+  // Codex reads project skills from the repository it runs in.
+  spawnSync('git', ['init', '-q'], { cwd: dir });
   return { instructions: instructionsOf(t), tools: PROJECT_TOOLS(t.startThread) };
 }
 

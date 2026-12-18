@@ -140,14 +140,15 @@ extension AgentPaneE2ETests {
         // (Coordinator delegation) The server's instructions tell a coordinator it is one and when to start threads.
         let coordinatorHello = await projectRequest(mcp, "initialize", ["protocolVersion": "2025-06-18"])
         let coordinatorInstructions = ((coordinatorHello?["result"] as? [String: Any])?["instructions"] as? String) ?? ""
-        XCTAssertTrue(coordinatorInstructions.hasPrefix(AgentMCPServer.instructions), "the browser part stays first")
-        XCTAssertTrue(coordinatorInstructions.hasSuffix(ProjectMCPTools.coordinatorRole), coordinatorInstructions)
-        XCTAssertTrue(coordinatorInstructions.contains("one thread per part"))
+        // (2026-12-17, role probe) The role comes first: Codex shows only the start of a server's instructions.
+        XCTAssertTrue(coordinatorInstructions.hasPrefix(ProjectMCPTools.coordinatorRole), coordinatorInstructions)
+        XCTAssertTrue(coordinatorInstructions.hasSuffix(AgentMCPServer.instructions), "the browser part follows the role")
+        XCTAssertTrue(coordinatorInstructions.contains("one per independent part"))
         let names = await projectToolNames(mcp)
         let startTool = await projectRequest(mcp, "tools/list")
         let startDescription = (((startTool?["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? [])
             .first { $0["name"] as? String == "start_thread" }?["description"] as? String ?? ""
-        XCTAssertTrue(startDescription.contains("Use it when a request has parts that can be done independently"), startDescription)
+        XCTAssertTrue(startDescription.contains("use it when a request has parts that can be done independently"), startDescription)
         let coordinatorsOwn = ProjectMCPTools.coordinatorTools + [ProjectMemoryTool.name] + ArtifactMCPTools.artifactTools
         XCTAssertEqual(Array(names.suffix(coordinatorsOwn.count)), coordinatorsOwn)
         XCTAssertTrue(names.contains(AgentMCPTools.scriptTool) && names.contains(AgentMCPTools.actTool), "the browser tools stay")
@@ -207,7 +208,7 @@ extension AgentPaneE2ETests {
         let threadMCP = try projectMCP(thread)
         let threadHello = await projectRequest(threadMCP, "initialize", ["protocolVersion": "2025-06-18"])
         let threadInstructions = ((threadHello?["result"] as? [String: Any])?["instructions"] as? String) ?? ""
-        XCTAssertTrue(threadInstructions.hasSuffix(ProjectMCPTools.threadRole), threadInstructions)
+        XCTAssertTrue(threadInstructions.hasPrefix(ProjectMCPTools.threadRole), threadInstructions)
         XCTAssertFalse(threadInstructions.contains("start_thread"), "a thread isn't told to start threads")
         let threadNames = await projectToolNames(threadMCP)
         let threadsOwn = ProjectMCPTools.threadTools + [ProjectMemoryTool.name] + ArtifactMCPTools.artifactTools + [ArtifactMCPTools.statusTool]

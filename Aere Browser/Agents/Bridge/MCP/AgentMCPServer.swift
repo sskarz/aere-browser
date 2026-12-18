@@ -40,11 +40,12 @@ final class AgentMCPServer {
         return AgentMCPTools.definitions() + ProjectMCPTools.definitions(for: paneSession) + ArtifactMCPTools.definitions(for: paneSession)
     }
 
-    /// `instructions`, with a project chat's role after it (`ProjectMCPTools.roleInstructions`).
+    /// `instructions`, with a project chat's role BEFORE it (`ProjectMCPTools.roleInstructions`). (2026-12-17, role
+    /// probe) Codex shows only the start of a server's instructions: the role after the browser part never reached it.
     static func instructions(for paneSession: AgentSessionID?) -> String {
         if ProjectMemoryTidy.isTidy(paneSession) { return ProjectMemoryTidy.role }
         guard let role = ProjectMCPTools.roleInstructions(for: paneSession) else { return instructions }
-        return instructions + "\n\n" + role
+        return role + "\n\n" + instructions
     }
 
     static var serverVersion: String {
