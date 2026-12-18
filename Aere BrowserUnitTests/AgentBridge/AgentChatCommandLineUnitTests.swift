@@ -19,4 +19,13 @@ final class AgentChatCommandLineUnitTests: XCTestCase {
         XCTAssertNil(AgentSessionCallers.chatSession(underCaller: nil))
         XCTAssertNil(AgentSessionCallers.chatSession(underCaller: getpid()), "the test host runs no chat")
     }
+
+    /// (2026-12-18) The agent's global `aere mcp` server is bound like the command line; unknown modes never are.
+    func testTheGlobalMCPServerIsBoundLikeTheCommandLine() {
+        XCTAssertTrue(AgentSessionCallers.modeBindsToChat("cli"))
+        XCTAssertTrue(AgentSessionCallers.modeBindsToChat("script"))
+        XCTAssertTrue(AgentSessionCallers.modeBindsToChat("mcp"))
+        XCTAssertFalse(AgentSessionCallers.modeBindsToChat(""))
+        XCTAssertFalse(AgentSessionCallers.modeBindsToChat("MCP"))
+    }
 }
