@@ -509,6 +509,8 @@ enum AgentPanePermissionText {
         case "read_thread": return "wants to read thread\(thread)"
         case "list_threads": return "wants to see the project's threads"
         case "read_reports": return "wants to read the threads' reports"
+        case "resolve_thread":
+            return ((arguments["reopen"] as? Bool) == true ? "wants to reopen thread" : "wants to resolve thread") + thread
         case "ask_coordinator": return "wants to ask the coordinator something"
         case "report": return "wants to report back to the coordinator" + ((arguments["done"] as? Bool) == true ? " and finish" : "")
         case "create_artifact": return "wants to save an artifact for you"

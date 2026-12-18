@@ -173,6 +173,55 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(ProjectChatStore.record(key)?.resolved, true)
     }
 
+    /// (2026-12-18) The coordinator resolves a finished thread on request (as the person's Resolve), and reopens it. One
+    /// still at work is left alone unless the person asked to stop it (`stop`).
+    func testTheCoordinatorResolvesAndReopensThreads() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []
+        let (controller, _, space, coordinator, thread) = try await pageWithThread("coordinator-resolves-site")
+        let mcp = try projectMCP(coordinator), key = thread.projectKey
+        let programs = rig.launcher.clients.filter(\.isAlive).count
+        let coordinatorNames = await projectToolNames(mcp)
+        let threadNames = await projectToolNames(try projectMCP(thread))
+        XCTAssertTrue(coordinatorNames.contains("resolve_thread"))
+        XCTAssertFalse(threadNames.contains("resolve_thread"), "threads don't resolve others")
+
+        let missing = await projectCall(mcp, "resolve_thread", ["thread": "t9"])
+        XCTAssertTrue(missing.isError, missing.text)
+        let resolved = await projectCall(mcp, "resolve_thread", ["thread": "t1"])
+        XCTAssertFalse(resolved.isError, resolved.text)
+        XCTAssertTrue(resolved.text.hasPrefix("Resolved t1"), resolved.text)
+        XCTAssertEqual(ProjectChatStore.record(key)?.resolved, true)
+        XCTAssertTrue(ProjectSpaces.activeThreads(in: space.id).isEmpty, "it no longer counts")
+        let ended = await waitUntil(timeout: 5) { rig.launcher.clients.filter(\.isAlive).count == programs - 1 }
+        XCTAssertTrue(ended, "its program ended")
+        controller.refreshProjectDesk()
+        XCTAssertEqual(controller.projectDesk.threadsPanel.model.rows.first { $0.id.key == key }?.line, "Resolved · By the coordinator")
+        let again = await projectCall(mcp, "resolve_thread", ["thread": "t1"])
+        XCTAssertTrue(again.text.contains("already resolved"), again.text)
+
+        let reopened = await projectCall(mcp, "resolve_thread", ["thread": "t1", "reopen": true])
+        XCTAssertFalse(reopened.isError, reopened.text)
+        XCTAssertNotEqual(ProjectChatStore.record(key)?.resolved, true)
+        XCTAssertEqual(rig.launcher.clients.filter(\.isAlive).count, programs - 1, "reopening starts nothing until it's written to")
+
+        // A thread at work: only with stop.
+        let sent = await projectCall(mcp, "message_thread", ["thread": "t1", "text": "[slow] And the header"])
+        XCTAssertFalse(sent.isError, sent.text)
+        let busy = await waitUntil(timeout: 8) {
+            ProjectSpaces.threads(in: space.id).first { $0.projectKey == key }?.phase == .running
+        }
+        XCTAssertTrue(busy)
+        let refused = await projectCall(mcp, "resolve_thread", ["thread": "t1"])
+        XCTAssertTrue(refused.isError, refused.text)
+        XCTAssertTrue(refused.text.contains("still working"), refused.text)
+        XCTAssertNotEqual(ProjectChatStore.record(key)?.resolved, true)
+        let stopped = await projectCall(mcp, "resolve_thread", ["thread": "t1", "stop": true])
+        XCTAssertFalse(stopped.isError, stopped.text)
+        XCTAssertEqual(ProjectChatStore.record(key)?.resolved, true)
+        XCTAssertTrue(ProjectSpaces.activeThreads(in: space.id).isEmpty)
+    }
+
     func testAThreadFillsThePageAndGoesBack() async throws {
         _ = paneRig()
         let (controller, window, space, coordinator, thread) = try await pageWithThread("expand-site")

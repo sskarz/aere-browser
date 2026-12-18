@@ -17,8 +17,9 @@ import XCTest
 final class ContextBudgetUnitTests: AereUnitTestCase {
     /// Token budgets (estimated: compact JSON bytes / 3.5). Raise one only on purpose, with the reason in the commit.
     enum Budget {
-        // Measured on the Mac mini 2026-12-15 (after this change's trims), plus a little headroom.
-        static let coordinatorTools = 1_350
+        // Measured on the Mac mini 2026-12-15 (after this change's trims), plus a little headroom. (2026-12-18) Raised from
+        // 1,350 for `resolve_thread` (≈ 185): Sanskar asked for the coordinator to resolve threads, as in Claude Projects.
+        static let coordinatorTools = 1_550
         static let threadTools = 850
         static let askTool = 300
         /// (Project memory, 2026-12-17) Raised from 250: the role now has one fixed sentence asking for `view /memories`
