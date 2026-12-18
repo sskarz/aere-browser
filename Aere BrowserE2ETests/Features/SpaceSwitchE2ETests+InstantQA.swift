@@ -101,15 +101,22 @@ extension SpaceSwitchE2ETests {
                                     file: StaticString = #filePath, line: UInt = #line) {
         let workspace = browser.workspace
         let neighbours = Set([-1, 1].compactMap { browser.swipeTarget($0) }.map(\.id))
+        var spaces = Set<UUID>()
         for id in browser.neighbourWarmIDs {
             guard let item = workspace.items[id] else { XCTFail("\(what): warm id \(id) is gone", file: file, line: line); continue }
             XCTAssertEqual(item.kind, .tab, what, file: file, line: line)
             let sid = item.spaceID ?? UUID()
+            spaces.insert(sid)
             XCTAssertTrue(neighbours.contains(sid), "\(what): warm tab is in a neighbouring Space", file: file, line: line)
-            XCTAssertEqual(workspace.space(sid)?.selectedItemID, id, "\(what): it is its Space's selected tab", file: file, line: line)
-            XCTAssertNil(workspace.splitGroup(containing: id), what, file: file, line: line)
+            let selected = workspace.space(sid)?.selectedItemID
+            if let group = workspace.splitGroup(containing: id) {
+                // (2026-12-17) A pane of the Split View its Space shows.
+                XCTAssertTrue(selected.map(group.itemIDs.contains) == true, "\(what): its Space shows its split", file: file, line: line)
+            } else {
+                XCTAssertEqual(selected, id, "\(what): it is its Space's selected tab", file: file, line: line)
+            }
         }
-        XCTAssertLessThanOrEqual(browser.neighbourWarmIDs.count, 2, what, file: file, line: line)
+        XCTAssertLessThanOrEqual(spaces.count, 2, what, file: file, line: line)
     }
 
     // MARK: 1. Two windows

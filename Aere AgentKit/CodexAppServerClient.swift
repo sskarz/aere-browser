@@ -229,6 +229,8 @@ public actor CodexAppServerClient: AgentChatClient {
                                       canListSessions: true, canLoadSessions: true)
         // (2026-12-16) `thread/delete`: an older app-server answers "method not found", said as such by `deleteSession`.
         info.canDeleteSessions = true
+        // (2026-12-17, queueing) `turn/steer` is part of the stable v2 API.
+        info.steering = .codexTurnSteer
         return info
     }
 
@@ -520,28 +522,17 @@ public actor CodexAppServerClient: AgentChatClient {
         guard activeTurn == nil else { throw AgentChatError.notReady("It's still answering. Wait for it to finish, or press Stop.") }
         let turn = Turn()
         activeTurn = turn
+        steersWaiting = []
         defer { activeTurn = nil }
-        var images: [[String: Any]] = []
-        let parts = content.compactMap { item -> String? in
-            switch item {
-            case .text(let text): return text
-            case .resource(let uri, let title, _, let body): return "[\(title)] (\(uri))\n\(body)"
-            case .attachment(let file):
-                if file.isImage {
-                    images.append(["type": "localImage", "path": file.fileURL.path])
-                    return nil
-                }
-                if let body = file.text { return "[\(file.name)] (\(file.fileURL.path))\n\(body)" }
-                return file.textFallback
-            }
-        }
-        let text = parts.joined(separator: "\n\n")
-        var input: [[String: Any]] = [["type": "text", "text": text, "text_elements": [] as [Any]]]
+        var input = Self.input(content)
         // (PR 2, agent commands) "/name …" typed as the message: one of Codex's built-ins, or a skill ("$name …" with the
         // skill item, as its terminal sends it). Only what was typed counts: a picked selection, a file's text or a
         // forwarded note that comes with it is never read as the command's words. Anything else goes as typed.
         if case .text(let typed)? = content.first, let slash = Self.slash(typed) {
-            let along = parts.dropFirst().joined(separator: "\n\n")
+            let rest = Array(content.dropFirst())
+            let restInput = rest.isEmpty ? [] : Self.input(rest)
+            let along = (restInput.first?["text"] as? String) ?? ""
+            let images = Array(restInput.dropFirst())
             if Self.builtinCommands.contains(where: { $0.name == slash.name }) {
                 // (Review) Codex's own commands have no place for files, pictures or other text: refused, not dropped.
                 // (Aere's pane keeps them in the box before they get here; this is for every other caller.)
@@ -553,12 +544,12 @@ public actor CodexAppServerClient: AgentChatClient {
             if let skill = skills.first(where: { $0.name == slash.name }) {
                 let asked = "$" + skill.name + (slash.rest.isEmpty ? "" : " " + slash.rest) + (along.isEmpty ? "" : "\n\n" + along)
                 input = [["type": "text", "text": asked, "text_elements": [] as [Any]],
-                         ["type": "skill", "name": skill.name, "path": skill.path]]
+                         ["type": "skill", "name": skill.name, "path": skill.path]] + images
             }
         }
         var params: [String: Any] = [
             "threadId": threadID,
-            "input": input + images,
+            "input": input,
         ]
         if let chosenModel, !models.isEmpty { params["model"] = chosenModel }
         if let chosenEffort, !models.isEmpty { params["effort"] = chosenEffort }
@@ -822,6 +813,67 @@ public actor CodexAppServerClient: AgentChatClient {
         }
     }
 
+    /// `turn/start` / `turn/steer` input: one text part (files that aren't pictures as text or a path) and the pictures.
+    nonisolated static func input(_ content: [AgentChatContent]) -> [[String: Any]] {
+        var images: [[String: Any]] = []
+        let text = content.compactMap { item -> String? in
+            switch item {
+            case .text(let text): return text
+            case .resource(let uri, let title, _, let body): return "[\(title)] (\(uri))\n\(body)"
+            case .attachment(let file):
+                if file.isImage {
+                    images.append(["type": "localImage", "path": file.fileURL.path])
+                    return nil
+                }
+                if let body = file.text { return "[\(file.name)] (\(file.fileURL.path))\n\(body)" }
+                return file.textFallback
+            }
+        }.joined(separator: "\n\n")
+        return [["type": "text", "text": text, "text_elements": [] as [Any]]] + images
+    }
+
+    /// (2026-12-17, queueing) `turn/steer` {threadId, expectedTurnId, input}: the message joins the running turn (Codex's
+    /// Return while it works). Codex refuses a turn that can't be steered (a review, a compaction): the message then
+    /// waits for the turn's end. The steer is read when its `userMessage` item comes (`.steerRead`).
+    public func steer(_ content: [AgentChatContent]) async -> AgentChatSteerOutcome {
+        guard let threadID, !closed else { return .refused(nil) }
+        guard let turn = activeTurn, turn.finished == nil, !turn.cancelRequested else { return .noTurnRunning }
+        // The turn's id comes with `turn/start`'s answer (a moment after it started).
+        var waited = 0
+        while turn.id == nil, turn.finished == nil, waited < 100 {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+            waited += 1
+        }
+        guard let turnID = turn.id, turn.finished == nil, activeTurn === turn else { return .noTurnRunning }
+        // (Review) Waited for by its words: its `userMessage` item may come before `turn/steer` answers, and the turn's
+        // own input is a `userMessage` too.
+        let input = Self.input(content)
+        let words = input.first?["text"] as? String ?? ""
+        steersWaiting.append(words)
+        do {
+            _ = try await call("turn/steer", ["threadId": threadID, "expectedTurnId": turnID, "input": input],
+                               timeout: Self.requestTimeout)
+            return .joinedTurn
+        } catch let error as AgentRPCError {
+            if let index = steersWaiting.firstIndex(of: words) { steersWaiting.remove(at: index) }
+            // The turn ended meanwhile (or another one runs): no turn to join.
+            if activeTurn !== turn || turn.finished != nil { return .noTurnRunning }
+            return .refused(AgentChatText.line(error.message))
+        } catch {
+            if let index = steersWaiting.firstIndex(of: words) { steersWaiting.remove(at: index) }
+            return activeTurn !== turn || turn.finished != nil ? .noTurnRunning : .refused(nil)
+        }
+    }
+
+    /// The words of steers sent and not yet seen as `userMessage` items in the turn.
+    private var steersWaiting: [String] = []
+
+    /// A `userMessage` item's text (codex `content: [{type: "text", text}]`).
+    nonisolated static func userMessageText(_ item: [String: Any]) -> String? {
+        guard let content = item["content"] as? [[String: Any]] else { return nil }
+        return content.first { $0["type"] as? String == "text" }?["text"] as? String
+    }
+
     public func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {
         if var run = questionRuns.removeValue(forKey: requestID) {
             guard answer != .cancelled, run.answers.count < run.questions.count else { return finishQuestions(run, cancelled: true) }
@@ -978,6 +1030,11 @@ public actor CodexAppServerClient: AgentChatClient {
         case "item/started":
             if let item = params["item"] as? [String: Any], let call = tool(from: item, finished: false) {
                 continuation.yield(.toolCall(call))
+            } else if let item = params["item"] as? [String: Any], item["type"] as? String == "userMessage", !steersWaiting.isEmpty,
+                      let words = Self.userMessageText(item), let index = steersWaiting.firstIndex(of: words) {
+                // (Queueing) A steered message became part of the turn.
+                steersWaiting.remove(at: index)
+                continuation.yield(.steerRead)
             }
         case "item/completed":
             guard let item = params["item"] as? [String: Any] else { return }

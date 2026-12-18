@@ -655,8 +655,9 @@ final class Workspace {
     /// archived).
     var selectedItemIDs: Set<UUID> { Set(windows.flatMap(\.displayedItemIDs)) }
 
-    /// (#660) The neighbouring Spaces' selected tabs, kept loaded so a switch shows them at once. Exempt from the idle
-    /// hibernation sweep only; memory pressure treats them like any background tab.
+    /// (#660) The neighbouring Spaces' selected tabs (every pane when that Space shows a Split View), kept loaded so a
+    /// switch shows them at once. Exempt from the idle hibernation sweep only; memory pressure treats them like any
+    /// background tab.
     var warmItemIDs: Set<UUID> { Set(windows.flatMap { $0.neighbourWarmIDs }) }
 
     /// (#667) Tabs a Space slide is showing in some window now.

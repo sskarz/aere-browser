@@ -217,6 +217,7 @@ extension ItemUndoToast {
         guard let host = window?.contentView else { return }
         let notice = ItemUndoToast()
         notice.undoTitle = "OK"
+        notice.playsUndoFlourish = false
         notice.onUndo = { [weak notice] in notice?.removeFromSuperview() }
         notice.present(message, seconds: ItemUndo.seconds, in: host, anchor: host.bounds)
     }

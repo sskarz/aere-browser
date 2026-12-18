@@ -18,7 +18,10 @@
 //
 
 import AppKit
+import os
 import WebKit
+
+private let miniplayerReturnLog = Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "media")
 
 nonisolated struct MiniplayerMediaState: Equatable, Sendable {
     var isPlaying: Bool = true
@@ -297,7 +300,7 @@ final class MiniplayerController {
                 self.stagedItemID = itemID
                 tab.isHostedInMiniplayer = true
                 self.panel.prepareVideoOnly(aspectRatio: probe.aspect ?? self.panel.videoAspectRatio)
-                if !self.panel.isVisible { self.panel.present(relativeTo: self.hostWindowProvider?()) }
+                if !self.panel.isVisible || self.panel.alphaValue < 1 { self.panel.present(relativeTo: self.hostWindowProvider?()) }
                 // (#965) Back to the tab and away again at once: WebKit may still be leaving the last presentation.
                 self.whenPreviousPresentationEnded(of: webView) { [weak self, weak tab] in
                 guard let self else { return }
@@ -394,7 +397,7 @@ final class MiniplayerController {
             applyGeometry(probe, webView: webView)
             applyStyleSheet(probe.selector, to: webView)
         }
-        if !panel.isVisible {
+        if !panel.isVisible || panel.alphaValue < 1 {  // (2026-12-17) a slide's return may have left it clear
             panel.present(relativeTo: hostWindowProvider?())
         }
         observeHostedTab(tab, expectedDocumentSerial: expectedDocumentSerial)
@@ -562,13 +565,35 @@ final class MiniplayerController {
     }
 
     /// Dismisses an active or pending miniplayer session for `itemID` (e.g. when the tab is displayed again).
-    func dismiss(itemID: UUID, restoreTabViewIfNeeded: Bool) {
+    /// `hidesFirst` (2026-12-17, a Space slide's return): the panel is clear before the video is given back, so WebKit's
+    /// hand-over (a black frame in the panel) is never seen. The slide hides it first thing at its claim and sends that
+    /// to the screen (`hideBeforeReturn`), because the hand-over lands while the claim is still running; giving the
+    /// video back later (a fade, or a frame's wait) left the page sliding in without it.
+    func dismiss(itemID: UUID, restoreTabViewIfNeeded: Bool, hidesFirst: Bool = false) {
+        if hidesFirst { hideBeforeReturn(of: itemID) }
+        miniplayerReturnLog.debug("return hidesFirst=\(hidesFirst) alpha=\(self.panel.alphaValue) visible=\(self.panel.isVisible)")
         if pendingItemID == itemID, hostedItemID != itemID {
             restoreAndDetach(notifyRestoreView: restoreTabViewIfNeeded)
             return
         }
         guard hostedItemID == itemID else { return }
         restoreAndDetach(notifyRestoreView: restoreTabViewIfNeeded)
+    }
+
+
+    /// (2026-12-17) A video about to go back to its page: the panel goes clear (still ordered in until the hand-over
+    /// ends). True when it was showing that video. If the video is still here a turn later (the return didn't happen),
+    /// the panel shows again.
+    @discardableResult
+    func hideBeforeReturn(of itemID: UUID) -> Bool {
+        guard hostedItemID == itemID, videoOnlySession != nil, panel.isVisible, panel.alphaValue > 0.01 else { return false }
+        panel.hideAtOnce()  // input stays until the return ends it (`endVideoOnly`), so a shown-again panel still works
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.hostedItemID != nil, self.panel.isVisible, self.panel.alphaValue < 1 else { return }
+            miniplayerReturnLog.debug("return didn't happen: panel shown again")
+            self.panel.showOpaque()
+        }
+        return true
     }
 
     /// Forgets `id` (e.g. tab closed, unloaded, or moved to another window).

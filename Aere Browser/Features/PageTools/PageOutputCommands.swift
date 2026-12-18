@@ -148,8 +148,10 @@ extension BrowserWindowController {
 /// A short note at the bottom of the page card: a saved file's name, or why a page couldn't be printed or saved.
 /// Hides itself after a few seconds; its message is also its accessibility value.
 final class PageNoticeView: TransientCardView {
-    /// `info`: a plain fact (nothing went wrong, nothing was saved), marked with a quiet dot.
-    enum Kind { case saved, problem, info }
+    override var hasInkPop: Bool { true }
+    /// `info`: a plain fact (nothing went wrong, nothing was saved), marked with a quiet dot. `ready`: something that
+    /// was waiting works now ("Apple Intelligence is ready"), a red tick.
+    enum Kind { case saved, problem, info, ready }
 
     private let label = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .semibold)
     private(set) var message: String?
@@ -165,8 +167,16 @@ final class PageNoticeView: TransientCardView {
 
     static let height: CGFloat = 42
     private static let leading: CGFloat = 28
+    override var motionEdge: ToastMotion.Edge { .bottom }
+
+    /// (Ink Pop) The marks: a tick (ink when saved, red when ready), the amber "!", the grey dot.
+    private(set) lazy var tick = ink.stroke(.ink)
+    private(set) lazy var problemBar = ink.stroke(.warningText)
+    private(set) lazy var problemDot = ink.dot(.warningText, radius: ToastMarks.problemDotRadius)
+    private(set) lazy var infoDot = ink.dot(.inkSecondary, radius: 3)
 
     func show(_ message: String, kind: Kind, duration: TimeInterval? = nil) {
+        let again = motor.isShowing
         self.message = message
         self.kind = kind
         label.stringValue = message
@@ -176,6 +186,117 @@ final class PageNoticeView: TransientCardView {
         needsLayout = true
         needsDisplay = true
         scheduleHide(after: duration ?? (kind == .problem ? 6 : 4))
+        // (Ink Pop) Rises from the bottom of the page; its mark draws itself with the kind's flourish. Replaced while
+        // it shows: a pulse, and the mark draws again.
+        motor.show(again: again) { [weak self] show in self?.flourish(kind, show) }
+    }
+
+    private func flourish(_ kind: Kind, _ show: ToastMotor.Show) {
+        typealias T = AereMotion.Timing.Toast
+        let face = faceRect
+        let markCenter = CGPoint(x: face.minX + 14, y: face.midY)
+        switch kind {
+        case .saved:
+            ToastMotion.draw(tick, delay: T.markStart, duration: T.markDraw)
+            guard !show.again else { return }
+            ToastMotion.burst(in: ink.root, center: markCenter, count: 7, inner: 9, length: 9,
+                              color: AereTheme.Swatch.accent.cgColor(dark: show.dark), delay: T.burstStart)
+        case .problem:
+            ToastMarks.problemFlourish(motor, bar: problemBar, dot: problemDot, again: show.again)
+        case .info:
+            ToastMotion.add(ToastMotion.spring("position.y", from: infoDot.position.y - T.infoDrop, to: infoDot.position.y,
+                                               zeta: 0.32, omega: 30, duration: 0.6),
+                            to: infoDot, key: "aere.toast.drop", delay: T.infoDropStart)
+            guard !show.again else { return }
+            ripple(at: infoDot.position, dark: show.dark)
+        case .ready:
+            if show.again {
+                ToastMotion.draw(tick, delay: T.markStart, duration: T.markDraw)
+                return
+            }
+            gather(at: markCenter, dark: show.dark)
+            ToastMotion.draw(tick, delay: T.readyTickStart, duration: T.readyTick)
+            sparkle(at: CGPoint(x: face.minX + 21, y: face.midY - 11), dark: show.dark)
+            ToastMotion.burst(in: ink.root, center: markCenter, count: 5, inner: 10, length: 6,
+                              color: AereTheme.Swatch.accent.cgColor(dark: show.dark), delay: T.readyBurstAt)
+        }
+    }
+
+    /// Info: one ring ripples out of the dot and fades.
+    private func ripple(at center: CGPoint, dark: Bool) {
+        typealias T = AereMotion.Timing.Toast
+        let ring = ToastMotion.shapeLayer(stroke: AereTheme.Swatch.inkSecondary.cgColor(dark: dark), width: 1.4)
+        ring.frame = ink.root.bounds
+        func circle(_ r: CGFloat) -> CGPath {
+            CGPath(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r), transform: nil)
+        }
+        ring.path = circle(12)
+        ring.opacity = 0
+        ToastMotion.add(ToastMotion.basic("path", from: circle(3), to: circle(12), duration: T.infoRipple, timing: ToastMotion.easeOut),
+                        to: ring, key: "aere.toast.ripple", delay: T.infoRippleStart)
+        ToastMotion.add(ToastMotion.basic("opacity", from: 0.7, to: 0, duration: T.infoRipple, timing: ToastMotion.linear),
+                        to: ring, key: "aere.toast.rippleFade", delay: T.infoRippleStart, unseenUntilStart: true)
+        ToastMotion.addTemporary(ring, to: ink.root, lifetime: T.infoRippleStart + T.infoRipple)
+    }
+
+    /// Ready: the three waiting dots (ink, ink, red) slide together where the tick grows.
+    private func gather(at center: CGPoint, dark: Bool) {
+        typealias T = AereMotion.Timing.Toast
+        for i in 0..<3 {
+            let swatch: AereTheme.Swatch = i == 2 ? .accent : .ink
+            let start = CGPoint(x: center.x - 8 + CGFloat(i) * 8, y: center.y)
+            let dot = ToastMotion.dotLayer(center: center, radius: 2.4, color: swatch.cgColor(dark: dark))
+            dot.opacity = 0
+            ToastMotion.add(ToastMotion.basic("position.x", from: start.x, to: center.x, duration: T.readyGather),
+                            to: dot, key: "aere.toast.gather")
+            let fade = CAKeyframeAnimation(keyPath: "opacity")
+            fade.values = [1, 1, 0]
+            fade.keyTimes = [0, 0.83, 1]
+            fade.duration = T.readyGather + 0.04
+            ToastMotion.add(fade, to: dot, key: "aere.toast.gatherFade")
+            ToastMotion.addTemporary(dot, to: ink.root, lifetime: T.readyGather + 0.04)
+        }
+    }
+
+    /// Ready: a small red four-point sparkle springs in at the tick's top right, turns and twinkles out.
+    private func sparkle(at center: CGPoint, dark: Bool) {
+        typealias T = AereMotion.Timing.Toast
+        let star = ToastMotion.shapeLayer(stroke: nil, fill: AereTheme.Swatch.accent.cgColor(dark: dark), width: 0)
+        star.bounds = CGRect(x: -6, y: -6, width: 12, height: 12)
+        star.position = center
+        star.path = ToastMotion.sparklePath(size: 5)
+        star.opacity = 0
+        ToastMotion.add(ToastMotion.spring("transform.scale", from: 0, to: 1, zeta: 0.4, omega: 26, duration: 0.5),
+                        to: star, key: "aere.toast.sparkle", delay: T.sparkleAt)
+        ToastMotion.add(ToastMotion.basic("transform.rotation.z", from: 0, to: 1.8, duration: T.sparkle, timing: ToastMotion.linear),
+                        to: star, key: "aere.toast.sparkleTurn", delay: T.sparkleAt)
+        let twinkle = CAKeyframeAnimation(keyPath: "opacity")
+        twinkle.values = [1, 1, 0]
+        twinkle.keyTimes = [0, 0.55, 1]
+        twinkle.timingFunctions = [ToastMotion.linear, ToastMotion.easeIn]
+        twinkle.duration = T.sparkle
+        ToastMotion.add(twinkle, to: star, key: "aere.toast.sparkleFade", delay: T.sparkleAt)
+        ToastMotion.addTemporary(star, to: ink.root, lifetime: T.sparkleAt + T.sparkle)
+    }
+
+    override func layoutMarks() {
+        let face = faceRect
+        tick.isHidden = kind != .saved && kind != .ready
+        problemBar.isHidden = kind != .problem
+        problemDot.isHidden = kind != .problem
+        infoDot.isHidden = kind != .info
+        switch kind {
+        case .saved, .ready:
+            ink.setSwatch(kind == .ready ? .accent : .ink, of: tick)
+            tick.path = ToastMarks.tick(x: (10, 14, 20), midY: face.midY,
+                                        seed: AereTheme.seed(for: kind == .ready ? "pageNotice.ready" : "pageNotice.saved"))
+        case .problem:
+            let mark = ToastMarks.problem(x: 14, in: face, seed: AereTheme.seed(for: "pageNotice.problem"))
+            problemBar.path = mark.bar
+            problemDot.position = mark.dotCenter
+        case .info:
+            infoDot.position = CGPoint(x: face.minX + 15, y: face.midY)
+        }
     }
 
     /// Width for the message, at most `maxWidth`.
@@ -193,15 +314,8 @@ final class PageNoticeView: TransientCardView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let (ctx, face, dark) = drawCardFace(seed: "pageNotice") else { return }
-        // A hand-drawn mark at the left: a tick for a saved file, an amber stroke for a problem, a dot for a plain fact.
-        if kind == .info {
-            ctx.setFillColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
-            ctx.fillEllipse(in: CGRect(x: face.minX + 12, y: face.midY - 3, width: 6, height: 6))
-            return
-        }
-        ScribbleCardPainter.drawStatusMark(ctx, success: kind == .saved, in: face, tickX: (10, 14, 20), problemX: 14,
-                                           seed: AereTheme.seed(for: kind == .saved ? "pageNotice.saved" : "pageNotice.problem"),
-                                           color: (kind == .saved ? AereTheme.Swatch.ink : AereTheme.Swatch.warningText).cgColor(dark: dark))
+        // The mark at the left (a tick for a saved file, red when something is ready, an amber "!" for a problem, a
+        // dot for a plain fact) is shape layers (`layoutMarks`), so it can draw itself.
+        drawCardFace(seed: "pageNotice")
     }
 }
