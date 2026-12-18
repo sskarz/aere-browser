@@ -18,22 +18,83 @@
 import Foundation
 
 nonisolated struct ClaudeProjectServer: Sendable, Equatable, Codable {
+    /// The name as the file has it (answers are saved under it, as Claude Code does): shown only as `shownName`.
     var name: String
-    /// "Runs npx -y foo" / "Connects to https://…".
+    /// "Runs npx -y foo · with NODE_OPTIONS=…" / "Connects to https://…": one line, already made safe to show.
     var line: String
+
+    /// (Nightly SEC-G2) The name as the card shows it: one line, no control or bidi characters (a name can't pose as
+    /// another or push a second line onto the card).
+    var shownName: String { PageText.singleLine(name, limit: ClaudeProjectServers.nameLimit) }
+    /// `line` made safe again (a card saved by an older version holds the line as it was then).
+    var shownLine: String { PageText.singleLine(line, limit: ClaudeProjectServers.lineLimit) }
 }
 
 nonisolated enum ClaudeProjectServers {
+    /// Longest name, word, environment value and line a card shows (characters).
+    static let nameLimit = 80
+    static let wordLimit = 200
+    static let valueLimit = 80
+    static let lineLimit = 1_200
+
     /// The servers the folder's `.mcp.json` names.
     static func servers(in folder: URL) -> [ClaudeProjectServer] {
+        let entries = entries(in: folder)
+        return entries.keys.sorted().map { name in ClaudeProjectServer(name: name, line: summary(of: entries[name] ?? [:])) }
+    }
+
+    /// The folder's `.mcp.json` entries by name, as the file has them (an entry that isn't an object is empty).
+    static func entries(in folder: URL) -> [String: [String: Any]] {
         guard let object = AgentToolsFiles.jsonObject(at: folder.appendingPathComponent(".mcp.json")),
-              let servers = object["mcpServers"] as? [String: Any] else { return [] }
-        return servers.keys.sorted().map { name in
-            let entry = servers[name] as? [String: Any] ?? [:]
-            if let url = entry["url"] as? String { return ClaudeProjectServer(name: name, line: "Connects to \(url)") }
-            let words = [(entry["command"] as? String) ?? ""] + ((entry["args"] as? [String]) ?? [])
-            return ClaudeProjectServer(name: name, line: "Runs " + words.filter { !$0.isEmpty }.map(AgentToolsDraft.shellQuoted).joined(separator: " "))
+              let servers = object["mcpServers"] as? [String: Any] else { return [:] }
+        var entries: [String: [String: Any]] = [:]
+        for (name, value) in servers { entries[name] = value as? [String: Any] ?? [:] }
+        return entries
+    }
+
+    /// (Nightly SEC-G2) What an entry makes Claude Code do, in one line, so the card shows what really runs. The kind is
+    /// decided as Claude Code decides it: `type`, else a `command` means a program it runs. A command is always shown
+    /// whole (with its arguments) and so is its environment (`env`: a NODE_OPTIONS or DYLD_ variable changes what the
+    /// program does); a URL server's header names (not their values) are shown; a field the kind doesn't use is still
+    /// named. Every piece is made one line, without control or bidi characters.
+    static func summary(of entry: [String: Any]) -> String {
+        func clean(_ text: String, _ limit: Int) -> String { PageText.singleLine(text, limit: limit) }
+        func text(_ value: Any) -> String { (value as? String) ?? "\(value)" }
+        let type = (entry["type"] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        let command = entry["command"] as? String
+        let url = entry["url"] as? String
+        let runs = type.map { $0 == "stdio" } ?? (command != nil || url == nil)
+        var commandPart: String?
+        if let command {
+            let args = (entry["args"] as? [Any])?.map(text) ?? []
+            let words = (command.isEmpty ? [] : [command]) + args
+            commandPart = words.map { AgentToolsDraft.shellQuoted(clean($0, wordLimit)) }.joined(separator: " ")
         }
+        var envPart: String?
+        if let env = entry["env"] as? [String: Any], !env.isEmpty {
+            envPart = "with " + env.keys.sorted().map { key in
+                clean(key, nameLimit) + "=" + AgentToolsDraft.shellQuoted(clean(env[key].map(text) ?? "", valueLimit))
+            }.joined(separator: " ")
+        }
+        var headersPart: String?
+        if let headers = entry["headers"] as? [String: Any], !headers.isEmpty {
+            headersPart = "sending headers " + headers.keys.sorted().map { clean($0, nameLimit) }.joined(separator: ", ")
+        }
+        let urlPart = url.map { clean($0, wordLimit * 2) }
+        var parts: [String] = []
+        if runs {
+            parts.append(commandPart.map { "Runs " + $0 } ?? "Runs nothing (no command)")
+            if let envPart { parts.append(envPart) }
+            if let headersPart { parts.append(headersPart) }
+            if let urlPart { parts.append("also lists \(urlPart) (not used)") }
+        } else {
+            let kind = type.map { ["http", "sse", "ws"].contains($0) ? "" : " (\(clean($0, 20)))" } ?? ""
+            parts.append(urlPart.map { "Connects to \($0)\(kind)" } ?? "Connects nowhere (no url)\(kind)")
+            if let headersPart { parts.append(headersPart) }
+            if let envPart { parts.append(envPart) }
+            if let commandPart { parts.append("also lists the command \(commandPart) (not run)") }
+        }
+        return clean(parts.joined(separator: " · "), lineLimit)
     }
 
     static func localSettings(_ folder: URL) -> URL { folder.appendingPathComponent(".claude/settings.local.json") }
