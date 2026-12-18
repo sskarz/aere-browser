@@ -94,11 +94,15 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-APPS = {"safari": "/Applications/Safari.app", "chrome": "/Applications/Google Chrome.app", "zen": "/Applications/Zen.app"}
+APPS = {"safari": "/Applications/Safari.app", "chrome": "/Applications/Google Chrome.app", "zen": "/Applications/Zen.app",
+        "ardia": "/Applications/Ardia.app", "dia": "/Applications/Dia.app"}
+# Chromium-based browsers: launched the same way (a throwaway --user-data-dir per launch, or the folder given with
+# --profile NAME=DIR, which is kept: Dia needs its owner's sign-in once, so it cannot start from an empty profile).
+CHROMIUM = ("chrome", "ardia", "dia")
 QUIET = "/tmp/aere-bench/QUIET"
-ORDER = ["aere", "safari", "chrome", "zen"]
+ORDER = ["aere", "safari", "chrome", "zen", "ardia", "dia"]
 AERE_NEEDLE = "--skip-onboarding"    # the bench app is always started with it; an owner's own launch never is
-NAMES = {"aere": "Aere", "safari": "Safari", "chrome": "Chrome", "zen": "Zen"}
+NAMES = {"aere": "Aere", "safari": "Safari", "chrome": "Chrome", "zen": "Zen", "ardia": "Ardia", "dia": "Dia"}
 
 BENCHMARKS = {
     # minBusy: seconds of busy CPU before an idle spell counts as "done"; timeout: the longest one run may wait
@@ -334,6 +338,41 @@ def plist_version(app):
     with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
         p = plistlib.load(f)
     return p.get("CFBundleShortVersionString"), p.get("CFBundleVersion"), p.get("CFBundleIdentifier")
+
+
+def app_exe(app):
+    """The app's main executable (CFBundleExecutable), as `ps` prints it."""
+    try:
+        with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
+            name = plistlib.load(f).get("CFBundleExecutable")
+    except (OSError, ValueError):
+        name = None
+    return os.path.join(app, "Contents", "MacOS", name or os.path.basename(app)[:-4])
+
+
+# Cache folders of a kept Chromium profile that are emptied before each launch (cookies and sign-in stay).
+CHROMIUM_CACHES = ["Cache", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache", "GrShaderCache",
+                   "GraphiteDawnCache", "ShaderCache", os.path.join("Service Worker", "CacheStorage"),
+                   os.path.join("Service Worker", "ScriptCache")]
+
+
+def kept_profiles(spec):
+    """--profile NAME=DIR (repeatable) -> {name: absolute dir}."""
+    out = {}
+    for item in spec or []:
+        name, _, path = item.partition("=")
+        if name not in CHROMIUM or not path:
+            raise ValueError(f"--profile wants <{'|'.join(CHROMIUM)}>=<folder>, got {item!r}")
+        out[name] = os.path.abspath(os.path.expanduser(path))
+    return out
+
+
+def empty_chromium_caches(profile):
+    """Empties the cache folders of a kept Chromium profile (its Default and Profile * folders)."""
+    for sub in [profile] + [os.path.join(profile, d) for d in (os.listdir(profile) if os.path.isdir(profile) else [])
+                            if d == "Default" or d.startswith("Profile ")]:
+        for c in CHROMIUM_CACHES:
+            shutil.rmtree(os.path.join(sub, c), ignore_errors=True)
 
 
 def ini_value(path, key):
@@ -614,7 +653,13 @@ class Session:
 
     # -- browsers ------------------------------------------------------------------------------------------------
     def profile_dir(self, name):
+        kept = kept_profiles(getattr(self.args, "profile", None))
+        if name in kept:
+            return kept[name]
         return os.path.join(self.out, "profiles", f"{name}-{self.seq}")
+
+    def profile_is_kept(self, name):
+        return name in kept_profiles(getattr(self.args, "profile", None))
 
     def launch_safari_private(self, url, rec):
         """Safari in a private window, through accessibility only (no Apple Events, so no Automation prompt):
@@ -682,6 +727,7 @@ class Session:
             # Decided at THIS launch, not at session start: a Safari that is running now is the owner's (they may have
             # opened it since the session began) and is never quit or signalled; only one we start is ours.
             self.safari_is_ours = not before
+            self.last_open_at = time.time()   # realworld.py cold start counts from here
             subprocess.run(["open", "-a", APPS["safari"], url], check=True)
             if before:
                 return sorted(before)[0]
@@ -690,21 +736,27 @@ class Session:
             return pid
         if name == "aere":
             if not self.args.aere_keep_storage:
-                subprocess.run([os.path.join(HERE, "cleanup-bench-app.sh")], stdout=subprocess.DEVNULL)
+                self.aere_cleanup()
             match = self.aere_match()
             before = {p for p, c in ps() if match(c)}
+            self.last_open_at = time.time()   # realworld.py cold start counts from here
             subprocess.run(["open", "-n", "-a", self.args.aere_app, url, "--args", "--skip-onboarding",
                             "--external-links-as-tabs", *self.args.aere_arg], check=True)
             pid = self.wait_new_pid(match, before, AERE_NEEDLE)
             self.started.append(pid)
             return pid
         profile = self.profile_dir(name)
-        shutil.rmtree(profile, ignore_errors=True)
-        os.makedirs(profile)
-        if name == "chrome":
-            exe = os.path.join(APPS["chrome"], "Contents", "MacOS", "Google Chrome")
+        if self.profile_is_kept(name):
+            os.makedirs(profile, exist_ok=True)
+            empty_chromium_caches(profile)
+        else:
+            shutil.rmtree(profile, ignore_errors=True)
+            os.makedirs(profile)
+        if name in CHROMIUM:
+            exe = app_exe(APPS[name])
             before = {p for p, c in ps() if c == exe}
-            subprocess.run(["open", "-n", "-a", APPS["chrome"], "--args", f"--user-data-dir={profile}",
+            self.last_open_at = time.time()   # realworld.py cold start counts from here
+            subprocess.run(["open", "-n", "-a", APPS[name], "--args", f"--user-data-dir={profile}",
                             "--no-first-run", "--no-default-browser-check", "--disable-sync",
                             f"--window-position={f['x']},{f['y']}", f"--window-size={f['w']},{f['h']}", url],
                            check=True)
@@ -717,6 +769,7 @@ class Session:
             before = {p for p, c in ps() if c == exe}
             # No URL argument: a page handed in from outside opens in a "Little Zen" window (round 1: MotionMark
             # 2-20x lower there). The bb-go page is the profile's startup home page, so it loads in the MAIN window.
+            self.last_open_at = time.time()   # realworld.py cold start counts from here
             subprocess.run(["open", "-n", "-a", APPS["zen"], "--args", "-profile", profile, "-new-instance"],
                            check=True)
             pid = self.wait_new_pid(lambda c: c == exe, before, profile)
@@ -743,12 +796,22 @@ class Session:
             subprocess.run(["open", "-a", APPS["safari"], url], check=True)
         elif name == "aere":
             subprocess.run(["open", "-a", self.args.aere_app, url], check=True)
-        elif name == "chrome":
-            subprocess.run(["open", "-n", "-a", APPS["chrome"], "--args",
+        elif name in CHROMIUM:
+            subprocess.run(["open", "-n", "-a", APPS[name], "--args",
                             f"--user-data-dir={self.profile_dir(name)}", url], check=True)
         elif name == "zen":
             subprocess.run(["open", "-n", "-a", APPS["zen"], "--args", "-profile", self.profile_dir(name),
                             "-new-tab", url], check=True)
+
+    def aere_cleanup(self):
+        """Wipes the Aere under test's storage: the .bench build's (cleanup-bench-app.sh), or with --aere-release the
+        published app's, whose owner data aere-release-storage.sh moved aside first (it refuses otherwise)."""
+        if getattr(self.args, "aere_release", False):
+            r = subprocess.run([os.path.join(HERE, "aere-release-storage.sh"), "wipe"], capture_output=True, text=True)
+            if r.returncode != 0:
+                raise RuntimeError("aere-release-storage.sh wipe: " + (r.stderr or r.stdout).strip()[:300])
+        else:
+            subprocess.run([os.path.join(HERE, "cleanup-bench-app.sh")], stdout=subprocess.DEVNULL)
 
     def aere_match(self):
         """Matcher for the bench app's executable path as `ps` prints it. LaunchServices reports the REAL path
@@ -825,15 +888,16 @@ class Session:
                     pass
         if root in self.started:
             self.started.remove(root)
-        if name in ("chrome", "zen"):
+        if name in CHROMIUM or name == "zen":
             time.sleep(2)
             if name == "zen":       # prefs.js is written at quit; read it before the throwaway profile goes
                 self.zen_gfx = zen_gfx_info(self.profile_dir(name))
-            shutil.rmtree(self.profile_dir(name), ignore_errors=True)
+            if not self.profile_is_kept(name):
+                shutil.rmtree(self.profile_dir(name), ignore_errors=True)
         if name == "aere":
             time.sleep(2)
             if not self.args.aere_keep_storage:
-                subprocess.run([os.path.join(HERE, "cleanup-bench-app.sh")], stdout=subprocess.DEVNULL)
+                self.aere_cleanup()
 
     def page_viewport(self, gid, after, timeout=6):
         """The (innerWidth, innerHeight) the waiting bb-go page reported after time `after`, or None."""
@@ -1290,7 +1354,7 @@ class Session:
     def versions(self):
         v = {"macOS": subprocess.run(["sw_vers", "-productVersion"], capture_output=True, text=True).stdout.strip(),
              "macOSBuild": subprocess.run(["sw_vers", "-buildVersion"], capture_output=True, text=True).stdout.strip()}
-        for name in ("safari", "chrome"):
+        for name in ("safari",) + CHROMIUM:
             if os.path.exists(APPS[name]):
                 v[name] = "{} ({})".format(*plist_version(APPS[name])[:2])
         if os.path.exists(APPS["zen"]):
@@ -1523,6 +1587,9 @@ def validate_args(a):
         raise ValueError(f"--expect-fps {a.expect_fps}: expected a refresh rate in Hz (e.g. 60)")
     if getattr(a, "no_ax", False) and "safari" in a.browsers.split(","):
         raise ValueError("--no-ax: Safari needs accessibility for its private window; leave it out of --browsers")
+    kept_profiles(getattr(a, "profile", None))      # raises on a bad --profile
+    if getattr(a, "aere_release", False) and not getattr(a, "aere_app", ""):
+        raise ValueError("--aere-release needs --aere-app (the published app)")
     if a.jetstream_diagnostic and len(a.browsers.split(",")) != 1:
         raise ValueError("--jetstream-diagnostic runs ONE browser: pass --browsers <name>")
     return plan_rounds(a)
@@ -2811,6 +2878,13 @@ if __name__ == "__main__":
                          "stay, as in daily use); the first launch still starts from whatever is there")
     ap.add_argument("--aere-arg", action="append", default=[],
                     help="extra launch argument for Aere (repeatable), e.g. --aere-arg=--blocklist-urls= for no filter lists")
+    ap.add_argument("--aere-release", action="store_true",
+                    help="--aere-app is the PUBLISHED app (e.g. /Applications/Aere Browser.app): its storage is wiped "
+                         "around each launch by aere-release-storage.sh, which refuses unless `stash` moved the "
+                         "owner's data aside first (`restore` puts it back after the session)")
+    ap.add_argument("--profile", action="append", default=[], metavar="NAME=DIR",
+                    help="keep this Chromium browser's profile in DIR across launches (its caches are emptied before "
+                         "each launch); for a browser that needs a sign-in, e.g. --profile dia=~/aere-bench-profiles/dia")
     ap.add_argument("--browsers", default="aere,safari,chrome,zen")
     ap.add_argument("--benchmarks", default=DEFAULT_BENCHMARKS,
                     help="default speedometer,motionmark (JetStream gets its own session)")

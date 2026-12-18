@@ -1,0 +1,57 @@
+# Benchmark: Aere vs Ardia, Dia, Safari, Chrome, Zen (plan and runbook, 2026-12-18)
+
+Owner's ask: a fair, verifiable benchmark of speed, power draw, CPU and memory, with Ardia and Dia added to the earlier
+browsers, using published benchmarks or real websites (not local pages), on the Mac mini, then an agent that reads the
+results and says where Aere should be optimized. Plan doc: https://claude.ai/artifact/RKQhgDdyBz59LBPWbj3s6c
+
+Owner's picks: every browser **as shipped** (its own ad/tracker blocking on); **one lean night**; macOS stays on
+**27.2.1** (Safari 27.2 is then not the newest; noted in the report). Aere is the **published** latest beta.
+
+## Tools
+
+| Tool | What it runs |
+| --- | --- |
+| `tools/bench/browserbench.py` | Speedometer 3.1, JetStream 3.0, MotionMark 1.3.2 from browserbench.org. Now also `ardia` and `dia` (Chromium: throwaway `--user-data-dir`, or a kept, signed-in profile with `--profile dia=DIR`), and `--aere-release` for the published app. |
+| `tools/bench/realworld.py` | Real public sites: cold start, page loads scored by browsertime's `visualmetrics-portable.py` (pinned npm release, sha256 recorded) from 30 fps screen recordings, scripted workflows (reading, news, shopping, maps), muted YouTube playback, 30 real tabs idle. Power from `macmon` (no sudo), CPU / energy / wakeups / memory from `procstat`. |
+| `tools/bench/aere-release-storage.sh` | Moves the owner's Aere data aside (`stash`), wipes it between runs (`wipe`, refuses without a stash), puts it back (`restore`). |
+| `tools/bench/bbtool.swift` | New: `key`, `type`, `click`, `scroll` (HID events, like a person) and `colorbox` (finds the page area). |
+
+## Runbook (Mac mini, through Remote Control, only after the coordinator says the Mac is free)
+
+1. **Free and clean.** No `xcodebuild` / `swift-frontend`, no `/tmp/aere-e2e-slot-*.lock`. Save `ps` to the results.
+   Quit apps with their own Quit (`bbtool quit <pid>`), never force; `xcrun simctl shutdown all`; stop only leftovers
+   of finished threads. Unsaved-work apps stay, and are reported.
+2. **Browsers.** Zen (`brew install --cask zen`), Ardia (arm64 dmg from github.com/ardia-browser/ardia releases), Dia
+   (official dmg from diabrowser.com), each checked with `codesign --verify --deep --strict` and `spctl -a -vv`.
+   Sparkle/brew updates to the newest; versions go in `session.json` at start and end.
+3. **Owner at the Mac once:** sign in to Dia in the kept profile
+   (`open -na Dia --args --user-data-dir=$HOME/aere-bench-profiles/dia`) and turn on Do Not Disturb.
+4. **Tools.** `brew install macmon`; `tools/bench/realworld.py --setup`; `realworld.py --check`;
+   `browserbench.py --check`.
+5. **Aere data aside.** Quit Aere, `tools/bench/aere-release-storage.sh stash`.
+6. **Dry run** (one round, short): `realworld.py --plan loads:1 ...` on two sites per browser and look at every final
+   frame and the `syncLagMs` values; fix before the night.
+7. **The night**, from one terminal session with Screen Recording + Accessibility (Claude.app has both):
+
+   ```
+   B=aere,safari,chrome,zen,ardia,dia; A="/Applications/Aere Browser.app"; P=dia=$HOME/aere-bench-profiles/dia
+   tools/bench/browserbench.py --aere-app "$A" --aere-release --profile $P --browsers $B --expect-fps 60 \
+       --benchmarks speedometer,jetstream,motionmark --plan speedometer:3,jetstream:2,motionmark:2 \
+       --out /tmp/aere-bench/2026-12-18/browserbench
+   tools/bench/realworld.py --aere-app "$A" --aere-release --profile $P --browsers $B \
+       --plan coldstart:3,loads:2,workflows:2,video:2,tabs:1 --out /tmp/aere-bench/2026-12-18/realworld
+   ```
+
+8. **After.** `aere-release-storage.sh restore`; delete throwaway profiles; release QUIET (the tools do); reopen
+   nothing for the owner unasked. Copy runs, summaries, frames and cut videos to the repo PR (videos may go to the
+   project folder if large).
+9. **Analysis agent** (independent of the runner): checks every score against its screenshot / final frame, applies the
+   validity rules, separates engine cost (Aere vs Safari) from app cost, breaks gaps down by process
+   (app / content / GPU / network), maps them to code, ranks optimizations.
+
+## Known limits
+
+- Real sites change between loads (ads, A/B tests). Browsers take turns every round; medians and ranges are reported.
+- `visualmetrics` scores what is on screen in the page area only; address-bar animations are outside the crop.
+- The recording clock is checked on every load (`syncLagMs`, the start page's black flash vs its reported paint time).
+- No battery on a Mac mini: power is whole-Mac watts from macmon (power-supply sensor) minus the idle baseline.

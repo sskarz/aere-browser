@@ -29,10 +29,18 @@
 //                                                   placeholders, identifiers; web content is never entered) and
 //                                                   those that say "Private"
 //
+//   bbtool key <combo>...                         → real key presses (HID tap), e.g. cmd+l return; prints postedAt
+//   bbtool type <text>                            → types the text (unicode key events, HID tap)
+//   bbtool move|click <x> <y>                     → moves the pointer / clicks there (points, top-left origin)
+//   bbtool scroll <x> <y> <px> <steps> <ms>       → pixel scroll stream over the point (positive = page down)
+//   bbtool colorbox <png> <rrggbb> [tolerance]    → bounding box of that colour in the image (the page area of a
+//                                                   solid-colour calibration page)
+//   (key/type/move/click/scroll are only used by realworld.py, which drives real sites the way a person would)
+//
 // <match> is "title:<substring>" or "frame:<x>,<y>,<w>,<h>" (±3 pt). `ocr` returns lines grouped into rows (lines
 // that overlap vertically by half the smaller height share a row), rows top to bottom, each row left to right, so
-// "3880.05" stands before "@ 120fps" even when Vision puts the second box 1 px higher. Nothing here clicks into a
-// page or changes a setting: the accessibility calls touch window frames, the close button, menu items (Quit,
+// "3880.05" stands before "@ 120fps" even when Vision puts the second box 1 px higher. Apart from the input
+// commands above (realworld.py only), nothing here clicks into a page or changes a setting: the accessibility calls touch window frames, the close button, menu items (Quit,
 // Safari's New Private Window / New Tab) and Safari's address field, and `axtext` reads text (browserbench.py
 // only calls it after a benchmark has finished, because asking a WebKit page for its accessibility tree switches on
 // accessibility in that page's process). None of it uses Apple Events, so no Automation permission is involved:
@@ -290,6 +298,48 @@ func addressField(_ window: AXUIElement) -> AXUIElement? {
     return byId ?? first
 }
 
+// MARK: - Keys (key, type)
+
+func parseCombo(_ combo: String) -> (CGKeyCode, CGEventFlags)? {
+    var flags: CGEventFlags = []
+    var parts = combo.lowercased().split(separator: "+").map(String.init)
+    if combo.hasSuffix("++") { parts = parts.filter { !$0.isEmpty } + ["plus"] }
+    guard let keyName = parts.popLast() else { return nil }
+    for m in parts {
+        switch m {
+        case "cmd": flags.insert(.maskCommand)
+        case "shift": flags.insert(.maskShift)
+        case "alt", "opt": flags.insert(.maskAlternate)
+        case "ctrl": flags.insert(.maskControl)
+        default: return nil
+        }
+    }
+    let named: [String: CGKeyCode] = [
+        "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "escape": 53, "esc": 53,
+        "left": 123, "right": 124, "down": 125, "up": 126, "pageup": 116, "pagedown": 121, "home": 115, "end": 119,
+        "equal": 24, "plus": 24, "minus": 27, "period": 47, "comma": 43, "slash": 44]
+    let letters: [Character: CGKeyCode] = [
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13,
+        "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26,
+        "8": 28, "0": 29, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46]
+    if let c = named[keyName] { return (c, flags) }
+    if keyName.count == 1, let c = letters[keyName.first!] { return (c, flags) }
+    return nil
+}
+
+/// Posts one key press (down + up) through the HID tap; returns the wall time of the key down.
+func postKey(_ code: CGKeyCode, _ flags: CGEventFlags) -> Double {
+    let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)
+    let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)
+    down?.flags = flags
+    up?.flags = flags
+    let at = Date().timeIntervalSince1970
+    down?.post(tap: .cghidEventTap)
+    Thread.sleep(forTimeInterval: 0.02)
+    up?.post(tap: .cghidEventTap)
+    return at
+}
+
 // MARK: - Commands
 
 let args = CommandLine.arguments
@@ -458,6 +508,90 @@ case "seturl":
     }
     emit(["ok": ok, "valueSet": set == .success, "how": how,
           "fieldId": attribute(field, kAXIdentifierAttribute) as? String ?? ""])
+
+case "key":
+    // key <combo>...: real key events through the HID event tap (what a keyboard sends), to the frontmost app.
+    // combo = [cmd+][shift+][alt+][ctrl+]<key>; prints the wall time of the last key down.
+    guard args.count >= 3 else { fail("usage: key <combo>...") }
+    var postedAt = 0.0
+    for combo in args[2...] {
+        guard let (code, flags) = parseCombo(combo) else { fail("unknown key \(combo)") }
+        postedAt = postKey(code, flags)
+        Thread.sleep(forTimeInterval: 0.03)
+    }
+    emit(["ok": true, "postedAt": postedAt])
+
+case "type":
+    // type <text>: the text as typed characters (unicode key events through the HID tap), 15 ms apart.
+    guard args.count == 3 else { fail("usage: type <text>") }
+    for ch in args[2] {
+        let utf16 = Array(String(ch).utf16)
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
+            e?.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
+            e?.post(tap: .cghidEventTap)
+        }
+        Thread.sleep(forTimeInterval: 0.015)
+    }
+    emit(["ok": true])
+
+case "move", "click":
+    // move|click <x> <y>: points, top-left origin of the main display (the window list's coordinates).
+    guard args.count == 4, let x = Double(args[2]), let y = Double(args[3]) else { fail("usage: \(args[1]) <x> <y>") }
+    let at = CGPoint(x: x, y: y)
+    CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap)
+    var postedAt = Date().timeIntervalSince1970
+    if args[1] == "click" {
+        Thread.sleep(forTimeInterval: 0.05)
+        postedAt = Date().timeIntervalSince1970
+        CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.06)
+        CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap)
+    }
+    emit(["ok": true, "postedAt": postedAt])
+
+case "scroll":
+    // scroll <x> <y> <pixels per step> <steps> <ms between steps>: smooth pixel scrolling (a trackpad-like stream)
+    // over the point, through the HID tap. Positive pixels scroll the page DOWN.
+    guard args.count == 7, let x = Double(args[2]), let y = Double(args[3]), let px = Int32(args[4]),
+          let steps = Int(args[5]), let ms = Double(args[6]) else { fail("usage: scroll <x> <y> <px> <steps> <ms>") }
+    let at = CGPoint(x: x, y: y)
+    CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap)
+    Thread.sleep(forTimeInterval: 0.05)
+    for _ in 0..<max(steps, 0) {
+        CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -px, wheel2: 0, wheel3: 0)?
+            .post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: ms / 1000)
+    }
+    emit(["ok": true])
+
+case "colorbox":
+    // colorbox <png> <rrggbb> [tolerance]: bounding box (pixels) of the pixels of that colour: where a solid-colour
+    // calibration page sits inside a window screenshot, i.e. the page area.
+    guard args.count >= 4, let img = NSImage(contentsOfFile: args[2]),
+          let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil),
+          let hex = UInt32(args[3], radix: 16) else { fail("usage: colorbox <png> <rrggbb> [tolerance]") }
+    let tol = args.count >= 5 ? (Int(args[4]) ?? 12) : 12
+    let want = [Int((hex >> 16) & 0xff), Int((hex >> 8) & 0xff), Int(hex & 0xff)]
+    let w = cg.width, h = cg.height
+    var data = [UInt8](repeating: 0, count: w * h * 4)
+    guard let ctx = CGContext(data: &data, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                              space: CGColorSpaceCreateDeviceRGB(),
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { fail("no context") }
+    ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+    var minX = w, minY = h, maxX = -1, maxY = -1, count = 0
+    for yy in 0..<h {
+        for xx in 0..<w {
+            let i = (yy * w + xx) * 4
+            if abs(Int(data[i]) - want[0]) <= tol && abs(Int(data[i + 1]) - want[1]) <= tol && abs(Int(data[i + 2]) - want[2]) <= tol {
+                count += 1
+                minX = min(minX, xx); maxX = max(maxX, xx); minY = min(minY, yy); maxY = max(maxY, yy)
+            }
+        }
+    }
+    if maxX < 0 { fail("no pixel of that colour") }
+    emit(["x": minX, "y": minY, "w": maxX - minX + 1, "h": maxY - minY + 1, "pixels": count,
+          "imageW": w, "imageH": h])
 
 default:
     fail("unknown command \(args[1])")
