@@ -41,7 +41,7 @@ final class PastedTextPerfUnitTests: AereUnitTestCase {
     func testPerfFoldingLongMessages() {
         let log = Self.log(lines: 4_000)
         XCTAssertGreaterThan(log.utf8.count, 250_000)
-        let oneLine = String(repeating: "{\"key\":\"value\",\"n\":12345} ", count: 7_500)
+        let oneLine = String(repeating: "{\"key\":\"value\",\"n\":12345} ", count: 8_000)
         XCTAssertGreaterThan(oneLine.utf8.count, 200_000)
         let crlf = Self.log(lines: 4_000, separator: "\r\n")
         let short = "Can you look at the failing test in the sidebar?"

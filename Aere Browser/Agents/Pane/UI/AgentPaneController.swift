@@ -3651,8 +3651,11 @@ enum AgentPaneFeature {
     /// Called once from `AgentSessionsFeature.install()`: one settings observer, no work while Agents is off.
     static func install() {
         guard observer == nil else { return }
-        // Files a crashed or force-quit run left behind for its chats.
-        AgentPaneAttachmentStore.removeLeftovers()
+        // Files a crashed or force-quit run left behind for its chats. Not in test hosts: parallel hosts share one root
+        // folder, and a host starting late would delete another host's files mid-test.
+        if !(AereLaunchOptions.current.isXCTestHost || AereLaunchOptions.current.isUITesting) {
+            AgentPaneAttachmentStore.removeLeftovers()
+        }
         // (Project Spaces, step 1 follow-up) Copies a quit or crashed run left behind, once launch has settled. Not under
         // tests (they sweep their own copies folder on purpose).
         if !(AereLaunchOptions.current.isXCTestHost || AereLaunchOptions.current.isUITesting) {
