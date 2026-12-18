@@ -78,9 +78,11 @@ public actor ACPClient: AgentChatClient {
     private var usage = AgentChatUsage()
     private var offersQuota = false
     private var offersAuthStatus = false
-    /// (2026-12-18) Antigravity's limits come from its own `/usage` command, run in a short side session of its own so
-    /// nothing shows in the chat: that session's id while it runs, what it answered, and when it last ran.
+    /// (2026-12-18) Antigravity's limits come from its own `/usage` command, run in a side session of its own so nothing
+    /// shows in the chat: that session's id (one per chat, reused: agy keeps a file for every session it opens), whether
+    /// a `/usage` answer is being read, what it answered, and when it last ran.
     private var usageSessionID: String?
+    private var usageReading = false
     private var usageAnswer = ""
     private var usageAskedAt: Date?
     private var usageAsking = false
@@ -859,9 +861,10 @@ public actor ACPClient: AgentChatClient {
     }
 
     /// Antigravity's own `/usage` (agy 1.5.31+), only when the agent lists it: asked once the command shows up and after
-    /// each reply, at most once a minute. It runs in a side session of its own (`session/new` → `/usage` →
-    /// `session/close`), never in the chat, so the chat's history and the agent's context don't change; agy answers it
-    /// without the model, and a session with no model turn isn't kept in its list. Aere reads only what agy prints.
+    /// each reply, at most once a minute. It runs in a side session of its own, opened once per chat and reused (agy writes
+    /// a small store for every session it opens, and ACP can't remove it), never in the chat, so the chat's history and
+    /// the agent's context don't change; agy answers it without the model, and a session with no model turn isn't kept in
+    /// its list. Aere reads only what agy prints.
     private func askAntigravityUsage() {
         guard sessionID != nil, Self.isAntigravity(info?.name), listedCommands.contains("usage"), !usageAsking, !closed,
               usageAskedAt.map({ Date().timeIntervalSince($0) >= 60 }) ?? true else { return }
@@ -872,17 +875,25 @@ public actor ACPClient: AgentChatClient {
     }
 
     private func runAntigravityUsage(cwd: String) async {
-        defer { usageAsking = false; usageSessionID = nil; usageAnswer = "" }
-        guard let opened = try? await call("session/new", ["cwd": cwd, "mcpServers": [Any]()], timeout: Self.requestTimeout),
-              let id = opened.object?["sessionId"] as? String, !id.isEmpty else { return }
-        usageSessionIDs.insert(id)
-        usageSessionID = id
+        defer { usageAsking = false; usageReading = false; usageAnswer = "" }
+        let id: String
+        if let open = usageSessionID {
+            id = open
+        } else {
+            guard let opened = try? await call("session/new", ["cwd": cwd, "mcpServers": [Any]()], timeout: Self.requestTimeout),
+                  let new = opened.object?["sessionId"] as? String, !new.isEmpty else { return }
+            usageSessionIDs.insert(new)
+            usageSessionID = new
+            id = new
+        }
         usageAnswer = ""
+        usageReading = true
         let prompt: [[String: Any]] = [["type": "text", "text": "/usage"]]
         let answered = (try? await call("session/prompt", ["sessionId": id, "prompt": prompt], timeout: Self.requestTimeout)) != nil
-        let text = usageAnswer
-        _ = try? await call("session/close", ["sessionId": id], timeout: Self.requestTimeout)
-        guard answered, let pools = AgentChatUsageParsing.antigravityQuota(text) else { return }
+        usageReading = false
+        // A side session that stopped answering is opened afresh next time.
+        guard answered else { usageSessionID = nil; return }
+        guard let pools = AgentChatUsageParsing.antigravityQuota(usageAnswer) else { return }
         changeUsage { $0.pools = pools }
     }
 
@@ -895,7 +906,7 @@ public actor ACPClient: AgentChatClient {
     private func sessionUpdate(_ params: [String: Any]) {
         if let usageSessionID, (params["sessionId"] as? String) == usageSessionID {
             let update = params["update"] as? [String: Any]
-            if update?["sessionUpdate"] as? String == "agent_message_chunk", let text = Self.text(of: update?["content"]),
+            if usageReading, update?["sessionUpdate"] as? String == "agent_message_chunk", let text = Self.text(of: update?["content"]),
                usageAnswer.utf8.count + text.utf8.count <= 64 * 1024 {
                 usageAnswer += text
             }
