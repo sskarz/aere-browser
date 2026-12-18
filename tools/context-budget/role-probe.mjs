@@ -192,7 +192,9 @@ async function runCodex(dir, prompt, mcp, timeout) {
     '-c', `mcp_servers.aere.command=${toml(mcp.command)}`, '-c', `mcp_servers.aere.args=${toml(mcp.args)}`,
     '-c', 'mcp_servers.aere.default_tools_approval_mode="approve"',
     // Experiment: Aere's tools in Codex's own tool list instead of behind tool search / code mode.
-    ...(process.env.ROLE_PROBE_CODEX_DIRECT ? ['-c', 'mcp_servers.aere.omit_tools_from=["deferred","code_mode"]'] : []), prompt];
+    ...(process.env.ROLE_PROBE_CODEX_DIRECT ? ['-c', 'mcp_servers.aere.omit_tools_from=["deferred","code_mode"]'] : []),
+    // Experiment (outside the owner rule, to measure only): the role as Codex's developer instructions.
+    ...(process.env.ROLE_PROBE_CODEX_DEV ? ['-c', `developer_instructions=${JSON.stringify(process.env.ROLE_PROBE_CODEX_DEV)}`] : []), prompt];
   const child = spawn('codex', args, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
   const out = { answer: '', tools: [] };
   lines(child, (e) => {
