@@ -6,16 +6,16 @@
 //  "press the next button", "scroll down". Plume reads the page's visible buttons and links (`PlumePageScript.items`,
 //  run in Aere's own script world, main frame only), matches the spoken name against them without any model
 //  (`PlumePageMatcher`), and only when that isn't clear asks Apple's on-device model to pick one from a short list
-//  (`PlumePicker`). The press is a real click at the item's middle, like the person's own (a script click only when
-//  something covers it).
+//  (`PlumePicker`). The press is a real click at the item's middle, like the person's own; when something covers that
+//  point (an overlay, a banner) Plume says so rather than pressing what the person can't see.
 //
 //  Plume's own reader, not the agent driver's: the agent driver only works in agent tabs, with its own grants; this
 //  is the person's tab and the person's own voice, so it does just what their hand would.
 //
 //  Rules:
 //    • Never types, never reads or touches password fields (the list has no text fields at all).
-//    • "Final" items are never pressed in this step (`PlumePageItem.isFinal`): buy / pay / send / delete / post …, and
-//      any submit button of a password form other than signing in. Plume says it's leaving that one to the person; step 3 asks first.
+//    • "Final" items are never pressed in this step (`PlumePageItem.isFinal`): buy / pay / send / delete / post …,
+//      any submit button of a password form other than signing in, and alert-dialog answers. Plume says it's leaving that one to the person; step 3 asks first.
 //    • Items the page hides (aria-hidden, inert, disabled, zero size, invisible) are left out.
 //
 
@@ -37,26 +37,39 @@ struct PlumePageItem: Equatable {
     var submitsForm = false
     /// In a form with a password field.
     var inPasswordForm = false
+    /// In an alert dialog ("Are you sure?").
+    var inAlert = false
 
     /// Words that mean pressing it could be final (money, sending, deleting, posting, agreeing). Whole words.
     static let finalWords: Set<String> = [
         "buy", "purchase", "pay", "payment", "order", "checkout", "subscribe", "donate", "send", "submit", "post",
         "publish", "tweet", "delete", "remove", "erase", "unsubscribe", "transfer", "confirm", "book", "reserve",
         "agree", "accept", "approve", "merge", "deploy", "logout", "unfollow", "block", "report", "trash", "discard",
-        "reset",
+        "reset", "reply", "comment", "share", "retweet", "repost", "apply", "sell", "bid", "withdraw", "deactivate",
+        "leave",
     ]
 
+    /// Two-word names that could be final although neither word is.
+    static let finalPairs: [(String, String)] = [("check", "out"), ("close", "account"), ("sign", "out"), ("log", "out")]
+
+    /// In an alert dialog only these are safe; anything else ("Yes", "OK", "Continue") answers it.
+    static let safeAlertWords: Set<String> = ["cancel", "no", "close", "dismiss", "back"]
+
     /// Pressing it could be final: never done without asking (step 3 asks; this step leaves it to the person).
-    /// "Sign in" and a plain "Cancel" are not final; "Sign out", "Log out", "Cancel order" are, and so is a form's
-    /// "Sign up" button (a "Sign up" link only opens the sign-up page) and any other button of a password form.
+    /// "Sign in" and a plain "Cancel" are not final; "Sign out", "Check out", "Cancel order" are, and so is a form's
+    /// "Sign up" button (a "Sign up" link only opens the sign-up page), any other button of a password form, and any
+    /// button of an alert dialog but its Cancel / No / Close.
     var isFinal: Bool {
         let words = PlumePageMatcher.words(name)
         let signsIn = (words.contains("sign") || words.contains("log")) && (words.contains("in") || words.contains("on"))
-            || ["login", "signin", "continue", "next"].contains(words.joined())
+            || ["login", "signin"].contains(words.joined())
         // A password form's own button: signing in is fine; changing a password or closing an account is not.
         if submitsForm, inPasswordForm, !signsIn { return true }
+        if inAlert, !words.contains(where: { Self.safeAlertWords.contains($0) }) { return true }
         if words.contains(where: { Self.finalWords.contains($0) }) { return true }
-        if words.contains("out"), words.contains("sign") || words.contains("log") { return true }
+        for (first, second) in Self.finalPairs {
+            if let at = words.firstIndex(of: first), words.dropFirst(at + 1).first == second { return true }
+        }
         if words.contains("sign"), words.contains("up"), submitsForm { return true }
         if words.first == "cancel", words.count > 1 { return true }
         return false
@@ -66,18 +79,41 @@ struct PlumePageItem: Equatable {
     var listLine: String { "\(name) (\(kind))" }
 }
 
-/// The page's items and the number of the read (a press names the read it came from; a newer read makes it stale).
+/// The page's items, the tab they were read from and the number of the read (unique across tabs and windows: a press
+/// names the read it came from, and a newer read of that page makes it stale).
 struct PlumePageList: Equatable {
     var generation: Int
     var items: [PlumePageItem]
+    var tabID: UUID?
+
+    init(generation: Int, items: [PlumePageItem], tabID: UUID? = nil) {
+        self.generation = generation
+        self.items = items
+        self.tabID = tabID
+    }
 }
 
 /// What a press did.
 enum PlumePressResult: Equatable {
     case pressed
-    /// The page changed since it was read (the item is gone).
+    /// The page changed since it was read (the item is gone, or another tab is shown now).
     case gone
+    /// Something else on the page covers the item where a click would land (an overlay, a banner).
+    case covered
+    /// The page is magnified with a pinch: where a click lands can't be worked out.
+    case magnified
+    /// The turn was stopped before the click.
+    case stopped
     case failed
+}
+
+/// What a scroll did.
+enum PlumeScrollResult: Equatable {
+    case moved
+    case alreadyThere
+    /// Nothing on the page scrolls.
+    case cannotScroll
+    case noPage
 }
 
 /// "scroll down", "page up", "go to the top".
@@ -110,7 +146,7 @@ enum PlumePageMatcher {
     enum Decision: Equatable {
         /// One clear match.
         case sure(PlumePageItem)
-        /// Several close ones (best first): the model picks.
+        /// Several close ones (best first): the model picks. Without a model, see `fallback`.
         case unsure([PlumePageItem])
         /// Nothing matched by words: the model looks at the on-screen items (best guess for misheard words).
         case none([PlumePageItem])
@@ -143,6 +179,14 @@ enum PlumePageMatcher {
         return 0.65 * Double(shared) / Double(Set(spoken).union(named).count)
     }
 
+    /// With no model, the best of `shortlist` when it is a fair match and not one of two items with the same name
+    /// (two on-screen "Next" links: pressing either would be a guess).
+    static func fallback(_ target: String, shortlist: [PlumePageItem]) -> PlumePageItem? {
+        guard let best = shortlist.first, score(target: target, name: best.name) >= fallbackScore else { return nil }
+        if let runnerUp = shortlist.dropFirst().first, words(runnerUp.name) == words(best.name) { return nil }
+        return best
+    }
+
     static func decide(_ target: String, in items: [PlumePageItem]) -> Decision {
         let ranked = items.map { item in
             (item: item, score: score(target: target, name: item.name) + (item.inView ? 0.05 : 0))
@@ -163,8 +207,16 @@ enum PlumePageMatcher {
 
 /// The scripts Plume runs in the page (Aere's script world, main frame).
 enum PlumePageScript {
+    /// Read numbers, unique in this run of the app (so two tabs never share one).
+    private static var lastGeneration = 0
+    static func nextGeneration() -> Int {
+        lastGeneration += 1
+        return lastGeneration
+    }
+
     /// The visible buttons and links, on-screen ones first; keeps the elements in `globalThis.__aerePlume` (Aere's
-    /// world only) under a new generation. Returns JSON `{gen, items: [{i, name, kind, inView, submits, secret}]}`.
+    /// world only) under read number `args.gen`. Returns JSON `{gen, items: [{i, name, kind, inView, submits, secret,
+    /// alert}]}`.
     static let items = #"""
     const MAX = 300, SCAN = 4000;
     const sel = 'a[href],button,input[type=button],input[type=submit],input[type=reset],input[type=image],' +
@@ -210,6 +262,7 @@ enum PlumePageScript {
       if (r.width < 2 || r.height < 2) continue;
       const cs = getComputedStyle(el);
       if (cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) === 0) continue;
+      if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
       const name = nameOf(el);
       if (!name) continue;
       const inView = r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
@@ -217,18 +270,19 @@ enum PlumePageScript {
       const submits = !!form && ((el.tagName === 'BUTTON' && el.type === 'submit') ||
         (el.tagName === 'INPUT' && (el.type === 'submit' || el.type === 'image')));
       const secret = !!form && !!form.querySelector('input[type=password]');
-      found.push({ el, name, kind: kindOf(el), inView, submits, secret });
+      const alert = !!el.closest('[role=alertdialog]');
+      found.push({ el, name, kind: kindOf(el), inView, submits, secret, alert });
     }
     const shown = found.filter(f => f.inView).concat(found.filter(f => !f.inView)).slice(0, MAX);
-    const gen = ((globalThis.__aerePlume && globalThis.__aerePlume.gen) || 0) + 1;
+    const gen = args.gen;
     globalThis.__aerePlume = { gen, els: shown.map(f => new WeakRef(f.el)) };
     return JSON.stringify({ gen, items: shown.map((f, i) => ({ i, name: f.name, kind: f.kind, inView: f.inView,
-      submits: f.submits, secret: f.secret })) });
+      submits: f.submits, secret: f.secret, alert: f.alert })) });
     """#
 
-    /// Brings item `args.i` of read `args.gen` into view and gives the point to click (CSS pixels in the viewport),
-    /// or clicks it by script when something else covers that point. JSON `{ok, x, y}` / `{ok, clicked}` /
-    /// `{ok:false, why}`.
+    /// Brings item `args.i` of read `args.gen` into view and gives the point to click (CSS pixels in the viewport).
+    /// Never clicks by itself: Swift checks the turn is still wanted, then clicks for real. JSON `{ok, x, y}`, or
+    /// `{ok:false, why}` with why = stale / gone / covered (something else is where the click would land).
     static let locate = #"""
     const P = globalThis.__aerePlume;
     if (!P || P.gen !== args.gen) return JSON.stringify({ ok: false, why: 'stale' });
@@ -241,12 +295,11 @@ enum PlumePageScript {
     const y = Math.max(1, Math.min(innerHeight - 2, r.top + r.height / 2));
     const hit = document.elementFromPoint(x, y);
     if (hit && (hit === el || el.contains(hit) || hit.contains(el))) return JSON.stringify({ ok: true, x, y });
-    el.click();
-    return JSON.stringify({ ok: true, clicked: true });
+    return JSON.stringify({ ok: false, why: 'covered' });
     """#
 
     /// Scrolls the page (or the scrolling box in the middle of it, like a web mail's list) by `args.dir`: down / up
-    /// (most of a screen), top / bottom. Smooth unless the person asked for less motion. JSON `{moved}`.
+    /// (most of a screen), top / bottom. Smooth unless the person asked for less motion. JSON `{moved, scrollable}`.
     static let scroll = #"""
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const root = document.scrollingElement || document.documentElement;
@@ -264,12 +317,13 @@ enum PlumePageScript {
     const max = Math.max(0, target.scrollHeight - target.clientHeight);
     const wanted = { down: before + page, up: before - page, top: 0, bottom: max }[args.dir];
     const top = Math.max(0, Math.min(max, wanted));
+    if (max < 1) return JSON.stringify({ moved: false, scrollable: false });
     target.scrollTo({ top, behavior: reduce ? 'instant' : 'smooth' });
-    return JSON.stringify({ moved: Math.abs(top - before) > 1 });
+    return JSON.stringify({ moved: Math.abs(top - before) > 1, scrollable: true });
     """#
 
     /// Decodes `items`' answer.
-    static func list(from answer: Any?) -> PlumePageList? {
+    static func list(from answer: Any?, tabID: UUID?) -> PlumePageList? {
         guard let text = answer as? String, let data = text.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let generation = object["gen"] as? Int, let raw = object["items"] as? [[String: Any]] else { return nil }
@@ -277,9 +331,9 @@ enum PlumePageScript {
             guard let index = entry["i"] as? Int, let name = entry["name"] as? String, !name.isEmpty else { return nil }
             return PlumePageItem(index: index, name: name, kind: entry["kind"] as? String ?? "button",
                                  inView: entry["inView"] as? Bool ?? false, submitsForm: entry["submits"] as? Bool ?? false,
-                                 inPasswordForm: entry["secret"] as? Bool ?? false)
+                                 inPasswordForm: entry["secret"] as? Bool ?? false, inAlert: entry["alert"] as? Bool ?? false)
         }
-        return PlumePageList(generation: generation, items: items)
+        return PlumePageList(generation: generation, items: items, tabID: tabID)
     }
 
     static func object(_ answer: Any?) -> [String: Any]? {

@@ -33,12 +33,13 @@ protocol PlumeActing: AnyObject {
     func plumeSwitchSpace(_ id: UUID)
     func plumeOpen(_ url: URL)
     func plumeShow(_ state: PlumeState)
-    /// Scrolls the shown page: true when it moved, false when it was already there, nil when there's no page.
-    func plumeScroll(_ scroll: PlumeScroll) async -> Bool?
+    /// Scrolls the shown page.
+    func plumeScroll(_ scroll: PlumeScroll) async -> PlumeScrollResult
     /// The shown page's buttons and links, nil when there's no page to read.
     func plumePageItems() async -> PlumePageList?
-    /// Presses `item` of read `generation` like a click of the person's own.
-    func plumePress(_ item: PlumePageItem, generation: Int) async -> PlumePressResult
+    /// Presses `item` of `list` like a click of the person's own, only while `stillWanted()` (checked right before the
+    /// click, after every wait) and only in the tab the list was read from.
+    func plumePress(_ item: PlumePageItem, in list: PlumePageList, stillWanted: @escaping () -> Bool) async -> PlumePressResult
 }
 
 /// What Plume is doing; the mascot draws it and its accessibility value is `code`.
@@ -315,9 +316,11 @@ final class PlumeController {
         case .scroll(let scroll):
             onPage { owner in
                 switch await owner.plumeScroll(scroll) {
-                case true?: return PlumeState.done(scroll.doneLine)
-                case false?: return PlumeState.done(scroll == .down || scroll == .bottom ? "Already at the bottom" : "Already at the top")
-                case nil: return PlumeState.confused("There's no page to scroll")
+                case .moved: return PlumeState.done(scroll.doneLine)
+                case .alreadyThere:
+                    return PlumeState.done(scroll == .down || scroll == .bottom ? "Already at the bottom" : "Already at the top")
+                case .cannotScroll: return PlumeState.confused("This page doesn't scroll")
+                case .noPage: return PlumeState.confused("There's no page to scroll")
                 }
             }
         case .press(let name):
@@ -333,7 +336,7 @@ final class PlumeController {
 
     /// Runs page work (still "thinking", so Esc stops it), then shows its result unless the turn was stopped.
     private func onPage(_ work: @escaping @MainActor (PlumeActing) async -> PlumeState?) {
-        guard let owner else { return }
+        guard let owner else { return finishTurn(.confused("I couldn't do that here")) }
         let mine = turnID
         pageTask = Task { @MainActor [weak self] in
             let result = await work(owner)
@@ -356,9 +359,11 @@ final class PlumeController {
             case .item(let item): chosen = item
             case .noneFits: chosen = nil
             case .noAnswer:
-                // No model: the best word match, when it is a fair one.
-                chosen = shortlist.first.flatMap {
-                    PlumePageMatcher.score(target: name, name: $0.name) >= PlumePageMatcher.fallbackScore ? $0 : nil
+                // No model: the best word match, when it is a fair one and not a coin toss between twins.
+                chosen = PlumePageMatcher.fallback(name, shortlist: shortlist)
+                if chosen == nil, shortlist.count > 1,
+                   PlumePageMatcher.score(target: name, name: shortlist[0].name) >= PlumePageMatcher.fallbackScore {
+                    return mine == turnID ? .confused("There's more than one “\(Self.short(name))” here") : nil
                 }
             }
         case .none(let onScreen):
@@ -368,14 +373,25 @@ final class PlumeController {
         guard mine == turnID else { return nil }
         guard let item = chosen else { return .confused("I couldn't find “\(Self.short(name))” on this page") }
         if item.isFinal { return .confused("“\(Self.short(item.name))” could be final, so I'll leave that one to you") }
-        switch await owner.plumePress(item, generation: list.generation) {
+        let result = await owner.plumePress(item, in: list) { [weak self] in
+            guard let self else { return false }
+            return mine == self.turnID && !Task.isCancelled
+        }
+        let shown = Self.short(item.name)
+        switch result {
         case .pressed:
             lastPressed = item
-            return .done("Pressed “\(Self.short(item.name))”")
+            return .done("Pressed “\(shown)”")
+        case .stopped:
+            return nil
         case .gone:
-            return .confused("The page changed before I could press “\(Self.short(item.name))”")
+            return .confused("The page changed before I could press “\(shown)”")
+        case .covered:
+            return .confused("Something on the page covers “\(shown)”")
+        case .magnified:
+            return .confused("Pinch the page back to normal size, then ask again")
         case .failed:
-            return .confused("I couldn't press “\(Self.short(item.name))”")
+            return .confused("I couldn't press “\(shown)”")
         }
     }
 

@@ -58,13 +58,17 @@ on the shown page and scrolls it; Apple's on-device model picks an item only whe
 3. Several close matches: Apple's on-device model picks from up to 8 (`AITask.plumePick`, a guided number, page names
    in a data block, 6 s limit). No words match at all ("log in" for "Sign in", a misheard word): the model looks at
    up to 30 on-screen items. With no model answer, the best close match is pressed only when it is a fair one
-   (score ≥ 0.6); otherwise Plume says it couldn't find it.
+   (score ≥ 0.6) and not one of two items with the same name ("There's more than one “next” here"); otherwise Plume
+   says it couldn't find it.
 4. Items that could be final are never pressed in this step (`PlumePageItem.isFinal`): buy, pay, order, send, post,
-   delete, remove, unsubscribe, confirm, agree, accept, sign out, "Cancel order"…, a form's "Sign up" button, and any
-   button of a password form other than signing in. Plume says it's leaving that one to the person.
+   delete, remove, unsubscribe, confirm, agree, accept, reply, share, apply, sign out, check out, close account,
+   "Cancel order"…, a form's "Sign up" button, any button of a password form other than signing in, and any answer
+   to an alert dialog but Cancel / No / Close. Plume says it's leaving that one to the person.
 5. The press is a real click at the item's middle (after scrolling it into view), delivered to the web view like the
-   person's own click, so the page sees a trusted event. If something covers that point, a script click instead.
-   The click goes only to the tab it was read from; if the page changed meanwhile, Plume says so and presses nothing.
+   person's own click, so the page sees a trusted event. If something covers that point (an overlay, a banner),
+   Plume says so and presses nothing; it never presses what the person can't see. The click goes only to the tab
+   the items were read from (read numbers are unique across tabs), and only if the turn is still wanted right
+   before it (Esc while the page answers stops it). A pinch-magnified page isn't clicked ("pinch back first").
 
 Plume uses its own small reader, not the agent driver: the agent driver works only in agent tabs, with its own
 grants; this is the person's own tab and their own voice. While Plume looks it is still `thinking`, so Esc stops it

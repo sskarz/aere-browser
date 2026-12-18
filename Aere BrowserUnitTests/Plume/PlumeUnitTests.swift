@@ -88,20 +88,24 @@ final class PlumeUnitTests: AereUnitTestCase {
         var page: PlumePageList? = PlumePageList(generation: 1, items: [])
         var pressed: [String] = []
         var scrolled: [PlumeScroll] = []
-        var scrollMoves: Bool? = true
-        /// Runs while Plume reads the page (to stop the turn in the middle).
+        var scrollResult = PlumeScrollResult.moved
+        /// Run while Plume reads the page / while the page answers a press (to stop the turn in the middle).
         var whileReading: (() -> Void)?
-        func plumeScroll(_ scroll: PlumeScroll) async -> Bool? {
+        var whilePressing: (() -> Void)?
+        func plumeScroll(_ scroll: PlumeScroll) async -> PlumeScrollResult {
             scrolled.append(scroll)
-            return scrollMoves
+            return scrollResult
         }
         func plumePageItems() async -> PlumePageList? {
             whileReading?()
             return page
         }
-        func plumePress(_ item: PlumePageItem, generation: Int) async -> PlumePressResult {
+        func plumePress(_ item: PlumePageItem, in list: PlumePageList, stillWanted: @escaping () -> Bool) async -> PlumePressResult {
+            guard stillWanted() else { return .stopped }
+            whilePressing?()
+            guard stillWanted() else { return .stopped }  // the window checks again right before the click
             pressed.append(item.name)
-            return generation == page?.generation ? .pressed : .gone
+            return list.generation == page?.generation ? .pressed : .gone
         }
     }
 
@@ -309,6 +313,17 @@ final class PlumeUnitTests: AereUnitTestCase {
         XCTAssertFalse(item(0, "Cancel").isFinal)
         XCTAssertFalse(item(0, "Next page").isFinal)
         XCTAssertFalse(item(0, "Pricing").isFinal)
+        XCTAssertTrue(item(0, "Check out").isFinal)
+        XCTAssertTrue(item(0, "Close account").isFinal)
+        XCTAssertTrue(item(0, "Reply").isFinal)
+        XCTAssertTrue(item(0, "Continue", submits: true, password: true).isFinal, "a password form's Continue isn't signing in")
+        var yes = item(0, "Yes")
+        yes.inAlert = true
+        XCTAssertTrue(yes.isFinal, "answering an alert dialog")
+        var no = item(0, "Cancel")
+        no.inAlert = true
+        XCTAssertFalse(no.isFinal)
+        XCTAssertFalse(item(0, "Close").isFinal, "closing a panel is fine")
     }
 
     private func settle(_ plume: PlumeController) async {
@@ -352,12 +367,18 @@ final class PlumeUnitTests: AereUnitTestCase {
         await settle(plume)
         XCTAssertEqual(window.scrolled, [.down])
         XCTAssertEqual(plume.state, .done("Scrolled down"))
-        window.scrollMoves = false
+        window.scrollResult = .alreadyThere
         await listen(plume, listener)
         listener.hear("go to the bottom")
         plume.end()
         await settle(plume)
         XCTAssertEqual(plume.state, .done("Already at the bottom"))
+        window.scrollResult = .cannotScroll
+        await listen(plume, listener)
+        listener.hear("scroll down")
+        plume.end()
+        await settle(plume)
+        XCTAssertEqual(plume.state, .confused("This page doesn't scroll"))
         window.page = nil
         await listen(plume, listener)
         listener.hear("click pricing")
@@ -394,6 +415,16 @@ final class PlumeUnitTests: AereUnitTestCase {
         plume.end()
         await settle(plume)
         XCTAssertEqual(window.pressed.count, 2, "the model said none fits: nothing pressed")
+
+        // Two on-screen items with the same name and no model: pressing either would be a guess.
+        window.page = PlumePageList(generation: 3, items: [item(0, "Next", kind: "link"), item(1, "Next", kind: "link")])
+        plume.picker = { _, _ in .noAnswer }
+        await listen(plume, listener)
+        listener.hear("click next")
+        plume.end()
+        await settle(plume)
+        XCTAssertEqual(window.pressed.count, 2, "twins: nothing pressed")
+        XCTAssertEqual(plume.state, .confused("There's more than one “next” here"))
     }
 
     func testEscWhileLookingPressesNothing() async {
@@ -407,6 +438,17 @@ final class PlumeUnitTests: AereUnitTestCase {
         await settle(plume)
         for _ in 0..<50 { await Task.yield() }
         XCTAssertTrue(window.pressed.isEmpty, "stopped while reading: nothing pressed")
+        XCTAssertEqual(plume.state, .done("Stopped"))
+
+        // Esc while the page answers the press: the window's last check stops the click.
+        window.whileReading = nil
+        window.whilePressing = { plume.cancel(quietly: false) }
+        await listen(plume, listener)
+        listener.hear("click sign in")
+        plume.end()
+        await settle(plume)
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertTrue(window.pressed.isEmpty, "stopped while pressing: nothing pressed")
         XCTAssertEqual(plume.state, .done("Stopped"))
     }
 }

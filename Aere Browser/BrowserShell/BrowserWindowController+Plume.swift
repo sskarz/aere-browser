@@ -58,29 +58,38 @@ extension BrowserWindowController: PlumeActing {
         return tab
     }
 
-    func plumeScroll(_ scroll: PlumeScroll) async -> Bool? {
-        guard let tab = plumeTab else { return nil }
+    func plumeScroll(_ scroll: PlumeScroll) async -> PlumeScrollResult {
+        guard let tab = plumeTab else { return .noPage }
         let answer = await tab.evaluateInAereWorld(PlumePageScript.scroll, arguments: ["dir": scroll.rawValue])
-        return PlumePageScript.object(answer)?["moved"] as? Bool
+        guard let object = PlumePageScript.object(answer) else { return .noPage }
+        if object["scrollable"] as? Bool == false { return .cannotScroll }
+        return object["moved"] as? Bool == true ? .moved : .alreadyThere
     }
 
     func plumePageItems() async -> PlumePageList? {
         guard let tab = plumeTab else { return nil }
-        return PlumePageScript.list(from: await tab.evaluateInAereWorld(PlumePageScript.items))
+        let answer = await tab.evaluateInAereWorld(PlumePageScript.items,
+                                                   arguments: ["gen": PlumePageScript.nextGeneration()])
+        return PlumePageScript.list(from: answer, tabID: tab.id)
     }
 
-    func plumePress(_ item: PlumePageItem, generation: Int) async -> PlumePressResult {
-        guard let tab = plumeTab, let webView = tab.webView, webView.window != nil else { return .failed }
+    func plumePress(_ item: PlumePageItem, in list: PlumePageList,
+                    stillWanted: @escaping () -> Bool) async -> PlumePressResult {
+        // Only the tab the list was read from, while it is still the one shown.
+        guard let tab = plumeTab, tab.id == list.tabID, let webView = tab.webView, webView.window != nil else { return .gone }
+        guard abs(webView.magnification - 1) < 0.001 else { return .magnified }
+        guard stillWanted() else { return .stopped }
         let answer = PlumePageScript.object(await tab.evaluateInAereWorld(PlumePageScript.locate,
-                                                                          arguments: ["gen": generation, "i": item.index]))
+                                                                          arguments: ["gen": list.generation, "i": item.index]))
         guard let answer else { return .failed }
-        guard answer["ok"] as? Bool == true else { return .gone }
-        if answer["clicked"] as? Bool == true { return .pressed }
+        guard answer["ok"] as? Bool == true else { return answer["why"] as? String == "covered" ? .covered : .gone }
         guard let x = (answer["x"] as? NSNumber)?.doubleValue, let y = (answer["y"] as? NSNumber)?.doubleValue else {
             return .failed
         }
-        // The person may have switched tabs while the page answered: the click goes only to the page it was meant for.
+        // Esc, a tab switch or a pinch while the page answered: nothing is clicked.
+        guard stillWanted() else { return .stopped }
         guard (selectedTab as? WebKitTab) === tab, tab.webView === webView, webView.window != nil else { return .gone }
+        guard abs(webView.magnification - 1) < 0.001 else { return .magnified }
         let point = CGPoint(x: x * webView.pageZoom, y: y * webView.pageZoom)
         guard webView.bounds.insetBy(dx: 1, dy: 1).contains(point) else { return .failed }
         PlumePageInput.click(at: point, in: webView)
