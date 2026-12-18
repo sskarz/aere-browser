@@ -155,6 +155,87 @@ enum AereMotion {
             static let pageAngle: CGFloat = -88
             static let perspective: CGFloat = 700
         }
+
+        /// (2026-12-17, Ink Pop, docs/features/toast-motion.md) Toasts and notices: they spring in from their page edge,
+        /// their mark draws itself, each kind has one small flourish, and they sink away (played on a ghost). The spring
+        /// settles in about 0.35 s, so like the Library drawer this is outside `all`/`cap`; nothing waits for it (the toast
+        /// takes clicks at once and its model state never waits). Times are seconds from the toast's appearance.
+        enum Toast {
+            // Common entrance: a spring on the transform (damping ratio, natural frequency in rad/s).
+            static let springDamping = 0.52
+            static let springOmega = 26.0
+            /// How long the entrance spring runs (it is still by then: under 0.5 pt from rest).
+            static let settle: TimeInterval = 0.45
+            static let entranceDistance: CGFloat = 18
+            static let entranceScale: CGFloat = 0.88
+            static let entranceFade: TimeInterval = 0.07
+            // The mark drawing itself.
+            static let markStart: TimeInterval = 0.10
+            static let markDraw: TimeInterval = 0.22
+            // Exit (on the ghost): sinks toward its edge, shrinks a little, fades.
+            static let exit: TimeInterval = 0.18
+            static let exitDistance: CGFloat = 8
+            static let exitScale: CGFloat = 0.93
+            // Shown again while visible.
+            static let pulse: TimeInterval = 0.16
+            static let pulseScale: CGFloat = 1.04
+            // Reduce Motion: fades only, marks already drawn.
+            static let reducedIn: TimeInterval = AereMotion.reducedMaximum
+            static let reducedOut: TimeInterval = Timing.toastFade
+            // Copied: a dashed copy of the card floats up.
+            static let copyGhostStart: TimeInterval = 0.06
+            static let copyGhost: TimeInterval = 0.42
+            static let copyGhostRise: CGFloat = 22
+            static let copyGhostGrow: CGFloat = 0.08
+            // Saved / Ready: ink ticks burst out of the tick.
+            static let burstStart: TimeInterval = 0.30
+            static let burst: TimeInterval = 0.42
+            // Problem: a head-shake, then the dot under the bar ("!").
+            static let shakeStart: TimeInterval = 0.10
+            static let shake: TimeInterval = 0.6
+            static let problemDotAt: TimeInterval = 0.36
+            // Info: the dot drops in, one ring ripples out.
+            static let infoDropStart: TimeInterval = 0.08
+            static let infoDrop: CGFloat = 14
+            static let infoRippleStart: TimeInterval = 0.24
+            static let infoRipple: TimeInterval = 0.45
+            // Ready: dots gather, a tick grows out of them, a sparkle.
+            static let readyGather: TimeInterval = 0.2
+            static let readyTickStart: TimeInterval = 0.2
+            static let readyTick: TimeInterval = 0.2
+            static let sparkleAt: TimeInterval = 0.36
+            static let sparkle: TimeInterval = 0.9
+            static let readyBurstAt: TimeInterval = 0.38
+            // Undo toasts.
+            static let strikeStart: TimeInterval = 0.15
+            static let strike: TimeInterval = 0.22
+            static let countRoll: TimeInterval = 0.18
+            static let unstrikeStart: TimeInterval = 0.04
+            static let unstrike: TimeInterval = 0.22
+            static let undoArrowStart: TimeInterval = 0.02
+            static let undoArrow: TimeInterval = 0.3
+            static let undoHopStart: TimeInterval = 0.08
+            static let undoHop: TimeInterval = 0.26
+            static let undoHopHeight: CGFloat = 6
+            static let undoExitStart: TimeInterval = 0.38
+            // Waiting (AI notice): three dots wave.
+            static let waveStart: TimeInterval = 0.2
+            static let waveHz = 1.3
+            static let waveHeight: CGFloat = 4
+            // Zoom.
+            static let zoomFrom: CGFloat = 0.72
+            static let zoomDamping = 0.45
+            static let zoomOmega = 28.0
+            static let zoomRoll: TimeInterval = 0.24
+            static let zoomFlickStart: TimeInterval = 0.08
+            static let zoomFlick: TimeInterval = 0.4
+            // Pop-up blocked.
+            static let glyphAt: TimeInterval = 0.25
+            static let slashStart: TimeInterval = 0.38
+            static let slash: TimeInterval = 0.14
+            static let nopeAt: TimeInterval = 0.55
+            static let nope: TimeInterval = 0.5
+        }
     }
 
     /// A cubic Bézier easing (CSS style: control points (x1, y1), (x2, y2) between (0, 0) and (1, 1)). Core

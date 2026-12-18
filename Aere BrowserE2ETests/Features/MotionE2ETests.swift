@@ -24,6 +24,7 @@ final class MotionE2ETests: AereE2ETestCase {
     /// Every static hook any part of this class sets. Called before and after each scenario and in tearDown.
     func resetMotionHooks() {
         AereMotion.finishAll()
+        ToastMotion.finishAll()
         AereMotion.durationOverride = nil
         AereMotion.holdsClock = false
         SpaceSlideController.animationOverride = nil

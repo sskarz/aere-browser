@@ -15,6 +15,7 @@
 //
 
 import AppKit
+import SwiftUI
 import Foundation
 
 @MainActor
@@ -87,10 +88,11 @@ enum URLCopier {
 
 // MARK: - The toast
 
-/// A small card with a hand-drawn tick: "Copied" and the address, at the top of the page. It fades out after
-/// `visibleDuration` (no animation under Reduce Motion or tests: it just goes). Its accessibility value is the
+/// A small card with a hand-drawn tick: "Copied" and the address, at the top of the page. It goes after
+/// `visibleDuration` (Ink Pop: at once; its exit plays on a ghost, docs/features/toast-motion.md). Its accessibility value is the
 /// message, so VoiceOver reads what was copied.
 final class CopiedToastView: TransientCardView {
+    override var hasInkPop: Bool { true }
     static let identifier = "aere.copiedToast"
 
     private let titleLabel = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .semibold)
@@ -101,6 +103,11 @@ final class CopiedToastView: TransientCardView {
     private(set) var shownCount = 0
     var visibleDuration: TimeInterval = 1.6
     static let fadeDuration: TimeInterval = AereMotion.Timing.toastFade
+
+    /// (Ink Pop) The marks: the red tick, or the amber "!" for "Nothing to copy".
+    private(set) lazy var tick = ink.stroke(.accent)
+    private(set) lazy var problemBar = ink.stroke(.warningText)
+    private(set) lazy var problemDot = ink.dot(.warningText, radius: ToastMarks.problemDotRadius)
 
     init() {
         super.init(identifier: Self.identifier, label: "Copied")
@@ -119,10 +126,12 @@ final class CopiedToastView: TransientCardView {
     static func show(_ title: String, detail: String, success: Bool = true, in host: NSView,
                      anchor: NSRect) -> CopiedToastView {
         let toast = host.subviews.compactMap { $0 as? CopiedToastView }.first ?? CopiedToastView()
+        // Shown again while it is still up: a pulse, not a second entrance.
+        let again = toast.motor.isShowing
         // On top of everything in the window (a Peek card, overlays), every time.
         toast.removeFromSuperview()
         host.addSubview(toast)
-        toast.present(title, detail: detail, success: success, anchor: anchor, flipped: host.isFlipped)
+        toast.present(title, detail: detail, success: success, anchor: anchor, flipped: host.isFlipped, again: again)
         return toast
     }
 
@@ -136,7 +145,7 @@ final class CopiedToastView: TransientCardView {
         return String(text.prefix(half)) + "…" + String(text.suffix(half))
     }
 
-    private func present(_ title: String, detail fullDetail: String, success: Bool, anchor: NSRect, flipped: Bool) {
+    private func present(_ title: String, detail fullDetail: String, success: Bool, anchor: NSRect, flipped: Bool, again: Bool) {
         let detail = Self.shortened(fullDetail)
         isSuccess = success
         titleLabel.stringValue = title
@@ -156,24 +165,58 @@ final class CopiedToastView: TransientCardView {
         needsLayout = true
         needsDisplay = true
         scheduleHide(after: visibleDuration) { [weak self] in self?.fadeOut() }
+        // (Ink Pop) Drops in from the top; the tick draws itself and a dashed copy of the card floats up. "Nothing to
+        // copy" shakes its head instead.
+        motor.show(again: again) { [weak self] show in
+            guard let self else { return }
+            typealias T = AereMotion.Timing.Toast
+            if success {
+                ToastMotion.draw(tick, delay: T.markStart, duration: T.markDraw)
+                if !show.again { floatCopy(dark: show.dark) }
+            } else {
+                ToastMarks.problemFlourish(motor, bar: problemBar, dot: problemDot, again: show.again)
+            }
+        }
     }
 
+    /// (Ink Pop) It goes at once, as under the test host before; the fade plays on a ghost.
     private func fadeOut() {
-        let instant = AereTheme.reduceMotion || AereLaunchOptions.current.isXCTestHost
-        guard !instant else {
-            isHidden = true
-            return
+        motor.leave { self.isHidden = true }
+    }
+
+    /// A dashed red outline of the card (a "copy") floats up, grows a little and fades.
+    private func floatCopy(dark: Bool) {
+        typealias T = AereMotion.Timing.Toast
+        let face = faceRect
+        let copy = ToastMotion.shapeLayer(stroke: AereTheme.Swatch.accent.cgColor(dark: dark), width: 1.5)
+        copy.lineDashPattern = [4, 3]
+        copy.bounds = CGRect(origin: .zero, size: face.size)
+        copy.position = CGPoint(x: face.midX, y: face.midY)
+        copy.path = ScribblePen.roughRoundedRect(copy.bounds, radius: AereTheme.compactCornerRadius,
+                                                 seed: AereTheme.seed(for: "copiedToast.copy"), outline: true).cgPath
+        copy.opacity = 0
+        var end = CATransform3DMakeTranslation(0, -T.copyGhostRise, 0)
+        end = CATransform3DScale(end, 1 + T.copyGhostGrow, 1 + T.copyGhostGrow, 1)
+        ToastMotion.add(ToastMotion.basic("transform", from: NSValue(caTransform3D: CATransform3DIdentity),
+                                          to: NSValue(caTransform3D: end), duration: T.copyGhost, timing: ToastMotion.easeOut),
+                        to: copy, key: "aere.toast.copyRise", delay: T.copyGhostStart)
+        ToastMotion.add(ToastMotion.basic("opacity", from: 0.75, to: 0, duration: T.copyGhost, timing: ToastMotion.linear),
+                        to: copy, key: "aere.toast.copyFade", delay: T.copyGhostStart, unseenUntilStart: true)
+        ToastMotion.addTemporary(copy, to: ink.root, lifetime: T.copyGhostStart + T.copyGhost)
+    }
+
+    override func layoutMarks() {
+        let face = faceRect
+        tick.isHidden = !isSuccess
+        problemBar.isHidden = isSuccess
+        problemDot.isHidden = isSuccess
+        if isSuccess {
+            tick.path = ToastMarks.tick(x: (11, 15, 22), midY: face.midY, seed: AereTheme.seed(for: "copiedToast.tick"))
+        } else {
+            let mark = ToastMarks.problem(x: 16, in: face, seed: AereTheme.seed(for: "copiedToast.problem"))
+            problemBar.path = mark.bar
+            problemDot.position = mark.dotCenter
         }
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = Self.fadeDuration
-            animator().alphaValue = 0
-        }, completionHandler: { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.alphaValue < 0.05 else { return }
-                self.isHidden = true
-                self.alphaValue = 1
-            }
-        })
     }
 
     override func layout() {
@@ -193,11 +236,9 @@ final class CopiedToastView: TransientCardView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let (ctx, face, dark) = drawCardFace(seed: Self.identifier) else { return }
-        // The tick is the toast's one accent (red, like the text cursor); a problem is amber.
-        ScribbleCardPainter.drawStatusMark(ctx, success: isSuccess, in: face, tickX: (11, 15, 22), problemX: 16,
-                                           seed: AereTheme.seed(for: isSuccess ? "copiedToast.tick" : "copiedToast.problem"),
-                                           color: (isSuccess ? AereTheme.Swatch.accent : AereTheme.Swatch.warningText).cgColor(dark: dark))
+        // The tick (the toast's one accent, red like the text cursor) or a problem's amber "!" are shape layers
+        // (`layoutMarks`), so they can draw themselves.
+        drawCardFace(seed: Self.identifier)
     }
 }
 

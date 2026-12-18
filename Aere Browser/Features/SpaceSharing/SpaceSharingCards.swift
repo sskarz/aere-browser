@@ -201,7 +201,15 @@ final class SharedSpaceOfferView: ScribbleDrawnView {
 
     static let height: CGFloat = 52
 
+    /// (Ink Pop) Drops in from the top of the page and sinks back (docs/features/toast-motion.md).
+    private(set) lazy var motor = ToastMotor(view: self, edge: .top, face: { view in
+        let off = AereTheme.compactShadowOffset
+        return NSRect(x: 1, y: 1, width: view.bounds.width - off - 2, height: view.bounds.height - off - 2)
+    })
+
     func show(_ message: String, file: URL) {
+        let again = motor.isShowing
+        let changed = fileURL != file || label.stringValue != message
         fileURL = file
         label.stringValue = message
         setAccessibilityValue(message)
@@ -209,12 +217,13 @@ final class SharedSpaceOfferView: ScribbleDrawnView {
         superview?.needsLayout = true
         needsLayout = true
         needsDisplay = true
+        if !again || changed { motor.show(again: again) }
     }
 
     func hide() {
         fileURL = nil
         guard !isHidden else { return }
-        isHidden = true
+        motor.leave { self.isHidden = true }
     }
 
     @objc private func addClicked() { onAdd?() }
@@ -237,6 +246,7 @@ final class SharedSpaceOfferView: ScribbleDrawnView {
                                  height: add.height)
         let height = label.fittingSize.height
         label.frame = NSRect(x: 16, y: (faceHeight - height) / 2, width: max(0, addButton.frame.minX - 24), height: height)
+        motor.layoutDidFinish()
     }
 
     override func draw(_ dirtyRect: NSRect) {
