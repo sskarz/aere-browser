@@ -1,0 +1,312 @@
+//
+//  PlumePage.swift
+//  Aere Browser
+//
+//  (Plume step 2, 2026-12-18) Pressing things on the page the person is looking at, by voice: "click sign in",
+//  "press the next button", "scroll down". Plume reads the page's visible buttons and links (`PlumePageScript.items`,
+//  run in Aere's own script world, main frame only), matches the spoken name against them without any model
+//  (`PlumePageMatcher`), and only when that isn't clear asks Apple's on-device model to pick one from a short list
+//  (`PlumePicker`). The press is a real click at the item's middle, like the person's own (a script click only when
+//  something covers it).
+//
+//  Plume's own reader, not the agent driver's: the agent driver only works in agent tabs, with its own grants; this
+//  is the person's tab and the person's own voice, so it does just what their hand would.
+//
+//  Rules:
+//    • Never types, never reads or touches password fields (the list has no text fields at all).
+//    • "Final" items are never pressed in this step (`PlumePageItem.isFinal`): buy / pay / send / delete / post …, and
+//      any submit button of a password form other than signing in. Plume says it's leaving that one to the person; step 3 asks first.
+//    • Items the page hides (aria-hidden, inert, disabled, zero size, invisible) are left out.
+//
+
+import AppKit
+import Foundation
+import WebKit
+
+/// One button or link on the page, as Plume read it.
+struct PlumePageItem: Equatable {
+    /// Its place in the page's list (the script keeps the element under this number).
+    var index: Int
+    /// What it's called (its label, text or title), at most 80 characters.
+    var name: String
+    /// "link", "button", "tab", "checkbox", "menuitem"…
+    var kind: String
+    /// On screen now.
+    var inView: Bool
+    /// A submit button of a form.
+    var submitsForm = false
+    /// In a form with a password field.
+    var inPasswordForm = false
+
+    /// Words that mean pressing it could be final (money, sending, deleting, posting, agreeing). Whole words.
+    static let finalWords: Set<String> = [
+        "buy", "purchase", "pay", "payment", "order", "checkout", "subscribe", "donate", "send", "submit", "post",
+        "publish", "tweet", "delete", "remove", "erase", "unsubscribe", "transfer", "confirm", "book", "reserve",
+        "agree", "accept", "approve", "merge", "deploy", "logout", "unfollow", "block", "report", "trash", "discard",
+        "reset",
+    ]
+
+    /// Pressing it could be final: never done without asking (step 3 asks; this step leaves it to the person).
+    /// "Sign in" and a plain "Cancel" are not final; "Sign out", "Log out", "Cancel order" are, and so is a form's
+    /// "Sign up" button (a "Sign up" link only opens the sign-up page) and any other button of a password form.
+    var isFinal: Bool {
+        let words = PlumePageMatcher.words(name)
+        let signsIn = (words.contains("sign") || words.contains("log")) && (words.contains("in") || words.contains("on"))
+            || ["login", "signin", "continue", "next"].contains(words.joined())
+        // A password form's own button: signing in is fine; changing a password or closing an account is not.
+        if submitsForm, inPasswordForm, !signsIn { return true }
+        if words.contains(where: { Self.finalWords.contains($0) }) { return true }
+        if words.contains("out"), words.contains("sign") || words.contains("log") { return true }
+        if words.contains("sign"), words.contains("up"), submitsForm { return true }
+        if words.first == "cancel", words.count > 1 { return true }
+        return false
+    }
+
+    /// One line for the model's list: "Sign in (button)".
+    var listLine: String { "\(name) (\(kind))" }
+}
+
+/// The page's items and the number of the read (a press names the read it came from; a newer read makes it stale).
+struct PlumePageList: Equatable {
+    var generation: Int
+    var items: [PlumePageItem]
+}
+
+/// What a press did.
+enum PlumePressResult: Equatable {
+    case pressed
+    /// The page changed since it was read (the item is gone).
+    case gone
+    case failed
+}
+
+/// "scroll down", "page up", "go to the top".
+enum PlumeScroll: String, Equatable {
+    case down, up, top, bottom
+
+    var doneLine: String {
+        switch self {
+        case .down: "Scrolled down"
+        case .up: "Scrolled up"
+        case .top: "At the top"
+        case .bottom: "At the bottom"
+        }
+    }
+}
+
+/// Matching a spoken name to the page's items, without a model.
+enum PlumePageMatcher {
+    /// How sure a match must be to press it without asking the model.
+    static let sureScore = 0.85
+    /// With no model, the best of several close matches is pressed only from this score up.
+    static let fallbackScore = 0.6
+    /// Below this an item isn't a candidate at all.
+    static let candidateScore = 0.34
+    /// How many items the model chooses from.
+    static let shortlistSize = 8
+    /// How many on-screen items the model sees when nothing matched by words.
+    static let fallbackSize = 30
+
+    enum Decision: Equatable {
+        /// One clear match.
+        case sure(PlumePageItem)
+        /// Several close ones (best first): the model picks.
+        case unsure([PlumePageItem])
+        /// Nothing matched by words: the model looks at the on-screen items (best guess for misheard words).
+        case none([PlumePageItem])
+    }
+
+    private static let dropped: Set<String> = ["the", "a", "an", "button", "link", "tab", "on", "that", "this", "says",
+                                               "called", "named", "one"]
+
+    /// Lower-case words, letters and digits only.
+    static func words(_ text: String) -> [String] {
+        let kept = text.lowercased().unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : " " }
+        return String(kept).split(separator: " ").map(String.init)
+    }
+
+    /// 0…1: how well `name` matches the spoken `target`.
+    static func score(target: String, name: String) -> Double {
+        let spoken = words(target).filter { !dropped.contains($0) }
+        let named = words(name)
+        guard !spoken.isEmpty, !named.isEmpty else { return 0 }
+        let spokenText = spoken.joined(separator: " ")
+        let namedText = named.joined(separator: " ")
+        if spokenText == namedText { return 1 }
+        // "sign in" in "Sign in to GitHub": whole words, the shorter the name the better.
+        if (" " + namedText + " ").contains(" " + spokenText + " ") {
+            return 0.9 - min(0.25, Double(named.count - spoken.count) * 0.03)
+        }
+        if (" " + spokenText + " ").contains(" " + namedText + " ") { return 0.7 }
+        let shared = Set(spoken).intersection(named).count
+        guard shared > 0 else { return 0 }
+        return 0.65 * Double(shared) / Double(Set(spoken).union(named).count)
+    }
+
+    static func decide(_ target: String, in items: [PlumePageItem]) -> Decision {
+        let ranked = items.map { item in
+            (item: item, score: score(target: target, name: item.name) + (item.inView ? 0.05 : 0))
+        }
+        .filter { $0.score >= candidateScore }
+        .sorted { $0.score > $1.score }
+        guard let best = ranked.first else {
+            return .none(Array(items.filter(\.inView).prefix(fallbackSize)))
+        }
+        let runnerUp = ranked.dropFirst().first?.score ?? 0
+        // Two items with the same name (two "Next" links) are one choice when only one is on screen.
+        if best.score >= sureScore, best.score - runnerUp >= 0.04 {
+            return .sure(best.item)
+        }
+        return .unsure(ranked.prefix(shortlistSize).map(\.item))
+    }
+}
+
+/// The scripts Plume runs in the page (Aere's script world, main frame).
+enum PlumePageScript {
+    /// The visible buttons and links, on-screen ones first; keeps the elements in `globalThis.__aerePlume` (Aere's
+    /// world only) under a new generation. Returns JSON `{gen, items: [{i, name, kind, inView, submits, secret}]}`.
+    static let items = #"""
+    const MAX = 300, SCAN = 4000;
+    const sel = 'a[href],button,input[type=button],input[type=submit],input[type=reset],input[type=image],' +
+      'input[type=checkbox],input[type=radio],summary,select,[role=button],[role=link],[role=tab],[role=menuitem],' +
+      '[role=menuitemcheckbox],[role=menuitemradio],[role=checkbox],[role=radio],[role=switch],[role=option],' +
+      '[role=treeitem]';
+    const vw = innerWidth, vh = innerHeight;
+    const clean = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const label = el => (el.labels && el.labels.length) ? clean(el.labels[0].innerText) : '';
+    function nameOf(el) {
+      const aria = clean(el.getAttribute('aria-label')); if (aria) return aria;
+      const by = el.getAttribute('aria-labelledby');
+      if (by) {
+        const t = clean(by.split(/\s+/).map(id => document.getElementById(id)).filter(Boolean)
+          .map(n => n.innerText || n.textContent).join(' '));
+        if (t) return t;
+      }
+      if (el.tagName === 'INPUT') {
+        if (el.type === 'checkbox' || el.type === 'radio') return label(el);
+        return clean(el.value) || clean(el.alt) || label(el);
+      }
+      if (el.tagName === 'SELECT') return label(el);
+      const text = clean(el.innerText); if (text) return text;
+      const title = clean(el.title); if (title) return title;
+      const img = el.querySelector('img[alt]'); if (img && clean(img.alt)) return clean(img.alt);
+      const svg = el.querySelector('svg title'); if (svg) return clean(svg.textContent);
+      return '';
+    }
+    function kindOf(el) {
+      const role = el.getAttribute('role');
+      if (role) return role.startsWith('menuitem') ? 'menuitem' : role;
+      if (el.tagName === 'A') return 'link';
+      if (el.tagName === 'SELECT') return 'menu';
+      if (el.tagName === 'INPUT' && (el.type === 'checkbox' || el.type === 'radio')) return el.type;
+      return 'button';
+    }
+    const found = [];
+    let scanned = 0;
+    for (const el of document.querySelectorAll(sel)) {
+      if (++scanned > SCAN) break;
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true' || el.closest('[aria-hidden="true"],[inert]')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) continue;
+      const cs = getComputedStyle(el);
+      if (cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) === 0) continue;
+      const name = nameOf(el);
+      if (!name) continue;
+      const inView = r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
+      const form = el.form || el.closest('form');
+      const submits = !!form && ((el.tagName === 'BUTTON' && el.type === 'submit') ||
+        (el.tagName === 'INPUT' && (el.type === 'submit' || el.type === 'image')));
+      const secret = !!form && !!form.querySelector('input[type=password]');
+      found.push({ el, name, kind: kindOf(el), inView, submits, secret });
+    }
+    const shown = found.filter(f => f.inView).concat(found.filter(f => !f.inView)).slice(0, MAX);
+    const gen = ((globalThis.__aerePlume && globalThis.__aerePlume.gen) || 0) + 1;
+    globalThis.__aerePlume = { gen, els: shown.map(f => new WeakRef(f.el)) };
+    return JSON.stringify({ gen, items: shown.map((f, i) => ({ i, name: f.name, kind: f.kind, inView: f.inView,
+      submits: f.submits, secret: f.secret })) });
+    """#
+
+    /// Brings item `args.i` of read `args.gen` into view and gives the point to click (CSS pixels in the viewport),
+    /// or clicks it by script when something else covers that point. JSON `{ok, x, y}` / `{ok, clicked}` /
+    /// `{ok:false, why}`.
+    static let locate = #"""
+    const P = globalThis.__aerePlume;
+    if (!P || P.gen !== args.gen) return JSON.stringify({ ok: false, why: 'stale' });
+    const ref = P.els[args.i], el = ref && ref.deref();
+    if (!el || !el.isConnected) return JSON.stringify({ ok: false, why: 'gone' });
+    el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return JSON.stringify({ ok: false, why: 'gone' });
+    const x = Math.max(1, Math.min(innerWidth - 2, r.left + r.width / 2));
+    const y = Math.max(1, Math.min(innerHeight - 2, r.top + r.height / 2));
+    const hit = document.elementFromPoint(x, y);
+    if (hit && (hit === el || el.contains(hit) || hit.contains(el))) return JSON.stringify({ ok: true, x, y });
+    el.click();
+    return JSON.stringify({ ok: true, clicked: true });
+    """#
+
+    /// Scrolls the page (or the scrolling box in the middle of it, like a web mail's list) by `args.dir`: down / up
+    /// (most of a screen), top / bottom. Smooth unless the person asked for less motion. JSON `{moved}`.
+    static let scroll = #"""
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const root = document.scrollingElement || document.documentElement;
+    function box(el) {
+      for (let n = el; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+        const s = getComputedStyle(n);
+        if (/(auto|scroll|overlay)/.test(s.overflowY) && n.scrollHeight > n.clientHeight + 4) return n;
+      }
+      return root;
+    }
+    let target = box(document.elementFromPoint(innerWidth / 2, innerHeight / 2) || document.body);
+    if (target !== root && root.scrollHeight > innerHeight + 4 && target.clientHeight < innerHeight / 3) target = root;
+    const before = target.scrollTop;
+    const page = (target === root ? innerHeight : target.clientHeight) * 0.85;
+    const max = Math.max(0, target.scrollHeight - target.clientHeight);
+    const wanted = { down: before + page, up: before - page, top: 0, bottom: max }[args.dir];
+    const top = Math.max(0, Math.min(max, wanted));
+    target.scrollTo({ top, behavior: reduce ? 'instant' : 'smooth' });
+    return JSON.stringify({ moved: Math.abs(top - before) > 1 });
+    """#
+
+    /// Decodes `items`' answer.
+    static func list(from answer: Any?) -> PlumePageList? {
+        guard let text = answer as? String, let data = text.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let generation = object["gen"] as? Int, let raw = object["items"] as? [[String: Any]] else { return nil }
+        let items = raw.compactMap { entry -> PlumePageItem? in
+            guard let index = entry["i"] as? Int, let name = entry["name"] as? String, !name.isEmpty else { return nil }
+            return PlumePageItem(index: index, name: name, kind: entry["kind"] as? String ?? "button",
+                                 inView: entry["inView"] as? Bool ?? false, submitsForm: entry["submits"] as? Bool ?? false,
+                                 inPasswordForm: entry["secret"] as? Bool ?? false)
+        }
+        return PlumePageList(generation: generation, items: items)
+    }
+
+    static func object(_ answer: Any?) -> [String: Any]? {
+        guard let text = answer as? String, let data = text.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+}
+
+@MainActor
+enum PlumePageInput {
+    /// A real click (move, press, release) at `point` in the web view's own (flipped) coordinates: the person's own
+    /// click, so it counts as theirs (it is: they asked for it).
+    static func click(at point: CGPoint, in webView: WKWebView) {
+        guard let window = webView.window else { return }
+        let location = webView.convert(point, to: nil)
+        let uptime = ProcessInfo.processInfo.systemUptime
+        if let moved = NSEvent.mouseEvent(with: .mouseMoved, location: location, modifierFlags: [], timestamp: uptime,
+                                          windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                          clickCount: 0, pressure: 0) {
+            webView.mouseMoved(with: moved)
+        }
+        for (type, offset) in [(NSEvent.EventType.leftMouseDown, 0.001), (.leftMouseUp, 0.05)] {
+            guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                                                 timestamp: uptime + offset, windowNumber: window.windowNumber,
+                                                 context: nil, eventNumber: 0, clickCount: 1,
+                                                 pressure: type == .leftMouseDown ? 1 : 0) else { continue }
+            if type == .leftMouseDown { webView.mouseDown(with: event) } else { webView.mouseUp(with: event) }
+        }
+    }
+}

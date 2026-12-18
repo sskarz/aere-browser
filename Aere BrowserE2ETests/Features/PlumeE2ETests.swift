@@ -75,4 +75,53 @@ final class PlumeE2ETests: AereE2ETestCase {
         XCTAssertTrue(browser.rootView.plume.isHidden)
         XCTAssertEqual(plume.state, .off)
     }
+
+    /// (Step 2) "click sign in" really clicks the page's button (a real click: the page's handler sees a trusted
+    /// event), a final item ("Buy now") is left alone, and "scroll down" scrolls.
+    func testPlumePressesAButtonAndScrollsTheShownPage() async throws {
+        fixtureServer.registerRoute("/plume/page") { _ in
+            .html("""
+            <!doctype html><html><head><title>Plume page</title></head>
+            <body style="height: 4000px; margin: 40px">
+            <button id="signin" onclick="document.title = event.isTrusted ? 'signed in (real click)' : 'signed in (script)'">Sign in</button>
+            <button id="buy" onclick="document.title = 'bought'">Buy now</button>
+            <a href="#pricing">Pricing</a>
+            </body></html>
+            """)
+        }
+        let browser = try browser
+        let tab = try await openTabAndWait(fixtureURL("/plume/page"))
+        let webView = try webView(of: tab)
+        let plume = browser.plume
+        let listener = try XCTUnwrap(plume.listener as? PlumeScriptedListener)
+        plume.voiceOverIsOn = { false }
+        plume.resultLinger = 60
+        plume.picker = { _, _ in .noAnswer }  // never the model under tests
+        AereSettings.shared.setAIEnabled(true)
+        AereSettings.shared.setAIFeature(.voiceControl, true)
+
+        func say(_ words: String) async {
+            plume.begin()
+            _ = await waitUntil { listener.isListening }
+            listener.hear(words)
+            plume.end()
+            _ = await waitUntil(timeout: 5) { !plume.state.isBusy }
+        }
+
+        await say("click the sign in button")
+        XCTAssertEqual(plume.state, .done("Pressed “Sign in”"))
+        let pressed = await waitUntil { tab.state.title == "signed in (real click)" }
+        XCTAssertTrue(pressed, "a real click reached the page's button, got title \(tab.state.title)")
+
+        await say("press buy now")
+        guard case .confused = plume.state else { return XCTFail("a final item is left to the person, got \(plume.state)") }
+        XCTAssertNotEqual(tab.state.title, "bought")
+
+        await say("scroll down")
+        XCTAssertEqual(plume.state, .done("Scrolled down"))
+        let scrolled = await waitUntilAsync {
+            ((try? await self.evaluateJavaScript("window.scrollY", in: webView)) as? NSNumber)?.doubleValue ?? 0 > 100
+        }
+        XCTAssertTrue(scrolled, "the page scrolled")
+    }
 }

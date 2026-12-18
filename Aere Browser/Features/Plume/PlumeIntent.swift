@@ -16,6 +16,8 @@
 //    • "switch to X" / "go to X" / "open X" pick a Space whose name is X first, then a site.
 //    • A site: "github dot com" → github.com; a typed-looking address as is; a well-known site's spoken name
 //      (`knownSites`: gmail, youtube, github…); anything else is searched, never guessed ("go to sleep" searches).
+//    • "scroll down / up", "go to the top / bottom" scroll the page; "click / press / tap / select X" and "open the X
+//      link" press the item named X on the page (PlumePage.swift finds it; nothing is guessed here).
 //    • Anything else is `.unknown`, which the controller says plainly ("I didn't catch a command") and never guesses.
 //
 
@@ -30,6 +32,10 @@ enum PlumeIntent: Equatable {
     case open(URL)
     /// Search the web for these words in a new tab.
     case search(String)
+    /// Scroll the page.
+    case scroll(PlumeScroll)
+    /// Press the button or link with this name on the page (the spoken name, cleaned).
+    case press(String)
     /// Nothing Plume knows how to do (the words, cleaned).
     case unknown(String)
 
@@ -40,6 +46,8 @@ enum PlumeIntent: Equatable {
         case .switchSpace(_, let name): "Switched to \(name)"
         case .open(let url): "Opening \(url.host() ?? url.absoluteString)"
         case .search(let words): "Searching for \(words)"
+        case .scroll(let scroll): scroll.doneLine
+        case .press(let name): "Pressed “\(name)”"
         case .unknown: "I didn't catch a command"
         }
     }
@@ -51,6 +59,8 @@ enum PlumeIntent: Equatable {
         case .switchSpace: "space"
         case .open: "open"
         case .search: "search"
+        case .scroll(let scroll): "scroll.\(scroll.rawValue)"
+        case .press: "press"
         case .unknown: "unknown"
         }
     }
@@ -93,6 +103,19 @@ enum PlumeIntentParser {
         (["agent", "open agent", "agent pane", "show agent", "open agent pane"], .toggleAgentPane),
         (["recent tabs", "show recent tabs"], .recentTabs),
     ]
+
+    /// Spoken sentences for scrolling, after `normalize` and dropping the filler words.
+    static let scrollPhrases: [(words: [String], scroll: PlumeScroll)] = [
+        (["scroll down", "scroll", "page down", "down", "go down", "scroll down page", "keep scrolling", "more"], .down),
+        (["scroll up", "page up", "up", "go up", "scroll back up"], .up),
+        (["scroll to top", "go to top", "top", "back to top", "top of page", "go to top of page", "scroll to top of page"], .top),
+        (["scroll to bottom", "go to bottom", "bottom", "bottom of page", "go to bottom of page", "scroll to bottom of page",
+          "scroll all way down", "all way down"], .bottom),
+    ]
+
+    /// Openers of "press X": "click on the sign in button", "tap next", "follow the pricing link".
+    static let pressLeads: [[String]] = [["click", "on"], ["click"], ["press", "on"], ["press"], ["tap", "on"], ["tap"],
+                                         ["hit"], ["select"], ["choose"], ["pick"], ["follow"]]
 
     private static let fillers: Set<String> = ["the", "a", "an", "this", "that", "my", "current", "page's"]
     private static let openers = ["hey plume", "plume", "okay", "ok", "please", "could you", "can you", "would you",
@@ -140,12 +163,27 @@ enum PlumeIntentParser {
     static func parse(_ text: String, spaces: [(id: UUID, name: String)] = []) -> PlumeIntent {
         let normalized = normalize(text)
         guard !normalized.isEmpty else { return .unknown("") }
-        let core = core(normalized)
-        for entry in phrases where entry.words.contains(core) {
+        let sentence = Self.core(normalized)
+        for entry in phrases where entry.words.contains(sentence) {
             return .command(entry.shortcut)
         }
-        if let n = tabNumber(core) { return .command(.selectTab(n)) }
+        if let n = tabNumber(sentence) { return .command(.selectTab(n)) }
+        for entry in scrollPhrases where entry.words.contains(sentence) {
+            return .scroll(entry.scroll)
+        }
         let words = normalized.split(separator: " ").map(String.init)
+        // "click sign in", "press the next button", "tap on pricing"
+        for lead in pressLeads where words.count > lead.count && Array(words.prefix(lead.count)) == lead {
+            guard let name = pressTarget(Array(words.dropFirst(lead.count))) else { break }
+            // "hit refresh", "click back": Aere's own command when the name is one.
+            if let entry = phrases.first(where: { $0.words.contains(Self.core(name)) }) { return .command(entry.shortcut) }
+            return .press(name)
+        }
+        // "open the pricing link" is a press, not a site.
+        if words.first == "open", words.last == "link", words.count > 2,
+           let name = pressTarget(Array(words.dropFirst().dropLast())) {
+            return .press(name)
+        }
         // "search for X", "search X", "google X", "look up X"
         for lead in [["search", "for"], ["search", "the", "web", "for"], ["search"], ["google"], ["look", "up"]]
         where words.count > lead.count && Array(words.prefix(lead.count)) == lead {
@@ -170,11 +208,23 @@ enum PlumeIntentParser {
         return .unknown(normalized)
     }
 
+    /// The name in "the sign in button": without "the" / "a" in front and "button" / "link" at the end.
+    static func pressTarget(_ words: [String]) -> String? {
+        var target = words
+        while let first = target.first, ["the", "a", "an", "on", "that", "this"].contains(first) { target.removeFirst() }
+        while let last = target.last, ["button", "link", "option", "box", "checkbox"].contains(last), target.count > 1 {
+            target.removeLast()
+        }
+        let name = target.joined(separator: " ")
+        return name.isEmpty ? nil : name
+    }
+
     /// "tab 3", "go to tab three", "third tab" ("last tab" is a phrase above; tab 9 is the last tab, like ⌘9).
     static func tabNumber(_ core: String) -> Int? {
         var words = core.split(separator: " ").map(String.init)
         if words.first == "go", words.dropFirst().first == "to" { words.removeFirst(2) }
         if words.first == "switch", words.dropFirst().first == "to" { words.removeFirst(2) }
+        if words.first == "select" { words.removeFirst() }
         func number(_ word: String) -> Int? { Int(word) ?? numberWords[word] }
         if words.count == 2, words[0] == "tab", let n = number(words[1]), (1...9).contains(n) { return n }
         if words.count == 2, words[1] == "tab", let n = number(words[0]), (1...9).contains(n) { return n }

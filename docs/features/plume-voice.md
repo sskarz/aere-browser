@@ -5,9 +5,9 @@ let go. It is experimental, off by default, and only on while **Settings ▸ AI 
 **Plume voice control** are both on. It never runs in private windows.
 
 Background and the plan it follows: the OpenDive study (owner picked "Browser first, Apple models" on 2026-12-18).
-Step 1 (this change) handles Aere's own commands, Spaces, sites and searches without any model. Step 2 adds acting on
-page elements (the agent driver's page list, Apple's on-device model picking one item). Step 3 adds ask-first rules
-for final actions and handing open-ended asks to the person's own agent.
+Step 1 handles Aere's own commands, Spaces, sites and searches without any model. Step 2 presses buttons and links
+on the shown page and scrolls it; Apple's on-device model picks an item only when the words don't settle it. Step 3
+(next) adds ask-first rules for final actions and handing open-ended asks to the person's own agent.
 
 ## How a turn goes
 
@@ -41,7 +41,34 @@ for final actions and handing open-ended asks to the person's own agent.
   never guessed as a .com ("go to sleep" searches).
 - "new tab" opens the tab itself (⌘T opens the Command Bar to type into, which a spoken command doesn't need).
 - "search for X", "google X", "look up X": a web search with the person's search engine.
+- "scroll down / up", "page down", "go to the top / bottom": scrolls the page, or the scrolling box in the middle of
+  it (a web mail's list). Smooth unless the person asked for less motion.
+- "click / press / tap / hit / select / choose / follow X", "open the X link": presses the item named X on the shown
+  page (below). "hit refresh" or "click back" is Aere's own command when X is one.
 - Polite words are dropped ("could you … for me, please"). Anything else is `confused`, never a guess.
+
+## Pressing things on the page (step 2, `PlumePage.swift`, `PlumePicker.swift`)
+
+1. Plume reads the shown tab's visible buttons, links, tabs, checkboxes and menu items (`PlumePageScript.items`, in
+   Aere's own script world, main frame only; at most 300, on-screen first). Names come from the label, text, title
+   or image alt text. Hidden, disabled, `aria-hidden` and `inert` items are left out. Text fields are never listed,
+   so Plume never types and never touches a password.
+2. `PlumePageMatcher` matches the spoken name by words, no model: exact name, then the name containing the words
+   (shorter names first), then partial overlap; on-screen items win ties. One clear match is pressed.
+3. Several close matches: Apple's on-device model picks from up to 8 (`AITask.plumePick`, a guided number, page names
+   in a data block, 6 s limit). No words match at all ("log in" for "Sign in", a misheard word): the model looks at
+   up to 30 on-screen items. With no model answer, the best close match is pressed only when it is a fair one
+   (score ≥ 0.6); otherwise Plume says it couldn't find it.
+4. Items that could be final are never pressed in this step (`PlumePageItem.isFinal`): buy, pay, order, send, post,
+   delete, remove, unsubscribe, confirm, agree, accept, sign out, "Cancel order"…, a form's "Sign up" button, and any
+   button of a password form other than signing in. Plume says it's leaving that one to the person.
+5. The press is a real click at the item's middle (after scrolling it into view), delivered to the web view like the
+   person's own click, so the page sees a trusted event. If something covers that point, a script click instead.
+   The click goes only to the tab it was read from; if the page changed meanwhile, Plume says so and presses nothing.
+
+Plume uses its own small reader, not the agent driver: the agent driver works only in agent tabs, with its own
+grants; this is the person's own tab and their own voice. While Plume looks it is still `thinking`, so Esc stops it
+before anything is pressed.
 
 ## Listening (`PlumeListener.swift`)
 
@@ -67,13 +94,18 @@ The microphone prompt's text (`NSMicrophoneUsageDescription`) now also names Plu
 - `Features/Plume/PlumeIntent.swift`: the parser.
 - `Features/Plume/PlumeListener.swift`: real and scripted listeners.
 - `Features/Plume/PlumeController.swift`: one per window; states, ⌃⌥ / Esc, acting through `PlumeActing`.
+- `Features/Plume/PlumePage.swift`: page items, the word matcher, the final-item rule, the page scripts, the click.
+- `Features/Plume/PlumePicker.swift`: the on-device model's pick.
 - `Features/Plume/PlumeView.swift`: the mascot (Core Animation shape layers) and bubble.
 - `BrowserShell/BrowserWindowController+Plume.swift`: the window's `PlumeActing`; `BrowserWindow.plumeEventHandler`
   sees flags changes and key-downs first.
 
 ## Tests
 
-- `PlumeUnitTests`: parser cases, the switch rules, a turn's states, Esc, ⌃⌥ hold and shortcuts, a microphone failure.
+- `PlumeUnitTests`: parser cases, the switch rules, a turn's states, Esc, ⌃⌥ hold and shortcuts, a microphone failure;
+  step 2: scroll and press sentences, word matching, final items, pressing / scrolling / no page, when the model is
+  asked, Esc while reading the page.
 - `PlumeE2ETests`: the mascot follows the switch in a real window; ⌃⌥ and Esc through `BrowserWindow.sendEvent`; a
-  spoken "open a new tab" opens a tab.
+  spoken "open a new tab" opens a tab; "click the sign in button" really clicks a fixture page's button (trusted
+  event), "press buy now" is left alone, "scroll down" scrolls.
 - Real path: not yet run on the real recognizer and microphone (play-test on the Mac mini owed). Fakes only so far.

@@ -14,7 +14,11 @@
 //  ⌃⌥ shortcut, not talking: listening ends quietly and the key goes on as usual.
 //
 //  Plume acts only through things the person could do themselves: `BrowserShortcut`s (the same path as their keys),
-//  switching Space, opening a tab. Nothing final happens in step 1 (closing a tab is undone with ⇧⌘T).
+//  switching Space, opening a tab, scrolling, and (step 2) a real click on a button or link of the shown page, found
+//  by name (PlumePage.swift; Apple's on-device model picks only when the words don't settle it, PlumePicker.swift).
+//  Nothing final happens: closing a tab is undone with ⇧⌘T, and items that could be final (buy, send, delete…) are
+//  left to the person (step 3 will ask first). While Plume looks for an item it is still "thinking", so Esc stops it
+//  before anything is pressed.
 //
 
 import AppKit
@@ -29,6 +33,12 @@ protocol PlumeActing: AnyObject {
     func plumeSwitchSpace(_ id: UUID)
     func plumeOpen(_ url: URL)
     func plumeShow(_ state: PlumeState)
+    /// Scrolls the shown page: true when it moved, false when it was already there, nil when there's no page.
+    func plumeScroll(_ scroll: PlumeScroll) async -> Bool?
+    /// The shown page's buttons and links, nil when there's no page to read.
+    func plumePageItems() async -> PlumePageList?
+    /// Presses `item` of read `generation` like a click of the person's own.
+    func plumePress(_ item: PlumePageItem, generation: Int) async -> PlumePressResult
 }
 
 /// What Plume is doing; the mascot draws it and its accessibility value is `code`.
@@ -94,7 +104,14 @@ final class PlumeController {
     private var finalTimer: DispatchWorkItem?
     private var restTimer: DispatchWorkItem?
     private var startTask: Task<Void, Never>?
+    private var pageTask: Task<Void, Never>?
     private var turnID = 0
+    /// The last item Plume pressed (tests, the play-test log).
+    private(set) var lastPressed: PlumePageItem?
+    /// Picks the item the words mean when they don't settle it (Apple's on-device model; tests replace it).
+    var picker: (String, [PlumePageItem]) async -> PlumePick = { target, items in
+        await PlumePicker.pick(target, from: items)
+    }
 
     private var settingsObserver: NSObjectProtocol?
 
@@ -237,6 +254,8 @@ final class PlumeController {
         heldSince = nil
         startTask?.cancel()
         startTask = nil
+        pageTask?.cancel()
+        pageTask = nil
         finalTimer?.cancel()
         finalTimer = nil
         listener.cancel()
@@ -293,9 +312,76 @@ final class PlumeController {
             }
             owner.plumeOpen(url)
             finishTurn(.done(intent.doneLine))
+        case .scroll(let scroll):
+            onPage { owner in
+                switch await owner.plumeScroll(scroll) {
+                case true?: return PlumeState.done(scroll.doneLine)
+                case false?: return PlumeState.done(scroll == .down || scroll == .bottom ? "Already at the bottom" : "Already at the top")
+                case nil: return PlumeState.confused("There's no page to scroll")
+                }
+            }
+        case .press(let name):
+            set(.thinking("Looking for “\(Self.short(name))”"))
+            let mine = turnID
+            onPage { [weak self] owner in await self?.press(name, owner: owner, turn: mine) }
         case .unknown:
             finishTurn(.confused("I didn't catch a command in “\(trimmed)”"))
         }
+    }
+
+    // MARK: The page
+
+    /// Runs page work (still "thinking", so Esc stops it), then shows its result unless the turn was stopped.
+    private func onPage(_ work: @escaping @MainActor (PlumeActing) async -> PlumeState?) {
+        guard let owner else { return }
+        let mine = turnID
+        pageTask = Task { @MainActor [weak self] in
+            let result = await work(owner)
+            guard let self, mine == self.turnID, !Task.isCancelled else { return }
+            self.pageTask = nil
+            self.finishTurn(result ?? .confused("I couldn't do that here"))
+        }
+    }
+
+    /// Finds the item `name` names on the page and presses it. Nil when the turn was stopped meanwhile.
+    private func press(_ name: String, owner: PlumeActing, turn mine: Int) async -> PlumeState? {
+        guard let list = await owner.plumePageItems() else { return .confused("I can't read this page") }
+        guard mine == turnID else { return nil }
+        var chosen: PlumePageItem?
+        switch PlumePageMatcher.decide(name, in: list.items) {
+        case .sure(let item):
+            chosen = item
+        case .unsure(let shortlist):
+            switch await picker(name, shortlist) {
+            case .item(let item): chosen = item
+            case .noneFits: chosen = nil
+            case .noAnswer:
+                // No model: the best word match, when it is a fair one.
+                chosen = shortlist.first.flatMap {
+                    PlumePageMatcher.score(target: name, name: $0.name) >= PlumePageMatcher.fallbackScore ? $0 : nil
+                }
+            }
+        case .none(let onScreen):
+            // Misheard or other words ("log in" for "Sign in"): only the model can tell.
+            if !onScreen.isEmpty, case .item(let item) = await picker(name, onScreen) { chosen = item }
+        }
+        guard mine == turnID else { return nil }
+        guard let item = chosen else { return .confused("I couldn't find “\(Self.short(name))” on this page") }
+        if item.isFinal { return .confused("“\(Self.short(item.name))” could be final, so I'll leave that one to you") }
+        switch await owner.plumePress(item, generation: list.generation) {
+        case .pressed:
+            lastPressed = item
+            return .done("Pressed “\(Self.short(item.name))”")
+        case .gone:
+            return .confused("The page changed before I could press “\(Self.short(item.name))”")
+        case .failed:
+            return .confused("I couldn't press “\(Self.short(item.name))”")
+        }
+    }
+
+    /// At most 40 characters, for the bubble.
+    static func short(_ text: String) -> String {
+        text.count > 40 ? String(text.prefix(39)) + "…" : text
     }
 
     private func finishTurn(_ result: PlumeState) {

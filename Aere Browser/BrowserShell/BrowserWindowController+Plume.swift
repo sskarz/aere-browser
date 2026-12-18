@@ -3,11 +3,13 @@
 //  Aere Browser
 //
 //  (Plume, 2026-12-18) What Plume does in this window: the same paths as the person's own keys and clicks
-//  (`perform(_:)` for Aere's commands, `switchToSpace`, `openTab`). See PlumeController.swift.
+//  (`perform(_:)` for Aere's commands, `switchToSpace`, `openTab`), and on the shown page a scroll or a real click
+//  (PlumePage.swift). See PlumeController.swift.
 //
 
 import AppKit
 import Foundation
+import WebKit
 
 extension BrowserWindowController: PlumeActing {
     /// Wires Plume into this window: ⌃⌥ and Esc from the window, a click on the mascot, the Settings switch.
@@ -46,5 +48,42 @@ extension BrowserWindowController: PlumeActing {
 
     func plumeShow(_ state: PlumeState) {
         rootView.plume.show(state)
+    }
+
+    // MARK: The shown page (step 2)
+
+    /// The web page the person is looking at, when it has loaded.
+    private var plumeTab: WebKitTab? {
+        guard let tab = selectedTab as? WebKitTab, !tab.isClosed, tab.isLoaded, tab.state.url != nil else { return nil }
+        return tab
+    }
+
+    func plumeScroll(_ scroll: PlumeScroll) async -> Bool? {
+        guard let tab = plumeTab else { return nil }
+        let answer = await tab.evaluateInAereWorld(PlumePageScript.scroll, arguments: ["dir": scroll.rawValue])
+        return PlumePageScript.object(answer)?["moved"] as? Bool
+    }
+
+    func plumePageItems() async -> PlumePageList? {
+        guard let tab = plumeTab else { return nil }
+        return PlumePageScript.list(from: await tab.evaluateInAereWorld(PlumePageScript.items))
+    }
+
+    func plumePress(_ item: PlumePageItem, generation: Int) async -> PlumePressResult {
+        guard let tab = plumeTab, let webView = tab.webView, webView.window != nil else { return .failed }
+        let answer = PlumePageScript.object(await tab.evaluateInAereWorld(PlumePageScript.locate,
+                                                                          arguments: ["gen": generation, "i": item.index]))
+        guard let answer else { return .failed }
+        guard answer["ok"] as? Bool == true else { return .gone }
+        if answer["clicked"] as? Bool == true { return .pressed }
+        guard let x = (answer["x"] as? NSNumber)?.doubleValue, let y = (answer["y"] as? NSNumber)?.doubleValue else {
+            return .failed
+        }
+        // The person may have switched tabs while the page answered: the click goes only to the page it was meant for.
+        guard (selectedTab as? WebKitTab) === tab, tab.webView === webView, webView.window != nil else { return .gone }
+        let point = CGPoint(x: x * webView.pageZoom, y: y * webView.pageZoom)
+        guard webView.bounds.insetBy(dx: 1, dy: 1).contains(point) else { return .failed }
+        PlumePageInput.click(at: point, in: webView)
+        return .pressed
     }
 }
