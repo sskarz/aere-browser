@@ -754,7 +754,10 @@ final class AgentPaneChat {
         case .idle, .starting, .waiting, .running: break
         }
         guard personQueue.count < AgentPaneMessageQueue.maxItems else { return false }
-        let files = attachments.takePending()
+        // (PR 182) Pasted text chips join the queued message's words now, so a steer carries them too.
+        let inlined = AgentPastedText.inline(text, files: attachments.takePending())
+        let text = inlined.text
+        let files = inlined.files
         // Before the agent started, or while the message waits for a slot, nothing runs to steer: after the turn.
         let way: AgentPaneQueueDelivery = phase == .running && canSteer ? delivery : (phase == .running ? .afterTurn : delivery)
         personQueue.add(text, files: files, context: context, contextNames: contextNames, delivery: way)
@@ -1012,9 +1015,10 @@ final class AgentPaneChat {
     func sendFromPerson(_ text: String, context: [AgentChatContent], contextNames: String?) -> Bool {
         holdQueueForNextMessage = false
         guard !personQueue.isEmpty else { return send(text, context: context, contextNames: contextNames) }
-        let files = attachments.takePending()
-        guard personQueue.add(text, files: files, context: context, contextNames: contextNames, delivery: .afterTurn) != nil else {
-            attachments.putBack(files)
+        let pending = attachments.takePending()
+        let inlined = AgentPastedText.inline(text, files: pending)
+        guard personQueue.add(inlined.text, files: inlined.files, context: context, contextNames: contextNames, delivery: .afterTurn) != nil else {
+            attachments.putBack(pending)
             return false
         }
         sendPersonQueue()
@@ -1977,7 +1981,15 @@ final class AgentPaneChat {
         guard phase == .ready && client != nil || phase == .resting else { return false }
         hasUnseenFinish = false
         let isForwarded = from == Self.forwardedSource
-        let files = isForwarded ? forward?.files ?? [] : (takesFiles ? attachments.takePending() : []) + queuedFiles
+        // (2026-12-17) Pasted text chips go into the message's own text, after what the person typed, like Claude
+        // Code's `[Pasted text #1]`: every harness gets the words, and the chat shows the message folded. Also those of a
+        // queued message (`queuedFiles`).
+        // (PR 182 review) Only the person's own message takes what waits in their chat box: a note from Aere or another
+        // agent (`deliver`) never carries off their files or pasted text.
+        let taken = (takesFiles && Self.isThePersons(from) ? attachments.takePending() : []) + queuedFiles
+        let inlined = AgentPastedText.inline(text, files: isForwarded ? forward?.files ?? [] : taken)
+        let text = inlined.text
+        let files = inlined.files
         self.onSettled = onSettled
         // (PR agent commands) A housekeeping command the person typed ("/compact") is for the agent, not about the work: it
         // names nothing and reopens nothing. (Review) A command with work in it ("/review the login page") does both, as

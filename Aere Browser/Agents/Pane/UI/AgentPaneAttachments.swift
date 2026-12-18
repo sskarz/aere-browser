@@ -25,8 +25,12 @@ struct AgentPaneAttachment: Identifiable, Equatable {
     var byteCount: Int
     var fileURL: URL
     var thumbnail: NSImage?
+    /// (2026-12-17) Long text the person pasted (its line count): a "Pasted text · 42 lines" chip in the composer. Its
+    /// words go into the message itself when it is sent (`AgentPastedText.inline`), not as a file.
+    var pastedLines: Int? = nil
 
     var isImage: Bool { mimeType.hasPrefix("image/") }
+    var isPastedText: Bool { pastedLines != nil }
 
     static func == (a: AgentPaneAttachment, b: AgentPaneAttachment) -> Bool {
         a.id == b.id && a.name == b.name && a.fileURL == b.fileURL && a.byteCount == b.byteCount
@@ -54,6 +58,14 @@ struct AgentPaneAttachment: Identifiable, Equatable {
 
     /// A short size for people ("240 KB").
     var sizeText: String { ByteCountFormatter.string(fromByteCount: Int64(byteCount), countStyle: .file) }
+
+    /// The chip's two lines: "Pasted text" / "42 lines" for pasted text, else the name / "PNG · 240 KB".
+    /// Pasted texts are told apart like Claude Code's #1, #2: "Pasted text", "Pasted text 2" (their file names).
+    var chipTitle: String { isPastedText ? (name as NSString).deletingPathExtension : name }
+    var chipDetail: String {
+        guard let pastedLines else { return "\(kindText) · \(sizeText)" }
+        return pastedLines == 1 ? "1 line · \(sizeText)" : "\(pastedLines) lines · \(sizeText)"
+    }
 
     /// The kind for people ("PNG", "PDF", "Swift").
     var kindText: String {
@@ -163,16 +175,23 @@ final class AgentPaneAttachmentStore {
         return try add(data: data, name: name, mimeType: Self.mimeType(forName: name))
     }
 
+    /// (2026-12-17) Long pasted text (`AgentPastedText.folds`): kept as a text file in the chat's folder, shown as a
+    /// "Pasted text" chip.
+    @discardableResult
+    func addPastedText(_ text: String) throws -> AgentPaneAttachment {
+        try add(data: Data(text.utf8), name: "Pasted text.txt", mimeType: "text/plain", pastedLines: AgentPastedText.lineCount(text))
+    }
+
     /// Writes bytes Aere has (a pasted image, a page screenshot).
     @discardableResult
-    func add(data: Data, name: String, mimeType: String) throws -> AgentPaneAttachment {
+    func add(data: Data, name: String, mimeType: String, pastedLines: Int? = nil) throws -> AgentPaneAttachment {
         guard pending.count < Self.maxFiles else { throw Refusal.tooMany }
         guard data.count <= Self.maxFileBytes else { throw Refusal.tooBig(name) }
         let url = try freeURL(for: name)
         try data.write(to: url, options: [.withoutOverwriting])
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         var attachment = AgentPaneAttachment(id: UUID(), name: url.lastPathComponent, mimeType: mimeType, byteCount: data.count,
-                                             fileURL: url, thumbnail: nil)
+                                             fileURL: url, thumbnail: nil, pastedLines: pastedLines)
         if attachment.isImage, let image = NSImage(data: data) { attachment.thumbnail = Self.thumbnail(image) }
         pending.append(attachment)
         return attachment
@@ -290,8 +309,101 @@ final class AgentPaneAttachmentStore {
            let png = rep.representation(using: .png, properties: [:]) {
             return ([], [(png, "png")])
         }
+        // (2026-12-17) Any other picture AppKit reads (a JPEG or HEIC copied from another app).
+        if NSImage.canInit(with: pasteboard), let image = NSImage(pasteboard: pasteboard), let tiff = image.tiffRepresentation,
+           let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
+            return ([], [(png, "png")])
+        }
         return ([], [])
     }
 
     static let pasteboardTypes: [NSPasteboard.PasteboardType] = [.fileURL, .png, .tiff]
+}
+
+/// (2026-12-17, Sanskar: "something long like this terminal output should be truncated in the message like how Claude
+/// Code handles it") Long pasted text folds into a "Pasted text · 42 lines" chip instead of filling the chat box, like
+/// Claude Code's `[Pasted text #1 +42 lines]`, and a long message shows folded in the chat (`AgentPaneUserRow`). The
+/// agent still gets every word: when the message goes, each pasted text joins the message's own text.
+enum AgentPastedText {
+    /// Claude Code folds a paste over 800 characters; Aere also folds one of more than 10 lines.
+    static let foldCharacters = 800
+    static let foldLines = 10
+    /// Pasted text bigger than this goes as a file the agent reads (the attachment limits), not in the message.
+    static let maxInlineBytes = AgentChatAttachment.maxInlineTextBytes
+
+    /// Lines in `text` (newline bytes, so a multi-megabyte paste is one quick pass; a last newline isn't a line).
+    static func lineCount(_ text: String) -> Int {
+        var count = 0
+        var sawText = false
+        var pendingBreaks = 0
+        for byte in text.utf8 {
+            if byte == 0x0A {
+                pendingBreaks += 1
+            } else if byte != 0x0D {
+                if !sawText { sawText = true; count = 1; pendingBreaks = 0 }
+                count += pendingBreaks
+                pendingBreaks = 0
+            }
+        }
+        return count
+    }
+
+    /// Whether pasting `text` into a box that holds `current` folds it into a chip. A slash command pasted into an
+    /// empty box stays text (Claude Code folding one made it a plain message), and so do blanks.
+    static func folds(_ text: String, into current: String) -> Bool {
+        let lines = lineCount(text)
+        guard text.utf8.count > foldCharacters || lines > foldLines else { return false }
+        // (Bytes first: cheap.) A short paste of many-byte characters isn't long.
+        guard text.count > foldCharacters || lines > foldLines else { return false }
+        guard text.contains(where: { !$0.isWhitespace }) else { return false }
+        if current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.hasPrefix("/"), lines == 1 { return false }
+        return true
+    }
+
+    /// Whether a composer file is pasted text that will go in the message's own text (not as a file).
+    static func goesInline(_ file: AgentPaneAttachment) -> Bool { file.isPastedText && file.byteCount <= maxInlineBytes }
+
+    /// The message's text with the pasted texts after it (each in its own paragraph), and the files that still go as
+    /// files (other attachments, and pasted text too big to send inline).
+    static func inline(_ text: String, files: [AgentPaneAttachment]) -> (text: String, files: [AgentPaneAttachment]) {
+        var parts = text.isEmpty ? [] : [text]
+        var rest: [AgentPaneAttachment] = []
+        for file in files {
+            guard goesInline(file), let data = try? Data(contentsOf: file.fileURL),
+                  let pasted = String(data: data, encoding: .utf8) else {
+                rest.append(file)
+                continue
+            }
+            let body = pasted.trimmingCharacters(in: .newlines)
+            if !body.isEmpty { parts.append(body) }
+        }
+        return (parts.joined(separator: "\n\n"), rest)
+    }
+
+    // MARK: Showing a long message folded
+
+    /// A message longer than this shows folded in the chat with "Show all".
+    static let foldedLines = 12
+    static let foldedCharacters = 1200
+
+    /// The folded part of `text` (nil: it shows whole): its first lines, a very long line cut at a word.
+    /// The "…" stands on its own line when the fold falls between lines (so it doesn't read as the text's own), and
+    /// ends the line when a long line is cut. `hiddenLines`: the lines not shown at all.
+    static func folded(_ text: String) -> (shown: String, hiddenLines: Int)? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lines = text.components(separatedBy: "\n")
+        guard lines.count > foldedLines + 2 || text.count > foldedCharacters + 200 else { return nil }
+        var shown = lines.prefix(foldedLines).joined(separator: "\n")
+        var cutInLine = false
+        if shown.count > foldedCharacters {
+            let cut = shown.prefix(foldedCharacters)
+            let atSpace = cut.lastIndex(where: { $0 == " " || $0 == "\n" }).map { cut[..<$0] } ?? cut
+            shown = String(atSpace.count > foldedCharacters / 2 ? atSpace : cut)
+            cutInLine = cut.last != "\n"
+        }
+        shown = shown.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shownLines = shown.components(separatedBy: "\n").count
+        let hidden = max(0, lines.count - shownLines)
+        return (shown + (cutInLine ? "…" : "\n…"), hidden)
+    }
 }

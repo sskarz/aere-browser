@@ -654,8 +654,13 @@ final class AgentPaneController {
         card.permissionButton.target = self
         card.permissionButton.action = #selector(permissionsPressed)
         card.onRemoveFile = { [weak self] id in
-            self?.chat?.attachments.remove(id)
-            self?.refreshChips()
+            guard let self else { return }
+            // (2026-12-17) ⌘Z brings back pasted text removed with ×.
+            let pasted = self.chat?.attachments.pending.first { $0.id == id && $0.isPastedText }
+            let words = pasted.flatMap { try? String(contentsOf: $0.fileURL, encoding: .utf8) }
+            self.chat?.attachments.remove(id)
+            self.refreshChips()
+            if let words { self.registerPastedTextUndo(name: "Remove Pasted Text") { _ = $0.attachPastedText(words) } }
         }
         card.onRemoveToken = { [weak self] kind in
             self?.chipsOn.remove(kind)
@@ -678,6 +683,7 @@ final class AgentPaneController {
         pane.composer.onAttachShortcut = { [weak self] in self?.chooseFiles() }
         pane.composer.onMenuKey = { [weak self] key in self?.commandMenuKey(key) ?? false }
         pane.composer.onPasteFiles = { [weak self] board in self?.attach(from: board) ?? false }
+        pane.composer.onPasteLongText = { [weak self] text in self?.attachPastedText(text) ?? false }
         pane.onDropFiles = { [weak self] board in self?.attach(from: board) ?? false }
         pane.onMenuClosed = { [weak self] in self?.openMenuName = nil }
         pane.usageButton.onPress = { [weak self] view in self?.toggleUsageMenu(from: view) }
@@ -2081,7 +2087,8 @@ final class AgentPaneController {
         // (2026-12-17) While the agent works (or starts), the message is queued the way its harness does it.
         if chat.acceptsQueuedMessage {
             guard !text.isEmpty || hasFiles else { return }
-            if text.isEmpty { text = AgentPaneChat.filesOnlyText(chat.attachments.pending.count) }
+            let realFiles = chat.attachments.pending.filter { !AgentPastedText.goesInline($0) }
+            if text.isEmpty, !realFiles.isEmpty { text = AgentPaneChat.filesOnlyText(realFiles.count) }
             // A command waits for the turn's end (Claude Code holds commands until then).
             let delivery: AgentPaneQueueDelivery = text.hasPrefix("/") ? .afterTurn : (chat.queueStyle.delivery(for: key) ?? .afterTurn)
             pane.closeMenu()
@@ -2106,7 +2113,9 @@ final class AgentPaneController {
             return
         }
         guard !text.isEmpty || hasFiles, chat.phase == .ready || chat.phase == .resting else { return }
-        if text.isEmpty { text = AgentPaneChat.filesOnlyText(chat.attachments.pending.count) }
+        // (2026-12-17) Only pasted text: the pasted words are the message (`AgentPaneChat.send` puts them in).
+        let realFiles = chat.attachments.pending.filter { !AgentPastedText.goesInline($0) }
+        if text.isEmpty, !realFiles.isEmpty { text = AgentPaneChat.filesOnlyText(realFiles.count) }
         pane.closeMenu()
         // (2026-12-12) Only a picked selection goes with the message; the agent looks up the page, tabs and history
         // itself (MCP tools `page`, `browser`, `history`).
@@ -2712,7 +2721,9 @@ final class AgentPaneController {
         next.carryPicks(picks)
         if let files { next.attachments.adopt(files) }
         if !words.isEmpty || !next.attachments.pending.isEmpty {
-            let text = words.isEmpty ? AgentPaneChat.filesOnlyText(next.attachments.pending.count) : words
+            // (Pasted text chips go in as the message's words: not counted as files.)
+            let realFiles = next.attachments.pending.filter { !AgentPastedText.goesInline($0) }.count
+            let text = words.isEmpty ? (realFiles == 0 ? "" : AgentPaneChat.filesOnlyText(realFiles)) : words
             // Sent once it is ready (as the person's own message, with the files in its box).
             _ = next.deliver(text, from: nil)
         }
@@ -3223,6 +3234,35 @@ final class AgentPaneController {
         if let first = problems.first { browser?.rootView.pageNotice.show(first, kind: .problem) }
         refreshChips()
         view.map { browserWindowFocus($0.composer) }
+    }
+
+    /// (2026-12-17) Long pasted text becomes a "Pasted text" chip (false: it pastes as text, e.g. the chat is closed or
+    /// already carries the most files a message can, which a notice says).
+    func attachPastedText(_ text: String) -> Bool {
+        guard let chat, chat.phase != .closed else { return false }
+        let file: AgentPaneAttachment
+        do {
+            file = try chat.attachments.addPastedText(text)
+        } catch {
+            browser?.rootView.pageNotice.show((error as? LocalizedError)?.errorDescription ?? error.localizedDescription, kind: .problem)
+            return false
+        }
+        refreshChips()
+        // ⌘Z takes the chip off again (and ⇧⌘Z puts it back), like any paste.
+        registerPastedTextUndo(name: "Paste") { controller in
+            controller.chat?.attachments.remove(file.id)
+            controller.refreshChips()
+            controller.registerPastedTextUndo(name: "Paste") { _ = $0.attachPastedText(text) }
+        }
+        return true
+    }
+
+    /// One undo step of the chat box for a pasted-text chip (its own step: typing before it isn't undone with it).
+    private func registerPastedTextUndo(name: String, _ step: @escaping (AgentPaneController) -> Void) {
+        guard let composer = view?.composer, let undo = composer.undoManager else { return }
+        composer.breakUndoCoalescing()
+        undo.registerUndo(withTarget: self) { step($0) }
+        undo.setActionName(name)
     }
 
     /// A paste or a drop: file URLs, else a picture. True when something was attached.

@@ -28,13 +28,16 @@ import Foundation
 import SwiftUI
 
 /// The message field: several lines; Return sends, ⇧Return (or ⌥Return) makes a new line; ⌘V of files or a picture
-/// attaches them instead of pasting text.
+/// attaches them instead of pasting text, and (2026-12-17) ⌘V of long text (a terminal's output, a log) folds into a
+/// "Pasted text" chip, like Claude Code's `[Pasted text #1 +42 lines]`: the agent still gets every word.
 final class AgentPaneComposerTextView: NSTextView {
     var onSubmit: (() -> Void)?
     /// ↓ in the empty field: to the Recent chats under it (false: there are none).
     var onLeaveDown: (() -> Bool)?
     /// Files or a picture pasted (the pasteboard is handed over; true when it was used).
     var onPasteFiles: ((NSPasteboard) -> Bool)?
+    /// (2026-12-17) Long text pasted (`AgentPastedText.folds`): true when it became a chip.
+    var onPasteLongText: ((String) -> Bool)?
     /// ⌘U: Photos and files…
     var onAttachShortcut: (() -> Void)?
     /// Where ⌘V reads from in tests, so they never touch the real clipboard (nil: the real one).
@@ -148,14 +151,52 @@ final class AgentPaneComposerTextView: NSTextView {
         return super.performDragOperation(sender)
     }
 
-    override func paste(_ sender: Any?) {
+    /// (2026-12-17, PR 182 review) Files or a picture (a screenshot copied with ⌃⇧⌘4, an image copied in Preview) that
+    /// the Edit menu checks on every validation: the pasteboard's types only, never its data (no read, so no
+    /// paste-privacy prompt while the menu is merely checked).
+    static func mayAttach(_ board: NSPasteboard) -> Bool {
+        let types = Set(board.types ?? [])
+        let attachable: Set<NSPasteboard.PasteboardType> = [.fileURL, .png, .tiff, .pdf,
+                                                            NSPasteboard.PasteboardType("public.jpeg"),
+                                                            NSPasteboard.PasteboardType("public.heic")]
+        return !types.isDisjoint(with: attachable) || types.contains { NSImage.imageTypes.contains($0.rawValue) }
+    }
+
+    override func paste(_ sender: Any?) { pasteFromBoard(sender) }
+
+    override func pasteAsPlainText(_ sender: Any?) { pasteFromBoard(sender) }
+
+    private func pasteFromBoard(_ sender: Any?) {
         let board = pasteboardOverride ?? .general
         // Text wins when there is text (copying from a web page puts both text and a picture on the pasteboard).
-        let hasText = board.string(forType: .string)?.isEmpty == false
+        let text = board.string(forType: .string) ?? ""
         let hasFiles = Self.hasFiles(board)
-        if hasFiles || !hasText, onPasteFiles?(board) == true { return }
+        // (PR 182 review) Text that is only blanks or an object mark (an image-only selection) counts as no text.
+        let noText = !text.contains { !$0.isWhitespace && $0 != "\u{FFFC}" }
+        if hasFiles || noText, onPasteFiles?(board) == true { return }
+        // (2026-12-17) Long text folds into a chip (not while typing in another language's marked text).
+        if !hasMarkedText(), AgentPastedText.folds(text, into: string), onPasteLongText?(text) == true { return }
         if let pasteboardOverride { _ = readSelection(from: pasteboardOverride, type: .string); return }
-        pasteAsPlainText(sender)
+        super.pasteAsPlainText(sender)
+    }
+
+    /// (2026-12-17, Sanskar's bug) ⌘V of a screenshot did nothing: a plain-text view's Edit ▸ Paste is only on when
+    /// the pasteboard has text, so the menu (and ⌘V with it) was off and `paste(_:)` was never called. A picture or
+    /// files turn it on when this field can attach them.
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        pasteAttaches(item.action) || super.validateUserInterfaceItem(item)
+    }
+
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        pasteAttaches(menuItem.action) || super.validateMenuItem(menuItem)
+    }
+
+    /// Paste is on because what's on the pasteboard attaches (tests: `pasteboardOverride`).
+    func pasteAttaches(_ action: Selector?) -> Bool {
+        guard action == #selector(paste(_:)) || action == #selector(pasteAsPlainText(_:)), isEditable, onPasteFiles != nil else {
+            return false
+        }
+        return Self.mayAttach(pasteboardOverride ?? .general)
     }
 
     override func draw(_ dirtyRect: NSRect) {
