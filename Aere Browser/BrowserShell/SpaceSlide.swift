@@ -81,6 +81,8 @@ final class SpaceSlideController: NSObject {
     private var canvasSize = CGSize.zero
 
     private(set) var preview: SidebarView?
+    /// The selection the preview shows (its chrome follows that item's page).
+    private var previewSelection: UUID?
     private var previewClip: NSView?
     private var sidebarOverlay: SpaceLookOverlayView?
     private var bezelOverlay: SpaceLookOverlayView?
@@ -97,7 +99,7 @@ final class SpaceSlideController: NSObject {
     /// Where the last `buildPreview` spent its time (seconds): inputs + validation, making the views (0 when prepared),
     /// putting them in the window, waking / attaching the target's page.
     private(set) var lastBuild = BuildBreakdown()
-    struct BuildBreakdown { var inputs = 0.0, make = 0.0, attach = 0.0, page = 0.0, usedPrepared = false }
+    struct BuildBreakdown { var inputs = 0.0, make = 0.0, chrome = 0.0, attach = 0.0, page = 0.0, usedPrepared = false }
     private(set) var startedCount = 0
     private(set) var completedCount = 0
     private(set) var cancelledCount = 0
@@ -165,6 +167,7 @@ final class SpaceSlideController: NSObject {
             return
         }
         tearDownVisuals()
+        owner?.settleVideoAfterCancelledPush()  // the other side: a video brought back for this one is out of sight
         direction = wanted
         guard let space = owner?.swipeTarget(wanted) else { return }
         buildPreview(for: space)
@@ -260,6 +263,13 @@ final class SpaceSlideController: NSObject {
             let toward = (target - progress) >= 0 ? velocity : -velocity
             duration = Self.settleDuration(remaining: remaining, velocityToward: toward)
         }
+        // (2026-12-17) Fingers may have held the preview a while (the page became Reader-ready, a video paused): its
+        // chrome is brought up to date before it lands. Only what differs changes.
+        if commits, let owner, let root, let preview, let id = targetSpaceID, let space = owner.workspace.space(id) {
+            preview.applyChrome(owner.sidebarChrome(for: space, selected: previewSelection), updateCardLike: root.sidebar.updateCard)
+            Self.hideFromAccessibility(preview.extensionsToolbar)
+            preview.layoutSubtreeIfNeeded()
+        }
         let clampedDuration = max(0.05, duration)
         lastAnimationDuration = clampedDuration
         generation += 1
@@ -335,6 +345,8 @@ final class SpaceSlideController: NSObject {
         let had = mode != .idle
         let hadPreview = preview != nil
         tearDownVisuals()
+        owner?.settleVideoAfterCancelledPush()
+        owner?.projectPageCapturedAtClaim = nil
         defer { if hadPreview { schedulePreviewPreparation() } }
         progress = 0
         direction = 0
@@ -362,12 +374,17 @@ final class SpaceSlideController: NSObject {
             owner.rootView.container.suppressNextTabBlend = pageShown
             // The target covers the card and what left is back behind it before the page moves in.
             owner.rootView.container.coverCardForLanding()
+            owner.videoPushTarget = []  // the landing's own update decides from here
             owner.performSwitch(to: id)
+            // (2026-12-17) A project's page comes up now, under the picture of it that slid in.
+            owner.showProjectPageNow()
             owner.rootView.container.suppressNextTabBlend = false
             owner.rootView.container.endSpacePreview()
             owner.rootView.suppressNextSpaceLookFade = false
         } else {
             root?.container.endSpacePreview()
+            owner?.projectPageCapturedAtClaim = nil  // the page stays: a later switch pictures it as it is then
+            owner?.settleVideoAfterCancelledPush()
             cancelledCount += 1
             // (Claim cost) The stock this slide used is gone: the next swipe finds a new one.
             schedulePreviewPreparation()
@@ -401,6 +418,15 @@ final class SpaceSlideController: NSObject {
             lap(&breakdown.make)
         }
         mark = CACurrentMediaTime()
+        // (2026-12-17) The chrome the real sidebar will show there (the Group Tabs mark, the mini-player, the pill's glyphs,
+        // the extension buttons…), laid out while the preview is still hidden: nothing pops in when the slide lands. Put on
+        // here, not in the stock: a hidden stock would keep the mini-player's clock running for nothing.
+        previewSelection = inputs.selected
+        made.ghost.applyChrome(owner.sidebarChrome(for: space, selected: inputs.selected), updateCardLike: root.sidebar.updateCard)
+        // (#481) Extension buttons made just now carry the real ids: hidden like the rest of the preview.
+        Self.hideFromAccessibility(made.ghost.extensionsToolbar)
+        made.ghost.layoutSubtreeIfNeeded()
+        lap(&breakdown.chrome)
 
         targetSpaceID = space.id
         onTargetChosen?(space.id)
@@ -436,8 +462,12 @@ final class SpaceSlideController: NSObject {
         var content = owner.sidebarContent(for: space)
         let selected = space.selectedItemID.flatMap { id in
             owner.workspace.items[id].flatMap { $0.isSelectable && owner.workspace.isItem($0, visibleIn: space) ? id : nil }
-        } ?? owner.workspace.todayItems(in: space).first?.id
+        } ?? owner.workspace.todayTree(in: space).first { $0.item.isSelectable }?.item.id  // as `WindowTabs.firstSelection`
+            ?? owner.workspace.todayItems(in: space).first?.id
         content.selectedID = selected
+        // (2026-12-17, no pop-in) The target's Split View marks its panes' rows (as `reloadSidebar` does).
+        content.splitIDs = selected.flatMap { owner.workspace.splitGroup(containing: $0) }
+            .flatMap { $0.spaceID == space.id ? Set($0.itemIDs) : nil } ?? []
         content = Self.visiblePart(of: content, height: sidebar.bounds.height)
         let selectedTab = selected.flatMap { owner.workspace.items[$0] }.flatMap { owner.workspace.tab(for: $0) }
         let key = PreviewKey(
@@ -527,8 +557,10 @@ final class SpaceSlideController: NSObject {
         func walk(_ view: NSView) {
             for sub in view.subviews {
                 let id = sub.accessibilityIdentifier()
-                if !id.isEmpty { sub.setAccessibilityIdentifier("preview." + id) }
-                if let raw = sub.identifier?.rawValue, !raw.isEmpty { sub.identifier = NSUserInterfaceItemIdentifier("preview." + raw) }
+                if !id.isEmpty, !id.hasPrefix("preview.") { sub.setAccessibilityIdentifier("preview." + id) }
+                if let raw = sub.identifier?.rawValue, !raw.isEmpty, !raw.hasPrefix("preview.") {
+                    sub.identifier = NSUserInterfaceItemIdentifier("preview." + raw)
+                }
                 sub.setAccessibilityElement(false)
                 walk(sub)
             }

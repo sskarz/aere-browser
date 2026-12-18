@@ -106,7 +106,10 @@ final class WebViewHostContainerView: NSView {
     /// (M6) Shows an Easel canvas full-card (the selected tab's web view is detached, like a tab switch).
     func show(easel view: NSView) {
         finishTabBlend()
-        showPrimary(nil)
+        // (2026-12-17) A slide to an empty Space has the start page lent out: a refresh meanwhile must not take it back
+        // under the Sketchbook (the incoming side would turn to the bare face until landing).
+        let startPageLent = hasSpacePush && spacePreviewBorrowed != nil && spacePreviewBorrowed === primaryPane.placeholder
+        if !startPageLent || isShowingSplit { showPrimary(nil) }
         guard hostedEasel !== view else { return }
         removeEasel()
         hostedEasel = view
@@ -191,8 +194,8 @@ final class WebViewHostContainerView: NSView {
     // MARK: Full-width push to the Space being switched to (#660, round 3)
 
     /// The incoming side of a Space push: a card-face pane above everything, holding the target's live page when it
-    /// has one (woken, painting), else nothing (the paper face: Easel, Note, Split View, start page, a tab that is
-    /// not loaded or shown elsewhere). It sits one card width beside the page that is leaving, and both move
+    /// has one (woken, painting), its live Split View, or what it shows at rest (an Easel's canvas, a Note, the start
+    /// page, a picture of a project's page; 2026-12-17), else the plain face (a tab shown elsewhere). It sits one card width beside the page that is leaving, and both move
     /// together (frame origins only: no web view is ever resized or reloaded by the push).
     let previewPane = TabPaneView()
     private(set) var spacePreviewTab: BrowserTabHandle?
@@ -228,7 +231,8 @@ final class WebViewHostContainerView: NSView {
     /// Starts a push towards the Space whose selected tab is `tab` (nil = no live page: the paper face only). True when
     /// the live page went in. Nothing is moved from another window's card or a Peek.
     @discardableResult
-    func beginSpacePush(tab: BrowserTabHandle?, direction: Int, face: AereTheme.Swatch = AereTheme.Swatch.card) -> Bool {
+    func beginSpacePush(tab: BrowserTabHandle?, direction: Int, face: AereTheme.Swatch = AereTheme.Swatch.card,
+                        borrowing restView: NSView? = nil, split: SplitContainerView.Layout? = nil) -> Bool {
         endSpacePreview()
         finishTabBlend()
         hasSpacePush = true
@@ -240,6 +244,9 @@ final class WebViewHostContainerView: NSView {
         previewPane.layer?.backgroundColor = face.cgColor(dark: dark)
         previewPane.isHidden = false
         previewPane.alphaValue = 1
+        // Its full size before anything goes in (a window's first push found it zero-sized: the split's panes and a lent
+        // view were laid out at nothing, then resized).
+        previewPane.frame = clipView.bounds.offsetBy(dx: CGFloat(spacePreviewDirection) * clipView.bounds.width, dy: 0)
         clipView.addSubview(previewPane, positioned: .above, relativeTo: nil)
         var live = false
         if let tab, let web = tab.contentView as? WKWebView, web.window == nil {
@@ -253,10 +260,84 @@ final class WebViewHostContainerView: NSView {
             let cold = web.isLoading || web.url == nil
             web.beginBackdrop(fallback: cold ? face.resolved(dark: dark) : nil)
             live = true
+        } else if let split, split.tabs.count > 1,
+                  split.tabs.allSatisfy({ ($0.contentView as? WKWebView).map { $0.window == nil } ?? false }) {
+            // (2026-12-17, no pop-in) A Split View target: its panes, live, in a split of the push's own. Landing's
+            // `showSplit` moves each web view into the card's split (the same views: nothing reloads).
+            let preview = previewSplit
+            preview.frame = previewPane.bounds
+            preview.autoresizingMask = [.width, .height]
+            previewPane.addSubview(preview)
+            preview.apply(split)
+            Self.makePassive(preview)
+            spacePreviewSplitTabs = split.tabs
+            for tab in split.tabs {
+                guard let web = tab.contentView as? WKWebView else { continue }
+                web.beginBackdrop(fallback: web.isLoading || web.url == nil ? face.resolved(dark: dark) : nil)
+                spacePreviewSplitWebViews.append(web)
+            }
+            spacePreviewSplitsBegun += 1
+        } else if let restView, restView.superview == nil || restView.superview === primaryPane {
+            // (2026-12-17, no pop-in) A target that isn't a page shows what it shows at rest (its Sketchbook's canvas, its
+            // note, the start page): the window's own view for it, borrowed while nothing shows it, comes in with the push
+            // and moves into the card when the slide lands (the same view: nothing new is built, nothing is drawn twice).
+            restView.frame = previewPane.bounds
+            restView.autoresizingMask = [.width, .height]
+            previewPane.addSubview(restView)
+            // A view made ahead and never on screen (the start page's SwiftUI content) is drawn now, in the claim, so the
+            // push brings it in drawn rather than blank until a later display pass gets to it.
+            restView.layoutSubtreeIfNeeded()
+            restView.displayIfNeeded()
+            spacePreviewBorrowed = restView
+            spacePreviewsBorrowed += 1
         }
         applyPush(0)
         return live
     }
+
+    /// (2026-12-17) The push's split is a picture in motion: its headers and buttons are nobody's (ids marked "preview.",
+    /// out of accessibility and the key loop). The pages inside are left as they are: they move to the card at landing.
+    private static func makePassive(_ view: NSView) {
+        for sub in view.subviews where !(sub is WKWebView) {
+            let id = sub.accessibilityIdentifier()
+            // Only the accessibility id: a divider seeds its hand-drawn line from its own `identifier`.
+            if !id.isEmpty, !id.hasPrefix("preview.") { sub.setAccessibilityIdentifier("preview." + id) }
+            sub.setAccessibilityElement(false)
+            (sub as? NSControl)?.refusesFirstResponder = true
+            makePassive(sub)
+        }
+    }
+
+    /// (2026-12-17) A Split View target's panes in the push (made the first time one is pushed).
+    private(set) lazy var previewSplit: SplitContainerView = {
+        let split = SplitContainerView()
+        split.setAccessibilityElement(false)
+        return split
+    }()
+    /// The tabs whose pages the push's split shows now (memory pressure never unloads them, #667).
+    private(set) var spacePreviewSplitTabs: [BrowserTabHandle] = []
+    private var spacePreviewSplitWebViews: [WKWebView] = []
+    /// Pushes that brought a live Split View in (tests).
+    private(set) var spacePreviewSplitsBegun = 0
+
+    /// (2026-12-17) The view a non-page target lent the push (nil: the plain face or a live page).
+    private(set) weak var spacePreviewBorrowed: NSView?
+    /// Pushes that brought a borrowed view in (tests).
+    private(set) var spacePreviewsBorrowed = 0
+
+    /// The start page for the push to an empty Space; nil while the card shows it. `creating`: build it if it never was
+    /// (neighbour warming does, for an empty Space beside this one; a window that never goes near one never builds it).
+    func startPageForPush(creating: Bool) -> NSView? {
+        guard let page = creating ? primaryPane.makePlaceholderIfNeeded() : primaryPane.placeholder else { return nil }
+        if page.superview == nil { return page }
+        // (2026-12-17) Under a Sketchbook, a note or a chat the primary pane keeps it attached though nothing shows it:
+        // it can come in with the push, and landing puts it back.
+        if page.superview === primaryPane, hostedEasel != nil { return page }
+        return nil
+    }
+
+    /// (2026-12-17) The size of what the push brings in (the card's content).
+    var spacePushContentSize: CGSize { clipView.bounds.size }
 
     /// (Round 3) The card's width in points: what a push crosses.
     var spacePushWidth: CGFloat { clipView.bounds.width }
@@ -322,6 +403,17 @@ final class WebViewHostContainerView: NSView {
         setContentFrame(primaryPane, content)
         setContentFrame(splitView, content)
         hostedEasel?.frame = content
+        // A borrowed view the landing didn't take into the card goes back to nowhere (its owner keeps it).
+        if let borrowed = spacePreviewBorrowed, borrowed.superview === previewPane { borrowed.removeFromSuperview() }
+        spacePreviewBorrowed = nil
+        if !spacePreviewSplitTabs.isEmpty {
+            // Panes the landing took keep their web views (a pane only lets go of a view that is still its own).
+            previewSplit.clear()
+            previewSplit.removeFromSuperview()
+            spacePreviewSplitTabs = []
+            spacePreviewSplitWebViews.forEach { $0.endBackdrop() }
+            spacePreviewSplitWebViews = []
+        }
         previewPane.detachAll()
         previewPane.isHidden = true
         previewPane.alphaValue = 1
@@ -572,6 +664,19 @@ final class TabPaneView: FlippedView {
     }
     /// Makes `placeholder` when it is first needed (used once).
     var placeholderFactory: (() -> NSView)?
+
+    /// (2026-12-17) The placeholder, made now if it wasn't yet, without showing it.
+    func makePlaceholderIfNeeded() -> NSView? {
+        if placeholder == nil, let make = placeholderFactory {
+            placeholderFactory = nil
+            let view = make()
+            let wasActive = isActive
+            isActive = false  // only make it: `placeholder`'s didSet would attach it
+            placeholder = view
+            isActive = wasActive
+        }
+        return placeholder
+    }
 
     /// (#668) A pane that only shows its page (the Space slide's incoming page): clicks pass through it.
     var isPassive = false

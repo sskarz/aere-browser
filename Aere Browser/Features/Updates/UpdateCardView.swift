@@ -157,6 +157,15 @@ final class UpdateCardView: FlippedDrawnView {
         needsDisplay = true
     }
 
+    /// (2026-12-17) Shows what `other` shows, without starting its celebration: the Space slide's preview of the
+    /// sidebar wears the window's update card, so it doesn't pop in when the slide lands.
+    func mirror(_ other: UpdateCardView) {
+        guard other.phase != phase || other.offer != offer else { return }
+        lastCelebrationRequest = other.lastCelebrationRequest
+        apply(phase: other.phase, offer: other.offer, currentName: AereUpdateCenter.shared.currentName,
+              celebrationRequest: other.lastCelebrationRequest)
+    }
+
     private var progress: Double? {
         switch phase {
         case let .downloading(value): value

@@ -50,6 +50,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var showedFirstProjectPage = false
     /// (2026-12-16) Which wait to show a project's page is the newest (`showProjectPageSoon`; selecting a tab ends it).
     var projectPageRequests = 0
+    /// (2026-12-17, no pop-in) Pictures of project pages as they were when their Space was left, for the slide back
+    /// (BrowserWindowController+ProjectPageSnapshot.swift).
+    var projectPageSnapshots: [UUID: ProjectPageSnapshot] = [:]
+    /// Seconds the last picture took (tests, metric).
+    var lastProjectPageSnapshotSeconds: TimeInterval = 0
+    /// (2026-12-17) What a slide's claim counts as shown besides the window's own selection: the target's tabs, when
+    /// it brought the target's video back from the miniplayer (`returnVideoForPush`). Empty otherwise.
+    var videoPushTarget: Set<UUID> = []
+    /// What auto picture in picture counts as on screen: nothing while away, else the shown tabs (plus a slide's target
+    /// whose video came back for it). Every update goes through this, so one made during the slide keeps the video.
+    var autoPictureInPictureShown: Set<UUID> {
+        isAwayFromScreen ? [] : Set(displayedItemIDs).union(videoPushTarget)
+    }
+    /// The Space whose project page a slide's claim already pictured (`performSwitch` then takes none at landing).
+    var projectPageCapturedAtClaim: UUID?
     /// (2026-12-16) Chats outside projects this window closed (⌘W, the strip's ×), newest last: ⇧⌘T on the Agents side
     /// reopens them (AgentChatRemoval).
     var closedAgentChats: [AgentPaneLastChat] = []
@@ -1254,6 +1269,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// The switch itself: the model, the selection, the sidebar and the page card (no animation).
     func performSwitch(to id: UUID) {
         guard workspace.space(id) != nil else { return }
+        // (2026-12-17) A project page being left is kept as a picture: the slide back brings it in (no pop-in). A slide
+        // took it at its claim, not in its landing frame; the target's own picture is done with.
+        if id != currentSpaceID {
+            if projectPageCapturedAtClaim != currentSpaceID { captureProjectPageForPush() }
+            projectPageCapturedAtClaim = nil
+            projectPageSnapshots[id] = nil
+        }
         // (2026-12-12) Another Space shows its own selection, not the agent chat (its row stays).
         agentChatIsFront = false
         // (Flip side) A thread shown on a project's Agents side stays with that side.
@@ -1483,18 +1505,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// Shows the mini-player for the most recent tab with media that this window isn't displaying (playing tabs
     /// first). Hidden when there is none.
     func updateMediaControls() {
-        let displayed = Set(displayedItemIDs)
         mediaRecency.removeAll { workspace.items[$0]?.tab?.state.media == nil }
-        let candidates = workspace.items.values.filter { item in
-            !displayed.contains(item.id) && item.tab?.state.media != nil
-        }
-        let playing = candidates.filter { $0.tab?.state.media?.isPlaying == true }
-        let ranked = (playing.isEmpty ? candidates : playing).sorted {
-            (mediaRecency.firstIndex(of: $0.id) ?? -1) > (mediaRecency.firstIndex(of: $1.id) ?? -1)
-        }
         let controls = rootView.sidebar.mediaControls
-        guard let item = ranked.first, let tab = item.tab, let media = tab.state.media,
-              media.isPlaying || mediaRecency.contains(item.id) || media.isInPictureInPicture else {
+        guard let card = mediaCard(displayed: Set(displayedItemIDs)) else {
             mediaItemID = nil
             if !controls.isHidden {
                 controls.isHidden = true
@@ -1502,24 +1515,42 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
             return
         }
-        mediaItemID = item.id
-        // (M13a QA, #201) The row's mute (WebKit's page mute) silences the tab too: show it as muted.
-        var shown = media
-        if tab.state.isAudioMuted { shown.isMuted = true }
+        mediaItemID = card.itemID
         let heightBefore = controls.preferredHeight
-        controls.apply(title: tab.state.displayTitle, media: shown,
-                       pictureInPictureIsOurs: (tab as? WebKitTab).map {
-                           // Also just after ours ended, while the page's flag hasn't caught up (#965).
-                           autoPictureInPicture.miniplayer.ownsPictureInPicture(of: $0)
-                               || autoPictureInPicture.miniplayer.pictureInPictureIsOurs(of: $0)
-                       } ?? false,
-                       inMiniplayer: autoPictureInPicture.miniplayer.activeOrPendingItemID == item.id)
+        controls.apply(title: card.title, media: card.media, pictureInPictureIsOurs: card.pictureInPictureIsOurs,
+                       inMiniplayer: card.inMiniplayer)
         if controls.isHidden {
             controls.isHidden = false
             rootView.sidebar.needsLayout = true
         } else if controls.preferredHeight != heightBefore {
             rootView.sidebar.needsLayout = true
         }
+    }
+
+    /// What the mini-player shows while the window displays `displayed` (nil: hidden): the most recent tab with media
+    /// that isn't displayed, playing ones first. `poppingOut`: a tab whose video is about to pop out into the miniplayer
+    /// (the Space slide's preview asks for the card as it will be once the slide lands and that video has popped out).
+    func mediaCard(displayed: Set<UUID>, poppingOut: UUID? = nil) -> SidebarChrome.MediaCard? {
+        let candidates = workspace.items.values.filter { item in
+            !displayed.contains(item.id) && item.tab?.state.media != nil
+        }
+        let playing = candidates.filter { $0.tab?.state.media?.isPlaying == true }
+        let ranked = (playing.isEmpty ? candidates : playing).sorted {
+            (mediaRecency.firstIndex(of: $0.id) ?? -1) > (mediaRecency.firstIndex(of: $1.id) ?? -1)
+        }
+        guard let item = ranked.first, let tab = item.tab, let media = tab.state.media,
+              media.isPlaying || mediaRecency.contains(item.id) || media.isInPictureInPicture else { return nil }
+        // (M13a QA, #201) The row's mute (WebKit's page mute) silences the tab too: show it as muted.
+        var shown = media
+        if tab.state.isAudioMuted { shown.isMuted = true }
+        let miniplayer = autoPictureInPicture.miniplayer
+        return SidebarChrome.MediaCard(
+            itemID: item.id, title: tab.state.displayTitle, media: shown,
+            pictureInPictureIsOurs: (tab as? WebKitTab).map {
+                // Also just after ours ended, while the page's flag hasn't caught up (#965).
+                miniplayer.ownsPictureInPicture(of: $0) || miniplayer.pictureInPictureIsOurs(of: $0)
+            } ?? false,
+            inMiniplayer: miniplayer.activeOrPendingItemID == item.id || poppingOut == item.id)
     }
 
     /// The mini-player's title: go to the tab (switching Space if it lives in another one).
@@ -1790,7 +1821,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (2026-12-12) The agent monitor hides while the person looks at that agent's page, and comes back after.
         AgentMonitorController.shared.selectionDidChange()
         updateMediaControls()
-        autoPictureInPicture.update(displayed: isAwayFromScreen ? [] : Set(displayedItemIDs), workspace: workspace,
+        autoPictureInPicture.update(displayed: autoPictureInPictureShown, workspace: workspace,
                                     enabled: AereSettings.shared.autoPictureInPicture)
         // (2026-12-14) A pop-out that just started shows on the card (Close Miniplayer) at once.
         if autoPictureInPicture.miniplayer.activeOrPendingItemID != nil { updateMediaControls() }

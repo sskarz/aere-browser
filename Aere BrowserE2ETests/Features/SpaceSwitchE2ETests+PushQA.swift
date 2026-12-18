@@ -111,31 +111,6 @@ extension SpaceSwitchE2ETests {
         XCTAssertEqual(browser.rootView.sidebar.swipeOffset, 0, file: file, line: line)
     }
 
-    func composedWindow(_ window: NSWindow) async throws -> NSBitmapImageRep {
-        let content = try XCTUnwrap(window.contentView)
-        content.layoutSubtreeIfNeeded()
-        var webViews: [WKWebView] = []
-        func walk(_ view: NSView) {
-            if let web = view as? WKWebView {
-                if !web.isHiddenOrHasHiddenAncestor, web.bounds.width > 1, web.bounds.height > 1 { webViews.append(web) }
-                return
-            }
-            view.subviews.forEach(walk)
-        }
-        walk(content)
-        var stand: [NSView] = []
-        for web in webViews {
-            guard let superview = web.superview, let image = await snapshotImage(of: web) else { continue }
-            let imageView = NSImageView(frame: web.frame)
-            imageView.image = image
-            imageView.imageScaling = .scaleAxesIndependently
-            superview.addSubview(imageView, positioned: .above, relativeTo: web)
-            stand.append(imageView)
-        }
-        defer { stand.forEach { $0.removeFromSuperview() } }
-        return try XCTUnwrap(driver.captureBitmap(for: content))
-    }
-
     func pixel(_ rep: NSBitmapImageRep, _ browser: BrowserWindowController, x: CGFloat, y: CGFloat) throws -> (Int, Int, Int) {
         let content = try XCTUnwrap(browser.window?.contentView)
         let container = browser.rootView.container
@@ -269,7 +244,8 @@ extension SpaceSwitchE2ETests {
                 browser.spaceSlide.advance(toFraction: 0.5)
                 var rep = try await composedWindow(window)
                 let incoming = try pixel(rep, browser, x: 0.96, y: 0.06)
-                XCTAssertTrue(near(incoming, face, 4), "\(appearance) \(name): incoming corner \(incoming) vs \(face)")
+                // (2026-12-17) A Split View comes in live: its corner is its pane's header, not the blank face.
+                if name != "split" { XCTAssertTrue(near(incoming, face, 4), "\(appearance) \(name): incoming corner \(incoming) vs \(face)") }
                 browser.spaceSlide.advance(toFraction: 0.999)
                 rep = try await composedWindow(window)
                 let before = try pixel(rep, browser, x: 0.04, y: 0.06)
@@ -280,8 +256,8 @@ extension SpaceSwitchE2ETests {
                 print("PUSH-QA-LANDING \(appearance) \(name): before=\(before) after=\(after) card=\(cardFace)")
                 // The blank face is the card colour; what lands (an Easel's canvas, a Note, the start page, a Split View's
                 // panes) must not be a visibly different base colour at its corner (differences are reported, > 24 fails).
-                // Split View: its panes' pages are not pushed, so they pop in at landing (documented); the others share the card's base colour.
-                if name != "split" { XCTAssertTrue(near(before, after, 5), "\(appearance) \(name): landing swaps \(before) for \(after)") }
+                // (2026-12-17, no pop-in) A Split View's panes come in live, so it changes nothing at landing either.
+                XCTAssertTrue(near(before, after, 5), "\(appearance) \(name): landing swaps \(before) for \(after)")
             }
         }
     }
