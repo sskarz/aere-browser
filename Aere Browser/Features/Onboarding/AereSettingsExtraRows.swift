@@ -63,6 +63,13 @@ enum AereSettingsExtraRows {
                           choices: TodayArchiveAfter.allCases.map { ($0.rawValue, $0.label) },
                           selected: { AereSettings.shared.todayArchiveAfter.rawValue },
                           set: { raw in TodayArchiveAfter(rawValue: raw).map { AereSettings.shared.setTodayArchiveAfter($0) } })),
+            // (Dog-ear 2026-12-18) How soon unused background tabs sleep (TabSleepSetting.swift).
+            .picker(.init(identifier: "aere.settings.tabSleep", label: "Put unused tabs to sleep", group: .browsing,
+                          choices: TabSleepPace.allCases.map { ($0.rawValue, $0.label) },
+                          selected: { AereSettings.shared.tabSleepPace.rawValue },
+                          set: { raw in TabSleepPace(rawValue: raw).map { AereSettings.shared.setTabSleepPace($0) } })),
+            .note(.browsing, identifier: "aere.settings.tabSleepNote", text: { AereSettings.tabSleepNote }),
+            .note(.browsing, identifier: "aere.settings.tabSleepKeptNote", text: { AereSettings.tabSleepKeptNote }),
             // Shell (2026-12-10)
             .toggle(.init(identifier: "aere.settings.devModeToggle", label: "Show a developer bar on sites running on this Mac",
                           group: .browsing, isOn: { AereSettings.shared.devModeEnabled },

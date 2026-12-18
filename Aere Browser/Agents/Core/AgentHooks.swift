@@ -30,6 +30,20 @@ nonisolated struct AgentControlState: Equatable, Sendable {
     var watchMode: Bool = false
     /// The agent is between tasks (its chat turn ended, or no call for a while): the page shows no "is browsing" chip.
     var isIdle: Bool = false
+    /// (Lend a tab) Set on a tab the person lent to the session (its own id) and on the tabs its pages opened (the lent
+    /// tab's id; `WebKitTab.inheritAgentControl` copies it): such a tab runs on the person's own data, so only the grants
+    /// kept for that lent tab count on it (`AgentGrants`), it never gets "Always" grants, `run` or upload folders, it
+    /// still asks before it leaves a page (`isAgentsOwnTab`), and it goes back to the person with the lent tab. Nil on
+    /// the agent's own tabs.
+    var lentTabID: UUID?
+    /// (Lend a tab, review 3) The PERSON paused the tab: a real click or key in its page
+    /// (`AgentSessionManager.userDidInput`), the Take over / Pause buttons (`AgentSessionManager.takeOver(tab:)`) or
+    /// Stop. Never set by the agent's own `handoff`, which pauses the tab too. Cleared on Give back. A pop-up opened from
+    /// a lent tab has it only when the person's own click opened it (`AgentSafety.tabDidOpenChild`). Only while it is set
+    /// on a paused lent tab is what the tab does the person's own browsing (`AgentSafety.isPersonBrowsing`).
+    var personHasControl: Bool = false
+
+    var isLent: Bool { lentTabID != nil }
 }
 
 extension TabWebState {
@@ -55,6 +69,9 @@ enum AgentSleepRules {
 extension WebKitTab {
     /// The tab is driven by an agent session (see `AgentControlState`).
     var isAgentControlled: Bool { state.agentControl != nil }
+    /// (Lend a tab) Driven by an agent and not a tab the person lent (nor one a lent tab's page opened): the agent's own
+    /// tab, which leaves a page without the person's "Leave this page?" question.
+    var isAgentsOwnTab: Bool { state.agentControl.map { !$0.isLent } ?? false }
 }
 
 // MARK: - Marking (row, page card, address pill)

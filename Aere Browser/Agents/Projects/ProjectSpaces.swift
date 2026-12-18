@@ -510,11 +510,12 @@ enum ProjectSpaces {
         return model
     }
 
-    /// The tabs `chat`'s agent opened that this window shows in `space`.
+    /// The tabs `chat`'s agent opened that this window shows in `space`. (Lend a tab) Not a tab the person lent it: that
+    /// one stays where the person keeps it.
     static func tabsOf(_ chat: AgentPaneChat, space: Space, in browser: BrowserWindowController) -> [ProjectSectionModel.Tab] {
         guard let id = chat.openSessionID, let session = AgentSessionManager.shared.sessions[id] else { return [] }
         var tabs: [ProjectSectionModel.Tab] = []
-        for tabID in session.tabIDs {
+        for tabID in session.ownTabIDs {
             guard let item = browser.workspace.items[tabID], item.kind == .tab,
                   browser.workspace.isItem(item, visibleIn: space) else { continue }
             tabs.append(.init(id: tabID, title: item.displayTitle, isSelected: browser.selectedItemID == tabID && !browser.isShowingAgentChat))
@@ -529,7 +530,7 @@ enum ProjectSpaces {
         var ids = Set<UUID>()
         for chat in projectChats {
             guard let id = chat.openSessionID, let session = AgentSessionManager.shared.sessions[id] else { continue }
-            ids.formUnion(session.tabIDs)
+            ids.formUnion(session.ownTabIDs)  // (Lend a tab) a lent tab stays in Today
         }
         return ids
     }
@@ -557,7 +558,7 @@ enum ProjectSpaces {
     static func chat(owningTab id: UUID) -> AgentPaneChat? {
         projectChats.first { chat in
             guard let session = chat.openSessionID.flatMap({ AgentSessionManager.shared.sessions[$0] }) else { return false }
-            return session.tabIDs.contains(id)
+            return session.ownTabIDs.contains(id)
         }
     }
 

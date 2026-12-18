@@ -37,6 +37,15 @@ nonisolated enum TidyStrategy: String, Sendable, CaseIterable {
     case embedRefine
 }
 
+/// (Ink Threads, 2026-12-18) What a run knows so far, reported as it learns it, so the sidebar can show the grouping live.
+/// Hints only: the plan that is applied is still the validated outcome, and a run that fails moves nothing.
+nonisolated enum TidyProgress: Equatable, Sendable {
+    /// Tabs that look like they belong together (ids), before the model has named them (embedding clusters).
+    case related([[String]])
+    /// Every group named so far, with its tabs (cumulative: each report replaces the one before).
+    case named([TidyGroup])
+}
+
 @MainActor
 final class TidyTabsPlanner {
     struct Outcome {
@@ -69,6 +78,13 @@ final class TidyTabsPlanner {
     static var usesEmbeddings = true
     /// The embedder the embedding pipeline uses (nil: it falls back to the model-only pipeline).
     var embedder: PageEmbedder?
+    /// (Ink Threads) Told what the run has found so far (main actor; never after the run was cancelled).
+    var onProgress: ((TidyProgress) -> Void)?
+
+    private func report(_ progress: TidyProgress) {
+        guard !Task.isCancelled else { return }
+        onProgress?(progress)
+    }
 
     let service: AIService
     let isIncognito: Bool
@@ -128,6 +144,7 @@ final class TidyTabsPlanner {
             for range in batches {
                 let slice = Array(tabs[range])
                 parts.append(try await partition(slice, depth: 0, hadExistingGroups: batches.count == 1 ? hadExistingGroups : false))
+                report(.named(Self.coalesce(parts, order: ids).groups))
             }
             var combined = Self.coalesce(parts, order: ids)
             var merged = false
@@ -402,21 +419,20 @@ final class TidyTabsPlanner {
         }
         let batches = await split(lines: tabs.map(\.line), task: .tidyAssign)
         var assigned: [String: String] = [:]
+        func groupsSoFar() -> [TidyGroup] {
+            var members: [String: [String]] = [:]
+            for tab in tabs { if let category = assigned[tab.id], category != "none" { members[category, default: []].append(tab.id) } }
+            return names.compactMap { name in members[name].flatMap { $0.count >= 2 ? TidyGroup(name: name, ids: $0) : nil } }
+        }
         for range in batches {
             let slice = Array(tabs[range])
             let answer = try await assignments(slice, among: names, task: .tidyAssign, instructions: TidyPrompt.assignTask,
                                                categoryLabel: "categories", categoryLines: names.joined(separator: "\n"))
             assigned.merge(answer) { first, _ in first }
+            report(.named(groupsSoFar()))
         }
-        var members: [String: [String]] = [:]
-        for tab in tabs { if let category = assigned[tab.id], category != "none" { members[category, default: []].append(tab.id) } }
-        var groups: [TidyGroup] = []
-        var grouped = Set<String>()
-        for name in names {
-            guard let list = members[name], list.count >= 2 else { continue }
-            groups.append(TidyGroup(name: name, ids: list))
-            grouped.formUnion(list)
-        }
+        let groups = groupsSoFar()
+        let grouped = Set(groups.flatMap(\.ids))
         let plan = TidyPlan(groups: groups, ungrouped: ids.filter { !grouped.contains($0) })
         return Outcome(plan: try Self.finish(plan, ids: ids, hadExistingGroups: hadExistingGroups), calls: calls, batches: batches.count,
                        usedMergePass: false)
@@ -459,6 +475,7 @@ final class TidyTabsPlanner {
             return Outcome(plan: try Self.finish(TidyPlan(groups: [], ungrouped: ids), ids: ids, hadExistingGroups: hadExistingGroups),
                            calls: calls, batches: 0, usedMergePass: false)
         }
+        report(.related(clusters.filter { $0.count >= 2 }.map { $0.map { ids[$0] } }))
         let units = clusters.enumerated().map { index, members -> (id: String, members: [Int], line: String) in
             let shown = members.prefix(clusters.count > 12 ? 3 : 5).map { index -> String in
                 let tab = tabs[index]
@@ -469,25 +486,29 @@ final class TidyTabsPlanner {
         }
         let ranges = await split(lines: units.map(\.line), task: .tidyName)
         var names: [String: String] = [:]
+        // Same name (by `topicKey`) = one group; "none", catch-alls and unknown ids dissolve.
+        func named() -> [TidyGroup] {
+            var order: [String] = []
+            var spelling: [String: String] = [:]
+            var members: [String: [String]] = [:]
+            for unit in units {
+                guard let raw = names[unit.id] else { continue }
+                let name = TidyText.shortened(TidyText.collapsed(raw))
+                guard !name.isEmpty, !TidyPlanRepair.isCatchAll(name), name.lowercased() != "none" else { continue }
+                let key = Self.topicKey(name)
+                if members[key] == nil { order.append(key); spelling[key] = name }
+                members[key, default: []] += unit.members.map { ids[$0] }
+            }
+            return order.compactMap { key -> TidyGroup? in
+                guard let list = members[key], list.count >= 2 else { return nil }
+                return TidyGroup(name: spelling[key] ?? key, ids: list)
+            }
+        }
         for range in ranges {
             names.merge(try await clusterNames(Array(units[range]).map { ($0.id, $0.line) })) { first, _ in first }
+            report(.named(named()))
         }
-        // Same name (by `topicKey`) = one group; "none", catch-alls and unknown ids dissolve.
-        var order: [String] = []
-        var spelling: [String: String] = [:]
-        var members: [String: [String]] = [:]
-        for unit in units {
-            guard let raw = names[unit.id] else { continue }
-            let name = TidyText.shortened(TidyText.collapsed(raw))
-            guard !name.isEmpty, !TidyPlanRepair.isCatchAll(name), name.lowercased() != "none" else { continue }
-            let key = Self.topicKey(name)
-            if members[key] == nil { order.append(key); spelling[key] = name }
-            members[key, default: []] += unit.members.map { ids[$0] }
-        }
-        let groups = order.compactMap { key -> TidyGroup? in
-            guard let list = members[key], list.count >= 2 else { return nil }
-            return TidyGroup(name: spelling[key] ?? key, ids: list)
-        }
+        let groups = named()
         let grouped = Set(groups.flatMap(\.ids))
         var plan = TidyPlan(groups: groups, ungrouped: ids.filter { !grouped.contains($0) })
         if !plan.groups.isEmpty, !plan.ungrouped.isEmpty {

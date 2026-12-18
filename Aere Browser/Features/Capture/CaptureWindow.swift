@@ -87,7 +87,7 @@ enum CaptureWindowParts {
     /// A named view that is a region of the window, not a helper drawn over it (shadows, drop zones, handles).
     private static func isRegion(_ view: NSView) -> Bool {
         guard let identifier = view.identifier?.rawValue else { return false }
-        return !["Shadow", "Drop", "Indicator", "Handle", "Notice", "Tag", "Offer"].contains { identifier.contains($0) }
+        return !["Shadow", "Outline", "Drop", "Indicator", "Handle", "Notice", "Tag", "Offer"].contains { identifier.contains($0) }
     }
 
     private static func webView(around view: NSView, below root: NSView) -> WKWebView? {
