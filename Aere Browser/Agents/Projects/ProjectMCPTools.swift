@@ -150,8 +150,8 @@ enum ProjectMCPTools {
               "last": ["type": "integer", "minimum": 1, "maximum": maxReadEntries, "description": "How many entries (default 10)."]],
              ["thread"], true)
         case "start_thread":
-            ("Start a thread: another agent that works on this project at the same time as you. As the coordinator you "
-                + "hand the work to threads: use it when a request has parts that can be done independently (a mockup and "
+            ("Start a thread: another agent that works on this project at the same time as you. Use it when a request "
+                + "has parts that can be done independently (a mockup and "
                 + "a build, several sites, sources, files or questions): one thread per part, all started in the same turn, "
                 + "then combine their reports. Work whose steps depend on each other goes to one thread. Do only a quick "
                 + "answer, one lookup or one small edit yourself. The thread gets the person's latest "

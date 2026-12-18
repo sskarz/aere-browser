@@ -15,7 +15,8 @@
 //     read from the Swift sources so the probe tests what ships.
 //
 // Skills go in the temp folder's project skills folders, under a name of their own (aere-projects-probe), so the
-// person's real skills are never touched. Antigravity's per-session MCP folder is removed after each run.
+// person's real skills are never touched. Note: Codex and Antigravity also load the person's real global aere-projects
+// skill (if installed), in both variants alike. Antigravity's per-session MCP folder is removed after each run.
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -75,7 +76,8 @@ function branchTexts() {
   const skillDescription = skill.match(/^description: (.*)$/m)?.[1] ?? '';
   const server = readFileSync(join(repo, 'Aere Browser/Agents/Bridge/MCP/AgentMCPServer.swift'), 'utf8');
   const order = /return role \+ "\\n\\n" \+ instructions/.test(server) ? 'role-first' : 'browser-first';
-  return { browser, role, order, skillDescription, skill };
+  const startThread = swiftText('Aere Browser/Agents/Projects/ProjectMCPTools.swift', 'case "start_thread":\n            (', replacements);
+  return { browser, role, order, skillDescription, skill, startThread };
 }
 
 // main as of PR 186, before this branch.
@@ -86,8 +88,7 @@ function currentSkill() {
 
 function texts(variant) {
   if (variant === 'current') return { ...CURRENT, skill: currentSkill() };
-  const t = branchTexts();
-  return { ...t, startThread: CURRENT.startThread };
+  return branchTexts();
 }
 
 const instructionsOf = (t) => t.order === 'role-first' ? `${t.role}\n\n${t.browser}` : `${t.browser}\n\n${t.role}`;

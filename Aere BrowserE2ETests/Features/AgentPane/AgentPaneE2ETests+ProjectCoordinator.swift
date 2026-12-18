@@ -148,7 +148,7 @@ extension AgentPaneE2ETests {
         let startTool = await projectRequest(mcp, "tools/list")
         let startDescription = (((startTool?["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? [])
             .first { $0["name"] as? String == "start_thread" }?["description"] as? String ?? ""
-        XCTAssertTrue(startDescription.contains("use it when a request has parts that can be done independently"), startDescription)
+        XCTAssertTrue(startDescription.contains("Use it when a request has parts that can be done independently"), startDescription)
         let coordinatorsOwn = ProjectMCPTools.coordinatorTools + [ProjectMemoryTool.name] + ArtifactMCPTools.artifactTools
         XCTAssertEqual(Array(names.suffix(coordinatorsOwn.count)), coordinatorsOwn)
         XCTAssertTrue(names.contains(AgentMCPTools.scriptTool) && names.contains(AgentMCPTools.actTool), "the browser tools stay")
