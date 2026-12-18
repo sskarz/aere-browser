@@ -541,8 +541,8 @@ final class PlumeUnitTests: AereUnitTestCase {
         // Nobody answers: left alone, and a later "yes" presses nothing.
         plume.askTimeout = 0.05
         await askBuyNow(plume, listener)
-        try? await Task.sleep(for: .milliseconds(150))
-        XCTAssertEqual(plume.state, .done("Left “Buy now” alone"))
+        let leftAlone = await waitUntil { plume.state == .done("Left “Buy now” alone") }
+        XCTAssertTrue(leftAlone, "no answer in time leaves it alone, got \(plume.state)")
         await listen(plume, listener)
         listener.hear("yes")
         plume.end()
