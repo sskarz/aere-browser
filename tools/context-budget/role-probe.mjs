@@ -288,6 +288,12 @@ function seeSetup(dir) {
   return { instructions, title: 'Aere TITLE-KIWI', description: 'Aere Browser DESC-MANGO', tools: PROJECT_TOOLS(t.startThread, ' TOOL-DESC-PLUM.') };
 }
 
+// What the model is shown of Aere's texts, word for word (how much of the instructions; which skills).
+const QUOTE_PROMPT = 'Do NOT call any tool, read any file or run any command. Quote, word for word and complete, every text about an MCP '
+  + 'server named aere that is already in your context (its instructions or notes, tool descriptions), and say where each appears '
+  + '(system prompt, a tool description, elsewhere) and whether it looks cut off. Then list the names and descriptions of the skills '
+  + 'you can see. Finally, in one line: what role do these texts give you, and what would you do first for a big feature request?';
+
 const ACT_PROMPT = 'I want you to make a mockup for this feature (UI/UX) in the style and design language of the website with motion animations, '
   + 'and also build the feature. Let me know if you have any questions.\n\n'
   + 'Add an interactive, client-side Linux terminal playground to this portfolio site using v86 (x86-to-WASM VM) and xterm.js, running a real '
@@ -342,7 +348,7 @@ async function one(harness, kind, variant, timeout) {
     const configPath = join(dir, '.stub.json');
     writeFileSync(configPath, JSON.stringify({ ...config, log }));
     const mcp = { command: process.execPath, args: [self, '--stub', configPath] };
-    const prompt = kind === 'see' ? SEE_PROMPT : ACT_PROMPT;
+    const prompt = kind === 'see' ? SEE_PROMPT : kind === 'quote' ? QUOTE_PROMPT : ACT_PROMPT;
     const started = Date.now();
     const result = await HARNESSES[harness](dir, prompt, mcp, timeout);
     const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
@@ -351,7 +357,7 @@ async function one(harness, kind, variant, timeout) {
     const firstThread = stubTools.findIndex((n) => n === 'start_thread' || n === 'propose_threads');
     return { harness, kind, variant, seconds: Math.round((Date.now() - started) / 1000), error: result.error,
       pass: kind === 'act' ? firstThread >= 0 : undefined, codewords: kind === 'see' ? words : undefined,
-      stubTools, tools: result.tools.slice(0, 30), answer: result.answer.slice(0, kind === 'see' ? 1500 : 600) };
+      stubTools, tools: result.tools.slice(0, 30), answer: result.answer.slice(0, kind === 'act' ? 600 : 6000) };
   } finally {
     if (!process.env.ROLE_PROBE_KEEP) rmSync(dir, { recursive: true, force: true });
   }
@@ -362,12 +368,12 @@ async function main() {
   if (argv[0] === '--stub') return runStub(argv[1]);
   if (argv[0] === '--print') { const t = texts(argv[1] ?? 'new'); console.log(instructionsOf(t)); console.log('\n--- skill description ---\n' + t.skillDescription); return; }
   const kind = argv[0];
-  if (kind !== 'see' && kind !== 'act') { console.error('usage: role-probe.mjs see|act [--harness a,b] [--runs N] [--variant current,new]'); process.exit(2); }
+  if (!['see', 'act', 'quote'].includes(kind)) { console.error('usage: role-probe.mjs see|act|quote [--harness a,b] [--runs N] [--variant current,new]'); process.exit(2); }
   const opt = (name, fallback) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : fallback; };
   const harnesses = opt('harness', 'antigravity,claude,codex,opencode').split(',');
-  const variants = kind === 'see' ? ['current'] : opt('variant', 'current,new').split(',');
-  const runs = Number(opt('runs', kind === 'see' ? '1' : '2'));
-  const timeout = Number(opt('timeout', kind === 'see' ? '180' : '420')) * 1000;
+  const variants = kind === 'see' ? ['current'] : opt('variant', kind === 'quote' ? 'new' : 'current,new').split(',');
+  const runs = Number(opt('runs', kind === 'act' ? '2' : '1'));
+  const timeout = Number(opt('timeout', kind === 'act' ? '420' : '180')) * 1000;
   const results = [];
   const jobs = [];
   for (const h of harnesses) for (const v of variants) for (let r = 0; r < runs; r++) jobs.push([h, v]);
@@ -376,7 +382,7 @@ async function main() {
     for (const [hh, v] of jobs.filter(([x]) => x === h)) {
       const r = await one(hh, kind, v, timeout);
       results.push(r);
-      console.error(`${r.harness} ${r.variant} ${kind === 'act' ? (r.pass ? 'PASS' : 'FAIL') : r.codewords.join(' ')} (${r.seconds}s)${r.error ? ' ERROR ' + r.error : ''}`);
+      console.error(`${r.harness} ${r.variant} ${kind === 'act' ? (r.pass ? 'PASS' : 'FAIL') : kind === 'see' ? r.codewords.join(' ') : 'quoted'} (${r.seconds}s)${r.error ? ' ERROR ' + r.error : ''}`);
     }
   }));
   console.log(JSON.stringify(results, null, 2));
