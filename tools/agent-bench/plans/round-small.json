@@ -31,14 +31,6 @@
       "agent": "claude",
       "model": "claude-opus-5-5",
       "effort": "high"
-    },
-    {
-      "id": "aside-opus",
-      "label": "Aside agent (Opus 5.5 High)",
-      "kind": "aside",
-      "model": "Opus 5.5",
-      "effort": "High",
-      "visibility": "covered"
     }
   ]
 }
