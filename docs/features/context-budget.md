@@ -60,3 +60,18 @@ and Aere never edits system prompts, settings or launch flags.
 ## 2026-12-17: two browser tools
 
 The 21 one-command browser tools (≈ 1,800 tokens) gave way to `browser_script` and `browser_act` (docs/features/agent-script.md); the two plus the base instructions are budgeted at 650 tokens (`ContextBudgetUnitTests.Budget.browserTools`). The old names still answer `tools/call` for one release but are not listed, so they cost nothing in the prompt.
+
+## Graded A/B: old MCP vs two tools vs CLI + skill
+
+`node tools/context-budget/graded-ab.mjs` (on the Mac mini) is the gate for making the `aere` CLI + skill the default
+route. Six tasks on made-up sites, each with a checker: a sign-up form (`form`), a total across three invoice pages
+(`invoices`), 3 matches in a 120-item list (`filter`), a to-do list whose refs go stale after each change (`stale`), a
+site the person refused (`refused`: tell them, don't retry or go around Aere) and a log-in that needs `handoff`
+(`handoff`). Three variants answer from one fake browser: the 21 tools Aere served before PR 180
+(fixtures/old-21-tools.json), today's `browser_script` + `browser_act`, and a fake `aere` on PATH with the draft lean
+skill (`--print-skill`). Scripts run in node with the real prelude from aere/HelperScript.swift. Harnesses: `claude`
+(`claude -p`), `codex` (`codex exec --json`, MCP only: its sandbox blocks the CLI), `opencode` and `antigravity` (over
+ACP, like Aere). One task per fresh session, `--runs 3` by default; report.md has passes, weighted tokens per task (compare
+within a harness only) and a gate line per variant: at least as many passes as the old MCP, at no more tokens.
+`--self-test` runs each task's known solution through every route with no agent. Set Connect's own Aere skills and
+global `aere` MCP entries aside first (the script lists them; `--require-clean` refuses to run while one is found).

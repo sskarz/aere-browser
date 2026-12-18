@@ -233,6 +233,25 @@ extension AgentBridgeUnitTests {
         XCTAssertTrue(AgentConnectRepair.stale(home: try repairTempHome(), helper: Self.repairReleaseHelper).isEmpty)
     }
 
+    /// (Lean agent tools, step 3) A skill an older Aere wrote, word for word, is written again in today's words; one
+    /// the person edited, or today's own, is left alone.
+    func testRepairFindsSkillTextsAnOlderAereWrote() throws {
+        // A home with a space: today's text quotes the path, so the plain-path wording counts as an older one.
+        let home = try repairTempHome().appendingPathComponent("some one", isDirectory: true)
+        let live: (String) -> Bool = { $0 == Self.repairReleaseHelper }
+        let older = AgentConnectSkill.text(commandPath: "/Users/a/.claude/skills/aere/aere")
+        try repairWrite(home, ".claude/skills/aere/aere", repairWrapper(Self.repairReleaseHelper))
+        try repairWrite(home, ".claude/skills/aere/SKILL.md", older)
+        try repairWrite(home, ".gemini/skills/aere/aere", repairWrapper(Self.repairReleaseHelper))
+        try repairWrite(home, ".gemini/skills/aere/SKILL.md", older + "\nMy own note.\n")
+        let current = AgentConnectSkill.text(commandPath: home.appendingPathComponent(".agents/skills/aere/aere").path)
+        try repairWrite(home, ".agents/skills/aere/aere", repairWrapper(Self.repairReleaseHelper))
+        try repairWrite(home, ".agents/skills/aere/SKILL.md", current)
+        let stale = AgentConnectRepair.stale(home: home, helper: Self.repairReleaseHelper, fileExists: live)
+        XCTAssertEqual(stale.skills, [.claudeCode])
+        XCTAssertEqual(stale.entries, [])
+    }
+
     // MARK: Repairing
 
     func testRepairPointsEveryStaleAgentBackAtThisApp() async throws {
