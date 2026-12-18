@@ -331,7 +331,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     }
 
     /// `allowingSilentPlayback` (Dog-ear, the idle rules only): media WebKit reports as playing doesn't keep the tab
-    /// awake when WebKit says nothing is heard (`Workspace.isMutedByThePageAndUnheard`: a muted autoplay preview). Memory pressure and
+    /// awake when WebKit says nothing is heard and the page muted its players (`Workspace.isMutedByThePageAndUnheard`; a muted
+    /// autoplay preview). Playback Aere can't see (a frame, an embed) keeps it awake. Memory pressure and
     /// the archive keep the stricter answer.
     private func checkCanHibernate(allowingSilentPlayback: Bool, _ completion: @escaping @MainActor (Bool) -> Void) {
         // (M18, review round #1696) An agent tab sleeps only once its session's hold has passed (not while a call runs on
@@ -346,19 +347,38 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         if webView.cameraCaptureState != .none || webView.microphoneCaptureState != .none { return completion(false) }
         webView.requestMediaPlaybackState { [weak self] playback in
             guard let self else { return completion(false) }
-            if playback == .playing, !(allowingSilentPlayback && Workspace.isMutedByThePageAndUnheard(self.state) && !self.isHostedInMiniplayer
-                                       && self.state.media?.isInPictureInPicture != true) {
-                return completion(false)
-            }
-            let url = self.state.url
-            self.callInAereWorld("return [window.scrollX, window.scrollY];") { [weak self] value in
-                if let pair = value as? [NSNumber], pair.count == 2 {
-                    self?.scrollBeforeHibernation = (url, CGPoint(x: pair[0].doubleValue, y: pair[1].doubleValue))
+            @MainActor func proceed() {
+                let url = self.state.url
+                self.callInAereWorld("return [window.scrollX, window.scrollY];") { [weak self] value in
+                    if let pair = value as? [NSNumber], pair.count == 2 {
+                        self?.scrollBeforeHibernation = (url, CGPoint(x: pair[0].doubleValue, y: pair[1].doubleValue))
+                    }
+                    completion(true)
                 }
-                completion(true)
+            }
+            guard playback == .playing else { return proceed() }
+            guard allowingSilentPlayback, Workspace.isMutedByThePageAndUnheard(self.state), !self.isHostedInMiniplayer,
+                  self.state.media?.isInPictureInPicture != true else { return completion(false) }
+            // The page's own player plays, muted by the page, and WebKit hears nothing: a muted autoplay preview.
+            if Workspace.isSilentForSure(self.state) { return proceed() }
+            // Every player of the page looks paused, yet WebKit says playing: WebKit paused a muted autoplay video itself
+            // once the tab was hidden (it still answers .playing), or a frame plays. Only the first may sleep: every
+            // player in the page is muted, none in PiP, and the page has no frame that could hold one.
+            self.callInAereWorld(Self.onlyMutedPagePlayersScript) { value in
+                guard (value as? NSNumber)?.boolValue == true else { return completion(false) }
+                proceed()
             }
         }
     }
+
+    /// (Dog-ear) True when the page (main frame) has players, all muted, none in Picture in Picture, and no frame or
+    /// embed (whose players Aere can't see). Only a boolean comes back.
+    static let onlyMutedPagePlayersScript = """
+        const players = Array.from(document.querySelectorAll('audio, video'));
+        if (players.length === 0 || document.pictureInPictureElement) { return false; }
+        if (document.querySelector('iframe, frame, object, embed')) { return false; }
+        return players.every((el) => el.muted && el.webkitPresentationMode !== 'picture-in-picture');
+        """
 
     /// (Idle tabs) `checkCanHibernate`, plus what the background-tab budget and the glance rule never cut off: a download
     /// this page started that is still running, and a page holding text the user typed (see `dirtyFormScript`). Answers

@@ -124,7 +124,9 @@ own `mayUnloadUnderPressure`):
   muted with Aere's media card or miniplayer (`TabWebState.personMutedMedia`). **Changed:** a main-frame player muted
   by the page while WebKit hears nothing (`isSilentForSure`, e.g. a muted autoplay preview) no longer keeps a hidden
   tab awake; `WebKitTab.checkCanSleep` lets WebKit's `.playing` through only in that case (playback only inside a
-  frame never counts as silent);
+  frame never counts as silent). WebKit keeps answering `.playing` for a muted autoplay video it paused itself in a
+  hidden tab (the tracker then sees nothing playing): that counts as silent only when every player in the page is muted,
+  none is in PiP and the page has no frame or embed (`WebKitTab.onlyMutedPagePlayersScript`);
 - **loading:** only for a minute after the tab was last used (`loadingGrace`). Before, a hidden page that never
   finished loading (ads, trackers) was never put to sleep and its sidebar row kept animating;
 - **notifications (new):** a site the person allowed to send notifications stays awake, so its messages keep coming,
