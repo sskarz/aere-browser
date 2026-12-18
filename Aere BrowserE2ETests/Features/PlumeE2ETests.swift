@@ -32,6 +32,7 @@ final class PlumeE2ETests: AereE2ETestCase {
         let plume = browser.plume
         let listener = try XCTUnwrap(plume.listener as? PlumeScriptedListener, "never the microphone under tests")
         plume.minimumHold = 0
+        plume.voiceOverIsOn = { false }
         plume.resultLinger = 60
         let view = try XCTUnwrap(driver.findView(identifier: "aere.plume", in: window))
         XCTAssertTrue(browser.rootView.plume.isHidden, "off by default")
@@ -44,7 +45,7 @@ final class PlumeE2ETests: AereE2ETestCase {
         window.contentView?.layoutSubtreeIfNeeded()
         XCTAssertGreaterThan(browser.rootView.plume.frame.width, 0, "laid out on the page card")
 
-        // Hold ⌃⌥, talk, let go: a new tab, as ⌘T would.
+        // Hold ⌃⌥, talk, let go: a new tab (the tab itself, not the Command Bar ⌘T opens).
         let before = browser.workspace.visibleTabItems(in: browser.currentSpace).count
         window.sendEvent(flags([.control, .option], in: window))
         let started = await waitUntil { listener.isListening }

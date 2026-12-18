@@ -81,6 +81,8 @@ final class PlumeController {
     /// The last thing Plume understood (tests, the play-test log). Never logged with the words.
     private(set) var lastIntent: PlumeIntent?
     private(set) var turns = 0
+    /// Whether VoiceOver is running (tests replace it).
+    var voiceOverIsOn: () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled }
     /// Holds shorter than this are stray taps.
     var minimumHold: TimeInterval = 0.25
     /// How long to wait for the recognizer's final words after letting go before using the last partial ones.
@@ -142,13 +144,19 @@ final class PlumeController {
         case .flagsChanged:
             let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
             if flags == [.control, .option] {
-                if heldSince == nil, !state.isBusy {
+                // ⌃⌥ is VoiceOver's own key: with VoiceOver on, Plume is started by clicking it (or its button) only.
+                if heldSince == nil, !state.isBusy, !voiceOverIsOn() {
                     heldSince = Date()
                     begin()
                 }
             } else if let since = heldSince {
                 heldSince = nil
-                if Date().timeIntervalSince(since) < minimumHold { cancel(quietly: true) } else { end() }
+                // Only letting go ends the turn; an added ⌘ or ⇧ means a ⌃⌥⌘ / ⌃⌥⇧ shortcut (or ⌘-Tab), not talking.
+                if !flags.isSubset(of: [.control, .option]) || Date().timeIntervalSince(since) < minimumHold {
+                    cancel(quietly: true)
+                } else {
+                    end()
+                }
             }
             return false
         case .keyDown:
@@ -165,6 +173,13 @@ final class PlumeController {
         default:
             return false
         }
+    }
+
+    /// The window stopped being key: a ⌃⌥ release would never reach it, so a held turn ends quietly.
+    func windowResignedKey() {
+        guard heldSince != nil else { return }
+        heldSince = nil
+        cancel(quietly: true)
     }
 
     /// A click on Plume: start listening, or stop and act.
@@ -190,6 +205,7 @@ final class PlumeController {
                 guard mine == self.turnID else { return }
                 let failure = (error as? PlumeListenFailure) ?? .failed(String(describing: type(of: error)))
                 self.heldSince = nil
+                self.listener.cancel()
                 self.finishTurn(.failed(failure.line))
             }
         }
@@ -199,8 +215,8 @@ final class PlumeController {
     func end() {
         guard case .listening = state else { return }
         set(.thinking(latestWords))
-        listener.finish()
         let mine = turnID
+        listener.finish()
         let timer = DispatchWorkItem { [weak self] in
             guard let self, mine == self.turnID, case .thinking = self.state else { return }
             self.act(on: self.latestWords)
@@ -247,6 +263,7 @@ final class PlumeController {
     func act(on words: String) {
         finalTimer?.cancel()
         finalTimer = nil
+        listener.cancel()  // the microphone is closed whatever the recognizer is still doing
         turnID += 1
         turns += 1
         let trimmed = words.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -3319,6 +3319,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     func windowDidResignKey(_ notification: Notification) {
         HandoffController.shared.windowResignedKey(self)
         tabSwitcher.cancel()
+        plume.windowResignedKey()
         rootView.sidebar.clearPress()
     }
 

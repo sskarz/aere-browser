@@ -14,8 +14,8 @@
 //      "my" are dropped). A command never matches inside a longer sentence: "close the tab with my bank" is not
 //      "close tab".
 //    • "switch to X" / "go to X" / "open X" pick a Space whose name is X first, then a site.
-//    • A site: "github dot com" → github.com; a typed-looking address as is; one plain word (gmail, youtube) → that
-//      word's ".com"; anything longer is searched.
+//    • A site: "github dot com" → github.com; a typed-looking address as is; a well-known site's spoken name
+//      (`knownSites`: gmail, youtube, github…); anything else is searched, never guessed ("go to sleep" searches).
 //    • Anything else is `.unknown`, which the controller says plainly ("I didn't catch a command") and never guesses.
 //
 
@@ -186,11 +186,23 @@ enum PlumeIntentParser {
         // "github dot com", "news dot ycombinator dot com"
         let joined = words.joined(separator: " ").replacingOccurrences(of: " dot ", with: ".")
         if !joined.contains(" "), joined.contains("."), let url = AddressResolver.url(from: joined) { return url }
-        // One plain word: its .com (gmail → gmail.com, which sends you on to the right place).
-        if words.count == 1, let word = words.first, word.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }),
-           word.count >= 2 {
-            return URL(string: "https://\(word).com")
-        }
+        // A well-known site by its spoken name.
+        if let address = knownSites[words.joined(separator: " ")] { return URL(string: address) }
         return nil
     }
+
+    /// Sites people name out loud, by the words they say. Deliberately short: anything else is searched.
+    static let knownSites: [String: String] = [
+        "gmail": "https://mail.google.com", "google mail": "https://mail.google.com", "email": "https://mail.google.com",
+        "google": "https://www.google.com", "google calendar": "https://calendar.google.com",
+        "calendar": "https://calendar.google.com", "google maps": "https://maps.google.com", "maps": "https://maps.google.com",
+        "google docs": "https://docs.google.com", "google drive": "https://drive.google.com", "drive": "https://drive.google.com",
+        "youtube": "https://www.youtube.com", "github": "https://github.com", "reddit": "https://www.reddit.com",
+        "wikipedia": "https://www.wikipedia.org", "amazon": "https://www.amazon.com", "netflix": "https://www.netflix.com",
+        "spotify": "https://open.spotify.com", "twitter": "https://x.com", "x": "https://x.com",
+        "facebook": "https://www.facebook.com", "instagram": "https://www.instagram.com",
+        "linkedin": "https://www.linkedin.com", "hacker news": "https://news.ycombinator.com",
+        "outlook": "https://outlook.live.com", "notion": "https://www.notion.so", "figma": "https://www.figma.com",
+        "claude": "https://claude.ai", "chatgpt": "https://chatgpt.com", "apple": "https://www.apple.com",
+    ]
 }

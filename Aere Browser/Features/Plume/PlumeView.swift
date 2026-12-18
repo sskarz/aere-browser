@@ -62,13 +62,16 @@ final class PlumeView: NSView {
 
     func show(_ new: PlumeState) {
         state = new
+        let oldWidth = isHidden ? -1 : preferredWidth(maxWidth: .greatestFiniteMagnitude)
         isHidden = new == .off
         mascot.pose = PlumeMascotView.Pose(new)
         mascot.setAccessibilityValue(new.code)
         lineLabel.stringValue = new.line
         bubble.isHidden = new.line.isEmpty
         needsLayout = true
-        superview?.needsLayout = true
+        // The window lays Plume out again only when its width changes (not for every word heard).
+        let newWidth = isHidden ? -1 : preferredWidth(maxWidth: .greatestFiniteMagnitude)
+        if newWidth != oldWidth { superview?.needsLayout = true }
     }
 
     override func layout() {
@@ -132,7 +135,6 @@ final class PlumeMascotView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        canvas.isGeometryFlipped = true
         layer?.addSublayer(canvas)
         for shape in [rings, body, shine, feather, tip, eyes, pupils] { canvas.addSublayer(shape) }
         feather.fillColor = nil
@@ -157,14 +159,25 @@ final class PlumeMascotView: NSView {
         return true
     }
 
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        placeCanvas()
+    }
+
     override func layout() {
         super.layout()
+        placeCanvas()
+        redraw()
+    }
+
+    /// The drawing is y-down: flip the canvas only when the backing layer isn't already (as the agent nib cursor does).
+    private func placeCanvas() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        canvas.isGeometryFlipped = !(layer?.contentsAreFlipped() ?? false)
         canvas.frame = bounds
         for shape in [rings, body, shine, feather, tip, eyes, pupils] { shape.frame = canvas.bounds }
         CATransaction.commit()
-        redraw()
     }
 
     override func viewDidChangeEffectiveAppearance() {

@@ -28,7 +28,12 @@ extension BrowserWindowController: PlumeActing {
     var plumeIsPrivate: Bool { isIncognito }
 
     func plumePerform(_ shortcut: BrowserShortcut) -> Bool {
-        perform(shortcut)
+        // ⌘T opens the Command Bar to type into; a spoken "new tab" means the tab itself.
+        if shortcut == .newTab {
+            openTab(url: nil)
+            return true
+        }
+        return perform(shortcut)
     }
 
     func plumeSwitchSpace(_ id: UUID) {

@@ -50,7 +50,10 @@ final class PlumeUnitTests: AereUnitTestCase {
         XCTAssertEqual(PlumeIntentParser.parse("go to the Work space", spaces: spaces), .switchSpace(work, name: "Work"))
         XCTAssertEqual(PlumeIntentParser.parse("open home stuff", spaces: spaces), .switchSpace(home, name: "Home Stuff"))
         XCTAssertEqual(PlumeIntentParser.parse("open github dot com"), .open(URL(string: "https://github.com")!))
-        XCTAssertEqual(PlumeIntentParser.parse("go to gmail"), .open(URL(string: "https://gmail.com")!))
+        XCTAssertEqual(PlumeIntentParser.parse("go to gmail"), .open(URL(string: "https://mail.google.com")!))
+        XCTAssertEqual(PlumeIntentParser.parse("open hacker news"), .open(URL(string: "https://news.ycombinator.com")!))
+        XCTAssertEqual(PlumeIntentParser.parse("go to sleep"), .search("sleep"), "one unknown word is searched, never guessed")
+        XCTAssertEqual(PlumeIntentParser.parse("switch to work"), .search("work"), "no Work Space: searched, not work.com")
         XCTAssertEqual(PlumeIntentParser.parse("take me to news.ycombinator.com"),
                        .open(URL(string: "https://news.ycombinator.com")!))
         XCTAssertEqual(PlumeIntentParser.parse("search for kind of blue vinyl"), .search("kind of blue vinyl"))
@@ -89,6 +92,7 @@ final class PlumeUnitTests: AereUnitTestCase {
         let listener = PlumeScriptedListener()
         let plume = PlumeController(listener: listener)
         plume.owner = window
+        plume.voiceOverIsOn = { false }
         plume.resultLinger = 60
         plume.refresh()
         return (plume, listener)
@@ -202,6 +206,32 @@ final class PlumeUnitTests: AereUnitTestCase {
         XCTAssertEqual(plume.state, .resting, "and ends listening quietly")
         _ = plume.handle(flags([]))
         XCTAssertEqual(window.performed, [.newTab], "nothing more ran")
+    }
+
+    func testAddedModifiersResigningKeyAndVoiceOverNeverTalk() async {
+        let window = Window()
+        let (plume, listener) = makePlume(window)
+        plume.minimumHold = 0
+        func flags(_ flags: NSEvent.ModifierFlags) -> NSEvent {
+            NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
+                             context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 59)!
+        }
+        _ = plume.handle(flags([.control, .option]))
+        for _ in 0..<200 where !listener.isListening { await Task.yield() }
+        listener.hear("close tab")
+        _ = plume.handle(flags([.control, .option, .command]))
+        XCTAssertEqual(plume.state, .resting, "⌃⌥⌘ is a shortcut, not the end of a sentence")
+        _ = plume.handle(flags([.control, .option]))
+        for _ in 0..<200 where !listener.isListening { await Task.yield() }
+        listener.hear("close tab")
+        plume.windowResignedKey()
+        XCTAssertEqual(plume.state, .resting, "the release would never arrive")
+        _ = plume.handle(flags([]))
+        plume.voiceOverIsOn = { true }
+        _ = plume.handle(flags([.control, .option]))
+        XCTAssertEqual(plume.state, .resting, "⌃⌥ is VoiceOver's key")
+        _ = plume.handle(flags([]))
+        XCTAssertTrue(window.performed.isEmpty, "nothing ran")
     }
 
     func testAMicrophoneFailureIsSaidPlainly() async {

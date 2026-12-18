@@ -20,7 +20,13 @@ for final actions and handing open-ended asks to the person's own agent.
 | `confused` / `failed` | feather droops | why, in plain words |
 
 - A hold shorter than 0.25 s is a stray tap and ends quietly.
-- Any other key while ⌃⌥ is held is a ⌃⌥ shortcut: listening ends quietly and the key goes on as usual.
+- Any other key while ⌃⌥ is held is a ⌃⌥ shortcut: listening ends quietly and the key goes on as usual. So does
+  adding ⌘ or ⇧ (a ⌃⌥⌘ / ⌃⌥⇧ shortcut, ⌘-Tab); only letting go of ⌃⌥ ends a turn.
+- The window stops being key while ⌃⌥ is held (another app, a prompt): the turn ends quietly, since the release
+  would never arrive.
+- With VoiceOver on, ⌃⌥ is VoiceOver's key, so holding it never starts Plume; click Plume (or press its button).
+- The microphone is never opened for a turn that was stopped or ended while the recognizer was still getting ready,
+  and it is closed as soon as Plume acts.
 - Esc while Plume listens or thinks stops it; nothing runs.
 - After letting go, Plume waits up to 2 s for the recognizer's final words, then uses the last partial ones.
 
@@ -30,8 +36,10 @@ for final actions and handing open-ended asks to the person's own agent.
   `BrowserWindowController.perform(_:)`, the same path as the key: "new tab", "close this tab", "go back",
   "reopen the closed tab", "zoom in", "show my downloads", "summarise this page", "group tabs", "tab 3", "last tab".
   A command never matches inside a longer sentence ("close the tab with my bank" is not "close tab").
-- "switch to / go to / open X": a Space named X first, then a site ("github dot com", "news.ycombinator.com", one
-  plain word becomes its .com), else a search.
+- "switch to / go to / open X": a Space named X first, then a site ("github dot com", "news.ycombinator.com", or a
+  well-known name in `knownSites` such as "gmail" or "hacker news"), else a search. One unknown word is searched,
+  never guessed as a .com ("go to sleep" searches).
+- "new tab" opens the tab itself (⌘T opens the Command Bar to type into, which a spoken command doesn't need).
 - "search for X", "google X", "look up X": a web search with the person's search engine.
 - Polite words are dropped ("could you … for me, please"). Anything else is `confused`, never a guess.
 

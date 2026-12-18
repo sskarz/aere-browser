@@ -94,31 +94,6 @@ final class PlumeScriptedListener: PlumeListening {
         onHeard?(.partial(words))
     }
 
-    /// The tap block runs on the audio thread, so it is built outside the main actor: convert and hand over, nothing else.
-    nonisolated private static func installTap(on node: AVAudioInputNode, micFormat: AVAudioFormat, format: AVAudioFormat,
-                                               converter: AVAudioConverter,
-                                               continuation: AsyncStream<AnalyzerInput>.Continuation) {
-        node.installTap(onBus: 0, bufferSize: 2048, format: micFormat) { buffer, _ in
-            let ratio = format.sampleRate / micFormat.sampleRate
-            let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
-            guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
-            var fed = false
-            var error: NSError?
-            converter.convert(to: out, error: &error) { _, status in
-                if fed {
-                    status.pointee = .noDataNow
-                    return nil
-                }
-                fed = true
-                status.pointee = .haveData
-                return buffer
-            }
-            if error == nil, out.frameLength > 0 {
-                continuation.yield(AnalyzerInput(buffer: out, bufferStartTime: nil))
-            }
-        }
-    }
-
     func finish() {
         guard isListening else { return }
         isListening = false
@@ -146,9 +121,14 @@ final class PlumeSpeechListener: PlumeListening {
     /// The newest volatile text after `settled`.
     private var volatile = ""
     private var generation = 0
+    /// `finish()` came while `start()` was still preparing: finish as soon as the microphone would start.
+    private var finishRequested = false
 
     func start() async throws {
+        // A `finish()` can arrive before this runs at all (a quick press and release): keep it.
+        let finishedEarly = finishRequested
         cancel()
+        finishRequested = finishedEarly
         generation += 1
         let mine = generation
         settled = ""
@@ -166,12 +146,14 @@ final class PlumeSpeechListener: PlumeListening {
         } catch {
             throw PlumeListenFailure.notReady
         }
-        guard mine == generation else { return }  // cancelled while preparing
+        guard mine == generation, !finishRequested else { return endedWhilePreparing(mine) }
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
             throw PlumeListenFailure.notReady
         }
+        guard mine == generation, !finishRequested else { return endedWhilePreparing(mine) }
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         try? await analyzer.prepareToAnalyze(in: format)
+        guard mine == generation, !finishRequested else { return endedWhilePreparing(mine) }
         let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
         self.analyzer = analyzer
         input = continuation
@@ -197,10 +179,41 @@ final class PlumeSpeechListener: PlumeListening {
         }
         do {
             try await analyzer.start(inputSequence: stream)
+            // Never open the microphone for a turn that was stopped (Esc, a stray tap) or ended while preparing.
+            guard mine == generation, self.analyzer === analyzer else { return }  // finished during `start`
+            if finishRequested {
+                finish()
+                return
+            }
             try startMicrophone(into: continuation, format: format)
         } catch {
             cancel()
             throw (error as? PlumeListenFailure) ?? PlumeListenFailure.failed(String(describing: type(of: error)))
+        }
+    }
+
+    /// The tap block runs on the audio thread, so it is built outside the main actor: convert and hand over, nothing else.
+    nonisolated private static func installTap(on node: AVAudioInputNode, micFormat: AVAudioFormat, format: AVAudioFormat,
+                                               converter: AVAudioConverter,
+                                               continuation: AsyncStream<AnalyzerInput>.Continuation) {
+        node.installTap(onBus: 0, bufferSize: 2048, format: micFormat) { buffer, _ in
+            let ratio = format.sampleRate / micFormat.sampleRate
+            let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
+            guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
+            var fed = false
+            var error: NSError?
+            converter.convert(to: out, error: &error) { _, status in
+                if fed {
+                    status.pointee = .noDataNow
+                    return nil
+                }
+                fed = true
+                status.pointee = .haveData
+                return buffer
+            }
+            if error == nil, out.frameLength > 0 {
+                continuation.yield(AnalyzerInput(buffer: out, bufferStartTime: nil))
+            }
         }
     }
 
@@ -218,7 +231,18 @@ final class PlumeSpeechListener: PlumeListening {
         self.engine = engine
     }
 
+    /// The turn was stopped or ended before the microphone opened: say so with an empty final (if it was a finish).
+    private func endedWhilePreparing(_ turn: Int) {
+        guard turn == generation, finishRequested else { return }
+        finishRequested = false
+        onHeard?(.final(""))
+    }
+
     func finish() {
+        guard analyzer != nil else {
+            finishRequested = true  // still preparing: `start` finishes as soon as it can
+            return
+        }
         stopMicrophone()
         input?.finish()
         input = nil
@@ -230,6 +254,7 @@ final class PlumeSpeechListener: PlumeListening {
 
     func cancel() {
         generation += 1
+        finishRequested = false
         stopMicrophone()
         input?.finish()
         input = nil
