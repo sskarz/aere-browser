@@ -1776,6 +1776,7 @@ final class AgentPaneChat {
             let server = try launcher.mcpServer(for: handle.id)
             var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: model)
             options.additionalDirectories = workplace.realFolders
+            options.roleNote = ProjectMCPTools.roleNote(for: handle.id, kind: choice.kind)
             let id: String
             var reopened = false
             var droppedStaleReplay = false
@@ -3683,6 +3684,7 @@ final class AgentPaneChat {
                 let server = try launcher.mcpServer(for: sessionID)
                 var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: self.model)
                 options.additionalDirectories = self.workplace.realFolders
+                options.roleNote = ProjectMCPTools.roleNote(for: sessionID, kind: self.choice.kind)
                 self.isWaking = true
                 self.historyLoadedSeen = false
                 _ = try await client.loadSession(agentSessionID, cwd: self.sessionCwd, options: options)

@@ -591,7 +591,7 @@ decides as it would on its own). In an own copy the answer file (`.claude/settin
 that keeps the copy (`AgentWorktrees.workStatus`). The answer is kept where Claude Code keeps it, so the
 agent then does exactly what it would in Terminal: checked on 2.1.345, that is the folder's `.claude/settings.local.json`
 (`enabledMcpjsonServers` / `disabledMcpjsonServers`). Older versions kept the same lists in ~/.claude.json
-`projects[<folder>]`, and 2.1.345 moves them from there into settings.local.json when it next runs (lesson 2327), so
+`projects[<folder>]`, and 2.1.345 moves them from there into settings.local.json when it next runs (lesson 2328), so
 both are read and only settings.local.json is written (read, changed and written back in one step, every other key
 kept; an empty file counts as none). Only the person's own answers count: the folder's settings.local.json, Claude
 Code's user settings.json and ~/.claude.json, never the repository's committed `.claude/settings.json`, which could
@@ -604,7 +604,7 @@ there counts for the project folder too. An answer in one chat lets every other 
 back after a relaunch as "Not answered", with no buttons. When CLAUDE_CONFIG_DIR (in the
 environment Aere's chats run with) moves Claude Code's own folder, its settings.json, .claude.json and skills are read
 there (`AgentToolsServices.claudeDir()`); OpenCode still reads ~/.claude/skills. The card takes the first press once it
-has stood still for the guard's half second, also after the pane around it moved (lesson 2329).
+has stood still for the guard's half second, also after the pane around it moved (lesson 2330).
 
 Tests: `AgentToolsUnitTests` (each agent's real list output, the commands, OpenCode's edits, skills, the approval files,
 /mcp), `AgentSettingsE2ETests.testToolsAndSkillsListAddAndRemoveFromAnAgentsRow`,

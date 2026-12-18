@@ -90,6 +90,10 @@ nonisolated public struct AgentChatSessionOptions: Sendable, Equatable {
     /// (Agents redesign PR 3) The real folders of a project with several folders. Sent only to agents that advertise
     /// ACP `sessionCapabilities.additionalDirectories`; the working folder stays the thread's workbench.
     public var additionalDirectories: [URL] = []
+    /// (2026-12-17, Sanskar's pick) A fixed note about the chat's role in an Aere project, for an agent that reads Aere's
+    /// MCP notes but doesn't act on them (Codex): sent as its developer instructions, before the person's own. Nil for
+    /// every other agent and outside a project. Never anything the person or a page wrote.
+    public var roleNote: String?
 
     public init(mcpServer: AgentChatMCPServer, projectFolder: URL? = nil, model: String? = nil,
                 additionalDirectories: [URL] = []) {

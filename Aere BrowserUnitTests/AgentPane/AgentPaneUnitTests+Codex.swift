@@ -167,6 +167,50 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(with["cwd"] as? String, folder.path)
     }
 
+    /// (Sanskar's pick, Codex project chats only) A role note goes in as Codex's developer instructions, before the
+    /// person's own from config.toml (which a thread's developerInstructions would otherwise replace). Without a note, or
+    /// when the config can't be read, Aere sends none.
+    func testCodexRoleNoteComesBeforeThePersonsOwnInstructions() async throws {
+        let scratch = try makeScratch()
+        let mcp = AgentChatMCPServer(command: "/Applications/Aere.app/Contents/Helpers/aere", environment: [:])
+
+        let store = scratch.path("threads.json")
+        var lastThread = ""
+
+        func developerInstructions(_ extra: [String], note: String?, resume: Bool = false) async throws -> Any? {
+            let client = CodexAppServerClient(launch: try fakeLaunch(codex: true, ["--sessions", store] + extra, scratch: scratch))
+            let log = AgentChatLog(client)
+            _ = try await client.start()
+            var options = AgentChatSessionOptions(mcpServer: mcp)
+            options.roleNote = note
+            if resume {
+                _ = try await client.loadSession(lastThread, cwd: nil, options: options)
+            } else {
+                lastThread = try await client.newSession(options)
+            }
+            try await ask(client, "caps")
+            let seen = await waitUntil { log.text.contains("config: ") }
+            XCTAssertTrue(seen)
+            let json = try XCTUnwrap(log.text.components(separatedBy: "config: ").last)
+            await client.close()
+            let params = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+            return params["developerInstructions"]
+        }
+
+        let note = "You are the coordinator of an Aere project."
+        let both = try await developerInstructions(["--dev-instructions", "Answer in French."], note: note)
+        XCTAssertEqual(both as? String, note + "\n\nAnswer in French.", "the person's own instructions stay, after the note")
+        // Another rule and no replayed turns, so only the resume's own params can match.
+        let resumed = try await developerInstructions(["--no-turns", "--dev-instructions", "Answer in German."], note: note, resume: true)
+        XCTAssertEqual(resumed as? String, note + "\n\nAnswer in German.", "a reopened chat gets the note too")
+        let alone = try await developerInstructions([], note: note)
+        XCTAssertEqual(alone as? String, note)
+        let unreadable = try await developerInstructions(["--no-config-read", "--dev-instructions", "Answer in French."], note: note)
+        XCTAssertNil(unreadable, "no note rather than dropping the person's own instructions")
+        let none = try await developerInstructions(["--dev-instructions", "Answer in French."], note: nil)
+        XCTAssertNil(none, "outside a project Aere leaves Codex's instructions alone")
+    }
+
     func testCodexProcessIsGoneAfterClose() async throws {
         let scratch = try makeScratch()
         let launch = try fakeLaunch(codex: true, ["--pidfile", scratch.path("x.pid")], scratch: scratch)

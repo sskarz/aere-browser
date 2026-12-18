@@ -579,6 +579,15 @@ Cards are entries that the person sees; none of them is sent to the agent.
   Code all of it. Why: an Antigravity coordinator asked to find game nights across many stores searched them all
   itself (2026-12-14), and one asked to mock up and build a feature read a plugin's "MANDATORY: Execute FIRST" skill
   instead of ours and built it itself (2026-12-17, bugs-and-lessons 2326).
+- **Codex's role note** (2026-12-17, Sanskar's pick "Codex project chats only"). Codex 0.178 shows the server's
+  instructions cut off inside one tool namespace's description and finds Aere's tools only by searching; with the role
+  there it built the feature itself 21 of 21 times, whatever the wording (`role-probe.mjs act`). So a Codex project
+  chat, and only that, also gets a fixed two-sentence note (`ProjectMCPTools.coordinatorNote` / `threadNote`) as the
+  thread's `developerInstructions` on `thread/start` and `thread/resume` (`AgentChatSessionOptions.roleNote`). Those
+  replace the person's own `developer_instructions`, so Aere reads them with `config/read` for the folder and sends
+  the note followed by theirs, word for word; if the config can't be read, no note is sent. Delegated 3 of 3 with it.
+  Every other agent keeps the no-injected-prompts rule; the background memory tidy gets no note (bugs-and-lessons 2327).
+  Codex through the `codex-acp` adapter (when installed) has no such field and gets no note.
 - **Guardrails on agents messaging each other:**
   - At most 3 messages a minute from one sender.
   - An exact repeat is dropped.
