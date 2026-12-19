@@ -82,11 +82,13 @@ appends it to `issues.jsonl`); a Dev build sends to it with `--bug-relay-url=htt
 - `BugReportE2ETests` (window): a crash offered once, What's Sent, Send through a relay (the fixture server) and the request
   (header, no cookie, cleaned description), busy / refused / offline answers, the exception toast through a real
   `NSApp.reportException`, once per launch and three at most, offers off, the Command Bar's Report a Bug, Copy Report.
-- `tools/bug-relay`: `node --test test/*.test.mjs` (17): validation, cleaning, inert issue text, dedupe, refusals, rate limits,
+- `tools/bug-relay`: `node --test test/*.test.mjs` (18): validation, cleaning, inert issue text, dedupe, refusals, rate limits,
   a real RS256 GitHub App token verified with the public key, the token cached.
 
 ## Open
 
-- Redeploying the relay: `node tools/bug-relay/setup.mjs` again, or `npx wrangler@4 deploy` in tools/bug-relay (README).
+- Redeploying the relay after a change: `cd tools/bug-relay && npx wrangler@4 deploy` (signed in to Cloudflare on
+  Sanskar's MacBook Pro). `setup.mjs` is for a first setup or, with `--new-app`, replacing the App.
+- `setup.mjs` registers personal-account Apps only (an organization's repository needs the by-hand steps).
 - Release dSYMs aren't kept by `tools/make-aere-browser-dmg.sh`; keep them per build to symbolicate Release crashes.
 - Not offered yet: a web page's own crash (WebContent process), an agent that fails to start, hangs (`bug_type` 288).

@@ -6,14 +6,15 @@
 //  GitHub account is needed. The request carries nothing but the report: an ephemeral session (no cookies, no cache), no
 //  id of the Mac or the person, and the relay itself stores nothing.
 //
-//  Without a relay (`relayURL` nil, before it is deployed) the card offers "Open on GitHub" instead: GitHub's new-issue page
-//  with the title and text filled in, for people who have an account.
+//  Without a relay (Dev builds, which send only with `--bug-relay-url=`; see `BugReportCenter.relayURL`) the card offers
+//  "Open on GitHub" instead: GitHub's new-issue page with the title and text filled in, for people who have an account.
 //
 
 import Foundation
 
 nonisolated enum BugReportSender {
-    /// The deployed relay's report address. Nil until the relay is deployed (tools/bug-relay/README.md, last step).
+    /// The live relay's report address (deployed 2026-12-19 with tools/bug-relay/setup.mjs). Beta and release builds send
+    /// here; Dev builds and tests never do.
     static let relayURL: URL? = URL(string: "https://aere-bug-relay.aere-bug-relay.workers.dev/v1/report")
 
     /// Where "Open on GitHub" files an issue by hand.

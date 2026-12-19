@@ -24,7 +24,12 @@ Aere ──POST /v1/report (JSON, no personal data)──▶ relay ──GitHub 
 the GitHub App through GitHub's manifest flow (you press "Create GitHub App", then "Install" on aere-browser), signs in to
 Cloudflare if needed (you press "Allow"), makes the COUNTS KV namespace, deploys, uploads the secrets, files and closes a
 test issue, sets `BugReportSender.relayURL`, and deletes its local copy of the key. Commit the changed `wrangler.toml`
-and `BugReportSender.swift` afterwards. Safe to run again.
+and `BugReportSender.swift` afterwards. If a step fails, run it again: it picks up where it stopped (the App's id and
+key wait in `.secrets/`, never committed, deleted at the end). Once set up, later deploys are just
+`npx wrangler@4 deploy`; the script refuses to make a second App unless given `--new-app`. Personal-account repositories
+only: for an organization's, register the App by hand below.
+
+**Live since 2026-12-19:** `https://aere-bug-relay.aere-bug-relay.workers.dev`, App "Aere Browser Bug Reports".
 
 ## Deploy by hand (once, about 10 minutes)
 
@@ -47,14 +52,14 @@ and `BugReportSender.swift` afterwards. Safe to run again.
    ```
    `wrangler.toml` sets `GITHUB_REPO` and the two rate limits (their `namespace_id`s must be unique in your Cloudflare
    account; change them if another Worker uses 31001 / 31002).
-   **Recommended:** the hour and day caps. Before `deploy`, run `npx wrangler@4 kv namespace create COUNTS`, paste the id
-   it prints into the commented `[[kv_namespaces]]` block in `wrangler.toml` and uncomment it. Without it only the
-   per-minute limits apply.
+   **The hour and day caps:** before `deploy`, run `npx wrangler@4 kv namespace create COUNTS` and put the id it prints
+   into the `[[kv_namespaces]]` block in `wrangler.toml` (it holds the live relay's id; another account needs its own).
 4. **Check it**: `curl https://aere-bug-relay.<you>.workers.dev/` answers `{"ok":true,"service":"aere-bug-relay"}`.
    Send a test report: `node -e "import('./test/fixture.mjs').then(m=>console.log(JSON.stringify(m.crash())))" | curl -s -X POST https://aere-bug-relay.<you>.workers.dev/v1/report -H 'Content-Type: application/json' -H 'X-Aere-Report: 1' -d @-`
    (it files a real issue; close it).
 5. **Point Aere at it**: set `BugReportSender.relayURL` in `Aere Browser/Features/BugReports/BugReportSender.swift` to
-   `https://aere-bug-relay.<you>.workers.dev/v1/report` and ship a build. From then on the card says **Send Report**.
+   `https://aere-bug-relay.<you>.workers.dev/v1/report` and ship a build. Beta and release builds then show
+   **Send Report**; Dev builds send only when started with `--bug-relay-url=`.
 
 Instead of the App (simpler, but issues then show *your* account as the author): a fine-grained personal access token with
 **only** `aere-browser` and **Issues: Read and write**, as `npx wrangler@4 secret put GITHUB_TOKEN`.

@@ -11,7 +11,10 @@
 // 3. Sends a test report, checks it became an issue, and closes that issue.
 // 4. Points Aere at the relay (BugReportSender.relayURL) and deletes the local copy of the key.
 //
-// Safe to run again: each step that is already done is skipped. `--no-open` prints the pages instead of opening them.
+// If a step fails, run it again: it picks up from tools/bug-relay/.secrets/ (the App's id and key, kept until the end).
+// Once set up, later deploys are just `npx wrangler@4 deploy`; this refuses to make a second App unless given
+// `--new-app` (which also replaces the relay's secrets). `--no-open` prints the pages instead of opening them.
+// A personal-account App only: for a repository owned by an organization, register it by hand (README).
 
 import { createServer } from 'node:http';
 import { createPrivateKey, randomBytes } from 'node:crypto';
@@ -36,7 +39,15 @@ const repo = /^GITHUB_REPO\s*=\s*"([^"]+)"/m.exec(readFileSync(TOML, 'utf8'))?.[
 const API = 'https://api.github.com';
 
 const say = (text) => console.log(`\n▸ ${text}`);
-const fail = (text) => { console.error(`\n✗ ${text}`); process.exit(1); };
+const BULK = join(SECRETS, 'bulk.json');
+// The upload file holds the key: it goes however the script ends.
+process.on('exit', () => rmSync(BULK, { force: true }));
+const fail = (text) => {
+  console.error(`\n✗ ${text}`);
+  if (existsSync(KEY_FILE)) console.error(`  The app's key is kept in ${SECRETS} so a re-run can pick up; delete that folder if you stop here.`);
+  process.exit(1);
+};
+const escapeHTML = (text) => String(text).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function open(url) {
@@ -93,37 +104,50 @@ function registerApp() {
     default_permissions: { issues: 'write' },
     default_events: [],
   };
-  const escaped = JSON.stringify(manifest).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  const escaped = escapeHTML(JSON.stringify(manifest));
+  const hosts = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`, `[::1]:${PORT}`]);
+  let done = false;
   return new Promise((resolve) => {
     const servers = [];
     const handler = async (req, res) => {
       const url = new URL(req.url, `http://localhost:${PORT}`);
       const reply = (status, html, headers = {}) => { res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', ...headers }); res.end(html); };
+      // Only this Mac's own addresses (a page elsewhere can't reach it by another name), and only until the app exists.
+      if (!hosts.has(req.headers.host ?? '')) return reply(403, page('<p>Not here.</p>'));
+      if (done) return reply(410, page('<p>The app is made already. You can close this tab.</p>'));
       if (url.pathname === '/') {
-        return reply(200, page(`<p>Sending you to GitHub to create the <b>${appName}</b> app (it can only write issues on ${repo})…</p>
+        return reply(200, page(`<p>Sending you to GitHub to create the <b>${escapeHTML(appName)}</b> app (it can only write issues on ${escapeHTML(repo)})…</p>
 <form id="f" action="https://github.com/settings/apps/new?state=${state}" method="post">
 <input type="hidden" name="manifest" value="${escaped}"><button>Continue to GitHub</button></form>
 <script>document.getElementById('f').submit()</script>`));
       }
       if (url.pathname === '/created') {
         if (url.searchParams.get('state') !== state) return reply(400, page('<p>This page is from an older run. Run the setup again.</p>'));
-        const converted = await gh('POST', `/app-manifests/${encodeURIComponent(url.searchParams.get('code') ?? '')}/conversions`);
-        if (!converted.ok) return reply(502, page(`<p>GitHub didn't hand over the app (${converted.status}). Run the setup again.</p>`));
-        const { id, slug, html_url: htmlURL, pem } = converted.json;
-        mkdirSync(SECRETS, { recursive: true, mode: 0o700 });
-        writeFileSync(KEY_FILE, createPrivateKey(pem).export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
-        writeFileSync(APP_FILE, JSON.stringify({ id, slug, htmlURL }, null, 2) + '\n');
-        reply(302, '', { Location: `${htmlURL}/installations/new` });
-        servers.forEach((s) => s.close());
-        resolve({ id, slug, htmlURL });
+        done = true;  // the state is used once
+        try {
+          const converted = await gh('POST', `/app-manifests/${encodeURIComponent(url.searchParams.get('code') ?? '')}/conversions`);
+          if (!converted.ok) throw new Error(`GitHub didn't hand over the app (${converted.status})`);
+          const { id, slug, html_url: htmlURL, pem } = converted.json;
+          mkdirSync(SECRETS, { recursive: true, mode: 0o700 });
+          writeFileSync(KEY_FILE, createPrivateKey(pem).export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+          writeFileSync(APP_FILE, JSON.stringify({ id, slug, htmlURL }, null, 2) + '\n');
+          reply(302, '', { Location: `${htmlURL}/installations/new` });
+          servers.forEach((s) => s.close());
+          resolve({ id, slug, htmlURL });
+        } catch (error) {
+          reply(500, page(`<p>${escapeHTML(error.message)}. Run the setup again.</p>`));
+          fail(error.message);
+        }
         return undefined;
       }
       return reply(404, page('<p>Not here.</p>'));
     };
     // Loopback only (both kinds): nothing on the network can reach it.
+    let listenFailures = 0;
     for (const host of ['127.0.0.1', '::1']) {
       const server = createServer(handler);
-      server.on('error', () => {});
+      // One of the two may be missing (no IPv6); both failing means the port is taken.
+      server.on('error', (error) => { if (++listenFailures === 2) fail(`Port ${PORT} is in use (${error.code}); close what uses it and run again.`); });
       server.listen(PORT, host);
       servers.push(server);
     }
@@ -182,34 +206,38 @@ async function deploy() {
 
 async function uploadSecrets(app) {
   say('Uploading the app id and key to the relay (Cloudflare secrets)…');
-  const bulk = join(SECRETS, 'bulk.json');
-  writeFileSync(bulk, JSON.stringify({ GITHUB_APP_ID: String(app.id), GITHUB_APP_PRIVATE_KEY: readFileSync(KEY_FILE, 'utf8') }), { mode: 0o600 });
-  try {
-    const put = await wrangler(['secret', 'bulk', bulk]);
-    if (put.code !== 0) fail('Uploading the secrets failed (see above).');
-  } finally {
-    rmSync(bulk, { force: true });
-  }
+  writeFileSync(BULK, JSON.stringify({ GITHUB_APP_ID: String(app.id), GITHUB_APP_PRIVATE_KEY: readFileSync(KEY_FILE, 'utf8') }), { mode: 0o600 });
+  const put = await wrangler(['secret', 'bulk', BULK]);
+  rmSync(BULK, { force: true });
+  if (put.code !== 0) fail('Uploading the secrets failed (see above).');
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // 3. A test report.
 
 async function testReport(url, app, pem) {
+  say('Waiting for the relay to answer (a new workers.dev name can take a few minutes)…');
+  let health = null;
+  for (let i = 0; i < 36 && !health?.ok; i++) {
+    if (i) await sleep(5000);
+    health = await fetch(`${url}/`).then((r) => r.json()).catch(() => null);
+  }
+  if (!health?.ok) fail(`The relay at ${url} doesn't answer yet. Wait a few minutes and run the setup again.`);
   say('Sending a test report…');
-  const health = await fetch(`${url}/`).then((r) => r.json()).catch(() => null);
-  if (!health?.ok) fail(`The relay at ${url} doesn't answer yet. Wait a minute and run the setup again.`);
   const report = { ...crash(), kind: 'manual', summary: 'Relay setup check (safe to close)',
     description: 'Sent by tools/bug-relay/setup.mjs to check that the relay files issues.' };
   delete report.fingerprint;
   delete report.problem;
+  // The relay takes 2 reports a minute from one sender, so retries (a fresh deploy's secrets can take a moment to reach
+  // every location) wait out that limit; only a busy or failing relay is retried, not a refusal.
   let answer = null;
-  for (let i = 0; i < 5 && !answer?.ok; i++) {
-    if (i) await sleep(5000);  // a fresh deploy and its secrets can take a few seconds to reach every location
+  for (let i = 0; i < 3; i++) {
+    if (i) await sleep(31_000);
     const response = await fetch(`${url}/v1/report`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Aere-Report': '1' }, body: JSON.stringify(report),
     });
     answer = await response.json().catch(() => ({ ok: false, error: `HTTP ${response.status}` }));
+    if (answer?.ok || (response.status < 500 && response.status !== 429)) break;
   }
   if (!answer?.ok) fail(`The test report wasn't filed: ${answer?.error ?? 'no answer'}.`);
   console.log(`  Filed as issue #${answer.number}: ${answer.url}`);
@@ -237,6 +265,11 @@ async function main() {
 
   let app = existsSync(APP_FILE) ? JSON.parse(readFileSync(APP_FILE, 'utf8')) : null;
   if (app && !existsSync(KEY_FILE)) fail(`.secrets/app.json is there without its key: delete ${SECRETS} and the "${app.slug}" app on GitHub, then run again.`);
+  const alreadySetUp = existsSync(SENDER) && /static let relayURL: URL\? = URL\(/.test(readFileSync(SENDER, 'utf8'));
+  if (!app && alreadySetUp && !args.includes('--new-app')) {
+    fail('The relay is set up already (BugReportSender.relayURL is set). To deploy changes run `npx wrangler@4 deploy` here; '
+      + 'to replace the GitHub app and the relay\'s key, run again with --new-app.');
+  }
   if (app) say(`Using the GitHub app "${app.slug}" made earlier.`);
   else app = await registerApp();
   const pem = readFileSync(KEY_FILE, 'utf8');
@@ -255,7 +288,7 @@ async function main() {
   await testReport(url, app, pem);
   pointAere(url);
 
-  rmSync(KEY_FILE, { force: true });
+  rmSync(SECRETS, { recursive: true, force: true });
   say(`Done. The local copy of the key is deleted (the relay keeps its own; GitHub can make a new one at ${app.htmlURL}).`);
 }
 
