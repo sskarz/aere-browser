@@ -8,8 +8,10 @@
 //  run (builds, dev servers, searches), so the limit is on working turns.
 //
 //  The limit: Automatic (by this Mac's memory: 2 below 16 GB, 3 on 16 GB, 4 on 24 GB, 6 on 32 GB or more), or the
-//  number picked in Settings ▸ AI Agents (`aere.agents.runLimit`, 1–8). While macOS reports memory pressure no new turn
-//  starts (waiting ones stay in line); a running turn is never stopped.
+//  number picked in Settings ▸ AI Agents (`aere.agents.runLimit`, 1–8). While macOS reports memory pressure, chats take
+//  turns one at a time: a turn still starts when none is working, but no second one starts (waiting ones stay in line);
+//  a running turn is never stopped. (2026-12-19) Before, pressure let no turn start at all, so on a Mac that sat in
+//  "warning" (common on 8–16 GB Macs with a few apps open) even the only chat said "waiting for memory" for good.
 //
 //  Idle rule: the memory-pressure watcher exists only while some chat is open.
 //
@@ -36,7 +38,7 @@ final class AgentRunSlots {
 
     private(set) var running: [Ticket] = []
     private(set) var waiting: [Ticket] = []
-    /// macOS says memory is tight (warning or critical): nothing new starts.
+    /// macOS says memory is tight (warning or critical): at most one turn works at a time.
     private(set) var isUnderPressure = false
     private var pressureSource: DispatchSourceMemoryPressure?
     /// Chats open anywhere (they keep the pressure watcher alive).
@@ -77,9 +79,16 @@ final class AgentRunSlots {
 
     var limit: Int { chosenLimit ?? automaticLimit }
 
+    /// How many turns may work right now: the limit, or one while memory is tight (never none, so a lone message
+    /// always starts).
+    var effectiveLimit: Int { isUnderPressure ? 1 : limit }
+
+    /// A waiting message is held by memory pressure rather than by the limit (the words the chat shows).
+    var isHeldByMemory: Bool { isUnderPressure && working < limit }
+
     // MARK: Slots
 
-    /// Asks for a slot: the ticket's `start` runs now when one is free (and memory isn't tight), else when one frees
+    /// Asks for a slot: the ticket's `start` runs now when one is free (only one works while memory is tight), else when one frees
     /// up. Hand the ticket back with `finish` (turn over, or no longer wanted). Keep it before enqueueing: `start` may
     /// run before this returns.
     func enqueue(_ ticket: Ticket) {
@@ -116,7 +125,7 @@ final class AgentRunSlots {
     }
 
     private func pump() {
-        while !isUnderPressure, working < limit, !waiting.isEmpty {
+        while working < effectiveLimit, !waiting.isEmpty {
             let next = waiting.removeFirst()
             next.isRunning = true
             running.append(next)
@@ -137,11 +146,21 @@ final class AgentRunSlots {
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
         source.setEventHandler { [weak self, weak source] in
             guard let event = source?.data else { return }
-            MainActor.assumeIsolated { self?.setPressure(!event.contains(.normal) && (event.contains(.warning) || event.contains(.critical))) }
+            MainActor.assumeIsolated { self?.pressureEvent(event) }
         }
         source.resume()
         pressureSource = source
     }
+
+    /// The event's flags can hold several changes at once (normal and warning both set): the kernel's level now is
+    /// the truth; the flags count only when it can't be read.
+    private func pressureEvent(_ event: DispatchSource.MemoryPressureEvent) {
+        let level = SystemMemoryPressureSource.kernelLevel ?? (event.contains(.critical) ? .critical
+            : event.contains(.warning) ? .warning : .normal)
+        setPressure(Self.isTight(level))
+    }
+
+    private static func isTight(_ level: MemoryPressureLevel) -> Bool { level == .warning || level == .critical }
 
     func chatClosed() {
         openChats = max(0, openChats - 1)
