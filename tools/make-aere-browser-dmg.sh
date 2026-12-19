@@ -114,6 +114,10 @@ fi
 if grep -qa "aere.state-dump" "$APP/Contents/MacOS/"*; then
   echo "error: the Dev-only state dump is in the Release app" >&2; exit 1
 fi
+# (2026-12-18) The agent benchmark's launch grants (Agents/Sessions/AgentLaunchGrants.swift) belong in Dev builds only.
+if grep -qa -e "--agent-grant-origins" "$APP/Contents/MacOS/"*; then
+  echo "error: the Dev-only --agent-grant-origins switch is in the Release app" >&2; exit 1
+fi
 if [[ ! -d "$APP/Contents/Frameworks/Sparkle.framework" ]]; then
   echo "error: Sparkle.framework is not embedded in the app" >&2; exit 1
 fi
