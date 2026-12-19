@@ -230,7 +230,8 @@ enum ProjectSpaces {
     static func workplaceSaying(for project: AereProject, ownCopy: Bool? = nil) async -> (place: AgentChatWorkplace, notice: String?) {
         switch project.folders.count {
         case 0:
-            guard let scratch = AereProjects.scratchFolder(for: project) else { return (.none, nil) }
+            // (2026-12-18, thread safety) Each thread its own scratch folder, inside the project's (the coordinator's).
+            guard let scratch = AereProjects.threadScratch(for: project, create: false) ?? AereProjects.scratchFolder(for: project) else { return (.none, nil) }
             return (.sameFolder(scratch), nil)
         case 1:
             let folder = project.folders[0]
@@ -591,6 +592,7 @@ enum ProjectSpaces {
         ProjectInbox.resetForTests()
         ProjectThreadResolving.resetForTests()
         ProjectMemoryTidy.resetForTests()
+        ProjectThreadSafety.resetForTests()
         for key in [mutedKey, handOffToldKey] { AereSettings.shared.defaults.removeObject(forKey: key) }
     }
 }

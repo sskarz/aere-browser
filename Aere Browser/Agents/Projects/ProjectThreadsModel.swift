@@ -284,6 +284,10 @@ struct ProjectThreadsModel: Equatable {
                 : statusLine(question: status.kind == .needsYou ? status.line : nil, status: statusText(chat.projectKey),
                              report: own.last, activity: currentActivity(of: chat), lastMessage: last, fallback: fallback)
             if group == .resolved { line = resolvedLine(resolvedRecord?.resolvedNote) }
+            // (2026-12-18, thread safety) Its copy holds work nobody committed.
+            if ProjectThreadSafety.heldWork(of: chat.projectKey) != nil {
+                line = group == .resolved ? line + " · " + ProjectThreadSafety.keptLine : ProjectThreadSafety.uncommittedLine + " · " + line
+            }
             let texts = own + (last.map { [$0] } ?? [])
             model.rows.append(Row(id: .live(chat.projectKey), kind: chat.choice.kind, threadID: ProjectSpaces.threadID(of: chat),
                                   name: ProjectSpaces.title(of: chat), agentName: chat.choice.displayName, line: line,
@@ -299,9 +303,12 @@ struct ProjectThreadsModel: Equatable {
             where record.role == .thread && !liveKeys.contains(record.key) && !ProjectDeletion.isHidden(thread: record.key) {
             let own = reportsOf(record.key)
             let lastMessage = record.entries.last { $0.type == "agent" && !$0.text.isEmpty }?.text
-            let line = record.resolved ? resolvedLine(record.resolvedNote)
+            var line = record.resolved ? resolvedLine(record.resolvedNote)
                 : statusLine(question: nil, status: statusText(record.key), report: own.last, activity: nil,
                              lastMessage: lastMessage, fallback: "Asleep · a message wakes it")
+            if ProjectThreadSafety.heldWork(of: record.key) != nil {
+                line = record.resolved ? line + " · " + ProjectThreadSafety.keptLine : ProjectThreadSafety.uncommittedLine + " · " + line
+            }
             let texts = own + (lastMessage.map { [$0] } ?? [])
             let first = record.entries.first { $0.type == "user" }?.text ?? record.title ?? ""
             // A saved thread's branch isn't kept (its copy may be gone); its PRs are, in its reports.
