@@ -46,8 +46,8 @@ paths and image UUIDs. A Release build is stripped, so its own frames read "Aere
 the dSYM to symbolicate them (`atos -o <dSYM> -l 0x100000000 0x100000000+0x1a2b3c`).
 
 **Cleaning** (`BugReportScrubber`, and the same rules again in the relay, `tools/bug-relay/src/report.js`): links → `<link>`,
-email addresses → `<email>`, any path under `/Users`, `/home`, `/Volumes` or a temp folder → `<path>` (the whole path to the
-end of its line or quote: file names can hold spaces, so too much goes rather than too little), known secret shapes (sk-,
+email addresses → `<email>`, any path under `/Users`, `/home`, `/Volumes` or a temp folder → `<path>` (the whole path, spaces
+included, up to a quote, a bracket, the line's end or a ", ", "; " or ". "), known secret shapes (sk-,
 ghp_, github_pat_, xox?-, AKIA, JWTs), long hex or base64 runs → `<secret>` (Swift's mangled `$s…` and C++'s `__Z…` names
 are kept), UUIDs → `<id>`, IPv4/IPv6 → `<ip>`, `*.local` / `.lan` / `.home` / `.internal` names and bare lower-case domain
 names (`www.mybank.com`) → `<host>`, phone numbers → `<phone>`; then, as whole words, the account's short and full name and
