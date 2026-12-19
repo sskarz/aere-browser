@@ -146,7 +146,11 @@ extension PerformanceE2ETests {
         let front = try await openWebKitTab("/page-a?title=Front")
         let checked = await waitUntil(timeout: 10) { BackgroundTabBudget.shared.budgetChecks > checks }
         XCTAssertTrue(checked, "The budget was checked once Plain went to the background")
-        try await Task.sleep(nanoseconds: 1_500_000_000)
+        // A sleep would come the budget's delay after that check: watch for one that long (the app's own constant + 0.5 s).
+        let slept = await waitUntil(timeout: BackgroundTabBudget.shared.configuration.delay + 0.5) {
+            !plain.isLoaded || BackgroundTabBudget.shared.sleeps.contains { $0.itemID == plain.id }
+        }
+        XCTAssertFalse(slept, "Plain was put to sleep")
         XCTAssertTrue(plain.isLoaded, "One counted background tab is within a budget of one; sleeps: \(BackgroundTabBudget.shared.sleeps)")
         XCTAssertTrue(notify.isLoaded)
         XCTAssertTrue(front.isLoaded)
