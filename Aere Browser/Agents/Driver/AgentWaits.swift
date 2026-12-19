@@ -12,8 +12,8 @@
 //      change since the settle began and no sign of a navigation in the page (submit, formdata, a click on a link or a
 //      submit control, beforeunload): the reply doesn't wait out the 80 ms. A change made by the action itself before
 //      the settle began doesn't stop it; one 24-80 ms later is then not in the reply (the old rule caught it). A
-//      navigation the page can't see coming (`location.assign`, `form.submit()`, a jump menu) is caught natively: the
-//      main-frame request reaches `WebKitTab.mainFrameNavigationRequestedAt` before the settle answer. Measured before:
+//      navigation the page can't see coming (`location.assign`, `form.submit()`, a jump menu) is caught natively: its
+//      allow is recorded in `WebKitTab.mainFrameNavigationAllowedAt` before the settle answer arrives. Measured before:
 //      ~87-99 ms of a ~113 ms click/type/fill/select was this wait;
 //    • a JavaScript dialog: it stops the page's script, so nothing in the page answers until it is answered.
 //  then the page has painted (`_doAfterNextPresentationUpdate:` on the web view, guarded, 120 ms at most; without it the
@@ -36,6 +36,9 @@ final class AgentActionContext {
     let generationBefore: Int
     let urlBefore: URL?
     let loadingBefore: Bool
+    /// (Quick settle) The tab already showed a failed load when the action began (a stale failure says nothing about
+    /// this action's navigation).
+    let failedBefore: Bool
     let downloadsBefore: Int
     /// (Review round, #1645) The session driving the tab when the action began (`ensureStillDriving`).
     let sessionID: AgentSessionID?
@@ -53,14 +56,15 @@ final class AgentActionContext {
         generationBefore = state.documentGeneration
         urlBefore = tab.state.url
         loadingBefore = tab.state.isLoading
+        failedBefore = tab.state.navigationFailure != nil
         downloadsBefore = tab.downloadedNavigationURLs.count
         sessionID = tab.state.agentControl?.sessionID
     }
 
     var navigated: Bool { state.documentGeneration != generationBefore }
-    /// (Quick settle) The page asked to navigate its main frame to another document since the action began, and the
-    /// request is still allowed or undecided (`WebKitTab.mainFrameNavigationRequestedAt`).
-    var requestedNavigation: Bool { (tab.mainFrameNavigationRequestedAt).map { $0 >= started } ?? false }
+    /// (Quick settle) A main-frame navigation to another document was allowed since the action began
+    /// (`WebKitTab.mainFrameNavigationAllowedAt`); its load may not have started yet.
+    var requestedNavigation: Bool { tab.mainFrameNavigationAllowedAt.map { $0 >= started } ?? false }
     var elapsedMilliseconds: Int { Int(Date().timeIntervalSince(started) * 1000) }
 }
 
@@ -154,8 +158,7 @@ extension AgentDriver {
         }
         if blockingPrompt(tab) != nil { return .prompt }
         guard let outcome else { return .timedOut }  // closed or cancelled
-        // (Quick settle) `requestedNavigation`: the page asked to leave during this action and the request is still
-        // allowed or undecided (not loading yet).
+        // (Quick settle) `requestedNavigation`: a navigation this action started was allowed (not loading yet).
         if ctx.navigated || (tab.state.isLoading && !ctx.loadingBefore) || ctx.requestedNavigation { navigating = true }
         switch outcome {
         case .timedOut: return .timedOut
@@ -181,9 +184,9 @@ extension AgentDriver {
             if self?.blockingPrompt(tab) != nil { return .prompt }
             if tab.isClosed { return .closed }
             if tab.state.isLoading { sawLoading = true }
-            if !tab.state.isLoading, ctx.navigated || sawLoading || tab.state.navigationFailure != nil { return .done }
-            // (Quick settle) A request that was then cancelled (a download, a refusal) never loads: nothing to wait for.
-            if !tab.state.isLoading, !sawLoading, !ctx.requestedNavigation { return .done }
+            // (Quick settle) A failure already shown when the action began isn't this navigation's.
+            let failed = tab.state.navigationFailure != nil && (!ctx.failedBefore || sawLoading)
+            if !tab.state.isLoading, ctx.navigated || sawLoading || failed { return .done }
             return nil
         }
         if step == .prompt { return .prompt }

@@ -105,11 +105,12 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// (M12d) Bumped on every main-frame commit: async work for one document (language detection, translation)
     /// checks it before writing anything.
     private(set) var documentSerial = 0
-    /// (2026-12-18, quick settle) When the page last asked to navigate its main frame to another document, while that
-    /// request is still allowed or undecided (a cancel clears it). The agent driver's settle reads it: the request
-    /// reaches here before the page's own settle answer, so an action that started a navigation without any sign the
-    /// page can see (`location.assign`, `form.submit()`, a jump menu) isn't answered as if nothing happened.
-    private(set) var mainFrameNavigationRequestedAt: Date? {
+    /// (2026-12-18, quick settle) When a navigation of the main frame to another document was last ALLOWED (not a
+    /// download, a refusal or a request still waiting on a card). The agent driver's settle reads it: the request and
+    /// its (synchronous) allow reach here before the page's own settle answer, so an action that started a navigation
+    /// without any sign the page can see (`location.assign`, `form.submit()`, a jump menu) isn't answered as if
+    /// nothing happened. A held request is the card waits' business (`awaitPageQuestions`), not this.
+    private(set) var mainFrameNavigationAllowedAt: Date? {
         didSet { AgentTabEvents.signal(id) }  // wakes a settle racing this tab
     }
     /// (M12e) The `Notification.permission` baked into this tab's page-world shim (see NotificationBake).
@@ -1437,11 +1438,9 @@ extension WebKitTab: WKNavigationDelegate {
         restoreContinuesAfterCancel = false
         let restoreAware = restoreAwareDecisionHandler(navigationAction, originalHandler)
         let decisionHandler: @MainActor (WKNavigationActionPolicy) -> Void
-        if navigationAction.targetFrame?.isMainFrame == true, !Self.isSameDocument(navigationAction.request.url, webView.url) {
-            let requestedAt = Date()
-            mainFrameNavigationRequestedAt = requestedAt
+        if navigationAction.targetFrame?.isMainFrame == true, Self.loadsNewDocument(navigationAction, current: webView.url) {
             decisionHandler = { [weak self] policy in
-                if policy != .allow, self?.mainFrameNavigationRequestedAt == requestedAt { self?.mainFrameNavigationRequestedAt = nil }
+                if policy == .allow { self?.mainFrameNavigationAllowedAt = Date() }
                 restoreAware(policy)
             }
         } else {
@@ -1490,10 +1489,19 @@ extension WebKitTab: WKNavigationDelegate {
         action.navigationType == .linkActivated || action.navigationType == .formSubmitted
     }
 
-    /// (Bundle fixes 2026-12-13, review of #78) Wraps the decision of a main-frame navigation while a restore is on its
-    /// way: anything but `.allow` ends the restore (unless the decision carries it on itself), and the person's own link
-    /// or form ends it at once.
-    /// The same document with only the fragment changed (no new page load): `#section` links, `history` jumps in place.
+    /// (Quick settle) Whether a main-frame navigation action loads a new document: everything except a plain GET to the
+    /// same address with only the fragment changed (`#section` links). Reloads, resubmissions and back/forward always
+    /// count, even to the same address.
+    private static func loadsNewDocument(_ action: WKNavigationAction, current: URL?) -> Bool {
+        switch action.navigationType {
+        case .reload, .formResubmitted, .backForward: return true
+        default: break
+        }
+        guard (action.request.httpMethod ?? "GET").uppercased() == "GET" else { return true }
+        return !isSameDocument(action.request.url, current)
+    }
+
+    /// The same address with only the fragment changed.
     nonisolated static func isSameDocument(_ target: URL?, _ current: URL?) -> Bool {
         guard let target, let current, target.fragment != nil,
               var a = URLComponents(url: target, resolvingAgainstBaseURL: false),
@@ -1503,6 +1511,9 @@ extension WebKitTab: WKNavigationDelegate {
         return a == b
     }
 
+    /// (Bundle fixes 2026-12-13, review of #78) Wraps the decision of a main-frame navigation while a restore is on its
+    /// way: anything but `.allow` ends the restore (unless the decision carries it on itself), and the person's own link
+    /// or form ends it at once.
     private func restoreAwareDecisionHandler(_ action: WKNavigationAction,
                                              _ handler: @escaping @MainActor (WKNavigationActionPolicy) -> Void)
         -> @MainActor (WKNavigationActionPolicy) -> Void {
