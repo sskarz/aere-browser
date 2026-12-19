@@ -33,6 +33,18 @@ final class TabSleepSettingUnitTests: XCTestCase {
         XCTAssertEqual(options.hibernationThreshold(for: nil), options.hibernationThreshold)
     }
 
+    /// (Cleanup review) The budget / glance flags are Dev-build test hooks, like `--hibernation-threshold-seconds`: a
+    /// Release launch ignores them, so the person's Settings choice always applies there.
+    func testReleaseIgnoresTheBudgetFlags() {
+        let args = ["--background-tab-budget=3", "--glance-visible-seconds=7", "--hibernation-threshold-seconds=5"]
+        let release = AereBuildIdentity(flavor: .release, bundleIdentifier: AereBuildIdentity.releaseBundleIdentifier)
+        let options = AereLaunchOptions.parse(arguments: args, environment: [:], createDirectories: false, identity: release)
+        XCTAssertEqual(options.backgroundTabFlags, .init())
+        XCTAssertEqual(options.backgroundTabs, .appDefault)
+        XCTAssertFalse(options.hasHibernationFlag)
+        XCTAssertEqual(options.backgroundTabs(for: .sooner), TabSleepPace.sooner.backgroundTabs)
+    }
+
     func testOnlyAPageMutedPlayerWithNothingHeardIsSilent() {
         let state = TabWebState()
         state.reportsPlayingAudio = true

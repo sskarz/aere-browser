@@ -85,8 +85,8 @@ workspace with fewer tabs than the budget is untouched.
 | `--glance-visible-seconds=S` | visible total below which a tab is "glanced" | 15 | 15 |
 | `--background-tab-delay-seconds=S` | debounce before the budget check | 1.5 | 1.5 |
 
-They are parsed with `AereLaunchOptions.parse` like the other flags, so they work in Release builds (the benchmark passes
-them with `--aere-args`). Under the XCTest host both rules are off unless a flag is passed, so the existing tests that
+They are parsed with `AereLaunchOptions.parse` like the other test flags: the Dev flavor only (the shipped app ignores
+them). The benchmark's optimized copy is Dev flavor (`build-bench-app.sh`), so it still passes them with `--aere-args`. Under the XCTest host both rules are off unless a flag is passed, so the existing tests that
 open many tabs are unaffected; tests that turn them on reset `BackgroundTabBudget.shared` in `tearDownWithError`
 (`resetIdleTabHooks()`) and `startTestSession` re-reads the flags for every session. The defaults above are the proposal
 the numbers below will confirm or change.
