@@ -48,7 +48,9 @@ login_value() { login "print -r -- \"@@\$($1 2>/dev/null)\"" | sed -n 's/^@@//p'
 with_timeout() {
   local secs=$1; shift
   "$@" & local pid=$!
-  ( sleep "$secs"; kill "$pid" 2>/dev/null ) </dev/null >/dev/null 2>&1 & local watcher=$!
+  # The watcher takes its sleep down with it when it's stopped, so no stray sleep outlives the check.
+  ( trap 'kill "$s" 2>/dev/null; exit 0' TERM; sleep "$secs" & s=$!; wait "$s"; kill "$pid" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
+  local watcher=$!
   wait "$pid"; local rc=$?
   kill "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null
   return $rc
