@@ -238,7 +238,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         case .codex: AgentAdapterInstaller.programPath("codex", detection)
         case .antigravity: AgentAntigravityRuntime.programPath(detection)
         case .opencode: AgentOpenCodeRuntime.programPath(detection)
-        case .copilot: nil
+        // (2026-12-19, agent updates) Copilot has no "Tools & skills" (`AgentToolsServices.kinds`), only its own updater.
+        case .copilot: AgentAdapterInstaller.programPath("copilot", detection)
         }
         guard let path else { return nil }
         let plan = Plan(kind: kind, protocolKind: .acp, executable: URL(fileURLWithPath: path), arguments: [], keyVariable: nil,
