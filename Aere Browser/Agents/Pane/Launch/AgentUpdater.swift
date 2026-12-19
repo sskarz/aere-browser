@@ -48,6 +48,18 @@ nonisolated enum AgentUpdater {
         return lines.last { !$0.isEmpty }.map { String($0.prefix(200)) }
     }
 
+    /// What a fresh copy of Aere's own says.
+    static func reinstalledLine(_ kind: AgentPaneAgentKind, name: String) -> String {
+        let version = switch kind {
+        case .antigravity: AgentAntigravityRuntime.version
+        case .opencode: AgentOpenCodeRuntime.version
+        default: AgentAdapterInstaller.packages[kind]?.version ?? ""
+        }
+        // Claude Code's chats run its chat adapter, which is what Aere keeps a copy of.
+        let what = kind == .claude ? "\(name)'s chat adapter" : name
+        return version.isEmpty ? "\(what) is up to date." : "\(what) is up to date (\(version), the newest Aere has checked)."
+    }
+
     /// Aere installed a copy of `kind` in its own folder (the program its chats run when the person has none).
     static func hasAereCopy(_ kind: AgentPaneAgentKind) -> Bool {
         switch kind {
@@ -60,20 +72,20 @@ nonisolated enum AgentUpdater {
 
     /// Updates `kind`'s program (`program`, the person's own as Terminal finds it; nil: none) and returns one line for
     /// people. With no program of the person's own, Aere's own copy is installed again.
+    /// `reinstall`: installs Aere's copy again (the app passes the launcher's setup); nil: `AgentAdapterInstaller` directly.
     static func update(_ kind: AgentPaneAgentKind, name: String, program: AgentToolsProgram?, loginPath: String?,
+                       reinstall: (@Sendable () async throws -> Void)? = nil,
                        progress: @escaping @Sendable (String) -> Void = { _ in }) async throws -> String {
         guard let program, !AgentAdapterInstaller.isAereProgram(program.executable.path) else {
             guard program != nil || hasAereCopy(kind) else { throw Failure.notFound(name) }
-            // Aere's own copy: installed again at the build Aere pins (Antigravity and OpenCode from their archives).
-            _ = try await AgentAdapterInstaller.install(kind, loginPath: loginPath, progress: progress)
-            let version = switch kind {
-            case .antigravity: AgentAntigravityRuntime.version
-            case .opencode: AgentOpenCodeRuntime.version
-            default: AgentAdapterInstaller.packages[kind]?.version ?? ""
+            // Aere's own copy: installed again at the build Aere pins (Antigravity and OpenCode from their archives),
+            // through the launcher's setup when there is one, so it joins a setup already running for this agent.
+            if let reinstall {
+                try await reinstall()
+            } else {
+                _ = try await AgentAdapterInstaller.install(kind, loginPath: loginPath, progress: progress)
             }
-            // Claude Code's chats run its chat adapter, which is what Aere keeps a copy of.
-            let what = kind == .claude ? "\(name)'s chat adapter" : name
-            return version.isEmpty ? "\(what) is up to date." : "\(what) is up to date (\(version), the newest Aere has checked)."
+            return reinstalledLine(kind, name: name)
         }
         progress("Updating \(name)…")
         let result = await AgentDetector.run(program.executable.path, program.prefix + ownCommand(kind), environment: program.environment,
@@ -99,7 +111,13 @@ enum AgentUpdates {
         running.insert(kind)
         defer { running.remove(kind) }
         let program = await AgentToolsServices.program(for: kind)
-        let line = try await AgentUpdater.update(kind, name: name, program: program, loginPath: nil, progress: progress)
+        // Aere's own copy goes through the launcher's setup: one install per agent (a setup already running is joined)
+        // and the login PATH it found.
+        let reinstall: @Sendable () async throws -> Void = { @MainActor in
+            if let launcher = AgentPaneServices.launcher { try await launcher.setUp(kind, progress: { progress($0) }) }
+            else { _ = try await AgentAdapterInstaller.install(kind, loginPath: nil, progress: progress) }
+        }
+        let line = try await AgentUpdater.update(kind, name: name, program: program, loginPath: nil, reinstall: reinstall, progress: progress)
         AgentPaneServices.launcher?.forgetDetection()
         return line
     }

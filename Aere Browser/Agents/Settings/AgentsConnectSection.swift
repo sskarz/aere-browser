@@ -419,7 +419,8 @@ final class AgentsConnectSection: AgentsSectionView {
     /// (2026-12-19) An agent on this Mac can be updated: its own updater for the person's copy, a fresh copy of Aere's own
     /// (`AgentUpdater`). In the row's menu (its … button and right-click).
     private func canUpdate(_ agent: AereAgent) -> Bool {
-        ["connected", "notConnected", "connectedNeedsSetup", "ready", "signedOut", "needsSetup"].contains(state(of: agent).value)
+        // Not while an update of it runs from elsewhere (the usage menu's "Update Antigravity").
+        !AgentUpdates.running.contains(agent.paneKind) && ["connected", "notConnected", "connectedNeedsSetup", "ready", "signedOut", "needsSetup"].contains(state(of: agent).value)
     }
 
     private func update(_ agent: AereAgent) {
