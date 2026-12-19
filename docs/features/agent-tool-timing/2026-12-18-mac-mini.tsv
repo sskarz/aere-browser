@@ -1,0 +1,26 @@
+step	runs	median_ms	p90_ms	min_ms	app_median_ms	note
+helper start (--version)	15	4.4	5.6	3.8		
+tabs (round trip floor)	15	6.5	7.7	6.3		
+navigate form page	15	13.0	13.5	12.6	4	
+read form (interactive)	15	8.6	9.9	7.1		
+read article (text)	15	9.8	10.4	9.2		
+read article (overview, the default)	15	9.4	9.9	8.7		
+read article (interactive)	15	8.2	9.3	7.5		
+navigate + read article (text)	15	24.4	28.1	23.5		2 commands
+HTTP-only fetch of article (no tab)	15	0.5	0.6	0.4		lower bound, no text extraction
+read 360-link folded list (overview)	15	8.6	9.9	7.7		
+read 2,000-row table (overview)	15	56.5	60.9	54.9		
+read 2,000-row table (interactive)	15	56.8	61.1	55.1		
+read 2,000-row table (text)	15	38.0	39.3	37.4		
+click checkbox	15	113.4	116.6	94.8	87	
+type into text field	15	113.5	118.0	102.3	90	
+fill 2 fields	15	119.2	125.2	106.9	99	
+select option	15	113.7	116.2	107.0	86	
+click + wait text (page needs 300 ms)	15	402.1	406.5	396.3		overhead = wall - 300
+screenshot (PNG, as shipped)	15	26.2	29.1	25.7		
+re-encode shot as JPEG q0.8 (in-process)	15	5.5	5.6	5.4		282033 bytes vs PNG 342347 (1280x1032 px)
+re-encode shot as JPEG q0.6 (in-process)	15	5.2	5.3	5.1		215010 bytes vs PNG 342347 (1280x1032 px)
+re-encode shot as HEIC q0.6 (in-process)	15	26.1	26.9	24.7		142930 bytes vs PNG 342347 (1280x1032 px)
+task: 7 separate commands	15	604.1	610.3	578.5		
+task: navigate + read + 1 batch	15	297.0	307.3	292.1		
+task: 1 aere script	15	530.5	538.3	522.6		
