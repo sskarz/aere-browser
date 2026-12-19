@@ -5,6 +5,17 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.43)</title>
+            <pubDate>Sat, 19 Dec 2026 12:23:09 +0000</pubDate>
+            <sparkle:version>998</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.43</link>
+            <description sparkle:format="markdown"><![CDATA[Import open tabs and tab groups from other browsers; Report a Bug after a crash or error; update any agent from Settings; a chat no longer waits forever for memory; safer tab lending for agents.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.43/Aere-Browser-1.0.0-998.dmg" length="29287050" type="application/octet-stream" sparkle:edSignature="f6/wrXIgBFH8LLcm6kO61Z6GtXnERRXK2C6Y7nSrOOAFS5uBn/hSNFz0S6AOy5a42cjgPnuiy/Rqd0xQU3v/DA=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.42)</title>
             <pubDate>Sat, 19 Dec 2026 01:37:29 +0000</pubDate>
             <sparkle:version>991</sparkle:version>
@@ -102,17 +113,6 @@
             <description sparkle:format="markdown"><![CDATA[Agent projects work like Claude Projects: threads open in the panel, resolve themselves, and answers link to threads and pull requests. Plus a usage meter for agent chats, sidebar keys, and Undo for more things.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.34/Aere-Browser-1.0.0-940.dmg" length="25056977" type="application/octet-stream" sparkle:edSignature="nn+Fhfmi2yC5G7XTxLhji/dB9lJPs8vN6KjgQMZNNdVdKTjUd85c0VF7bReYBm+oTQwAIpSfwC2bh1hLsaFMDA=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.33)</title>
-            <pubDate>Wed, 16 Dec 2026 19:36:50 +0000</pubDate>
-            <sparkle:version>928</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.33</link>
-            <description sparkle:format="markdown"><![CDATA[Smoother agent answers, a simpler chat box, projects that always open on their coordinator chat with the Threads panel, and Move to Applications from the disk image.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.33/Aere-Browser-1.0.0-928.dmg" length="24256105" type="application/octet-stream" sparkle:edSignature="A2fTu21mSBsoGvLUTA8el3Rn51aArdR8PzY0R+RO12g0RlmVOOIyDtUXe2JUL0DnO37U9uJQg36s1iFB+VGYDg=="/>
         </item>
     </channel>
 </rss>
