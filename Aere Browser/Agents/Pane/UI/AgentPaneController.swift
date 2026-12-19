@@ -991,7 +991,7 @@ final class AgentPaneController {
             pane.status = "ready"
             pane.composer.placeholder = "Ask \(name)…"
         case .waiting:
-            pane.status = AgentRunSlots.shared.isUnderPressure ? "waiting for memory" : "waiting for a free slot"
+            pane.status = AgentRunSlots.shared.isHeldByMemory ? "waiting for memory" : "waiting for a free slot"
             pane.composer.placeholder = "Your message starts as soon as a slot is free…"
         case .resting:
             pane.status = "resting"
@@ -1964,7 +1964,7 @@ final class AgentPaneController {
         guard let pane = view else { return }
         if let chat, chat.phase == .waiting {
             // (Project Spaces, step 1) The message waits for a slot.
-            pane.transcript.setWorking(phrase: AgentRunSlots.shared.isUnderPressure ? "waiting for memory to free up"
+            pane.transcript.setWorking(phrase: AgentRunSlots.shared.isHeldByMemory ? "waiting for memory to free up"
                                        : "waiting for a free slot", seconds: nil, waiting: true)
             return
         }
