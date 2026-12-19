@@ -23,7 +23,7 @@ nonisolated enum BugReportSender {
         var number: Int
         var url: URL
         /// The same problem was already reported: the report became a comment on that issue.
-        var repeat: Bool
+        var `repeat`: Bool
     }
 
     enum Failure: Error, Equatable, Sendable {
@@ -47,7 +47,7 @@ nonisolated enum BugReportSender {
         var ok: Bool
         var number: Int?
         var url: String?
-        var repeat: Bool?
+        var `repeat`: Bool?
         var error: String?
     }
 
@@ -72,7 +72,7 @@ nonisolated enum BugReportSender {
               let url = answer.url.flatMap(URL.init(string:)), url.scheme == "https" else {
             return .failure(.refused(answer?.error.map { String($0.prefix(120)) } ?? "status \(status)"))
         }
-        return .success(Filed(number: number, url: url, repeat: answer.repeat ?? false))
+        return .success(Filed(number: number, url: url, repeat: answer.`repeat` ?? false))
     }
 
     static var ephemeralSession: URLSession {
@@ -93,7 +93,8 @@ nonisolated enum BugReportSender {
         components?.queryItems = [URLQueryItem(name: "title", value: title), URLQueryItem(name: "body", value: text),
                                   URLQueryItem(name: "labels", value: "bug-report")]
         // URLComponents leaves "+" alone, and GitHub would read it as a space.
-        components?.percentEncodedQuery = components?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        let query = components?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        components?.percentEncodedQuery = query
         return components?.url
     }
 }

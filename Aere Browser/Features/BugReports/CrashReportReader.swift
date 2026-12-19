@@ -63,10 +63,11 @@ nonisolated enum CrashReportReader {
               let header = try? JSONSerialization.jsonObject(with: data[data.startIndex..<newline]) as? [String: Any],
               let body = try? JSONSerialization.jsonObject(with: data[data.index(after: newline)...]) as? [String: Any]
         else { return nil }
-        // 309 is a crash; hangs (288), spins and resource reports (other types) are not offered.
-        guard (header["bug_type"] as? String) == "309" || (body["bug_type"] as? String) == "309" else { return nil }
+        // 309 is a crash; hangs (288), spins and resource reports (other types) are not offered. The header says what the
+        // file is; the body is asked only when the header doesn't say.
+        guard ((header["bug_type"] as? String) ?? (body["bug_type"] as? String)) == "309" else { return nil }
         let bundle = body["bundleInfo"] as? [String: Any]
-        guard (header["bundleID"] as? String) == bundleID || (bundle?["CFBundleIdentifier"] as? String) == bundleID else { return nil }
+        guard ((header["bundleID"] as? String) ?? (bundle?["CFBundleIdentifier"] as? String)) == bundleID else { return nil }
 
         let exception = body["exception"] as? [String: Any] ?? [:]
         let images = (body["usedImages"] as? [[String: Any]] ?? []).map { image in

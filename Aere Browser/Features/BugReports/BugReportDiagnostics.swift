@@ -42,7 +42,8 @@ enum BugReportDiagnostics {
     }
 
     /// What was open, as counts and switches.
-    static func state(app controller: AereAppController = .shared) -> [String: BugReport.Value] {
+    static func state(app: AereAppController? = nil) -> [String: BugReport.Value] {
+        let controller = app ?? .shared
         var state: [String: BugReport.Value] = [:]
         let windows = controller.browserControllers
         state["windows"] = .number(windows.filter { !$0.isIncognito }.count)

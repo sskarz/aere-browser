@@ -135,7 +135,7 @@ final class BugReportCenter {
     /// something that just failed).
     nonisolated static func exceptionCaught(name: String, reason: String?, stack: [String]) {
         DispatchQueue.main.async {
-            MainActor.assumeIsolated { shared.offerException(name: name, reason: reason, stack: stack) }
+            MainActor.assumeIsolated { _ = shared.offerException(name: name, reason: reason, stack: stack) }
         }
     }
 

@@ -106,7 +106,7 @@ final class BugReportE2ETests: AereE2ETestCase {
         // The same crash isn't offered again (another launch would look again).
         let again = await center.offerLastCrash(since: Date().addingTimeInterval(-30))
         XCTAssertTrue(again)
-        XCTAssertNil(card(in: window), "Offered once")
+        XCTAssertNil(self.card(in: window), "Offered once")
     }
 
     func testNoCrashReportOffersNothingAndASendThatFailsSaysWhy() async throws {
