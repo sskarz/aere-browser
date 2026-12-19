@@ -750,6 +750,9 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         if payload.nonWebBookmarksLeftOut > 0 {
             parts.append(count(payload.nonWebBookmarksLeftOut, "bookmark that isn't a web page", "bookmarks that aren't web pages"))
         }
+        if payload.tabsLocked {
+            parts.append("the open tabs (\(payload.source) keeps them encrypted)")
+        }
         return parts
     }
 

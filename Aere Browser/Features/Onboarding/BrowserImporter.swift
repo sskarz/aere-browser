@@ -151,6 +151,30 @@ nonisolated struct ImportedSpace: Sendable, Equatable {
     var pinned: [ImportedBookmark]
 }
 
+/// (Tab import 2026-12-19) The tabs another browser has open: pinned tabs, then each window's tabs in order (a tab group
+/// is a folder of its tabs), and groups saved and closed (Firefox). `leftOut` counts tabs past `maxTabs`.
+nonisolated struct ImportedTabs: Sendable, Equatable {
+    var pinned: [ImportedBookmark] = []
+    var windows: [[ImportedBookmark]] = []
+    var savedGroups: [ImportedBookmark] = []
+    var leftOut = 0
+
+    /// "Pinned Tabs", "Open Tabs" (one folder per window when there are several) and "Saved Tab Groups", the empty
+    /// ones left out.
+    var folders: [ImportedBookmark] {
+        var folders: [ImportedBookmark] = []
+        if !pinned.isEmpty { folders.append(.folder("Pinned Tabs", pinned)) }
+        let open = windows.filter { !$0.isEmpty }
+        if open.count == 1 {
+            folders.append(.folder("Open Tabs", open[0]))
+        } else if open.count > 1 {
+            folders.append(.folder("Open Tabs", open.enumerated().map { ImportedBookmark.folder("Window \($0.offset + 1)", $0.element) }))
+        }
+        if !savedGroups.isEmpty { folders.append(.folder("Saved Tab Groups", savedGroups)) }
+        return folders
+    }
+}
+
 /// A browser profile (Chromium browsers and Firefox can have several).
 nonisolated struct BrowserProfile: Sendable, Equatable, Identifiable {
     /// Folder name relative to the browser's data folder (e.g. `Default`, `Profile 1`).
@@ -184,6 +208,9 @@ nonisolated struct BrowserImportPayload: Sendable {
     var historyLeftOut = 0
     var nonWebBookmarksLeftOut = 0
     var bookmarksPastLimit = 0
+    /// (Tab import 2026-12-19) The browser keeps its open tabs encrypted with its own key (newer Chromium session
+    /// files), so they stayed behind.
+    var tabsLocked = false
 
     var bookmarkCount: Int { bookmarks.reduce(0) { $0 + $1.linkCount } }
     var pinnedCount: Int { spaces.reduce(0) { $0 + $1.pinned.reduce(0) { $0 + $1.linkCount } } }
@@ -368,6 +395,7 @@ nonisolated enum BrowserImporter {
             let folder = profile.map { $0.id.isEmpty ? browser.dataURL : browser.dataURL.appendingPathComponent($0.id) }
                 ?? browser.dataURL.appendingPathComponent("Default")
             try loadChromium(folder: folder, into: &payload, scratch: scratch, now: now)
+            loadChromiumTabs(folder: folder, into: &payload)
         case .arc:
             try loadArc(browser, profile: profile, into: &payload, scratch: scratch, now: now)
         case .dia:
@@ -515,36 +543,99 @@ nonisolated enum BrowserImporter {
         }
     }
 
-    /// (Import test 2026-12-19) Firefox's open and pinned tabs, from its newest session file, as a "Pinned Tabs" and an
-    /// "Open Tabs" folder ahead of the bookmarks. A missing file is normal; an unreadable one is a problem note.
+    /// (Import test 2026-12-19) Firefox's open and pinned tabs and tab groups, from its newest session file (while
+    /// Firefox runs it writes `recovery.jsonlz4`, at quit `sessionstore.jsonlz4`). A missing file is normal; an
+    /// unreadable one is a problem note.
     private static func loadFirefoxTabs(folder: URL, into payload: inout BrowserImportPayload) {
         let candidates = [folder.appendingPathComponent("sessionstore.jsonlz4"),
                           folder.appendingPathComponent("sessionstore-backups/recovery.jsonlz4")]
-        let newest = candidates
-            .compactMap { url -> (URL, Date)? in
-                guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
-                      values.isRegularFile == true else { return nil }
-                return (url, values.contentModificationDate ?? .distantPast)
-            }
-            .max { $0.1 < $1.1 }?.0
-        guard let newest else { return }
+        guard let newest = newestRegularFile(candidates) else { return }
         do {
-            let tabs = try BrowserImportFormats.firefoxTabs(try readFile(newest))
-            var folders: [ImportedBookmark] = []
-            if !tabs.pinned.isEmpty { folders.append(.folder("Pinned Tabs", tabs.pinned)) }
-            if !tabs.open.isEmpty { folders.append(.folder("Open Tabs", tabs.open)) }
-            guard !folders.isEmpty else { return }
-            // Tabs are web addresses only (the parser checks); tabs past the bookmark limit are counted.
-            let budget = max(0, bookmarkLimit - payload.bookmarkCount)
-            let kept = cappedCounting(folders, limit: budget)
-            payload.bookmarksPastLimit += kept.pastLimit
-            payload.bookmarks = kept.nodes + payload.bookmarks
+            addTabs(try BrowserImportFormats.firefoxTabs(try readFile(newest)), into: &payload)
         } catch let error as BrowserImportError {
             if case .permissionDenied = error { return }
             payload.problems.append("Firefox's open tabs")
         } catch {
             payload.problems.append("Firefox's open tabs")
         }
+    }
+
+    /// (Tab import 2026-12-19) A Chromium browser's open and pinned tabs and tab groups, from the newest complete session
+    /// file in `<profile>/Sessions` (`Session_<time>`; a browser from before 2021 with no `Sessions` folder keeps
+    /// `Current Session` in the profile). The file being written while the browser runs is the newest, so it is what the
+    /// person has open now; one the browser was still rewriting (no marker) is passed over for the next newest, as
+    /// Chromium's own restore does.
+    ///
+    /// Observed on Chrome for Testing 158 (2026-12-19): every session is written twice, plain (format 3) in `Sessions` and
+    /// encrypted with the browser's Keychain key (format 5) in `Sessions_Encrypted`, within the same second. If only the
+    /// encrypted one is kept up to date (no plain file, or a plain one more than ten minutes older), the tabs are left
+    /// behind and the summary says so. A missing file is normal; an unreadable one is a problem note.
+    private static func loadChromiumTabs(folder: URL, into payload: inout BrowserImportPayload) {
+        func sessionFiles(_ name: String) -> [URL] {
+            let sessions = folder.appendingPathComponent(name, isDirectory: true)
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: sessions.path)) ?? []
+            return names.filter { $0.hasPrefix("Session_") && isSafePathComponent($0) }.sorted(by: >).prefix(64)
+                .map { sessions.appendingPathComponent($0) }
+        }
+        var plain = sessionFiles("Sessions").filter(isRegularFile).sorted { modified($0) > modified($1) }
+        if plain.isEmpty, !FileManager.default.fileExists(atPath: folder.appendingPathComponent("Sessions").path) {
+            let current = folder.appendingPathComponent("Current Session")
+            if isRegularFile(current) { plain = [current] }
+        }
+        let encrypted = newestRegularFile(sessionFiles("Sessions_Encrypted"))
+        if let encrypted, plain.first.map({ modified($0) < modified(encrypted).addingTimeInterval(-600) }) ?? true {
+            payload.tabsLocked = true
+            return
+        }
+        for file in plain.prefix(4) {
+            do {
+                addTabs(try BrowserImportFormats.chromiumTabs(try readFile(file)), into: &payload)
+                return
+            } catch is BrowserImportFormats.IncompleteSessionError {
+                continue
+            } catch is BrowserImportFormats.EncryptedSessionError {
+                payload.tabsLocked = true
+                return
+            } catch let error as BrowserImportError {
+                if case .permissionDenied = error { return }
+                payload.problems.append("\(payload.source)'s open tabs")
+                return
+            } catch {
+                payload.problems.append("\(payload.source)'s open tabs")
+                return
+            }
+        }
+        if !plain.isEmpty { payload.problems.append("\(payload.source)'s open tabs") }
+    }
+
+    private static func isRegularFile(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+    }
+
+    private static func modified(_ url: URL) -> Date {
+        (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+    }
+
+    /// The most recently changed of `urls` that is a plain file (not a link or a folder).
+    static func newestRegularFile(_ urls: [URL]) -> URL? {
+        urls.compactMap { url -> (URL, Date)? in
+            guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
+                  values.isRegularFile == true else { return nil }
+            return (url, values.contentModificationDate ?? .distantPast)
+        }
+        .max { $0.1 == $1.1 ? $0.0.lastPathComponent < $1.0.lastPathComponent : $0.1 < $1.1 }?.0
+    }
+
+    /// Puts the tab folders ahead of the bookmarks. Tabs are web addresses only (the parsers check); tabs past the
+    /// bookmark limit, or past what one session file is read for, are counted.
+    private static func addTabs(_ tabs: ImportedTabs, into payload: inout BrowserImportPayload) {
+        payload.bookmarksPastLimit += tabs.leftOut
+        let folders = tabs.folders
+        guard !folders.isEmpty else { return }
+        let budget = max(0, bookmarkLimit - payload.bookmarkCount)
+        let kept = cappedCounting(folders, limit: budget)
+        payload.bookmarksPastLimit += kept.pastLimit
+        payload.bookmarks = kept.nodes + payload.bookmarks
     }
 
     /// (Import test 2026-12-19) The default search engine Firefox (or Zen) was set to, from `search.json.mozlz4`.
