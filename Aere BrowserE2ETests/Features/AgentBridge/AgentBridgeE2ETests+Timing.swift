@@ -31,7 +31,9 @@ extension AgentBridgeE2ETests {
         try await startAgents()
         try await grantFixtureOrigin()
         allowAlways(cliClientID, name: "Aere Browser Dev (aere timing)")
-        var table = AgentTimingTable()
+        let table = AgentTimingTable()
+        // Whatever was measured is reported even when a step throws.
+        defer { table.report(to: env["AERE_AGENT_TIMING_OUT"]) }
 
         let form = fixtureURL(AgentTimingPages.form).absoluteString
         let article = fixtureURL(AgentTimingPages.article).absoluteString
@@ -49,20 +51,22 @@ extension AgentBridgeE2ETests {
 
         // 3. Navigation and reading.
         for _ in 0..<runs { table.add("navigate form page", try await timed(["navigate", form])) }
-        for _ in 0..<runs { table.add("read form (interactive)", try await timed(["read"])) }
+        for _ in 0..<runs { table.add("read form (interactive)", try await timed(["read", "--mode", "interactive"])) }
         try await timed(["navigate", article])
         for _ in 0..<runs { table.add("read article (text)", try await timed(["read", "--mode", "text"])) }
-        for _ in 0..<runs { table.add("read article (interactive)", try await timed(["read"])) }
+        for _ in 0..<runs { table.add("read article (overview, the default)", try await timed(["read"])) }
+        for _ in 0..<runs { table.add("read article (interactive)", try await timed(["read", "--mode", "interactive"])) }
         for _ in 0..<runs { table.add("navigate + read article (text)", try await timedNavigateRead(article, mode: "text")) }
         // The lower bound of an Ardia-style HTTP-first read: the same page fetched without any tab.
         for _ in 0..<runs { table.add("HTTP-only fetch of article (no tab)", try await timedFetch(URL(string: article)!)) }
         try await timed(["navigate", list])
-        for _ in 0..<runs { table.add("read 360-link folded list", try await timed(["read"])) }
+        for _ in 0..<runs { table.add("read 360-link folded list (overview)", try await timed(["read"])) }
         try await timed(["navigate", table2k])
-        for _ in 0..<runs { table.add("read 2,000-row table (interactive)", try await timed(["read"])) }
+        for _ in 0..<runs { table.add("read 2,000-row table (overview)", try await timed(["read"])) }
+        for _ in 0..<runs { table.add("read 2,000-row table (interactive)", try await timed(["read", "--mode", "interactive"])) }
         for _ in 0..<runs { table.add("read 2,000-row table (text)", try await timed(["read", "--mode", "text"])) }
 
-        // 4. Actions on the form (refs from one read; a stale ref reads again).
+        // 4. Actions on the form (refs from one read).
         try await timed(["navigate", form])
         // The page doesn't change its controls, so the refs of one read stay good for every action below.
         var refs = try await formRefs()
@@ -124,7 +128,8 @@ extension AgentBridgeE2ETests {
                 XCTAssertEqual(step.code, 0, step.stdout)
                 total += step.wallMs
             }
-            XCTAssertEqual(submittedCount(), before + 1, "the separate commands submitted the form")
+            let submitted = await waitUntil(timeout: 5) { self.submittedCount() == before + 1 }
+            XCTAssertTrue(submitted, "the separate commands submitted the form")
             table.add("task: 7 separate commands", AgentTimingSample(wallMs: total, appMs: nil, note: ""))
         }
         for index in 0..<runs {
@@ -144,7 +149,8 @@ extension AgentBridgeE2ETests {
             let batch = try await timed(["batch", "-"], stdin: json)
             XCTAssertEqual(batch.code, 0, batch.stdout)
             total += batch.wallMs
-            XCTAssertEqual(submittedCount(), before + 1, "the batch submitted the form")
+            let submitted = await waitUntil(timeout: 5) { self.submittedCount() == before + 1 }
+            XCTAssertTrue(submitted, "the batch submitted the form")
             table.add("task: navigate + read + 1 batch", AgentTimingSample(wallMs: total, appMs: nil, note: ""))
         }
         for index in 0..<runs {
@@ -152,11 +158,13 @@ extension AgentBridgeE2ETests {
             let script = AgentTimingPages.taskScript(url: form, index: index)
             let ran = try await timed(["script", "-e", script])
             XCTAssertEqual(ran.code, 0, ran.stdout)
-            XCTAssertEqual(submittedCount(), before + 1, "the script submitted the form: \(ran.stdout)")
-            table.add("task: 1 aere script", ran)
+            let submitted = await waitUntil(timeout: 5) { self.submittedCount() == before + 1 }
+            XCTAssertTrue(submitted, "the script submitted the form: \(ran.stdout)")
+            var sample = ran
+            sample.appMs = nil  // the script prints only its last click's line
+            table.add("task: 1 aere script", sample)
         }
 
-        table.report(to: env["AERE_AGENT_TIMING_OUT"])
     }
 
     // MARK: Helpers
@@ -170,6 +178,9 @@ extension AgentBridgeE2ETests {
         let exited = await waitUntil(timeout: 60, pollIntervalMilliseconds: 5) { helper.exitCode != nil && helper.outputEnded }
         XCTAssertTrue(exited, "aere \(argv.first ?? "") finished")
         let output = helper.stdoutText + helper.stderrText
+        // Measured and exited: let it go (the test's list keeps every helper to tearDown otherwise, hundreds here). Its
+        // stdout/stderr read ends closed at EOF and its stdin at closeInput, so nothing stays open.
+        helpers.removeAll { $0 === helper }
         XCTAssertEqual(helper.exitCode, 0, "aere \(argv.joined(separator: " ")): \(output)")
         return AgentTimingSample(wallMs: try XCTUnwrap(helper.wallMilliseconds), appMs: Self.appMilliseconds(in: output),
                                  note: "", code: helper.exitCode, stdout: output)
@@ -236,18 +247,18 @@ struct AgentTimingSample {
     var stdout: String = ""
 }
 
-/// The rows, in the order they were measured.
-struct AgentTimingTable {
+/// The rows, in the order they were measured (a class, so `defer` can report what a throw left behind).
+final class AgentTimingTable {
     private var order: [String] = []
     private var rows: [String: (wall: [Double], app: [Double], note: String)] = [:]
 
-    mutating func add(_ name: String, _ sample: AgentTimingSample) {
+    func add(_ name: String, _ sample: AgentTimingSample) {
         if rows[name] == nil { order.append(name); rows[name] = ([], [], sample.note) }
         rows[name]!.wall.append(sample.wallMs)
         if let app = sample.appMs { rows[name]!.app.append(app) }
     }
 
-    mutating func addRaw(_ name: String, _ samples: [Double], note: String) {
+    func addRaw(_ name: String, _ samples: [Double], note: String) {
         for sample in samples { add(name, AgentTimingSample(wallMs: sample, appMs: nil, note: note)) }
         rows[name]!.note = note
     }

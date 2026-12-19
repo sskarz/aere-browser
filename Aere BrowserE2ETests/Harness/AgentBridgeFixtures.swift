@@ -160,6 +160,7 @@ nonisolated final class BridgeHelperProcess: @unchecked Sendable {
     private var startNanos: UInt64 = 0
     private var exitNanos: UInt64?
     private var stdoutEnded = false
+    private var stderrEnded = false
 
     init(helper: URL, arguments: [String], environment: [String: String], directory: URL) {
         process.executableURL = helper
@@ -179,6 +180,7 @@ nonisolated final class BridgeHelperProcess: @unchecked Sendable {
             guard let self else { return }
             if data.isEmpty {
                 handle.readabilityHandler = nil
+                try? handle.close()
                 self.lock.lock()
                 self.stdoutEnded = true
                 self.lock.unlock()
@@ -195,7 +197,14 @@ nonisolated final class BridgeHelperProcess: @unchecked Sendable {
         errors.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             guard let self else { return }
-            if data.isEmpty { handle.readabilityHandler = nil; return }
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                try? handle.close()
+                self.lock.lock()
+                self.stderrEnded = true
+                self.lock.unlock()
+                return
+            }
             self.lock.lock()
             self.errBuffer.append(data)
             self.lock.unlock()
@@ -256,11 +265,12 @@ nonisolated final class BridgeHelperProcess: @unchecked Sendable {
         return exitNanos.map { Double($0 &- startNanos) / 1_000_000 }
     }
 
-    /// stdout reached its end (everything the helper printed is in `stdoutText`).
+    /// stdout and stderr reached their ends (everything the helper printed is in `stdoutText` / `stderrText`); their
+    /// read ends are closed then, so a test that starts hundreds of helpers doesn't run out of file descriptors.
     var outputEnded: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return stdoutEnded
+        return stdoutEnded && stderrEnded
     }
 
     /// Takes the first complete stdout line matching `predicate`.
