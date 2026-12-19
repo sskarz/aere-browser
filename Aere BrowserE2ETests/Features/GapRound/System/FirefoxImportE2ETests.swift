@@ -73,6 +73,8 @@ final class FirefoxImportE2ETests: AereE2ETestCase {
                    [.text("https://lyrebird.example/old"), .integer(micro(24 * 400))])
         try db.run("INSERT INTO moz_places(id, url, title, visit_count) VALUES(6, 'javascript:alert(1)', 'Bookmarklet', 0)")
         try db.run("INSERT INTO moz_places(id, url, title, visit_count) VALUES(8, 'https://duckduckgo.com/?q=%s', 'DDG', 0)")
+        try db.execute("CREATE TABLE moz_keywords(id INTEGER PRIMARY KEY, keyword TEXT UNIQUE, place_id INTEGER, post_data TEXT)")
+        try db.run("INSERT INTO moz_keywords(id, keyword, place_id) VALUES(1, 'd', 8)")
         // id, type, fk, parent, position, title, guid: toolbar = 3, menu = 2 (see FakeBrowserHome.addFirefox).
         for row: (Int, Int, Int, Int, String, String) in [(11, 4, 3, 3, "Recent tags", "b4"), (12, 6, 2, 1, "Bookmarklet", "b5"),
                                                          (13, 8, 3, 4, "Search DDG", "b6")] {
@@ -115,15 +117,24 @@ final class FirefoxImportE2ETests: AereE2ETestCase {
         XCTAssertNil(try engine(["engines": [["id": "google", "_name": "Google"]], "metaData": [:]]), "no default chosen")
         XCTAssertNil(try engine(["engines": [["id": "wikipedia", "_name": "Wikipedia (en)"]],
                                  "metaData": ["defaultEngineId": "wikipedia"]]))
+        XCTAssertNil(try engine(["engines": [["id": "sp", "_name": "Google via Startpage", "_urls": [
+            ["template": "https://www.startpage.com/do/search?q={searchTerms}"]]]], "metaData": ["defaultEngineId": "sp"]]),
+                     "a custom engine with its own address isn't matched by its name")
         XCTAssertNil(BrowserImportFormats.firefoxSearchEngine(Data("junk".utf8)))
     }
 
-    /// A keyword search bookmark keeps its search page instead of a link that searches for "%s".
+    /// A keyword search bookmark keeps its search page instead of a link that searches for "%s"; any other address is
+    /// left as it is.
     func testKeywordSearchBookmarkKeepsItsSearchPage() {
-        XCTAssertEqual(BrowserImportFormats.bookmarkURL("https://duckduckgo.com/?q=%s")?.absoluteString, "https://duckduckgo.com/?q=")
-        XCTAssertEqual(BrowserImportFormats.bookmarkURL("https://example.com/a%20b")?.absoluteString, "https://example.com/a%20b")
-        let html = BrowserImportFormats.netscapeBookmarks(#"<DL><p><DT><A HREF="https://search.example/?q=%s" SHORTCUTURL="s">S</A></DL>"#)
+        XCTAssertEqual(BrowserImportFormats.keywordSearchURL("https://duckduckgo.com/?q=%s")?.absoluteString, "https://duckduckgo.com/?q=")
+        XCTAssertEqual(BrowserImportFormats.keywordSearchURL("https://example.com/?q=%S&a=%20")?.absoluteString,
+                       "https://example.com/?q=&a=%20")
+        let html = BrowserImportFormats.netscapeBookmarks(#"""
+            <DL><p><DT><A HREF="https://search.example/?q=%s" SHORTCUTURL="s">S</A>
+            <DT><A HREF="https://plain.example/100%sure">Plain</A></DL>
+            """#)
         XCTAssertEqual(html.first?.url?.absoluteString, "https://search.example/?q=")
+        XCTAssertNotEqual(html.last?.url?.absoluteString, "https://plain.example/100ure", "no keyword: the address isn't cut")
     }
 
     // MARK: The importer
@@ -137,7 +148,7 @@ final class FirefoxImportE2ETests: AereE2ETestCase {
                                                          "Bookmarks Menu"])
         XCTAssertEqual(payload.bookmarks.first { $0.title == "Search DDG" }?.url?.absoluteString, "https://duckduckgo.com/?q=")
         XCTAssertEqual(payload.bookmarkCount, 7, "4 bookmarks + 1 pinned + 2 open tabs")
-        XCTAssertEqual(payload.nonWebBookmarksLeftOut, 2, "the place: query and the bookmarklet")
+        XCTAssertEqual(payload.nonWebBookmarksLeftOut, 1, "the bookmarklet; Firefox's own place: query isn't counted")
         XCTAssertEqual(payload.bookmarksPastLimit, 0)
         XCTAssertEqual(Set(payload.history.map(\.url.absoluteString)),
                        ["https://echidna.example/", "https://bilby.example/ears", "https://lyrebird.example/old"],
@@ -187,7 +198,7 @@ final class FirefoxImportE2ETests: AereE2ETestCase {
         settle(controller)
         press("aere.onboarding.importButton", in: window)
         let status = await waitForImport(controller)
-        XCTAssertEqual(status, "Imported 7 bookmarks and 3 history entries from Firefox. Left in Firefox: 2 bookmarks that aren't web pages.")
+        XCTAssertEqual(status, "Imported 7 bookmarks and 3 history entries from Firefox. Left in Firefox: 1 bookmark that isn't a web page.")
         saveSnapshot(window: window, "firefox-import-left-in-firefox")
         let space = controller.targetSpace
         let folder = try XCTUnwrap(pinnedFolder("From Firefox", in: space))
@@ -201,7 +212,7 @@ final class FirefoxImportE2ETests: AereE2ETestCase {
         press("aere.onboarding.importButton", in: window)
         let again = await waitForImport(controller)
         XCTAssertEqual(again, "Nothing new to import from Firefox. Already here: 7 bookmarks and 3 history entries. "
-                       + "Left in Firefox: 2 bookmarks that aren't web pages.")
+                       + "Left in Firefox: 1 bookmark that isn't a web page.")
     }
 
     /// macOS keeps Firefox's folder private: the card names Firefox (it said Safari), and after the grant Try Again

@@ -123,6 +123,10 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
                     try copyFile(from.appendingPathComponent("zen-sessions.jsonlz4"),
                                  to: to.appendingPathComponent("zen-sessions.jsonlz4"))
                 }
+                // (Import test 2026-12-19) Firefox's session files (open and pinned tabs) and its search engine file.
+                for file in ["sessionstore.jsonlz4", "sessionstore-backups/recovery.jsonlz4", "search.json.mozlz4"] {
+                    try copyFile(from.appendingPathComponent(file), to: to.appendingPathComponent(file))
+                }
             }
         case .safari:
             // Listing the folder is how the app itself notices a missing Full Disk Access.

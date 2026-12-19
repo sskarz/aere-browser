@@ -138,7 +138,12 @@ final class OnboardingImportPanel: NSView {
     static func permissionTitle(for kind: BrowserKind) -> String { "\(kind.displayName) needs your permission" }
 
     static func permissionMessage(for kind: BrowserKind) -> String {
-        let what = kind == .safari ? "Safari's bookmarks and history" : "\(kind.displayName)'s bookmarks, history and tabs"
+        // Tabs only for the browsers whose tabs Aere brings over.
+        let tabs: Bool = switch kind {
+        case .firefox, .zen, .arc, .dia: true
+        default: false
+        }
+        let what = tabs ? "\(kind.displayName)'s bookmarks, history and tabs" : "\(kind.displayName)'s bookmarks and history"
         return "macOS keeps \(what) private. Give Aere Full Disk Access in System Settings › Privacy & Security, then try again."
     }
 

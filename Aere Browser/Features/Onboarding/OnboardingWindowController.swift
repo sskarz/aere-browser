@@ -603,7 +603,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         let folderName = isFirst ? "From \(browser.kind.displayName)"
             : "From \(browser.kind.displayName) (\(String(Workspace.cleanedName(profile?.name ?? "").prefix(30))))"
         runImport(source: browser.kind.displayName, folderName: folderName,
-                  sourceKey: "\(browser.kind.rawValue)/\(profile?.id ?? "")") {
+                  sourceKey: "\(browser.kind.rawValue)/\(profile?.id ?? "")") { [browser] in
             try BrowserImporter.load(browser, profileID: profileID)
         }
     }

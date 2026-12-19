@@ -76,11 +76,13 @@ nonisolated enum BrowserImportFormats {
         let db = try SQLiteConnection(url: database)
         defer { db.close() }
         var total = 0
-        try db.query("SELECT COUNT(*) FROM urls WHERE hidden = 0 AND \(webURLFilter())") { total = $0.int(0) }
+        // The count and the read share one filter, so `leftOut` is exactly what the limit kept back.
+        try db.query("SELECT COUNT(*) FROM urls WHERE hidden = 0 AND last_visit_time >= ? AND \(webURLFilter())",
+                     [.integer(chromiumTime(since))]) { total = $0.int(0) }
         var entries: [ImportedHistoryEntry] = []
         let sql = """
             SELECT url, title, visit_count, last_visit_time FROM urls
-            WHERE hidden = 0 AND last_visit_time >= ? ORDER BY last_visit_time DESC LIMIT ?
+            WHERE hidden = 0 AND last_visit_time >= ? AND \(webURLFilter()) ORDER BY last_visit_time DESC LIMIT ?
             """
         try db.query(sql, [.integer(chromiumTime(since)), .int(limit)]) { row in
             guard let url = row.string(0).flatMap(URL.init(string:)), isWeb(url) else { return }
@@ -109,15 +111,21 @@ nonisolated enum BrowserImportFormats {
     static func firefoxBookmarks(_ database: URL) throws -> [ImportedBookmark] {
         let db = try SQLiteConnection(url: database)
         defer { db.close() }
-        struct Row { var id: Int; var type: Int; var parent: Int; var position: Int; var title: String; var url: String?; var guid: String }
+        struct Row {
+            var id: Int; var type: Int; var parent: Int; var position: Int; var title: String; var url: String?; var guid: String
+            var place: Int
+        }
         var rows: [Row] = []
         try db.query("""
-            SELECT b.id, b.type, b.parent, b.position, COALESCE(b.title, ''), p.url, COALESCE(b.guid, '')
+            SELECT b.id, b.type, b.parent, b.position, COALESCE(b.title, ''), p.url, COALESCE(b.guid, ''), COALESCE(b.fk, 0)
             FROM moz_bookmarks b LEFT JOIN moz_places p ON p.id = b.fk
             """) { row in
             rows.append(Row(id: row.int(0), type: row.int(1), parent: row.int(2), position: row.int(3),
-                            title: row.string(4) ?? "", url: row.string(5), guid: row.string(6) ?? ""))
+                            title: row.string(4) ?? "", url: row.string(5), guid: row.string(6) ?? "", place: row.int(7)))
         }
+        // Pages with a keyword (`moz_keywords`): their "%s" is a search placeholder. An old profile may lack the table.
+        var keywordPlaces = Set<Int>()
+        try? db.query("SELECT place_id FROM moz_keywords") { _ = keywordPlaces.insert($0.int(0)) }
         var children: [Int: [Row]] = [:]
         for row in rows { children[row.parent, default: []].append(row) }
         func build(_ parent: Int, depth: Int) -> [ImportedBookmark] {
@@ -125,7 +133,8 @@ nonisolated enum BrowserImportFormats {
             return (children[parent] ?? []).sorted { $0.position < $1.position }.compactMap { row in
                 switch row.type {
                 case 1:
-                    guard let url = row.url.flatMap(bookmarkURL) else { return nil }
+                    let isKeyword = keywordPlaces.contains(row.place)
+                    guard let url = row.url.flatMap({ isKeyword ? keywordSearchURL($0) : URL(string: $0) }) else { return nil }
                     return ImportedBookmark(title: row.title, url: url)
                 case 2:
                     return .folder(row.title, build(row.id, depth: depth + 1))
@@ -159,12 +168,12 @@ nonisolated enum BrowserImportFormats {
         var total = 0
         try db.query("""
             SELECT COUNT(*) FROM moz_places
-            WHERE hidden = 0 AND visit_count > 0 AND last_visit_date IS NOT NULL AND \(webURLFilter())
-            """) { total = $0.int(0) }
+            WHERE hidden = 0 AND visit_count > 0 AND last_visit_date >= ? AND \(webURLFilter())
+            """, [.integer(Int64(since.timeIntervalSince1970 * 1_000_000))]) { total = $0.int(0) }
         var entries: [ImportedHistoryEntry] = []
         try db.query("""
             SELECT url, COALESCE(title, ''), visit_count, last_visit_date FROM moz_places
-            WHERE hidden = 0 AND visit_count > 0 AND last_visit_date >= ?
+            WHERE hidden = 0 AND visit_count > 0 AND last_visit_date >= ? AND \(webURLFilter())
             ORDER BY last_visit_date DESC LIMIT ?
             """, [.integer(Int64(since.timeIntervalSince1970 * 1_000_000)), .int(limit)]) { row in
             guard let url = row.string(0).flatMap(URL.init(string:)), isWeb(url) else { return }
@@ -224,11 +233,14 @@ nonisolated enum BrowserImportFormats {
             return (engine["_name"] as? String) == currentName
         }
         if let engine {
-            for case let link as [String: Any] in engine["_urls"] as? [Any] ?? [] {
+            let links = engine["_urls"] as? [Any] ?? []
+            for case let link as [String: Any] in links {
                 guard let template = (link["template"] as? String)?.replacingOccurrences(of: "{searchTerms}", with: "x"),
                       let host = URLComponents(string: template)?.host else { continue }
                 if let match = SearchEngine.matching(host: host) { return match }
             }
+            // An engine with its own addresses that match none of Aere's is someone else's ("Google via Startpage").
+            if !links.isEmpty { return nil }
             if let name = engine["_name"] as? String, let match = searchEngine(named: name) { return match }
         }
         return (defaultID ?? currentName).flatMap(searchEngine(named:))
@@ -246,11 +258,11 @@ nonisolated enum BrowserImportFormats {
         return nil
     }
 
-    /// A bookmark's address. (Import test 2026-12-19) A keyword search bookmark ("…?q=%s") holds a "%s" that isn't a
-    /// valid escape, so URL(string:) turned it into "%25s", a link that searched for "%s"; the "%s" is dropped instead,
-    /// which leaves the search page.
-    static func bookmarkURL(_ raw: String) -> URL? {
-        URL(string: raw.contains("%s") ? raw.replacingOccurrences(of: "%s", with: "") : raw)
+    /// A keyword search bookmark's address. (Import test 2026-12-19) Its "%s" (or "%S") is the search placeholder,
+    /// not a valid escape, so URL(string:) turned it into "%25s", a link that searched for "%s"; the placeholder is
+    /// dropped instead, which leaves the search page. Only for bookmarks that have a keyword.
+    static func keywordSearchURL(_ raw: String) -> URL? {
+        URL(string: raw.replacingOccurrences(of: "%s", with: "").replacingOccurrences(of: "%S", with: ""))
     }
 
     // MARK: Zen
@@ -429,9 +441,10 @@ nonisolated enum BrowserImportFormats {
         defer { db.close() }
         var total = 0
         try db.query("""
-            SELECT COUNT(*) FROM history_items i
-            WHERE \(webURLFilter("i.url")) AND EXISTS (SELECT 1 FROM history_visits v WHERE v.history_item = i.id)
-            """) { total = $0.int(0) }
+            SELECT COUNT(*) FROM (
+                SELECT MAX(v.visit_time) AS last_visit FROM history_items i JOIN history_visits v ON v.history_item = i.id
+                WHERE \(webURLFilter("i.url")) GROUP BY i.id HAVING last_visit >= ?)
+            """, [.real(since.timeIntervalSinceReferenceDate)]) { total = $0.int(0) }
         var entries: [ImportedHistoryEntry] = []
         try db.query("""
             SELECT i.url,
@@ -439,6 +452,7 @@ nonisolated enum BrowserImportFormats {
                     ORDER BY v2.visit_time DESC LIMIT 1),
                    i.visit_count, MAX(v.visit_time) AS last_visit
             FROM history_items i JOIN history_visits v ON v.history_item = i.id
+            WHERE \(webURLFilter("i.url"))
             GROUP BY i.id HAVING last_visit >= ? ORDER BY last_visit DESC LIMIT ?
             """, [.real(since.timeIntervalSinceReferenceDate), .int(limit)]) { row in
             guard let url = row.string(0).flatMap(URL.init(string:)), isWeb(url) else { return }
@@ -572,7 +586,10 @@ nonisolated enum BrowserImportFormats {
                 let attributes = text.substring(with: NSRange(location: open, length: close - open))
                 let end = indexOf("</a", from: close) ?? length
                 let title = decodeEntities(text.substring(with: NSRange(location: close + 1, length: end - close - 1)))
-                if let href = attribute("href", in: attributes), let url = bookmarkURL(decodeEntities(href)) {
+                // A keyword bookmark (Firefox's export writes SHORTCUTURL) has a search placeholder in its address.
+                let isKeyword = attribute("shortcuturl", in: attributes) != nil
+                if let href = attribute("href", in: attributes).map(decodeEntities),
+                   let url = isKeyword ? keywordSearchURL(href) : URL(string: href) {
                     stack[stack.count - 1].children.append(ImportedBookmark(title: title, url: url))
                 }
                 index = end

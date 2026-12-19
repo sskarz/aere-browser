@@ -1739,7 +1739,20 @@ nonisolated final class AereStore: @unchecked Sendable {
     /// that adds or raises a row counts as `added`.
     func importHistoryCounting(profileID: UUID, entries: [ImportedHistoryEntry]) async -> Workspace.ImportCounts {
         guard !entries.isEmpty else { return Workspace.ImportCounts() }
-        return await read(Workspace.ImportCounts()) { db in
+        // (Import test 2026-12-19) Up to 50,000 entries: written in transactions of `historyImportChunk`, one queue turn
+        // each, so the Command Bar and visit recording aren't held up for the whole import.
+        var total = Workspace.ImportCounts()
+        for start in stride(from: 0, to: entries.count, by: Self.historyImportChunk) {
+            let chunk = Array(entries[start..<min(start + Self.historyImportChunk, entries.count)])
+            total = total + (await importHistoryChunk(profileID: profileID, entries: chunk))
+        }
+        return total
+    }
+
+    static let historyImportChunk = 2_000
+
+    private func importHistoryChunk(profileID: UUID, entries: [ImportedHistoryEntry]) async -> Workspace.ImportCounts {
+        await read(Workspace.ImportCounts()) { db in
             var counts = Workspace.ImportCounts()
             try db.transaction {
                 for entry in entries {

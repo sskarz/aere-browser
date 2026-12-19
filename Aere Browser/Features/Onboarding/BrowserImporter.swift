@@ -534,9 +534,11 @@ nonisolated enum BrowserImporter {
             if !tabs.pinned.isEmpty { folders.append(.folder("Pinned Tabs", tabs.pinned)) }
             if !tabs.open.isEmpty { folders.append(.folder("Open Tabs", tabs.open)) }
             guard !folders.isEmpty else { return }
-            // Tabs are web addresses only (the parser checks), so nothing here counts as a left-out bookmark.
+            // Tabs are web addresses only (the parser checks); tabs past the bookmark limit are counted.
             let budget = max(0, bookmarkLimit - payload.bookmarkCount)
-            payload.bookmarks = cappedCounting(folders, limit: budget).nodes + payload.bookmarks
+            let kept = cappedCounting(folders, limit: budget)
+            payload.bookmarksPastLimit += kept.pastLimit
+            payload.bookmarks = kept.nodes + payload.bookmarks
         } catch let error as BrowserImportError {
             if case .permissionDenied = error { return }
             payload.problems.append("Firefox's open tabs")
@@ -681,10 +683,13 @@ nonisolated enum BrowserImporter {
             guard let scheme = url.scheme?.lowercased() else { return false }
             return scheme == "http" || scheme == "https"
         }
+        /// Firefox's `place:` queries ("Most Visited", "Recent Tags") are smart folders the browser made, not links the
+        /// person saved: dropped without being counted.
+        func isQuery(_ url: URL) -> Bool { url.scheme?.lowercased() == "place" }
         /// Counts the left-out links of a subtree that is skipped once the budget is spent.
         func countRest(_ nodes: ArraySlice<ImportedBookmark>) {
             for node in nodes {
-                if let url = node.url { if isWeb(url) { pastLimit += 1 } else { nonWeb += 1 } }
+                if let url = node.url, !isQuery(url) { if isWeb(url) { pastLimit += 1 } else { nonWeb += 1 } }
                 countRest(node.children[...])
             }
         }
@@ -697,7 +702,7 @@ nonisolated enum BrowserImporter {
                 }
                 if let url = node.url {
                     guard isWeb(url) else {
-                        nonWeb += 1
+                        if !isQuery(url) { nonWeb += 1 }
                         continue
                     }
                     budget -= 1
