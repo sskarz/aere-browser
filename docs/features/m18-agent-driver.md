@@ -209,7 +209,7 @@ Every action resolves the ref in its frame, runs the **probe** in the agent worl
 
 ## The wait rule
 
-After an action the driver returns when the first of these happens: a navigation commits and finishes (cap 3 s), or the page has had 80 ms without DOM mutations (only the first style change per element counts; cap 800 ms), followed by one paint (`_doAfterNextPresentationUpdate:`, guarded, 120 ms cap). The page counts real `mouseup` / `keyup` events and the driver waits for them first, because WebKit queues a mouse-up behind the mouse-down's ack. `wait` takes `time`, `quiet`, `navigation`, `text`, `ref` with a timeout that ends in `.timeout` and a next step.
+After an action the driver returns when the first of these happens: a navigation commits and finishes (cap 3 s), or the page has had 80 ms without DOM mutations (only the first style change per element counts; cap 800 ms), or (2026-12-18, quick settle, single actions only) 24 ms have passed with no DOM mutation since the settle began and no sign of a navigation (a submit, a click on a link to another document, `beforeunload`) in the last second, followed by one paint (`_doAfterNextPresentationUpdate:`, guarded, 120 ms cap). The page counts real `mouseup` / `keyup` events and the driver waits for them first, because WebKit queues a mouse-up behind the mouse-down's ack. `wait` takes `time`, `quiet`, `navigation`, `text`, `ref` with a timeout that ends in `.timeout` and a next step.
 
 ## Reply format
 
@@ -236,7 +236,7 @@ Console: a page-world wrapper (added only to attached agent tabs through `AgentP
 ## Speed (Debug build, test host)
 
 - click to the page's handler: p50 1-2 ms, p95 3-6 ms (25 clicks, includes the probe).
-- click + settle + diff: p50 about 90 ms, p95 about 93 ms (target 150 ms; the 80 ms quiet window is most of it).
+- click + settle + diff: p50 about 90 ms, p95 about 93 ms (target 150 ms; the 80 ms quiet window is most of it). (2026-12-18) The quick settle targets actions whose effect is immediate; `AgentDriverE2ETests/testQuickSettleAnswersAnImmediateChangeQuickly` and the opt-in `AgentBridgeE2ETests/testAgentToolTiming` measure it.
 - next overview `read` after an action: 0.3-0.6 ms from the speculative snapshot against 1.3-3.6 ms cold (small fixture). The speculative body is used only when the document generation and a fingerprint (mutation epoch, control values, focus) are unchanged.
 
 Run: `tools/e2e.sh --slot 1 --wait -only-testing:"Aere BrowserE2ETests/AgentDriverE2ETests"`: 30 tests (perception + actions) pass.

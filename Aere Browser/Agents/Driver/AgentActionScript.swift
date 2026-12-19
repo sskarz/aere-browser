@@ -9,7 +9,8 @@
 //      targets, hit-tests the click point (through open shadow roots) and names what covers it;
 //    • `setValue` / `prepareText` / `afterText`: `<select>`, date-like inputs and typing (insertText + verify);
 //    • `awaitInput`, `settle`, `epoch`, `fingerprint`: the wait rule (80 ms without DOM changes, first style change
-//      per element only) and the speculative-snapshot check;
+//      per element only; a quick 24 ms exit when the page didn't change and isn't navigating) and the
+//      speculative-snapshot check;
 //    • `scrollBy`, `waitFor`: scrolling and the `wait` tool's text / ref conditions;
 //    • counters of real `mouseup` / `keyup` events so native knows the page has seen the input it sent.
 //  Nothing here touches the page world; it never writes to the DOM except through the page's own editing commands
@@ -32,11 +33,27 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // ---- counters, mutation epoch ----
 const cnt = { mouseup: 0, keyup: 0 };
 let epoch = 0, lastAt = now(), seenStyle = new WeakSet();
+// (2026-12-18, quick settle) The last DOM change that counted (events don't move it), and the last sign that the page is
+// about to navigate (a submit, a click on a link to another document, beforeunload): the quick settle needs a page
+// that has stopped changing and isn't leaving.
+let lastMutAt = -1e9, navHintAt = -1e9;
+const onNavHint = () => { navHintAt = now(); };
+const onClickNav = (e) => {
+  try {
+    for (const n of e.composedPath()) {
+      if (n && n.localName === 'a' && n.hasAttribute && n.hasAttribute('href')) {
+        if (!String(n.getAttribute('href') || '').startsWith('#')) navHintAt = now();
+        break;
+      }
+    }
+  } catch { navHintAt = now(); }
+};
 const onUp = () => { cnt.mouseup++; };
 const onKeyUp = () => { cnt.keyup++; };
 const bumpEvent = () => { epoch++; lastAt = now(); };
 const listeners = [['mouseup', onUp], ['keyup', onKeyUp], ['input', bumpEvent], ['change', bumpEvent], ['click', bumpEvent],
-  ['focusin', bumpEvent], ['focusout', bumpEvent], ['toggle', bumpEvent]];
+  ['focusin', bumpEvent], ['focusout', bumpEvent], ['toggle', bumpEvent], ['click', onClickNav], ['submit', onNavHint],
+  ['beforeunload', onNavHint]];
 for (const [name, fn] of listeners) { window.addEventListener(name, fn, true); }
 // (Review round 2026-12-11, #1699) The observer watches in full only while the agent acts: from an action's first call
 // (probe, value, text, scroll, a wait) until its settle ends, and while a wait runs; 3 s after the last call it drops to
@@ -61,7 +78,7 @@ const observer = new MutationObserver((records) => {
     }
     meaningful = true;
   }
-  if (meaningful) lastAt = now();
+  if (meaningful) { lastAt = now(); lastMutAt = lastAt; }
 });
 observer.observe(document, OBSERVE);
 function relax() {
@@ -355,15 +372,19 @@ function awaitInput(base, which, ms) {
     return { got: which === 'key' ? cnt.keyup > base.keyup : cnt.mouseup > base.mouseup, inputs: Object.assign({}, cnt) };
   });
 }
-async function settle(quiet, cap) {
+async function settle(quiet, cap, quick) {
   arm(); holds++;
-  try { return await settleNow(quiet, cap); } finally {
+  try { return await settleNow(quiet, cap, +quick || 0); } finally {
     holds--;
     // The action is over: back to idle watching (the next call arms again).
     if (holds === 0) { if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; } watching = 'idle'; }
   }
 }
-function settleNow(quiet, cap) {
+// The wait rule: `quiet` ms without DOM changes or input events, `cap` ms at most. (2026-12-18, quick settle) With
+// `quick` > 0, also done once `quick` ms have passed with no DOM change since the settle began (nor in the last `quick`
+// ms) and no sign of a navigation in the last second: an action whose effect was immediate (a checkbox, a typed value)
+// doesn't wait out the full quiet window. A page that changes during those first ms gets the full rule.
+function settleNow(quiet, cap, quick) {
   const start = now();
   seenStyle = new WeakSet();
   return new Promise((resolve) => {
@@ -372,7 +393,13 @@ function settleNow(quiet, cap) {
       const idle = t - lastAt;
       if (idle >= quiet) return resolve({ epoch, waited: Math.round(t - start), capped: false });
       if (t - start >= cap) return resolve({ epoch, waited: Math.round(t - start), capped: true });
-      setTimeout(tick, Math.max(3, Math.min(quiet - idle, cap - (t - start))));
+      const stillQuick = quick > 0 && lastMutAt < start && t - navHintAt > 1000;
+      if (stillQuick && t - start >= quick && t - lastMutAt >= quick) {
+        return resolve({ epoch, waited: Math.round(t - start), capped: false, quick: true });
+      }
+      let next = Math.min(quiet - idle, cap - (t - start));
+      if (stillQuick) next = Math.min(next, Math.max(quick - (t - start), quick - (t - lastMutAt)));
+      setTimeout(tick, Math.max(3, next));
     };
     tick();
   });

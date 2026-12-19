@@ -8,6 +8,9 @@
 //    • a navigation: the next main-frame commit, then its finish, capped at 3 s from the action;
 //    • 80 ms with no DOM changes (a style attribute counts once per element; mutations are seen by a MutationObserver in
 //      the agent world), capped at 800 ms for in-page updates;
+//    • (2026-12-18, quick settle; single actions only) 24 ms with no DOM change at all since the settle began and no
+//      sign of a navigation (submit, link click, beforeunload): the action's effect was immediate, so its reply doesn't
+//      wait out the 80 ms. Measured before: ~87-99 ms of a ~113 ms click/type/fill/select was this wait;
 //    • a JavaScript dialog: it stops the page's script, so nothing in the page answers until it is answered.
 //  then the page has painted (`_doAfterNextPresentationUpdate:` on the web view, guarded, 120 ms at most; without it the
 //  wait ends at once).
@@ -117,9 +120,12 @@ extension AgentDriver {
 
     // MARK: Settle
 
+    /// The quick exit's window for single actions (ms): see the settle rule above.
+    static let quickSettle: Double = 24
+
     @discardableResult
-    func settle(_ ctx: AgentActionContext, quiet: Double = 80, cap: Double = 800, navigationCap: TimeInterval = 3,
-                paint: Bool = true) async -> AgentSettleOutcome {
+    func settle(_ ctx: AgentActionContext, quiet: Double = 80, cap: Double = 800, quick: Double = 0,
+                navigationCap: TimeInterval = 3, paint: Bool = true) async -> AgentSettleOutcome {
         let tab = ctx.tab
         if blockingPrompt(tab) != nil { return .prompt }
         // (Review round, #1647) The page's quiet answer, a navigation (commit or loading), a dialog or the hard deadline,
@@ -131,8 +137,8 @@ extension AgentDriver {
             return false
         }) {
             // A failed settle call (the document went away) still ends the wait, as an answer.
-            _ = try? await self.callAgent("return await __aereAgentActions.settle(args.quiet, args.cap);",
-                                          in: tab, arguments: ["quiet": quiet, "cap": cap])
+            _ = try? await self.callAgent("return await __aereAgentActions.settle(args.quiet, args.cap, args.quick);",
+                                          in: tab, arguments: ["quiet": quiet, "cap": cap, "quick": quick])
             return true
         }
         if blockingPrompt(tab) != nil { return .prompt }
