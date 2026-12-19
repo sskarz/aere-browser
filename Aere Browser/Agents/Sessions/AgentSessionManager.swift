@@ -83,6 +83,11 @@ final class AgentSessionManager: AgentSessionProviding {
     private func signedInSessionsDidChange() {
         guard !AereSettings.shared.agentsMayUseSignedInSessions else { return }
         for id in openOrder where sessions[id]?.usesSignedInSessions == true { closeSession(id) }
+        // (SEC-H2) A tab the person lent runs on their own signed-in data too: every session gives its lent tabs back
+        // (open, unmarked, `AgentSession.takeBack`; the tabs their pages opened go back with them).
+        for session in openOrder.compactMap({ sessions[$0] }) {
+            for tabID in session.lentTabIDs { session.takeBack(tabID) }
+        }
     }
 
     private func agentsEnabledDidChange(_ enabled: Bool) {
@@ -246,6 +251,9 @@ final class AgentSessionManager: AgentSessionProviding {
         return nil
     }
 
+    /// (SEC-H2) Why no tab can be lent while "Let agents use my signed-in sessions" is off (the refusal and the menu).
+    static let lendNeedsSignedInSessions = "Turn on Settings > Agents > Let agents use my signed-in sessions first."
+
     /// The open sessions a tab can be lent to, oldest first, named as the monitor names them (a second "Claude Code"
     /// reads "Claude Code · 2", `AgentMonitorController.displayNames`).
     func lendChoices() -> [(session: AgentSession, name: String)] {
@@ -269,10 +277,14 @@ final class AgentSessionManager: AgentSessionProviding {
     /// (window, Space, folder) and its own data, never the Agent profile's; the session gets read on its page's origin
     /// for the session, as when the person types an address in an agent tab, and acting still asks the usual card. It
     /// goes back to the person, open, when the session ends or they take it back (`AgentSession.takeBack`). Refused:
-    /// Agents off, an ended session, a private window, a tab an agent already has, a page agents may never use.
+    /// Agents off, "Let agents use my signed-in sessions" off (SEC-H2: the tab runs on the person's own signed-in data),
+    /// an ended session, a private window, a tab an agent already has, a page agents may never use.
     func lend(_ tab: WebKitTab, to session: AgentSession) async throws {
         guard AereSettings.shared.agentsEnabled else {
             throw AgentError.make(.agentsOff, "Agents are switched off in Aere.")
+        }
+        guard AereSettings.shared.agentsMayUseSignedInSessions else {
+            throw AgentError.make(.blocked, Self.lendNeedsSignedInSessions)
         }
         guard !session.isClosed, sessions[session.id] === session else {
             throw AgentError.make(.noSession, "This session ended.")
