@@ -14,7 +14,7 @@ import Foundation
 
 nonisolated enum BugReportSender {
     /// The deployed relay's report address. Nil until the relay is deployed (tools/bug-relay/README.md, last step).
-    static let relayURL: URL? = nil
+    static let relayURL: URL? = URL(string: "https://aere-bug-relay.aere-bug-relay.workers.dev/v1/report")
 
     /// Where "Open on GitHub" files an issue by hand.
     static let repository = "sskarz/aere-browser"

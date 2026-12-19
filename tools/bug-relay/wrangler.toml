@@ -32,6 +32,6 @@ namespace_id = "31002"
 
 # Hour and day caps (40 an hour, 200 a day, 20 repeat comments a day on one issue), kept in a KV namespace. Optional but
 # recommended: create it with `npx wrangler kv namespace create COUNTS` and paste its id below, then uncomment.
-# [[kv_namespaces]]
-# binding = "COUNTS"
-# id = "<the id wrangler printed>"
+[[kv_namespaces]]
+binding = "COUNTS"
+id = "2cf8c91669a44ae088badd45f0d87b50"
