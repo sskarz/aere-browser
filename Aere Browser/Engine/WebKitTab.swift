@@ -105,6 +105,13 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// (M12d) Bumped on every main-frame commit: async work for one document (language detection, translation)
     /// checks it before writing anything.
     private(set) var documentSerial = 0
+    /// (2026-12-18, quick settle) When the page last asked to navigate its main frame to another document, while that
+    /// request is still allowed or undecided (a cancel clears it). The agent driver's settle reads it: the request
+    /// reaches here before the page's own settle answer, so an action that started a navigation without any sign the
+    /// page can see (`location.assign`, `form.submit()`, a jump menu) isn't answered as if nothing happened.
+    private(set) var mainFrameNavigationRequestedAt: Date? {
+        didSet { AgentTabEvents.signal(id) }  // wakes a settle racing this tab
+    }
     /// (M12e) The `Notification.permission` baked into this tab's page-world shim (see NotificationBake).
     var notificationBake: NotificationBake?
     /// (M7) Page-initiated top-level navigations to file: / data: that were refused.
@@ -1428,7 +1435,18 @@ extension WebKitTab: WKNavigationDelegate {
         // a stop, the agent gate, a Peek, a download…) never starts, commits, fails or finishes, so nothing else would end
         // it; and the person's own link or form is never the restore.
         restoreContinuesAfterCancel = false
-        let decisionHandler = restoreAwareDecisionHandler(navigationAction, originalHandler)
+        let restoreAware = restoreAwareDecisionHandler(navigationAction, originalHandler)
+        let decisionHandler: @MainActor (WKNavigationActionPolicy) -> Void
+        if navigationAction.targetFrame?.isMainFrame == true, !Self.isSameDocument(navigationAction.request.url, webView.url) {
+            let requestedAt = Date()
+            mainFrameNavigationRequestedAt = requestedAt
+            decisionHandler = { [weak self] policy in
+                if policy != .allow, self?.mainFrameNavigationRequestedAt == requestedAt { self?.mainFrameNavigationRequestedAt = nil }
+                restoreAware(policy)
+            }
+        } else {
+            decisionHandler = restoreAware
+        }
         // (Sign-in Slip) An app's sign-in ends at its callback address: the slip takes it before anything else looks at
         // it (a custom scheme would otherwise be offered to another app, an https one loaded). A new window's first
         // address (no target frame yet) counts too.
@@ -1475,6 +1493,16 @@ extension WebKitTab: WKNavigationDelegate {
     /// (Bundle fixes 2026-12-13, review of #78) Wraps the decision of a main-frame navigation while a restore is on its
     /// way: anything but `.allow` ends the restore (unless the decision carries it on itself), and the person's own link
     /// or form ends it at once.
+    /// The same document with only the fragment changed (no new page load): `#section` links, `history` jumps in place.
+    nonisolated static func isSameDocument(_ target: URL?, _ current: URL?) -> Bool {
+        guard let target, let current, target.fragment != nil,
+              var a = URLComponents(url: target, resolvingAgainstBaseURL: false),
+              var b = URLComponents(url: current, resolvingAgainstBaseURL: false) else { return false }
+        a.fragment = nil
+        b.fragment = nil
+        return a == b
+    }
+
     private func restoreAwareDecisionHandler(_ action: WKNavigationAction,
                                              _ handler: @escaping @MainActor (WKNavigationActionPolicy) -> Void)
         -> @MainActor (WKNavigationActionPolicy) -> Void {

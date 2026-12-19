@@ -34,15 +34,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const cnt = { mouseup: 0, keyup: 0 };
 let epoch = 0, lastAt = now(), seenStyle = new WeakSet();
 // (2026-12-18, quick settle) The last DOM change that counted (events don't move it), and the last sign that the page is
-// about to navigate (a submit, a click on a link to another document, beforeunload): the quick settle needs a page
-// that has stopped changing and isn't leaving.
+// about to navigate (submit or formdata, a click on a link to another document or on a form's submit control,
+// beforeunload): the quick settle needs a page that hasn't changed since it began and isn't leaving. Navigations the
+// page can't see coming are caught natively (AgentWaits).
 let lastMutAt = -1e9, navHintAt = -1e9;
 const onNavHint = () => { navHintAt = now(); };
 const onClickNav = (e) => {
   try {
     for (const n of e.composedPath()) {
-      if (n && n.localName === 'a' && n.hasAttribute && n.hasAttribute('href')) {
+      if (!n || !n.localName) continue;
+      if ((n.localName === 'a' || n.localName === 'area') && n.hasAttribute('href')) {
         if (!String(n.getAttribute('href') || '').startsWith('#')) navHintAt = now();
+        break;
+      }
+      const t = String(n.type || '').toLowerCase();
+      if (n.form && ((n.localName === 'button' && (t === 'submit' || !n.hasAttribute('type'))) ||
+                     (n.localName === 'input' && (t === 'submit' || t === 'image')))) {
+        navHintAt = now();
         break;
       }
     }
@@ -53,7 +61,7 @@ const onKeyUp = () => { cnt.keyup++; };
 const bumpEvent = () => { epoch++; lastAt = now(); };
 const listeners = [['mouseup', onUp], ['keyup', onKeyUp], ['input', bumpEvent], ['change', bumpEvent], ['click', bumpEvent],
   ['focusin', bumpEvent], ['focusout', bumpEvent], ['toggle', bumpEvent], ['click', onClickNav], ['submit', onNavHint],
-  ['beforeunload', onNavHint]];
+  ['formdata', onNavHint], ['beforeunload', onNavHint]];
 for (const [name, fn] of listeners) { window.addEventListener(name, fn, true); }
 // (Review round 2026-12-11, #1699) The observer watches in full only while the agent acts: from an action's first call
 // (probe, value, text, scroll, a wait) until its settle ends, and while a wait runs; 3 s after the last call it drops to
@@ -381,9 +389,9 @@ async function settle(quiet, cap, quick) {
   }
 }
 // The wait rule: `quiet` ms without DOM changes or input events, `cap` ms at most. (2026-12-18, quick settle) With
-// `quick` > 0, also done once `quick` ms have passed with no DOM change since the settle began (nor in the last `quick`
-// ms) and no sign of a navigation in the last second: an action whose effect was immediate (a checkbox, a typed value)
-// doesn't wait out the full quiet window. A page that changes during those first ms gets the full rule.
+// `quick` > 0, also done once `quick` ms have passed with no DOM change since the settle began and no sign of a
+// navigation in the last second: an action whose effect was immediate (a checkbox, a typed value, a menu its handler
+// opened at once) doesn't wait out the full quiet window. A page that changes during those first ms gets the full rule.
 function settleNow(quiet, cap, quick) {
   const start = now();
   seenStyle = new WeakSet();
@@ -394,11 +402,11 @@ function settleNow(quiet, cap, quick) {
       if (idle >= quiet) return resolve({ epoch, waited: Math.round(t - start), capped: false });
       if (t - start >= cap) return resolve({ epoch, waited: Math.round(t - start), capped: true });
       const stillQuick = quick > 0 && lastMutAt < start && t - navHintAt > 1000;
-      if (stillQuick && t - start >= quick && t - lastMutAt >= quick) {
+      if (stillQuick && t - start >= quick) {
         return resolve({ epoch, waited: Math.round(t - start), capped: false, quick: true });
       }
       let next = Math.min(quiet - idle, cap - (t - start));
-      if (stillQuick) next = Math.min(next, Math.max(quick - (t - start), quick - (t - lastMutAt)));
+      if (stillQuick) next = Math.min(next, quick - (t - start));
       setTimeout(tick, Math.max(3, next));
     };
     tick();

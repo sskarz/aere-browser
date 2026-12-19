@@ -8,9 +8,13 @@
 //    • a navigation: the next main-frame commit, then its finish, capped at 3 s from the action;
 //    • 80 ms with no DOM changes (a style attribute counts once per element; mutations are seen by a MutationObserver in
 //      the agent world), capped at 800 ms for in-page updates;
-//    • (2026-12-18, quick settle; single actions only) 24 ms with no DOM change at all since the settle began and no
-//      sign of a navigation (submit, link click, beforeunload): the action's effect was immediate, so its reply doesn't
-//      wait out the 80 ms. Measured before: ~87-99 ms of a ~113 ms click/type/fill/select was this wait;
+//    • (2026-12-18, quick settle; an action's final settle, not the short one between batch steps) 24 ms with no DOM
+//      change since the settle began and no sign of a navigation in the page (submit, formdata, a click on a link or a
+//      submit control, beforeunload): the reply doesn't wait out the 80 ms. A change made by the action itself before
+//      the settle began doesn't stop it; one 24-80 ms later is then not in the reply (the old rule caught it). A
+//      navigation the page can't see coming (`location.assign`, `form.submit()`, a jump menu) is caught natively: the
+//      main-frame request reaches `WebKitTab.mainFrameNavigationRequestedAt` before the settle answer. Measured before:
+//      ~87-99 ms of a ~113 ms click/type/fill/select was this wait;
 //    • a JavaScript dialog: it stops the page's script, so nothing in the page answers until it is answered.
 //  then the page has painted (`_doAfterNextPresentationUpdate:` on the web view, guarded, 120 ms at most; without it the
 //  wait ends at once).
@@ -54,6 +58,9 @@ final class AgentActionContext {
     }
 
     var navigated: Bool { state.documentGeneration != generationBefore }
+    /// (Quick settle) The page asked to navigate its main frame to another document since the action began, and the
+    /// request is still allowed or undecided (`WebKitTab.mainFrameNavigationRequestedAt`).
+    var requestedNavigation: Bool { (tab.mainFrameNavigationRequestedAt).map { $0 >= started } ?? false }
     var elapsedMilliseconds: Int { Int(Date().timeIntervalSince(started) * 1000) }
 }
 
@@ -133,17 +140,23 @@ extension AgentDriver {
         var navigating = false
         let outcome = try? await AgentTabEvents.race(tab, timeout: cap / 1000 + 1.5, stop: { [weak self] in
             if self?.blockingPrompt(tab) != nil { return true }
-            if ctx.navigated || (tab.state.isLoading && !ctx.loadingBefore) { navigating = true; return true }
+            if ctx.navigated || (tab.state.isLoading && !ctx.loadingBefore) || ctx.requestedNavigation {
+                navigating = true
+                return true
+            }
             return false
         }) {
             // A failed settle call (the document went away) still ends the wait, as an answer.
-            _ = try? await self.callAgent("return await __aereAgentActions.settle(args.quiet, args.cap, args.quick);",
-                                          in: tab, arguments: ["quiet": quiet, "cap": cap, "quick": quick])
+            let answer = try? await self.callAgent("return await __aereAgentActions.settle(args.quiet, args.cap, args.quick);",
+                                                   in: tab, arguments: ["quiet": quiet, "cap": cap, "quick": quick])
+            if quick > 0 { AgentWaitProbe.lastSettleWasQuick = (answer as? [String: Any])?["quick"] as? Bool == true }
             return true
         }
         if blockingPrompt(tab) != nil { return .prompt }
         guard let outcome else { return .timedOut }  // closed or cancelled
-        if ctx.navigated || (tab.state.isLoading && !ctx.loadingBefore) { navigating = true }
+        // (Quick settle) `requestedNavigation`: the page asked to leave during this action and the request is still
+        // allowed or undecided (not loading yet).
+        if ctx.navigated || (tab.state.isLoading && !ctx.loadingBefore) || ctx.requestedNavigation { navigating = true }
         switch outcome {
         case .timedOut: return .timedOut
         case .answered, .stopped:
@@ -169,6 +182,8 @@ extension AgentDriver {
             if tab.isClosed { return .closed }
             if tab.state.isLoading { sawLoading = true }
             if !tab.state.isLoading, ctx.navigated || sawLoading || tab.state.navigationFailure != nil { return .done }
+            // (Quick settle) A request that was then cancelled (a download, a refusal) never loads: nothing to wait for.
+            if !tab.state.isLoading, !sawLoading, !ctx.requestedNavigation { return .done }
             return nil
         }
         if step == .prompt { return .prompt }
