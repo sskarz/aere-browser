@@ -75,6 +75,18 @@ extension PerformanceE2ETests {
         XCTAssertFalse(Workspace.mayUnloadUnderPressure(muted.state))
     }
 
+    /// (Cleanup review) The person's mute from Aere's media card / miniplayer belongs to the page's player: a new page
+    /// committing in the tab clears it, as it clears the page's media.
+    func testThePersonsPlayerMuteEndsWithThePage() async throws {
+        defer { resetIdleTabHooks() }
+        dogEarSession([])
+        let tab = try await openWebKitTab("/page-a?title=Muted")
+        tab.state.personMutedMedia = true
+        tab.load(fixtureURL("/page-a?title=Next"))
+        let cleared = await waitUntil(timeout: 10) { !tab.state.personMutedMedia && !tab.state.isLoading }
+        XCTAssertTrue(cleared, "A new page starts without the old player's mute")
+    }
+
     // MARK: Notifications
 
     /// A site the person allowed to send notifications stays awake under the budget, the glance rule and the idle sweep
