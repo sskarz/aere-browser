@@ -273,12 +273,12 @@ extension AereSettings {
 extension SystemServices {
     static func bugReportsWorkspaceDidOpen(_ app: AereAppController, arguments: [String]) {
         // Under the XCTest host nothing starts by itself (a test session would leave notes and offers behind); tests call
-        // the center. A play-test (`--ui-testing`, Dev only) turns it on with `--bug-reports`, and may point it at its own
-        // crash folder and relay.
+        // the center. A `--ui-testing` session (Dev only) turns it on with `--bug-reports`.
         guard !app.launchOptions.isXCTestHost else { return }
         let center = BugReportCenter.shared
-        if app.launchOptions.isUITesting {
-            guard AereBuildIdentity.current.isDev, arguments.contains("--bug-reports") else { return }
+        if app.launchOptions.isUITesting, !(AereBuildIdentity.current.isDev && arguments.contains("--bug-reports")) { return }
+        // Dev builds only: a play-test's own crash folder and relay (tools/bug-relay/local-relay.mjs).
+        if AereBuildIdentity.current.isDev {
             for argument in arguments {
                 if let path = argument.value(after: "--bug-crash-folder=") { center.crashFolder = URL(fileURLWithPath: path, isDirectory: true) }
                 if let address = argument.value(after: "--bug-relay-url="), let url = URL(string: address) { center.relayURL = url }

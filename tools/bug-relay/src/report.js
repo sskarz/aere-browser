@@ -204,10 +204,10 @@ export function issueBody(report) {
     const said = [p.reason, ...(p.messages ?? [])].filter(Boolean);
     if (said.length) section.push(fenced(said.join('\n')));
     if (p.frames?.length) {
-      section.push(`<details><summary>Stack of the thread that failed (${p.frames.length} frames)</summary>\n\n${fenced(p.frames.join('\n'))}\n\n</details>`);
+      section.push(`<details><summary>Stack of the thread that failed (${p.frames.length} frame${p.frames.length === 1 ? '' : 's'})</summary>\n\n${fenced(p.frames.join('\n'))}\n\n</details>`);
     }
     if (p.exceptionFrames?.length) {
-      section.push(`<details><summary>Where the exception was thrown (${p.exceptionFrames.length} frames)</summary>\n\n${fenced(p.exceptionFrames.join('\n'))}\n\n</details>`);
+      section.push(`<details><summary>Where the exception was thrown (${p.exceptionFrames.length} frame${p.exceptionFrames.length === 1 ? '' : 's'})</summary>\n\n${fenced(p.exceptionFrames.join('\n'))}\n\n</details>`);
     }
     parts.push(section.join('\n\n'));
   }
