@@ -6,6 +6,7 @@ Start with these:
 |---|---|
 | [`development.md`](development.md) | Rules for every change, repository layout, build and test commands, test conventions, architecture milestone by milestone |
 | [`current-state.md`](current-state.md) | Where the project stands: what is built and verified, benchmarks, settled decisions, open items |
+| [`build-mac.md`](build-mac.md) | The Mac mini that builds, tests and releases Aere: what it holds, moving it to a new Mac, `tools/build-mac/check.sh` |
 | [`architecture.md`](architecture.md) | Why system WebKit, the AppKit / SwiftUI seam, the engine seam, the E2E harness |
 | [`roadmap.md`](roadmap.md) | Milestones M12 onwards and what is still open (passkeys, sync, sharing) |
 | [`bugs-and-lessons.md`](bugs-and-lessons.md) | Numbered root causes of real bugs, WebKit / SDK quirks and test lessons (code comments cite them as `#123`) |

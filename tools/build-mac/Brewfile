@@ -1,0 +1,12 @@
+# What Homebrew holds on the build Mac (the Mac mini that builds, tests, signs and releases Aere).
+# Migration Assistant usually brings /opt/homebrew along; if `tools/build-mac/check.sh` says something is missing:
+#   brew bundle --file=tools/build-mac/Brewfile
+brew "asc"        # App Store Connect CLI (Aere Keyboard)
+brew "ffmpeg"     # demo videos, benchmark recordings
+brew "gh"         # GitHub CLI; also git's sign-in helper for the nightly run
+brew "macmon"     # power and CPU readings for benchmarks
+brew "tmux"
+brew "uv"         # Python (python3 in ~/.local/bin comes from `uv python install 3.15 --default`)
+brew "xcodegen"
+cask "betterdisplay"  # the virtual 16:10 screen play-tests and screenshots run on
+cask "zen"            # benchmark browser

@@ -40,6 +40,7 @@ browser/
 │   ├── README.md                    # Index of every document
 │   ├── media/                       # README banner (SVG), hero stills, GIFs (generated)
 │   ├── development.md               # This file: rules, repo layout, build/test commands, conventions, architecture by milestone
+│   ├── build-mac.md                 # The Mac mini that builds, tests, signs and releases: what it holds, moving it to a new Mac (Migration Assistant), tools/build-mac/check.sh
 │   ├── current-state.md             # START HERE for a hand-off: snapshot (head, build, tests, schema, lessons), how rounds are run, what is built, latest round, verified benchmarks, owner decisions already made, open items, commands
 │   ├── roadmap.md                   # M12+ plan: every missing Arc/Zen/Safari feature by milestone, how milestones are run (build → review → QA), M17 performance benchmarking
 │   ├── architecture.md              # Engine choice, WebPage vs WKWebView gaps, AppKit/SwiftUI seam, E2E harness
@@ -145,6 +146,7 @@ browser/
 │   ├── e2e-support.py               # tools/e2e.sh's helper: expectations check, failures of a result bundle, retry verdict + flake log, --flake-report, the changed test methods for --verify
 │   ├── unit.sh                      # THE way to run unit tests: scheme "Aere Browser Unit", -only-testing "Aere BrowserUnitTests[/…]" only, parallel, bundle suffix .unit, ai-guard, derived-data lock, removes its hosts' leftovers; `--quick` after every change, with tools/props (docs/features/unit-tier.md)
 │   ├── nightly.sh                   # The 1 AM run: full E2E suite, random sequences, unit tier, one sanitizer; `--install` schedules it, `--status` shows the last report
+│   ├── build-mac/                   # check.sh: read-only check that this Mac can do the build Mac's jobs (Xcode, keys, agents, headless settings, nightly); Brewfile (docs/build-mac.md)
 │   ├── install-dev.sh               # Optimized "Aere Browser Dev.app" (Release config, AERE_FLAVOR=dev) → ~/Applications (or --dest <dir>); never launches it
 │   ├── check-no-coverage.sh         # Fails if any Mach-O file in an .app has coverage counters (__llvm_prf_cnts); run by install-dev.sh and the dmg script
 │   ├── check-private-api.py         # Fails when the app uses a private API name that isn't in private-api.txt (tools/unit.sh runs it first); `--list` prints every name and its files
