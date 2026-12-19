@@ -330,7 +330,6 @@ final class TabImportE2ETests: AereE2ETestCase {
         try FileManager.default.removeItem(at: encryptedFolder)
 
         // A newer file Chrome was still rewriting (no marker yet) is passed over for the last complete one.
-        try FileManager.default.removeItem(at: profile.appendingPathComponent("Sessions"))
         var rewriting = ChromiumSessionFixture(marker: false)
         rewriting.window(1, tabs: [(1, "https://half-written.example/", "Half written")])
         try writeSession(rewriting.data, named: "Session_13380000000000009", in: profile, age: -120)
