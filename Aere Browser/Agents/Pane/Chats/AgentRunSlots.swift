@@ -84,7 +84,7 @@ final class AgentRunSlots {
     var effectiveLimit: Int { isUnderPressure ? 1 : limit }
 
     /// A waiting message is held by memory pressure rather than by the limit (the words the chat shows).
-    var isHeldByMemory: Bool { isUnderPressure && working < limit }
+    var isHeldByMemory: Bool { isUnderPressure && !waiting.isEmpty && working < limit }
 
     // MARK: Slots
 

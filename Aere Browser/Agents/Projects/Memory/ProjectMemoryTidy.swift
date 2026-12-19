@@ -309,9 +309,12 @@ enum ProjectMemoryTidy {
         }
     }
 
-    private static func slotIsFree() -> Bool {
+    /// A slot no chat waits for. The background tidy also waits while memory is tight; Tidy now follows the chats'
+    /// rule then (one turn at a time), so a Mac resting in memory "warning" can still tidy by hand.
+    private static func slotIsFree(isManual: Bool = false) -> Bool {
         let slots = AgentRunSlots.shared
-        return !slots.isUnderPressure && slots.waiting.isEmpty && slots.working < slots.limit
+        if !isManual, slots.isUnderPressure { return false }
+        return slots.waiting.isEmpty && slots.working < slots.effectiveLimit
     }
 
     /// Not in Low Power Mode, and not on battery under 30%.
@@ -344,7 +347,11 @@ enum ProjectMemoryTidy {
         guard isIdle(project) else { return "The project's agents are working. Try again when they finish." }
         guard agentOverride != nil || AereSettings.shared.agentsEnabled else { return "Agents are switched off in Settings ▸ AI Agents." }
         // (Review) "Agents working at once" holds for Tidy now too: it never takes a queued chat's slot.
-        guard slotIsFree() else { return "Every agent slot is busy (Settings ▸ AI Agents ▸ Agents working at once). Try again in a moment." }
+        guard slotIsFree(isManual: isManual) else {
+            return AgentRunSlots.shared.isUnderPressure && AgentRunSlots.shared.working < AgentRunSlots.shared.limit
+                ? "This Mac is short on memory and an agent is already working. Try again when it finishes."
+                : "Every agent slot is busy (Settings ▸ AI Agents ▸ Agents working at once). Try again in a moment."
+        }
         starting = project
         defer { starting = nil }
         let kind = found.coordinator ?? ProjectSpaces.coordinator(in: project)?.choice.kind
