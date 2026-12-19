@@ -90,3 +90,5 @@ _openstat | tracking parameter
 _r | tracking parameter
 _t | tracking parameter
 _zenPinnedInitialState | field in another browser's session file
+_name | field in Firefox's search engine file
+_urls | field in Firefox's search engine file

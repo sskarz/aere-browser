@@ -123,6 +123,10 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
                     try copyFile(from.appendingPathComponent("zen-sessions.jsonlz4"),
                                  to: to.appendingPathComponent("zen-sessions.jsonlz4"))
                 }
+                // (Import test 2026-12-19) Firefox's session files (open and pinned tabs) and its search engine file.
+                for file in ["sessionstore.jsonlz4", "sessionstore-backups/recovery.jsonlz4", "search.json.mozlz4"] {
+                    try copyFile(from.appendingPathComponent(file), to: to.appendingPathComponent(file))
+                }
             }
         case .safari:
             // Listing the folder is how the app itself notices a missing Full Disk Access.
@@ -208,7 +212,8 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
                 let problems = payload.problems.isEmpty ? "none" : "\(payload.problems.count) part(s) unreadable"
                 print("REAL-IMPORT \(kind.rawValue) found=true bookmarks=\(payload.bookmarkCount) folders=\(tree.folders) "
                       + "history=\(payload.history.count) spaces=\(payload.spaces.count) pinned=\(payload.pinnedCount) "
-                      + "ms=\(ms) problems=\(problems)")
+                      + "ms=\(ms) problems=\(problems) left-out-history=\(payload.historyLeftOut) "
+                      + "left-out-non-web=\(payload.nonWebBookmarksLeftOut) left-out-past-limit=\(payload.bookmarksPastLimit)")
                 importable.append(kind)
                 expectedHistory += payload.history.count
 
