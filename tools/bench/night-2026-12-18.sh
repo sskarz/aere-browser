@@ -15,7 +15,7 @@
 #
 # Chunks: one suite round across all browsers per realworld.py call, the browser order rotated each round (as Ardia
 # rotates). launch / tabops / memory are cheap (--repeats-fast, default 5); idle / power are long (--repeats-slow,
-# default 5; the full 5 x 6 browsers is ~12 h, so pass a smaller value if the night is short).
+# default 2, as agreed for 2026-12-18; the full 5 x 6 browsers is ~12 h).
 set -u
 HERE="${0:A:h}"
 REPO="${HERE:h:h}"
@@ -24,7 +24,7 @@ AGENT_APP="${AGENT_APP:-$HOME/aere-agent-bench/app/Aere Browser Dev.app}"
 AGENT_REPO="${AGENT_REPO:-/tmp/bench-agentic}"
 OUT="${OUT:-/tmp/aere-bench/night-2026-12-18}"
 BROWSERS=(aere ardia chrome zen helium aside)
-FAST=5; SLOW=5; DRY=0; AGENT=1
+FAST=5; SLOW=2; DRY=0; AGENT=1   # agreed 2026-12-18: 5 x launch/tabops/memory, 2 x idle/power
 while (( $# )); do
   case $1 in
     --dry-run) DRY=1 ;;
