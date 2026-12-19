@@ -353,9 +353,7 @@ extension BrowserWindowController {
                 if isStillHere { pane.replaceEmptyNewChat() }
                 if pane.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: project.id, firstMessage: first),
                                   shows: isStillHere) == nil {
-                    // (Cleanup review) it didn't start after all; (nightly review H1) only a folder made just now, never
-                // the source thread's own live folder.
-                if madeScratch { AereProjects.removeEmptyThreadScratch(place) }
+                    AereProjects.removeEmptyThreadScratch(place)  // (Cleanup review) it didn't start after all
                 } else if let notice {
                     self.rootView.pageNotice.show(notice, kind: .info)
                 }
