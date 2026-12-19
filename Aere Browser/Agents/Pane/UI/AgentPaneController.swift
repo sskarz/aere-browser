@@ -1551,18 +1551,9 @@ final class AgentPaneController {
     private func finishWorkplace(of chat: AgentPaneChat, ask: Bool) {
         if chat.isBeingDeleted { return }  // (Agent experience PR B)
         let place = chat.workplace
-        // (Cleanup review) A thread's own scratch folder, made when its box started: when nothing was said in the
-        // thread (no saved record to reopen in it), it goes again once the agent ended, if still empty.
-        if place.mode == .sameFolder, let scratch = place.folder, AereProjects.isThreadScratch(scratch),
-           chat.resume == nil, !chat.hasBeenTalkedIn, ProjectChatStore.record(chat.projectKey) == nil {
-            Task {
-                await chat.waitForAgentToEnd(within: AgentChatProcess.terminateGraceSeconds + 1)
-                // Another chat working there (a hand-off) or a closed chat's Undo keeps it.
-                guard AgentFolderUse.need(of: scratch, besides: chat) == nil else { return }
-                AereProjects.removeEmptyThreadScratch(place)
-            }
-            return
-        }
+        // (Nightly review B1) A thread's empty scratch folder is NOT removed here: a retry or hand-off can still be
+        // starting in it, and no chat list here covers scratch folders. It goes with the project's scratch.
+        if place.mode == .sameFolder, let scratch = place.folder, AereProjects.isThreadScratch(scratch) { return }
         guard let folder = AgentCopyEnd.folder(of: place) else { return }
         // (Project Spaces, step 3) A chat it was handed to works on in it, or (review) would come back to it with Undo: it stays.
         guard AgentFolderUse.need(of: folder, besides: chat) == nil else { return keptCopies.append(folder) }

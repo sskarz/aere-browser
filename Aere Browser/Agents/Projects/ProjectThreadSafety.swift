@@ -306,7 +306,9 @@ extension AereProjects {
         guard (try? manager.attributesOfItem(atPath: folder.path))?[.type] as? FileAttributeType == .typeDirectory,
               let contents = try? manager.contentsOfDirectory(atPath: folder.path),
               contents.allSatisfy({ $0 == ".DS_Store" }) else { return false }
-        return (try? manager.removeItem(at: folder)) != nil
+        // (Nightly review) rmdir refuses a folder that gained a file meanwhile; removeItem would take it too.
+        if contents.contains(".DS_Store") { try? manager.removeItem(at: folder.appendingPathComponent(".DS_Store")) }
+        return Darwin.rmdir(folder.path) == 0
     }
 
     /// `thread-` and 6 lower-case hex digits, as `threadScratch` names them.

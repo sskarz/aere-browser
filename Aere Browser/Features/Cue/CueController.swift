@@ -462,7 +462,7 @@ final class CueController {
             self.clearAsk()
             // Mid-answer (listening for the yes) the turn finishes by itself, and can no longer press anything.
             guard case .asking = self.state else { return }
-            self.finishTurn(.done("Left “\(Self.short(pending.item.name))” alone"))
+            self.finishTurn(.done("Left “\(Self.short(pending.item.askName))” alone"))
         }
         askTimer = timer
         DispatchQueue.main.asyncAfter(deadline: .now() + askTimeout, execute: timer)
@@ -475,10 +475,10 @@ final class CueController {
         guard let pending = pendingPress else { return }
         clearAsk()
         stopListeningForAnswer()
-        guard yes, owner != nil else { return finishTurn(.done("Left “\(Self.short(pending.item.name))” alone")) }
+        guard yes, owner != nil else { return finishTurn(.done("Left “\(Self.short(pending.item.askName))” alone")) }
         turnID += 1
         let mine = turnID
-        set(.thinking("Pressing “\(Self.short(pending.item.name))”"))
+        set(.thinking("Pressing “\(Self.short(pending.item.askName))”"))
         onPage { [weak self] owner in await self?.pressNow(pending.item, in: pending.list, owner: owner, turn: mine) }
     }
 

@@ -404,6 +404,14 @@ final class CueUnitTests: AereUnitTestCase {
         XCTAssertTrue(cut.isFinal, "a 100-character label ending in Delete is final")
         XCTAssertEqual(cut.askName, cut.name)
 
+        var signIn = item(0, "Sign in", submits: true, password: true)
+        signIn.visibleText = "→"
+        XCTAssertFalse(signIn.isFinal, "an icon-only sign-in button isn't judged by its arrow")
+        var close = item(0, "Close")
+        close.inAlert = true
+        close.visibleText = "×"
+        XCTAssertFalse(close.isFinal, "an alert's × close button isn't judged by its ×")
+
         var tooltip = item(0, "Go")
         tooltip.title = "Transfer the money"
         XCTAssertTrue(tooltip.isFinal, "its tooltip says what it does")

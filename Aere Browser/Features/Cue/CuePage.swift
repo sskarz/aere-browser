@@ -71,7 +71,12 @@ struct CuePageItem: Equatable {
     /// on a "Buy now" button) always asks, and the question shows the text on screen (`askName`).
     var isFinal: Bool {
         if namesDisagree { return true }
-        return [name, visibleText, title].contains { !$0.isEmpty && finalBy(words: CuePageMatcher.words($0)) }
+        if finalBy(words: CuePageMatcher.words(name)) { return true }
+        // (Nightly review) The other texts count only when they have words: an icon-only "×" or "→" isn't judged.
+        return [visibleText, title].contains { text in
+            let words = CuePageMatcher.words(text)
+            return !words.isEmpty && finalBy(words: words)
+        }
     }
 
     /// (SEC-H4) The name Cue read (its aria-label) and the text the page shows on it are about different things: neither
