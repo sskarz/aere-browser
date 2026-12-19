@@ -18,7 +18,15 @@ Aere ──POST /v1/report (JSON, no personal data)──▶ relay ──GitHub 
    comment (at most 20 a day on one issue with `COUNTS`; later ones are answered as filed); not found, it files a new issue labelled `bug-report` + `crash` / `problem` / `from-app`.
 4. Answers `{ ok, number, url, repeat }`. It stores nothing and logs only GitHub errors.
 
-## Deploy (once, about 10 minutes)
+## Deploy in one command
+
+`node tools/bug-relay/setup.mjs` on a Mac with a browser (Node 20+, a Cloudflare account) does every step below: it makes
+the GitHub App through GitHub's manifest flow (you press "Create GitHub App", then "Install" on aere-browser), signs in to
+Cloudflare if needed (you press "Allow"), makes the COUNTS KV namespace, deploys, uploads the secrets, files and closes a
+test issue, sets `BugReportSender.relayURL`, and deletes its local copy of the key. Commit the changed `wrangler.toml`
+and `BugReportSender.swift` afterwards. Safe to run again.
+
+## Deploy by hand (once, about 10 minutes)
 
 1. **Create a GitHub App** (github.com ▸ Settings ▸ Developer settings ▸ GitHub Apps ▸ New):
    - Name: e.g. `aere-bug-reports`. Homepage: the repo. Webhook: **off** (untick Active).
