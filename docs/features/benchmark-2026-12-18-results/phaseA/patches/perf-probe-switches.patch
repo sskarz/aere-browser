@@ -1,0 +1,108 @@
+diff --git a/Aere Browser/BrowserShell/WebViewHostContainerView.swift b/Aere Browser/BrowserShell/WebViewHostContainerView.swift
+index afbd76d6..139b3b76 100644
+--- a/Aere Browser/BrowserShell/WebViewHostContainerView.swift	
++++ b/Aere Browser/BrowserShell/WebViewHostContainerView.swift	
+@@ -96,7 +96,7 @@ final class WebViewHostContainerView: NSView {
+         // (#484) The page that is leaving stays in a ghost view under the incoming one while it fades in.
+         finishTabBlend()
+         // (#660) A Space switch whose target page was already shown sliding in has nothing left to fade.
+-        let outgoing = suppressNextTabBlend ? nil : outgoingPageForBlend(to: tab)
++        let outgoing = (suppressNextTabBlend || PerfProbe.isOff("blend")) ? nil : outgoingPageForBlend(to: tab)
+         removeEasel()
+         showPrimary(tab)
+         if isTransitioning { paintBackdrop() }
+@@ -1112,9 +1112,11 @@ private final class CardClipView: ScribbleDrawnView {
+     override init(frame frameRect: NSRect) {
+         super.init(frame: frameRect)
+         wantsLayer = true
+-        layer?.cornerRadius = AereTheme.cornerRadius
+-        layer?.cornerCurve = .continuous
+-        layer?.masksToBounds = true
++        if !PerfProbe.isOff("clip") {
++            layer?.cornerRadius = AereTheme.cornerRadius
++            layer?.cornerCurve = .continuous
++            layer?.masksToBounds = true
++        }
+     }
+ 
+     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+diff --git a/Aere Browser/Features/ContentBlocking/ExtendedCssEngine.swift b/Aere Browser/Features/ContentBlocking/ExtendedCssEngine.swift
+index 8c3bd9f2..c91bf51b 100644
+--- a/Aere Browser/Features/ContentBlocking/ExtendedCssEngine.swift	
++++ b/Aere Browser/Features/ContentBlocking/ExtendedCssEngine.swift	
+@@ -323,7 +323,7 @@ nonisolated enum ExtendedCssEngine {
+ 
+     @MainActor
+     static func userScript(for rules: [ExtendedCssRule]) -> WKUserScript? {
+-        guard !rules.isEmpty else { return nil }
++        guard !rules.isEmpty, !PerfProbe.isOff("extcss") else { return nil }
+         let payload: [[String: Any]] = rules.compactMap { rule in
+             guard !rule.isException else { return nil }
+             if let style = rule.style, !isSafeStyleContent(style) { return nil }
+diff --git a/Aere Browser/Features/WebContent/WebContentServices.swift b/Aere Browser/Features/WebContent/WebContentServices.swift
+index 67c5c953..942b49ca 100644
+--- a/Aere Browser/Features/WebContent/WebContentServices.swift	
++++ b/Aere Browser/Features/WebContent/WebContentServices.swift	
+@@ -91,7 +91,7 @@ final class WebContentServices: WebContentConfigurator {
+         filterLists.onSiteHidingDomainsChanged = { [weak self] in self?.applyBlockingToOpenTabs() }
+         workspace?.contentBlocking.onFilterListsChange = { [weak self] on in self?.filterLists.setEnabled(on) }
+         rebuildBlocking()
+-        if workspace?.contentBlocking.filterListsEnabled == true { filterLists.setEnabled(true) }
++        if workspace?.contentBlocking.filterListsEnabled == true, !PerfProbe.isOff("blocking") { filterLists.setEnabled(true) }
+     }
+ 
+     // MARK: WebContentConfigurator
+@@ -146,8 +146,13 @@ final class WebContentServices: WebContentConfigurator {
+ 
+     func tab(_ tab: WebKitTab, willNavigateTo url: URL) {
+         guard let controller = tab.webView?.configuration.userContentController else { return }
++        let t0 = DispatchTime.now().uptimeNanoseconds
+         applyBlocking(to: controller, for: tab, topURL: url)
+-        rebuildUserScripts(of: tab, targetURL: url)
++        let t1 = DispatchTime.now().uptimeNanoseconds
++        if !(PerfProbe.isOff("rebuild") && !controller.userScripts.isEmpty) { rebuildUserScripts(of: tab, targetURL: url) }
++        let t2 = DispatchTime.now().uptimeNanoseconds
++        PerfProbe.note(String(format: "willNavigate host=%@ apply=%.2fms scripts=%.2fms", url.host ?? "-",
++                              Double(t1 - t0) / 1e6, Double(t2 - t1) / 1e6))
+     }
+ 
+     func extensionWebViewConfiguration(for url: URL, profile: TabProfile) -> WKWebViewConfiguration? {
+@@ -171,7 +176,7 @@ final class WebContentServices: WebContentConfigurator {
+             for script in filterLists.userScripts(for: tab, url: url) { controller.addUserScript(script) }
+         }
+         for script in extensions.extensionUserScripts(for: tab) { controller.addUserScript(script) }
+-        controller.addUserScript(CookieBannerManager.userScript())
++        if !PerfProbe.isOff("cookies") { controller.addUserScript(CookieBannerManager.userScript()) }
+         for feature in AerePageFeatures.all {
+             for script in feature.userScripts(for: tab, url: url) { controller.addUserScript(script) }
+             // (M18) The agent console capture: page world, agent-controlled tabs only (owner-approved exception).
+@@ -268,6 +273,7 @@ final class WebContentServices: WebContentConfigurator {
+     var isBlockingReady: Bool { sharedList != nil && !isRebuildingBlocking }
+ 
+     func isBlockingEnabled(for tab: WebKitTab) -> Bool {
++        if PerfProbe.isOff("blocking") { return false }
+         guard !tab.profile.isIncognito, let workspace else { return true }
+         return workspace.contentBlocking.isEnabled(inSpace: tab.spaceID)
+     }
+@@ -425,3 +431,21 @@ final class WebContentServices: WebContentConfigurator {
+         Task { await self.blocker.removeFilterShards(keeping: used) }
+     }
+ }
++
++
++/// THROWAWAY perf probe (never merged): `--perf-off=extcss,cookies,clip,blocking,rebuild`.
++enum PerfProbe {
++    static let off: Set<String> = {
++        for arg in ProcessInfo.processInfo.arguments where arg.hasPrefix("--perf-off=") {
++            return Set(arg.dropFirst("--perf-off=".count).split(separator: ",").map(String.init))
++        }
++        return []
++    }()
++    static func isOff(_ name: String) -> Bool { off.contains(name) }
++    static func note(_ line: String) {
++        let data = Data("\(Date().timeIntervalSince1970) \(line)\n".utf8)
++        let path = "/tmp/aere-bench/phaseA/aereperf.log"
++        if let h = FileHandle(forWritingAtPath: path) { h.seekToEndOfFile(); h.write(data); try? h.close() }
++        else { FileManager.default.createFile(atPath: path, contents: data) }
++    }
++}
