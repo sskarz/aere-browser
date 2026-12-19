@@ -30,11 +30,13 @@ nonisolated enum AgentUpdater {
 
     enum Failure: LocalizedError, Equatable {
         case notFound(String)
+        case alreadyUpdating(String)
         case stopped(name: String, why: String)
 
         var errorDescription: String? {
             switch self {
             case .notFound(let name): "Aere couldn't find \(name) on this Mac."
+            case .alreadyUpdating(let name): "\(name) is already updating."
             case .stopped(let name, let why): "\(name)'s updater stopped: \(why)"
             }
         }
@@ -69,13 +71,16 @@ nonisolated enum AgentUpdater {
             case .opencode: AgentOpenCodeRuntime.version
             default: AgentAdapterInstaller.packages[kind]?.version ?? ""
             }
-            return version.isEmpty ? "\(name) is up to date." : "\(name) is up to date (\(version), the newest Aere has checked)."
+            // Claude Code's chats run its chat adapter, which is what Aere keeps a copy of.
+            let what = kind == .claude ? "\(name)'s chat adapter" : name
+            return version.isEmpty ? "\(what) is up to date." : "\(what) is up to date (\(version), the newest Aere has checked)."
         }
         progress("Updating \(name)…")
         let result = await AgentDetector.run(program.executable.path, program.prefix + ownCommand(kind), environment: program.environment,
                                              timeout: 300, keepsTail: true, includeErrors: true)
         guard result.status == 0 else {
-            let why = result.timedOut ? "it took too long." : lastLine(result.output) ?? "it didn't say why."
+            let why = result.timedOut ? "it took too long."
+                : result.launchError.map { "it couldn't start (\($0))." } ?? lastLine(result.output) ?? "it didn't say why."
             throw Failure.stopped(name: name, why: why)
         }
         return lastLine(result.output) ?? "\(name) is up to date."
@@ -90,7 +95,7 @@ enum AgentUpdates {
     private(set) static var running: Set<AgentPaneAgentKind> = []
 
     static func run(_ kind: AgentPaneAgentKind, name: String, progress: @escaping @Sendable (String) -> Void = { _ in }) async throws -> String {
-        guard !running.contains(kind) else { throw AgentUpdater.Failure.stopped(name: name, why: "it's already updating.") }
+        guard !running.contains(kind) else { throw AgentUpdater.Failure.alreadyUpdating(name) }
         running.insert(kind)
         defer { running.remove(kind) }
         let program = await AgentToolsServices.program(for: kind)

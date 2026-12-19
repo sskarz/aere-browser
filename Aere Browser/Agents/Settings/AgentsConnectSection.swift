@@ -436,6 +436,8 @@ final class AgentsConnectSection: AgentsSectionView {
                 line = "Aere couldn't update \(agent.displayName). \(error.localizedDescription)"
             }
             guard let self else { return }
+            // Agents switched off (or on again with something else running) meanwhile: that state stands.
+            guard self.working == agent, self.workingIsUpdate else { return }
             self.working = nil
             self.workingIsUpdate = false
             self.setMessage(line)
@@ -600,7 +602,7 @@ final class AgentsConnectSection: AgentsSectionView {
     }
 
     override func setAgentsOn(_ on: Bool) {
-        if !on { working = nil; workingIsSetup = false; workingIsDisconnect = false }
+        if !on { working = nil; workingIsSetup = false; workingIsDisconnect = false; workingIsUpdate = false }
         super.setAgentsOn(on)
     }
 
@@ -679,7 +681,7 @@ final class AgentsConnectSection: AgentsSectionView {
             nameLabels[agent]?.isHidden = !available
             statusLabels[agent]?.isHidden = !available
             logos[agent]?.isHidden = !available
-            let here = ["connected", "notConnected", "connectedNeedsSetup", "needsSetup", "ready", "connecting", "signedOut"].contains(value)
+            let here = ["connected", "notConnected", "connectedNeedsSetup", "needsSetup", "ready", "connecting", "updating", "signedOut"].contains(value)
             accessories[agent]?.isHidden = !available || !agentsOn || !here
             connectButtons[agent]?.isHidden = !available || button == nil
             rowViews[agent]?.isHidden = !available
