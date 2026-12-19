@@ -352,8 +352,9 @@ extension BrowserWindowController {
                 let isStillHere = self.currentSpace.id == space.id && self.openProjectID == project.id
                 if isStillHere { pane.replaceEmptyNewChat() }
                 if pane.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: project.id, firstMessage: first),
-                                  shows: isStillHere) != nil,
-                   let notice {
+                                  shows: isStillHere) == nil {
+                    AereProjects.removeEmptyThreadScratch(place)  // (Cleanup review) it didn't start after all
+                } else if let notice {
                     self.rootView.pageNotice.show(notice, kind: .info)
                 }
             } else {
@@ -439,7 +440,9 @@ extension BrowserWindowController {
             guard !self.isClosingWindow else { return }
             let owner = ProjectSpaces.controller(of: chat).flatMap { $0.browser.map { !$0.isClosingWindow } == true ? $0 : nil }
                 ?? self.agentPaneController
-            if owner.startChat(choice, workplace: place, project: start, shows: true) != nil, let notice {
+            if owner.startChat(choice, workplace: place, project: start, shows: true) == nil {
+                AereProjects.removeEmptyThreadScratch(place)  // (Cleanup review) it didn't start after all
+            } else if let notice {
                 owner.browser?.rootView.pageNotice.show(notice, kind: .info)  // in the window the thread starts in
             }
         }

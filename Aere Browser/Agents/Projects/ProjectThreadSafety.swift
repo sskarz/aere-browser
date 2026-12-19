@@ -253,7 +253,9 @@ extension AereProjects {
     /// (2026-12-18) A thread of a project with no folders works in a scratch folder of its own inside the project's
     /// (`thread-<6 hex>`), so threads don't overwrite each other's files there; the coordinator works in the project's.
     /// `create`: made now; otherwise only named (`makeThreadScratch` makes it once the thread really starts, so a box
-    /// that never starts leaves no empty folder).
+    /// that never starts leaves no empty folder). A new chat box does start (its agent works there), so one that ends
+    /// with nothing said in it (closed, or given way to another chat) has the folder removed again while it is still
+    /// empty (`removeEmptyThreadScratch`, from `AgentPaneController.finishWorkplace`).
     static func threadScratch(for project: AereProject, create: Bool = true) -> URL? {
         guard let scratch = scratchFolder(for: project) else { return nil }
         let name = "thread-" + String(UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "").prefix(6))
@@ -274,6 +276,28 @@ extension AereProjects {
         guard place.mode == .sameFolder, let folder = place.folder, isThreadScratch(folder) else { return true }
         return (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                          attributes: [.posixPermissions: 0o700])) != nil
+    }
+
+    /// (Cleanup review) Removes a thread's own scratch folder (`threadScratch`) that holds nothing (a `.DS_Store`
+    /// aside): for a thread that ended with nothing said in it, or never started. Nothing else is ever removed: only a
+    /// real folder (not a link) named `thread-<6 hex>` directly inside a project's scratch folder. True: removed.
+    @discardableResult
+    static func removeEmptyThreadScratch(_ place: AgentChatWorkplace) -> Bool {
+        guard place.mode == .sameFolder, let folder = place.folder?.standardizedFileURL, isThreadScratch(folder),
+              isThreadScratchName(folder.lastPathComponent) else { return false }
+        let manager = FileManager.default
+        // `attributesOfItem` doesn't follow a link: a link named like a thread's folder is left alone.
+        guard (try? manager.attributesOfItem(atPath: folder.path))?[.type] as? FileAttributeType == .typeDirectory,
+              let contents = try? manager.contentsOfDirectory(atPath: folder.path),
+              contents.allSatisfy({ $0 == ".DS_Store" }) else { return false }
+        return (try? manager.removeItem(at: folder)) != nil
+    }
+
+    /// `thread-` and 6 lower-case hex digits, as `threadScratch` names them.
+    nonisolated static func isThreadScratchName(_ name: String) -> Bool {
+        guard name.hasPrefix("thread-") else { return false }
+        let id = name.dropFirst("thread-".count)
+        return id.count == 6 && id.allSatisfy { "0123456789abcdef".contains($0) }
     }
 
     /// Whether `folder` is a thread's own scratch folder (`threadScratch`).

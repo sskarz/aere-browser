@@ -1163,10 +1163,12 @@ final class AgentPaneController {
                 }
                 // (2026-12-18, thread safety) A thread's own scratch folder is made only now that it starts.
                 AereProjects.makeThreadScratch(place)
-                if self.startChat(choice, model: model, workplace: place, project: start, shows: shows && isStillHere,
-                                  isNewChatBox: isNewChatBox) != nil, let notice {
-                    self.browser?.rootView.pageNotice.show(notice, kind: .info)
+                guard self.startChat(choice, model: model, workplace: place, project: start, shows: shows && isStillHere,
+                                     isNewChatBox: isNewChatBox) != nil else {
+                    AereProjects.removeEmptyThreadScratch(place)  // (Cleanup review) it didn't start after all
+                    return
                 }
+                if let notice { self.browser?.rootView.pageNotice.show(notice, kind: .info) }
             }
             return nil
         }
@@ -1549,6 +1551,18 @@ final class AgentPaneController {
     private func finishWorkplace(of chat: AgentPaneChat, ask: Bool) {
         if chat.isBeingDeleted { return }  // (Agent experience PR B)
         let place = chat.workplace
+        // (Cleanup review) A thread's own scratch folder, made when its box started: when nothing was said in the
+        // thread (no saved record to reopen in it), it goes again once the agent ended, if still empty.
+        if place.mode == .sameFolder, let scratch = place.folder, AereProjects.isThreadScratch(scratch),
+           chat.resume == nil, !chat.hasBeenTalkedIn, ProjectChatStore.record(chat.projectKey) == nil {
+            Task {
+                await chat.waitForAgentToEnd(within: AgentChatProcess.terminateGraceSeconds + 1)
+                // Another chat working there (a hand-off) or a closed chat's Undo keeps it.
+                guard AgentFolderUse.need(of: scratch, besides: chat) == nil else { return }
+                AereProjects.removeEmptyThreadScratch(place)
+            }
+            return
+        }
         guard let folder = AgentCopyEnd.folder(of: place) else { return }
         // (Project Spaces, step 3) A chat it was handed to works on in it, or (review) would come back to it with Undo: it stays.
         guard AgentFolderUse.need(of: folder, besides: chat) == nil else { return keptCopies.append(folder) }

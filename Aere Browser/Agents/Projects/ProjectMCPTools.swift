@@ -480,8 +480,9 @@ enum ProjectMCPTools {
         }
         // (Review) A thread's own scratch folder is made only now that it starts.
         guard AereProjects.makeThreadScratch(place) else { return .failure(Refusal(text: "Aere couldn't make the thread's scratch folder.")) }
-        guard let thread = owner.startChat(choice, workplace: place, project: start, shows: false),
-              let id = ProjectSpaces.threadID(of: thread) else {
+        let started = owner.startChat(choice, workplace: place, project: start, shows: false)
+        if started == nil { AereProjects.removeEmptyThreadScratch(place) }  // (Cleanup review) it didn't start after all
+        guard let thread = started, let id = ProjectSpaces.threadID(of: thread) else {
             return .failure(Refusal(text: "Aere couldn't start another chat in that window (it holds \(AgentPaneController.maxChats) at most)."))
         }
         // Before its chip is made (that waits for this turn of the main actor); no title: its first message names it.
