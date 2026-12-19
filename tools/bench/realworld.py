@@ -1,5 +1,6 @@
 #!/usr/bin/env python3 -I
-"""Real-world benchmark on PUBLIC websites: Aere vs Safari, Chrome, Zen, Ardia and Dia (2026-12-18).
+"""Real-world benchmark on PUBLIC websites: Aere vs Safari, Chrome, Zen, Ardia and Dia (2026-12-18); Firefox is
+available too (--browsers ...,firefox; launched like Zen: throwaway -profile, browserbench.FIREFOX_PREFS).
 
 Companion to browserbench.py (Speedometer / JetStream / MotionMark). The original suites measure only real public
 sites; their only local pages are a blank start page (white, with a one-off colour used to find the page area) and, for
@@ -12,7 +13,7 @@ memory, idle, power; below) use LOCAL pages only, as Ardia does, so no row there
   tools/bench/realworld.py --dry-run [--plan ...]        # the plan and its time estimate
   tools/bench/realworld.py --self-test                   # parsers and plan, offline
   tools/bench/realworld.py --aere-app "/Applications/Aere Browser.app" --aere-release \
-        --browsers aere,safari,chrome,zen,ardia,dia [--profile dia=~/aere-bench-profiles/dia] \
+        --browsers aere,safari,chrome,zen,ardia,dia[,firefox] [--profile dia=~/aere-bench-profiles/dia] \
         [--plan coldstart:3,loads:2,workflows:2,video:2,tabs:1] --out DIR
   tools/bench/realworld.py ... --plan launch:5,tabops:5,memory:5,idle:3,power:3,video:3 --out DIR   # Ardia's rows
   tools/bench/realworld.py --summarize DIR/runs.jsonl
@@ -44,8 +45,8 @@ All pages here are LOCAL (127.0.0.1); `--plan launch:5,tabops:5,memory:5,idle:3,
              link: `open -a <app> <marker url>` with the browser not running -> the first frame with the marker colour
                on screen (launch-link); the page's own FCP is kept as a cross-check (launch-link-fcp).
              restore: a fresh launch whose one tab is left on the marker page, quit through the app's own Quit menu item
-               (profile kept), relaunched with no URL (Chrome: --restore-last-session; Zen: browser.startup.page=3) ->
-               the first frame with the marker colour (launch-restore). Safari is the owner's own profile and restores
+               (profile kept), relaunched with no URL (Chrome: --restore-last-session; Zen / Firefox:
+               browser.startup.page=3) -> the first frame with the marker colour (launch-restore). Safari is the owner's own profile and restores
                only with a setting the harness never changes: null with a note. A browser that never paints the restored
                tab gets a null with a note (as Ardia had for Dia).
              Both: -> the first frame where the browser window's area (its frame once painted) has at least half of
@@ -1396,12 +1397,12 @@ class RealWorld(bb.Session):
         if name == "aere":
             match = self.aere_match()
         else:
-            exe = os.path.join(bb.APPS["zen"], "Contents", "MacOS", "zen") if name == "zen" else bb.app_exe(bb.APPS[name])
+            exe = bb.gecko_exe(name) if name in bb.GECKO else bb.app_exe(bb.APPS[name])
             match = lambda c: c == exe      # noqa: E731
         return [p for p, c in bb.ps() if match(c)]
 
     def prep_profile(self, name):
-        """A throwaway profile for a Chromium browser or Zen, as browserbench.Session.launch makes it."""
+        """A throwaway profile for a Chromium or Gecko browser (Zen, Firefox), as browserbench.Session.launch makes it."""
         profile = self.profile_dir(name)
         if self.profile_template(name):
             bb.copy_profile_template(self.profile_template(name), profile)
@@ -1443,10 +1444,10 @@ class RealWorld(bb.Session):
             return self.open_new(name, bb.app_exe(bb.APPS[name]), [url, "--args", *self.chromium_data(name, profile),
                                  "--no-first-run", "--no-default-browser-check", "--disable-sync",
                                  f"--window-position={f['x']},{f['y']}", f"--window-size={f['w']},{f['h']}"], profile)
-        if name == "zen":
-            bb.write_zen_profile(profile, "about:blank", f)     # the routing file sends the link to the main window
-            return self.open_new(name, os.path.join(bb.APPS["zen"], "Contents", "MacOS", "zen"),
-                                 [url, "--args", "-profile", profile, "-new-instance"], profile)
+        if name in bb.GECKO:
+            # Zen: the routing file sends the link to the main window; Firefox opens it in its first window
+            bb.write_gecko_profile(name, profile, "about:blank", f)
+            return self.open_new(name, bb.gecko_exe(name), [url, "--args", "-profile", profile, "-new-instance"], profile)
         raise ValueError(name)
 
     def launch_restore(self, name, rec):
@@ -1467,11 +1468,10 @@ class RealWorld(bb.Session):
             return self.open_new(name, bb.app_exe(bb.APPS[name]), ["--args", *self.chromium_data(name, profile),
                                  "--no-first-run", "--no-default-browser-check", "--disable-sync",
                                  *RESTORE_ARGS.get(name, [])], profile)
-        if name == "zen":
+        if name in bb.GECKO:
             with open(os.path.join(profile, "user.js"), "a") as fh:     # a later user_pref wins: restore the session
                 fh.write('user_pref("browser.startup.page", 3);\n')
-            return self.open_new(name, os.path.join(bb.APPS["zen"], "Contents", "MacOS", "zen"),
-                                 ["--args", "-profile", profile, "-new-instance"], profile)
+            return self.open_new(name, bb.gecko_exe(name), ["--args", "-profile", profile, "-new-instance"], profile)
         raise ValueError(name)
 
     def quit_keep(self, name, root):
@@ -2463,6 +2463,27 @@ def self_test():
     est = estimate(parse_plan(DEFAULT_PLAN), ["a"] * 6, 360, 300)
     expect("estimate in hours", 6 < est / 60 < 12, True)
     self_test_ardia_rows(expect)
+    # Firefox: launched like Zen (throwaway -profile, no Zen routing file), named in the summary; nothing starts
+    md = summarize([{"suite": "coldstart", "round": 1, "browser": "firefox", "coldStartMs": 700,
+                     "validity": {"verdict": "VALID"}}])
+    expect("summary names Firefox", "| Firefox |" in md, True)
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        rw = RealWorld.__new__(RealWorld)
+        rw.frame = {"x": 1, "y": 2, "w": 1400, "h": 1000}
+        rw.prep_profile = rw.profile_dir = lambda name: d
+        rw.open_new = lambda name, exe, args, needle: (exe, args, needle)
+        expect("firefox link launch", rw.launch_link("firefox", "http://127.0.0.1:1/m", {}),
+               ("/Applications/Firefox.app/Contents/MacOS/firefox",
+                ["http://127.0.0.1:1/m", "--args", "-profile", d, "-new-instance"], d))
+        js = open(os.path.join(d, "user.js")).read()
+        expect("firefox link: about:blank home", 'user_pref("browser.startup.homepage", "about:blank");' in js, True)
+        expect("firefox link: no routing file", os.path.exists(os.path.join(d, "zen-space-routing.jsonlz4")), False)
+        expect("firefox restore launch", rw.launch_restore("firefox", {}),
+               ("/Applications/Firefox.app/Contents/MacOS/firefox", ["--args", "-profile", d, "-new-instance"], d))
+        expect("firefox restore: startup.page 3 last",
+               open(os.path.join(d, "user.js")).read().rstrip().splitlines()[-1],
+               'user_pref("browser.startup.page", 3);')
     for f in fails:
         print("FAIL", f)
     print("self-test:", "FAILED" if fails else "ok")
@@ -2480,7 +2501,8 @@ if __name__ == "__main__":
     ap.add_argument("--aere-arg", action="append", default=[])
     ap.add_argument("--profile", action="append", default=[], metavar="NAME=DIR",
                     help="keep a Chromium browser's signed-in profile (caches emptied before each launch)")
-    ap.add_argument("--browsers", default="aere,safari,chrome,zen,ardia,dia")
+    ap.add_argument("--browsers", default="aere,safari,chrome,zen,ardia,dia",
+                    help="comma list of " + ",".join(bb.ORDER) + " (default aere,safari,chrome,zen,ardia,dia)")
     ap.add_argument("--plan", default=DEFAULT_PLAN,
                     help=f"suite:rounds,... (suites: {', '.join(SUITES)}); default {DEFAULT_PLAN}; Ardia's rows: "
                          f"{ARDIA_PLAN}")

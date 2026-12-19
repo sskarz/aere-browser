@@ -27,6 +27,8 @@ AGENT_APP="${AGENT_APP:-$HOME/aere-agent-bench/app/Aere Browser Dev.app}"
 AGENT_REPO="${AGENT_REPO:-/tmp/bench-agentic}"
 OUT="${OUT:-/tmp/aere-bench/night-2026-12-18}"
 BROWSERS=(${=${NIGHT_BROWSERS:-aere ardia chrome zen helium aside}})   # NIGHT_BROWSERS="aere chrome" to drop some
+# firefox is available too (/Applications/Firefox.app, launched like zen: throwaway -profile + user.js), not in the
+# default list: NIGHT_BROWSERS="aere ardia chrome zen firefox helium aside" adds it.
 FAST=5; SLOW=2; DRY=0; AGENT=1   # agreed 2026-12-18: 5 x launch/tabops/memory, 2 x idle/power
 while (( $# )); do
   case $1 in
