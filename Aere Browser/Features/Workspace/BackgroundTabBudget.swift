@@ -272,7 +272,7 @@ final class BackgroundTabBudget {
         // (Dog-ear) Sites allowed to send notifications stay awake for good: they don't use up the budget either, or a
         // few mail and chat tabs would make every other background tab sleep the moment it is left.
         let background = backgroundTabs().filter { entry in
-            entry.item.tab.map { entry.workspace.awakeReason(entry.item, $0, now: now) != .notifications } ?? false
+            entry.item.tab.map { !entry.workspace.allowsNotifications($0) } ?? false
         }
         let excess = background.count - configuration.budget
         guard excess > 0 else { return }
@@ -298,7 +298,7 @@ final class BackgroundTabBudget {
     private func sleepNext(_ list: ArraySlice<(Workspace, SidebarItem)>, need: Int) {
         // What is still over budget now (a tab that was selected, closed or slept meanwhile changes the count).
         let counted = backgroundTabs().filter { entry in
-            entry.item.tab.map { entry.workspace.awakeReason(entry.item, $0) != .notifications } ?? false
+            entry.item.tab.map { !entry.workspace.allowsNotifications($0) } ?? false
         }
         let need = min(need, counted.count - configuration.budget)
         guard need > 0, let (workspace, item) = list.first else {

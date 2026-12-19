@@ -75,6 +75,18 @@ extension PerformanceE2ETests {
         XCTAssertFalse(Workspace.mayUnloadUnderPressure(muted.state))
     }
 
+    /// (Cleanup review) The person's mute from Aere's media card / miniplayer belongs to the page's player: a new page
+    /// committing in the tab clears it, as it clears the page's media.
+    func testThePersonsPlayerMuteEndsWithThePage() async throws {
+        defer { resetIdleTabHooks() }
+        dogEarSession([])
+        let tab = try await openWebKitTab("/page-a?title=Muted")
+        tab.state.personMutedMedia = true
+        tab.load(fixtureURL("/page-a?title=Next"))
+        let cleared = await waitUntil(timeout: 10) { !tab.state.personMutedMedia && !tab.state.isLoading }
+        XCTAssertTrue(cleared, "A new page starts without the old player's mute")
+    }
+
     // MARK: Notifications
 
     /// A site the person allowed to send notifications stays awake under the budget, the glance rule and the idle sweep
@@ -110,6 +122,36 @@ extension PerformanceE2ETests {
         let slept = await waitUntil(timeout: 10) { !notify.isLoaded }
         XCTAssertTrue(slept, "No longer allowed to notify: it sleeps")
         XCTAssertTrue(front.isLoaded)
+    }
+
+    /// (Cleanup review) A site allowed to notify that is ALSO busy for another reason (here: sound, which `awakeReason`
+    /// names first) still doesn't count against the budget, so it never makes a plain background tab sleep.
+    func testANotifyingTabBusyForAnotherReasonDoesntUseUpTheBudget() async throws {
+        defer { resetIdleTabHooks() }
+        dogEarSession(["--background-tab-budget=1", "--background-tab-delay-seconds=0.3"])
+        let workspace = try workspace
+        let notify = try await openWebKitTab("/media/audio?dogear=notify", secondary: true)
+        let origin = try XCTUnwrap(PasswordPolicy.origin(of: notify.state.url))
+        workspace.setPermissionDecision(true, for: .notifications, origin: origin, profileID: notify.profile.id)
+        _ = try await evaluateJavaScript("document.querySelector('#play-audio').click(); 0", in: webView(of: notify))
+        let playing = await waitUntil(timeout: 8) { notify.state.media?.isPlaying == true }
+        try XCTSkipUnless(playing, "WebKit didn't start the fixture tone under this test host")
+        let item = try XCTUnwrap(workspace.items[notify.id])
+        XCTAssertEqual(workspace.awakeReason(item, notify), .playback, "Sound is the first reason it stays awake")
+        XCTAssertTrue(workspace.allowsNotifications(notify))
+
+        let plain = try await openWebKitTab("/page-a?title=Plain")
+        XCTAssertFalse(workspace.allowsNotifications(plain))
+        let checks = BackgroundTabBudget.shared.budgetChecks
+        let front = try await openWebKitTab("/page-a?title=Front")
+        let checked = await waitUntil(timeout: 10) { BackgroundTabBudget.shared.budgetChecks > checks }
+        XCTAssertTrue(checked, "The budget was checked once Plain went to the background")
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        XCTAssertTrue(plain.isLoaded, "One counted background tab is within a budget of one; sleeps: \(BackgroundTabBudget.shared.sleeps)")
+        XCTAssertTrue(notify.isLoaded)
+        XCTAssertTrue(front.isLoaded)
+        XCTAssertFalse(BackgroundTabBudget.shared.sleeps.contains { $0.itemID == plain.id })
+        workspace.setPermissionDecision(nil, for: .notifications, origin: origin, profileID: notify.profile.id)
     }
 
     // MARK: The setting
