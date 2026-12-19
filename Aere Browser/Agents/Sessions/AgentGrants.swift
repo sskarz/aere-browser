@@ -252,9 +252,11 @@ final class AgentGrants {
             var forgotten: [UUID: [String: [AgentGrantScope: Entry]]] = [:]
             for (lentTab, entries) in lent {
                 let holder = lentProfiles[session.id]?[lentTab] ?? session.profileID
-                forgotten[lentTab] = entries.filter { origin, _ in kept(origin, heldIn: holder) }
+                let left = entries.filter { origin, _ in kept(origin, heldIn: holder) }
+                // An emptied lent tab's map goes, like `keepLentGrants`, so `holdsLentGrants` reads false.
+                if !left.isEmpty { forgotten[lentTab] = left }
             }
-            lentEntries[session.id] = forgotten
+            lentEntries[session.id] = forgotten.isEmpty ? nil : forgotten
         }
     }
 
