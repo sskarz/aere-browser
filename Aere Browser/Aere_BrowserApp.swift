@@ -1666,6 +1666,10 @@ struct BrowserCommands: Commands {
                 .disabled(!updater.canCheckForUpdates)
                 .help(updater.status.reason ?? "Look for a newer version of Aere Browser.")
         }
+        // (Report Bug 2026-12-19) Help ▸ Report a Bug… (Aere has no help book: the system's item only searched menus).
+        CommandGroup(replacing: .help) {
+            Button("Report a Bug…") { SystemServices.reportBug() }
+        }
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") { AereAppController.shared.showSettings() }
                 .keyboardShortcut(",", modifiers: .command)

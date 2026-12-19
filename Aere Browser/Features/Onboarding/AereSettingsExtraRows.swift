@@ -97,6 +97,14 @@ enum AereSettingsExtraRows {
                 .init(identifier: "aere.settings.profilesButton", title: "Profiles…", action: { open { $0.showProfilesManager() } }),
             ]),
             .note(.general, identifier: "aere.settings.backupStatusLabel", text: { SystemServices.backupStatusText }),
+            // (Report Bug 2026-12-19) Offers after a crash or a failure, and the person's own report.
+            .toggle(.init(identifier: "aere.settings.offerBugReportsToggle", label: "Offer to report problems to the Aere team",
+                          group: .general, isOn: { AereSettings.shared.offersBugReports },
+                          set: { AereSettings.shared.setOffersBugReports($0) })),
+            .buttons(.general, [
+                .init(identifier: "aere.settings.reportBugButton", title: "Report a Bug…", action: { SystemServices.reportBug() }),
+            ]),
+            .note(.general, identifier: "aere.settings.bugReportsNote", text: { AereSettings.bugReportsNote }),
             .toggle(.init(identifier: "aere.settings.spotlightToggle",
                           label: "Show pinned tabs, Favorites and Notes in Spotlight",
                           group: .privacy, isOn: { AereSettings.shared.spotlightEnabled },
