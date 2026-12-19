@@ -256,8 +256,10 @@ final class AgentSessionManager: AgentSessionProviding {
 
     /// The open sessions a tab can be lent to, oldest first, named as the monitor names them (a second "Claude Code"
     /// reads "Claude Code · 2", `AgentMonitorController.displayNames`).
+    /// (SEC-H3) Never a session no Connect key vouches for (`AgentIdentity.isUnverified`): its name is only what it
+    /// claimed, and the 40-character cut below could drop its " (unverified)" / " (aere command line)" mark.
     func lendChoices() -> [(session: AgentSession, name: String)] {
-        let open = openOrder.compactMap { sessions[$0] }.filter { !$0.isClosed }
+        let open = openOrder.compactMap { sessions[$0] }.filter { !$0.isClosed && !$0.agent.isUnverified }
         let names = open.map { AgentAttentionCaption.singleLine($0.agent.displayName, limit: 40) }
         var totals: [String: Int] = [:]
         for name in names { totals[name, default: 0] += 1 }
@@ -288,6 +290,9 @@ final class AgentSessionManager: AgentSessionProviding {
         }
         guard !session.isClosed, sessions[session.id] === session else {
             throw AgentError.make(.noSession, "This session ended.")
+        }
+        guard !session.agent.isUnverified else {
+            throw AgentError.make(.blocked, "Only an agent set up in Settings > Agents > Connect can use a tab of yours.")
         }
         guard !tab.isClosed else { throw AgentError.make(.noSuchTab, "The tab was closed.") }
         guard !tab.profile.isIncognito else { throw AgentError.make(.blocked, "Private windows are off limits to agents.") }
