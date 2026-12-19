@@ -466,7 +466,8 @@ final class CueController {
         }
         askTimer = timer
         DispatchQueue.main.asyncAfter(deadline: .now() + askTimeout, execute: timer)
-        return .asking("Press “\(Self.short(item.name))”? Return: yes · Esc: no")
+        // (SEC-H4) The text on screen when the page's label for it says something else: a yes presses what the person sees.
+        return .asking("Press “\(Self.short(item.askName))”? Return: yes · Esc: no")
     }
 
     /// The person's answer to "Press “…”?" (Return / Esc, or said).

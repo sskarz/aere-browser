@@ -382,6 +382,64 @@ final class CueUnitTests: AereUnitTestCase {
         XCTAssertFalse(item(0, "Close").isFinal, "closing a panel is fine")
     }
 
+    /// (SEC-H4) Final is judged on everything the item says (its name, the text on it, its tooltip, uncut), and a name
+    /// that disagrees with the text on screen asks, showing the text on screen.
+    func testFinalLooksAtTheWholeTextAndDisagreeingNamesAsk() {
+        var spoof = item(0, "Next")
+        spoof.visibleText = "Buy now"
+        XCTAssertTrue(spoof.namesDisagree)
+        XCTAssertTrue(spoof.isFinal, "aria \"Next\" on a \"Buy now\" button asks")
+        XCTAssertEqual(spoof.askName, "Buy now", "the question names what the person sees")
+
+        var harmless = item(0, "Next")
+        harmless.visibleText = "Lorem ipsum"
+        XCTAssertTrue(harmless.isFinal, "any disagreement asks")
+
+        let long = String(repeating: "Archive this item for later ", count: 3) + "and then Delete"
+        XCTAssertGreaterThan(long.count, 80)
+        XCTAssertTrue(long.hasSuffix("Delete"))
+        var cut = item(0, String(long.prefix(80)))
+        cut.visibleText = long
+        XCTAssertFalse(cut.namesDisagree, "the name is the text cut short")
+        XCTAssertTrue(cut.isFinal, "a 100-character label ending in Delete is final")
+        XCTAssertEqual(cut.askName, cut.name)
+
+        var tooltip = item(0, "Go")
+        tooltip.title = "Transfer the money"
+        XCTAssertTrue(tooltip.isFinal, "its tooltip says what it does")
+
+        var agree = item(0, "Next page")
+        agree.visibleText = "Next"
+        XCTAssertFalse(agree.namesDisagree, "one's words are in the other's")
+        XCTAssertFalse(agree.isFinal)
+        var plain = item(0, "Pricing")
+        plain.visibleText = "Pricing"
+        XCTAssertFalse(plain.isFinal)
+        var iconOnly = item(0, "Close dialog")
+        iconOnly.visibleText = "×"
+        XCTAssertFalse(iconOnly.namesDisagree, "an icon's mark has no words")
+        XCTAssertFalse(iconOnly.isFinal)
+    }
+
+    func testADisagreeingNameAsksWithTheTextOnScreen() async {
+        let window = Window()
+        var spoof = item(0, "Next")
+        spoof.visibleText = "Buy now"
+        window.page = CuePageList(generation: 9, items: [spoof, item(1, "Pricing")])
+        let (cue, listener) = makeCue(window)
+        cue.picker = { _, _ in .noAnswer }
+
+        await listen(cue, listener)
+        listener.hear("click next")
+        cue.end()
+        await settle(cue)
+        XCTAssertTrue(window.pressed.isEmpty, "not pressed without a yes")
+        XCTAssertEqual(cue.state, .asking("Press “Buy now”? Return: yes · Esc: no"))
+        cue.answerAsk(false)
+        XCTAssertTrue(window.pressed.isEmpty)
+        window.page = nil
+    }
+
     private func settle(_ cue: CueController) async {
         for _ in 0..<400 where cue.state.isBusy { await Task.yield() }
     }
