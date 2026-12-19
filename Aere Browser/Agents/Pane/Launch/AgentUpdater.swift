@@ -44,7 +44,9 @@ nonisolated enum AgentUpdater {
 
     /// The program's last line worth showing ("Claude Code is up to date (2.1.345)"), at most 200 characters.
     static func lastLine(_ output: String) -> String? {
-        let lines = output.split(whereSeparator: \.isNewline).map { AgentDetector.sanitized($0) }
+        // Box-drawing frames around a line ("└  Done", OpenCode's) go too.
+        let frame = CharacterSet(charactersIn: "\u{2500}"..."\u{257F}").union(.whitespaces)
+        let lines = output.split(whereSeparator: \.isNewline).map { AgentDetector.sanitized($0).trimmingCharacters(in: frame) }
         return lines.last { !$0.isEmpty }.map { String($0.prefix(200)) }
     }
 

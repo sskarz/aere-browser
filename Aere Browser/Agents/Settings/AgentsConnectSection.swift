@@ -441,7 +441,8 @@ final class AgentsConnectSection: AgentsSectionView {
             guard self.working == agent, self.workingIsUpdate else { return }
             self.working = nil
             self.workingIsUpdate = false
-            self.setMessage(line)
+            // The page's one message line sits under every row: say whose updater spoke ("Done", OpenCode's).
+            self.setMessage(line.localizedCaseInsensitiveContains(agent.displayName) ? line : "\(agent.displayName): \(line)")
             self.reload()
         }
     }

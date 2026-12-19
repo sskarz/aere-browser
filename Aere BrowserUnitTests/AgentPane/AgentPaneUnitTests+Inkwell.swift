@@ -430,6 +430,7 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(AgentUpdater.lastLine("Checking…\n\u{1B}[32mClaude Code is up to date (2.1.345)\u{1B}[0m\n\n"),
                        "Claude Code is up to date (2.1.345)")
         XCTAssertNil(AgentUpdater.lastLine("\n  \n"))
+        XCTAssertEqual(AgentUpdater.lastLine("┌  Upgrade\n│  Using method: curl\n└  Done\n"), "Done")
 
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("aere-update-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
