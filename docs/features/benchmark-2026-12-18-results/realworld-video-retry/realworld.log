@@ -1,0 +1,32 @@
+07:15:40 took /tmp/aere-bench/QUIET
+07:15:40 idle baseline: 180 s with no browser open
+07:18:42    idle power 1.638 W
+07:18:42 == video round 1: aere, safari, chrome, ardia, dia
+07:18:42 -> video r1 aere
+07:23:21    VALID
+07:23:31 -> video r1 safari
+07:23:35       Safari launched: 60 s settle before the private window
+07:29:12    VALID
+07:29:22 -> video r1 chrome
+07:34:02    VALID
+07:34:12 -> video r1 ardia
+07:38:51    VALID
+07:39:01 -> video r1 dia
+07:43:40    VALID
+07:43:51 released /tmp/aere-bench/QUIET
+# Real-world benchmark summary
+
+Every browser as shipped (its own blocking on). Safari runs in a private window (no extensions; memory-only caches and Advanced Fingerprinting Protection apply there). Loads count only with the recording clock checked (|syncLagMs| <= 100).
+
+Idle Mac power: 1.638 W
+
+## Video playback (median and range)
+
+| What | Browser | CPU s | Energy J | Power above idle W | Peak memory MB | Wakeups/s |
+| --- | --- | --- | --- | --- | --- | --- |
+| video | Aere | 30.28 | 2.41 | -0.05 | 789 | 458 |
+| video | Safari | 30.86 | 2.36 | 0.01 | 911 | 413.2 |
+| video | Chrome | 52.82 | 5.72 | -0.02 | 736 | 385.6 |
+| video | Ardia | 57.21 | 5.09 | 0.56 | 852 | 400.8 |
+| video | Dia | 57.01 | 7.28 | 0.38 | 934 | 369.9 |
+

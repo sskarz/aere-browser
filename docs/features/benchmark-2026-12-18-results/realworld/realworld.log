@@ -1,0 +1,342 @@
+03:40:31 took /tmp/aere-bench/QUIET
+03:40:31 idle baseline: 180 s with no browser open
+03:43:33    idle power 1.375 W
+03:43:33 == coldstart round 1: aere, safari, chrome, ardia, dia
+03:43:33 -> coldstart r1 aere
+03:43:45    VALID
+03:43:55 -> coldstart r1 safari
+03:44:06    VALID
+03:44:16 -> coldstart r1 chrome
+03:44:28    VALID
+03:44:38 -> coldstart r1 ardia
+03:44:50    VALID
+03:45:00 -> coldstart r1 dia
+03:45:13    VALID
+03:45:23 == coldstart round 2: safari, chrome, ardia, dia, aere
+03:45:23 -> coldstart r2 safari
+03:45:35    VALID
+03:45:45 -> coldstart r2 chrome
+03:45:57    VALID
+03:46:07 -> coldstart r2 ardia
+03:46:19    VALID
+03:46:29 -> coldstart r2 dia
+03:46:41    VALID
+03:46:51 -> coldstart r2 aere
+03:47:03    VALID
+03:47:14 == loads round 1: aere, safari, chrome, ardia, dia
+03:47:14 -> loads r1 aere
+03:48:07       wikipedia first: {"SpeedIndex": 1177, "FirstVisualChange": 367, "VisualComplete95": 8341, "syncLagMs": 94}
+03:48:42       wikipedia repeat: {"SpeedIndex": 943, "FirstVisualChange": 166, "VisualComplete95": 8341, "syncLagMs": 106}
+03:49:15       cnn first: {"SpeedIndex": 1686, "FirstVisualChange": 534, "VisualComplete95": 1671, "syncLagMs": 101}
+03:49:47       cnn repeat: {"SpeedIndex": 1562, "FirstVisualChange": 266, "VisualComplete95": 11600, "syncLagMs": 94}
+03:50:16       theverge first: {"SpeedIndex": 387, "FirstVisualChange": 333, "VisualComplete95": 466, "syncLagMs": 91}
+03:50:44       theverge repeat: {"SpeedIndex": 216, "FirstVisualChange": 200, "VisualComplete95": 300, "syncLagMs": 95}
+03:51:12       google first: {"SpeedIndex": 517, "FirstVisualChange": 366, "VisualComplete95": 833, "syncLagMs": 96}
+03:51:39       google repeat: {"SpeedIndex": 261, "FirstVisualChange": 233, "VisualComplete95": 366, "syncLagMs": 86}
+03:52:12       amazon first: {"SpeedIndex": 2019, "FirstVisualChange": 1166, "VisualComplete95": 9333, "syncLagMs": 95}
+03:52:44       amazon repeat: {"SpeedIndex": 1519, "FirstVisualChange": 966, "VisualComplete95": 8333, "syncLagMs": 82}
+03:53:12       reddit first: {"SpeedIndex": 561, "FirstVisualChange": 466, "VisualComplete95": 666, "syncLagMs": 106}
+03:53:40       reddit repeat: {"SpeedIndex": 362, "FirstVisualChange": 266, "VisualComplete95": 666, "syncLagMs": 61}
+03:54:08       youtube first: {"SpeedIndex": 1059, "FirstVisualChange": 633, "VisualComplete95": 1101, "syncLagMs": 67}
+03:54:35       youtube repeat: {"SpeedIndex": 505, "FirstVisualChange": 367, "VisualComplete95": 633, "syncLagMs": 78}
+03:55:09       maps first: {"SpeedIndex": 1514, "FirstVisualChange": 500, "VisualComplete95": 8333, "syncLagMs": 103}
+03:55:42       maps repeat: {"SpeedIndex": 1042, "FirstVisualChange": 333, "VisualComplete95": 8333, "syncLagMs": 87}
+03:56:10       github first: {"SpeedIndex": 830, "FirstVisualChange": 800, "VisualComplete95": 1134, "syncLagMs": 71}
+03:56:37       github repeat: {"SpeedIndex": 224, "FirstVisualChange": 200, "VisualComplete95": 333, "syncLagMs": 96}
+03:57:06       airbnb first: {"SpeedIndex": 1334, "FirstVisualChange": 800, "VisualComplete95": 2066, "syncLagMs": 85}
+03:57:35       airbnb repeat: {"SpeedIndex": 1000, "FirstVisualChange": 600, "VisualComplete95": 1533, "syncLagMs": 72}
+03:57:43    PARTIAL: wikipedia repeat: recording clock off by 106 ms; cnn first: recording clock off by 101 ms; reddit first: recording clock off by 106 ms; maps first: recording clock off by 103 ms
+03:57:53 -> loads r1 safari
+03:57:57       Safari launched: 60 s settle before the private window
+03:59:49       wikipedia first: {"SpeedIndex": 1250, "FirstVisualChange": 300, "VisualComplete95": 8341, "syncLagMs": 79}
+04:00:24       wikipedia repeat: {"SpeedIndex": 972, "FirstVisualChange": 200, "VisualComplete95": 8341, "syncLagMs": 94}
+04:01:01       cnn first: {"SpeedIndex": 3299, "FirstVisualChange": 366, "VisualComplete95": 18566, "syncLagMs": 97}
+04:01:38       cnn repeat: {"SpeedIndex": 2370, "FirstVisualChange": 700, "VisualComplete95": 14100, "syncLagMs": 86}
+04:02:07       theverge first: {"SpeedIndex": 518, "FirstVisualChange": 366, "VisualComplete95": 566, "syncLagMs": 61}
+04:02:36       theverge repeat: {"SpeedIndex": 399, "FirstVisualChange": 266, "VisualComplete95": 500, "syncLagMs": 99}
+04:03:03       google first: {"SpeedIndex": 529, "FirstVisualChange": 333, "VisualComplete95": 900, "syncLagMs": 98}
+04:03:31       google repeat: {"SpeedIndex": 229, "FirstVisualChange": 200, "VisualComplete95": 366, "syncLagMs": 83}
+04:04:07       amazon first: {"SpeedIndex": 3474, "FirstVisualChange": 1100, "VisualComplete95": 12633, "syncLagMs": 99}
+04:04:43       amazon repeat: {"SpeedIndex": 2993, "FirstVisualChange": 733, "VisualComplete95": 8333, "syncLagMs": 73}
+04:05:11       reddit first: {"SpeedIndex": 520, "FirstVisualChange": 433, "VisualComplete95": 633, "syncLagMs": 95}
+04:05:40       reddit repeat: {"SpeedIndex": 423, "FirstVisualChange": 266, "VisualComplete95": 700, "syncLagMs": 102}
+04:06:08       youtube first: {"SpeedIndex": 1125, "FirstVisualChange": 500, "VisualComplete95": 1166, "syncLagMs": 78}
+04:06:35       youtube repeat: {"SpeedIndex": 581, "FirstVisualChange": 533, "VisualComplete95": 666, "syncLagMs": 104}
+04:07:09       maps first: {"SpeedIndex": 1468, "FirstVisualChange": 400, "VisualComplete95": 8333, "syncLagMs": 95}
+04:07:43       maps repeat: {"SpeedIndex": 1099, "FirstVisualChange": 333, "VisualComplete95": 8333, "syncLagMs": 84}
+04:08:11       github first: {"SpeedIndex": 961, "FirstVisualChange": 933, "VisualComplete95": 1200, "syncLagMs": 82}
+04:08:39       github repeat: {"SpeedIndex": 249, "FirstVisualChange": 233, "VisualComplete95": 400, "syncLagMs": 97}
+04:09:07       airbnb first: {"SpeedIndex": 1603, "FirstVisualChange": 734, "VisualComplete95": 2869, "syncLagMs": 85}
+04:09:38       airbnb repeat: {"SpeedIndex": 1336, "FirstVisualChange": 500, "VisualComplete95": 2200, "syncLagMs": 90}
+04:09:44    PARTIAL: reddit repeat: recording clock off by 102 ms; youtube repeat: recording clock off by 104 ms
+04:09:54 -> loads r1 chrome
+04:10:48       wikipedia first: {"SpeedIndex": 1227, "FirstVisualChange": 166, "VisualComplete95": 8341, "syncLagMs": 62}
+04:11:22       wikipedia repeat: {"SpeedIndex": 881, "FirstVisualChange": 100, "VisualComplete95": 8333, "syncLagMs": 99}
+04:11:57       cnn first: {"SpeedIndex": 1142, "FirstVisualChange": 100, "VisualComplete95": 3233, "syncLagMs": 108}
+04:12:32       cnn repeat: {"SpeedIndex": 1160, "FirstVisualChange": 100, "VisualComplete95": 1900, "syncLagMs": 93}
+04:13:01       theverge first: {"SpeedIndex": 389, "FirstVisualChange": 133, "VisualComplete95": 433, "syncLagMs": 93}
+04:13:30       theverge repeat: {"SpeedIndex": 218, "FirstVisualChange": 66, "VisualComplete95": 200, "syncLagMs": 85}
+04:13:58       google first: {"SpeedIndex": 387, "FirstVisualChange": 100, "VisualComplete95": 433, "syncLagMs": 80}
+04:14:27       google repeat: {"SpeedIndex": 452, "FirstVisualChange": 133, "VisualComplete95": 833, "syncLagMs": 112}
+04:15:03       amazon first: {"SpeedIndex": 2618, "FirstVisualChange": 333, "VisualComplete95": 14100, "syncLagMs": 79}
+04:15:34       amazon repeat: {"SpeedIndex": 1346, "FirstVisualChange": 333, "VisualComplete95": 8333, "syncLagMs": 68}
+04:16:03       reddit first: {"SpeedIndex": 557, "FirstVisualChange": 233, "VisualComplete95": 900, "syncLagMs": 84}
+04:16:32       reddit repeat: {"SpeedIndex": 362, "FirstVisualChange": 166, "VisualComplete95": 533, "syncLagMs": 80}
+04:16:59       youtube first: {"SpeedIndex": 933, "FirstVisualChange": 300, "VisualComplete95": 1033, "syncLagMs": 111}
+04:17:27       youtube repeat: {"SpeedIndex": 587, "FirstVisualChange": 266, "VisualComplete95": 600, "syncLagMs": 64}
+04:18:01       maps first: {"SpeedIndex": 1175, "FirstVisualChange": 200, "VisualComplete95": 8333, "syncLagMs": 98}
+04:18:34       maps repeat: {"SpeedIndex": 1044, "FirstVisualChange": 266, "VisualComplete95": 8333, "syncLagMs": 72}
+04:19:02       github first: {"SpeedIndex": 909, "FirstVisualChange": 667, "VisualComplete95": 1134, "syncLagMs": 83}
+04:19:30       github repeat: {"SpeedIndex": 178, "FirstVisualChange": 66, "VisualComplete95": 300, "syncLagMs": 84}
+04:19:59       airbnb first: {"SpeedIndex": 937, "FirstVisualChange": 400, "VisualComplete95": 1401, "syncLagMs": 83}
+04:20:30       airbnb repeat: {"SpeedIndex": 1005, "FirstVisualChange": 266, "VisualComplete95": 1466, "syncLagMs": 84}
+04:20:38    PARTIAL: cnn first: recording clock off by 108 ms; google repeat: recording clock off by 112 ms; youtube first: recording clock off by 111 ms
+04:20:48 -> loads r1 ardia
+04:21:42       wikipedia first: {"SpeedIndex": 1076, "FirstVisualChange": 200, "VisualComplete95": 8333, "syncLagMs": 57}
+04:22:17       wikipedia repeat: {"SpeedIndex": 1047, "FirstVisualChange": 100, "VisualComplete95": 8333, "syncLagMs": 96}
+04:22:50       cnn first: {"SpeedIndex": 1195, "FirstVisualChange": 166, "VisualComplete95": 8333, "syncLagMs": 74}
+04:23:22       cnn repeat: {"SpeedIndex": 1137, "FirstVisualChange": 133, "VisualComplete95": 8333, "syncLagMs": 87}
+04:23:50       theverge first: {"SpeedIndex": 500, "FirstVisualChange": 133, "VisualComplete95": 500, "syncLagMs": 69}
+04:24:18       theverge repeat: {"SpeedIndex": 235, "FirstVisualChange": 100, "VisualComplete95": 300, "syncLagMs": 71}
+04:24:46       google first: {"SpeedIndex": 504, "FirstVisualChange": 133, "VisualComplete95": 800, "syncLagMs": 73}
+04:25:13       google repeat: {"SpeedIndex": 741, "FirstVisualChange": 635, "VisualComplete95": 835, "syncLagMs": 62}
+04:25:44       amazon first: {"SpeedIndex": 2116, "FirstVisualChange": 266, "VisualComplete95": 9200, "syncLagMs": 75}
+04:26:15       amazon repeat: {"SpeedIndex": 1593, "FirstVisualChange": 233, "VisualComplete95": 8333, "syncLagMs": 72}
+04:26:43       reddit first: {"SpeedIndex": 515, "FirstVisualChange": 233, "VisualComplete95": 766, "syncLagMs": 97}
+04:27:12       reddit repeat: {"SpeedIndex": 474, "FirstVisualChange": 133, "VisualComplete95": 833, "syncLagMs": 69}
+04:27:40       youtube first: {"SpeedIndex": 1075, "FirstVisualChange": 333, "VisualComplete95": 1134, "syncLagMs": 79}
+04:28:08       youtube repeat: {"SpeedIndex": 571, "FirstVisualChange": 333, "VisualComplete95": 633, "syncLagMs": 98}
+04:28:41       maps first: {"SpeedIndex": 1190, "FirstVisualChange": 266, "VisualComplete95": 8341, "syncLagMs": 63}
+04:29:15       maps repeat: {"SpeedIndex": 1070, "FirstVisualChange": 200, "VisualComplete95": 8366, "syncLagMs": 88}
+04:29:42       github first: {"SpeedIndex": 1409, "FirstVisualChange": 1167, "VisualComplete95": 1801, "syncLagMs": 64}
+04:30:10       github repeat: {"SpeedIndex": 276, "FirstVisualChange": 100, "VisualComplete95": 333, "syncLagMs": 85}
+04:30:41       airbnb first: {"SpeedIndex": 1296, "FirstVisualChange": 400, "VisualComplete95": 1933, "syncLagMs": 81}
+04:31:10       airbnb repeat: {"SpeedIndex": 1084, "FirstVisualChange": 433, "VisualComplete95": 1433, "syncLagMs": 90}
+04:31:18    VALID
+04:31:28 -> loads r1 dia
+04:32:22       wikipedia first: {"SpeedIndex": 879, "FirstVisualChange": 266, "VisualComplete95": 8333, "syncLagMs": 101}
+04:32:57       wikipedia repeat: {"SpeedIndex": 834, "FirstVisualChange": 133, "VisualComplete95": 8333, "syncLagMs": 105}
+04:33:32       cnn first: {"SpeedIndex": 1306, "FirstVisualChange": 233, "VisualComplete95": 8341, "syncLagMs": 67}
+04:34:07       cnn repeat: {"SpeedIndex": 1038, "FirstVisualChange": 166, "VisualComplete95": 433, "syncLagMs": 76}
+04:34:36       theverge first: {"SpeedIndex": 398, "FirstVisualChange": 367, "VisualComplete95": 500, "syncLagMs": 101}
+04:35:04       theverge repeat: {"SpeedIndex": 154, "FirstVisualChange": 133, "VisualComplete95": 233, "syncLagMs": 99}
+04:35:32       google first: {"SpeedIndex": 389, "FirstVisualChange": 300, "VisualComplete95": 734, "syncLagMs": 99}
+04:35:59       google repeat: {"SpeedIndex": 737, "FirstVisualChange": 633, "VisualComplete95": 834, "syncLagMs": 76}
+04:36:32       amazon first: {"SpeedIndex": 1388, "FirstVisualChange": 800, "VisualComplete95": 8333, "syncLagMs": 60}
+04:37:04       amazon repeat: {"SpeedIndex": 1278, "FirstVisualChange": 700, "VisualComplete95": 8333, "syncLagMs": 55}
+04:37:33       reddit first: {"SpeedIndex": 560, "FirstVisualChange": 433, "VisualComplete95": 833, "syncLagMs": 100}
+04:38:02       reddit repeat: {"SpeedIndex": 484, "FirstVisualChange": 300, "VisualComplete95": 866, "syncLagMs": 59}
+04:38:30       youtube first: {"SpeedIndex": 986, "FirstVisualChange": 467, "VisualComplete95": 1101, "syncLagMs": 103}
+04:38:57       youtube repeat: {"SpeedIndex": 370, "FirstVisualChange": 233, "VisualComplete95": 466, "syncLagMs": 60}
+04:39:31       maps first: {"SpeedIndex": 1088, "FirstVisualChange": 333, "VisualComplete95": 8333, "syncLagMs": 87}
+04:40:05       maps repeat: {"SpeedIndex": 997, "FirstVisualChange": 300, "VisualComplete95": 8333, "syncLagMs": 88}
+04:40:32       github first: {"SpeedIndex": 794, "FirstVisualChange": 700, "VisualComplete95": 1033, "syncLagMs": 72}
+04:41:00       github repeat: {"SpeedIndex": 242, "FirstVisualChange": 233, "VisualComplete95": 333, "syncLagMs": 102}
+04:41:30       airbnb first: {"SpeedIndex": 1242, "FirstVisualChange": 400, "VisualComplete95": 1900, "syncLagMs": 103}
+04:41:59       airbnb repeat: {"SpeedIndex": 875, "FirstVisualChange": 466, "VisualComplete95": 1233, "syncLagMs": 100}
+04:42:07    PARTIAL: wikipedia first: recording clock off by 101 ms; wikipedia repeat: recording clock off by 105 ms; theverge first: recording clock off by 101 ms; youtube first: recording clock off by 103 ms; github repeat: recording clock off by 102 ms; airbnb first: recording clock off by 103 ms
+04:42:17 == workflows round 1: aere, safari, chrome, ardia, dia
+04:42:17 -> workflows r1 aere reading
+04:44:52    VALID
+04:45:02 -> workflows r1 aere news
+04:47:23    VALID
+04:47:33 -> workflows r1 aere shopping
+04:49:43    VALID
+04:49:53 -> workflows r1 aere maps
+04:51:56    VALID
+04:52:06 -> workflows r1 safari reading
+04:52:11       Safari launched: 60 s settle before the private window
+04:55:42    VALID
+04:55:52 -> workflows r1 safari news
+04:55:56       Safari launched: 60 s settle before the private window
+04:59:14    VALID
+04:59:24 -> workflows r1 safari shopping
+04:59:28       Safari launched: 60 s settle before the private window
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 65415)
+Traceback (most recent call last):
+  File "/Users/sanskarthapa/.local/share/uv/python/cpython-3.15.2-macos-aarch64-none/lib/python3.15/socketserver.py", line 694, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/sanskarthapa/.local/share/uv/python/cpython-3.15.2-macos-aarch64-none/lib/python3.15/socketserver.py", line 359, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/sanskarthapa/.local/share/uv/python/cpython-3.15.2-macos-aarch64-none/lib/python3.15/socketserver.py", line 763, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "/Users/sanskarthapa/.local/share/uv/python/cpython-3.15.2-macos-aarch64-none/lib/python3.15/http/server.py", line 474, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/Users/sanskarthapa/.local/share/uv/python/cpython-3.15.2-macos-aarch64-none/lib/python3.15/http/server.py", line 462, in handle_one_request
+    method()
+    ~~~~~~^^
+  File "/private/tmp/aere-bench-src/tools/bench/realworld.py", line 366, in do_get
+    outer_get(handler)
+    ~~~~~~~~~^^^^^^^^^
+  File "/private/tmp/aere-bench-src/tools/bench/browserbench.py", line 288, in do_GET
+    self.reply(200, outer.state.get(q.get("id"), "wait"))
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/private/tmp/aere-bench-src/tools/bench/browserbench.py", line 268, in reply
+    self.wfile.write(data)
+    ~~~~~~~~~~~~~~~~^^^^^^
+  File "/Users/sanskarthapa/.local/share/uv/python/cpython-3.15.2-macos-aarch64-none/lib/python3.15/socketserver.py", line 842, in write
+    self._sock.sendall(b)
+    ~~~~~~~~~~~~~~~~~~^^^
+ConnectionResetError: [Errno 54] Connection reset by peer
+----------------------------------------
+05:02:34    VALID
+05:02:44 -> workflows r1 safari maps
+05:02:49       Safari launched: 60 s settle before the private window
+05:05:49    VALID
+05:05:59 -> workflows r1 chrome reading
+05:08:33    VALID
+05:08:43 -> workflows r1 chrome news
+05:11:03    VALID
+05:11:13 -> workflows r1 chrome shopping
+05:13:22    VALID
+05:13:32 -> workflows r1 chrome maps
+05:15:35    VALID
+05:15:45 -> workflows r1 ardia reading
+05:18:19    VALID
+05:18:29 -> workflows r1 ardia news
+05:20:49    VALID
+05:20:59 -> workflows r1 ardia shopping
+05:23:08    VALID
+05:23:18 -> workflows r1 ardia maps
+05:25:20    VALID
+05:25:30 -> workflows r1 dia reading
+05:28:05    VALID
+05:28:15 -> workflows r1 dia news
+05:30:34    VALID
+05:30:44 -> workflows r1 dia shopping
+05:32:53    VALID
+05:33:03 -> workflows r1 dia maps
+05:35:05    VALID
+05:35:15 == video round 1: aere, safari, chrome, ardia, dia
+05:35:15 -> video r1 aere
+05:41:56    VALID
+05:42:06 -> video r1 safari
+05:42:10       Safari launched: 60 s settle before the private window
+05:49:48    VALID
+05:49:58 -> video r1 chrome
+05:56:38    VALID
+05:56:48 -> video r1 ardia
+06:03:28    VALID
+06:03:38 -> video r1 dia
+06:10:18    VALID
+06:10:28 == tabs round 1: aere, safari, chrome, ardia, dia
+06:10:28 -> tabs r1 aere
+06:11:29       error: RuntimeError('input key: frontmost app is pid 2556, not 19146: input stopped')
+06:11:33    INVALID: error: RuntimeError('input key: frontmost app is pid 2556, not 19146: input stopped')
+06:11:43 -> tabs r1 safari
+06:11:47       Safari launched: 60 s settle before the private window
+06:22:14    VALID
+06:22:24 -> tabs r1 chrome
+06:23:24       error: RuntimeError('input key: frontmost app is pid 2556, not 19771: input stopped')
+06:23:29    INVALID: error: RuntimeError('input key: frontmost app is pid 2556, not 19771: input stopped')
+06:23:39 -> tabs r1 ardia
+06:24:39       error: RuntimeError('input key: frontmost app is pid 2556, not 19934: input stopped')
+06:24:43    INVALID: error: RuntimeError('input key: frontmost app is pid 2556, not 19934: input stopped')
+06:24:53 -> tabs r1 dia
+06:25:53       error: RuntimeError('input key: frontmost app is pid 2556, not 20019: input stopped')
+06:25:58    INVALID: error: RuntimeError('input key: frontmost app is pid 2556, not 20019: input stopped')
+06:26:08 released /tmp/aere-bench/QUIET
+# Real-world benchmark summary
+
+Every browser as shipped (its own blocking on). Safari runs in a private window (no extensions; memory-only caches and Advanced Fingerprinting Protection apply there). Loads count only with the recording clock checked (|syncLagMs| <= 100).
+
+Idle Mac power: 1.375 W
+
+## Cold start (ms, median and range; lower is better)
+
+| Browser | Cold start |
+| --- | --- |
+| Aere | 403.5 (388–419) |
+| Safari | 932.5 (902–963) |
+| Chrome | 550.5 (462–639) |
+| Ardia | 496 (355–637) |
+| Dia | 844 (786–902) |
+
+## Page loads, first visit: Speed Index (ms, median over sites and rounds; lower is better)
+
+| Site | Aere | Safari | Chrome | Ardia | Dia |
+| --- | --- | --- | --- | --- | --- |
+| wikipedia | 1177 | 1250 | 1227 | 1076 | n/a |
+| cnn | n/a | 3299 | n/a | 1195 | 1306 |
+| theverge | 387 | 518 | 389 | 500 | n/a |
+| google | 517 | 529 | 387 | 504 | 389 |
+| amazon | 2019 | 3474 | 2618 | 2116 | 1388 |
+| reddit | n/a | 520 | 557 | 515 | 560 |
+| youtube | 1059 | 1125 | n/a | 1075 | n/a |
+| maps | n/a | 1468 | 1175 | 1190 | 1088 |
+| github | 830 | 961 | 909 | 1409 | 794 |
+| airbnb | 1334 | 1603 | 937 | 1296 | n/a |
+| all sites | 1059 (387–2019) | 1187.5 (518–3474) | 923 (387–2618) | 1133 (500–2116) | 941 (389–1388) |
+
+## Page loads, repeat visit: Speed Index (ms, median over sites and rounds; lower is better)
+
+| Site | Aere | Safari | Chrome | Ardia | Dia |
+| --- | --- | --- | --- | --- | --- |
+| wikipedia | n/a | 972 | 881 | 1047 | n/a |
+| cnn | 1562 | 2370 | 1160 | 1137 | 1038 |
+| theverge | 216 | 399 | 218 | 235 | 154 |
+| google | 261 | 229 | n/a | 741 | 737 |
+| amazon | 1519 | 2993 | 1346 | 1593 | 1278 |
+| reddit | 362 | n/a | 362 | 474 | 484 |
+| youtube | 505 | n/a | 587 | 571 | 370 |
+| maps | 1042 | 1099 | 1044 | 1070 | 997 |
+| github | 224 | 249 | 178 | 276 | n/a |
+| airbnb | 1000 | 1336 | 1005 | 1084 | 875 |
+| all sites | 505 (216–1562) | 1035.5 (229–2993) | 881 (178–1346) | 894 (235–1593) | 806 (154–1278) |
+
+## Workflows (median and range)
+
+| What | Browser | CPU s | Energy J | Power above idle W | Peak memory MB | Wakeups/s |
+| --- | --- | --- | --- | --- | --- | --- |
+| maps | Aere | 31.25 | 43.79 | 1.52 | 1366 | 270.4 |
+| maps | Safari | 42.06 | 124.55 | 3.2 | 1652 | 258.4 |
+| maps | Chrome | 32.12 | 30.6 | 1.25 | 1361 | 290.4 |
+| maps | Ardia | 35.96 | 40.95 | 1.75 | 1871 | 279.4 |
+| maps | Dia | 33.76 | 29.95 | 1.45 | 1442 | 285.1 |
+| news | Aere | 12.44 | 20.12 | 0.4 | 821 | 238.8 |
+| news | Safari | 35.33 | 56.4 | 1.31 | 1903 | 420.8 |
+| news | Chrome | 47.33 | 53.95 | 1.44 | 1710 | 501.7 |
+| news | Ardia | 18.47 | 25.47 | 0.74 | 1146 | 236.3 |
+| news | Dia | 14.99 | 19.23 | 0.45 | 1251 | 238.7 |
+| reading | Aere | 7.01 | 5.93 | 0.09 | 546 | 159.4 |
+| reading | Safari | 8.3 | 8.15 | 0.15 | 694 | 181.6 |
+| reading | Chrome | 12.78 | 8.81 | 0.18 | 642 | 245.9 |
+| reading | Ardia | 12.55 | 14.24 | 0.37 | 1071 | 235.8 |
+| reading | Dia | 12.57 | 13.22 | 0.26 | 794 | 260.6 |
+| shopping | Aere | 27.4 | 34.48 | 0.9 | 957 | 417.1 |
+| shopping | Safari | 28.51 | 42.59 | 1.06 | 1037 | 376.2 |
+| shopping | Chrome | 32.36 | 29.8 | 0.83 | 1206 | 428.2 |
+| shopping | Ardia | 22.59 | 27.73 | 0.82 | 1188 | 271.8 |
+| shopping | Dia | 4.71 | 6.25 | 0.12 | 576 | 94.1 |
+
+## Video playback (median and range)
+
+| What | Browser | CPU s | Energy J | Power above idle W | Peak memory MB | Wakeups/s |
+| --- | --- | --- | --- | --- | --- | --- |
+| video | Aere | 0.52 | 0.04 | -0.29 | 418 | 32.4 |
+| video | Safari | 1.31 | 0.09 | -0.29 | 504 | 55.8 |
+| video | Chrome | 2.3 | 3.06 | -0.27 | 389 | 96.8 |
+| video | Ardia | 1.33 | 0.16 | -0.29 | 440 | 93.8 |
+| video | Dia | 3.51 | 2.58 | -0.26 | 610 | 109.2 |
+
+## 30 tabs, idle (median and range)
+
+| What | Browser | CPU s | Energy J | Power above idle W | Peak memory MB | Wakeups/s |
+| --- | --- | --- | --- | --- | --- | --- |
+| tabs | Safari | 48.36 | 4.64 | 0 | 9746 | 352 |
+
+## Runs not fully valid
+
+- loads r1 aere : PARTIAL: wikipedia repeat: recording clock off by 106 ms; cnn first: recording clock off by 101 ms; reddit first: recording clock off by 106 ms; maps first: recording clock off by 103 ms
+- loads r1 safari : PARTIAL: reddit repeat: recording clock off by 102 ms; youtube repeat: recording clock off by 104 ms
+- loads r1 chrome : PARTIAL: cnn first: recording clock off by 108 ms; google repeat: recording clock off by 112 ms; youtube first: recording clock off by 111 ms
+- loads r1 dia : PARTIAL: wikipedia first: recording clock off by 101 ms; wikipedia repeat: recording clock off by 105 ms; theverge first: recording clock off by 101 ms; youtube first: recording clock off by 103 ms; github repeat: recording clock off by 102 ms; airbnb first: recording clock off by 103 ms
+- tabs r1 aere : INVALID: error: RuntimeError('input key: frontmost app is pid 2556, not 19146: input stopped')
+- tabs r1 chrome : INVALID: error: RuntimeError('input key: frontmost app is pid 2556, not 19771: input stopped')
+- tabs r1 ardia : INVALID: error: RuntimeError('input key: frontmost app is pid 2556, not 19934: input stopped')
+- tabs r1 dia : INVALID: error: RuntimeError('input key: frontmost app is pid 2556, not 20019: input stopped')

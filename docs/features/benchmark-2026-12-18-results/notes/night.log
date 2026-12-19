@@ -1,0 +1,45 @@
+02:32:21 browserbench start
+02:39:08 night.sh killed (SIGKILL, no restore) after Zen's Gatekeeper prompt; browserbench stopped; restarting as night2.sh
+02:39:08 browserbench start (night2, browsers aere,safari,chrome,ardia,dia)
+03:40:28 browserbench rc=0
+03:40:28 candidate coldstart:2,loads:1,workflows:1,video:1,tabs:1 video 360: 200 min (+3 baseline) vs budget 250
+03:40:28 realworld start: plan coldstart:2,loads:1,workflows:1,video:1,tabs:1 video 360 budget 250
+06:26:08 realworld rc=0
+restored Application Support/Aere Browser
+restored WebKit/com.sanskarthapa.Aere-Browser
+restored Caches/com.sanskarthapa.Aere-Browser
+restored HTTPStorages/com.sanskarthapa.Aere-Browser
+owner data restored. The benchmark's own leftovers (if any) are in /Users/sanskarthapa/aere-bench-stash/20261218-012754/leftovers; delete /Users/sanskarthapa/aere-bench-stash/20261218-012754 when done.
+no stash active
+published Aere is not running
+06:26:09 restore done
+06:32:36 retry: tabs for aere,chrome,ardia,dia; stash first
+stashed Application Support/Aere Browser
+stashed WebKit/com.sanskarthapa.Aere-Browser
+stashed Caches/com.sanskarthapa.Aere-Browser
+stashed HTTPStorages/com.sanskarthapa.Aere-Browser
+stash active: /Users/sanskarthapa/aere-bench-stash/20261218-063236
+07:14:22 retry: realworld rc=0
+restored Application Support/Aere Browser
+restored WebKit/com.sanskarthapa.Aere-Browser
+restored Caches/com.sanskarthapa.Aere-Browser
+restored HTTPStorages/com.sanskarthapa.Aere-Browser
+owner data restored. The benchmark's own leftovers (if any) are in /Users/sanskarthapa/aere-bench-stash/20261218-063236/leftovers; delete /Users/sanskarthapa/aere-bench-stash/20261218-063236 when done.
+no stash active
+published Aere is not running
+07:14:23 retry: restore done
+07:15:37 video retry: stash first (video 240 s)
+stashed Application Support/Aere Browser
+stashed WebKit/com.sanskarthapa.Aere-Browser
+stashed Caches/com.sanskarthapa.Aere-Browser
+stashed HTTPStorages/com.sanskarthapa.Aere-Browser
+stash active: /Users/sanskarthapa/aere-bench-stash/20261218-071537
+07:43:51 video retry: realworld rc=0
+restored Application Support/Aere Browser
+restored WebKit/com.sanskarthapa.Aere-Browser
+restored Caches/com.sanskarthapa.Aere-Browser
+restored HTTPStorages/com.sanskarthapa.Aere-Browser
+owner data restored. The benchmark's own leftovers (if any) are in /Users/sanskarthapa/aere-bench-stash/20261218-071537/leftovers; delete /Users/sanskarthapa/aere-bench-stash/20261218-071537 when done.
+no stash active
+published Aere is not running
+07:43:51 video retry: restore done

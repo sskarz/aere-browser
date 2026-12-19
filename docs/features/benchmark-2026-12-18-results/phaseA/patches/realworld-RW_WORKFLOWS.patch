@@ -1,0 +1,13 @@
+diff --git a/tools/bench/realworld.py b/tools/bench/realworld.py
+index 6afa37c9..20dcecd3 100755
+--- a/tools/bench/realworld.py
++++ b/tools/bench/realworld.py
+@@ -926,7 +926,7 @@ class RealWorld(bb.Session):
+                 if name == order[0]:
+                     log(f"== {suite} round {rnd}: {', '.join(order)}")
+                 if suite == "workflows":
+-                    for wf in WORKFLOWS:
++                    for wf in [w for w in (os.environ.get('RW_WORKFLOWS') or ','.join(WORKFLOWS)).split(',') if w in WORKFLOWS]:
+                         log(f"-> {suite} r{rnd} {name} {wf}")
+                         self.run_rw(suite, rnd, name, order, {"workflow": wf})
+                 else:
