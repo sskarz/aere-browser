@@ -18,8 +18,9 @@ const RULES = [
   // Links first: an address can hold an email, a token or a path.
   [/\b[a-z][a-z0-9+.-]{1,15}:\/\/[^\s"'<>()\]]+/gi, '<link>'],
   [/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '<email>'],
-  // A path in a home folder, on another disk or in a temp folder: the whole path, to the end of the line or quote.
-  [/(?:\/(?:Users|home|Volumes)\/|\/(?:private\/)?var\/folders\/)[^"'\n<>]*/g, '<path>'],
+  // A path in a home folder, on another disk or in a temp folder: the whole path (names can hold spaces), up to a quote,
+  // a bracket, the line's end or a ", ", "; " or ". " that ends the phrase.
+  [/(?:\/(?:Users|home|Volumes)\/|\/(?:private\/)?var\/folders\/)[^"'\n<>]*?(?=[,;.]\s|[.,;]?$|["'\n<>()[\]])/g, '<path>'],
   // Well-known secret shapes.
   [/\b(sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})/g, '<secret>'],
   [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<id>'],

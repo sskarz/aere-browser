@@ -149,8 +149,9 @@ final class BugReportCenter {
     }
 
     func report(for crash: CrashSummary) -> BugReport {
+        // No "open now" counts: they would describe this launch, not the one that crashed.
         BugReportBuilder.crash(crash, app: BugReportDiagnostics.app, system: BugReportDiagnostics.system,
-                               state: BugReportDiagnostics.state(), scrubber: scrubber)
+                               state: [:], scrubber: scrubber)
     }
 
     // MARK: Exceptions

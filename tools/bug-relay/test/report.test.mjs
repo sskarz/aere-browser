@@ -10,6 +10,8 @@ test('scrub removes personal data the app might have missed', () => {
     ['opened https://bank.example/account?id=42 then', 'opened <link> then'],
     ['at /Users/jane/Library/Caches/x', 'at <path>'],
     ['/Volumes/Jane Disk/Tax Return 2026.pdf', '<path>'],
+    ['file /Users/jane/Desktop/notes.txt, then it closed', 'file <path>, then it closed'],
+    ['see /Users/jane/a b.txt. Then more', 'see <path>. Then more'],
     ["open '/var/folders/ab/cd/T/x.txt' failed", "open '<path>' failed"],
     ['loading www.mybank.com failed', 'loading <host> failed'],
     ['mail.my-clinic.org.uk was slow', '<host> was slow'],

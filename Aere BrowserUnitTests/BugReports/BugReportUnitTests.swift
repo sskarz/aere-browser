@@ -28,6 +28,8 @@ final class BugReportUnitTests: AereUnitTestCase {
             ("opened https://bank.example/account?id=42 then", "opened <link> then"),
             ("at /Users/jane/Library/Caches/x", "at <path>"),
             ("/Volumes/Jane Disk/Tax Return 2026.pdf", "<path>"),
+            ("file /Users/jane/Desktop/notes.txt, then it closed", "file <path>, then it closed"),
+            ("see /Users/jane/a b.txt. Then more", "see <path>. Then more"),
             ("open '/var/folders/ab/cd/T/x.txt' failed", "open '<path>' failed"),
             ("loading www.mybank.com failed", "loading <host> failed"),
             ("mail.my-clinic.org.uk was slow", "<host> was slow"),
@@ -115,6 +117,12 @@ final class BugReportUnitTests: AereUnitTestCase {
         XCTAssertNil(CrashReportReader.parse(F.ips(header: F.header(bundleID: "com.other.app")), file: folder, bundleID: F.bundleID))
         XCTAssertNil(CrashReportReader.parse(Data("not json\n{".utf8), file: folder, bundleID: F.bundleID))
         XCTAssertNil(CrashReportReader.parse(Data(), file: folder, bundleID: F.bundleID))
+    }
+
+    func testADebugBuildsDylibCountsAsAeresOwnCode() {
+        XCTAssertTrue(CrashReportReader.isOwn("3  Aere Browser Dev.debug.dylib  Foo.bar() + 12", processName: "Aere Browser Dev"))
+        XCTAssertTrue(CrashReportReader.isOwn("3  Aere Browser  Foo.bar() + 12", processName: "Aere Browser"))
+        XCTAssertFalse(CrashReportReader.isOwn("3  AppKit  -[NSApplication run] + 12", processName: "Aere Browser"))
     }
 
     func testNewestCrashIsTheLatestOfThisProcessSinceTheSessionStarted() throws {

@@ -122,7 +122,8 @@ nonisolated enum CrashReportReader {
 
     /// A frame in Aere's own code: the app's binary or its AereAgentKit framework.
     static func isOwn(_ frame: String, processName: String) -> Bool {
-        frame.contains("  \(processName)  ") || frame.contains("  AereAgentKit  ")
+        // A Debug build's code is in "<name>.debug.dylib".
+        frame.contains("  \(processName)  ") || frame.contains("  \(processName).debug.dylib  ") || frame.contains("  AereAgentKit  ")
     }
 
     private static func parseDate(_ text: String) -> Date? {
