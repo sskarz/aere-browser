@@ -128,10 +128,10 @@ final class ScribbleCodeBox: ScribbleDrawnView, NSTextFieldDelegate {
     let field = NSTextField(string: "")
     var onChange: (() -> Void)?
 
-    init(identifier: String, placeholder: String) {
+    /// `font`: monospaced code by default; (Report Bug) a body font for prose.
+    init(identifier: String, placeholder: String, font: NSFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)) {
         super.init(frame: .zero)
-        ScribbleLabels.makePlain(field, font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), multiline: true,
-                                 placeholder: placeholder)
+        ScribbleLabels.makePlain(field, font: font, multiline: true, placeholder: placeholder)
         field.delegate = self
         ScribbleLabels.identify(field, identifier, label: placeholder)
         addSubview(field)

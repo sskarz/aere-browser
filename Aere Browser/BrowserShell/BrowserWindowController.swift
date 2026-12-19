@@ -2006,7 +2006,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (M12b) Incognito windows offer only the page commands (they save files but record nothing). (M13a) And
         // the window commands (mute, pinned URL, layout), which record no browsing.
         let all = isIncognito ? AppCommand.pageCommands + AppCommand.windowCommands + AppCommand.pageToolCommands
-            + [.checkForUpdates, .showLibrary, .showDownloads]
+            + [.checkForUpdates, .reportBug, .showLibrary, .showDownloads]
             : AppCommand.allCases.filter { $0 != .makeLiveFolder || discoveredFeedURL != nil }
         // (Easel canvas round) An Easel or a Note has no page: the commands about the page in front aren't offered.
         let offered = (hasNoPageSelected ? all.filter { !AppCommand.selectedPageCommands.contains($0) } : all)
@@ -2120,6 +2120,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .captureToClipboard: captureRegion(to: .clipboard)
         case .captureToEasel: captureRegion(to: .easel)
         case .checkForUpdates: AereAppController.shared.updater.checkForUpdates()
+        case .reportBug:
+            commandBar.dismiss()
+            BugReportCenter.shared.presentManual(in: self)
         case .previewUpdateCard: if AereBuildIdentity.current.isDev { AereUpdateCenter.shared.startPreview() }
         case .newLiveFolder, .makeLiveFolder, .refreshLiveFolders, .markLiveFoldersRead: runLiveFolderCommand(command)
         case .newGitHubLiveFolder: Self.showNewGitHubLiveFolder(in: self)

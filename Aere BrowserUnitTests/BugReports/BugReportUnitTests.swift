@@ -1,0 +1,232 @@
+@testable import Aere_Browser
+import Foundation
+import XCTest
+
+/// Report Bug: what leaves the Mac. Bug class: a report that carries personal data (an address, a name, a token, a path),
+/// one that loses where Aere failed, one crash offered as several issues, or a report the relay refuses.
+final class BugReportUnitTests: AereUnitTestCase {
+    private typealias F = BugReportFixtures
+    private var folder: URL!
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("bug-reports-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: folder)
+        try super.tearDownWithError()
+    }
+
+    // MARK: Cleaning
+
+    /// The same cases as the relay's own test (tools/bug-relay/test/report.test.mjs): the two must agree.
+    func testScrubberTakesOutPersonalData() {
+        let cases = [
+            ("mail me at jane.doe@example.com", "mail me at <email>"),
+            ("opened https://bank.example/account?id=42 then", "opened <link> then"),
+            ("at /Users/jane/Library/Caches/x", "at ~/Library/Caches/x"),
+            ("/Volumes/Jane Disk/a", "/Volumes/<volume> Disk/a"),
+            ("key sk-ant-api03-abcdefghijklmnop", "key <secret>"),
+            ("token ghp_abcdefghijklmnopqrstuvwxyz0123", "token <secret>"),
+            ("id 6F9619FF-8B86-D011-B42D-00CF4FC964FF here", "id <id> here"),
+            ("server 192.168.1.20 down", "server <ip> down"),
+            ("on Janes-MacBook-Pro.local now", "on <host> now"),
+            ("call +1 415 555 0100 now", "call <phone> now"),
+            ("hash 0123456789abcdef0123456789abcdef01", "hash <secret>"),
+        ]
+        let plain = BugReportScrubber(ownNames: [])
+        for (input, expected) in cases { XCTAssertEqual(plain.scrub(input), expected, input) }
+    }
+
+    func testScrubberTakesOutThisMacsNamesAsWholeWords() {
+        XCTAssertEqual(F.scrubber.scrub("Jane Appleseed's tabs, jane said"), "<name>'s tabs, <name> said")
+        XCTAssertEqual(F.scrubber.scrub("janet and janeway stay"), "janet and janeway stay")
+        XCTAssertEqual(F.scrubber.scrub("/Users/jane/Desktop"), "~/Desktop")
+        XCTAssertEqual(BugReportScrubber(ownNames: ["al", " "]).ownNames, [], "Too short a name would eat words")
+    }
+
+    func testScrubberKeepsWhatAStackNeeds() {
+        let frames = [
+            "0  Aere Browser  BrowserWindowController.performSwitch(to:) + 120",
+            "1  libswiftCore.dylib  _assertionFailure(_:_:file:line:flags:) + 172",
+            "2  Aere Browser  $s12Aere_Browser24BrowserWindowControllerC13performSwitch2toy10Foundation4UUIDV_tF + 88",
+            "3  AppKit  -[NSApplication run] + 480",
+            "4  libc++  std::__1::basic_string<char>::append(char const*) + 12",
+            "5  Aere Browser  +0x1a2b3c",
+            "0x0000000104a8c120",
+        ]
+        for frame in frames { XCTAssertEqual(BugReportScrubber.forThisMac.scrub(frame), frame) }
+        XCTAssertEqual(F.scrubber.scrub(String(repeating: "word ", count: 100), limit: 20).count, 21)
+    }
+
+    // MARK: Crash reports
+
+    func testReadsASwiftCrashAndLeavesTheRestOnTheMac() throws {
+        let file = folder.appendingPathComponent("Aere Browser-2026-12-18-104108.ips")
+        let crash = try XCTUnwrap(CrashReportReader.parse(F.ips(), file: file, bundleID: F.bundleID))
+        XCTAssertEqual(crash.exceptionType, "EXC_BREAKPOINT")
+        XCTAssertEqual(crash.signal, "SIGTRAP")
+        XCTAssertEqual(crash.thread, "main")
+        XCTAssertEqual(crash.appBuild, "991")
+        XCTAssertEqual(crash.incident, "8F1C2A3B-0000-4000-8000-00000000AAAA")
+        XCTAssertEqual(crash.frames, [
+            "0  libswiftCore.dylib  _assertionFailure(_:_:file:line:flags:) + 172",
+            "1  Aere Browser  BrowserWindowController.performSwitch(to:) + 120",
+            "2  Aere Browser  BrowserWindowController.switchToSpace(_:animated:) + 88",
+            "3  AppKit  -[NSApplication run] + 480",
+        ])
+        XCTAssertEqual(crash.ownFrames.count, 2)
+        XCTAssertTrue(crash.messages.contains { $0.contains("Fatal error: Unexpectedly found nil") })
+
+        let report = BugReportBuilder.crash(crash, app: F.app, system: F.system, state: F.state, scrubber: F.scrubber)
+        XCTAssertEqual(report.kind, .crash)
+        XCTAssertEqual(report.summary, "EXC_BREAKPOINT in BrowserWindowController.performSwitch(to:)")
+        XCTAssertEqual(report.app.build, "991", "The build that crashed, not the one running now")
+        let json = String(decoding: try report.encodedForSending(scrubber: F.scrubber), as: UTF8.self)
+        for secret in ["jane", "C0FFEE00", "11111111-2222", "4242", "5b1e3d0c", "Users", "x\":[", "crashReporterKey", "8F1C2A3B"] {
+            XCTAssertFalse(json.contains(secret), "\(secret) stays on the Mac: \(json)")
+        }
+    }
+
+    func testReadsAnUncaughtExceptionFromAStrippedBuildAndCleansItsReason() throws {
+        let crash = try XCTUnwrap(CrashReportReader.parse(F.ips(body: F.exceptionCrashBody), file: folder, bundleID: F.bundleID))
+        XCTAssertEqual(crash.exceptionType, "EXC_CRASH")
+        XCTAssertEqual(crash.exceptionFrames, ["0  CoreFoundation  __exceptionPreprocess + 176", "1  Aere Browser  +0x1a2b3c",
+                                               "2  Aere Browser  +0x1a2ebc"])
+        XCTAssertEqual(crash.ownFrames, ["1  Aere Browser  +0x1a2b3c", "2  Aere Browser  +0x1a2ebc"], "Where it was thrown wins")
+        let report = BugReportBuilder.crash(crash, app: F.app, system: F.system, state: F.state, scrubber: F.scrubber)
+        XCTAssertTrue(report.summary.hasPrefix("EXC_CRASH: *** Terminating app due to uncaught exception 'NSRangeException'"), report.summary)
+        let reason = try XCTUnwrap(report.problem?.messages.first)
+        XCTAssertTrue(reason.contains("<email> at <link>"), reason)
+        XCTAssertFalse(reason.contains("bank.example"))
+    }
+
+    func testOnlyCrashesOfThisAppAreRead() {
+        XCTAssertNil(CrashReportReader.parse(F.ips(header: F.header(bugType: "288")), file: folder, bundleID: F.bundleID), "A hang")
+        XCTAssertNil(CrashReportReader.parse(F.ips(header: F.header(bundleID: "com.other.app")), file: folder, bundleID: F.bundleID))
+        XCTAssertNil(CrashReportReader.parse(Data("not json\n{".utf8), file: folder, bundleID: F.bundleID))
+        XCTAssertNil(CrashReportReader.parse(Data(), file: folder, bundleID: F.bundleID))
+    }
+
+    func testNewestCrashIsTheLatestOfThisProcessSinceTheSessionStarted() throws {
+        let now = Date()
+        func write(_ name: String, incident: String, age: TimeInterval, appName: String = "Aere Browser") throws {
+            let url = folder.appendingPathComponent(name)
+            try F.ips(header: F.header(name: appName, incident: incident)).write(to: url)
+            try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-age)], ofItemAtPath: url.path)
+        }
+        try write("Aere Browser-old.ips", incident: "old", age: 3600)
+        try write("Aere Browser-new.ips", incident: "new", age: 10)
+        try write("Aere Browser-newer.ips", incident: "newer", age: 5)
+        try write("Aere Browser Dev-x.ips", incident: "dev", age: 1, appName: "Aere Browser Dev")
+        try Data("junk".utf8).write(to: folder.appendingPathComponent("Aere Browser-junk.ips"))
+        try F.ips().write(to: folder.appendingPathComponent("Aere Browser-x.crash"))
+        let found = CrashReportReader.newestCrash(in: folder, processName: "Aere Browser", bundleID: F.bundleID, since: now.addingTimeInterval(-60))
+        XCTAssertEqual(found?.incident, "newer")
+        XCTAssertNil(CrashReportReader.newestCrash(in: folder, processName: "Aere Browser", bundleID: F.bundleID, since: now.addingTimeInterval(60)))
+        XCTAssertNil(CrashReportReader.newestCrash(in: folder.appendingPathComponent("none"), processName: "Aere Browser",
+                                                   bundleID: F.bundleID, since: .distantPast))
+    }
+
+    // MARK: Reports
+
+    func testTheSameFailureHasTheSameFingerprintAndAnotherPlaceAnother() {
+        let a = BugReportBuilder.fingerprint(type: "EXC_BAD_ACCESS", frames: ["1  Aere Browser  Foo.bar() + 12", "2  Aere Browser  Foo.baz() + 4"])
+        let b = BugReportBuilder.fingerprint(type: "EXC_BAD_ACCESS", frames: ["4  Aere Browser  Foo.bar() + 99", "5  Aere Browser  Foo.baz() + 8"])
+        let c = BugReportBuilder.fingerprint(type: "EXC_BAD_ACCESS", frames: ["1  Aere Browser  Foo.qux() + 12", "2  Aere Browser  Foo.baz() + 4"])
+        let d = BugReportBuilder.fingerprint(type: "EXC_BREAKPOINT", frames: ["1  Aere Browser  Foo.bar() + 12", "2  Aere Browser  Foo.baz() + 4"])
+        XCTAssertEqual(a, b, "Indexes and offsets inside a symbol don't count")
+        XCTAssertNotEqual(a, c)
+        XCTAssertNotEqual(a, d)
+        XCTAssertNotNil(a.range(of: "^[0-9a-f]{16}$", options: .regularExpression))
+    }
+
+    func testCallStackSymbolLinesReadLikeCrashFrames() {
+        XCTAssertEqual(BugReportBuilder.normalizedSymbolLine("3   Aere Browser                      0x0000000104a8c120 $s12Aere_Browser3FooC3baryyF + 120"),
+                       "3  Aere Browser  $s12Aere_Browser3FooC3baryyF + 120")
+        XCTAssertEqual(BugReportBuilder.normalizedSymbolLine("4   Aere Browser                      0x0000000104a8c120 Aere Browser + 1234"),
+                       "4  Aere Browser  +0x4d2")
+        XCTAssertEqual(BugReportBuilder.normalizedSymbolLine("0   CoreFoundation                      0x000000018f2b8a40 __exceptionPreprocess + 176"),
+                       "0  CoreFoundation  __exceptionPreprocess + 176")
+        XCTAssertEqual(BugReportBuilder.normalizedSymbolLine("odd"), "odd")
+    }
+
+    func testAnExceptionReportNamesWhereItFailed() {
+        let stack = ["0   CoreFoundation                      0x000000018f2b8a40 __exceptionPreprocess + 176",
+                     "1   Aere Browser                        0x0000000104a8c120 $s12Aere_Browser3FooC3baryyF + 120",
+                     "2   AppKit                              0x0000000190000000 -[NSApplication sendEvent:] + 40"]
+        let report = BugReportBuilder.exception(name: "NSRangeException", reason: "index 5 for /Users/jane/x", stack: stack,
+                                                processName: "Aere Browser", app: F.app, system: F.system, state: F.state, scrubber: F.scrubber)
+        XCTAssertEqual(report.kind, .problem)
+        XCTAssertEqual(report.summary, "NSRangeException in $s12Aere_Browser3FooC3baryyF")
+        XCTAssertEqual(report.problem?.reason, "index 5 for ~/x")
+        XCTAssertEqual(report.problem?.frames.count, 3)
+    }
+
+    /// The card's "What's sent" shows every line that goes, and the JSON has exactly the relay's keys.
+    func testWhatIsShownIsWhatIsSent() throws {
+        let crash = try XCTUnwrap(CrashReportReader.parse(F.ips(), file: folder, bundleID: F.bundleID))
+        var report = BugReportBuilder.crash(crash, app: F.app, system: F.system, state: F.state, scrubber: F.scrubber)
+        report.description = "  I was switching Spaces, mail jane@example.com  "
+        let shown = report.shownLines.joined(separator: "\n")
+        for frame in report.problem?.frames ?? [] { XCTAssertTrue(shown.contains(frame), frame) }
+        for message in report.problem?.messages ?? [] { XCTAssertTrue(shown.contains(message), message) }
+        for (key, value) in report.state { XCTAssertTrue(shown.contains("\(key) \(value.shown)"), key) }
+        XCTAssertTrue(shown.contains("Mac14,3") && shown.contains("27.2 (27C55)") && shown.contains("1.0.0 (991)"))
+
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: report.encodedForSending(scrubber: F.scrubber)) as? [String: Any])
+        XCTAssertEqual(Set(object.keys), ["schema", "kind", "fingerprint", "summary", "description", "app", "system", "state", "problem"])
+        XCTAssertEqual(object["schema"] as? Int, 1)
+        XCTAssertEqual(object["kind"] as? String, "crash")
+        XCTAssertEqual(object["description"] as? String, "  I was switching Spaces, mail <email>  ")
+        let state = try XCTUnwrap(object["state"] as? [String: Any])
+        XCTAssertEqual(state["tabs"] as? Int, 12)
+        XCTAssertEqual(state["reduceMotion"] as? Bool, false)
+        XCTAssertEqual(state["tabSleep"] as? String, "normally")
+
+        report.description = "   "
+        let blank = try XCTUnwrap(JSONSerialization.jsonObject(with: report.encodedForSending(scrubber: F.scrubber)) as? [String: Any])
+        XCTAssertNil(blank["description"], "Nothing written: no description")
+        XCTAssertEqual(try JSONDecoder().decode(BugReport.self, from: report.encodedForSending(scrubber: F.scrubber)).state, report.state)
+    }
+
+    func testOpenOnGitHubFillsInTheNewIssuePage() throws {
+        var report = BugReportBuilder.manual(app: F.app, system: F.system, state: F.state)
+        report.description = "Tabs vanish + come back"
+        let url = try XCTUnwrap(BugReportSender.newIssueURL(title: report.issueTitle, body: report.issueMarkdown(scrubber: F.scrubber)))
+        XCTAssertEqual(url.host(), "github.com")
+        XCTAssertEqual(url.path(), "/sskarz/aere-browser/issues/new")
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(items.first { $0.name == "title" }?.value, "[Report] Reported from Aere")
+        XCTAssertTrue(items.first { $0.name == "body" }?.value?.contains("Tabs vanish + come back") == true)
+        XCTAssertFalse(url.absoluteString.contains("+come"), "A + stays a plus, not a space")
+        let long = BugReportSender.newIssueURL(title: "t", body: String(repeating: "x", count: 50_000))
+        XCTAssertLessThan(long?.absoluteString.count ?? .max, 8_000, "Under GitHub's address limit")
+    }
+
+    // MARK: The running note
+
+    func testTheRunningNoteTellsTheNextLaunchThatAereDidNotQuitCleanly() throws {
+        let note = folder.appendingPathComponent("Bug Reports/running.json")
+        let first = BugReportCenter()
+        first.sessionDidOpen(storageRoot: folder, lookForCrash: false)
+        XCTAssertNil(first.uncleanSessionStart, "A first launch")
+        let started = try XCTUnwrap(BugReportCenter.readNote(note))
+        XCTAssertLessThan(abs(started.timeIntervalSinceNow), 5)
+
+        // The app "crashed": the note stayed.
+        let second = BugReportCenter()
+        second.sessionDidOpen(storageRoot: folder, lookForCrash: false)
+        XCTAssertEqual(second.uncleanSessionStart.map { Int($0.timeIntervalSince1970) }, Int(started.timeIntervalSince1970))
+        second.sessionWillClose()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: note.path))
+
+        let third = BugReportCenter()
+        third.sessionDidOpen(storageRoot: folder, lookForCrash: false)
+        XCTAssertNil(third.uncleanSessionStart, "The last one quit cleanly")
+        third.sessionWillClose()
+        XCTAssertTrue(ExceptionReporting.isInstalled)
+    }
+}

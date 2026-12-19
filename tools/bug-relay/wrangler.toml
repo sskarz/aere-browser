@@ -1,0 +1,31 @@
+# Aere bug relay: Cloudflare Worker that files bug reports from inside Aere as GitHub issues (README.md).
+name = "aere-bug-relay"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+# Where issues go. The App (or token) must be allowed to write issues there.
+GITHUB_REPO = "sskarz/aere-browser"
+# Secrets, set with `npx wrangler secret put <NAME>` (never in this file):
+#   GITHUB_APP_ID            the GitHub App's id (number on its settings page)
+#   GITHUB_APP_PRIVATE_KEY   its private key, converted to PKCS#8 (README)
+#   GITHUB_TOKEN             instead of the App: a fine-grained token with Issues: Read and write on GITHUB_REPO only
+
+# Per sender (by IP): 3 reports a minute.
+[[ratelimits]]
+name = "PER_SENDER"
+namespace_id = "31001"
+
+  [ratelimits.simple]
+  limit = 3
+  period = 60
+
+# Everyone together: 30 reports a minute.
+[[ratelimits]]
+name = "EVERYONE"
+namespace_id = "31002"
+
+  [ratelimits.simple]
+  limit = 30
+  period = 60

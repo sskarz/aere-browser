@@ -22,6 +22,7 @@ enum SystemServices {
         intentsWorkspaceDidOpen(app, arguments: arguments)
         backupsWorkspaceDidOpen(app, arguments: arguments)
         spaceSuggestWorkspaceDidOpen(app, arguments: arguments)
+        bugReportsWorkspaceDidOpen(app, arguments: arguments)
     }
 
     /// The app quits or a test session ends; the store is still open.
@@ -29,6 +30,7 @@ enum SystemServices {
         intentsWillClose(app)
         backupsWillClose(app)
         spaceSuggestWillClose(app)
+        bugReportsWillClose(app)
     }
 
     /// A user activity handed to the app (a Spotlight result). Returns true when it was handled.

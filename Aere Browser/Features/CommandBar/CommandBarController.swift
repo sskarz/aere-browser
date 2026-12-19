@@ -453,6 +453,8 @@ enum AppCommand: String, CaseIterable, Equatable {
     case summarisePage
     /// Release updates (Sparkle); disabled while the updater is inert.
     case checkForUpdates
+    /// (Report Bug 2026-12-19) The person's own bug report (Help ▸ Report a Bug…).
+    case reportBug
     /// (2026-12-10) Dev builds only: plays the update card with a pretend update.
     case previewUpdateCard
     /// (M14) Live Folders: a pinned folder filled from an RSS / Atom feed.
@@ -557,7 +559,7 @@ enum AppCommand: String, CaseIterable, Equatable {
     /// The commands the Tools menu lists (History and the page commands have their own menus).
     static var toolsMenuCommands: [AppCommand] {
         allCases.filter {
-            ![.showHistory, .clearBrowsingData, .checkForUpdates, .previewUpdateCard, .showLibrary, .tidyTabs, .addToDock, .lockPrivateWindows,
+            ![.showHistory, .clearBrowsingData, .checkForUpdates, .reportBug, .previewUpdateCard, .showLibrary, .tidyTabs, .addToDock, .lockPrivateWindows,
               .addToReadingList, .newProject, .newPrivateWindow, .goToSidebar].contains($0) && !pageCommands.contains($0) && !windowCommands.contains($0)
                 && !captureMenuCommands.contains($0) && !pageToolCommands.contains($0)
         }
@@ -621,6 +623,7 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .splitStacked: "Split Stacked"
         case .splitGrid: "Split Grid"
         case .checkForUpdates: "Check for Updates"
+        case .reportBug: "Report a Bug"
         case .previewUpdateCard: "Preview Update Card"
         case .newLiveFolder: "New Feed Folder"
         case .newGitHubLiveFolder: "New Feed Folder from GitHub"
@@ -717,6 +720,8 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .splitStacked: ["split stacked", "stacked split", "split vertically", "vertical split", "stack panes",
                              "split layout", "split rows"]
         case .checkForUpdates: ["check for updates", "updates", "update", "software update", "new version", "update aere"]
+        case .reportBug: ["report a bug", "report bug", "bug report", "file a bug", "report a problem", "send feedback",
+                          "aere crashed", "something went wrong"]
         case .previewUpdateCard: ["preview update card", "update card", "preview update"]
         case .newLiveFolder: ["new feed folder", "feed folder", "new live folder", "live folder", "rss", "atom", "feed", "subscribe", "rss feed"]
         case .newGitHubLiveFolder: ["new feed folder from github", "feed folder github", "github feed folder", "new live folder from github", "github", "pull requests", "prs", "live folder github", "github live folder"]
