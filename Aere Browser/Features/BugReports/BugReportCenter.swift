@@ -33,7 +33,9 @@ final class BugReportCenter {
 
     // Seams (tests point them elsewhere).
     var crashFolder = CrashReportReader.defaultFolder
-    var relayURL: URL? = BugReportSender.relayURL
+    /// Dev builds send nowhere unless a play-test passes `--bug-relay-url=` (their reports would be noise on the real
+    /// issue list); tests point it at their fixture relay.
+    var relayURL: URL? = AereBuildIdentity.current.isDev ? nil : BugReportSender.relayURL
     var urlSession: URLSession = BugReportSender.ephemeralSession
     var processName = ProcessInfo.processInfo.processName
     var bundleID = Bundle.main.bundleIdentifier ?? AereBuildIdentity.releaseBundleIdentifier
@@ -60,7 +62,7 @@ final class BugReportCenter {
     /// Tests: every seam back to the real one and nothing offered yet.
     func resetForTests() {
         crashFolder = CrashReportReader.defaultFolder
-        relayURL = BugReportSender.relayURL
+        relayURL = nil  // never the real relay from a test
         urlSession = BugReportSender.ephemeralSession
         processName = ProcessInfo.processInfo.processName
         bundleID = Bundle.main.bundleIdentifier ?? AereBuildIdentity.releaseBundleIdentifier
