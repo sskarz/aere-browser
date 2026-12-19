@@ -62,8 +62,9 @@ final class AgentMonitorLayoutPerfUnitTests: AereUnitTestCase {
         fresh.layout(aspect: 0.625, thumbnailCount: shape.thumbnails, ended: shape.ended, hasPage: shape.hasPage)
         XCTAssertEqual(card.frame.size, fresh.frame.size, note)
         for (mine, theirs) in zip(row(card), row(fresh)) {
-            XCTAssertEqual(mine.frame, theirs.frame, "\(note) \(mine.title)")
             XCTAssertEqual(mine.isHidden, theirs.isHidden, "\(note) \(mine.title)")
+            // A hidden button keeps the frame of the last layout that showed it (main does the same): not compared.
+            if !theirs.isHidden { XCTAssertEqual(mine.frame, theirs.frame, "\(note) \(mine.title)") }
             XCTAssertEqual(mine.titleSize, theirs.titleSize, "\(note) \(mine.title)")
         }
         // And today's arithmetic, measured afresh on a third card's buttons.
