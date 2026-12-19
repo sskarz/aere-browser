@@ -393,4 +393,26 @@ extension AgentPaneUnitTests {
         let items = AgentInkwell.items(usage, agent: "Antigravity", details: false, offersContextCommand: false)
         XCTAssertTrue(items.contains { $0.title == "Gemini Models" })
     }
+    /// (2026-12-19) Antigravity before 1.5.31 has no `/usage`: the menu says so and offers its own updater instead of
+    /// "doesn't report plan limits"; versions compare as numbers.
+    func testInkwellTooOldAntigravityOffersAnUpdate() {
+        XCTAssertEqual(AgentAntigravityRuntime.isOlder("1.5.29", than: "1.5.31"), true)
+        XCTAssertEqual(AgentAntigravityRuntime.isOlder("1.5.31", than: "1.5.31"), false)
+        XCTAssertEqual(AgentAntigravityRuntime.isOlder("1.6.0", than: "1.5.31"), false)
+        XCTAssertEqual(AgentAntigravityRuntime.isOlder("1.10.0", than: "1.9.9"), false)
+        XCTAssertEqual(AgentAntigravityRuntime.isOlder("2", than: "1.5.31"), false)
+        XCTAssertNil(AgentAntigravityRuntime.isOlder(nil, than: "1.5.31"))
+        XCTAssertNil(AgentAntigravityRuntime.isOlder("beta", than: "1.5.31"))
+        XCTAssertEqual(AgentAntigravityRuntime.isOlder(AgentAntigravityRuntime.version, than: AgentAntigravityRuntime.usageVersion), false,
+                       "Aere's own copy must be new enough to report plan limits")
+        let old = AgentInkwell.items(AgentChatUsage(), agent: "Antigravity", details: false, offersContextCommand: false, tooOldForLimits: "1.5.29")
+        XCTAssertTrue(old.contains { $0.title == "Antigravity 1.5.29 doesn't report plan limits. A newer one does." })
+        XCTAssertTrue(old.contains { $0.id == AgentInkwell.updateAgentID && $0.title == "Update Antigravity" })
+        XCTAssertFalse(old.contains { $0.title.contains("so none are shown") })
+        let unknown = AgentInkwell.items(AgentChatUsage(), agent: "Antigravity", details: false, offersContextCommand: false, tooOldForLimits: "")
+        XCTAssertTrue(unknown.contains { $0.title.hasPrefix("This version of Antigravity") })
+        let current = AgentInkwell.items(AgentChatUsage(), agent: "Antigravity", details: false, offersContextCommand: false)
+        XCTAssertFalse(current.contains { $0.id == AgentInkwell.updateAgentID })
+        XCTAssertTrue(current.contains { $0.title == "Antigravity doesn't report plan limits, so none are shown." })
+    }
 }

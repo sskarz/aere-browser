@@ -34,14 +34,50 @@ import os
 nonisolated enum AgentAntigravityRuntime {
     /// The program's name on PATH.
     static let programName = "agy"
-    /// The pinned build (ACP registry `antigravity-acp` 1.5.29, 2026-12-10).
-    static let version = "1.5.29"
-    private static let build = "1.5.29-4984632496750592"
+    /// The pinned build (ACP registry `antigravity-acp` 1.5.32, checked 2026-12-19: the registry's hashes match the
+    /// archives downloaded from Google's bucket). 1.5.31 and later answer `/usage`, which Inkwell reads plan limits from.
+    static let version = "1.5.32"
+    private static let build = "1.5.32-6473668667244544"
     /// Per architecture: the archive's folder and file in Google's bucket, and its SHA-256.
     private static let archives: [String: (path: String, sha256: String)] = [
-        "arm64": ("darwin-arm/cli_mac_arm64.tar.gz", "66fd36a9d337ab7328d1c5fc617724c2bc1e4cd42918c4cb59dcaa8e4c26e664"),
-        "x64": ("darwin-x64/cli_mac_x64.tar.gz", "3a7daf4897fca675e52cba96a81a94feb8f62d78812b22c27d80621f3acecf5d"),
+        "arm64": ("darwin-arm/cli_mac_arm64.tar.gz", "635d63a0ef40890a9f5ed2079278925e3de568ae543e777309ead23b33699c82"),
+        "x64": ("darwin-x64/cli_mac_x64.tar.gz", "788ffe1d0044d2b927a3764d51abbc60d2a03cb45882489d4f149dfd473db992"),
     ]
+    /// (Inkwell, 2026-12-19) The first `agy` that lists `/usage` over ACP: an older one can't show plan limits.
+    static let usageVersion = "1.5.31"
+
+    /// `version` is older than `minimum` (dotted numbers, "1.5.29" < "1.5.31" < "1.6.0"); nil when it can't be read.
+    static func isOlder(_ version: String?, than minimum: String) -> Bool? {
+        func parts(_ text: String) -> [Int]? {
+            let numbers = text.split(separator: ".").map { Int($0.prefix { $0.isNumber }) }
+            guard !numbers.isEmpty, !numbers.contains(nil) else { return nil }
+            return numbers.compactMap { $0 }
+        }
+        guard let version, let have = parts(version), let want = parts(minimum) else { return nil }
+        for index in 0..<max(have.count, want.count) {
+            let a = index < have.count ? have[index] : 0
+            let b = index < want.count ? want[index] : 0
+            if a != b { return a < b }
+        }
+        return false
+    }
+
+    /// (Inkwell) Brings the `agy` chats use up to date: Aere's own copy is downloaded afresh (the pinned build, verified as
+    /// above); the person's own copy runs its own updater, `agy update` (Google's, unchanged: the same as typing it in
+    /// Terminal). Throws a sentence for people.
+    static func update(_ program: AgentToolsProgram) async throws {
+        if AgentAdapterInstaller.isAereProgram(program.executable.path) {
+            _ = try await install()
+            return
+        }
+        let result = await AgentDetector.run(program.executable.path, program.prefix + ["update"], environment: program.environment,
+                                             timeout: 300, keepsTail: true, includeErrors: true)
+        guard result.status == 0 else {
+            let why = result.timedOut ? "it took too long" : AgentAdapterInstaller.summarize(result.output)
+            throw Failure.downloadFailed(why.isEmpty ? "its updater stopped" : why)
+        }
+        log.notice("antigravity updated with its own updater")
+    }
     /// The program inside the archive (one file).
     static let archivedProgram = "antigravity"
     /// The arguments that start its ACP server over stdio: only what ACP needs (owner's rule, see above).

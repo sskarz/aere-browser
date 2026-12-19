@@ -2312,7 +2312,49 @@ final class AgentPaneController {
     private func usageMenuItems() -> [AgentPaneMenuItem] {
         guard let chat else { return [] }
         return AgentInkwell.items(chat.usage, agent: chat.choice.displayName, details: usageDetails,
-                                  offersContextCommand: Self.canRunContextCommand(chat))
+                                  offersContextCommand: Self.canRunContextCommand(chat), tooOldForLimits: Self.tooOldForLimits(chat))
+    }
+
+    /// (2026-12-19) Antigravity before 1.5.31 has no `/usage`, so no plan limits: its version ("" when unknown but its
+    /// command list lacks `/usage`), else nil.
+    static func tooOldForLimits(_ chat: AgentPaneChat) -> String? {
+        guard chat.choice.kind == .antigravity, !chat.usage.hasLimits, !updatingAgent else { return nil }
+        let version = chat.agentInfo?.version
+        switch AgentAntigravityRuntime.isOlder(version, than: AgentAntigravityRuntime.usageVersion) {
+        case true?: return version
+        case false?: return nil
+        case nil: return !chat.commands.isEmpty && !chat.commands.contains { $0.name == "usage" } ? "" : nil
+        }
+    }
+
+    /// An agent update runs (one at a time, whichever pane started it).
+    private static var updatingAgent = false
+
+    /// "Update Antigravity": the agent's own updater (or a fresh copy of Aere's own), then a line in the chat saying how
+    /// it went. The running chat keeps its agent; the next one starts the new version.
+    private func updateAgentForLimits() {
+        guard let chat, !Self.updatingAgent else { return }
+        let kind = chat.choice.kind
+        let name = chat.choice.displayName
+        guard kind == .antigravity else { return }
+        Self.updatingAgent = true
+        chat.appendAereNotice("Updating \(name)…")
+        Task { @MainActor [weak chat] in
+            defer { Self.updatingAgent = false }
+            let line: String
+            if let program = await AgentToolsServices.program(for: kind) {
+                do {
+                    try await AgentAntigravityRuntime.update(program)
+                    AgentPaneServices.launcher?.forgetDetection()
+                    line = "\(name) is up to date. Start a new \(name) chat to see your plan limits here."
+                } catch {
+                    line = "Aere couldn't update \(name): \(error.localizedDescription)"
+                }
+            } else {
+                line = "Aere couldn't find \(name) on this Mac to update it."
+            }
+            chat?.appendAereNotice(line)
+        }
     }
 
     /// The rings (the pane's and, on a project's page, its header's) and an open Inkwell menu show the chat's usage now.
@@ -3152,6 +3194,9 @@ final class AgentPaneController {
         case AgentInkwell.contextCommandID:
             pane.closeMenu()
             runContextCommand()
+        case AgentInkwell.updateAgentID:
+            pane.closeMenu()
+            updateAgentForLimits()
         case "aere.agentPane.add.files":
             pane.closeMenu()
             chooseFiles()
