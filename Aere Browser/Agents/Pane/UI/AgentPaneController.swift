@@ -2312,13 +2312,14 @@ final class AgentPaneController {
     private func usageMenuItems() -> [AgentPaneMenuItem] {
         guard let chat else { return [] }
         return AgentInkwell.items(chat.usage, agent: chat.choice.displayName, details: usageDetails,
-                                  offersContextCommand: Self.canRunContextCommand(chat), tooOldForLimits: Self.tooOldForLimits(chat))
+                                  offersContextCommand: Self.canRunContextCommand(chat), tooOldForLimits: Self.tooOldForLimits(chat),
+                                  updateNote: Self.agentUpdateNote)
     }
 
     /// (2026-12-19) Antigravity before 1.5.31 has no `/usage`, so no plan limits: its version ("" when unknown but its
     /// command list lacks `/usage`), else nil.
     static func tooOldForLimits(_ chat: AgentPaneChat) -> String? {
-        guard chat.choice.kind == .antigravity, !chat.usage.hasLimits, !updatingAgent else { return nil }
+        guard chat.choice.kind == .antigravity, !chat.usage.hasLimits else { return nil }
         let version = chat.agentInfo?.version
         switch AgentAntigravityRuntime.isOlder(version, than: AgentAntigravityRuntime.usageVersion) {
         case true?: return version
@@ -2329,6 +2330,9 @@ final class AgentPaneController {
 
     /// An agent update runs (one at a time, whichever pane started it).
     private static var updatingAgent = false
+    /// What the usage menu says in place of "Update Antigravity" while it runs and once it worked (the running chat keeps
+    /// its older agent, so it would offer the update again).
+    private static var agentUpdateNote: String?
 
     /// "Update Antigravity": the agent's own updater (or a fresh copy of Aere's own), then a line in the chat saying how
     /// it went. The running chat keeps its agent; the next one starts the new version.
@@ -2338,20 +2342,27 @@ final class AgentPaneController {
         let name = chat.choice.displayName
         guard kind == .antigravity else { return }
         Self.updatingAgent = true
+        Self.agentUpdateNote = "Updating \(name)…"
         chat.appendAereNotice("Updating \(name)…")
-        Task { @MainActor [weak chat] in
-            defer { Self.updatingAgent = false }
+        Task { @MainActor [weak self, weak chat] in
+            defer {
+                Self.updatingAgent = false
+                if self?.openMenuName == "usage" { self?.reopenMenu("usage") }
+            }
             let line: String
             if let program = await AgentToolsServices.program(for: kind) {
                 do {
                     try await AgentAntigravityRuntime.update(program)
                     AgentPaneServices.launcher?.forgetDetection()
                     line = "\(name) is up to date. Start a new \(name) chat to see your plan limits here."
+                    Self.agentUpdateNote = line
                 } catch {
-                    line = "Aere couldn't update \(name): \(error.localizedDescription)"
+                    line = "Aere couldn't update \(name). \(error.localizedDescription)"
+                    Self.agentUpdateNote = nil
                 }
             } else {
                 line = "Aere couldn't find \(name) on this Mac to update it."
+                Self.agentUpdateNote = nil
             }
             chat?.appendAereNotice(line)
         }

@@ -73,8 +73,10 @@ nonisolated enum AgentAntigravityRuntime {
         let result = await AgentDetector.run(program.executable.path, program.prefix + ["update"], environment: program.environment,
                                              timeout: 300, keepsTail: true, includeErrors: true)
         guard result.status == 0 else {
-            let why = result.timedOut ? "it took too long" : AgentAdapterInstaller.summarize(result.output)
-            throw Failure.downloadFailed(why.isEmpty ? "its updater stopped" : why)
+            let last = result.output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+                .last { !$0.isEmpty }
+            let why = result.timedOut ? "it took too long." : last.map { String($0.prefix(200)) } ?? "it didn't say why."
+            throw Failure.updateFailed(why)
         }
         log.notice("antigravity updated with its own updater")
     }
@@ -91,12 +93,14 @@ nonisolated enum AgentAntigravityRuntime {
         case downloadFailed(String)
         case checksumMismatch
         case unpackFailed(String)
+        case updateFailed(String)
 
         var errorDescription: String? {
             switch self {
             case .downloadFailed(let why): "Aere couldn't download Antigravity (\(why)). Check your connection and try again."
             case .checksumMismatch: "The Antigravity download didn't match the copy Aere expects, so Aere deleted it. Try again later."
             case .unpackFailed(let why): "Aere couldn't unpack Antigravity (\(why))."
+            case .updateFailed(let why): "Antigravity's updater stopped: \(why)"
             }
         }
     }

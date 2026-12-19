@@ -409,6 +409,11 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(old.contains { $0.title == "Antigravity 1.5.29 doesn't report plan limits. A newer one does." })
         XCTAssertTrue(old.contains { $0.id == AgentInkwell.updateAgentID && $0.title == "Update Antigravity" })
         XCTAssertFalse(old.contains { $0.title.contains("so none are shown") })
+        // While (and after) an update runs, the menu says so instead of offering it again.
+        let updating = AgentInkwell.items(AgentChatUsage(), agent: "Antigravity", details: false, offersContextCommand: false,
+                                          tooOldForLimits: "1.5.29", updateNote: "Updating Antigravity…")
+        XCTAssertTrue(updating.contains { $0.title == "Updating Antigravity…" })
+        XCTAssertFalse(updating.contains { $0.id == AgentInkwell.updateAgentID })
         let unknown = AgentInkwell.items(AgentChatUsage(), agent: "Antigravity", details: false, offersContextCommand: false, tooOldForLimits: "")
         XCTAssertTrue(unknown.contains { $0.title.hasPrefix("This version of Antigravity") })
         let current = AgentInkwell.items(AgentChatUsage(), agent: "Antigravity", details: false, offersContextCommand: false)

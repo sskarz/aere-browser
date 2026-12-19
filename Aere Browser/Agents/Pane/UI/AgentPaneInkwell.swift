@@ -220,8 +220,9 @@ enum AgentInkwell {
     /// The Inkwell menu's rows. `details`: the advanced part is open. `offersContextCommand`: the agent lists `/context`.
     /// `tooOldForLimits`: the agent's version (or "" when unknown) is too old to report plan limits a newer one does
     /// (Antigravity before 1.5.31): the menu says so and offers to update it instead of saying it reports none.
+    /// `updateNote`: an update started from here runs or ran ("Updating Antigravity…"): said instead of the offer.
     static func items(_ usage: AgentChatUsage, agent: String, details: Bool, offersContextCommand: Bool, tooOldForLimits: String? = nil,
-                      now: Date = Date()) -> [AgentPaneMenuItem] {
+                      updateNote: String? = nil, now: Date = Date()) -> [AgentPaneMenuItem] {
         var items: [AgentPaneMenuItem] = []
         if let used = usage.contextUsed, let size = usage.contextSize, let fraction = usage.contextFraction {
             items.append(.heading("Context"))
@@ -245,8 +246,11 @@ enum AgentInkwell {
         if !usage.hasLimits, let old = tooOldForLimits {
             let which = old.isEmpty ? "This version of \(agent)" : "\(agent) \(old)"
             items.append(.note("\(which) doesn't report plan limits. A newer one does."))
-            items.append(AgentPaneMenuItem(kind: .action, id: updateAgentID, title: "Update \(agent)",
-                                           detail: "Uses \(agent)'s own updater"))
+            if let updateNote {
+                items.append(.note(updateNote))
+            } else {
+                items.append(AgentPaneMenuItem(kind: .action, id: updateAgentID, title: "Update \(agent)", detail: "Gets its newest version"))
+            }
         } else if !usage.hasLimits {
             items.append(.note("\(agent) doesn't report plan limits, so none are shown."))
         }
