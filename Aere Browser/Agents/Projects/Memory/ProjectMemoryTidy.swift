@@ -313,6 +313,7 @@ enum ProjectMemoryTidy {
     /// rule then (one turn at a time), so a Mac resting in memory "warning" can still tidy by hand.
     private static func slotIsFree(isManual: Bool = false) -> Bool {
         let slots = AgentRunSlots.shared
+        slots.recheckKernel()  // A "normal" macOS never sent must not hold the tidy back for good.
         if !isManual, slots.isUnderPressure { return false }
         return slots.waiting.isEmpty && slots.working < slots.effectiveLimit
     }

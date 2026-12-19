@@ -92,9 +92,11 @@ final class AgentRunSlotsUnitTests: AereUnitTestCase {
         slots.enqueue(third)
         XCTAssertEqual(started, ["first", "second"], "memory is tight and two already work")
         XCTAssertTrue(slots.isHeldByMemory)
+        XCTAssertTrue(slots.isRecheckingKernel, "the kernel is read again while a message waits for memory")
         level = .normal
         slots.recheckKernel()
         XCTAssertEqual(started, ["first", "second", "third"], "the recheck saw memory ease")
+        XCTAssertFalse(slots.isRecheckingKernel, "nothing ticks once nothing waits for memory")
         for ticket in [first, second, third] { slots.finish(ticket) }
     }
 
@@ -103,7 +105,15 @@ final class AgentRunSlotsUnitTests: AereUnitTestCase {
         let slots = AgentRunSlots.shared
         slots.kernelLevelOverride = { .normal }
         slots.setPressure(true)
+        let first = AgentRunSlots.Ticket {}
+        let second = AgentRunSlots.Ticket {}
+        slots.enqueue(first)
+        slots.enqueue(second)
         slots.recheckKernel()
         XCTAssertTrue(slots.isUnderPressure)
+        XCTAssertEqual(slots.position(of: second), 1, "the second still waits for memory")
+        XCTAssertFalse(slots.isRecheckingKernel)
+        slots.finish(first)
+        slots.finish(second)
     }
 }

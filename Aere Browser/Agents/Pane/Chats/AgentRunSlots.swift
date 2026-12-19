@@ -191,8 +191,11 @@ final class AgentRunSlots {
 
     private static func isTight(_ level: MemoryPressureLevel) -> Bool { level == .warning || level == .critical }
 
+    /// (Tests) The kernel-level recheck ticks now.
+    var isRecheckingKernel: Bool { recheckTimer != nil }
+
     private func updateRecheckTimer() {
-        let needed = isUnderPressure && pressureFromKernel && !waiting.isEmpty
+        let needed = pressureFromKernel && isHeldByMemory
         if needed, recheckTimer == nil {
             let timer = Timer(timeInterval: Self.recheckInterval, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.recheckKernel() }
@@ -223,7 +226,7 @@ final class AgentRunSlots {
     }
 
     private func apply(tight: Bool) {
-        guard tight != isUnderPressure else { return }
+        guard tight != isUnderPressure else { updateRecheckTimer(); return }
         isUnderPressure = tight
         pump()
         changed()
