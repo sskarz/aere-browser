@@ -7,10 +7,12 @@ import Foundation
 nonisolated struct ChromiumSessionFixture {
     private(set) var bytes: [UInt8]
 
-    init(version: Int32 = 3) {
+    /// `marker`: the command (255) Chromium writes once a rewrite is complete; a format 3 file without it is skipped.
+    init(version: Int32 = 3, marker: Bool = true) {
         bytes = []
         Self.append(int32: 0x5353_4E53, to: &bytes)
         Self.append(int32: version, to: &bytes)
+        if marker && version != 1 { command(255, []) }
     }
 
     var data: Data { Data(bytes) }

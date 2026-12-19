@@ -278,8 +278,17 @@ nonisolated enum BrowserImportFormats {
 
     // MARK: Chromium session files
 
-    /// A Chromium session file Aere can't read without the browser's key (format 5, encrypted with the Keychain).
+    /// A Chromium session file Aere can't read without the browser's key (format 5, encrypted with the Keychain; 2 and 4
+    /// were earlier encrypted formats).
     struct EncryptedSessionError: Error {}
+
+    /// A format 3 Chromium session file with no marker: the browser was still rewriting it. Chromium itself restores from
+    /// the newest file that has one (`FindLastSessionFile`), so the importer moves on to the next newest.
+    struct IncompleteSessionError: Error {}
+
+    /// Most navigations kept per tab. Chromium writes about six around the shown page; a crafted file can't make the
+    /// replay slow with more.
+    static let maxNavigationsPerTab = 1_000
 
     /// Largest number of commands read from one Chromium session file.
     static let maxSessionCommands = 2_000_000
@@ -336,8 +345,8 @@ nonisolated enum BrowserImportFormats {
                 units.append(UInt16(bytes[position + 2 * i]) | UInt16(bytes[position + 2 * i + 1]) << 8)
             }
             position += Int(length) * 2
-            _ = skip((4 - Int(length) * 2 % 4) % 4)
-            return String(decoding: units, as: UTF16.self)
+            let text = String(decoding: units, as: UTF16.self)
+            return skip((4 - Int(length) * 2 % 4) % 4) || position == end ? text : nil
         }
 
         /// The command's contents as a pickle: a uint32 payload size, then the payload.
@@ -369,7 +378,7 @@ nonisolated enum BrowserImportFormats {
         struct Navigation { var index: Int32; var url: String; var title: String }
         struct Tab {
             var window: Int32 = 0
-            var visualIndex: Int32 = 0
+            var visualIndex: Int32 = -1
             var navigations: [Navigation] = []
             var current: Int32 = 0
             var pinned = false
@@ -400,6 +409,7 @@ nonisolated enum BrowserImportFormats {
 
         var offset = 8
         var commands = 0
+        var sawMarker = false
         replay: while offset + 2 <= bytes.count, commands < maxSessionCommands {
             let size = Int(bytes[offset]) | Int(bytes[offset + 1]) << 8
             guard size >= 1, offset + 2 + size <= bytes.count else { break }
@@ -430,7 +440,7 @@ nonisolated enum BrowserImportFormats {
                 let navigation = Navigation(index: index, url: url, title: title)
                 if at < value.navigations.count, value.navigations[at].index == index {
                     value.navigations[at] = navigation
-                } else if value.navigations.count < 10_000 {
+                } else if value.navigations.count < maxNavigationsPerTab {
                     value.navigations.insert(navigation, at: at)
                 }
                 tabs[tab] = value
@@ -464,10 +474,14 @@ nonisolated enum BrowserImportFormats {
                 guard var pickle = SessionBytes.pickle(bytes, from: start, to: end), let high = pickle.uint64(),
                       let low = pickle.uint64(), let title = pickle.string16() else { break replay }
                 groupTitles[groupKey(high, low)] = title
+            case 255: // The marker the browser writes once a rewrite is complete.
+                sawMarker = true
             default:
-                continue // Window bounds, selected tab, app names, user agents, markers (255) …: nothing Aere brings over.
+                continue // Window bounds, selected tab, app names, user agents …: nothing Aere brings over.
             }
         }
+
+        if version == 3, !sawMarker { throw IncompleteSessionError() }
 
         // Like Chromium: a tab belongs to a normal window that is still open, and shows the navigation it selected (or
         // the next one after a prune, or the last).

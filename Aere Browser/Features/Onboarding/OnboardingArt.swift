@@ -34,10 +34,11 @@ struct OnboardingArtState: Equatable {
     var importBrowsers: [BrowserKind]?
 
     /// The Import scene's subtitle for the browsers found.
-    /// (Tab import 2026-12-19) Open tabs come over from every browser but Safari, so they're named when one is here.
+    /// (Tab import 2026-12-19) Open tabs come over from the Chrome-based browsers, Firefox and Dia (Arc and Zen bring
+    /// their pinned tabs as Spaces), so they're named when one of those is here.
     var importSubtitle: String {
         let browsers = importBrowsers ?? []
-        let base = browsers.contains { $0 != .safari } ? "Bookmarks, history and open tabs from the browsers on this Mac"
+        let base = browsers.contains { ![.safari, .arc, .zen].contains($0) } ? "Bookmarks, history and open tabs from the browsers on this Mac"
             : "Bookmarks and history from the browsers on this Mac"
         let withSpaces = browsers.filter { [.arc, .zen, .dia].contains($0) }.map(\.displayName)
         guard !withSpaces.isEmpty else { return base + "." }

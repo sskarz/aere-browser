@@ -329,6 +329,21 @@ final class TabImportE2ETests: AereE2ETestCase {
         XCTAssertTrue(try BrowserImporter.load(chrome).tabsLocked, "only the encrypted file")
         try FileManager.default.removeItem(at: encryptedFolder)
 
+        // A newer file Chrome was still rewriting (no marker yet) is passed over for the last complete one.
+        try FileManager.default.removeItem(at: profile.appendingPathComponent("Sessions"))
+        var rewriting = ChromiumSessionFixture(marker: false)
+        rewriting.window(1, tabs: [(1, "https://half-written.example/", "Half written")])
+        try writeSession(rewriting.data, named: "Session_13380000000000009", in: profile, age: -120)
+        try writeSession(older.data, named: "Session_13380000000000000", in: profile)
+        XCTAssertEqual(urls(try XCTUnwrap(try BrowserImporter.load(chrome).bookmarks.first).children), ["https://yesterday.example/"])
+        try FileManager.default.removeItem(at: profile.appendingPathComponent("Sessions"))
+        try writeSession(rewriting.data, named: "Session_13380000000000009", in: profile)
+        XCTAssertEqual(try BrowserImporter.load(chrome).problems, ["Chrome's open tabs"], "only a half-written file: a note")
+        XCTAssertThrowsError(try BrowserImportFormats.chromiumTabs(rewriting.data)) {
+            XCTAssertTrue($0 is BrowserImportFormats.IncompleteSessionError)
+        }
+        try FileManager.default.removeItem(at: profile.appendingPathComponent("Sessions"))
+
         // A folder or a link named like a session file is not read.
         try writeSession(chromeSession.data, named: "Session_1", in: profile)
         let sessions = profile.appendingPathComponent("Sessions")
@@ -338,15 +353,21 @@ final class TabImportE2ETests: AereE2ETestCase {
         XCTAssertEqual(try BrowserImporter.load(chrome).bookmarks.first?.title, "Pinned Tabs")
     }
 
-    /// Older Chromium browsers keep `Current Session` in the profile; Opera keeps its profile in the data folder itself.
+    /// Browsers from before 2021 keep `Current Session` in the profile (read only when there's no `Sessions` folder, so
+    /// a leftover one never comes back); Opera keeps its profile in the data folder itself.
     func testCurrentSessionFileAndOperasFlatProfile() throws {
         let home = try makeHome()
         let (chrome, profile) = try makeChrome(in: home)
-        var s = ChromiumSessionFixture()
+        var s = ChromiumSessionFixture(version: 1)
         s.window(1, tabs: [(1, "https://current.example/", "Current")])
         try s.data.write(to: profile.appendingPathComponent("Current Session"))
         XCTAssertEqual(try BrowserImporter.load(chrome).bookmarks.first?.children.compactMap(\.url?.absoluteString),
                        ["https://current.example/"])
+        try FileManager.default.createDirectory(at: profile.appendingPathComponent("Sessions"), withIntermediateDirectories: true)
+        XCTAssertFalse(try BrowserImporter.load(chrome).bookmarks.contains { $0.title == "Open Tabs" },
+                       "a Sessions folder, even empty: the old file is a leftover")
+        s = ChromiumSessionFixture()
+        s.window(1, tabs: [(1, "https://current.example/", "Current")])
 
         let opera = home.root.appendingPathComponent("Library/Application Support/com.operasoftware.Opera", isDirectory: true)
         try FileManager.default.createDirectory(at: opera, withIntermediateDirectories: true)
@@ -358,6 +379,17 @@ final class TabImportE2ETests: AereE2ETestCase {
             .first { $0.kind == .opera })
         let payload = try BrowserImporter.load(detected)
         XCTAssertEqual(payload.bookmarks.map(\.title), ["Open Tabs", "Opera bookmark"])
+    }
+
+    /// The import subtitle names open tabs only when a browser whose open tabs come over is here.
+    func testImportSubtitleNamesOpenTabsOnlyWhenTheyComeOver() {
+        var art = OnboardingArtState()
+        art.importBrowsers = [.zen, .safari]
+        XCTAssertEqual(art.importSubtitle, "Bookmarks and history from the browsers on this Mac, plus Spaces from Zen.")
+        art.importBrowsers = [.brave]
+        XCTAssertEqual(art.importSubtitle, "Bookmarks, history and open tabs from the browsers on this Mac.")
+        art.importBrowsers = nil
+        XCTAssertEqual(art.importSubtitle, "Bookmarks and history from the browsers on this Mac.")
     }
 
     /// Arc and Dia keep their tabs their own way: a Chromium session file in their profile isn't read on top.

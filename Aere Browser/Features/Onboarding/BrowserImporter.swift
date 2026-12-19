@@ -560,12 +560,16 @@ nonisolated enum BrowserImporter {
         }
     }
 
-    /// (Tab import 2026-12-19) A Chromium browser's open and pinned tabs and tab groups, from the newest session file in
-    /// `<profile>/Sessions` (`Session_<time>`; older browsers keep `Current Session` in the profile). The file being
-    /// written while the browser runs is the newest, so it is what the person has open now. Chrome 158 writes the same
-    /// log twice, plain in `Sessions` and encrypted with its Keychain key in `Sessions_Encrypted`; once only the encrypted
-    /// one is kept up to date (no plain file, or a plain one more than ten minutes older), the tabs are left behind and
-    /// the summary says so. A missing file is normal; an unreadable one is a problem note.
+    /// (Tab import 2026-12-19) A Chromium browser's open and pinned tabs and tab groups, from the newest complete session
+    /// file in `<profile>/Sessions` (`Session_<time>`; a browser from before 2021 with no `Sessions` folder keeps
+    /// `Current Session` in the profile). The file being written while the browser runs is the newest, so it is what the
+    /// person has open now; one the browser was still rewriting (no marker) is passed over for the next newest, as
+    /// Chromium's own restore does.
+    ///
+    /// Observed on Chrome for Testing 158 (2026-12-19): every session is written twice, plain (format 3) in `Sessions` and
+    /// encrypted with the browser's Keychain key (format 5) in `Sessions_Encrypted`, within the same second. If only the
+    /// encrypted one is kept up to date (no plain file, or a plain one more than ten minutes older), the tabs are left
+    /// behind and the summary says so. A missing file is normal; an unreadable one is a problem note.
     private static func loadChromiumTabs(folder: URL, into payload: inout BrowserImportPayload) {
         func sessionFiles(_ name: String) -> [URL] {
             let sessions = folder.appendingPathComponent(name, isDirectory: true)
@@ -573,23 +577,39 @@ nonisolated enum BrowserImporter {
             return names.filter { $0.hasPrefix("Session_") && isSafePathComponent($0) }.sorted(by: >).prefix(64)
                 .map { sessions.appendingPathComponent($0) }
         }
-        let plain = newestRegularFile(sessionFiles("Sessions") + [folder.appendingPathComponent("Current Session")])
+        var plain = sessionFiles("Sessions").filter(isRegularFile).sorted { modified($0) > modified($1) }
+        if plain.isEmpty, !FileManager.default.fileExists(atPath: folder.appendingPathComponent("Sessions").path) {
+            let current = folder.appendingPathComponent("Current Session")
+            if isRegularFile(current) { plain = [current] }
+        }
         let encrypted = newestRegularFile(sessionFiles("Sessions_Encrypted"))
-        if let encrypted, plain.map({ modified($0) < modified(encrypted).addingTimeInterval(-600) }) ?? true {
+        if let encrypted, plain.first.map({ modified($0) < modified(encrypted).addingTimeInterval(-600) }) ?? true {
             payload.tabsLocked = true
             return
         }
-        guard let plain else { return }
-        do {
-            addTabs(try BrowserImportFormats.chromiumTabs(try readFile(plain)), into: &payload)
-        } catch is BrowserImportFormats.EncryptedSessionError {
-            payload.tabsLocked = true
-        } catch let error as BrowserImportError {
-            if case .permissionDenied = error { return }
-            payload.problems.append("\(payload.source)'s open tabs")
-        } catch {
-            payload.problems.append("\(payload.source)'s open tabs")
+        for file in plain.prefix(4) {
+            do {
+                addTabs(try BrowserImportFormats.chromiumTabs(try readFile(file)), into: &payload)
+                return
+            } catch is BrowserImportFormats.IncompleteSessionError {
+                continue
+            } catch is BrowserImportFormats.EncryptedSessionError {
+                payload.tabsLocked = true
+                return
+            } catch let error as BrowserImportError {
+                if case .permissionDenied = error { return }
+                payload.problems.append("\(payload.source)'s open tabs")
+                return
+            } catch {
+                payload.problems.append("\(payload.source)'s open tabs")
+                return
+            }
         }
+        if !plain.isEmpty { payload.problems.append("\(payload.source)'s open tabs") }
+    }
+
+    private static func isRegularFile(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
     }
 
     private static func modified(_ url: URL) -> Date {
