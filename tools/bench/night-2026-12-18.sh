@@ -26,7 +26,7 @@ AERE_FLAGS=(); [[ "${SPEED_RELEASE:-0}" == 1 ]] && AERE_FLAGS=(--aere-release)
 AGENT_APP="${AGENT_APP:-$HOME/aere-agent-bench/app/Aere Browser Dev.app}"
 AGENT_REPO="${AGENT_REPO:-/tmp/bench-agentic}"
 OUT="${OUT:-/tmp/aere-bench/night-2026-12-18}"
-BROWSERS=(aere ardia chrome zen helium aside)
+BROWSERS=(${=${NIGHT_BROWSERS:-aere ardia chrome zen helium aside}})   # NIGHT_BROWSERS="aere chrome" to drop some
 FAST=5; SLOW=2; DRY=0; AGENT=1   # agreed 2026-12-18: 5 x launch/tabops/memory, 2 x idle/power
 while (( $# )); do
   case $1 in
@@ -41,6 +41,9 @@ done
 # minutes one round of each suite takes for all six browsers (realworld.py --dry-run, 2026-12-18)
 typeset -A MIN=(launch 11 tabops 21 memory 21 idle 50 power 41)
 NIGHTLY_AT="${NIGHTLY_AT:-01:00}"
+DIALOGS=/tmp/aere-bench/dialogs-onscreen   # exit 0 while a system dialog window is on screen
+mkdir -p /tmp/aere-bench
+[[ -x "$DIALOGS" ]] || swiftc -O -o "$DIALOGS" "$HERE/dialogs-onscreen.swift" || { echo "cannot build $DIALOGS" >&2; exit 1; }
 PAUSE="${PAUSE:-/tmp/bench-night/PAUSE}"   # while this file exists, the running chunk finishes and nothing new starts
 mkdir -p "$OUT"
 LOG="$OUT/night.log"
@@ -48,7 +51,7 @@ say() { print -r -- "$(date '+%H:%M:%S') $*" | tee -a "$LOG"; }
 
 busy() {   # something timing-sensitive or heavy is on the Mac
   pgrep -f "xcodebuild|xctest|tools/e2e.sh|tools/unit.sh|tools/nightly.sh|aere-playtest-dd.*/Aere Browser Dev.app/Contents/MacOS/|swift-frontend" >/dev/null && return 0
-  pgrep -x UserNotificationCenter >/dev/null && return 0   # a system dialog (e.g. a privacy prompt) would take focus
+  "$DIALOGS" >/dev/null 2>&1 && return 0   # a system dialog on screen (e.g. a privacy prompt) takes focus
   [[ -e "$PAUSE" ]] && return 0                             # someone else needs the Mac: start nothing new
   (( $(sysctl -n vm.loadavg | awk '{printf "%d", $2}') >= 6 )) && return 0
   return 1
