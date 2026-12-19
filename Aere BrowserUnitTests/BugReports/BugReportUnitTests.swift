@@ -209,6 +209,8 @@ final class BugReportUnitTests: AereUnitTestCase {
         XCTAssertEqual(items.first { $0.name == "title" }?.value, "[Report] Tabs vanish + come back")
         XCTAssertTrue(items.first { $0.name == "body" }?.value?.contains("Tabs vanish + come back") == true)
         XCTAssertFalse(url.absoluteString.contains("+come"), "A + stays a plus, not a space")
+        let blank = BugReportBuilder.manual(app: F.app, system: F.system, state: F.state).issueMarkdown(scrubber: F.scrubber)
+        XCTAssertFalse(blank.contains("Title:") || blank.contains("first line of what you write"), "The card's title line stays on the card")
         let long = BugReportSender.newIssueURL(title: "t", body: String(repeating: "x", count: 50_000))
         XCTAssertLessThan(long?.absoluteString.count ?? .max, 8_000, "Under GitHub's address limit")
         let encoded = BugReportSender.newIssueURL(title: "t", body: String(repeating: "<é> ", count: 5_000))

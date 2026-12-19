@@ -153,7 +153,9 @@ nonisolated struct BugReport: Codable, Equatable, Sendable {
         if let fingerprint { parts.append("Fingerprint: `aere-fp-\(fingerprint)`") }
         let said = description.map { scrubber.scrub($0, limit: Self.mostDescription) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         parts.append("### What happened\n\n" + (said.isEmpty ? "_Nothing written._" : "~~~~text\n\(said)\n~~~~"))
-        parts.append("### Details\n\n~~~~text\n" + shownLines.joined(separator: "\n") + "\n~~~~")
+        // The title is the issue's own (its heading when pasted, its title field on GitHub): not repeated, and never the
+        // card's "the first line of what you write" placeholder.
+        parts.append("### Details\n\n~~~~text\n" + shownLines.dropFirst().joined(separator: "\n") + "\n~~~~")
         return parts.joined(separator: "\n\n")
     }
 
