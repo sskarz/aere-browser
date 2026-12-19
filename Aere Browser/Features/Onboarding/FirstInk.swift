@@ -14,7 +14,10 @@
 
 import AppKit
 import CoreGraphics
+import os
 import QuartzCore
+
+private let firstInkLog = Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "first-ink")
 
 // MARK: - Timing (pure, unit-tested)
 
@@ -248,6 +251,8 @@ final class FirstInkController {
     private var stages: [FirstInkStage] = []
     private var markArt: FirstInkMarkArt?
     private var finished = false
+    /// Frame pacing, logged when it ends (how smooth it was on this Mac).
+    private var frames = 0, slowFrames = 0, lastFrameAt: CFTimeInterval = 0, worstGap: CFTimeInterval = 0, renderTime: CFTimeInterval = 0
     private(set) var startTime: CFTimeInterval = 0
 
     init(windowFrame: CGRect, markRect: CGRect, dark: Bool, onDone: @escaping (_ skipped: Bool) -> Void) {
@@ -337,6 +342,15 @@ final class FirstInkController {
     /// One frame: only layer properties change (positions, opacities, stroke ends); the window server composites.
     private func render(at t: Double) {
         guard !finished else { return }
+        let now = CACurrentMediaTime()
+        if lastFrameAt > 0 {
+            let gap = now - lastFrameAt
+            worstGap = max(worstGap, gap)
+            if gap > 1.5 / 60 { slowFrames += 1 }
+        }
+        lastFrameAt = now
+        frames += 1
+        defer { renderTime += CACurrentMediaTime() - now }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let mark = markArt?.update(at: t)
@@ -351,6 +365,9 @@ final class FirstInkController {
     private func finish(skipped: Bool) {
         guard !finished else { return }
         finished = true
+        let played = lastFrameAt - startTime
+        let perFrame = renderTime * 1000 / Double(max(1, frames))
+        firstInkLog.notice("First Ink \(skipped ? "skipped" : "played", privacy: .public): \(self.frames) frames in \(played, format: .fixed(precision: 2)) s, \(self.slowFrames) slow (over 25 ms), worst gap \(self.worstGap * 1000, format: .fixed(precision: 1)) ms, \(perFrame, format: .fixed(precision: 2)) ms main-thread work per frame")
         overlays.forEach { view(of: $0)?.stop(); $0.ignoresMouseEvents = true }
         onDone(skipped)
         let windows = overlays
