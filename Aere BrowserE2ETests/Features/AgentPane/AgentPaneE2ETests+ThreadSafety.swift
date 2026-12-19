@@ -168,5 +168,12 @@ extension AgentPaneE2ETests {
         }
         let thread = try XCTUnwrap(ProjectSpaces.thread("t1", in: space.id))
         XCTAssertEqual(ProjectThreadSafety.placeSentence(of: thread), "You work in a scratch folder of your own, \(folders[0].path).")
+        for folder in folders { XCTAssertTrue(AgentWorkplaceMemory.isFolder(folder.path), "made when the thread started") }
+        // (Play-test review) A thread started with @agent from the Command Bar gets its own scratch folder too, made.
+        controller.startAgentThread(.claude, task: "Find C")
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).count == 3 }
+        let third = try XCTUnwrap(ProjectSpaces.threads(in: space.id).compactMap(\.workplace.folder).first { !folders.contains($0) })
+        XCTAssertTrue(AereProjects.isThreadScratch(third))
+        XCTAssertTrue(AgentWorkplaceMemory.isFolder(third.path), "the @agent thread's scratch folder is there to start in")
     }
 }

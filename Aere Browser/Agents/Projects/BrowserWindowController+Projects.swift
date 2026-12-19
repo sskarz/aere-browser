@@ -345,6 +345,9 @@ extension BrowserWindowController {
                     self.openAgentPaneForProject()
                 }
                 let (place, notice) = await ProjectSpaces.workplaceSaying(for: current)
+                // (2026-12-18, thread safety) A thread's own scratch folder is made now that it starts (a project with no
+                // folder): an agent can't start in a folder that isn't there.
+                AereProjects.makeThreadScratch(place)
                 // (2026-12-16, review) Out of sight if the person moved on: it never opens its project in another Space.
                 let isStillHere = self.currentSpace.id == space.id && self.openProjectID == project.id
                 if isStillHere { pane.replaceEmptyNewChat() }
@@ -423,6 +426,7 @@ extension BrowserWindowController {
                 let found = await ProjectSpaces.workplaceSaying(for: project)
                 place = found.place
                 notice = found.notice
+                AereProjects.makeThreadScratch(place)  // (2026-12-18, thread safety) the new thread's own scratch folder
             } else {
                 place = .none
             }
