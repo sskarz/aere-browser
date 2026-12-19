@@ -113,16 +113,40 @@ nonisolated enum AereTheme {
     }
 
     /// AppKit equivalents for NSView-based chrome.
+    /// (Perf, n8) Both are pure in (size, weight) and called on every layout pass, so each built font is kept.
     static func nsBodyFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
-        let base = NSFont.systemFont(ofSize: size, weight: weight)
-        return base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? base
+        cachedFont(FontKey(title: false, size: size, weight: weight.rawValue)) {
+            let base = NSFont.systemFont(ofSize: size, weight: weight)
+            return base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? base
+        }
     }
 
     static func nsTitleFont(size: CGFloat, weight: NSFont.Weight = .bold) -> NSFont {
-        let base = NSFont.systemFont(ofSize: size, weight: weight)
-        var descriptor = base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor
-        descriptor = descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.italic))
-        return NSFont(descriptor: descriptor, size: size) ?? base
+        cachedFont(FontKey(title: true, size: size, weight: weight.rawValue)) {
+            let base = NSFont.systemFont(ofSize: size, weight: weight)
+            var descriptor = base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor
+            descriptor = descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.italic))
+            return NSFont(descriptor: descriptor, size: size) ?? base
+        }
+    }
+
+    private struct FontKey: Hashable {
+        var title: Bool, size: CGFloat, weight: CGFloat
+    }
+    nonisolated(unsafe) private static var fontCache: [FontKey: NSFont] = [:]
+    private static let fontCacheLock = NSLock()
+
+    private static func cachedFont(_ key: FontKey, build: () -> NSFont) -> NSFont {
+        fontCacheLock.lock()
+        let cached = fontCache[key]
+        fontCacheLock.unlock()
+        if let cached { return cached }
+        let font = build()
+        fontCacheLock.lock()
+        if fontCache.count > 256 { fontCache.removeAll(keepingCapacity: true) }
+        fontCache[key] = font
+        fontCacheLock.unlock()
+        return font
     }
 
     /// New York upright, for long reading (Reader).

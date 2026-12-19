@@ -36,9 +36,15 @@ enum ProjectThreadSafety {
 
     /// Whether two folders overlap (the same folder, or one inside the other).
     nonisolated static func overlaps(_ a: URL, _ b: URL) -> Bool {
-        let one = a.standardizedFileURL.resolvingSymlinksInPath().path
-        let two = b.standardizedFileURL.resolvingSymlinksInPath().path
-        return one == two || one.hasPrefix(two + "/") || two.hasPrefix(one + "/")
+        let a = a.standardizedFileURL, b = b.standardizedFileURL
+        // (Perf, n8) The same path is the same folder: no need to ask the disk about symlinks.
+        if a.path == b.path { return true }
+        return overlaps(resolved: a.resolvingSymlinksInPath().path, b.resolvingSymlinksInPath().path)
+    }
+
+    /// `overlaps` for two paths already standardized and with their symlinks resolved.
+    private nonisolated static func overlaps(resolved one: String, _ two: String) -> Bool {
+        one == two || one.hasPrefix(two + "/") || two.hasPrefix(one + "/")
     }
 
     /// Who else works right in one of `place`'s folders in project `space`: thread ids ("t1"), and "you" when the
@@ -48,8 +54,18 @@ enum ProjectThreadSafety {
         // A thread's own scratch folder (inside the coordinator's) is its own.
         let mine = directFolders(of: place).filter { !AereProjects.isThreadScratch($0) }
         guard !mine.isEmpty else { return [] }
+        // (Perf, n8) `place`'s folders are resolved once, not once for every folder of every other chat.
+        let minePaths = mine.map { folder -> (path: String, resolved: String) in
+            let standard = folder.standardizedFileURL
+            return (standard.path, standard.resolvingSymlinksInPath().path)
+        }
         func shares(_ other: AgentChatWorkplace) -> Bool {
-            directFolders(of: other).contains { theirs in mine.contains { overlaps($0, theirs) } }
+            directFolders(of: other).contains { theirs in
+                let standard = theirs.standardizedFileURL
+                if minePaths.contains(where: { $0.path == standard.path }) { return true }
+                let resolved = standard.resolvingSymlinksInPath().path
+                return minePaths.contains { overlaps(resolved: $0.resolved, resolved) }
+            }
         }
         var names = ProjectSpaces.activeThreads(in: space)
             .filter { $0 !== chat && shares($0.workplace) }
