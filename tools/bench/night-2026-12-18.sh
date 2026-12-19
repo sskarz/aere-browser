@@ -41,6 +41,7 @@ done
 # minutes one round of each suite takes for all six browsers (realworld.py --dry-run, 2026-12-18)
 typeset -A MIN=(launch 11 tabops 21 memory 21 idle 50 power 41)
 NIGHTLY_AT="${NIGHTLY_AT:-01:00}"
+PAUSE="${PAUSE:-/tmp/bench-night/PAUSE}"   # while this file exists, the running chunk finishes and nothing new starts
 mkdir -p "$OUT"
 LOG="$OUT/night.log"
 say() { print -r -- "$(date '+%H:%M:%S') $*" | tee -a "$LOG"; }
@@ -48,6 +49,7 @@ say() { print -r -- "$(date '+%H:%M:%S') $*" | tee -a "$LOG"; }
 busy() {   # something timing-sensitive or heavy is on the Mac
   pgrep -f "xcodebuild|xctest|tools/e2e.sh|tools/unit.sh|tools/nightly.sh|aere-playtest-dd.*/Aere Browser Dev.app/Contents/MacOS/|swift-frontend" >/dev/null && return 0
   pgrep -x UserNotificationCenter >/dev/null && return 0   # a system dialog (e.g. a privacy prompt) would take focus
+  [[ -e "$PAUSE" ]] && return 0                             # someone else needs the Mac: start nothing new
   (( $(sysctl -n vm.loadavg | awk '{printf "%d", $2}') >= 6 )) && return 0
   return 1
 }
@@ -75,8 +77,10 @@ chunk() {   # $1 label, $2 minutes, then the command
   local label=$1 mins=$2; shift 2
   if [[ -e "$OUT/$label.done" ]]; then say "skip $label (done)"; return; fi
   if (( DRY )); then say "would run $label (~$mins min): $*"; return; fi
+  [[ -e "$PAUSE" ]] && say "paused ($PAUSE exists) before $label"
   fits_before_nightly $mins || wait_nightly
   gate
+  fits_before_nightly $mins || { wait_nightly; gate; }      # a long pause may have run into the nightly
   if [[ -n "${STOP_AT:-}" ]] && (( $(date +%s) + mins * 60 > $(date -j -f '%Y-%m-%dT%H:%M' "$STOP_AT" +%s) )); then
     say "stop: $label (~$mins min) would end after STOP_AT $STOP_AT"; return
   fi
