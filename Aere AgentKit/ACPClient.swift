@@ -80,14 +80,12 @@ public actor ACPClient: AgentChatClient {
     private var offersAuthStatus = false
     /// (2026-12-18) Antigravity's limits come from its own `/usage` command, run in a side session of its own so nothing
     /// shows in the chat: that session's id (one per chat, reused: agy keeps a file for every session it opens), whether
-    /// a `/usage` answer is being read, what it answered, and when it last ran.
+    /// a `/usage` answer is being read, what it answered, and when it last ran. Its updates never reach the chat.
     private var usageSessionID: String?
     private var usageReading = false
     private var usageAnswer = ""
     private var usageAskedAt: Date?
     private var usageAsking = false
-    /// Every side session's id: their updates never reach the chat, even one that comes before or after the run.
-    private var usageSessionIDs = Set<String>()
     private var nextPermission = 1
     /// Permission requests waiting for the person: our id → (the agent's request id, valid option ids).
     private var permissions: [String: (id: AgentJSON, options: Set<String>)] = [:]
@@ -882,7 +880,6 @@ public actor ACPClient: AgentChatClient {
         } else {
             guard let opened = try? await call("session/new", ["cwd": cwd, "mcpServers": [Any]()], timeout: Self.requestTimeout),
                   let new = opened.object?["sessionId"] as? String, !new.isEmpty else { return }
-            usageSessionIDs.insert(new)
             usageSessionID = new
             id = new
         }
@@ -913,7 +910,6 @@ public actor ACPClient: AgentChatClient {
             }
             return
         }
-        if let id = params["sessionId"] as? String, usageSessionIDs.contains(id) { return }
         guard (params["sessionId"] as? String) == sessionID || sessionID == nil,
               let update = params["update"] as? [String: Any], let kind = update["sessionUpdate"] as? String else { return }
         switch kind {
