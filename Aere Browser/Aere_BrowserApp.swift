@@ -316,6 +316,8 @@ final class AereAppController {
 
     /// (M8) The onboarding window while it is up (first run, or replayed from the Command Bar / Settings).
     @ObservationIgnored private(set) var onboarding: OnboardingWindowController?
+    /// (First Ink) The first-launch overlay while it plays.
+    @ObservationIgnored private var firstInk: FirstInkController?
     /// The Settings window (AppKit-owned; made on first use).
     @ObservationIgnored private(set) var settingsController: AereSettingsWindowController?
     /// (M8) "Make Aere your default browser" requests this session (recorded, not sent, under tests).
@@ -949,6 +951,23 @@ final class AereAppController {
                                                 y: browserWindow.frame.maxY - 40))
         } else {
             window.center()
+        }
+        // (First Ink) On the very first launch the overlay plays over every screen and lands on the welcome page.
+        if !replay, scene == .welcome,
+           FirstInkController.shouldPlay(options: launchOptions, alreadyShown: AereSettings.shared.firstInkShown,
+                                         launchedForSignIn: AppSignInCenter.shared.launchedForSignIn),
+           let mark = controller.welcomeMarkScreenRect() {
+            AereSettings.shared.markFirstInkShown()
+            let ink = FirstInkController(windowFrame: window.frame, markRect: mark,
+                                         dark: AereTheme.Swatch.isDark(NSApp.effectiveAppearance)) { [weak self, weak controller] skipped in
+                guard let self, let controller, let window = controller.window else { return }
+                self.firstInk = nil
+                controller.beginAfterFirstInk(skipped: skipped)
+                self.orderIn(window)
+            }
+            firstInk = ink
+            ink.play()
+            return controller
         }
         orderIn(window)
         return controller

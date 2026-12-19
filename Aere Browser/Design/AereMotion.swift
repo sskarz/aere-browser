@@ -104,7 +104,8 @@ enum AereMotion {
             ("historySwipeArm", historySwipeArm), ("historySwipeCommitFade", historySwipeCommitFade),
             ("historySwipeBadgeOut", historySwipeBadgeOut), ("historySwipeCancel", historySwipeCancel),
         ]
-        /// No transition is longer than this.
+        /// No transition is longer than this. (Showpieces outside `all` are the exceptions: the Library drawer, the toasts,
+        /// and Group Tabs' glide into its folders, `TidyThreads.rows`; none of them makes anything wait.)
         static let cap: TimeInterval = 0.25
 
         /// (2026-12-14, Library drawer) The drawer's choreography, as the owner approved it in the mockup ("Page lift +
@@ -154,6 +155,47 @@ enum AereMotion {
             /// How far the tab page turns (degrees) and the perspective it turns in (points to the eye).
             static let pageAngle: CGFloat = -88
             static let perspective: CGFloat = 700
+        }
+
+        /// (2026-12-18, Ink Threads, TidyThreads.swift) Group Tabs showing its work: threads between related tabs while it
+        /// runs, a slower glide into the folders, the new folders' names typed in, a tick beside "Today". Like the toasts,
+        /// a showpiece outside `all`/`cap`; nothing waits for it (the rows are final at once, every mark is decoration).
+        enum TidyThreads {
+            /// A thread drawing itself when tabs that belong together are found.
+            static let draw: TimeInterval = 0.45
+            /// A thread inking in (faint → ink) when its group is named, and the red bead running it once.
+            static let ink: TimeInterval = 0.25
+            static let bead: TimeInterval = 0.55
+            static let beadRadius: CGFloat = 2.2
+            /// Threads un-drawing when nothing moves (cancelled, refused, failed), or fading as the plan goes in.
+            static let untangle: TimeInterval = 0.3
+            static let letGo: TimeInterval = 0.22
+            /// The rows' glide into their folders (an ordinary change takes `sidebarRows`).
+            static let rows: TimeInterval = 0.34
+            /// A new folder's name, typed letter by letter (between the bounds), from `typeDelay` after it appears.
+            static let typePerLetter: TimeInterval = 0.045
+            static let typeMinimum: TimeInterval = 0.25
+            static let typeMaximum: TimeInterval = 0.6
+            static let typeDelay: TimeInterval = 0.12
+            static let caretWidth: CGFloat = 1.6
+            /// The caret blinks twice after the last letter, then goes.
+            static let caretBlink: TimeInterval = 0.5
+            /// The tick beside "Today" writes itself, holds, fades.
+            static let tick: TimeInterval = 0.2
+            static let markHold: TimeInterval = 1.2
+            static let markFade: TimeInterval = 0.3
+            // Geometry: the threads' two lanes in the margin left of the tab icons (x in the Today section), the icon's
+            // left edge inside a row's face, the gap a thread stops short of it, and the corner radius.
+            static let lanes: [CGFloat] = [2, 4.8]
+            static let iconInset: CGFloat = 9
+            static let gap: CGFloat = 2
+            static let corner: CGFloat = 2.5
+            static let lineWidth: CGFloat = 1.5
+            /// The threads' view: the margin up to the icons.
+            static let marginWidth: CGFloat = 10
+            /// A plan named in its last answer waits for the threads to ink in (at most this), then holds a beat.
+            static let settleMaximum: TimeInterval = 1.1
+            static let settleHold: TimeInterval = 0.15
         }
 
         /// (2026-12-17, Ink Pop, docs/features/toast-motion.md) Toasts and notices: they spring in from their page edge,

@@ -63,6 +63,8 @@ final class AereSettings {
 
     static let onboardingCompletedKey = "aere.onboarding.completed"
     static let onboardingPendingKey = "aere.onboarding.pending"
+    /// (First Ink) Set once the first-launch overlay has played, so it never plays twice.
+    static let firstInkShownKey = "aere.firstInk.shown"
     static let searchEngineKey = "aere.searchEngine"
     static let alwaysReduceMotionKey = "aere.reduceMotion.always"
     /// (M12b) "Ask where to save each download".
@@ -176,6 +178,11 @@ final class AereSettings {
         onboardingPending = pending
         defaults.set(pending, forKey: Self.onboardingPendingKey)
     }
+
+    /// (First Ink) Whether the first-launch overlay has already played on this Mac.
+    var firstInkShown: Bool { defaults.bool(forKey: Self.firstInkShownKey) }
+
+    func markFirstInkShown() { defaults.set(true, forKey: Self.firstInkShownKey) }
 
     /// The first-launch rule: onboarding appears when it was never finished and this is a fresh install (no
     /// database yet) or it was interrupted. Existing users (a database from before M8) aren't interrupted;

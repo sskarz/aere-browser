@@ -109,6 +109,11 @@ final class OnboardingTimeline {
 
     var now: TimeInterval { clock.now }
 
+    /// Moves the current scene on to `localTime` (First Ink hands over with the welcome mark already drawn).
+    func advanceScene(to localTime: TimeInterval) {
+        sceneStart = now - localTime
+    }
+
     /// Seconds into the current scene (its finished time under Reduce Motion).
     var localTime: TimeInterval {
         reduceMotion ? scene.introDuration : max(0, now - sceneStart)

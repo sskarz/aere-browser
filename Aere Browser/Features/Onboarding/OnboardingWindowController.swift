@@ -384,6 +384,25 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         tick()
     }
 
+    /// (First Ink) The welcome page's mark in screen coordinates, where the first-launch overlay lands it.
+    func welcomeMarkScreenRect() -> CGRect? {
+        guard let window else { return nil }
+        // The window hasn't been shown yet, so ask for the layout that sizes the canvas.
+        window.contentView?.needsLayout = true
+        window.contentView?.layoutSubtreeIfNeeded()
+        guard canvas.bounds.width > 200, canvas.bounds.height > 200 else { return nil }
+        let stage = OnboardingStage(bounds: canvas.bounds)
+        let rect = canvas.convert(stage.rect(OnboardingArt.markRect), to: nil)
+        return window.convertToScreen(rect)
+    }
+
+    /// (First Ink) The overlay has drawn the welcome mark: carry on from that frame (or from the start if skipped).
+    func beginAfterFirstInk(skipped: Bool) {
+        if timeline.scene == .welcome { timeline.advanceScene(to: skipped ? 0 : FirstInkTimeline.welcomeHandoff) }
+        canvas.needsDisplay = true
+        updateTimer()
+    }
+
     func tick() {
         guard !isShutDown else { return }
         syncChrome()

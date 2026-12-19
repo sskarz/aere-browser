@@ -1161,6 +1161,8 @@ final class AgentPaneController {
                     if !isStillHere, self.chat == nil, self.choicesLoaded { self.scheduleAutoStart() }
                     return
                 }
+                // (2026-12-18, thread safety) A thread's own scratch folder is made only now that it starts.
+                AereProjects.makeThreadScratch(place)
                 if self.startChat(choice, model: model, workplace: place, project: start, shows: shows && isStillHere,
                                   isNewChatBox: isNewChatBox) != nil, let notice {
                     self.browser?.rootView.pageNotice.show(notice, kind: .info)
@@ -1510,7 +1512,13 @@ final class AgentPaneController {
     /// line). A project's chats show none: the project's settings say where its chats work.
     private func refreshWorkplaceLine() {
         guard let pane = view else { return }
-        let plain = chat.flatMap { $0.projectSpaceID == nil ? $0 : nil }
+        // (2026-12-18) A project thread reopened from history comes back as a plain chat in the project's scratch
+        // folder, whose name is only an id ("project-bf05bd2b-…"): it shows no folder either.
+        let plain = chat.flatMap { chat -> AgentPaneChat? in
+            guard chat.projectSpaceID == nil else { return nil }
+            if let folder = chat.workplace.folder, AereProjects.isScratchFolder(folder) || AereProjects.isThreadScratch(folder) { return nil }
+            return chat
+        }
         pane.workplaceLine = plain?.workplace.line
         pane.workplaceName = plain?.workplace.folderName
     }
@@ -1553,6 +1561,10 @@ final class AgentPaneController {
             let outcome = await AgentCopyEnd.end(place, of: chat, ask: !ask ? nil : { [weak self] question in
                 await self?.askToDeleteCopy(question, words: AgentCopyEnd.questionWords(place)) ?? false
             })
+            // (2026-12-18, thread safety) A thread's copy kept for its uncommitted work: its row and the coordinator say so.
+            if case .kept(let why) = outcome, [.changes, .offBranch, .looseFiles, .changedSince, .answer].contains(why) {
+                ProjectThreadSafety.keptWork(folder, of: chat)
+            }
             guard let self else { return }
             if case .kept = outcome { self.keptCopies.append(folder) }
             if let notice = AgentCopyEnd.notice(outcome, place) {

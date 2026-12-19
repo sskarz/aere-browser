@@ -41,6 +41,8 @@ struct TidyUndoRecord {
     fileprivate let expandedBefore: [UUID: Bool]
     /// Folders the tidy created (removed again by an undo) and removed (put back).
     fileprivate let createdFolderIDs: [UUID]
+    /// (Ink Threads) The folders the tidy made (their names are written in as they appear).
+    var createdFolders: [UUID] { createdFolderIDs }
     fileprivate let removedFolders: [SidebarItem]
     /// The structure right after the apply (an undo needs it unchanged).
     let after: TidyStamp

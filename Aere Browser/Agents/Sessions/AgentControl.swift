@@ -38,18 +38,20 @@ final class AgentControl {
 }
 
 extension AgentSessionManager {
-    /// A real press reached an agent tab's web view (`AgentInputHooks.userInput`).
+    /// A real press reached an agent tab's web view (`AgentInputHooks.userInput`). (Lend a tab, review 3) The person
+    /// has control from then on (`AgentControlState.personHasControl`), also on a tab the agent had already paused
+    /// itself (`handoff`).
     func userDidInput(_ tab: WebKitTab, _ input: AgentInputHooks.Input) {
         guard let session = session(for: tab) else { return }
         switch input {
         case .mouse, .key:
             control.forgetEscape(on: tab.id)
-            session.takeOver(tab.id)
+            session.takeOver(tab.id, byPerson: true)
         case .escape:
             if control.escapePressed(on: tab.id) {
                 session.stop()
             } else {
-                session.takeOver(tab.id)
+                session.takeOver(tab.id, byPerson: true)
             }
         }
     }
@@ -62,9 +64,10 @@ extension AgentSessionManager {
         return true
     }
 
+    /// The Take over / Pause buttons (the tab's mark, the monitor, the pane): the person takes over.
     func takeOver(tab tabID: UUID) {
         guard let tab = AgentTabLookup.tab(AgentTabID(tabID)), let session = session(for: tab) else { return }
-        session.takeOver(tabID)
+        session.takeOver(tabID, byPerson: true)
     }
 
     func giveBack(tab tabID: UUID) {
