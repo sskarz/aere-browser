@@ -107,11 +107,13 @@ async function findOpenIssue(fetchImpl, env, auth, fingerprint) {
 
 /// Files the (validated) report: a comment on the open issue with the same fingerprint, or a new issue.
 /// Returns { number, url, repeat }.
-export async function file(report, env, fetchImpl = fetch) {
+/// `mayComment(number)`: false when that issue has had enough repeat comments for now (the report is then not added).
+export async function file(report, env, fetchImpl = fetch, { mayComment = async () => true } = {}) {
   const auth = await token(env, fetchImpl);
   if (report.fingerprint) {
     const open = await findOpenIssue(fetchImpl, env, auth, report.fingerprint);
     if (open) {
+      if (!(await mayComment(open.number))) return { number: open.number, url: open.html_url, repeat: true };
       const commented = await call(fetchImpl, 'POST', `/repos/${env.GITHUB_REPO}/issues/${open.number}/comments`, auth,
         { body: repeatComment(report) });
       if (commented.ok) return { number: open.number, url: open.html_url, repeat: true };

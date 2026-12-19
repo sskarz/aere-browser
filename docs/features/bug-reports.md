@@ -37,7 +37,7 @@ nothing is offered.
 | `description` | What the person typed, cleaned |
 | `app` | Version, build (of the build that crashed, read from the crash report), release / dev |
 | `system` | macOS version, Mac model (`hw.model`, e.g. Mac14,3), chip, memory in GB, CPU cores, displays, Low Power Mode, thermal state |
-| `state` | Counts and switches only: windows, private windows, Spaces, profiles, tabs, tabs awake, folders, notes, sketchbooks, minutes open, Aere's memory (phys_footprint, MB), reduce motion, tab sleep pace |
+| `state` | Counts and switches only: windows (not private ones; whether any are open isn't sent), Spaces, profiles, tabs, tabs awake, folders, notes, sketchbooks, minutes open, Aere's memory (phys_footprint, MB), reduce motion, tab sleep pace |
 | `problem` | Exception type and signal, the reason (an Objective-C exception's), the messages Swift or AppKit left (`asi`: "Fatal error: …", "*** Terminating app due to uncaught exception …") and the termination line, the thread ("main" or the queue), the failing thread's frames (48 at most) and where an exception was thrown |
 
 **Never sent:** addresses, page or tab titles, page text, file or folder names, chats, the account's user name or full name,
@@ -46,18 +46,22 @@ paths and image UUIDs. A Release build is stripped, so its own frames read "Aere
 the dSYM to symbolicate them (`atos -o <dSYM> -l 0x100000000 0x100000000+0x1a2b3c`).
 
 **Cleaning** (`BugReportScrubber`, and the same rules again in the relay, `tools/bug-relay/src/report.js`): links → `<link>`,
-email addresses → `<email>`, `/Users/<name>` and `/home/<name>` → `~`, `/Volumes/<name>` → `/Volumes/<volume>`, temp folders →
-`<temp>`, known secret shapes (sk-, ghp_, github_pat_, xox?-, AKIA, JWTs), long hex or base64 runs → `<secret>` (Swift's
-mangled `$s…` names are kept), UUIDs → `<id>`, IPv4/IPv6 → `<ip>`, `*.local` / `.lan` / `.home` / `.internal` names →
-`<host>`, phone numbers → `<phone>`; then the account's short and full name as whole words → `<name>`. Frames, symbols and
-hex offsets pass unchanged (unit-tested both ways).
+email addresses → `<email>`, any path under `/Users`, `/home`, `/Volumes` or a temp folder → `<path>` (the whole path to the
+end of its line or quote: file names can hold spaces, so too much goes rather than too little), known secret shapes (sk-,
+ghp_, github_pat_, xox?-, AKIA, JWTs), long hex or base64 runs → `<secret>` (Swift's mangled `$s…` and C++'s `__Z…` names
+are kept), UUIDs → `<id>`, IPv4/IPv6 → `<ip>`, `*.local` / `.lan` / `.home` / `.internal` names and bare lower-case domain
+names (`www.mybank.com`) → `<host>`, phone numbers → `<phone>`; then, as whole words, the account's short and full name and
+the Mac's computer and local host names → `<name>`. Frames, symbols and hex offsets pass unchanged (unit-tested both ways).
+What the person writes is cut at 4,000 characters; a report of their own is titled by its first line (cleaned, 80
+characters at most).
 
 ## The relay (`tools/bug-relay`, README there)
 
 `POST /v1/report` with `Content-Type: application/json` and `X-Aere-Report: 1`. It refuses anything over 64 KB, anything that
 isn't schema 1, unknown kinds, odd versions, out-of-range numbers and nested state; drops unknown keys; strips control and
-bidi characters; cleans every string again; cuts long text. Rate limits: 3 reports a minute per sender IP, 30 a minute in
-all (Workers rate-limiting bindings). With a fingerprint it searches open `bug-report` issues for `aere-fp-<fingerprint>`
+bidi characters; cleans every string again; cuts long text (after cleaning, so nothing is cut in half and slips past). Rate limits: 2 reports a minute per sender IP, 10
+a minute in all (Workers rate-limiting bindings), and with the optional `COUNTS` KV namespace 40 an hour, 200 a day and 20
+"seen again" comments a day on one issue (only reports that passed the checks count). With a fingerprint it searches open `bug-report` issues for `aere-fp-<fingerprint>`
 and adds a "Seen again: Aere …, macOS …, Mac…" comment instead of a new issue. The issue body puts every string the app sent
 in `~~~~` blocks or inline code (no mentions, links, HTML or images can come through) and labels it `bug-report` plus
 `crash` / `problem` / `from-app`. It signs in as a GitHub App (installation token for Issues: write on the one repository,

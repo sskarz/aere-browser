@@ -1,7 +1,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, createVerify } from 'node:crypto';
-import { handle } from '../src/index.js';
+import { handle, MOST_AN_HOUR, MOST_REPEATS_A_DAY } from '../src/index.js';
 import { appJWT, forgetCachedToken, forgetMadeLabels } from '../src/github.js';
 import { crash } from './fixture.mjs';
 
@@ -94,6 +94,26 @@ test('refusals: method, path, type, header, junk, size, rate limit, no repo', as
   assert.equal((await handle(post(crash()), busy, gh.fetchImpl)).status, 429);
   assert.equal((await handle(post(crash()), { GITHUB_TOKEN: 'x' }, gh.fetchImpl)).status, 500);
   assert.equal(gh.calls.length, 0, 'nothing reached GitHub');
+});
+
+test('hour and day caps (KV) stop a slow flood, and a much-hit issue stops gaining comments', async () => {
+  const store = new Map();
+  const COUNTS = { get: async (k) => store.get(k) ?? null, put: async (k, v) => { store.set(k, v); } };
+  const gh = fakeGitHub([
+    [/^GET \/search\/issues/, { body: { items: [{ number: 12, html_url: 'u12', body: 'Fingerprint: `aere-fp-0123456789abcdef`' }] } }],
+    [/comments$/, { status: 201, body: { id: 1 } }],
+  ]);
+  const capped = { ...env, COUNTS };
+  for (let i = 0; i < MOST_REPEATS_A_DAY + 5; i++) assert.equal((await handle(post(crash()), capped, gh.fetchImpl)).status, 200);
+  assert.equal(gh.calls.filter((c) => c.path.endsWith('/comments')).length, MOST_REPEATS_A_DAY, 'comments stop at the cap');
+  for (let i = MOST_REPEATS_A_DAY + 5; i < MOST_AN_HOUR; i++) await handle(post(crash()), capped, gh.fetchImpl);
+  const over = await handle(post(crash()), capped, gh.fetchImpl);
+  assert.equal(over.status, 429);
+  assert.equal(over.headers.get('Retry-After'), '3600');
+  // Junk doesn't count against the caps.
+  store.clear();
+  for (let i = 0; i < MOST_AN_HOUR + 5; i++) await handle(post({ ...crash(), kind: 'nope' }), capped, gh.fetchImpl);
+  assert.equal(store.size, 0);
 });
 
 test('GitHub failing is a 502 with a plain reason', async () => {

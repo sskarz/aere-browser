@@ -12,6 +12,29 @@ const json = (status, body, extra = {}) => new Response(JSON.stringify(body), {
   headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...extra },
 });
 
+// Caps over longer spans than the rate limiters' minute, when a COUNTS KV namespace is bound (wrangler.toml). KV is
+// eventually consistent, so these are approximate: they stop a slow, steady flood, not a burst (the limiters do that).
+export const MOST_AN_HOUR = 40;
+export const MOST_A_DAY = 200;
+export const MOST_REPEATS_A_DAY = 20;
+
+async function bump(kv, key, most, ttl) {
+  const count = Number((await kv.get(key)) ?? 0);
+  if (count >= most) return false;
+  await kv.put(key, String(count + 1), { expirationTtl: ttl });
+  return true;
+}
+
+/// False when this hour's or today's reports are used up.
+async function withinCaps(env, now) {
+  const kv = env.COUNTS;
+  if (!kv) return true;
+  const stamp = now.toISOString();
+  if (Number((await kv.get(`d:${stamp.slice(0, 10)}`)) ?? 0) >= MOST_A_DAY) return false;
+  if (!(await bump(kv, `h:${stamp.slice(0, 13)}`, MOST_AN_HOUR, 7_200))) return false;
+  return bump(kv, `d:${stamp.slice(0, 10)}`, MOST_A_DAY, 172_800);
+}
+
 async function limited(env, binding, key) {
   const limiter = env[binding];
   if (!limiter) return false;  // not configured (local tests): no limit
@@ -49,9 +72,16 @@ export async function handle(request, env, fetchImpl = fetch) {
     if (error instanceof ReportError) return json(400, { ok: false, error: error.message });
     throw error;
   }
+  // Counted only once a report passed its checks, so junk can't use them up.
+  if (!(await withinCaps(env, new Date()))) {
+    return json(429, { ok: false, error: 'the relay has taken all the reports it can for now, try again later' }, { 'Retry-After': '3600' });
+  }
 
   try {
-    const filed = await file(report, env, fetchImpl);
+    // A failure many people hit gets a comment per report, up to a day's cap; after that the report is counted as said.
+    const mayComment = async (number) => !env.COUNTS
+      || bump(env.COUNTS, `c:${new Date().toISOString().slice(0, 10)}:${number}`, MOST_REPEATS_A_DAY, 172_800);
+    const filed = await file(report, env, fetchImpl, { mayComment });
     return json(filed.repeat ? 200 : 201, { ok: true, ...filed });
   } catch (error) {
     if (error instanceof GitHubError) {

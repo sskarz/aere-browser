@@ -88,13 +88,19 @@ nonisolated enum BugReportSender {
     /// GitHub's new-issue page with the report filled in (the text is cut to keep the address under GitHub's limit).
     static func newIssueURL(title: String, body: String) -> URL? {
         var components = URLComponents(string: "https://github.com/\(repository)/issues/new")
-        let limit = 6000
-        let text = body.count > limit ? String(body.prefix(limit)) + "\n~~~~\n\n_(cut to fit)_" : body
-        components?.queryItems = [URLQueryItem(name: "title", value: title), URLQueryItem(name: "body", value: text),
-                                  URLQueryItem(name: "labels", value: "bug-report")]
-        // URLComponents leaves "+" alone, and GitHub would read it as a space.
-        let query = components?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        components?.percentEncodedQuery = query
-        return components?.url
+        // GitHub refuses addresses much past 8,000 characters, and percent-encoding can triple the text: cut the body until
+        // the whole address fits.
+        var limit = 6000
+        while true {
+            let text = body.count > limit ? String(body.prefix(limit)) + "\n~~~~\n\n_(cut to fit)_" : body
+            components?.queryItems = [URLQueryItem(name: "title", value: title), URLQueryItem(name: "body", value: text),
+                                      URLQueryItem(name: "labels", value: "bug-report")]
+            // URLComponents leaves "+" alone, and GitHub would read it as a space.
+            let query = components?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+            components?.percentEncodedQuery = query
+            guard let url = components?.url else { return nil }
+            if url.absoluteString.count <= 7500 || limit <= 500 { return url }
+            limit = limit * 2 / 3
+        }
     }
 }

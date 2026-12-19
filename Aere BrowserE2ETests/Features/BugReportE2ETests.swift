@@ -145,6 +145,7 @@ final class BugReportE2ETests: AereE2ETestCase {
     func testAnExceptionAppKitCaughtOffersReportBugOnce() async throws {
         let window = try XCTUnwrap(driver.mainWindow())
         ExceptionReporting.install()
+        center.listensForExceptions = true
         let exception = NSException(name: .rangeException, reason: "index 9 beyond bounds for /Users/jane/x", userInfo: nil)
         NSApp.reportException(exception)
         let toastShown = await waitUntil(timeout: 5) { self.driver.findView(identifier: BugReportToast.identifier, in: window) != nil }
@@ -153,7 +154,7 @@ final class BugReportE2ETests: AereE2ETestCase {
         let card = try XCTUnwrap(card(in: window))
         XCTAssertEqual(card.titleLabel.stringValue, "Something went wrong in Aere")
         XCTAssertEqual(card.report.kind, .problem)
-        XCTAssertEqual(card.report.problem?.reason, "index 9 beyond bounds for ~/x")
+        XCTAssertEqual(card.report.problem?.reason, "index 9 beyond bounds for <path>")
         XCTAssertTrue(driver.pressElement(identifier: "aere.bugReport.cancel", in: window))
         _ = await waitUntil(timeout: 5) { self.card(in: window) == nil }
 
@@ -194,7 +195,7 @@ final class BugReportE2ETests: AereE2ETestCase {
         card.descriptionBox.text = "Tabs vanish when I switch Spaces"
         XCTAssertTrue(driver.pressElement(identifier: "aere.bugReport.copy", in: window))
         let copied = URLCopier.pasteboard.string(forType: .string) ?? ""
-        XCTAssertTrue(copied.hasPrefix("# [Report] Reported from Aere"), copied)
+        XCTAssertTrue(copied.hasPrefix("# [Report] Tabs vanish when I switch Spaces"), "A report of their own is titled by its first line: \(copied)")
         XCTAssertTrue(copied.contains("Tabs vanish when I switch Spaces"), copied)
         XCTAssertTrue(card.statusLabel.stringValue.hasPrefix("Copied."))
         card.cancelOperation(nil)

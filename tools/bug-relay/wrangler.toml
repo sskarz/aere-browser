@@ -12,20 +12,26 @@ GITHUB_REPO = "sskarz/aere-browser"
 #   GITHUB_APP_PRIVATE_KEY   its private key, converted to PKCS#8 (README)
 #   GITHUB_TOKEN             instead of the App: a fine-grained token with Issues: Read and write on GITHUB_REPO only
 
-# Per sender (by IP): 3 reports a minute.
+# Per sender (by IP): 2 reports a minute.
 [[ratelimits]]
 name = "PER_SENDER"
 namespace_id = "31001"
 
   [ratelimits.simple]
-  limit = 3
+  limit = 2
   period = 60
 
-# Everyone together: 30 reports a minute.
+# Everyone together: 10 reports a minute.
 [[ratelimits]]
 name = "EVERYONE"
 namespace_id = "31002"
 
   [ratelimits.simple]
-  limit = 30
+  limit = 10
   period = 60
+
+# Hour and day caps (40 an hour, 200 a day, 20 repeat comments a day on one issue), kept in a KV namespace. Optional but
+# recommended: create it with `npx wrangler kv namespace create COUNTS` and paste its id below, then uncomment.
+# [[kv_namespaces]]
+# binding = "COUNTS"
+# id = "<the id wrangler printed>"

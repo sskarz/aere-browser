@@ -47,7 +47,6 @@ enum BugReportDiagnostics {
         var state: [String: BugReport.Value] = [:]
         let windows = controller.browserControllers
         state["windows"] = .number(windows.filter { !$0.isIncognito }.count)
-        state["privateWindows"] = .number(windows.filter(\.isIncognito).count)
         if let workspace = controller.workspace {
             state["spaces"] = .number(workspace.spaces.count)
             state["profiles"] = .number(workspace.profiles.count)
@@ -111,7 +110,7 @@ nonisolated enum BugReportBuilder {
         if let build = crash.appBuild { app.build = build }
         let problem = BugReport.Problem(
             type: crash.exceptionType, signal: crash.signal, reason: nil,
-            messages: crash.messages.map { scrubber.scrub($0, limit: 600) }, thread: crash.thread,
+            messages: crash.messages.map { scrubber.scrub($0, limit: 600) }, thread: crash.thread.map { scrubber.scrub($0, limit: 80) },
             frames: crash.frames.map { scrubber.scrub($0, limit: 300) },
             exceptionFrames: crash.exceptionFrames.map { scrubber.scrub($0, limit: 300) })
         return BugReport(kind: .crash, fingerprint: fingerprint(type: crash.exceptionType, frames: crash.ownFrames.isEmpty ? crash.frames : crash.ownFrames),
@@ -120,12 +119,13 @@ nonisolated enum BugReportBuilder {
     }
 
     /// An exception AppKit caught while Aere kept running.
-    static func exception(name: String, reason: String?, stack: [String], processName: String, app: BugReport.App,
-                          system: BugReport.System, state: [String: BugReport.Value], scrubber: BugReportScrubber) -> BugReport {
+    static func exception(name: String, reason: String?, stack: [String], onMainThread: Bool = true, processName: String,
+                          app: BugReport.App, system: BugReport.System, state: [String: BugReport.Value],
+                          scrubber: BugReportScrubber) -> BugReport {
         let frames = stack.prefix(48).map { scrubber.scrub(normalizedSymbolLine($0), limit: 300) }
         let own = frames.filter { CrashReportReader.isOwn($0, processName: processName) }
         let problem = BugReport.Problem(type: scrubber.scrub(name, limit: 64), signal: nil,
-                                        reason: reason.map { scrubber.scrub($0, limit: 1000) }, messages: [], thread: Thread.isMainThread ? "main" : nil,
+                                        reason: reason.map { scrubber.scrub($0, limit: 1000) }, messages: [], thread: onMainThread ? "main" : nil,
                                         frames: frames, exceptionFrames: [])
         return BugReport(kind: .problem, fingerprint: fingerprint(type: name, frames: own.isEmpty ? frames : own),
                          summary: summary(type: scrubber.scrub(name, limit: 64), frames: Array(own.prefix(1)), messages: [], scrubber: scrubber),
@@ -134,7 +134,7 @@ nonisolated enum BugReportBuilder {
 
     /// The person's own report (Help ▸ Report a Bug…).
     static func manual(app: BugReport.App, system: BugReport.System, state: [String: BugReport.Value]) -> BugReport {
-        BugReport(kind: .manual, fingerprint: nil, summary: "Reported from Aere", description: nil, app: app, system: system,
+        BugReport(kind: .manual, fingerprint: nil, summary: BugReport.manualSummary, description: nil, app: app, system: system,
                   state: state, problem: nil)
     }
 

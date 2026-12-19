@@ -11,11 +11,11 @@ Aere ──POST /v1/report (JSON, no personal data)──▶ relay ──GitHub 
 ## What it does with a report
 
 1. Refuses anything that isn't a JSON report from Aere (`X-Aere-Report: 1`), over 64 KB, or over the rate limits
-   (3 a minute per sender, 30 a minute in all).
+   (2 a minute per sender, 10 a minute in all; with the `COUNTS` KV namespace also 40 an hour and 200 a day).
 2. Checks every field (`src/report.js` `validate`), drops unknown keys, strips control characters and cleans every string
    again (links, emails, home folders, secrets, ids, IP addresses, host names, phone numbers).
 3. With a fingerprint (a crash or a problem), searches the open `bug-report` issues for it: found, it adds a "Seen again"
-   comment; not found, it files a new issue labelled `bug-report` + `crash` / `problem` / `from-app`.
+   comment (at most 20 a day on one issue with `COUNTS`; later ones are answered as filed); not found, it files a new issue labelled `bug-report` + `crash` / `problem` / `from-app`.
 4. Answers `{ ok, number, url, repeat }`. It stores nothing and logs only GitHub errors.
 
 ## Deploy (once, about 10 minutes)
@@ -39,6 +39,9 @@ Aere ──POST /v1/report (JSON, no personal data)──▶ relay ──GitHub 
    ```
    `wrangler.toml` sets `GITHUB_REPO` and the two rate limits (their `namespace_id`s must be unique in your Cloudflare
    account; change them if another Worker uses 31001 / 31002).
+   **Recommended:** the hour and day caps. Before `deploy`, run `npx wrangler@4 kv namespace create COUNTS`, paste the id
+   it prints into the commented `[[kv_namespaces]]` block in `wrangler.toml` and uncomment it. Without it only the
+   per-minute limits apply.
 4. **Check it**: `curl https://aere-bug-relay.<you>.workers.dev/` answers `{"ok":true,"service":"aere-bug-relay"}`.
    Send a test report: `node -e "import('./test/fixture.mjs').then(m=>console.log(JSON.stringify(m.crash())))" | curl -s -X POST https://aere-bug-relay.<you>.workers.dev/v1/report -H 'Content-Type: application/json' -H 'X-Aere-Report: 1' -d @-`
    (it files a real issue; close it).
@@ -52,7 +55,7 @@ Instead of the App (simpler, but issues then show *your* account as the author):
 
 ```bash
 node --test test/*.test.mjs          # the tests (no network)
-node local-relay.mjs 8787            # the relay with a pretend GitHub: prints each issue, appends issues.jsonl
+node local-relay.mjs 8787            # the relay with a pretend GitHub: prints each issue, appends issues.jsonl here
 ```
 A Dev build of Aere sends to the local one with `--bug-relay-url=http://127.0.0.1:8787/v1/report`.
 

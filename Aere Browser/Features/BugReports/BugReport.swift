@@ -100,9 +100,26 @@ nonisolated struct BugReport: Codable, Equatable, Sendable {
 
     // MARK: What the card shows
 
+    /// A report of the person's own is titled this until they write something.
+    static let manualSummary = "Reported from Aere"
+    /// What the person writes is cut here (the relay cuts there too).
+    static let mostDescription = 4000
+
+    /// Sets what the person wrote. A report of their own takes its title from the first line of it.
+    mutating func setDescription(_ text: String, scrubber: BugReportScrubber) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        description = trimmed.isEmpty ? nil : text
+        guard kind == .manual else { return }
+        let firstLine = scrubber.scrub(trimmed.components(separatedBy: .newlines).first ?? "", limit: 80)
+            .trimmingCharacters(in: .whitespaces)
+        summary = firstLine.isEmpty ? Self.manualSummary : firstLine
+    }
+
     /// Every line that is sent, in plain words, as the card's "What's sent" shows it (the description is shown in its box).
     var shownLines: [String] {
-        var lines = ["Aere \(app.version) (\(app.build))\(app.flavor == "dev" ? " Dev" : "") on macOS \(system.macOS)",
+        let title = kind == .manual && summary == Self.manualSummary ? "[Report] the first line of what you write" : issueTitle
+        var lines = ["Title: \(title)",
+                     "Aere \(app.version) (\(app.build))\(app.flavor == "dev" ? " Dev" : "") on macOS \(system.macOS)",
                      "Mac: \(system.model), \(system.arch), \(system.memoryGB) GB, \(system.cpuCores) cores, \(system.displays) display\(system.displays == 1 ? "" : "s")",
                      "Low Power Mode \(system.lowPower ? "on" : "off"), heat \(system.thermal)"]
         if !state.isEmpty {
@@ -123,7 +140,7 @@ nonisolated struct BugReport: Codable, Equatable, Sendable {
     /// The report as JSON for the relay, the description cleaned one last time.
     func encodedForSending(scrubber: BugReportScrubber) throws -> Data {
         var copy = self
-        copy.description = description.map { scrubber.scrub($0) }.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        copy.description = description.map { scrubber.scrub($0, limit: Self.mostDescription) }.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         return try encoder.encode(copy)
@@ -134,7 +151,7 @@ nonisolated struct BugReport: Codable, Equatable, Sendable {
     func issueMarkdown(scrubber: BugReportScrubber) -> String {
         var parts = ["Sent from inside Aere with **Report Bug**."]
         if let fingerprint { parts.append("Fingerprint: `aere-fp-\(fingerprint)`") }
-        let said = description.map { scrubber.scrub($0) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let said = description.map { scrubber.scrub($0, limit: Self.mostDescription) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         parts.append("### What happened\n\n" + (said.isEmpty ? "_Nothing written._" : "~~~~text\n\(said)\n~~~~"))
         parts.append("### Details\n\n~~~~text\n" + shownLines.joined(separator: "\n") + "\n~~~~")
         return parts.joined(separator: "\n\n")

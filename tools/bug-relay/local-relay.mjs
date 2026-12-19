@@ -4,16 +4,17 @@
 //   then start a Dev build with --bug-relay-url=http://127.0.0.1:8787/v1/report
 //
 // Every report goes through the real checks (src/report.js, src/index.js). Nothing reaches GitHub: each "issue" is printed
-// and appended to issues.jsonl in the folder it runs from, numbered from 1; a report with the fingerprint of an earlier
+// and appended to issues.jsonl next to this script, numbered from 1; a report with the fingerprint of an earlier
 // one becomes a "comment" on it, as on GitHub.
 import { createServer } from 'node:http';
 import { appendFileSync } from 'node:fs';
 import { handle } from './src/index.js';
 
 const port = Number(process.argv[2] ?? 8787);
+const issuesFile = new URL('issues.jsonl', import.meta.url);
 const issues = [];
 const log = (entry) => {
-  appendFileSync('issues.jsonl', JSON.stringify(entry) + '\n');
+  appendFileSync(issuesFile, JSON.stringify(entry) + '\n');
   console.log(`\n=== ${entry.type} #${entry.number}: ${entry.title ?? ''}\n${entry.body}\n`);
 };
 

@@ -26,7 +26,8 @@ enum ExceptionReporting {
 
 extension NSApplication {
     /// After `ExceptionReporting.install()` this runs as `reportException(_:)`, and calling it calls AppKit's own.
-    @objc dynamic func aereReportException(_ exception: NSException) {
+    /// Nonisolated: AppKit can report an exception from any thread; `BugReportCenter` hops to the main thread itself.
+    @objc dynamic nonisolated func aereReportException(_ exception: NSException) {
         BugReportCenter.exceptionCaught(name: exception.name.rawValue, reason: exception.reason,
                                         stack: exception.callStackSymbols)
         aereReportException(exception)

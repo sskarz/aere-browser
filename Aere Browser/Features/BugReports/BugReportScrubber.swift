@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import SystemConfiguration
 
 nonisolated struct BugReportScrubber: Sendable {
     /// The person's own names on this Mac (the account's short name and full name), replaced wherever they appear.
@@ -22,8 +23,11 @@ nonisolated struct BugReportScrubber: Sendable {
 
     /// The names of the account Aere runs in.
     static var forThisMac: BugReportScrubber {
-        // Whole names only: a first name alone ("Will", "Mark") is too often an ordinary word.
-        BugReportScrubber(ownNames: [NSUserName(), NSFullUserName()])
+        // Whole names only: a first name alone ("Will", "Mark") is too often an ordinary word. The Mac's own name too
+        // ("Jane's MacBook Pro"), and its local host name.
+        let computer = SCDynamicStoreCopyComputerName(nil, nil) as String?
+        let local = SCDynamicStoreCopyLocalHostName(nil) as String?
+        return BugReportScrubber(ownNames: [NSUserName(), NSFullUserName(), computer, local].compactMap { $0 })
     }
 
     /// (pattern, replacement, case-insensitive), in order.
@@ -31,21 +35,24 @@ nonisolated struct BugReportScrubber: Sendable {
         // Links first: an address can hold an email, a token or a path.
         (#"\b[a-z][a-z0-9+.-]{1,15}://[^\s"'<>()\]]+"#, "<link>", true),
         (#"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b"#, "<email>", true),
-        // Home folders and other per-person folder names.
-        (#"/(Users|home)/[^/\s"']+"#, "~", false),
-        (#"/Volumes/[^/\s"']+"#, "/Volumes/<volume>", false),
-        (#"/(private/)?var/folders/[^\s"']+"#, "<temp>", false),
+        // A path in a home folder, on another disk or in a temp folder: the whole path, to the end of the line or quote
+        // (folder and file names can hold spaces, so where a path ends can't be told; too much goes rather than too little).
+        (#"(?:/(?:Users|home|Volumes)/|/(?:private/)?var/folders/)[^"'\n<>]*"#, "<path>", false),
         // Well-known secret shapes.
         (#"\b(sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})"#,
          "<secret>", false),
         (#"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"#, "<id>", true),
         // Long hex or base64 runs (hashes, keys, cookies). Swift's mangled names start with "$s" and are kept.
         (#"(?<![$\w])[0-9a-f]{32,}\b"#, "<secret>", true),
-        (#"(?<![$\w/])(?=[A-Za-z0-9+/_-]{40,})(?=\S*[A-Z])(?=\S*[a-z])(?=\S*[0-9])[A-Za-z0-9+/_-]{40,}={0,2}"#, "<secret>", false),
+        (#"(?<![$\w/])(?!_+Z)(?=[A-Za-z0-9+/_-]{40,})(?=\S*[A-Z])(?=\S*[a-z])(?=\S*[0-9])[A-Za-z0-9+/_-]{40,}={0,2}"#, "<secret>", false),
         // Network names.
         (#"\b(?:\d{1,3}\.){3}\d{1,3}\b"#, "<ip>", false),
         (#"\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}\b"#, "<ip>", true),
         (#"\b[\w-]+\.(local|lan|home|internal)\b"#, "<host>", true),
+        // Bare domain names ("www.mybank.com"): lower-case labels and a common top-level domain, so Swift names
+        // ("Foo.bar", "com.apple.main-thread") stay.
+        (#"\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|app|co|edu|gov|me|ai|xyz|info|biz|us|uk|de|fr|ca|au|in|jp|cn|ru|br|nl|es|it|ch|se|no)\b(?![.\w-])"#,
+         "<host>", false),
         // Phone numbers (a + and at least 9 digits, or the US shape).
         (#"\+\d[\d ()-]{8,}\d"#, "<phone>", false),
         (#"\(?\b\d{3}\)?[ .-]\d{3}[ .-]\d{4}\b"#, "<phone>", false),

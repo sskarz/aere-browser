@@ -27,6 +27,9 @@ final class BugReportCenter {
     static let offeredCrashesKey = "aere.bugReports.offeredCrashes"
     /// At most this many "Report Bug" toasts per launch.
     static let mostToastsPerLaunch = 3
+    /// When a session that didn't quit cleanly started, until its crash report is found (macOS can write it late, or the
+    /// next launch can quit before looking). Given up after a day.
+    static let pendingCrashKey = "aere.bugReports.pendingCrashSince"
 
     // Seams (tests point them elsewhere).
     var crashFolder = CrashReportReader.defaultFolder
@@ -44,6 +47,11 @@ final class BugReportCenter {
     private(set) var uncleanSessionStart: Date?
     /// Failures already offered this launch (by fingerprint).
     private(set) var offeredThisLaunch: Set<String> = []
+    /// Exceptions already looked at this launch (name and reason), so one that repeats on every event is passed over cheaply.
+    private var seenExceptions: Set<String> = []
+    /// Exceptions AppKit catches are offered only while this is on: set when the session opens (tests set it themselves), so
+    /// a test host that swapped `reportException:` in an earlier test doesn't offer toasts in later ones.
+    var listensForExceptions = false
     /// The last report a card was made for (tests).
     private(set) var lastPresented: BugReport?
 
@@ -57,7 +65,10 @@ final class BugReportCenter {
         processName = ProcessInfo.processInfo.processName
         bundleID = Bundle.main.bundleIdentifier ?? AereBuildIdentity.releaseBundleIdentifier
         offeredThisLaunch = []
+        seenExceptions = []
         lastPresented = nil
+        listensForExceptions = false
+        defaults.removeObject(forKey: Self.pendingCrashKey)
     }
 
     // MARK: Session
@@ -65,6 +76,7 @@ final class BugReportCenter {
     /// The session's store opened: leave the "running" note, and, if the last session didn't quit cleanly, look for its crash.
     func sessionDidOpen(storageRoot: URL, lookForCrash: Bool = true) {
         guard runningNote == nil else { return }
+        _ = BugReportDiagnostics.launchedAt  // "minutes open" counts from here, not from the first report
         let folder = storageRoot.appendingPathComponent("Bug Reports", isDirectory: true)
         let note = folder.appendingPathComponent("running.json", isDirectory: false)
         uncleanSessionStart = Self.readNote(note)
@@ -73,7 +85,18 @@ final class BugReportCenter {
         try? JSONSerialization.data(withJSONObject: body).write(to: note, options: .atomic)
         runningNote = note
         ExceptionReporting.install()
-        if lookForCrash, let since = uncleanSessionStart { scheduleCrashLook(since: since, attempt: 0) }
+        listensForExceptions = true
+        guard lookForCrash, let since = pendingCrashSince(adding: uncleanSessionStart) else { return }
+        scheduleCrashLook(since: since, attempt: 0)
+    }
+
+    /// The earliest unclean start whose crash hasn't been found yet (this one or one carried over), kept a day.
+    private func pendingCrashSince(adding start: Date?) -> Date? {
+        var since = defaults.object(forKey: Self.pendingCrashKey) as? Date
+        if let pending = since, Date().timeIntervalSince(pending) > 86_400 { since = nil }
+        if let start { since = min(since ?? start, start) }
+        if let since { defaults.set(since, forKey: Self.pendingCrashKey) } else { defaults.removeObject(forKey: Self.pendingCrashKey) }
+        return since
     }
 
     /// A clean quit (or the test session ended): the note goes, so the next launch knows nothing crashed.
@@ -115,6 +138,7 @@ final class BugReportCenter {
             CrashReportReader.newestCrash(in: folder, processName: name, bundleID: bundle, since: since.addingTimeInterval(-60))
         }.value
         guard let crash else { return false }
+        defaults.removeObject(forKey: Self.pendingCrashKey)
         var offered = defaults.stringArray(forKey: Self.offeredCrashesKey) ?? []
         guard !offered.contains(crash.incident) else { return true }
         guard let controller = AereAppController.shared.currentBrowser, controller.window != nil else { return false }
@@ -134,21 +158,28 @@ final class BugReportCenter {
     /// AppKit caught an exception (`ExceptionReporting`). Read now, offered on the next turn (the app may be mid-way through
     /// something that just failed).
     nonisolated static func exceptionCaught(name: String, reason: String?, stack: [String]) {
+        let onMainThread = Thread.isMainThread
         DispatchQueue.main.async {
-            MainActor.assumeIsolated { _ = shared.offerException(name: name, reason: reason, stack: stack) }
+            MainActor.assumeIsolated {
+                guard shared.listensForExceptions else { return }
+                _ = shared.offerException(name: name, reason: reason, stack: stack, onMainThread: onMainThread)
+            }
         }
     }
 
     /// Returns the toast, or nil when nothing is offered (offers off, offered already, too many, no window).
     @discardableResult
-    func offerException(name: String, reason: String?, stack: [String]) -> BugReportToast? {
-        guard AereSettings.shared.offersBugReports else { return nil }
-        let report = BugReportBuilder.exception(name: name, reason: reason, stack: stack, processName: processName,
-                                                app: BugReportDiagnostics.app, system: BugReportDiagnostics.system,
-                                                state: BugReportDiagnostics.state(), scrubber: scrubber)
+    func offerException(name: String, reason: String?, stack: [String], onMainThread: Bool = true) -> BugReportToast? {
+        // The cheap checks first: a failure that repeats on every event shouldn't build a report each time.
+        guard AereSettings.shared.offersBugReports, offeredThisLaunch.count < Self.mostToastsPerLaunch,
+              let controller = AereAppController.shared.currentBrowser, controller.window != nil,
+              seenExceptions.insert(name + "\n" + (reason ?? "")).inserted else { return nil }
+        let report = BugReportBuilder.exception(name: name, reason: reason, stack: stack, onMainThread: onMainThread,
+                                                processName: processName, app: BugReportDiagnostics.app,
+                                                system: BugReportDiagnostics.system, state: BugReportDiagnostics.state(),
+                                                scrubber: scrubber)
         let key = report.fingerprint ?? name
-        guard !offeredThisLaunch.contains(key), offeredThisLaunch.count < Self.mostToastsPerLaunch,
-              let controller = AereAppController.shared.currentBrowser, controller.window != nil else { return nil }
+        guard !offeredThisLaunch.contains(key) else { return nil }
         offeredThisLaunch.insert(key)
         return showToast(for: report, in: controller)
     }
@@ -184,14 +215,14 @@ final class BugReportCenter {
             controller?.dismissOverlay()
         }
         card.onDone = { [weak controller] in controller?.dismissOverlay() }
-        card.onSend = { [weak self, weak card] text in
+        card.onSend = { [weak self, weak card, weak controller] text in
             guard let self, let card else { return }
-            self.send(report, description: text, from: card)
+            self.send(report, description: text, from: card, in: controller)
         }
         card.onCopy = { [weak self, weak card] text in
             guard let self, let card else { return }
             var report = report
-            report.description = text
+            report.setDescription(text, scrubber: self.scrubber)
             let board = URLCopier.pasteboard
             board.clearContents()
             board.setString("# \(report.issueTitle)\n\n" + report.issueMarkdown(scrubber: self.scrubber), forType: .string)
@@ -202,7 +233,7 @@ final class BugReportCenter {
         card.onOpenOnGitHub = { [weak self, weak controller] text in
             guard let self, let controller else { return }
             var report = report
-            report.description = text
+            report.setDescription(text, scrubber: self.scrubber)
             controller.dismissOverlay()
             if let url = BugReportSender.newIssueURL(title: report.issueTitle, body: report.issueMarkdown(scrubber: self.scrubber)) {
                 _ = controller.openTab(url: url)
@@ -216,18 +247,28 @@ final class BugReportCenter {
         return card
     }
 
-    private func send(_ report: BugReport, description: String, from card: BugReportCard) {
+    private func send(_ report: BugReport, description: String, from card: BugReportCard, in controller: BrowserWindowController?) {
         guard let relay = relayURL else { return }
         var report = report
-        report.description = description.isEmpty ? nil : description
+        report.setDescription(description, scrubber: scrubber)
         guard let body = try? report.encodedForSending(scrubber: scrubber) else {
             return card.setFailed("This report couldn't be put together. Try Report a Bug… in the Help menu.")
         }
         card.setSending()
         let session = urlSession
-        Task { [weak card] in
+        Task { [weak card, weak controller] in
             let result = await BugReportSender.send(body, to: relay, session: session)
-            guard let card else { return }
+            // The card was closed while it sent (Esc, or the window's other card): say how it went on the page instead.
+            guard let card, card.window != nil else {
+                guard let controller, controller.window != nil else { return }
+                switch result {
+                case .success(let filed):
+                    controller.rootView.pageNotice.show("Bug report sent, as issue #\(filed.number) on Aere's GitHub.", kind: .info)
+                case .failure(let failure):
+                    controller.rootView.pageNotice.show("The bug report wasn't sent. \(failure.message)", kind: .problem)
+                }
+                return
+            }
             switch result {
             case .success(let filed): card.setSent(filed)
             case .failure(let failure): card.setFailed(failure.message)

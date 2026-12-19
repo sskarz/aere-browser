@@ -26,8 +26,11 @@ final class BugReportUnitTests: AereUnitTestCase {
         let cases = [
             ("mail me at jane.doe@example.com", "mail me at <email>"),
             ("opened https://bank.example/account?id=42 then", "opened <link> then"),
-            ("at /Users/jane/Library/Caches/x", "at ~/Library/Caches/x"),
-            ("/Volumes/Jane Disk/a", "/Volumes/<volume> Disk/a"),
+            ("at /Users/jane/Library/Caches/x", "at <path>"),
+            ("/Volumes/Jane Disk/Tax Return 2026.pdf", "<path>"),
+            ("open '/var/folders/ab/cd/T/x.txt' failed", "open '<path>' failed"),
+            ("loading www.mybank.com failed", "loading <host> failed"),
+            ("mail.my-clinic.org.uk was slow", "<host> was slow"),
             ("key sk-ant-api03-abcdefghijklmnop", "key <secret>"),
             ("token ghp_abcdefghijklmnopqrstuvwxyz0123", "token <secret>"),
             ("id 6F9619FF-8B86-D011-B42D-00CF4FC964FF here", "id <id> here"),
@@ -43,7 +46,8 @@ final class BugReportUnitTests: AereUnitTestCase {
     func testScrubberTakesOutThisMacsNamesAsWholeWords() {
         XCTAssertEqual(F.scrubber.scrub("Jane Appleseed's tabs, jane said"), "<name>'s tabs, <name> said")
         XCTAssertEqual(F.scrubber.scrub("janet and janeway stay"), "janet and janeway stay")
-        XCTAssertEqual(F.scrubber.scrub("/Users/jane/Desktop"), "~/Desktop")
+        XCTAssertEqual(F.scrubber.scrub("/Users/jane/Desktop/Jane Appleseed CV.pdf"), "<path>")
+        XCTAssertEqual(F.scrubber.scrub("on Jane Appleseed's MacBook Pro"), "on <name>'s MacBook Pro")
         XCTAssertEqual(BugReportScrubber(ownNames: ["al", " "]).ownNames, [], "Too short a name would eat words")
     }
 
@@ -55,9 +59,12 @@ final class BugReportUnitTests: AereUnitTestCase {
             "3  AppKit  -[NSApplication run] + 480",
             "4  libc++  std::__1::basic_string<char>::append(char const*) + 12",
             "5  Aere Browser  +0x1a2b3c",
+            "6  WebCore  __ZN7WebCore12ChromeClient23runJavaScriptAlertEPNS_10FrameERKN3WTF6StringE + 40",
+            "7  Foundation  thread com.apple.main-thread on NSRunLoop.run",
             "0x0000000104a8c120",
         ]
-        for frame in frames { XCTAssertEqual(BugReportScrubber.forThisMac.scrub(frame), frame) }
+        let plain = BugReportScrubber(ownNames: [])
+        for frame in frames { XCTAssertEqual(plain.scrub(frame), frame) }
         XCTAssertEqual(F.scrubber.scrub(String(repeating: "word ", count: 100), limit: 20).count, 21)
     }
 
@@ -161,7 +168,7 @@ final class BugReportUnitTests: AereUnitTestCase {
                                                 processName: "Aere Browser", app: F.app, system: F.system, state: F.state, scrubber: F.scrubber)
         XCTAssertEqual(report.kind, .problem)
         XCTAssertEqual(report.summary, "NSRangeException in $s12Aere_Browser3FooC3baryyF")
-        XCTAssertEqual(report.problem?.reason, "index 5 for ~/x")
+        XCTAssertEqual(report.problem?.reason, "index 5 for <path>")
         XCTAssertEqual(report.problem?.frames.count, 3)
     }
 
@@ -194,16 +201,38 @@ final class BugReportUnitTests: AereUnitTestCase {
 
     func testOpenOnGitHubFillsInTheNewIssuePage() throws {
         var report = BugReportBuilder.manual(app: F.app, system: F.system, state: F.state)
-        report.description = "Tabs vanish + come back"
+        report.setDescription("Tabs vanish + come back\nwhen I switch Spaces", scrubber: F.scrubber)
         let url = try XCTUnwrap(BugReportSender.newIssueURL(title: report.issueTitle, body: report.issueMarkdown(scrubber: F.scrubber)))
         XCTAssertEqual(url.host(), "github.com")
         XCTAssertEqual(url.path(), "/sskarz/aere-browser/issues/new")
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        XCTAssertEqual(items.first { $0.name == "title" }?.value, "[Report] Reported from Aere")
+        XCTAssertEqual(items.first { $0.name == "title" }?.value, "[Report] Tabs vanish + come back")
         XCTAssertTrue(items.first { $0.name == "body" }?.value?.contains("Tabs vanish + come back") == true)
         XCTAssertFalse(url.absoluteString.contains("+come"), "A + stays a plus, not a space")
         let long = BugReportSender.newIssueURL(title: "t", body: String(repeating: "x", count: 50_000))
         XCTAssertLessThan(long?.absoluteString.count ?? .max, 8_000, "Under GitHub's address limit")
+        let encoded = BugReportSender.newIssueURL(title: "t", body: String(repeating: "<é> ", count: 5_000))
+        XCTAssertLessThan(encoded?.absoluteString.count ?? .max, 8_000, "Still under it when every character is percent-encoded")
+    }
+
+    func testAReportOfTheirOwnIsTitledByWhatTheyWrite() throws {
+        var report = BugReportBuilder.manual(app: F.app, system: F.system, state: F.state)
+        XCTAssertEqual(report.shownLines.first, "Title: [Report] the first line of what you write")
+        report.setDescription("  Jane Appleseed's tabs vanish at jane@example.com\nmore  ", scrubber: F.scrubber)
+        XCTAssertEqual(report.summary, "<name>'s tabs vanish at <email>")
+        XCTAssertEqual(report.shownLines.first, "Title: [Report] <name>'s tabs vanish at <email>")
+        report.setDescription("   ", scrubber: F.scrubber)
+        XCTAssertEqual(report.summary, BugReport.manualSummary)
+        XCTAssertNil(report.description)
+
+        // A crash keeps its own title; what is written is cut to the relay's length.
+        let crash = try XCTUnwrap(CrashReportReader.parse(F.ips(), file: folder, bundleID: F.bundleID))
+        var crashReport = BugReportBuilder.crash(crash, app: F.app, system: F.system, state: F.state, scrubber: F.scrubber)
+        let summary = crashReport.summary
+        crashReport.setDescription(String(repeating: "word ", count: 2_000), scrubber: F.scrubber)
+        XCTAssertEqual(crashReport.summary, summary)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: crashReport.encodedForSending(scrubber: F.scrubber)) as? [String: Any])
+        XCTAssertEqual((object["description"] as? String)?.count, BugReport.mostDescription + 1)
     }
 
     // MARK: The running note

@@ -8,8 +8,11 @@ test('scrub removes personal data the app might have missed', () => {
   const cases = [
     ['mail me at jane.doe@example.com', 'mail me at <email>'],
     ['opened https://bank.example/account?id=42 then', 'opened <link> then'],
-    ['at /Users/jane/Library/Caches/x', 'at ~/Library/Caches/x'],
-    ['/Volumes/Jane Disk/a', '/Volumes/<volume> Disk/a'],
+    ['at /Users/jane/Library/Caches/x', 'at <path>'],
+    ['/Volumes/Jane Disk/Tax Return 2026.pdf', '<path>'],
+    ["open '/var/folders/ab/cd/T/x.txt' failed", "open '<path>' failed"],
+    ['loading www.mybank.com failed', 'loading <host> failed'],
+    ['mail.my-clinic.org.uk was slow', '<host> was slow'],
     ['key sk-ant-api03-abcdefghijklmnop', 'key <secret>'],
     ['token ghp_abcdefghijklmnopqrstuvwxyz0123', 'token <secret>'],
     ['id 6F9619FF-8B86-D011-B42D-00CF4FC964FF here', 'id <id> here'],
@@ -28,6 +31,8 @@ test('scrub keeps what a stack needs', () => {
     '2  Aere Browser  $s12Aere_Browser24BrowserWindowControllerC13performSwitch2toy10Foundation4UUIDV_tF + 88',
     '3  AppKit  -[NSApplication run] + 480',
     '4  libc++  std::__1::basic_string<char>::append(char const*) + 12',
+    '5  WebCore  __ZN7WebCore12ChromeClient23runJavaScriptAlertEPNS_10FrameERKN3WTF6StringE + 40',
+    '6  Foundation  thread com.apple.main-thread on NSRunLoop.run',
     '0x0000000104a8c120',
   ];
   for (const frame of frames) assert.equal(scrub(frame), frame);
