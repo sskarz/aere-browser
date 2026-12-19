@@ -249,7 +249,7 @@ nonisolated enum AgentDetector {
         return String(line.prefix(80))
     }
 
-    private static func sanitized(_ line: Substring) -> String {
+    static func sanitized(_ line: Substring) -> String {
         // Colour / cursor escape sequences first (their letters would otherwise stay behind), then any control character.
         let plain = String(line).replacingOccurrences(of: "\u{1B}\\[[0-9;?]*[ -/]*[@-~]", with: "", options: .regularExpression)
         let scalars = plain.unicodeScalars.filter { scalar in

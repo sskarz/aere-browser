@@ -420,4 +420,34 @@ extension AgentPaneUnitTests {
         XCTAssertFalse(current.contains { $0.id == AgentInkwell.updateAgentID })
         XCTAssertTrue(current.contains { $0.title == "Antigravity doesn't report plan limits, so none are shown." })
     }
+    /// (2026-12-19) Every agent updates with its own updater (the person's copy), and says how it went in one line.
+    func testAgentUpdaterRunsEachHarnessOwnUpdater() async throws {
+        XCTAssertEqual(AgentUpdater.ownCommand(.claude), ["update"])
+        XCTAssertEqual(AgentUpdater.ownCommand(.codex), ["update"])
+        XCTAssertEqual(AgentUpdater.ownCommand(.antigravity), ["update"])
+        XCTAssertEqual(AgentUpdater.ownCommand(.copilot), ["update"])
+        XCTAssertEqual(AgentUpdater.ownCommand(.opencode), ["upgrade"])
+        XCTAssertEqual(AgentUpdater.lastLine("Checking…\n\u{1B}[32mClaude Code is up to date (2.1.345)\u{1B}[0m\n\n"),
+                       "Claude Code is up to date (2.1.345)")
+        XCTAssertNil(AgentUpdater.lastLine("\n  \n"))
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("aere-update-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let good = folder.appendingPathComponent("agy")
+        try "#!/bin/sh\n[ \"$1\" = update ] || exit 9\necho Downloading\necho 'Update successful!'\n".write(to: good, atomically: true, encoding: .utf8)
+        let bad = folder.appendingPathComponent("opencode")
+        try "#!/bin/sh\necho 'Install anyways?' >&2\nexit 1\n".write(to: bad, atomically: true, encoding: .utf8)
+        for file in [good, bad] { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path) }
+        let env = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory()]
+        let said = try await AgentUpdater.update(.antigravity, name: "Antigravity",
+                                                 program: AgentToolsProgram(executable: good, environment: env), loginPath: nil)
+        XCTAssertEqual(said, "Update successful!")
+        do {
+            _ = try await AgentUpdater.update(.opencode, name: "OpenCode", program: AgentToolsProgram(executable: bad, environment: env), loginPath: nil)
+            XCTFail("a failing updater must throw")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "OpenCode's updater stopped: Install anyways?")
+        }
+    }
 }

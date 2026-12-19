@@ -61,25 +61,6 @@ nonisolated enum AgentAntigravityRuntime {
         }
         return false
     }
-
-    /// (Inkwell) Brings the `agy` chats use up to date: Aere's own copy is downloaded afresh (the pinned build, verified as
-    /// above); the person's own copy runs its own updater, `agy update` (Google's, unchanged: the same as typing it in
-    /// Terminal). Throws a sentence for people.
-    static func update(_ program: AgentToolsProgram) async throws {
-        if AgentAdapterInstaller.isAereProgram(program.executable.path) {
-            _ = try await install()
-            return
-        }
-        let result = await AgentDetector.run(program.executable.path, program.prefix + ["update"], environment: program.environment,
-                                             timeout: 300, keepsTail: true, includeErrors: true)
-        guard result.status == 0 else {
-            let last = result.output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-                .last { !$0.isEmpty }
-            let why = result.timedOut ? "it took too long." : last.map { String($0.prefix(200)) } ?? "it didn't say why."
-            throw Failure.updateFailed(why)
-        }
-        log.notice("antigravity updated with its own updater")
-    }
     /// The program inside the archive (one file).
     static let archivedProgram = "antigravity"
     /// The arguments that start its ACP server over stdio: only what ACP needs (owner's rule, see above).
@@ -93,14 +74,12 @@ nonisolated enum AgentAntigravityRuntime {
         case downloadFailed(String)
         case checksumMismatch
         case unpackFailed(String)
-        case updateFailed(String)
 
         var errorDescription: String? {
             switch self {
             case .downloadFailed(let why): "Aere couldn't download Antigravity (\(why)). Check your connection and try again."
             case .checksumMismatch: "The Antigravity download didn't match the copy Aere expects, so Aere deleted it. Try again later."
             case .unpackFailed(let why): "Aere couldn't unpack Antigravity (\(why))."
-            case .updateFailed(let why): "Antigravity's updater stopped: \(why)"
             }
         }
     }

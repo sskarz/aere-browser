@@ -102,6 +102,8 @@ final class AgentsConnectSection: AgentsSectionView {
     private var workingIsSetup = false
     /// Whether `working` is being disconnected.
     private var workingIsDisconnect = false
+    /// (2026-12-19) Whether `working` is being updated (its own updater, `AgentUpdater`).
+    private var workingIsUpdate = false
     /// Connected agents whose Agent pane chat still needs its one-time setup (Claude Code without its adapter).
     private(set) var chatSetupNeeded: Set<AereAgent> = []
     /// Tests: check for a missing program as the real app does.
@@ -412,6 +414,35 @@ final class AgentsConnectSection: AgentsSectionView {
         }
     }
 
+    // MARK: Update
+
+    /// (2026-12-19) An agent on this Mac can be updated: its own updater for the person's copy, a fresh copy of Aere's own
+    /// (`AgentUpdater`). In the row's menu (its … button and right-click).
+    private func canUpdate(_ agent: AereAgent) -> Bool {
+        ["connected", "notConnected", "connectedNeedsSetup", "ready", "signedOut", "needsSetup"].contains(state(of: agent).value)
+    }
+
+    private func update(_ agent: AereAgent) {
+        guard agentsOn, working == nil, canUpdate(agent) else { return }
+        working = agent
+        workingIsUpdate = true
+        setMessage("")
+        render()
+        Task { @MainActor [weak self] in
+            let line: String
+            do {
+                line = try await AgentUpdates.run(agent.paneKind, name: agent.displayName)
+            } catch {
+                line = "Aere couldn't update \(agent.displayName). \(error.localizedDescription)"
+            }
+            guard let self else { return }
+            self.working = nil
+            self.workingIsUpdate = false
+            self.setMessage(line)
+            self.reload()
+        }
+    }
+
     // MARK: The row's menu, Disconnect
 
     private func isConnected(_ agent: AereAgent) -> Bool {
@@ -434,6 +465,9 @@ final class AgentsConnectSection: AgentsSectionView {
         if let action { menu.own.append(.action(.init(action, "aere.menu.agent.connect") { [weak self] in self?.press(agent) })) }
         if hasTools(agent) {
             menu.own.append(.action(.init("Tools & Skills…", "aere.menu.agent.tools") { [weak self] in self?.openTools(agent) }))
+        }
+        if canUpdate(agent) {
+            menu.own.append(.action(.init("Update \(agent.displayName)", "aere.menu.agent.update") { [weak self] in self?.update(agent) }))
         }
         menu.own.append(.action(.init("Check Again", "aere.menu.agent.refresh") { [weak self] in self?.refreshPressed() }))
         if isConnected(agent) {
@@ -584,6 +618,7 @@ final class AgentsConnectSection: AgentsSectionView {
     /// (`AereAgentState.line`), the same the Agent pane shows, except while this page is working on the agent.
     private func state(of agent: AereAgent) -> (text: String, value: String, button: RowButton?) {
         if working == agent {
+            if workingIsUpdate { return ("Updating…", "updating", nil) }
             return (workingIsDisconnect ? "Disconnecting…" : workingIsSetup ? "Setting up…" : "Connecting…", "connecting", nil)
         }
         guard agentsOn else { return ("—", "unknown", nil) }

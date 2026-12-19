@@ -2350,18 +2350,12 @@ final class AgentPaneController {
                 if self?.openMenuName == "usage" { self?.reopenMenu("usage") }
             }
             let line: String
-            if let program = await AgentToolsServices.program(for: kind) {
-                do {
-                    try await AgentAntigravityRuntime.update(program)
-                    AgentPaneServices.launcher?.forgetDetection()
-                    line = "\(name) is up to date. Start a new \(name) chat to see your plan limits here."
-                    Self.agentUpdateNote = line
-                } catch {
-                    line = "Aere couldn't update \(name). \(error.localizedDescription)"
-                    Self.agentUpdateNote = nil
-                }
-            } else {
-                line = "Aere couldn't find \(name) on this Mac to update it."
+            do {
+                let said = try await AgentUpdates.run(kind, name: name)
+                line = "\(said) Start a new \(name) chat to see your plan limits here."
+                Self.agentUpdateNote = line
+            } catch {
+                line = "Aere couldn't update \(name). \(error.localizedDescription)"
                 Self.agentUpdateNote = nil
             }
             chat?.appendAereNotice(line)
