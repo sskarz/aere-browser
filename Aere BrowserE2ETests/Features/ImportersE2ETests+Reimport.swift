@@ -71,7 +71,7 @@ extension ImportersE2ETests {
                                into: space)
 
         let first = await importOnce(controller, in: window)
-        XCTAssertEqual(first, "Imported 3 bookmarks and 4 history entries from Chrome. Already here: 1 bookmark.")
+        XCTAssertEqual(first, "Imported 3 bookmarks and 5 history entries from Chrome. Already here: 1 bookmark. Left in Chrome: 1 bookmark that isn't a web page.")
         let folder = try XCTUnwrap(pinnedFolder("From Chrome", in: space))
         XCTAssertEqual(pinnedTitles(in: space, parent: folder.id), ["Notes", "Marsupials", "Other Bookmarks"])
         let marsupials = try XCTUnwrap(pinnedFolder("Marsupials", in: space))
@@ -84,14 +84,14 @@ extension ImportersE2ETests {
         XCTAssertEqual(quokkaVisits, 9)
 
         let second = await importOnce(controller, in: window)
-        XCTAssertEqual(second, "Nothing new to import from Chrome. Already here: 4 bookmarks and 4 history entries.")
+        XCTAssertEqual(second, "Nothing new to import from Chrome. Already here: 4 bookmarks and 5 history entries. Left in Chrome: 1 bookmark that isn't a web page.")
         assertStatusRowsFit(controller, window: window, expectWrapped: true, snapshot: "importers-reimport-nothing-new")
         let folders = workspace.items.values.filter { $0.spaceID == space.id && $0.kind == .folder }
         XCTAssertEqual(folders.filter { $0.title.hasPrefix("From Chrome") }.count, 1)
         XCTAssertEqual(folders.filter { $0.title == "Marsupials" }.count, 1, "A folder of the same name is reused")
         XCTAssertEqual(links(under: folder.id, in: workspace).count, linkCount)
         let historyCount = await store.historyCount(profileID: space.profileID)
-        XCTAssertEqual(historyCount, 4)
+        XCTAssertEqual(historyCount, 5)
         let quokkaAgain = await store.searchHistory(profileID: space.profileID, text: "quokka", limit: 5).first?.visitCount
         XCTAssertEqual(quokkaAgain, 9, "Visit counts are never added up by a second import")
 
@@ -99,7 +99,7 @@ extension ImportersE2ETests {
         let wombat = try XCTUnwrap(workspace.items.values.first { $0.parentID == marsupials.id && $0.title == "Wombat burrows" })
         workspace.remove([wombat])
         let third = await importOnce(controller, in: window)
-        XCTAssertEqual(third, "Imported 1 bookmark from Chrome. Already here: 3 bookmarks and 4 history entries.")
+        XCTAssertEqual(third, "Imported 1 bookmark from Chrome. Already here: 3 bookmarks and 5 history entries. Left in Chrome: 1 bookmark that isn't a web page.")
         XCTAssertEqual(controller.importPanel.status.earlier.count, 2)
         assertStatusRowsFit(controller, window: window, expectWrapped: true, snapshot: "importers-reimport-three-rows")
         XCTAssertEqual(pinnedTitles(in: space, parent: marsupials.id), ["Quokka facts", "Wombat burrows"])
@@ -307,7 +307,7 @@ extension ImportersE2ETests {
 
         try clickControl("aere.onboarding.importButton", in: window)
         let first = await waitForImport(controller)
-        XCTAssertEqual(first, "Imported 4 bookmarks and 4 history entries from Chrome.")
+        XCTAssertEqual(first, "Imported 4 bookmarks and 5 history entries from Chrome. Left in Chrome: 1 bookmark that isn't a web page.")
         XCTAssertEqual(pinnedTitles(in: space, parent: own.id), ["My notes"], "the person's folder is left alone")
         let imported = try XCTUnwrap(pinnedFolder("From Chrome 2", in: space))
         XCTAssertEqual(pinnedTitles(in: space, parent: imported.id), ["Aere Field Notes", "Marsupials", "Other Bookmarks"])
@@ -316,7 +316,7 @@ extension ImportersE2ETests {
         try workspace.renameFolder(imported.id, to: "Old Chrome")
         try clickControl("aere.onboarding.importButton", in: window)
         let second = await waitForImport(controller)
-        XCTAssertEqual(second, "Nothing new to import from Chrome. Already here: 4 bookmarks and 4 history entries.")
+        XCTAssertEqual(second, "Nothing new to import from Chrome. Already here: 4 bookmarks and 5 history entries. Left in Chrome: 1 bookmark that isn't a web page.")
         XCTAssertEqual(folders(in: space, parent: nil, in: workspace).map(\.title), ["From Chrome", "Old Chrome"])
         XCTAssertEqual(pinnedTitles(in: space, parent: own.id), ["My notes"])
     }

@@ -127,10 +127,24 @@ final class OnboardingImportPanel: NSView {
     }
 
     func showPermissionCard(for kind: BrowserKind) {
+        // (Import test 2026-12-19) The card names the browser macOS kept private: it said "Safari" for every browser.
+        permissionCard.title = Self.permissionTitle(for: kind)
+        permissionCard.message = Self.permissionMessage(for: kind)
         permissionCard.isHidden = false
         status.state = .idle
         needsLayout = true
-        _ = kind
+    }
+
+    static func permissionTitle(for kind: BrowserKind) -> String { "\(kind.displayName) needs your permission" }
+
+    static func permissionMessage(for kind: BrowserKind) -> String {
+        // Tabs only for the browsers whose tabs Aere brings over.
+        let tabs: Bool = switch kind {
+        case .firefox, .zen, .arc, .dia: true
+        default: false
+        }
+        let what = tabs ? "\(kind.displayName)'s bookmarks, history and tabs" : "\(kind.displayName)'s bookmarks and history"
+        return "macOS keeps \(what) private. Give Aere Full Disk Access in System Settings › Privacy & Security, then try again."
     }
 
     func hidePermissionCard() {
