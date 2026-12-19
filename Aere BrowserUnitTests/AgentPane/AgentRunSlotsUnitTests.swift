@@ -64,4 +64,46 @@ final class AgentRunSlotsUnitTests: AereUnitTestCase {
         slots.finish(first)
         slots.finish(second)
     }
+
+    /// macOS can miss telling Aere that memory eased (it sends "normal" only to apps it warned since its last
+    /// re-warning round). The kernel's level is read again: on each new message and while one waits for memory.
+    func testAMissedNormalFromMacOSDoesNotLeaveMessagesWaitingForMemory() {
+        let slots = AgentRunSlots.shared
+        slots.chosenLimit = 3
+        var level: MemoryPressureLevel = .warning
+        slots.kernelLevelOverride = { level }
+        slots.kernelReported()
+        XCTAssertTrue(slots.isUnderPressure)
+
+        // Memory eased but no "normal" came: the next message reads the kernel and starts with the others.
+        level = .normal
+        var started: [String] = []
+        let first = AgentRunSlots.Ticket { started.append("first") }
+        slots.enqueue(first)
+        XCTAssertFalse(slots.isUnderPressure, "a new message reads the kernel's level again")
+        let second = AgentRunSlots.Ticket { started.append("second") }
+        slots.enqueue(second)
+        XCTAssertEqual(started, ["first", "second"])
+
+        // Tight again with one waiting; it eases with no "normal": the recheck starts it.
+        level = .warning
+        slots.kernelReported()
+        let third = AgentRunSlots.Ticket { started.append("third") }
+        slots.enqueue(third)
+        XCTAssertEqual(started, ["first", "second"], "memory is tight and two already work")
+        XCTAssertTrue(slots.isHeldByMemory)
+        level = .normal
+        slots.recheckKernel()
+        XCTAssertEqual(started, ["first", "second", "third"], "the recheck saw memory ease")
+        for ticket in [first, second, third] { slots.finish(ticket) }
+    }
+
+    /// A test's own `setPressure(true)` is not undone by the kernel's real level.
+    func testTheRecheckLeavesATestsPressureAlone() {
+        let slots = AgentRunSlots.shared
+        slots.kernelLevelOverride = { .normal }
+        slots.setPressure(true)
+        slots.recheckKernel()
+        XCTAssertTrue(slots.isUnderPressure)
+    }
 }

@@ -103,8 +103,10 @@ names in code; plain-language settings; anything missing is set up for the perso
   4 on 24 GB, 6 on 32 GB+. While macOS reports memory pressure (a `DispatchSource` memory-pressure watcher that exists
   only while a chat is open, reading `kern.memorystatus_vm_pressure_level` on each event) chats take
   turns one at a time (`effectiveLimit` 1): a lone message still starts, a second waits ("waiting for memory"); a
-  running one is never stopped. (2026-12-19: pressure used to stop every turn, so a Mac resting in "warning" left even
-  the only chat waiting for good.) Stop takes a waiting message back.
+  running one is never stopped. macOS sends "normal" only to apps it warned since its last 25 s re-warning round, so
+  a tight reading is checked against the kernel's level on each new message and every 5 s while one waits for memory
+  (`recheckKernel`). (2026-12-19: pressure used to stop every turn and a missed "normal" was never noticed, so a
+  friend's beta 42 sat on "waiting for memory" with plenty free.) Stop takes a waiting message back.
 - **Resting** (`AgentPaneChat.rest()` / `wake()`): a ready chat idle for 10 minutes (`restAfter`) closes its agent's
   program and MCP key; its transcript, browser session and agent tabs stay. Only agents that reopen sessions
   (`canLoadSessions`), and only once the session is on the agent's disk (Claude Code and Codex write it with the first

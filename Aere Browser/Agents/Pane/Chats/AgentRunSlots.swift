@@ -13,7 +13,8 @@
 //  a running turn is never stopped. (2026-12-19) Before, pressure let no turn start at all, so on a Mac that sat in
 //  "warning" (common on 8–16 GB Macs with a few apps open) even the only chat said "waiting for memory" for good.
 //
-//  Idle rule: the memory-pressure watcher exists only while some chat is open.
+//  Idle rule: the memory-pressure watcher exists only while some chat is open; the kernel-level recheck ticks only while
+//  a message waits for memory.
 //
 
 import Dispatch
@@ -93,6 +94,7 @@ final class AgentRunSlots {
     /// run before this returns.
     func enqueue(_ ticket: Ticket) {
         guard !waiting.contains(where: { $0 === ticket }), !running.contains(where: { $0 === ticket }) else { return }
+        recheckKernel()
         waiting.append(ticket)
         pump()
         changed()
@@ -134,10 +136,24 @@ final class AgentRunSlots {
     }
 
     private func changed() {
+        updateRecheckTimer()
         NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 
     // MARK: Memory pressure
+
+    /// The tight reading came from macOS (not a test's `setPressure`): the kernel's level is read again to see it end.
+    private var pressureFromKernel = false
+    /// Reads the kernel's level again while a message waits for memory (only then: nothing ticks otherwise).
+    private var recheckTimer: Timer?
+    static let recheckInterval: TimeInterval = 5
+
+    /// (Tests) The kernel's level instead of `kern.memorystatus_vm_pressure_level`.
+    var kernelLevelOverride: (() -> MemoryPressureLevel?)?
+    private var kernelLevel: MemoryPressureLevel? {
+        if let kernelLevelOverride { return kernelLevelOverride() }
+        return SystemMemoryPressureSource.kernelLevel
+    }
 
     /// A chat opened / closed somewhere: the pressure watcher runs only while there is one.
     func chatOpened() {
@@ -146,32 +162,67 @@ final class AgentRunSlots {
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
         source.setEventHandler { [weak self, weak source] in
             guard let event = source?.data else { return }
-            MainActor.assumeIsolated { self?.pressureEvent(event) }
+            MainActor.assumeIsolated { self?.kernelReported(event) }
         }
         source.resume()
         pressureSource = source
     }
 
-    /// The event's flags can hold several changes at once (normal and warning both set): the kernel's level now is
-    /// the truth; the flags count only when it can't be read.
-    private func pressureEvent(_ event: DispatchSource.MemoryPressureEvent) {
-        let level = SystemMemoryPressureSource.kernelLevel ?? (event.contains(.critical) ? .critical
-            : event.contains(.warning) ? .warning : .normal)
-        setPressure(Self.isTight(level))
+    /// macOS's source said the pressure changed. Its flags can hold several changes at once (normal and warning both
+    /// set), so the kernel's level now is the truth; the flags count only when it can't be read.
+    ///
+    /// (2026-12-19) The source is not a reliable on/off switch: macOS sends "normal" only to apps it warned since its
+    /// last re-warning round (it forgets every app's warning each 25 s of lasting pressure, then warns them again one
+    /// by one), so an app can miss "normal" and believe memory is tight long after it eased. A friend's beta 42 sat
+    /// on "waiting for memory" with plenty free. So a tight reading is checked again against the kernel's level: on
+    /// each new message and every few seconds while one waits.
+    func kernelReported(_ event: DispatchSource.MemoryPressureEvent = []) {
+        let level = kernelLevel ?? (event.contains(.critical) ? .critical : event.contains(.warning) ? .warning : .normal)
+        pressureFromKernel = Self.isTight(level)
+        apply(tight: pressureFromKernel)
+    }
+
+    /// A tight reading from macOS is read again from the kernel (a missed "normal" ends here).
+    func recheckKernel() {
+        guard pressureFromKernel, let level = kernelLevel, !Self.isTight(level) else { return }
+        pressureFromKernel = false
+        apply(tight: false)
     }
 
     private static func isTight(_ level: MemoryPressureLevel) -> Bool { level == .warning || level == .critical }
+
+    private func updateRecheckTimer() {
+        let needed = isUnderPressure && pressureFromKernel && !waiting.isEmpty
+        if needed, recheckTimer == nil {
+            let timer = Timer(timeInterval: Self.recheckInterval, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.recheckKernel() }
+            }
+            timer.tolerance = 1
+            RunLoop.main.add(timer, forMode: .common)
+            recheckTimer = timer
+        } else if !needed, let timer = recheckTimer {
+            timer.invalidate()
+            recheckTimer = nil
+        }
+    }
 
     func chatClosed() {
         openChats = max(0, openChats - 1)
         guard openChats == 0 else { return }
         pressureSource?.cancel()
         pressureSource = nil
+        pressureFromKernel = false
         isUnderPressure = false
+        updateRecheckTimer()
     }
 
-    /// (Tests too) Memory got tight / eased.
+    /// (Tests) Memory got tight / eased, as if macOS said so and the kernel agreed until told otherwise.
     func setPressure(_ tight: Bool) {
+        pressureFromKernel = false
+        apply(tight: tight)
+    }
+
+    private func apply(tight: Bool) {
         guard tight != isUnderPressure else { return }
         isUnderPressure = tight
         pump()
@@ -182,6 +233,10 @@ final class AgentRunSlots {
         running = []
         waiting = []
         isUnderPressure = false
+        pressureFromKernel = false
+        kernelLevelOverride = nil
+        recheckTimer?.invalidate()
+        recheckTimer = nil
         memoryOverride = nil
         AereSettings.shared.defaults.removeObject(forKey: Self.limitKey)
     }
