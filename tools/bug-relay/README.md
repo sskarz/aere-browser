@@ -1,0 +1,65 @@
+# Aere bug relay
+
+A Cloudflare Worker that turns a bug report sent from inside Aere into a GitHub issue, so people **without a GitHub account**
+can report bugs. The app can't hold a GitHub token itself (anyone could pull it out of the app and post anything); the relay
+holds it, checks every report and files it as a bot. What the app sends and how: `docs/features/bug-reports.md`.
+
+```
+Aere ──POST /v1/report (JSON, no personal data)──▶ relay ──GitHub App token──▶ issue (or a comment on the same open one)
+```
+
+## What it does with a report
+
+1. Refuses anything that isn't a JSON report from Aere (`X-Aere-Report: 1`), over 64 KB, or over the rate limits
+   (3 a minute per sender, 30 a minute in all).
+2. Checks every field (`src/report.js` `validate`), drops unknown keys, strips control characters and cleans every string
+   again (links, emails, home folders, secrets, ids, IP addresses, host names, phone numbers).
+3. With a fingerprint (a crash or a problem), searches the open `bug-report` issues for it: found, it adds a "Seen again"
+   comment; not found, it files a new issue labelled `bug-report` + `crash` / `problem` / `from-app`.
+4. Answers `{ ok, number, url, repeat }`. It stores nothing and logs only GitHub errors.
+
+## Deploy (once, about 10 minutes)
+
+1. **Create a GitHub App** (github.com ▸ Settings ▸ Developer settings ▸ GitHub Apps ▸ New):
+   - Name: e.g. `aere-bug-reports`. Homepage: the repo. Webhook: **off** (untick Active).
+   - Repository permissions: **Issues: Read and write**, nothing else. (Metadata: read-only is added by GitHub.)
+   - "Where can this app be installed": Only on this account. Create it.
+   - Note the **App ID**. Under "Private keys", **Generate a private key** (a `.pem` downloads).
+   - **Install App** ▸ your account ▸ Only select repositories ▸ `aere-browser`.
+2. **Convert the key** (GitHub gives PKCS#1, Workers need PKCS#8):
+   `openssl pkcs8 -topk8 -nocrypt -in aere-bug-reports.*.private-key.pem -out key-pkcs8.pem`
+3. **Deploy** from this folder (needs a free Cloudflare account; Node 20+):
+   ```bash
+   cd tools/bug-relay
+   npx wrangler@4 login
+   npx wrangler@4 secret put GITHUB_APP_ID            # the App ID
+   npx wrangler@4 secret put GITHUB_APP_PRIVATE_KEY < key-pkcs8.pem
+   npx wrangler@4 deploy                              # prints https://aere-bug-relay.<you>.workers.dev
+   rm key-pkcs8.pem                                   # keep the original .pem somewhere safe, or delete it too
+   ```
+   `wrangler.toml` sets `GITHUB_REPO` and the two rate limits (their `namespace_id`s must be unique in your Cloudflare
+   account; change them if another Worker uses 31001 / 31002).
+4. **Check it**: `curl https://aere-bug-relay.<you>.workers.dev/` answers `{"ok":true,"service":"aere-bug-relay"}`.
+   Send a test report: `node -e "import('./test/fixture.mjs').then(m=>console.log(JSON.stringify(m.crash())))" | curl -s -X POST https://aere-bug-relay.<you>.workers.dev/v1/report -H 'Content-Type: application/json' -H 'X-Aere-Report: 1' -d @-`
+   (it files a real issue; close it).
+5. **Point Aere at it**: set `BugReportSender.relayURL` in `Aere Browser/Features/BugReports/BugReportSender.swift` to
+   `https://aere-bug-relay.<you>.workers.dev/v1/report` and ship a build. From then on the card says **Send Report**.
+
+Instead of the App (simpler, but issues then show *your* account as the author): a fine-grained personal access token with
+**only** `aere-browser` and **Issues: Read and write**, as `npx wrangler@4 secret put GITHUB_TOKEN`.
+
+## Run it locally
+
+```bash
+node --test test/*.test.mjs          # the tests (no network)
+node local-relay.mjs 8787            # the relay with a pretend GitHub: prints each issue, appends issues.jsonl
+```
+A Dev build of Aere sends to the local one with `--bug-relay-url=http://127.0.0.1:8787/v1/report`.
+
+## Abuse
+
+The address is public, so anyone can post a well-formed report. What stops a flood: the per-sender and global rate limits,
+the 64 KB cap, the strict schema, the dedupe (the same fingerprint only adds comments), and GitHub's own limits on the App.
+If spam ever gets through, lower the limits in `wrangler.toml`, or uninstall the App to stop all filing at once. Apple's App
+Attest (proving a request comes from a real Aere) isn't used: developers report it unavailable on Macs, and it needs
+server-side checks.

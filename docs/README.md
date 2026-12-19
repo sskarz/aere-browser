@@ -86,6 +86,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [system](features/system-2026-12-10.md) ·
 [sync design (not built)](features/sync-design.md) ·
 [security: pop-ups, Privacy Report, password checks, CSV import](features/security-2026-12-10.md) ·
+[Report Bug (crash reports to GitHub issues)](features/bug-reports.md) ·
 [reading: Listen to Page, Reading List, Highlights](features/reading-2026-12-10.md) ·
 [apps: web apps, search suggestions, private window lock](features/apps-2026-12-10.md) ·
 [M18 agent groundwork: hooks, identity, schema v29](features/m18-agents-groundwork.md) ·
