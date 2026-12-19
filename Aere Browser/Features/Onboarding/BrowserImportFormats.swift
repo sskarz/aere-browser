@@ -13,6 +13,20 @@ import Foundation
 nonisolated enum BrowserImportFormats {
     struct FormatError: Error {}
 
+    /// History read from a browser: the entries brought over, and how many web pages the window or limit left out.
+    struct HistoryRead {
+        var entries: [ImportedHistoryEntry]
+        var leftOut: Int
+    }
+
+    /// SQL that keeps only web addresses in column `column` (LIKE is case-insensitive for ASCII).
+    static func webURLFilter(_ column: String = "url") -> String {
+        "(\(column) LIKE 'http://%' OR \(column) LIKE 'https://%')"
+    }
+
+    /// How many of `total` web pages a read didn't bring over.
+    private static func leftOut(total: Int, read: Int) -> Int { max(0, total - read) }
+
     // MARK: Chromium
 
     /// Chrome-style `Bookmarks` JSON: `roots.bookmark_bar` → top level, `roots.other` → "Other Bookmarks",
@@ -54,8 +68,15 @@ nonisolated enum BrowserImportFormats {
 
     /// Chromium `History` (`urls` table), visited since `since`, most recent first.
     static func chromiumHistory(_ database: URL, since: Date, limit: Int) throws -> [ImportedHistoryEntry] {
+        try chromiumHistoryCounting(database, since: since, limit: limit).entries
+    }
+
+    /// `chromiumHistory`, plus how many web pages it left behind (older than `since` or past `limit`).
+    static func chromiumHistoryCounting(_ database: URL, since: Date, limit: Int) throws -> HistoryRead {
         let db = try SQLiteConnection(url: database)
         defer { db.close() }
+        var total = 0
+        try db.query("SELECT COUNT(*) FROM urls WHERE hidden = 0 AND \(webURLFilter())") { total = $0.int(0) }
         var entries: [ImportedHistoryEntry] = []
         let sql = """
             SELECT url, title, visit_count, last_visit_time FROM urls
@@ -66,7 +87,7 @@ nonisolated enum BrowserImportFormats {
             entries.append(ImportedHistoryEntry(url: url, title: row.string(1) ?? "", visitCount: max(1, row.int(2)),
                                                 lastVisit: date(chromium: row.int64(3))))
         }
-        return entries
+        return HistoryRead(entries: entries, leftOut: leftOut(total: total, read: entries.count))
     }
 
     /// The default search engine from Chromium's `Preferences` (`default_search_provider_data`).
@@ -104,7 +125,7 @@ nonisolated enum BrowserImportFormats {
             return (children[parent] ?? []).sorted { $0.position < $1.position }.compactMap { row in
                 switch row.type {
                 case 1:
-                    guard let url = row.url.flatMap(URL.init(string:)) else { return nil }
+                    guard let url = row.url.flatMap(bookmarkURL) else { return nil }
                     return ImportedBookmark(title: row.title, url: url)
                 case 2:
                     return .folder(row.title, build(row.id, depth: depth + 1))
@@ -128,8 +149,18 @@ nonisolated enum BrowserImportFormats {
 
     /// Firefox `moz_places` visited since `since` (`last_visit_date` is microseconds since 1970).
     static func firefoxHistory(_ database: URL, since: Date, limit: Int) throws -> [ImportedHistoryEntry] {
+        try firefoxHistoryCounting(database, since: since, limit: limit).entries
+    }
+
+    /// `firefoxHistory`, plus how many visited web pages it left behind (older than `since` or past `limit`).
+    static func firefoxHistoryCounting(_ database: URL, since: Date, limit: Int) throws -> HistoryRead {
         let db = try SQLiteConnection(url: database)
         defer { db.close() }
+        var total = 0
+        try db.query("""
+            SELECT COUNT(*) FROM moz_places
+            WHERE hidden = 0 AND visit_count > 0 AND last_visit_date IS NOT NULL AND \(webURLFilter())
+            """) { total = $0.int(0) }
         var entries: [ImportedHistoryEntry] = []
         try db.query("""
             SELECT url, COALESCE(title, ''), visit_count, last_visit_date FROM moz_places
@@ -140,7 +171,86 @@ nonisolated enum BrowserImportFormats {
             entries.append(ImportedHistoryEntry(url: url, title: row.string(1) ?? "", visitCount: max(1, row.int(2)),
                                                 lastVisit: Date(timeIntervalSince1970: Double(row.int64(3)) / 1_000_000)))
         }
-        return entries
+        return HistoryRead(entries: entries, leftOut: leftOut(total: total, read: entries.count))
+    }
+
+    /// Largest number of tabs read from a Firefox session file.
+    static let maxFirefoxTabs = 2_000
+
+    /// (Import test 2026-12-19) Firefox's `sessionstore.jsonlz4` / `recovery.jsonlz4`: `windows[*].tabs[*]`, each with
+    /// `entries` (`url`, `title`), a 1-based `index` of the entry it shows, `pinned` and `hidden`. Returns the pinned
+    /// tabs and the other open tabs, web addresses only, each address once. Closed windows and tabs are not read.
+    /// Container tabs (`userContextId`) come over as plain tabs: Aere has no containers.
+    static func firefoxTabs(_ data: Data) throws -> (pinned: [ImportedBookmark], open: [ImportedBookmark]) {
+        let json = try JSONSerialization.jsonObject(with: try mozLz4Decompress(data))
+        guard let root = json as? [String: Any], let windows = root["windows"] as? [Any] else { throw FormatError() }
+        var pinned: [ImportedBookmark] = []
+        var open: [ImportedBookmark] = []
+        var seen = Set<String>()
+        var read = 0
+        for case let window as [String: Any] in windows.prefix(64) {
+            for case let tab as [String: Any] in window["tabs"] as? [Any] ?? [] {
+                guard read < maxFirefoxTabs else { break }
+                read += 1
+                guard (tab["hidden"] as? Bool) != true else { continue }
+                let entries = (tab["entries"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+                guard !entries.isEmpty else { continue }
+                let index = (tab["index"] as? Int) ?? entries.count
+                let entry = entries[min(max(index, 1), entries.count) - 1]
+                guard let raw = entry["url"] as? String, raw.count <= 8_192, let url = URL(string: raw), isWeb(url),
+                      seen.insert(url.absoluteString).inserted else { continue }
+                let title = PageText.singleLine((entry["title"] as? String) ?? "", limit: 200)
+                let link = ImportedBookmark(title: title.isEmpty ? (url.host() ?? raw) : title, url: url)
+                if (tab["pinned"] as? Bool) == true { pinned.append(link) } else { open.append(link) }
+            }
+        }
+        return (pinned, open)
+    }
+
+    /// (Import test 2026-12-19) The default search engine in Firefox's `search.json.mozlz4`: `metaData.defaultEngineId`
+    /// (older files: `metaData.current`, the engine's name) names one of `engines` (`id`, `_name`, `_urls[*].template`).
+    /// The engine's address picks the matching Aere engine; an engine stored without addresses (Firefox's built-in
+    /// ones) is matched by its id or name. Nil when the file names no default or no engine Aere offers.
+    static func firefoxSearchEngine(_ data: Data) -> SearchEngine? {
+        guard let raw = try? mozLz4Decompress(data),
+              let root = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] else { return nil }
+        let meta = root["metaData"] as? [String: Any] ?? [:]
+        let defaultID = (meta["defaultEngineId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let currentName = (meta["current"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        guard defaultID != nil || currentName != nil else { return nil }
+        let engines = (root["engines"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+        let engine = engines.first { engine in
+            if let defaultID { return (engine["id"] as? String) == defaultID }
+            return (engine["_name"] as? String) == currentName
+        }
+        if let engine {
+            for case let link as [String: Any] in engine["_urls"] as? [Any] ?? [] {
+                guard let template = (link["template"] as? String)?.replacingOccurrences(of: "{searchTerms}", with: "x"),
+                      let host = URLComponents(string: template)?.host else { continue }
+                if let match = SearchEngine.matching(host: host) { return match }
+            }
+            if let name = engine["_name"] as? String, let match = searchEngine(named: name) { return match }
+        }
+        return (defaultID ?? currentName).flatMap(searchEngine(named:))
+    }
+
+    /// An Aere engine for a Firefox engine id or name ("ddg", "DuckDuckGo", "google", "Bing", …).
+    static func searchEngine(named name: String) -> SearchEngine? {
+        let key = name.lowercased()
+        if key == "ddg" || key.hasPrefix("ddg@") || key.contains("duckduckgo") { return .duckDuckGo }
+        if key.contains("brave") { return .brave }
+        if key.contains("bing") { return .bing }
+        if key.contains("kagi") { return .kagi }
+        if key.contains("ecosia") { return .ecosia }
+        if key.contains("google") { return .google }
+        return nil
+    }
+
+    /// A bookmark's address. (Import test 2026-12-19) A keyword search bookmark ("…?q=%s") holds a "%s" that isn't a
+    /// valid escape, so URL(string:) turned it into "%25s", a link that searched for "%s"; the "%s" is dropped instead,
+    /// which leaves the search page.
+    static func bookmarkURL(_ raw: String) -> URL? {
+        URL(string: raw.contains("%s") ? raw.replacingOccurrences(of: "%s", with: "") : raw)
     }
 
     // MARK: Zen
@@ -310,8 +420,18 @@ nonisolated enum BrowserImportFormats {
     /// Safari `History.db`: `history_items` with their latest `history_visits` row (`visit_time` is seconds
     /// since 2001-01-01).
     static func safariHistory(_ database: URL, since: Date, limit: Int) throws -> [ImportedHistoryEntry] {
+        try safariHistoryCounting(database, since: since, limit: limit).entries
+    }
+
+    /// `safariHistory`, plus how many visited web pages it left behind (older than `since` or past `limit`).
+    static func safariHistoryCounting(_ database: URL, since: Date, limit: Int) throws -> HistoryRead {
         let db = try SQLiteConnection(url: database)
         defer { db.close() }
+        var total = 0
+        try db.query("""
+            SELECT COUNT(*) FROM history_items i
+            WHERE \(webURLFilter("i.url")) AND EXISTS (SELECT 1 FROM history_visits v WHERE v.history_item = i.id)
+            """) { total = $0.int(0) }
         var entries: [ImportedHistoryEntry] = []
         try db.query("""
             SELECT i.url,
@@ -325,7 +445,7 @@ nonisolated enum BrowserImportFormats {
             entries.append(ImportedHistoryEntry(url: url, title: row.string(1) ?? "", visitCount: max(1, row.int(2)),
                                                 lastVisit: Date(timeIntervalSinceReferenceDate: row.double(3))))
         }
-        return entries
+        return HistoryRead(entries: entries, leftOut: leftOut(total: total, read: entries.count))
     }
 
     // MARK: Arc
@@ -452,7 +572,7 @@ nonisolated enum BrowserImportFormats {
                 let attributes = text.substring(with: NSRange(location: open, length: close - open))
                 let end = indexOf("</a", from: close) ?? length
                 let title = decodeEntities(text.substring(with: NSRange(location: close + 1, length: end - close - 1)))
-                if let href = attribute("href", in: attributes), let url = URL(string: decodeEntities(href)) {
+                if let href = attribute("href", in: attributes), let url = bookmarkURL(decodeEntities(href)) {
                     stack[stack.count - 1].children.append(ImportedBookmark(title: title, url: url))
                 }
                 index = end

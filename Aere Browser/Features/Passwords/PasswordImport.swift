@@ -5,7 +5,7 @@
 //  (Security round 2026-12-10) "Import Passwords…": a CSV export from Safari, Chrome, Edge, Brave, Firefox, 1Password or
 //  Bitwarden (PasswordCSV.swift) into the current profile's password store.
 //
-//  Flow: the Passwords card's "Import…" (`aere.passwordsImportButton`) or File ▸ Import ▸ Passwords from CSV File…
+//  Flow: the Passwords card's "Import…" (`aere.passwordsImportButton`) or Tools ▸ Import Passwords…
 //  (`PasswordImport.perform(in:)`) → an Open panel (`openPanelResponder` answers under tests; the test host never shows
 //  one) → the file is read once off the main actor (`PasswordImport.read`) and planned against what is saved → the
 //  preview card `aere.passwordImportCard`: counts (`aere.passwordImportCounts`, value "new=…,same=…,conflict=…,skipped=…"),
@@ -39,7 +39,7 @@ enum PasswordImport {
         refusedRequests = 0
     }
 
-    /// File ▸ Import ▸ Passwords from CSV File…, the Passwords card's Import…, "Import Passwords" in the Command Bar.
+    /// Tools ▸ Import Passwords…, the Passwords card's Import…, "Import Passwords" in the Command Bar.
     static func perform(in controller: BrowserWindowController) {
         guard !controller.isIncognito, AereAppController.shared.passwords != nil else {
             refusedRequests += 1

@@ -392,7 +392,7 @@ final class OnboardingE2ETests: AereE2ETestCase {
                        ["aere.onboarding.importProfile.0", "aere.onboarding.importProfile.1"])
         press("aere.onboarding.importButton", in: window)
         let status = await waitForImport(controller)
-        XCTAssertEqual(status, "Imported 4 bookmarks and 4 history entries from Chrome.")
+        XCTAssertEqual(status, "Imported 4 bookmarks and 5 history entries from Chrome. Left in Chrome: 1 bookmark that isn't a web page.")
         saveSnapshot(window: window, "m8-import-chrome-done")
 
         let space = controller.targetSpace
@@ -421,7 +421,7 @@ final class OnboardingE2ETests: AereE2ETestCase {
         // History lands in the history table: the Command Bar finds it.
         let store = try XCTUnwrap(AereAppController.shared.store)
         let historyCount = await store.historyCount(profileID: space.profileID)
-        XCTAssertEqual(historyCount, 4)
+        XCTAssertEqual(historyCount, 5, "History has no age limit: the 120-day-old page comes over too")
         controller.skip()
         let browser = try await completeExit(controller)
         browser.showCommandBar(.newTab)
@@ -539,7 +539,7 @@ final class OnboardingE2ETests: AereE2ETestCase {
         press("aere.onboarding.importFileButton", in: window)
         XCTAssertTrue(asked, "The open panel is answered by the test hook, never shown")
         let status = await waitForImport(controller)
-        XCTAssertEqual(status, "Imported 3 bookmarks from exported-bookmarks.html.")
+        XCTAssertEqual(status, "Imported 3 bookmarks from exported-bookmarks.html. Left in exported-bookmarks.html: 1 bookmark that isn't a web page.")
         let space = controller.targetSpace
         let folder = try XCTUnwrap(pinnedFolder("Imported Bookmarks", in: space))
         XCTAssertEqual(pinnedTitles(in: space, parent: folder.id), ["Trips & Plans", "Possum <3"])

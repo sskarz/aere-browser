@@ -208,7 +208,8 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
                 let problems = payload.problems.isEmpty ? "none" : "\(payload.problems.count) part(s) unreadable"
                 print("REAL-IMPORT \(kind.rawValue) found=true bookmarks=\(payload.bookmarkCount) folders=\(tree.folders) "
                       + "history=\(payload.history.count) spaces=\(payload.spaces.count) pinned=\(payload.pinnedCount) "
-                      + "ms=\(ms) problems=\(problems)")
+                      + "ms=\(ms) problems=\(problems) left-out-history=\(payload.historyLeftOut) "
+                      + "left-out-non-web=\(payload.nonWebBookmarksLeftOut) left-out-past-limit=\(payload.bookmarksPastLimit)")
                 importable.append(kind)
                 expectedHistory += payload.history.count
 
