@@ -69,7 +69,7 @@ extension AgentDriver {
     /// settled from the answer on, so the reply carries the new page; on a no the effect line says the person refused.
     private func finishAction(_ ctx: AgentActionContext, fragment: String, failure: String? = nil) async throws -> AgentActionReply {
         let tab = ctx.tab
-        var outcome = await settle(ctx)
+        var outcome = await settle(ctx, quick: Self.quickSettle)
         // A redirect of an allowed navigation can ask again: a few rounds at most.
         for _ in 0..<3 where outcome != .prompt {
             guard try await awaitPageQuestions(ctx) == true else { break }
