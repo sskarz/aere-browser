@@ -455,17 +455,41 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             let checker = try requireChecker()
             pruneClosedTabs()
             let shown = manager.shownTabIDs()
-            let list = liveTabs.map { tab in
-                AgentTabSummary(tab: AgentTabID(tab.id), title: tab.state.displayTitle,
-                                url: (tab.state.currentItemURL ?? tab.state.url)?.absoluteString,
-                                isActive: shown.contains(tab.id), isAgentControlled: true,
-                                isAsleep: tab.isLoaded ? nil : true)
+            let list = liveTabs.map { tab -> AgentTabSummary in
+                let page = tab.state.currentItemURL ?? tab.state.url
+                var title = tab.state.displayTitle
+                var url = page?.absoluteString
+                if let hidden = Self.lentTabHiddenTitle(tab, page: page, session: self) {
+                    title = hidden
+                    url = page.flatMap { AgentOrigin.string(of: $0) }
+                }
+                return AgentTabSummary(tab: AgentTabID(tab.id), title: title, url: url,
+                                       isActive: shown.contains(tab.id), isAgentControlled: true,
+                                       isAsleep: tab.isLoaded ? nil : true)
             }
             checker.audit(step, on: nil, session: self, decision: "allowed", authorization: .notNeeded)
             return list
         } catch {
             throw refuse(error, step: step, tab: nil, authorization: nil)
         }
+    }
+
+    /// (SEC-H1) A tab the person lent (or one its pages opened) is their own browsing: `tabs` lists its full address
+    /// and title only while the session may read it. While the person uses it themselves (`AgentSafety.isPersonBrowsing`)
+    /// or the session holds no read on its origin for that lent tab, the agent sees the origin alone (no path, query or
+    /// fragment) and this title instead of the page's. Nil: list the tab as it is.
+    static let lentTabInUseTitle = "Your tab (in use by you)"
+    static let lentTabNotReadableTitle = "Your tab (not shared with the agent)"
+
+    static func lentTabHiddenTitle(_ tab: WebKitTab, page: URL?, session: AgentSession) -> String? {
+        guard let lentTab = tab.state.agentControl?.lentTabID else { return nil }
+        guard let safety = AgentSafety.shared else { return lentTabInUseTitle }
+        if safety.isPersonBrowsing(tab) { return lentTabInUseTitle }
+        guard let page, let origin = AgentOrigin.string(of: page),
+              safety.grants.coverage(origin: origin, needed: .read, session: session, lentTab: lentTab) != nil else {
+            return lentTabNotReadableTitle
+        }
+        return nil
     }
 
     func navigate(_ url: String, tab: AgentTabID?, newTab: Bool) async throws -> AgentActionReply {
