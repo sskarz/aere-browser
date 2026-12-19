@@ -8,10 +8,12 @@
 # Before the first real run (see the PR / thread for who does what):
 #   - Helium and Aside installed in /Applications and opened once by the owner (Gatekeeper prompt, first-run screens)
 #   - the Ardia command line at ~/.local/bin/ardia (the agent round's Ardia side uses the installed CLI)
-#   - SPEED_APP:  bench build of main at the beta 39 commit (tools/bench/build-bench-app.sh)
+#   - SPEED_APP:  the Aere under test: a bench build (tools/bench/build-bench-app.sh), or with SPEED_RELEASE=1 a
+#                 published build (its owner data stashed first: aere-release-storage.sh stash; restore after)
 #   - AGENT_APP:  bench build of the agent-grant branch (PR 211) on top of the same main, unit tests passed
 #   - AGENT_REPO: a checkout of claude/project-thread-p59f8t-agentic (tools/agent-bench)
 #   - screen unlocked, Screen Sharing connected, lock screen set to Never
+#   STOP_AT=YYYY-MM-DDTHH:MM: start no chunk that would end after it (stops cleanly between chunks)
 #
 # Chunks: one suite round across all browsers per realworld.py call, the browser order rotated each round (as Ardia
 # rotates). launch / tabops / memory are cheap (--repeats-fast, default 5); idle / power are long (--repeats-slow,
@@ -20,6 +22,7 @@ set -u
 HERE="${0:A:h}"
 REPO="${HERE:h:h}"
 SPEED_APP="${SPEED_APP:-/tmp/night-apps/speed/Aere Browser Dev.app}"
+AERE_FLAGS=(); [[ "${SPEED_RELEASE:-0}" == 1 ]] && AERE_FLAGS=(--aere-release)
 AGENT_APP="${AGENT_APP:-$HOME/aere-agent-bench/app/Aere Browser Dev.app}"
 AGENT_REPO="${AGENT_REPO:-/tmp/bench-agentic}"
 OUT="${OUT:-/tmp/aere-bench/night-2026-12-18}"
@@ -44,6 +47,7 @@ say() { print -r -- "$(date '+%H:%M:%S') $*" | tee -a "$LOG"; }
 
 busy() {   # something timing-sensitive or heavy is on the Mac
   pgrep -f "xcodebuild|xctest|tools/e2e.sh|tools/unit.sh|tools/nightly.sh|aere-playtest-dd.*/Aere Browser Dev.app/Contents/MacOS/|swift-frontend" >/dev/null && return 0
+  pgrep -x UserNotificationCenter >/dev/null && return 0   # a system dialog (e.g. a privacy prompt) would take focus
   (( $(sysctl -n vm.loadavg | awk '{printf "%d", $2}') >= 6 )) && return 0
   return 1
 }
@@ -73,6 +77,9 @@ chunk() {   # $1 label, $2 minutes, then the command
   if (( DRY )); then say "would run $label (~$mins min): $*"; return; fi
   fits_before_nightly $mins || wait_nightly
   gate
+  if [[ -n "${STOP_AT:-}" ]] && (( $(date +%s) + mins * 60 > $(date -j -f '%Y-%m-%dT%H:%M' "$STOP_AT" +%s) )); then
+    say "stop: $label (~$mins min) would end after STOP_AT $STOP_AT"; return
+  fi
   say "start $label (~$mins min) load $(sysctl -n vm.loadavg) screensharing $(netstat -an | grep -c '\.5900 .*ESTAB')"
   ( while [[ ! -e "$OUT/$label.end" ]]; do caffeinate -u -t 2; sleep 30; done ) &
   "$@" >> "$OUT/$label.log" 2>&1
@@ -106,14 +113,14 @@ fi
 r=0
 for suite in launch tabops memory; do
   for (( i = 1; i <= FAST; i++ )); do
-    chunk "$suite-r$i" ${MIN[$suite]} python3 "$HERE/realworld.py" --aere-app "$SPEED_APP" \
+    chunk "$suite-r$i" ${MIN[$suite]} python3 "$HERE/realworld.py" --aere-app "$SPEED_APP" $AERE_FLAGS \
       --browsers "$(rotated $r)" --plan "$suite:1" --out "$OUT/$suite-r$i"
     r=$((r + 1))
   done
 done
 for (( i = 1; i <= SLOW; i++ )); do
   for suite in idle power; do
-    chunk "$suite-r$i" ${MIN[$suite]} python3 "$HERE/realworld.py" --aere-app "$SPEED_APP" \
+    chunk "$suite-r$i" ${MIN[$suite]} python3 "$HERE/realworld.py" --aere-app "$SPEED_APP" $AERE_FLAGS \
       --browsers "$(rotated $r)" --plan "$suite:1" --out "$OUT/$suite-r$i"
     r=$((r + 1))
   done
