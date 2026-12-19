@@ -27,8 +27,9 @@ Mac. `tools/build-mac/check.sh` checks all of it.
 
 1. On the old Mac: let running work finish and get pushed (`/tmp` doesn't move). Run `tools/build-mac/check.sh` and keep
    its output to compare with.
-2. Stop the old Mac's own jobs so the two never both run them: `launchctl bootout gui/$(id -u)/com.sanskarthapa.aere.nightly`,
-   quit Tailscale and Claude and turn off their open-at-login.
+2. Stop the old Mac's own jobs so the two never both run them: `launchctl bootout gui/$(id -u)/com.sanskarthapa.aere.nightly`
+   and `launchctl disable gui/$(id -u)/com.sanskarthapa.aere.nightly` (the second keeps it off after a restart and isn't
+   copied), quit Tailscale and Claude and turn off their open-at-login.
 3. Transfer: Migration Assistant on both Macs, ideally over a Thunderbolt cable. Bring the user account, applications,
    other files and folders, and computer and network settings.
 4. On the new Mac: set the computer name, sign in to the Apple Account, follow the headless settings (FileVault off,

@@ -6,8 +6,10 @@
 #   tools/build-mac/check.sh             every check
 #   tools/build-mac/check.sh --offline   skips the one check that asks Apple's notary service
 #
-# It only reads: it changes no setting, launches no app and prints no secret. Run it from a Claude session (Remote
-# Control) to see Claude's own privacy grants; from Terminal those lines show Terminal's.
+# It only reads: it changes no setting, launches no app and prints no secret (side effects are caches: swift's module
+# cache, zsh's completion dump, the simulator service starting). Run it from a Claude session (Remote Control): the
+# privacy lines then show Claude's own grants, and the login keychain is unlocked for the notary check. On a Mac with
+# no Xcode yet, macOS may offer to install the developer tools.
 #
 # Each line is "ok", "MISSING" (part of the job can't be done until it's fixed; the line says how) or "note" (worth a
 # look, nothing breaks). The exit status is the number of MISSING lines.
@@ -40,11 +42,13 @@ note()    { print -r -- "  note     $*"; (( notes++ )); return 0; }
 section() { print -r -- ""; print -r -- "$*"; }
 # The environment Terminal and Aere's agents get: login + interactive zsh (nvm loads from ~/.zshrc).
 login() { /bin/zsh -lic "$1" </dev/null 2>/dev/null; }
+# The first line a command prints in that environment, marked so nothing ~/.zshrc prints can pass for the answer.
+login_value() { login "print -r -- \"@@\$($1 2>/dev/null)\"" | sed -n 's/^@@//p' | tail -1; }
 # Runs a command for at most $1 seconds (macOS has no timeout(1)).
 with_timeout() {
   local secs=$1; shift
   "$@" & local pid=$!
-  ( sleep "$secs"; kill "$pid" 2>/dev/null ) & local watcher=$!
+  ( sleep "$secs"; kill "$pid" 2>/dev/null ) </dev/null >/dev/null 2>&1 & local watcher=$!
   wait "$pid"; local rc=$?
   kill "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null
   return $rc
@@ -96,15 +100,16 @@ if [[ -x /opt/homebrew/bin/brew ]]; then
 else
   bad "no Homebrew at /opt/homebrew (headless guide's Homebrew step, then: brew bundle --file=tools/build-mac/Brewfile)"
 fi
-node_v="$(login 'node -v' | tail -1)"
+node_v="$(login_value 'node -v')"
 if [[ "$node_v" == v26.* ]]; then ok "Node $node_v (nvm)"
 elif [[ -n "$node_v" ]]; then note "Node $node_v; this Mac used Node 26 (nvm install 26 && nvm alias default 26)"
 else bad "no node in a login shell (Claude Code's chat in Aere needs it): install nvm 0.41, then nvm install 26"; fi
-py="$(login 'command -v python3; python3 --version' | tail -2 | tr '\n' ' ')"
-if [[ "$py" == "$HOME/.local/bin/python3 Python 3.15"* ]]; then ok "${py% }"
-elif [[ -n "$py" ]]; then note "python3 is ${py% } (this Mac used uv's 3.15: uv python install 3.15 --default)"
+py="$(login_value 'command -v python3') $(login_value 'python3 --version')"
+if [[ "$py" == "$HOME/.local/bin/python3 Python 3.15"* ]]; then ok "$py"
+elif [[ "$py" != " " ]]; then note "python3 is $py (this Mac used uv's 3.15: uv python install 3.15 --default)"
 else bad "no python3 (the test tools and benchmarks use it): uv python install 3.15 --default"; fi
-login 'git config --global user.name' | grep -q . && ok "git name: $(login 'git config --global user.name' | tail -1)" \
+git_name="$(login_value 'git config --global user.name')"
+[[ -n "$git_name" ]] && ok "git name: $git_name" \
   || bad "git has no user.name (git config --global user.name ...)"
 if login 'gh auth status' >/dev/null 2>&1; then ok "gh is signed in to GitHub"
 else bad "gh isn't signed in: gh auth login (choose SSH; the nightly run and pushes need it)"; fi
@@ -113,12 +118,12 @@ else bad "gh isn't signed in: gh auth login (choose SSH; the nightly run and pus
 section "Agents Aere connects to (all four are play-tested here)"
 for spec in "claude:Claude Code" "codex:Codex" "agy:Antigravity"; do
   cmd="${spec%%:*}" label="${spec#*:}"
-  v="$(login "command -v $cmd >/dev/null && $cmd --version" | tail -1)"
+  v="$(login_value "$cmd --version")"
   [[ -n "$v" ]] && ok "$label: $v" || bad "$label ($cmd) isn't on the login PATH"
 done
 oc="$HOME/.opencode/bin/opencode"
 if [[ -x "$oc" ]] || login 'command -v opencode' | grep -q .; then
-  ok "OpenCode: $( { [[ -x "$oc" ]] && "$oc" --version || login 'opencode --version'; } 2>/dev/null | tail -1)"
+  ok "OpenCode: $( if [[ -x "$oc" ]]; then "$oc" --version 2>/dev/null | head -1; else login_value 'opencode --version'; fi )"
 else bad "OpenCode isn't installed (curl -fsSL https://opencode.ai/install | bash)"; fi
 [[ -d "$HOME/.claude/skills/aere" ]] && ok "Aere's skill is in ~/.claude/skills" \
   || note "no ~/.claude/skills/aere yet (Aere's Settings > AI Agents > Connect puts it there)"
@@ -133,11 +138,11 @@ if (( OFFLINE )); then
 elif with_timeout 90 xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1; then
   ok "notary profile $NOTARY_PROFILE answers"
 else
-  bad "notary profile $NOTARY_PROFILE doesn't work: xcrun notarytool store-credentials $NOTARY_PROFILE --apple-id <full Apple Account email> --team-id UK7W47N4TX (new app-specific password from account.apple.com)"
+  bad "notary profile $NOTARY_PROFILE doesn't answer (over ssh the login keychain may be locked; run from a Claude session). To store it: xcrun notarytool store-credentials $NOTARY_PROFILE --apple-id <full Apple Account email> --team-id UK7W47N4TX (new app-specific password from account.apple.com)"
 fi
 if [[ -f "$SPARKLE_KEY" ]]; then
   mode="$(stat -f %Lp "$SPARKLE_KEY")"
-  [[ "$mode" == 600 ]] || bad "$SPARKLE_KEY is mode $mode; chmod 600 it"
+  (( (8#$mode & 8#077) == 0 )) || bad "$SPARKLE_KEY is mode $mode, readable by others; chmod 600 it"
   # Its public half must be the SUPublicEDKey every installed Aere trusts, or updates stop installing for everyone. The
   # key goes to the checker on stdin, never as an argument; only the public half comes out.
   shipped="$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$ROOT/Aere Browser/Info.plist" 2>/dev/null)"
@@ -150,7 +155,7 @@ switch raw.count {
 case 32: // Sparkle 2's exported seed
     guard let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: raw) else { exit(2) }
     print(key.publicKey.rawRepresentation.base64EncodedString())
-case 96: // the older 64-byte private key followed by the public key
+case 96: // the older 64-byte private key followed by the public key (only that stored public half is compared)
     print(raw.suffix(32).base64EncodedString())
 default: exit(2)
 }
@@ -161,10 +166,10 @@ SWIFT
   elif [[ "$derived" == "$shipped" ]]; then ok "Sparkle key matches the SUPublicEDKey installed copies trust"
   else bad "$SPARKLE_KEY is NOT the key installed copies trust; don't publish with it (find the right one in Bitwarden)"; fi
 else
-  bad "no $SPARKLE_KEY (updates can't be signed; restore it from Bitwarden, chmod 600)"
+  bad "no $SPARKLE_KEY (tools/update-appcast.sh can fall back to a login-Keychain copy, but release runs use the file; restore it from Bitwarden, chmod 600)"
 fi
 p8s=( $HOME/asc-keys/AuthKey_*.p8(N) )
-(( ${#p8s} )) && ok "App Store Connect key ${p8s[1]:t}" || note "no ~/asc-keys/AuthKey_*.p8 (Aere Keyboard uploads only)"
+(( ${#p8s} )) && ok "App Store Connect key present" || note "no ~/asc-keys/AuthKey_*.p8 (Aere Keyboard uploads only)"
 staging=( $HOME/aere-release-staging/v*(N/om) )
 (( ${#staging} )) && ok "release staging: ${#staging} folders, newest ${staging[1]:t}" || note "no ~/aere-release-staging (release history and the latest build.sh/publish.sh)"
 
