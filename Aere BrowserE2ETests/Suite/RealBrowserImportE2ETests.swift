@@ -100,6 +100,18 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
                 try copyFile(from.appendingPathComponent("Bookmarks"), to: to.appendingPathComponent("Bookmarks"))
                 try copyFile(from.appendingPathComponent("Preferences"), to: to.appendingPathComponent("Preferences"))
                 try copyDatabase(from.appendingPathComponent("History"), to: to.appendingPathComponent("History"))
+                // (Tab import 2026-12-19) The newest session file, plain and encrypted (the open tabs), with its date.
+                for folder in ["Sessions", "Sessions_Encrypted"] {
+                    let sessions = from.appendingPathComponent(folder, isDirectory: true)
+                    let names = ((try? fm.contentsOfDirectory(atPath: sessions.path)) ?? []).filter { $0.hasPrefix("Session_") }
+                    guard let newest = BrowserImporter.newestRegularFile(names.map { sessions.appendingPathComponent($0) })
+                    else { continue }
+                    let copy = to.appendingPathComponent("\(folder)/\(newest.lastPathComponent)")
+                    try copyFile(newest, to: copy)
+                    if let date = try? newest.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate {
+                        try? fm.setAttributes([.modificationDate: date], ofItemAtPath: copy.path)
+                    }
+                }
             }
         }
 
@@ -213,7 +225,9 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
                 print("REAL-IMPORT \(kind.rawValue) found=true bookmarks=\(payload.bookmarkCount) folders=\(tree.folders) "
                       + "history=\(payload.history.count) spaces=\(payload.spaces.count) pinned=\(payload.pinnedCount) "
                       + "ms=\(ms) problems=\(problems) left-out-history=\(payload.historyLeftOut) "
-                      + "left-out-non-web=\(payload.nonWebBookmarksLeftOut) left-out-past-limit=\(payload.bookmarksPastLimit)")
+                      + "left-out-non-web=\(payload.nonWebBookmarksLeftOut) left-out-past-limit=\(payload.bookmarksPastLimit) "
+                      + "tab-folders=\(payload.bookmarks.filter { ["Pinned Tabs", "Open Tabs", "Saved Tab Groups"].contains($0.title) }.map { $0.linkCount }) "
+                      + "tabs-locked=\(payload.tabsLocked)")
                 importable.append(kind)
                 expectedHistory += payload.history.count
 

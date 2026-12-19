@@ -38,7 +38,7 @@ final class FirefoxImportE2ETests: AereE2ETestCase {
     }
 
     /// Firefox's session file: a pinned tab, a tab that went back a page (index 1 of 2), a container tab, a hidden
-    /// tab, a new-tab page and the pinned page again unpinned (both skipped), in two windows.
+    /// tab and a new-tab page (both skipped) and the pinned page again unpinned, in two windows.
     private var firefoxSession: [String: Any] {
         func tab(_ urls: [String], index: Int? = nil, pinned: Bool = false, hidden: Bool = false,
                  container: Int? = nil) -> [String: Any] {
@@ -89,17 +89,19 @@ final class FirefoxImportE2ETests: AereE2ETestCase {
 
     // MARK: Formats
 
-    /// Pinned and open tabs from the session: the page each tab shows, web pages only, each once, closed windows not read.
+    /// Pinned and open tabs from the session: the page each tab shows, web pages only, each window apart, closed
+    /// windows not read.
     func testFirefoxSessionGivesPinnedAndOpenTabs() throws {
         let tabs = try BrowserImportFormats.firefoxTabs(try session(firefoxSession))
         XCTAssertEqual(tabs.pinned.compactMap(\.url?.absoluteString), ["https://wombat.example/"])
-        XCTAssertEqual(tabs.open.compactMap(\.url?.absoluteString), ["https://kangaroo.example/a", "https://koala.example/"],
-                       "the shown entry (index 1), the container tab; hidden, new-tab, repeated and closed tabs are left out")
+        XCTAssertEqual(tabs.windows.map { $0.compactMap(\.url?.absoluteString) },
+                       [["https://kangaroo.example/a"], ["https://koala.example/", "https://wombat.example/"]],
+                       "the shown entry (index 1), the container tab, the pinned page open again; hidden, new-tab and closed tabs are left out")
         XCTAssertEqual(tabs.pinned.first?.title, "Title of https://wombat.example/")
         XCTAssertThrowsError(try BrowserImportFormats.firefoxTabs(try session(["windows": "nope"])))
         XCTAssertThrowsError(try BrowserImportFormats.firefoxTabs(Data("not a session".utf8)))
         let empty = try BrowserImportFormats.firefoxTabs(try session(["windows": [["tabs": [["entries": []], "junk"]]]]))
-        XCTAssertTrue(empty.pinned.isEmpty && empty.open.isEmpty)
+        XCTAssertTrue(empty.pinned.isEmpty && empty.windows.allSatisfy(\.isEmpty) && empty.folders.isEmpty)
     }
 
     /// The default engine: by id (built-in engines are stored without addresses), by a custom engine's address, by the
@@ -147,7 +149,8 @@ final class FirefoxImportE2ETests: AereE2ETestCase {
         XCTAssertEqual(payload.bookmarks.map(\.title), ["Pinned Tabs", "Open Tabs", "Echidna spines", "Outback", "Search DDG",
                                                          "Bookmarks Menu"])
         XCTAssertEqual(payload.bookmarks.first { $0.title == "Search DDG" }?.url?.absoluteString, "https://duckduckgo.com/?q=")
-        XCTAssertEqual(payload.bookmarkCount, 7, "4 bookmarks + 1 pinned + 2 open tabs")
+        XCTAssertEqual(payload.bookmarkCount, 8, "4 bookmarks + 1 pinned + 3 open tabs")
+        XCTAssertEqual(payload.bookmarks[1].children.map(\.title), ["Window 1", "Window 2"])
         XCTAssertEqual(payload.nonWebBookmarksLeftOut, 1, "the bookmarklet; Firefox's own place: query isn't counted")
         XCTAssertEqual(payload.bookmarksPastLimit, 0)
         XCTAssertEqual(Set(payload.history.map(\.url.absoluteString)),
@@ -198,7 +201,7 @@ final class FirefoxImportE2ETests: AereE2ETestCase {
         settle(controller)
         press("aere.onboarding.importButton", in: window)
         let status = await waitForImport(controller)
-        XCTAssertEqual(status, "Imported 7 bookmarks and 3 history entries from Firefox. Left in Firefox: 1 bookmark that isn't a web page.")
+        XCTAssertEqual(status, "Imported 8 bookmarks and 3 history entries from Firefox. Left in Firefox: 1 bookmark that isn't a web page.")
         saveSnapshot(window: window, "firefox-import-left-in-firefox")
         let space = controller.targetSpace
         let folder = try XCTUnwrap(pinnedFolder("From Firefox", in: space))
@@ -211,7 +214,7 @@ final class FirefoxImportE2ETests: AereE2ETestCase {
         // Again: nothing new, and it still says what stayed.
         press("aere.onboarding.importButton", in: window)
         let again = await waitForImport(controller)
-        XCTAssertEqual(again, "Nothing new to import from Firefox. Already here: 7 bookmarks and 3 history entries. "
+        XCTAssertEqual(again, "Nothing new to import from Firefox. Already here: 8 bookmarks and 3 history entries. "
                        + "Left in Firefox: 1 bookmark that isn't a web page.")
     }
 
