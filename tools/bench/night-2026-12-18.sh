@@ -57,9 +57,10 @@ busy() {   # something timing-sensitive or heavy is on the Mac
   return 1
 }
 locked() { ioreg -n Root -d1 | grep -q '"CGSSessionScreenIsLocked"=Yes'; }
-gate() {   # 3 quiet minutes in a row, screen unlocked
+GATE_QUIET=180   # seconds of quiet before a chunk; 60 once our own chunks are running back to back
+gate() {   # GATE_QUIET quiet seconds in a row, screen unlocked
   local quiet=0
-  while (( quiet < 180 )); do
+  while (( quiet < GATE_QUIET )); do
     if busy || locked; then quiet=0; else quiet=$((quiet + 20)); fi
     sleep 20
   done
@@ -91,6 +92,7 @@ chunk() {   # $1 label, $2 minutes, then the command
   ( while [[ ! -e "$OUT/$label.end" ]]; do caffeinate -u -t 2; sleep 30; done ) &
   "$@" >> "$OUT/$label.log" 2>&1
   local rc=$?
+  GATE_QUIET=60
   touch "$OUT/$label.end"
   say "end $label exit $rc"
   (( rc == 0 )) && touch "$OUT/$label.done"
@@ -118,8 +120,8 @@ fi
 
 # 2. the speed rows: cheap suites first, so a short night still has every row at least once
 r=0
-for suite in launch tabops memory; do
-  for (( i = 1; i <= FAST; i++ )); do
+for (( i = 1; i <= FAST; i++ )); do   # round by round, so a short night still has every row with the same repeats
+  for suite in launch tabops memory; do
     chunk "$suite-r$i" ${MIN[$suite]} python3 "$HERE/realworld.py" --aere-app "$SPEED_APP" $AERE_FLAGS \
       --browsers "$(rotated $r)" --plan "$suite:1" --out "$OUT/$suite-r$i"
     r=$((r + 1))
