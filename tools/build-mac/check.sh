@@ -25,6 +25,7 @@ done
 
 EXPECTED_USER="sanskarthapa"
 EXPECTED_NAME="Sanskar's Mac Mini"
+EXPECTED_NAME_CURLY="Sanskar’s Mac Mini"   # macOS's own default name has a curly apostrophe (U+2019); both count
 DEV_ID="Developer ID Application: Sanskar Thapa (UK7W47N4TX)"
 APPLE_DEV="Apple Development: Sanskar Thapa"
 NOTARY_PROFILE="aere-browser-notary"
@@ -57,7 +58,7 @@ print -r -- "Build Mac check on $(scutil --get ComputerName 2>/dev/null), $(date
 section "This Mac"
 print -r -- "  info     macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), $(sysctl -n hw.model), $(( $(sysctl -n hw.memsize) / 1073741824 )) GB memory, $(sysctl -n hw.ncpu) cores"
 name="$(scutil --get ComputerName 2>/dev/null)"
-[[ "$name" == "$EXPECTED_NAME" ]] && ok "computer name is \"$name\"" \
+[[ "$name" == "$EXPECTED_NAME" || "$name" == "$EXPECTED_NAME_CURLY" ]] && ok "computer name is \"$name\"" \
   || bad "computer name is \"$name\", not \"$EXPECTED_NAME\" (System Settings > General > Sharing; rename the old Mac first)"
 [[ "$(id -un)" == "$EXPECTED_USER" && "$HOME" == "/Users/$EXPECTED_USER" ]] && ok "account $EXPECTED_USER at /Users/$EXPECTED_USER" \
   || bad "account is $(id -un) at $HOME; scripts, memory and Aere's connections expect $EXPECTED_USER at /Users/$EXPECTED_USER"
@@ -209,7 +210,8 @@ if [[ -f "$CLAUDE_CONFIG" ]] && grep -Eq '"ccRemoteControlDefaultEnabled"[[:spac
 else
   bad "Remote Control isn't on for new sessions (Claude > Settings)"
 fi
-pgrep -x Claude >/dev/null && ok "Claude is running" || note "Claude isn't running (it should open at login)"
+pgrep -ax Claude >/dev/null &&  # -a: Claude is an ancestor of a Claude session's shell, which pgrep skips otherwise
+  ok "Claude is running" || note "Claude isn't running (it should open at login)"
 cat > "$tmp/perm.swift" <<'SWIFT'
 import ApplicationServices
 import CoreGraphics
