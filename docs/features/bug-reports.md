@@ -26,7 +26,10 @@ nothing is offered.
 - **Send Report** → "Sending…" → "Thanks! Your report is issue #N on GitHub." (or "…added to issue #N" when the relay found
   the same failure already open) with **View Issue** and **Done**. A failure says why in plain words (offline, busy, refused)
   and Send can be pressed again.
-- Without a relay (`BugReportSender.relayURL` nil, until it is deployed): **Copy Report** (Markdown on the clipboard) and
+- The relay is live (2026-12-19) at `https://aere-bug-relay.aere-bug-relay.workers.dev/v1/report`, filed by the GitHub
+  App "Aere Browser Bug Reports" (installed on aere-browser only). Dev builds and tests never use it: Dev sends only with
+  `--bug-relay-url=`, tests use their fixture relay.
+- Without a relay (Dev builds without the flag, or `BugReportSender.relayURL` nil): **Copy Report** (Markdown on the clipboard) and
   **Open on GitHub** (github.com's new-issue page with title, text and the `bug-report` label filled in; needs an account).
 
 ## What a report holds (`BugReport`, JSON schema 1)
@@ -84,7 +87,6 @@ appends it to `issues.jsonl`); a Dev build sends to it with `--bug-relay-url=htt
 
 ## Open
 
-- The relay isn't deployed yet: until `BugReportSender.relayURL` is set, the card offers Copy Report / Open on GitHub.
-  Steps: `tools/bug-relay/README.md`.
+- Redeploying the relay: `node tools/bug-relay/setup.mjs` again, or `npx wrangler@4 deploy` in tools/bug-relay (README).
 - Release dSYMs aren't kept by `tools/make-aere-browser-dmg.sh`; keep them per build to symbolicate Release crashes.
 - Not offered yet: a web page's own crash (WebContent process), an agent that fails to start, hangs (`bug_type` 288).
