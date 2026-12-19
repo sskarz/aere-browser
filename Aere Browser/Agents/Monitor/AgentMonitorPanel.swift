@@ -481,7 +481,7 @@ final class AgentMonitorCardView: FlippedView {
         guard !buttons.isEmpty else { return [] }
         func needed(_ button: AgentMonitorButton) -> CGFloat {
             let titles = button === pauseButton ? ["Pause", "Resume", button.title] : [button.title]
-            return titles.map { button.oneLineWidth(for: $0) }.max() ?? 0
+            return titles.map { Self.oneLineWidth(of: button, for: $0) }.max() ?? 0
         }
         var titleSize: CGFloat = 13
         var needs: [CGFloat] = []
@@ -504,6 +504,22 @@ final class AgentMonitorCardView: FlippedView {
         // The last button ends at the row's right edge (rounding never leaves a ragged gap).
         widths[widths.count - 1] = max(widths[widths.count - 1], room - widths.dropLast().reduce(0, +))
         return widths
+    }
+
+    /// (Perf, n8) `oneLineWidth` is pure in the label and the button's title size, style and inset, and every monitor
+    /// refresh measured the same few labels again (6-18 times): each width is measured once.
+    private struct LabelWidthKey: Hashable {
+        var title: String, titleSize: CGFloat, style: ScribbleNSButton.Style, labelInset: CGFloat
+    }
+    private static var labelWidths: [LabelWidthKey: CGFloat] = [:]
+
+    private static func oneLineWidth(of button: AgentMonitorButton, for title: String) -> CGFloat {
+        let key = LabelWidthKey(title: title, titleSize: button.titleSize, style: button.style, labelInset: button.labelInset)
+        if let known = labelWidths[key] { return known }
+        let width = button.oneLineWidth(for: title)
+        if labelWidths.count > 256 { labelWidths.removeAll(keepingCapacity: true) }
+        labelWidths[key] = width
+        return width
     }
 
     /// The card's face (without the checker shadow).

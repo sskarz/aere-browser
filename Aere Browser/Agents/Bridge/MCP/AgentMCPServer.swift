@@ -131,7 +131,8 @@ final class AgentMCPServer {
             return AgentIdentity(displayName: client.name, clientID: client.clientID, kind: .mcp, version: clientVersion)
         }
         // Unverified: the session's name says so (grant cards, Active sessions, the monitor).
-        return AgentIdentity(displayName: claimedName + " (unverified)", clientID: onceID, kind: .mcp, version: clientVersion)
+        return AgentIdentity(displayName: claimedName + " (unverified)", clientID: onceID, kind: .mcp, version: clientVersion,
+                             isUnverified: true)
     }
 
     // MARK: Messages

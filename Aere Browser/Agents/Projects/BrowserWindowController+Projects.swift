@@ -352,8 +352,9 @@ extension BrowserWindowController {
                 let isStillHere = self.currentSpace.id == space.id && self.openProjectID == project.id
                 if isStillHere { pane.replaceEmptyNewChat() }
                 if pane.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: project.id, firstMessage: first),
-                                  shows: isStillHere) != nil,
-                   let notice {
+                                  shows: isStillHere) == nil {
+                    AereProjects.removeEmptyThreadScratch(place)  // (Cleanup review) it didn't start after all
+                } else if let notice {
                     self.rootView.pageNotice.show(notice, kind: .info)
                 }
             } else {
@@ -416,6 +417,7 @@ extension BrowserWindowController {
             ProjectSpaces.noteToldAboutHandOff(spaceID)
             var place: AgentChatWorkplace
             var notice: String?
+            var madeScratch = false
             // (Review) A thread that ended meanwhile may be having its copy (or, nightly review B2, its workbench)
             // removed: start from the project instead.
             let sourceLives = ProjectSpaces.controller(of: chat) != nil
@@ -427,6 +429,7 @@ extension BrowserWindowController {
                 place = found.place
                 notice = found.notice
                 AereProjects.makeThreadScratch(place)  // (2026-12-18, thread safety) the new thread's own scratch folder
+                madeScratch = true
             } else {
                 place = .none
             }
@@ -439,7 +442,11 @@ extension BrowserWindowController {
             guard !self.isClosingWindow else { return }
             let owner = ProjectSpaces.controller(of: chat).flatMap { $0.browser.map { !$0.isClosingWindow } == true ? $0 : nil }
                 ?? self.agentPaneController
-            if owner.startChat(choice, workplace: place, project: start, shows: true) != nil, let notice {
+            if owner.startChat(choice, workplace: place, project: start, shows: true) == nil {
+                // (Cleanup review) it didn't start after all; (nightly review H1) only a folder made just now, never
+                // the source thread's own live folder.
+                if madeScratch { AereProjects.removeEmptyThreadScratch(place) }
+            } else if let notice {
                 owner.browser?.rootView.pageNotice.show(notice, kind: .info)  // in the window the thread starts in
             }
         }

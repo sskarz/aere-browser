@@ -182,6 +182,12 @@ extension BrowserWindowController {
         guard AgentSessionManager.lendRefusal(for: url) == nil else { return [] }
         let submenu = NSMenu()
         submenu.autoenablesItems = false
+        // (SEC-H2) A lent tab runs on the person's own signed-in data: nothing to choose while that switch is off.
+        guard AereSettings.shared.agentsMayUseSignedInSessions else {
+            let off = submenu.addAction(AgentSessionManager.lendNeedsSignedInSessions, "aere.menu.lendTab.signedInOff") {}
+            off.isEnabled = false
+            return [.submenu(title: "Let an Agent Use This Tab", identifier: "aere.menu.lendTab", submenu)]
+        }
         let choices = manager.lendChoices()
         if choices.isEmpty {
             let none = submenu.addAction("No agent is running", "aere.menu.lendTab.none") {}

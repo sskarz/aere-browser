@@ -38,7 +38,7 @@ struct AereLaunchOptions: Sendable {
     let hibernationThreshold: TimeInterval
     /// (Many-tab idle) The background-tab budget and the glance rule: `--background-tab-budget=N`,
     /// `--glance-hibernate-seconds=N`, `--glance-visible-seconds=N`, `--background-tab-delay-seconds=N`. On in the real app,
-    /// off under the XCTest host unless a flag is passed.
+    /// off under the XCTest host unless a flag is passed. The flags count in the Dev build only.
     let backgroundTabs: BackgroundTabBudget.Configuration
     /// (Dog-ear) `--hibernation-threshold-seconds` was passed: it wins over Settings ▸ Browsing ▸ "Put unused tabs to sleep".
     let hasHibernationFlag: Bool
@@ -217,9 +217,12 @@ struct AereLaunchOptions: Sendable {
             },
             searchURLTemplate: environment["AERE_SEARCH_URL_TEMPLATE"].flatMap { allowsTestHooks && $0.contains("%s") ? $0 : nil },
             hibernationThreshold: seconds("--hibernation-threshold-seconds=", default: defaultHibernationThreshold),
-            backgroundTabs: BackgroundTabBudget.Configuration.parse(arguments: arguments, underTests: isUITesting),
+            // (Cleanup review) The budget / glance flags are test hooks like `--hibernation-threshold-seconds`: the
+            // shipped app ignores them (Dev builds only).
+            backgroundTabs: BackgroundTabBudget.Configuration.parse(arguments: allowsTestHooks ? arguments : [],
+                                                                    underTests: isUITesting),
             hasHibernationFlag: seconds("--hibernation-threshold-seconds=", default: -1) > 0,
-            backgroundTabFlags: BackgroundTabBudget.Configuration.flags(in: arguments),
+            backgroundTabFlags: BackgroundTabBudget.Configuration.flags(in: allowsTestHooks ? arguments : []),
             archiveThreshold: seconds("--archive-threshold-seconds=", default: defaultArchiveThreshold),
             archiveRetention: seconds("--archive-retention-seconds=", default: ArchivePolicy.retention),
             liveFolderRefreshInterval: seconds("--live-folder-refresh-seconds=", default: LiveFolderPolicy.refreshInterval),

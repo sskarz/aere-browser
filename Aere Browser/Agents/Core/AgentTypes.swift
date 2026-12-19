@@ -62,6 +62,9 @@ nonisolated struct AgentIdentity: Hashable, Codable, Sendable {
     var kind: Kind
     /// The client's own version string, when it said.
     var version: String?
+    /// (SEC-H3) No Connect key vouches for the client: an MCP client that only named itself (" (unverified)") or a
+    /// key-less `aere` command line / script session. Never offered a tab of the person's (`lendChoices`, `lend`).
+    var isUnverified: Bool = false
 }
 
 // MARK: - Grants

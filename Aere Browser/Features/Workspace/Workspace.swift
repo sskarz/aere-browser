@@ -401,7 +401,21 @@ final class Workspace {
     /// (M16b) Tidy Tabs puts folders into the item table and takes them out (apply, rollback, undo).
     func tidySetItem(_ id: UUID, _ item: SidebarItem?) { items[id] = item }
     /// Per-origin site settings (zoom, permissions), keyed by `SiteKey`.
-    private var siteSettings: [SiteKey: SiteSettingsRecord] = [:]
+    private var siteSettings: [SiteKey: SiteSettingsRecord] = [:] {
+        didSet { notificationsAllowedProfiles = nil }
+    }
+    /// (Perf, n8) The profiles with at least one site allowed to send notifications, worked out on first use after any
+    /// change to `siteSettings` (nil: not known). Lets `awakeReason` skip parsing every tab's origin when none is.
+    private var notificationsAllowedProfiles: Set<UUID>?
+
+    /// True when some site of the profile is allowed to send notifications.
+    private func hasNotificationsAllowedSite(profileID: UUID) -> Bool {
+        if let known = notificationsAllowedProfiles { return known.contains(profileID) }
+        var profiles = Set<UUID>()
+        for record in siteSettings.values where record.permissions[.notifications] == true { profiles.insert(record.profileID) }
+        notificationsAllowedProfiles = profiles
+        return profiles.contains(profileID)
+    }
     /// Data stores deleted this session (with the error, if WebKit refused).
     private(set) var removedDataStores: [(id: UUID, error: Error?)] = []
     /// (M6) Air Traffic Control rules for links from other apps.
@@ -2801,9 +2815,17 @@ final class Workspace {
         if state.media?.isInPictureInPicture == true || (tab as? WebKitTab)?.isHostedInMiniplayer == true { return .pictureInPicture }
         if Self.playsSound(state) { return .playback }
         if state.isLoading, now.timeIntervalSince(item.lastActiveAt) < loadingGrace { return .loading }
-        if let origin = PasswordPolicy.origin(of: state.url), !tab.profile.isIncognito,
-           permissionDecision(.notifications, origin: origin, profileID: tab.profile.id) == true { return .notifications }
+        if allowsNotifications(tab) { return .notifications }
         return nil
+    }
+
+    /// (Dog-ear) The tab's site may send notifications (not in a private profile), so it stays awake for good and the
+    /// background-tab budget doesn't count it, whatever other reason `awakeReason` gives first (a load, sound…).
+    func allowsNotifications(_ tab: BrowserTabHandle) -> Bool {
+        // (Perf, n8) Most people allow no site to notify: skip the origin parse then.
+        guard !tab.profile.isIncognito, hasNotificationsAllowedSite(profileID: tab.profile.id),
+              let origin = PasswordPolicy.origin(of: tab.state.url) else { return false }
+        return permissionDecision(.notifications, origin: origin, profileID: tab.profile.id) == true
     }
 
     /// (Dog-ear) Playback that keeps a hidden tab awake: anything WebKit hears (`_isPlayingAudio`, every frame), and any
