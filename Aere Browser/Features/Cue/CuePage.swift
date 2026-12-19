@@ -84,7 +84,8 @@ struct CuePageItem: Equatable {
     var namesDisagree: Bool {
         let shown = visibleText.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         let named = CuePageMatcher.words(name), onScreen = CuePageMatcher.words(shown)
-        guard !named.isEmpty, !onScreen.isEmpty, !shown.hasPrefix(name) else { return false }
+        // (Nightly review) Only a name cut at the page script's 80 characters may be a prefix of the text.
+        guard !named.isEmpty, !onScreen.isEmpty, !(name.count >= 80 && shown.hasPrefix(name)) else { return false }
         let nameSet = Set(named), shownSet = Set(onScreen)
         return !nameSet.isSubset(of: shownSet) && !shownSet.isSubset(of: nameSet)
     }
@@ -92,7 +93,12 @@ struct CuePageItem: Equatable {
     /// What "Press “…”?" names: the text on screen when the name disagrees with it (what the person sees is what a yes
     /// presses), else the name.
     var askName: String {
-        namesDisagree ? visibleText.split(whereSeparator: \.isWhitespace).joined(separator: " ") : name
+        let shown = visibleText.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let onScreen = CuePageMatcher.words(shown)
+        guard !onScreen.isEmpty else { return name }
+        if namesDisagree { return shown }
+        // (Nightly review) The screen says more than the name (aria "Next" on "Next: pay now"): name what it shows.
+        return Set(onScreen).isSubset(of: Set(CuePageMatcher.words(name))) ? name : shown
     }
 
     private func finalBy(words: [String]) -> Bool {
@@ -354,7 +360,10 @@ enum CuePageScript {
       // A button-like input shows its value; a checkbox's value ("on") and a menu's options aren't its text.
       const shownText = el.tagName === 'INPUT' ? (['button', 'submit', 'reset'].includes(el.type) ? el.value : '')
         : el.tagName === 'SELECT' ? '' : el.innerText;
-      const text = whole(shownText), title = whole(el.title);
+      // (Nightly review) An image's alt and an icon's svg title are what the person sees too: judged with the tooltip.
+      const pictured = [...el.querySelectorAll('img[alt]')].slice(0, 5).map(i => i.alt)
+        .concat([...el.querySelectorAll('svg title')].slice(0, 5).map(t => t.textContent));
+      const text = whole(shownText), title = whole([el.title].concat(pictured).join(' '));
       found.push({ el, name, kind: kindOf(el), inView, submits, secret, alert, text, title });
     }
     const shown = found.filter(f => f.inView).concat(found.filter(f => !f.inView)).slice(0, MAX);

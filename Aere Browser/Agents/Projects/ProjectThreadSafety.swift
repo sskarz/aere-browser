@@ -270,8 +270,8 @@ extension AereProjects {
     /// (`thread-<6 hex>`), so threads don't overwrite each other's files there; the coordinator works in the project's.
     /// `create`: made now; otherwise only named (`makeThreadScratch` makes it once the thread really starts, so a box
     /// that never starts leaves no empty folder). A new chat box does start (its agent works there), so one that ends
-    /// with nothing said in it (closed, or given way to another chat) has the folder removed again while it is still
-    /// empty (`removeEmptyThreadScratch`, from `AgentPaneController.finishWorkplace`).
+    /// with nothing said in it keeps its folder (a retry or hand-off may still start there); only a start that fails
+    /// removes a folder it made while it is still empty (`removeEmptyThreadScratch`).
     static func threadScratch(for project: AereProject, create: Bool = true) -> URL? {
         guard let scratch = scratchFolder(for: project) else { return nil }
         let name = "thread-" + String(UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "").prefix(6))

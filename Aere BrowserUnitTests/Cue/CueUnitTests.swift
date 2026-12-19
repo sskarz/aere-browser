@@ -402,7 +402,7 @@ final class CueUnitTests: AereUnitTestCase {
         cut.visibleText = long
         XCTAssertFalse(cut.namesDisagree, "the name is the text cut short")
         XCTAssertTrue(cut.isFinal, "a 100-character label ending in Delete is final")
-        XCTAssertEqual(cut.askName, cut.name)
+        XCTAssertEqual(cut.askName, long, "the question names the whole text on screen, not the cut name")
 
         var signIn = item(0, "Sign in", submits: true, password: true)
         signIn.visibleText = "→"
@@ -427,6 +427,13 @@ final class CueUnitTests: AereUnitTestCase {
         iconOnly.visibleText = "×"
         XCTAssertFalse(iconOnly.namesDisagree, "an icon's mark has no words")
         XCTAssertFalse(iconOnly.isFinal)
+
+        // (Nightly review) A short name that only starts the text on screen: the question names what the person sees.
+        var more = item(0, "Next")
+        more.visibleText = "Next: pay now"
+        XCTAssertTrue(more.isFinal)
+        XCTAssertEqual(more.askName, "Next: pay now")
+        XCTAssertEqual(agree.askName, "Next page", "the name says more than the screen: the name")
     }
 
     func testADisagreeingNameAsksWithTheTextOnScreen() async {
