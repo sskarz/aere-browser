@@ -701,13 +701,15 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         return summary
     }
 
+    /// "1 bookmark", "1,234 bookmarks": a summary phrase's count.
+    private static func count(_ n: Int, _ one: String, _ many: String) -> String {
+        "\(n.formatted(.number.grouping(.automatic))) \(n == 1 ? one : many)"
+    }
+
     /// (K4) "Imported 1 bookmark from Chrome. Already here: 2 bookmarks and 4 history entries." — what was added,
     /// then what was skipped because Aere had it; "Nothing new to import from Chrome." when nothing was added.
     static func summary(source: String, newSpaces: Int, keptSpaces: Int, pinnedInNew: Int, pinned: Workspace.ImportCounts,
                         bookmarks: Workspace.ImportCounts, history: Workspace.ImportCounts, leftOut: [String] = []) -> String {
-        func count(_ n: Int, _ one: String, _ many: String) -> String {
-            "\(n.formatted(.number.grouping(.automatic))) \(n == 1 ? one : many)"
-        }
         func list(_ parts: [String]) -> String {
             guard let last = parts.last else { return "" }
             return parts.count == 1 ? last : parts.dropLast().joined(separator: ", ") + " and " + last
@@ -736,9 +738,6 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
     /// The parts of `payload` the import left in the other browser, as summary phrases.
     static func leftOut(_ payload: BrowserImportPayload) -> [String] {
-        func count(_ n: Int, _ one: String, _ many: String) -> String {
-            "\(n.formatted(.number.grouping(.automatic))) \(n == 1 ? one : many)"
-        }
         var parts: [String] = []
         if payload.historyLeftOut > 0 {
             parts.append(count(payload.historyLeftOut, "older history entry", "older history entries"))
@@ -746,6 +745,10 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         if payload.bookmarksPastLimit > 0 {
             parts.append(count(payload.bookmarksPastLimit, "bookmark", "bookmarks")
                 + " past the first \(BrowserImporter.bookmarkLimit.formatted(.number.grouping(.automatic)))")
+        }
+        if payload.tabsLeftOut > 0 {
+            parts.append(count(payload.tabsLeftOut, "open tab", "open tabs")
+                + " past the first \(BrowserImportFormats.maxTabs.formatted(.number.grouping(.automatic)))")
         }
         if payload.nonWebBookmarksLeftOut > 0 {
             parts.append(count(payload.nonWebBookmarksLeftOut, "bookmark that isn't a web page", "bookmarks that aren't web pages"))

@@ -208,6 +208,9 @@ nonisolated struct BrowserImportPayload: Sendable {
     var historyLeftOut = 0
     var nonWebBookmarksLeftOut = 0
     var bookmarksPastLimit = 0
+    /// (2026-12-20) Open tabs past what one session file is read for (`BrowserImportFormats.maxTabs`), counted apart from
+    /// the bookmarks so the summary names the right thing and the right limit.
+    var tabsLeftOut = 0
     /// (Tab import 2026-12-19) The browser keeps its open tabs encrypted with its own key (newer Chromium session
     /// files), so they stayed behind.
     var tabsLocked = false
@@ -577,7 +580,7 @@ nonisolated enum BrowserImporter {
             return names.filter { $0.hasPrefix("Session_") && isSafePathComponent($0) }.sorted(by: >).prefix(64)
                 .map { sessions.appendingPathComponent($0) }
         }
-        var plain = sessionFiles("Sessions").filter(isRegularFile).sorted { modified($0) > modified($1) }
+        var plain = regularFilesNewestFirst(sessionFiles("Sessions"))
         if plain.isEmpty, !FileManager.default.fileExists(atPath: folder.appendingPathComponent("Sessions").path) {
             let current = folder.appendingPathComponent("Current Session")
             if isRegularFile(current) { plain = [current] }
@@ -618,18 +621,25 @@ nonisolated enum BrowserImporter {
 
     /// The most recently changed of `urls` that is a plain file (not a link or a folder).
     static func newestRegularFile(_ urls: [URL]) -> URL? {
+        regularFilesNewestFirst(urls).first
+    }
+
+    /// The plain files among `urls` (not links or folders), most recently changed first; the same time, the later
+    /// name first. One ordering for both, so the newest file and the list's first can't drift apart.
+    static func regularFilesNewestFirst(_ urls: [URL]) -> [URL] {
         urls.compactMap { url -> (URL, Date)? in
             guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
                   values.isRegularFile == true else { return nil }
             return (url, values.contentModificationDate ?? .distantPast)
         }
-        .max { $0.1 == $1.1 ? $0.0.lastPathComponent < $1.0.lastPathComponent : $0.1 < $1.1 }?.0
+        .sorted { $0.1 == $1.1 ? $0.0.lastPathComponent > $1.0.lastPathComponent : $0.1 > $1.1 }
+        .map { $0.0 }
     }
 
     /// Puts the tab folders ahead of the bookmarks. Tabs are web addresses only (the parsers check); tabs past the
-    /// bookmark limit, or past what one session file is read for, are counted.
+    /// bookmark limit (`bookmarksPastLimit`), or past what one session file is read for (`tabsLeftOut`), are counted.
     private static func addTabs(_ tabs: ImportedTabs, into payload: inout BrowserImportPayload) {
-        payload.bookmarksPastLimit += tabs.leftOut
+        payload.tabsLeftOut += tabs.leftOut
         let folders = tabs.folders
         guard !folders.isEmpty else { return }
         let budget = max(0, bookmarkLimit - payload.bookmarkCount)
