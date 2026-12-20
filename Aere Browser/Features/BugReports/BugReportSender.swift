@@ -25,6 +25,9 @@ nonisolated enum BugReportSender {
         var url: URL
         /// The same problem was already reported: the report became a comment on that issue.
         var `repeat`: Bool
+        /// False when the report was only counted, not added to that issue (it had many reports today). A relay that
+        /// doesn't say counts as added.
+        var added: Bool = true
     }
 
     enum Failure: Error, Equatable, Sendable {
@@ -49,6 +52,7 @@ nonisolated enum BugReportSender {
         var number: Int?
         var url: String?
         var `repeat`: Bool?
+        var added: Bool?
         var error: String?
     }
 
@@ -66,14 +70,18 @@ nonisolated enum BugReportSender {
         } catch {
             return .failure(.offline)
         }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        return result(of: data, status: (response as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    /// What the relay's answer means: the filed issue, or why not.
+    static func result(of data: Data, status: Int) -> Result<Filed, Failure> {
         let answer = try? JSONDecoder().decode(Answer.self, from: data)
         if status == 429 { return .failure(.busy) }
         guard (200..<300).contains(status), let answer, answer.ok, let number = answer.number,
               let url = answer.url.flatMap(URL.init(string:)), url.scheme == "https" else {
             return .failure(.refused(answer?.error.map { String($0.prefix(120)) } ?? "status \(status)"))
         }
-        return .success(Filed(number: number, url: url, repeat: answer.`repeat` ?? false))
+        return .success(Filed(number: number, url: url, repeat: answer.`repeat` ?? false, added: answer.added ?? true))
     }
 
     static var ephemeralSession: URLSession {

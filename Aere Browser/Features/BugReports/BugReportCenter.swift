@@ -259,6 +259,7 @@ final class BugReportCenter {
         }
         card.setSending()
         let session = urlSession
+        let kind = report.kind
         Task { [weak card, weak controller] in
             let result = await BugReportSender.send(body, to: relay, session: session)
             // The card was closed while it sent (Esc, or the window's other card): say how it went on the page instead.
@@ -266,7 +267,9 @@ final class BugReportCenter {
                 guard let controller, controller.window != nil else { return }
                 switch result {
                 case .success(let filed):
-                    controller.rootView.pageNotice.show("Bug report sent, as issue #\(filed.number) on Aere's GitHub.", kind: .info)
+                    let text = filed.added ? "Bug report sent, as issue #\(filed.number) on Aere's GitHub."
+                        : BugReportCard.sentMessage(filed, kind: kind)
+                    controller.rootView.pageNotice.show(text, kind: .info)
                 case .failure(let failure):
                     controller.rootView.pageNotice.show("The bug report wasn't sent. \(failure.message)", kind: .problem)
                 }
