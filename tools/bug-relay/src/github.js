@@ -102,7 +102,8 @@ async function findOpenIssue(fetchImpl, env, auth, fingerprint) {
   const found = await call(fetchImpl, 'GET', `/search/issues?q=${q}&per_page=5`, auth);
   if (!found.ok) return null;  // search is a nicety: when it fails, a new issue is filed
   // Search matches loosely: the tag must be in the body as a whole word (not inside a longer fingerprint).
-  const tag = new RegExp(`(?<![\\w-])${fingerprintTag(fingerprint)}(?![\\w-])`);
+  const escaped = fingerprintTag(fingerprint).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const tag = new RegExp(`(?<![\\w-])${escaped}(?![\\w-])`);
   return (found.json?.items ?? []).find((item) => !item.pull_request && typeof item.body === 'string' && tag.test(item.body)) ?? null;
 }
 

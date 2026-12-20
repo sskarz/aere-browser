@@ -101,6 +101,12 @@ final class BugReportUnitTests: AereUnitTestCase {
              "contact <email>"),
             ("jdoe＠example.com wrote",
              "<email> wrote"),
+            ("jürgen@beispiel.at",
+             "<email>"),
+            ("from jürgen@<host> today",
+             "from <email> today"),
+            ("mail first_last@example.com now",
+             "mail <email> now"),
             ("NSLocalizedDescriptionKey=Something stays",
              "NSLocalizedDescriptionKey=Something stays"),
         ]
@@ -328,6 +334,13 @@ final class BugReportUnitTests: AereUnitTestCase {
         XCTAssertTrue(older.added, "A relay that doesn't say counts as added")
 
         XCTAssertEqual(BugReportSender.result(of: Data(#"{"ok":false,"error":"busy"}"#.utf8), status: 429), .failure(.busy))
+        XCTAssertEqual(BugReportSender.result(of: Data(#"{"ok":false,"error":"busy"}"#.utf8), status: 429, retryAfter: 60),
+                       .failure(.busy))
+        // A cap that lasts past the minute (the relay's hour or day cap) says "later", not "in a minute".
+        let later = BugReportSender.result(of: Data(#"{"ok":false,"error":"later"}"#.utf8), status: 429, retryAfter: 3600)
+        XCTAssertEqual(later, .failure(.busyForLonger))
+        XCTAssertEqual(BugReportSender.Failure.busyForLonger.message, "Too many reports were sent today. Please try again later.")
+        XCTAssertEqual(BugReportSender.Failure.busy.message, "The bug reporter is busy. Try again in a minute.")
         XCTAssertEqual(BugReportSender.result(of: Data(#"{"ok":true,"number":1,"url":"http://x.example/1"}"#.utf8), status: 201),
                        .failure(.refused("status 201")), "Only an https issue address is opened")
     }

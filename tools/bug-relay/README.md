@@ -15,18 +15,23 @@ Aere ──POST /v1/report (JSON, no personal data)──▶ relay ──GitHub 
 2. Checks every field (`src/report.js` `validate`), drops unknown keys, strips control characters, cuts each string to its
    limit (plus a margin) and cleans it again (links, emails, quoted file names, paths, secrets, ids, IP addresses, host
    names, phone numbers; the same rules as the app's `BugReportScrubber.swift`).
-3. Only then the limits shared with everyone: 10 a day per sender (KV), 10 a minute in all, 40 an hour and 200 a day; new
-   issues have a smaller budget of their own (`NEW_ISSUES` 5 a minute, 20 an hour, 80 a day), so a flood of made-up
-   reports can't use up what repeats of real failures need. Junk never spends them. The day, hour and per-sender caps need
-   the `COUNTS` KV namespace; without it the relay works with the minute limits only.
+3. Only then the limits shared with everyone, in this order: the hour and day caps and the sender's day cap (read
+   only), the `EVERYONE` minute limit, and for a new issue the `NEW_ISSUES` minute limit and the new-issue caps. The numbers:
+   10 a day per sender, 10 a minute in all, 40 an hour and 200 a day; new issues have a smaller budget of their own (5 a
+   minute, 20 an hour, 80 a day), so a flood of made-up reports can't use up what repeats of real failures need. The
+   minute limits are per Cloudflare location, not global. Junk never spends them. The day, hour and per-sender caps need
+   the `COUNTS` KV namespace; without it the relay works with the minute limits only. A refusal past the minute answers
+   429 with `Retry-After` set to the next UTC hour or day, which the app shows as "try again later".
 4. With a fingerprint (a crash or a problem), searches the open `bug-report` issues for it (the `aere-fp-…` tag as a whole
-   word): found, it adds a "Seen again" comment (at most 20 a day on one issue with `COUNTS`; later ones are only counted,
-   `x:<day>:<issue>` in KV, and answered `added: false`, which the app tells the person); not found, it files a new issue
+   word): found, it adds a "Seen again" comment (at most 20 a day on one issue with `COUNTS`; later ones are answered
+   `added: false`, which the app tells the person); not found, it files a new issue
    labelled `bug-report` + `crash` / `problem` / `from-app`.
-5. Answers `{ ok, number, url, repeat, added }`. It stores no report (only the counters above) and logs only GitHub errors.
+5. Answers `{ ok, number, url, repeat, added }`. It stores no report (only the counters above) and logs only GitHub and KV errors.
 
-KV writes: about 4 to 5 per report. The free Workers plan allows 1,000 a day, which the 200-a-day cap stays near; a paid
-plan has room to spare.
+KV writes: two per filed report (the day's shared counts in one key, `g:<day>`, and the sender's, `s:<day>:<sender>`),
+none for a report that is refused or that GitHub didn't take. The 200-a-day cap is about 400 writes, inside the free
+Workers plan's 1,000. If KV fails (out of writes, or two writes to one key in a second), the report still goes through
+and the counter is skipped; the minute limits still hold.
 
 ## Deploy in one command
 

@@ -150,12 +150,11 @@ test('hour and day caps (KV) stop a slow flood, and a much-hit issue stops gaini
     assert.deepEqual(await response.json(), { ok: true, number: 12, url: 'u12', repeat: true, added: false });
   }
   assert.equal(gh.calls.filter((c) => c.path.endsWith('/comments')).length, MOST_REPEATS_A_DAY, 'comments stop at the cap');
-  const day = new Date().toISOString().slice(0, 10);
-  assert.equal(store.get(`x:${day}:12`), '5', 'the reports not added are still counted');
   for (let i = MOST_REPEATS_A_DAY + 5; i < MOST_AN_HOUR; i++) await handle(post(crash(), from()), capped, gh.fetchImpl);
   const over = await handle(post(crash(), from()), capped, gh.fetchImpl);
   assert.equal(over.status, 429);
-  assert.equal(over.headers.get('Retry-After'), '3600');
+  const wait = Number(over.headers.get('Retry-After'));
+  assert.ok(wait > 0 && wait <= 3600, 'Retry-After is the time to the next hour');
   // Junk doesn't count against the caps.
   store.clear();
   for (let i = 0; i < MOST_AN_HOUR + 5; i++) await handle(post({ ...crash(), kind: 'nope' }), capped, gh.fetchImpl);
@@ -224,6 +223,53 @@ test('junk is checked before it can use up the shared minute limit', async () =>
 test('without KV or limiters the relay still files reports', async () => {
   const gh = repeatsOf12();
   for (let i = 0; i < MOST_FROM_ONE_A_DAY + 2; i++) assert.equal((await handle(post(crash()), env, gh.fetchImpl)).status, 200);
+});
+
+test('a refused report costs no KV write, and the counters are written only after a report is filed', async () => {
+  let puts = 0;
+  const store = new Map();
+  const COUNTS = { get: async (k) => store.get(k) ?? null, put: async (k, v) => { puts++; store.set(k, v); } };
+  const day = new Date().toISOString().slice(0, 10);
+  store.set(`g:${day}`, JSON.stringify({ d: 200 }));
+  const gh = repeatsOf12();
+  for (let i = 0; i < 50; i++) {
+    const response = await handle(post(crash(), { 'CF-Connecting-IP': `2001:db8:${i.toString(16)}::1` }), { ...env, COUNTS }, gh.fetchImpl);
+    assert.equal(response.status, 429);
+    assert.ok(Number(response.headers.get('Retry-After')) > 120, 'a cap that lasts past the minute says so');
+  }
+  assert.equal(puts, 0);
+  assert.equal(gh.calls.length, 0);
+  // A sender at its day cap isn't counted against EVERYONE either.
+  store.clear();
+  store.set(`s:${day}:203.0.113.9`, String(MOST_FROM_ONE_A_DAY));
+  const EVERYONE = fakeLimiter(100);
+  assert.equal((await handle(post(crash()), { ...env, COUNTS, EVERYONE }, gh.fetchImpl)).status, 429);
+  assert.equal(EVERYONE.seen.size, 0);
+  assert.equal(puts, 0);
+  // EVERYONE refusing doesn't spend the sender's day share.
+  store.clear();
+  assert.equal((await handle(post(crash()), { ...env, COUNTS, EVERYONE: fakeLimiter(0) }, gh.fetchImpl)).status, 429);
+  assert.equal(puts, 0);
+  // A filed report: two writes (the day's shared counts and the sender's).
+  assert.equal((await handle(post(crash()), { ...env, COUNTS }, gh.fetchImpl)).status, 200);
+  assert.equal(puts, 2);
+  assert.deepEqual(JSON.parse(store.get(`g:${day}`)).c, { 12: 1 });
+  assert.equal(store.get(`s:${day}:203.0.113.9`), '1');
+});
+
+test('KV failing never stops a report', async () => {
+  const gh = repeatsOf12();
+  const broken = { get: async () => { throw new Error('KV down'); }, put: async () => { throw new Error('KV write limit'); } };
+  const writesFail = { get: async () => null, put: async () => { throw new Error('KV write limit'); } };
+  const quiet = console.error;
+  console.error = () => {};
+  try {
+    for (const COUNTS of [broken, writesFail]) {
+      assert.equal((await handle(post(crash()), { ...env, COUNTS }, gh.fetchImpl)).status, 200);
+    }
+  } finally {
+    console.error = quiet;
+  }
 });
 
 test('GitHub failing is a 502 with a plain reason', async () => {

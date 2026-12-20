@@ -6,6 +6,9 @@
 //  quotes, home, disk and temp folder paths, secrets, ids, network addresses and names, phone numbers, and this Mac's
 //  user name and full name. The relay runs the same rules again (tools/bug-relay/src/report.js `RULES`: keep the two in
 //  step). Stack frames, symbol names and hex offsets pass through unchanged, so a report still says where something failed.
+//  The two engines differ in places: "\b" and "\w" take non-ASCII letters as word characters here (ICU) but not in
+//  JavaScript, so a rule that must agree uses explicit classes ("\p{L}") instead; and `scrub(_:limit:)` cuts by
+//  characters here, by UTF-16 units there.
 //
 
 import Foundation
@@ -36,7 +39,10 @@ nonisolated struct BugReportScrubber: Sendable {
         // Links first: an address can hold an email, a token or a path.
         (#"\b[a-z][a-z0-9+.-]{1,15}://[^\s"'<>()\]]+"#, "<link>", true),
         (#"\bmailto:[^\s"'<>()]+"#, "<email>", true),
-        (#"\b[A-Z0-9._%+-]{1,64}[@＠][A-Z0-9.-]{1,253}\.[A-Z]{2,24}\b"#, "<email>", true),
+        // An email address. Any letter may be in it ("jürgen@bücher.de"); it starts where a run of letters, digits and
+        // "_" starts (a lookbehind, not "\b", which ICU and JavaScript draw differently around non-ASCII letters). Its
+        // domain may already be "<host>" (the relay cleans what the app already cleaned).
+        (#"(?<![\p{L}\p{M}\p{N}_])[\p{L}\p{M}\p{N}_.%+-]{1,64}[@＠](?:[\p{L}\p{M}\p{N}.-]{1,253}\.[\p{L}\p{M}]{2,24}(?![\p{L}\p{M}\p{N}_])|<host>)"#, "<email>", true),
         // A file name in curly quotes, as Cocoa errors give it ("The file “Tax 2025.pdf” couldn’t be opened"): one that
         // looks like a file, or anything quoted after "file", "folder", "document", "item" or "named".
         (#"“[^”\n]{1,255}\.[A-Za-z0-9]{1,8}”|(?<=\b(?:file|folder|document|item|named) )“[^”\n]{1,255}”"#, "“<file>”", true),

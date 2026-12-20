@@ -56,6 +56,9 @@ test('scrub takes out file names, harder paths, more secret shapes and odd addre
     ['q password=hunter2&x=1 token=abc123 secret=zzz', 'q password=<secret>&x=1 token=<secret> secret=<secret>'],
     ['contact mailto:jdoe@x', 'contact <email>'],
     ['jdoe＠example.com wrote', '<email> wrote'],
+    ['jürgen@beispiel.at', '<email>'],
+    ['from jürgen@<host> today', 'from <email> today'],
+    ['mail first_last@example.com now', 'mail <email> now'],
     ['NSLocalizedDescriptionKey=Something stays', 'NSLocalizedDescriptionKey=Something stays'],
   ];
   for (const [input, expected] of cases) assert.equal(scrub(input), expected, input);

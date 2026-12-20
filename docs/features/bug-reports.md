@@ -53,11 +53,12 @@ the dSYM to symbolicate them (`atos -o <dSYM> -l 0x100000000 0x100000000+0x1a2b3
 
 **Cleaning** (`BugReportScrubber`, and the same rules again in the relay, `tools/bug-relay/src/report.js`; the pattern lists
 are identical, and both test files share one table): links → `<link>`, `mailto:` and email addresses (also with a
-full-width ＠) → `<email>`, a file name in curly quotes (“Tax 2025.pdf”, or anything quoted after "file", "folder",
+full-width ＠, any letters as in `jürgen@bücher.de`, or a domain already made `<host>`) → `<email>`, a file name in curly quotes (“Tax 2025.pdf”, or anything quoted after "file", "folder",
 "document", "item", "named") → `“<file>”`, any path under `/Users` (any case), `~/`, `/home`, `/Volumes`, `/Network`,
 `/private/var`, `/private/tmp`, `/var/folders`, `/tmp`, or URL-encoded (`%2FUsers%2F…`) → `<path>` (the whole path:
 spaces, apostrophes and brackets included, up to the line's end, a double quote, a brace, a closing quote mark, a final
-".", or a ", " / "; " / ") " with no "/" after it; too much goes rather than too little), known secret shapes (sk-,
+".", or a ", " / "; " / ") " with no "/" after it; too much goes rather than too little; so a path now runs on past ". " to
+the end of the line, on purpose: don't "fix" it back), known secret shapes (sk-,
 sk_live_/sk_test_, ghp_/gho_/…, github_pat_, xox?-, AKIA, AIza…, glpat-, npm_, JWTs, `Bearer …`, the value of
 `password=` / `token=` / `secret=` / `api_key=` …), long hex or base64 runs → `<secret>` (Swift's mangled `$s…` and C++'s `__Z…` names
 are kept), UUIDs → `<id>`, IPv4/IPv6 → `<ip>`, `*.local` / `.lan` / `.home` / `.internal` names and bare lower-case domain
@@ -74,9 +75,12 @@ characters at most).
 isn't schema 1, unknown kinds, odd versions, out-of-range numbers and nested state; drops unknown keys; strips control and
 bidi characters; cuts each string to its limit plus a margin, cleans it again, then cuts it to its limit. Limits, in order:
 2 reports a minute per sender (an IPv4 address, or an IPv6 /64) before the body is read; then, only for a report that
-passed its checks, 10 a day per sender (KV), 10 a minute in all, 40 an hour and 200 a day; new issues have their own
+passed its checks, 40 an hour and 200 a day and 10 a day per sender (KV), then 10 a minute in all; new issues have their own
 smaller budget (5 a minute, 20 an hour, 80 a day), so repeats of real failures still get through a flood; and 20 "seen
-again" comments a day on one issue (later ones are counted in KV, `x:<day>:<issue>`, and answered `added: false`). The
+again" comments a day on one issue (later ones are answered `added: false`). The caps are only read before a report is
+filed and written after (two KV writes a filed report, none for a refused one), and KV failing never stops a report. A
+429 past the minute carries `Retry-After` to the next UTC hour or day, and the app then says "Too many reports were sent
+today. Please try again later." instead of "Try again in a minute". The
 minute limits are Workers rate-limiting bindings; the rest needs the optional `COUNTS` KV namespace (without it the relay
 works with the minute limits only). With a fingerprint it searches open `bug-report` issues for `aere-fp-<fingerprint>`
 (the tag must be in the body as a whole word) and adds a "Seen again: Aere …, macOS …, Mac…" comment instead of a new issue. The issue body puts every string the app sent
@@ -97,7 +101,7 @@ appends it to `issues.jsonl`); a Dev build sends to it with `--bug-relay-url=htt
 - `BugReportE2ETests` (window): a crash offered once, What's Sent, Send through a relay (the fixture server) and the request
   (header, no cookie, cleaned description), busy / refused / offline answers, the exception toast through a real
   `NSApp.reportException`, once per launch and three at most, offers off, the Command Bar's Report a Bug, Copy Report.
-- `tools/bug-relay`: `node --test test/*.test.mjs` (25): validation, cleaning (the shared table), a hostile 62 KB report checked
+- `tools/bug-relay`: `node --test test/*.test.mjs` (27): validation, cleaning (the shared table), a hostile 62 KB report checked
   in under 100 ms, inert issue text, dedupe (exact fingerprint), refusals, rate limits (per sender and /64, junk not
   spending the shared limit, the new-issue budget, a capped issue answering `added: false`), a real RS256 GitHub App token
   verified with the public key, the token cached.
