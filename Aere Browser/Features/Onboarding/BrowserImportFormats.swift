@@ -66,12 +66,8 @@ nonisolated enum BrowserImportFormats {
         Date(timeIntervalSince1970: Double(value - chromiumEpochOffset) / 1_000_000)
     }
 
-    /// Chromium `History` (`urls` table), visited since `since`, most recent first.
-    static func chromiumHistory(_ database: URL, since: Date, limit: Int) throws -> [ImportedHistoryEntry] {
-        try chromiumHistoryCounting(database, since: since, limit: limit).entries
-    }
-
-    /// `chromiumHistory`, plus how many web pages it left behind (older than `since` or past `limit`).
+    /// Chromium `History` (`urls` table), visited since `since`, most recent first, plus how many web pages it left
+    /// behind (older than `since` or past `limit`).
     static func chromiumHistoryCounting(_ database: URL, since: Date, limit: Int) throws -> HistoryRead {
         let db = try SQLiteConnection(url: database)
         defer { db.close() }
@@ -156,12 +152,8 @@ nonisolated enum BrowserImportFormats {
         return result
     }
 
-    /// Firefox `moz_places` visited since `since` (`last_visit_date` is microseconds since 1970).
-    static func firefoxHistory(_ database: URL, since: Date, limit: Int) throws -> [ImportedHistoryEntry] {
-        try firefoxHistoryCounting(database, since: since, limit: limit).entries
-    }
-
-    /// `firefoxHistory`, plus how many visited web pages it left behind (older than `since` or past `limit`).
+    /// Firefox `moz_places` visited since `since` (`last_visit_date` is microseconds since 1970), plus how many visited
+    /// web pages it left behind (older than `since` or past `limit`).
     static func firefoxHistoryCounting(_ database: URL, since: Date, limit: Int) throws -> HistoryRead {
         let db = try SQLiteConnection(url: database)
         defer { db.close() }
@@ -729,12 +721,7 @@ nonisolated enum BrowserImportFormats {
     }
 
     /// Safari `History.db`: `history_items` with their latest `history_visits` row (`visit_time` is seconds
-    /// since 2001-01-01).
-    static func safariHistory(_ database: URL, since: Date, limit: Int) throws -> [ImportedHistoryEntry] {
-        try safariHistoryCounting(database, since: since, limit: limit).entries
-    }
-
-    /// `safariHistory`, plus how many visited web pages it left behind (older than `since` or past `limit`).
+    /// since 2001-01-01), plus how many visited web pages it left behind (older than `since` or past `limit`).
     static func safariHistoryCounting(_ database: URL, since: Date, limit: Int) throws -> HistoryRead {
         let db = try SQLiteConnection(url: database)
         defer { db.close() }

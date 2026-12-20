@@ -109,9 +109,24 @@ enum AgentUpdates {
     private(set) static var running: Set<AgentPaneAgentKind> = []
 
     static func run(_ kind: AgentPaneAgentKind, name: String, progress: @escaping @Sendable (String) -> Void = { _ in }) async throws -> String {
-        guard !running.contains(kind) else { throw AgentUpdater.Failure.alreadyUpdating(name) }
-        running.insert(kind)
-        defer { running.remove(kind) }
+        guard begin(kind) else { throw AgentUpdater.Failure.alreadyUpdating(name) }
+        return try await perform(kind, name: name, progress: progress)
+    }
+
+    /// (2026-12-20) Marks `kind` as updating now, at once, so a menu opened before the update's Task starts no longer
+    /// offers it; false when it already is. A caller that gets true must call `perform` (which ends it however it goes).
+    static func begin(_ kind: AgentPaneAgentKind) -> Bool {
+        running.insert(kind).inserted
+    }
+
+    /// `kind` no longer counts as updating (`perform` does this when it ends; tests too).
+    static func end(_ kind: AgentPaneAgentKind) {
+        running.remove(kind)
+    }
+
+    /// The update itself, after `begin(kind)` returned true.
+    static func perform(_ kind: AgentPaneAgentKind, name: String, progress: @escaping @Sendable (String) -> Void = { _ in }) async throws -> String {
+        defer { end(kind) }
         let program = await AgentToolsServices.program(for: kind)
         // Aere's own copy goes through the launcher's setup: one install per agent (a setup already running is joined)
         // and the login PATH it found.

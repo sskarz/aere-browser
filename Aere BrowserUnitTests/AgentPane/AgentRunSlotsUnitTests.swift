@@ -100,6 +100,28 @@ final class AgentRunSlotsUnitTests: AereUnitTestCase {
         for ticket in [first, second, third] { slots.finish(ticket) }
     }
 
+    /// (2026-12-20) When the kernel's level can't be read, macOS's flags still hold messages back, but no recheck ticks
+    /// (it could never see memory ease); the next "normal" from macOS lets them start.
+    func testNoRecheckTicksWhenTheKernelLevelCannotBeRead() {
+        let slots = AgentRunSlots.shared
+        slots.chosenLimit = 3
+        slots.kernelLevelOverride = { nil }
+        slots.kernelReported(.warning)
+        XCTAssertTrue(slots.isUnderPressure, "the flags count when the kernel's level can't be read")
+        var started: [String] = []
+        let first = AgentRunSlots.Ticket { started.append("first") }
+        let second = AgentRunSlots.Ticket { started.append("second") }
+        slots.enqueue(first)
+        slots.enqueue(second)
+        XCTAssertEqual(started, ["first"])
+        XCTAssertTrue(slots.isHeldByMemory)
+        XCTAssertFalse(slots.isRecheckingKernel, "a recheck can't read the level either")
+        slots.kernelReported(.normal)
+        XCTAssertEqual(started, ["first", "second"], "macOS's \"normal\" ends the wait")
+        slots.finish(first)
+        slots.finish(second)
+    }
+
     /// A test's own `setPressure(true)` is not undone by the kernel's real level.
     func testTheRecheckLeavesATestsPressureAlone() {
         let slots = AgentRunSlots.shared

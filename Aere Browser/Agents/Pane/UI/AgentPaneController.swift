@@ -2346,10 +2346,12 @@ final class AgentPaneController {
         guard let chat else { return }
         let kind = chat.choice.kind
         let name = chat.choice.displayName
-        guard kind == .antigravity, !AgentUpdates.running.contains(kind) else { return }
+        // Marked as running before the Task starts, so a menu reopened meanwhile says "Updating…" instead of offering it
+        // again; `perform` clears it however the update ends.
+        guard kind == .antigravity, AgentUpdates.begin(kind) else { return }
         chat.agentUpdateNote = nil
         chat.appendAereNotice("Updating \(name)…")
-        let update = Task { @MainActor in try await AgentUpdates.run(kind, name: name) }
+        let update = Task { @MainActor in try await AgentUpdates.perform(kind, name: name) }
         Task { @MainActor [weak self, weak chat] in
             defer { if self?.openMenuName == "usage" { self?.reopenMenu("usage") } }
             let line: String

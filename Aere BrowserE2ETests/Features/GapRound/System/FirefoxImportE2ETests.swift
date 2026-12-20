@@ -168,6 +168,9 @@ final class FirefoxImportE2ETests: AereE2ETestCase {
         XCTAssertEqual(OnboardingWindowController.leftOut(BrowserImportPayload(source: "Firefox", historyLeftOut: 2,
                                                                                 nonWebBookmarksLeftOut: 1, bookmarksPastLimit: 3)),
                        ["2 older history entries", "3 bookmarks past the first 5,000", "1 bookmark that isn't a web page"])
+        // Open tabs past what one session file is read for are tabs, with their own limit, not bookmarks.
+        XCTAssertEqual(OnboardingWindowController.leftOut(BrowserImportPayload(source: "Firefox", tabsLeftOut: 3)),
+                       ["3 open tabs past the first 10,000"])
 
         // The newer session file wins: while Firefox runs it writes recovery.jsonlz4, not sessionstore.jsonlz4.
         let profile = places.deletingLastPathComponent()
