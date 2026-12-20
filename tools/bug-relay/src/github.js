@@ -101,28 +101,31 @@ async function findOpenIssue(fetchImpl, env, auth, fingerprint) {
   const q = encodeURIComponent(`repo:${env.GITHUB_REPO} is:issue is:open label:${BASE_LABEL} in:body "${fingerprintTag(fingerprint)}"`);
   const found = await call(fetchImpl, 'GET', `/search/issues?q=${q}&per_page=5`, auth);
   if (!found.ok) return null;  // search is a nicety: when it fails, a new issue is filed
-  const tag = fingerprintTag(fingerprint);
-  return (found.json?.items ?? []).find((item) => !item.pull_request && item.body?.includes(tag)) ?? null;
+  // Search matches loosely: the tag must be in the body as a whole word (not inside a longer fingerprint).
+  const tag = new RegExp(`(?<![\\w-])${fingerprintTag(fingerprint)}(?![\\w-])`);
+  return (found.json?.items ?? []).find((item) => !item.pull_request && typeof item.body === 'string' && tag.test(item.body)) ?? null;
 }
 
 /// Files the (validated) report: a comment on the open issue with the same fingerprint, or a new issue.
-/// Returns { number, url, repeat }.
-/// `mayComment(number)`: false when that issue has had enough repeat comments for now (the report is then not added).
-export async function file(report, env, fetchImpl = fetch, { mayComment = async () => true } = {}) {
+/// Returns { number, url, repeat, added }, or null when no new issue may be opened now (`mayOpen`).
+/// `mayComment(number)`: false when that issue has had enough repeat comments for now: the report is then not added,
+/// and the answer says so (`repeat: true, added: false`).
+export async function file(report, env, fetchImpl = fetch, { mayComment = async () => true, mayOpen = async () => true } = {}) {
   const auth = await token(env, fetchImpl);
   if (report.fingerprint) {
     const open = await findOpenIssue(fetchImpl, env, auth, report.fingerprint);
     if (open) {
-      if (!(await mayComment(open.number))) return { number: open.number, url: open.html_url, repeat: true };
+      if (!(await mayComment(open.number))) return { number: open.number, url: open.html_url, repeat: true, added: false };
       const commented = await call(fetchImpl, 'POST', `/repos/${env.GITHUB_REPO}/issues/${open.number}/comments`, auth,
         { body: repeatComment(report) });
-      if (commented.ok) return { number: open.number, url: open.html_url, repeat: true };
+      if (commented.ok) return { number: open.number, url: open.html_url, repeat: true, added: true };
     }
   }
+  if (!(await mayOpen())) return null;
   const labels = labelsFor(report);
   await ensureLabels(fetchImpl, env, auth, labels);
   const made = await call(fetchImpl, 'POST', `/repos/${env.GITHUB_REPO}/issues`, auth,
     { title: issueTitle(report), body: issueBody(report), labels });
   if (!made.ok) throw new GitHubError(`GitHub refused the issue (${made.status})`, 502);
-  return { number: made.json.number, url: made.json.html_url, repeat: false };
+  return { number: made.json.number, url: made.json.html_url, repeat: false, added: true };
 }

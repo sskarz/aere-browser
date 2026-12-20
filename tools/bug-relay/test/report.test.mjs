@@ -11,7 +11,7 @@ test('scrub removes personal data the app might have missed', () => {
     ['at /Users/jane/Library/Caches/x', 'at <path>'],
     ['/Volumes/Jane Disk/Tax Return 2026.pdf', '<path>'],
     ['file /Users/jane/Desktop/notes.txt, then it closed', 'file <path>, then it closed'],
-    ['see /Users/jane/a b.txt. Then more', 'see <path>. Then more'],
+    ['see /Users/jane/a b.txt, then more', 'see <path>, then more'],
     ["open '/var/folders/ab/cd/T/x.txt' failed", "open '<path>' failed"],
     ['loading www.mybank.com failed', 'loading <host> failed'],
     ['mail.my-clinic.org.uk was slow', '<host> was slow'],
@@ -26,7 +26,57 @@ test('scrub removes personal data the app might have missed', () => {
   for (const [input, expected] of cases) assert.equal(scrub(input), expected, input);
 });
 
-test('scrub keeps what a stack needs', () => {
+// The same table as BugReportUnitTests.testScrubberTakesOutHarderPersonalData (Swift): keep the two in step.
+test('scrub takes out file names, harder paths, more secret shapes and odd addresses', () => {
+  const cases = [
+    ['Error Domain=NSCocoaErrorDomain Code=260 "The file “Jane Doe Tax 2025.pdf” couldn’t be opened." UserInfo={NSFilePath=/Users/jdoe/Documents/Jane\'s Taxes/2025.pdf, NSUnderlyingError=0x600}',
+      'Error Domain=NSCocoaErrorDomain Code=260 "The file “<file>” couldn’t be opened." UserInfo={NSFilePath=<path>, NSUnderlyingError=0x600}'],
+    ['The folder “Jane Stuff” is gone', 'The folder “<file>” is gone'],
+    ['saved “Acme Plan.key” here', 'saved “<file>” here'],
+    ['copy /Users/jdoe/Clients (Acme Corp)/contract.pdf failed', 'copy <path>'],
+    ['at /Users/jdoe/Desktop/Report. Final.pdf now', 'at <path>'],
+    ['open /Users/jdoe/Jane\'s Taxes/x.pdf', 'open <path>'],
+    ['typed /users/jdoe/notes.txt', 'typed <path>'],
+    ['in ~/Documents/Jane Taxes/x.pdf', 'in <path>'],
+    ['disk /Volumes/Jane Backup/x.dmg', 'disk <path>'],
+    ['tmp /private/tmp/jdoe-x/y', 'tmp <path>'],
+    ['tmp /private/var/db/jdoe/y', 'tmp <path>'],
+    ['load file:%2FUsers%2Fjdoe%2FDocuments%2Fx.pdf failed', 'load file:<path> failed'],
+    ['(see /Users/jdoe/x.txt) then', '(see <path>) then'],
+    ['end /Users/jdoe/x.txt.', 'end <path>.'],
+    ['Authorization: Bearer abcdef0123456789xyz', 'Authorization: <secret>'],
+    ['stripe sk_live_abcdefghijklmnop1234', 'stripe <secret>'],
+    ['stripe sk_test_abcdefghijklmnop1234', 'stripe <secret>'],
+    ['google AIzaSyA1234567890abcdefghijklmnopqrstuv', 'google <secret>'],
+    ['gitlab glpat-abcdefghij0123456789', 'gitlab <secret>'],
+    ['npm npm_abcdefghijklmnopqrstuvwxyz0123456789', 'npm <secret>'],
+    ['github gho_abcdefghijklmnopqrstuvwxyz0123', 'github <secret>'],
+    ['github github_pat_11ABCDEFG0123456789_abcdefghij', 'github <secret>'],
+    ['slack xoxb-1234-5678-abcdefgh and xoxp-1234-5678-abcdefgh', 'slack <secret> and <secret>'],
+    ['q password=hunter2&x=1 token=abc123 secret=zzz', 'q password=<secret>&x=1 token=<secret> secret=<secret>'],
+    ['contact mailto:jdoe@x', 'contact <email>'],
+    ['jdoe＠example.com wrote', '<email> wrote'],
+    ['NSLocalizedDescriptionKey=Something stays', 'NSLocalizedDescriptionKey=Something stays'],
+  ];
+  for (const [input, expected] of cases) assert.equal(scrub(input), expected, input);
+});
+
+test('a hostile 62 KB description is checked in well under 100 ms (no runaway regex)', () => {
+  for (const unit of ['a-', 'a.', 'a@', 'A1a-', '/Users/', '“a', ', /', "a'", '%2FUsers%2F']) {
+    const text = unit.repeat(Math.ceil(62 * 1024 / unit.length));
+    const start = performance.now();
+    validate({ ...crash(), description: text, problem: { ...crash().problem, messages: Array(6).fill(text), frames: Array(64).fill(text) } });
+    const took = performance.now() - start;
+    assert.ok(took < 100, `${JSON.stringify(unit)}: ${took.toFixed(1)} ms`);
+    // The rules themselves stay quick on the whole text too (the app runs them before any cut).
+    const whole = performance.now();
+    scrub(text);
+    assert.ok(performance.now() - whole < 250, `${JSON.stringify(unit)}: scrub ${(performance.now() - whole).toFixed(1)} ms`);
+  }
+});
+
+test('scrub keeps what a stack needs'
+, () => {
   const frames = [
     '0  Aere Browser  BrowserWindowController.performSwitch(to:) + 120',
     '1  libswiftCore.dylib  _assertionFailure(_:_:file:line:flags:) + 172',

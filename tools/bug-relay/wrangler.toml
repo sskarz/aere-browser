@@ -12,7 +12,7 @@ GITHUB_REPO = "sskarz/aere-browser"
 #   GITHUB_APP_PRIVATE_KEY   its private key, converted to PKCS#8 (README)
 #   GITHUB_TOKEN             instead of the App: a fine-grained token with Issues: Read and write on GITHUB_REPO only
 
-# Per sender (by IP): 2 reports a minute.
+# Per sender (by IP; IPv6 by its /64): 2 reports a minute.
 [[ratelimits]]
 name = "PER_SENDER"
 namespace_id = "31001"
@@ -30,7 +30,17 @@ namespace_id = "31002"
   limit = 10
   period = 60
 
-# Hour and day caps (40 an hour, 200 a day, 20 repeat comments a day on one issue), kept in a KV namespace. This is the
+# New issues together (repeats are comments on an issue already open and don't count here): 5 a minute.
+[[ratelimits]]
+name = "NEW_ISSUES"
+namespace_id = "31003"
+
+  [ratelimits.simple]
+  limit = 5
+  period = 60
+
+# Hour and day caps (40 an hour, 200 a day; of those, new issues 20 an hour and 80 a day; 10 a day from one sender, an
+# IPv6 sender by its /64; 20 repeat comments a day on one issue), kept in a KV namespace. This is the
 # live relay's namespace; a copy deployed to another Cloudflare account must make its own
 # (`npx wrangler kv namespace create COUNTS`) and put its id here.
 [[kv_namespaces]]
