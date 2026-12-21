@@ -140,6 +140,7 @@ extension SplitViewE2ETests {
             // A third pane, then a tab outside the split.
             XCTAssertTrue(browser.addToSplit(c.id))
             XCTAssertEqual(split.panes.count, 3)
+            browser.selectTab(id: a.id)
             workspace.removeFromSplit(c.id)
             browser.selectTab(id: a.id)
             AereMotion.finishAll()
@@ -148,8 +149,48 @@ extension SplitViewE2ETests {
             XCTAssertNil(browser.rootView.container.splitCollapse, "a tab from elsewhere: no glide")
             AereMotion.finishAll()
             assertAtRest(split, browser, "another tab")
+
+            // A grid of four, then a Space slide and the sidebar in the middle of a change.
+            let d = try await openTabAndWait(fixtureURL("/split/pane-d"))
+            browser.selectTab(id: a.id)
+            XCTAssertTrue(browser.addToSplit(c.id))
+            browser.setSplitLayout(.grid)
+            XCTAssertTrue(browser.addToSplit(d.id))
+            XCTAssertEqual(split.panes.count, 4)
+            XCTAssertNotNil(split.springRun)
+            browser.rootView.container.beginTransition()
+            assertAtRest(split, browser, "the sidebar moves")
+            browser.rootView.container.endTransition()
+            browser.setSplitLayout(.horizontal)
+            browser.rootView.container.beginSpacePush(tab: nil, direction: 1)
+            assertAtRest(split, browser, "a Space slides in")
+            browser.rootView.container.endSpacePreview()
+            AereMotion.finishAll()  // the sidebar's own card
             XCTAssertEqual(AereMotion.activeCount, 0)
         }
+    }
+
+    /// On the real clock: the pages take their new sizes when the edges first reach their marks, and all is over in a second.
+    func splitSpring_landsByItself() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let a = try await openTabAndWait(fixtureURL("/split/pane-a"))
+        let b = try await openTabAndWait(fixtureURL("/split/pane-b"))
+        browser.selectTab(id: a.id)
+        AereMotion.durationOverride = 0.4
+        defer { AereMotion.finishAll(); AereMotion.durationOverride = nil }
+        XCTAssertTrue(browser.addToSplit(b.id))
+        let split = try splitView(in: window), webA = try webView(of: a)
+        let run = try XCTUnwrap(split.springRun)
+        XCTAssertEqual(run.crossing, 0.164, accuracy: 0.03)
+        XCTAssertGreaterThan(webA.frame.width, split.panes[0].frame.width + 50)
+        let landed = await waitUntil { split.springRun == nil }
+        XCTAssertTrue(landed)
+        assertAtRest(split, browser, "by itself")
+        browser.unsplitCurrent()
+        let closed = await waitUntil { browser.rootView.container.splitCollapse == nil }
+        XCTAssertTrue(closed)
+        assertAtRest(split, browser, "closed by itself")
     }
 
     func splitSpring_dividerGivesPastItsLimitAndSpringsBack() async throws {

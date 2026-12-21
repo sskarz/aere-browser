@@ -255,7 +255,10 @@ final class SplitContainerView: FlippedDrawnView {
         let isNewLayout = before.kind != kind && before.panes.count > 1
         let lines = dividers.map { divider -> SplitSpringRun.DividerMover in
             let was = before.dividers.first { $0.role == divider.role && $0.axis == divider.axis }
+            // A grid's upper divider ends where its panes do.
+            let top = divider.role == .column && paths.count == 3 ? paths[0].maxY : nil
             return .init(divider: divider, position: Self.position(of: divider, paths: paths),
+                         length: top.map { edge in { edge.value(at: $0) } },
                          inksFrom: isNewLayout ? AereMotion.Timing.SplitSpring.inkWait : was == nil ? 0 : nil,
                          bow: isNewLayout ? (0, 0) : was?.bow ?? (0, 0))
         }
@@ -320,6 +323,12 @@ final class SplitContainerView: FlippedDrawnView {
         defer { CATransaction.commit() }
         for (pane, rect) in zip(panes, shifted(by: amount, role: role)) {
             if rect == pane.frame { SplitSpringRun.rest(pane) } else { SplitSpringRun.hold(pane, at: rect, content: pane.frame.size) }
+        }
+        if role == .row, panes.count == 3, let column = dividers.first(where: { $0.role == .column }) {
+            // The divider above ends at this one.
+            var rect = column.frame
+            rect.size.height = max(0, rect.height + amount)
+            if amount == 0 { SplitSpringRun.rest(column) } else { SplitSpringRun.hold(column, at: rect, content: rect.size) }
         }
         for divider in dividers where divider.role == role {
             if amount == 0 { SplitSpringRun.rest(divider); continue }
@@ -471,7 +480,10 @@ final class SplitContainerView: FlippedDrawnView {
         let rows = panes.count > 2 ? 2 : 1
         let width = max(0, bounds.width - d)
         let height = rows == 2 ? max(0, bounds.height - d) : bounds.height
-        let minW = min(Self.minPaneWidth, width / 2), minH = min(Self.minPaneHeight, height / 2)
+        // (2026-12-21) What `SplitGroup` saves is never outside its range: a divider let go at its limit stays there.
+        let least = CGFloat(SplitGroup.gridFractionRange.lowerBound)
+        let minW = min(max(Self.minPaneWidth, least * width), width / 2)
+        let minH = min(max(Self.minPaneHeight, least * height), height / 2)
         let column = swipeAligned(min(max(CGFloat(gridFractions[0]) * width, minW), width - minW))
         let row = rows == 2 ? swipeAligned(min(max(CGFloat(gridFractions[1]) * height, minH), height - minH)) : height
         return (column, row, rows)

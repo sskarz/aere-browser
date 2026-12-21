@@ -50,6 +50,18 @@ final class SplitSpringUnitTests: AereUnitTestCase {
         XCTAssertGreaterThan(crossing.shown(at: 0.02, in: card).minX, 400)
     }
 
+    func testAChangeWhileAnEdgeIsPinnedStartsFromTheCardsEdge() {
+        let incoming = M.Path(from: .init(right.offsetBy(dx: 669, dy: 0)), to: right)
+        for t in M.times(T.settle) {
+            let pose = incoming.handOver(at: t, in: card)
+            XCTAssertEqual(pose.rect.minX, incoming.shown(at: t, in: card).minX, accuracy: 1e-6)
+            XCTAssertEqual(pose.rect.maxX, incoming.shown(at: t, in: card).maxX, accuracy: 1e-6, "from what is on screen")
+            // Another layout in which it stays at that edge: no card shows beside it.
+            let next = M.Path(from: pose, to: CGRect(x: 0, y: 496, width: 1330, height: 488))
+            for later in M.times(T.settle) { XCTAssertGreaterThanOrEqual(next.shown(at: later, in: card).maxX, card.maxX - 1e-6) }
+        }
+    }
+
     func testPanesComeFromAndGoToTheirOwnEdge() {
         let gap: CGFloat = 8
         let two = SplitArrangement(kind: .horizontal, rects: [left, right])
@@ -70,6 +82,15 @@ final class SplitSpringUnitTests: AereUnitTestCase {
         let grid = SplitArrangement(kind: .grid, rects: [CGRect(x: 0, y: 0, width: 661, height: 488), CGRect(x: 669, y: 0, width: 661, height: 488), bottom])
         XCTAssertGreaterThanOrEqual(grid.offstage(2, card: card, gap: gap) { _ in nil }.minY, card.maxY)
         XCTAssertLessThanOrEqual(grid.offstage(0, card: card, gap: gap) { _ in nil }.maxX, card.minX)
+        // A grid's fourth pane comes in from the right, as the third gives up its right half: no card between them.
+        let quarter = CGRect(x: 669, y: 496, width: 661, height: 488)
+        let four = SplitArrangement(kind: .grid, rects: [CGRect(x: 0, y: 0, width: 661, height: 488), CGRect(x: 669, y: 0, width: 661, height: 488),
+                                                         CGRect(x: 0, y: 496, width: 661, height: 488), quarter])
+        let from = four.offstage(3, card: card, gap: gap) { _ in nil }
+        XCTAssertEqual(from.minY, quarter.minY)
+        XCTAssertEqual(from.minX, card.maxX + gap)
+        let third = M.Path(from: .init(bottom), to: four.rects[2]), fourth = M.Path(from: .init(from), to: quarter)
+        for t in M.times(T.settle) { XCTAssertEqual(fourth.shown(at: t, in: card).minX - third.shown(at: t, in: card).maxX, gap, accuracy: 1e-6) }
         XCTAssertGreaterThanOrEqual(two.offstage(0, card: card, gap: gap) { _ in nil }.minX, card.maxX)
     }
 
