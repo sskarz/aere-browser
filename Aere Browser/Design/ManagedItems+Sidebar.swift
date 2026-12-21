@@ -49,7 +49,7 @@ nonisolated extension ManagedItems {
             made: "Help ▸ Learn Aere, or the Command Bar.",
             opened: "Click its row.",
             renamed: nil,
-            closed: "⌘W, the × on its row, or Close Learn Aere on right-click.",
+            closed: "⌘W, the × on its row, ⌫, or Close Learn Aere on right-click.",
             removed: "Closing it takes the row away.",
             removal: .nothingLost(because: "It is always in the Help menu, and its stamps are kept."),
             sources: [.sidebarRow("learn"), .row("LearnRowView")]

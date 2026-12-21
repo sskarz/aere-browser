@@ -60,6 +60,12 @@ final class LearnE2ETests: AereE2ETestCase {
         XCTAssertNil(driver.findView(identifier: "aere.learnRow", in: window))
         XCTAssertEqual(browser.selectedItemID, selected)
         XCTAssertTrue(browser.selectedTab === tab, "The page is back")
+
+        // ⌫ on its row (Go to Sidebar) closes it too.
+        browser.showLearn()
+        let delete = try XCTUnwrap(browser.rowKeys(for: .item(browser.learn.rowID)).delete, "⌫ does something on its row")
+        delete()
+        XCTAssertFalse(browser.learn.isOpen)
     }
 
     func testShowMePointsAtTheRealThingAndAStampLands() async throws {

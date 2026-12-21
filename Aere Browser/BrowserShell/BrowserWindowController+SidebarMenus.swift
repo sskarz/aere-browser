@@ -43,7 +43,7 @@ extension BrowserWindowController {
     func rowKeys(for target: SidebarMenuTarget) -> ItemRowKeys {
         let menu = itemMenu(for: target)
         var delete = menu?.delete.last
-        if case .item(let id) = target, workspace.items[id]?.section == .today { delete = delete ?? menu?.close }
+        if case .item(let id) = target, workspace.items[id]?.section == .today || id == learn.rowID { delete = delete ?? menu?.close }
         return ItemRowKeys(open: { [weak self] in self?.rootView.sidebar.press(target) }, rename: menu?.rename?.handler,
                            delete: delete?.handler)
     }
