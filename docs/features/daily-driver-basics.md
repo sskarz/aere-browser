@@ -62,7 +62,7 @@ Two new `TabEngine` requirements, implemented on the profile's cached `WKWebsite
 
 - `aere.siteForgetButton` at the bottom of the site settings card, hidden in incognito windows.
 - It asks first (`ItemDeleteConfirm`, `aere.siteForgetAsk`: what goes and what stays); Forget closes the card and runs `Workspace.forgetSite(host:profileID:)` (`isForgettingSite` while it runs).
-- (2026-12-16) It also clears every answer for the site: notifications, camera, microphone, location, pop-ups, auto-play, dark look, zoom, blocking switched off, HTTPS, links, cookie banners, the developer bar (before, some stayed: #2240). Saved passwords and the favicon stay. The same question is in Settings ▸ Websites (`docs/features/settings-tabs.md`).
+- (2026-12-16) It also clears every answer for the site: notifications, camera, microphone, location, pop-ups, auto-play, dark look, zoom, blocking switched off, HTTPS, links, cookie banners, the developer bar (before, some stayed: #2240). Saved passwords and the favicon stay. The same question is in Settings ▸ Websites & Extensions ▸ All websites (`docs/features/settings-tabs.md`).
 
 ### Entry points
 
@@ -416,7 +416,7 @@ A dismissed layer hides itself at once (#128). A click on the focused field brin
 ### The Passwords card (`aere.passwordsCard`)
 
 **Opening it:**
-- From Settings ▸ Privacy & Security: **Passwords…** (`aere.settings.passwordsButton`) and **Never-Saved Sites…** (`aere.settings.neverSavedButton`, the same card scrolled to that list).
+- From Settings ▸ Passwords & Addresses: **Saved passwords ▸ Open…** (`aere.settings.passwordsButton`) and **Sites that never save ▸ Show…** (`aere.settings.neverSavedButton`, the same card scrolled to that list).
 - From the Command Bar: "Passwords" (`AppCommand.passwords`; keywords passwords, logins, saved passwords, keychain, password manager).
 - From Tools ▸ Saved Passwords… (the Tools menu lists `toolsMenuCommands`, titled by `AppCommand.menuTitle`). It isn't called "Passwords…" because macOS adds its own Edit ▸ AutoFill ▸ Passwords…, which opens the system Passwords app (#130).
 - No shortcut: browsers have no conventional one (Safari and Chrome open passwords from Settings), and none of the free combinations is obvious.
@@ -563,7 +563,7 @@ Snapshots: `m12c-qa-suggestions-corner-{light,dark}`, `m12c-qa-suggestions-zoome
 
 A page in another language can be translated in place, on this Mac. The text is replaced where it is, the layout and links stay, and Show Original brings back the exact original. Aere detects the page's language. When it isn't the language you read, a translate glyph appears over the address pill. The glyph opens a card that says "Translate from French to English", with a target picker, Translate and Show Original. The Command Bar's "Translate Page" and View ▸ Translate Page / Show Original toggle the page directly. Translation runs through Apple's Translation framework (`AppleTranslator`); no page text leaves the Mac. **Under the test host the real framework is never called:** every test runs `FakePageTranslator`, so nothing is downloaded and no system sheet appears. **The real Translation framework path is untested** (see "Not done / limits").
 
-No schema change. Two `AereSettings` keys: `aere.translation.target` (the chosen target; unset means the preferred language) and `aere.translation.alwaysTranslate` (languages translated as they load). (2026-12-16) Settings ▸ Browsing ▸ **Always-Translated Languages…** lists them (`aere.alwaysTranslateCard`, rows `aere.alwaysTranslate.<code>`), each removed with × or ⌫ and Undo; before, one could only be switched off from a page in that language.
+No schema change. Two `AereSettings` keys: `aere.translation.target` (the chosen target; unset means the preferred language) and `aere.translation.alwaysTranslate` (languages translated as they load). (2026-12-16) Settings ▸ Websites & Extensions ▸ **Always-translated languages** lists them (`aere.alwaysTranslateCard`, rows `aere.alwaysTranslate.<code>`), each removed with × or ⌫ and Undo; before, one could only be switched off from a page in that language.
 
 ### Detection (`PageTranslationManager.tabDidFinishLoading`)
 

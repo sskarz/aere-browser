@@ -2,7 +2,7 @@
 
 Picked by the owner on 2026-12-21 from three mockups. It is modelled on Mac System Settings and drawn in Aere's own style. `pictures/` shows it; `mockup/Main.dc.html` holds exact sizes, colours and behaviour, `mockup/data.js` every section, group, row and wording, and `mockup/demos.py` every tutorial (picture, caption, steps, keyframes).
 
-Status: approved design, not built yet.
+Status: built on 2026-12-21; how it works is in [settings-tabs.md](../../features/settings-tabs.md).
 
 ## Window
 
