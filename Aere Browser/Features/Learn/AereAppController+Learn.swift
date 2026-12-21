@@ -40,7 +40,7 @@ extension AereAppController {
     private func endFiveMoves(_ outcome: PracticeWalk.Outcome, practice: BrowserWindowController?, home: BrowserWindowController?) {
         let front = home.flatMap { home in browserControllers.contains { $0 === home } ? home : nil }
         let show = { [weak self] in
-            guard let browser = front ?? self?.orderedBrowserControllers.first(where: { !$0.isIncognito }) else { return }
+            guard let browser = front ?? self?.orderedBrowserControllers.first(where: { !$0.isIncognito }) ?? self?.openBrowserWindow() else { return }
             if self?.launchOptions.isNonIntrusiveTesting == false { browser.window?.makeKeyAndOrderFront(nil) }
             if outcome == .learnMore { browser.showLearn() } else { browser.showLearnReminder() }
         }

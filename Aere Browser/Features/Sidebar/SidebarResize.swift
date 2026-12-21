@@ -163,6 +163,7 @@ final class SidebarResizeHandle: ScribbleDrawnView {
             root.liveSidebarWidth = current.startWidth
             current.foldedAway = true
             root.setSidebarCollapsed(true, animated: true)
+            (window?.windowController as? BrowserWindowController)?.noteMove(.hide)
             return
         }
         root.liveSidebarWidth = proposed

@@ -119,9 +119,23 @@ final class LearnE2ETests: AereE2ETestCase {
         XCTAssertFalse(incognito.availableCommands.contains(.learnAere))
         incognito.toggleSidebar()
         XCTAssertFalse(AereMoveLog.isUsed(.hide), "What is done in a private window isn't noted")
+        XCTAssertEqual(PrivateLockController.shared.lockAll(trigger: .command), 1)
+        XCTAssertEqual(AereMoveLog.firstUses, [:], "…and a lock would say that one was open, and when")
         incognito.showLearn()
         XCTAssertFalse(incognito.isShowingLearn)
         XCTAssertTrue(browser.isShowingLearn)
+    }
+
+    func testClosingTheTabUnderLearnAereKeepsItInFront() async throws {
+        try await openTabAndWait(fixtureURL("/page-a"))
+        try await openTabAndWait(fixtureURL("/page-b"))
+        let browser = try browser
+        browser.showLearn()
+        browser.closeTab(id: try XCTUnwrap(browser.selectedItemID))
+        XCTAssertTrue(browser.isShowingLearn)
+        browser.closeTab(id: browser.learn.rowID)
+        let back = await waitUntil { browser.selectedTab?.state.title == "Page A" }
+        XCTAssertTrue(back, "The tab selected meanwhile is under it")
     }
 
     // MARK: The five quick moves
@@ -195,6 +209,44 @@ final class LearnE2ETests: AereE2ETestCase {
         for step in walk.steps { if let move = step.move { XCTAssertTrue(AereMoveLog.isUsed(move), "\(move) is stamped") } }
         home.layoutIfNeeded()
         saveSnapshot(window: home, "learn-page-after-walk")
+    }
+
+    /// A practice page brought back any way is written by the app again, never asked for (nor its icon); and the step shows the
+    /// other tab when the one it means is on the page already.
+    func testPracticePagesComeBackAndTheSplitStepNeedsNoCertainTab() async throws {
+        let practice = try XCTUnwrap(app.startFiveMoves()), walk = try XCTUnwrap(practice.learn.walk)
+        let favicons = try XCTUnwrap(practice.engine as? WebKitTabEngine).favicons
+        let hits = favicons.networkHits, rejections = favicons.rejections
+        func item(_ page: PracticePage) -> SidebarItem? {
+            practice.workspace.items.values.first { PracticePage.page(at: $0.tab?.state.url ?? $0.url) == page }
+        }
+        let up = await waitUntil { practice.cueCards.isShowing && item(.flights) != nil }
+        XCTAssertTrue(up)
+        let flights = try XCTUnwrap(item(.flights)?.id)
+        practice.selectTab(id: flights)
+        let loaded = await waitUntil { practice.selectedTab?.state.title == PracticePage.flights.title }
+        XCTAssertTrue(loaded)
+        practice.closeTab(id: flights)
+        practice.reopenClosedTab()
+        await practice.waitForReopens()
+        let back = await waitUntil { practice.selectedTab?.state.title == PracticePage.flights.title && practice.selectedTab?.state.isLoading == false }
+        XCTAssertTrue(back, "\(String(describing: practice.selectedTab?.state.navigationFailure))")
+        XCTAssertNil(practice.selectedTab?.state.navigationFailure)
+        XCTAssertNotNil(favicons.image(for: PracticePage.flights.url, profile: try XCTUnwrap(practice.selectedTab as? WebKitTab).profile))
+        XCTAssertEqual(favicons.networkHits, hits)
+        XCTAssertEqual(favicons.rejections, rejections)
+
+        XCTAssertTrue(practice.perform(.newTab))
+        practice.commandBar.dismiss()
+        let splitting = await waitUntil(timeout: 10) { walk.step == .split && practice.cueCards.isShowing && !practice.cueCards.isCelebrating }
+        XCTAssertTrue(splitting)
+        practice.selectTab(id: try XCTUnwrap(item(.flights)?.id))
+        let other = await waitUntil { practice.tabToDrag != nil && practice.splitGlide(of: practice.tabToDrag) != nil }
+        XCTAssertTrue(other)
+        XCTAssertTrue(practice.addToSplit(try XCTUnwrap(practice.tabToDrag)))
+        let gone = await waitUntil(timeout: 10) { walk.step != .split }
+        XCTAssertTrue(gone, "Any two tabs will do")
+        practice.window?.close()
     }
 
     func testClosingThePracticeEndsItAndSaysWhereToFindItLater() async throws {
