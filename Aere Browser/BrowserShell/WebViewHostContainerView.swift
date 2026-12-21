@@ -152,6 +152,7 @@ final class WebViewHostContainerView: NSView {
     private func springToPrimary(from pose: SplitSpringMath.Pose, ghosts: [SplitGhostView]) {
         primaryPane.layoutSubtreeIfNeeded()
         for ghost in ghosts { clipView.addSubview(ghost, positioned: .below, relativeTo: primaryPane) }
+        primaryPane.wantsLayer = true
         primaryPane.clipsToBounds = true
         let size = primaryPane.frame.size
         let run = SplitSpringRun(movers: [.init(view: primaryPane, path: .init(from: pose, to: primaryPane.frame), heldSize: size,

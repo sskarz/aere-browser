@@ -641,6 +641,8 @@ final class SplitPaneView: FlippedView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        // (Ink spring) Their layers now, not at the next display: a new pane is on its way before it is first drawn.
+        for view in [self, header, content] { view.wantsLayer = true }
         clipsToBounds = true
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -819,6 +821,7 @@ final class SplitDividerView: ScribbleDrawnView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        wantsLayer = true  // (Ink spring) as in `SplitPaneView`
         setAccessibilityElement(true)
         setAccessibilityRole(.splitter)
         setAccessibilityValue("vertical")
