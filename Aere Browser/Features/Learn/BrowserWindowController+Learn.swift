@@ -43,7 +43,10 @@ extension BrowserWindowController {
 
     /// Opens Learn Aere as a tab of this window, on `move` if given. A private window has none: it opens in another one.
     func showLearn(_ move: AereMove? = nil) {
-        guard !isIncognito else { return AereAppController.shared.showLearn(move) }
+        guard !isIncognito else {
+            AereAppController.shared.showLearn(move)
+            return
+        }
         commandBar.dismiss()
         rootView.dismissOverlay()
         endShowMe()
@@ -118,7 +121,7 @@ extension BrowserWindowController {
 
     private func learnTarget(of move: AereMove) -> NSRect? {
         let sidebar = rootView.sidebar
-        func row(_ id: UUID?) -> NSView? { id.flatMap { sidebar.row(for: $0) as? NSView } }
+        func row(_ id: UUID?) -> NSView? { id.flatMap { sidebar.row(for: $0) } }
         func pill(_ button: NSView) -> NSRect? { learnRect(button) ?? learnRect(sidebar.addressPill) }
         switch move {
         case .goAnywhere, .keyword, .findTab, .meaning, .sketchbook, .note: return learnRect(sidebar.newTabButton)
@@ -146,7 +149,7 @@ extension BrowserWindowController {
 
     /// A tab going from its row to the right half of the page; nothing while one really is dragged.
     func splitGlide(of id: UUID?) -> CueGlide? {
-        guard let id, rootView.sidebar.dragState == nil, currentSplitGroup == nil, let row = rootView.sidebar.row(for: id) as? NSView,
+        guard let id, rootView.sidebar.dragState == nil, currentSplitGroup == nil, let row = rootView.sidebar.row(for: id),
               let from = learnRect(row) else { return nil }
         let page = rootView.container.convert(rootView.container.cardRect, to: rootView)
         return CueGlide(title: workspace.items[id]?.displayTitle ?? "", from: from, to: NSPoint(x: page.minX + page.width * 0.72, y: page.midY))

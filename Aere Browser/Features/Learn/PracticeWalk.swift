@@ -151,7 +151,7 @@ final class PracticeWalk {
         let sidebar = window.rootView.sidebar
         return switch step {
         case .go: window.learnRect(sidebar.newTabButton)
-        case .split: window.learnRect(item(.flights).flatMap { sidebar.row(for: $0.id) as? NSView })
+        case .split: window.learnRect(item(.flights).flatMap { sidebar.row(for: $0.id) })
         case .sort: window.learnRect(sidebar.tidyTabsButton)
         case .hide: window.learnRect(window.rootView.header.sidebarToggle)
         case .shot, .end: nil

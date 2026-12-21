@@ -47,7 +47,7 @@ final class LearnPageView: FlippedDrawnView, NSTextFieldDelegate {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         countLabel.setAccessibilityIdentifier("aere.learn.count")
-        groupButtons = [LearnGroupButton(group: nil)] + AereMoveGroup.allCases.map(LearnGroupButton.init)
+        groupButtons = [LearnGroupButton(group: nil)] + AereMoveGroup.allCases.map { LearnGroupButton(group: $0) }
         for button in groupButtons {
             button.target = self
             button.action = #selector(groupPressed(_:))

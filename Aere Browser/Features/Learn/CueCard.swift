@@ -328,7 +328,7 @@ final class CueCardView: FlippedDrawnView {
         titleLabel.textColor = AereTheme.Swatch.ink.nsColor
         titleLabel.lineBreakMode = .byTruncatingTail
         textLabel = SettingsText.wrapping(ScribbleLabels.body(card.text, size: 14, swatch: .ink, weight: .medium))
-        pips = card.pips.map(CuePipsView.init)
+        pips = card.pips.map { CuePipsView($0) }
         super.init(frame: .zero)
         wantsLayer = true
         ScribbleLabels.identify(self, "aere.cueCard", label: card.title)

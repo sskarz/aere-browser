@@ -238,7 +238,7 @@ enum AereMove: String, CaseIterable {
         case .fold: "⇧ click"
         case .preview: "⇧ hold"
         case .voice: "⌃⌥ hold"
-        default: shortcut.map(Self.keys(of:)) ?? ""
+        default: shortcut.map { Self.keys(of: $0) } ?? ""
         }
     }
 
