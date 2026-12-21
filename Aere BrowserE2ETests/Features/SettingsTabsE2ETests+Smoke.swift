@@ -3,7 +3,7 @@
 //  Aere BrowserE2ETests
 //
 //  The Settings window's tabs (docs/features/settings-tabs.md): every tab and page, every setting on exactly one
-//  tab, window sizing (instant and animated), remembering the tab, Reduce Motion, layout in Light and Dark, snapshots.
+//  tab, one window size, crossfades (animated and instant), remembering the tab, Reduce Motion, layout in Light and Dark, snapshots.
 //
 
 import AppKit
@@ -12,26 +12,32 @@ import XCTest
 
 @MainActor
 extension SettingsTabsE2ETests {
-    private var tabIDs: [String] { ["general", "appearance", "browsing", "privacy", "websites", "shortcuts", "siteSearch", "ai", "agents"] }
+    private var tabIDs: [String] { ["about", "general", "appearance", "tabs", "search", "shortcuts", "privacy", "passwords", "media", "websites", "ai", "agents"] }
 
-    /// Every `aere.settings.*` id that existed before the tabs, and the tab each belongs on.
-    private var placement: [String: String] { [
-        "aere.settings.searchEngine": "general", "aere.settings.defaultBrowserButton": "general",
-        "aere.settings.defaultBrowserNote": "general", "aere.settings.importButton": "general",
-        "aere.settings.replayOnboardingButton": "general", "aere.settings.autoUpdateToggle": "general",
-        "aere.settings.autoInstallToggle": "general",
-        "aere.settings.autoUpdateNote": "general", "aere.settings.versionLabel": "general",
-        "aere.settings.buildLabel": "general",
-        "aere.settings.sidebarOnRightToggle": "appearance", "aere.settings.showEaselButtonToggle": "appearance",
-        "aere.settings.reduceMotionToggle": "appearance",
-        "aere.settings.refreshRateToggle": "browsing", "aere.settings.autoPiPToggle": "browsing",
-        "aere.settings.askDownloadLocationToggle": "browsing",
-        "aere.settings.contentBlockingToggle": "privacy", "aere.settings.filterListsToggle": "privacy",
-        "aere.settings.notificationRequestsToggle": "privacy", "aere.settings.addressesToggle": "privacy",
-    ] }
+    /// Every `aere.settings.*` id of the plain pages, and the section each belongs in.
+    private var placement: [String: String] {
+        let sections = [
+            "about": "versionLabel buildLabel autoUpdateToggle autoInstallToggle autoUpdateNote checkForUpdatesButton offerBugReportsToggle "
+                + "bugReportsNote reportBugButton",
+            "general": "defaultBrowserButton defaultBrowserNote importButton profilesButton replayOnboardingButton autoBackupToggle "
+                + "backupStatusLabel backupNowButton restoreBackupButton handoffToggle spotlightToggle spotlightOpenTabsToggle",
+            "appearance": "sidebarOnRightToggle resetSidebarWidthButton showEaselButtonToggle reduceMotionToggle refreshRateToggle",
+            "tabs": "archiveTodayAfter tabSleep tabSleepNote tabSleepKeptNote flightPathsButton readingListRemoveAfterReadingToggle",
+            "search": "searchEngine searchSuggestionsToggle searchSuggestionsNote ai.askProvider ai.askNote ai.askCustomTemplate ai.askProblem",
+            "privacy": "contentBlockingToggle filterListsToggle filterListsNote cookieBannersToggle linkCleaningToggle filterListsButton "
+                + "httpsUpgradeToggle privateLockToggle",
+            "passwords": "passwordsButton neverSavedButton passwordsCheckCompromisedToggle addressesToggle addressesButton",
+            "media": "autoPiPToggle autoplay autoplayNote askDownloadLocationToggle",
+            "websites": "notificationRequestsToggle alwaysTranslateButton devModeToggle devModeNote allWebsitesButton manageExtensionsButton "
+                + "manageExtensionsNote manageWebAppsButton",
+        ]
+        return Dictionary(uniqueKeysWithValues: sections.flatMap { tab, names in
+            names.split(separator: " ").map { ("aere.settings.\($0)", tab) }
+        })
+    }
 
     private func openSettings(dark: Bool = false, size: NSSize? = nil) -> (NSWindow, AereSettingsTabsView) {
-        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: size ?? AereSettingsTabsView.size(for: AereSettings.shared.selectedSettingsTab)))
+        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: size ?? AereSettingsTabsView.defaultSize))
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
@@ -52,11 +58,14 @@ extension SettingsTabsE2ETests {
         view.layoutSubtreeIfNeeded()
     }
 
+    /// The window's own parts, there on every page.
+    private static let chrome: Set = ["aere.settings.search", "aere.settings.search.clear", "aere.settings.searchNote", "aere.settings.picture", "aere.settings.picture.pause", "aere.settings.sidebar", "aere.settings.back", "aere.settings.title"]
+
     private func settingsIDs(in view: NSView) -> Set<String> {
         var found: Set<String> = []
         func visit(_ v: NSView) {
             let id = v.accessibilityIdentifier()
-            if id.hasPrefix("aere.settings."), !id.hasPrefix("aere.settings.tab."), !id.hasPrefix("aere.settings.page.") { found.insert(id) }
+            if id.hasPrefix("aere.settings."), !id.hasPrefix("aere.settings.tab."), !id.hasPrefix("aere.settings.page"), !id.hasPrefix("aere.settings.play."), !Self.chrome.contains(id) { found.insert(id) }
             v.subviews.forEach(visit)
         }
         visit(view)
@@ -78,9 +87,11 @@ extension SettingsTabsE2ETests {
                 XCTAssertEqual(button.accessibilityRole(), .radioButton)
                 XCTAssertEqual(button.accessibilityValue() as? String, other == tab ? "selected" : "", "\(other) while \(tab)")
             }
-            if ["general", "appearance", "browsing", "privacy"].contains(tab) {
+            if !["shortcuts"].contains(tab) {
                 XCTAssertNotNil(driver.findView(identifier: "aere.settings.page.\(tab)", in: window), "Page id of \(tab)")
             }
+            let title = driver.findView(identifier: "aere.settings.title", in: window) as? NSTextField
+            XCTAssertEqual(title?.stringValue, AereSettingsTabsView.page(tab)?.title, "The page says its name")
         }
     }
 
@@ -98,58 +109,42 @@ extension SettingsTabsE2ETests {
         }
         // The original one-page pane shows the same set (so nothing was lost or invented on the way).
         let all = AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: 480, height: AereSettingsPaneView.height))
-        let unplaced = settingsIDs(in: all).subtracting(placement.keys).subtracting(["aere.settings.resetSidebarWidthButton"])
+        let unplaced = settingsIDs(in: all).subtracting(placement.keys)
         XCTAssertEqual(unplaced, [], "Every id of the one-page pane has a tab")
-        XCTAssertEqual(seen["aere.settings.resetSidebarWidthButton"], ["appearance"])
+        for (id, tabs) in seen { XCTAssertEqual(tabs.count, 1, "\(id) is on \(tabs)") }
     }
 
-    func switchingTabsResizesTheWindowKeepingTheTopLeft() async throws {
+    func switchingTabsKeepsTheWindowFrame() async throws {
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let (window, view) = openSettings()
         defer { window.orderOut(nil) }
-        var previousTop = window.frame.maxY, previousLeft = window.frame.minX
-        for tab in ["privacy", "shortcuts", "appearance", "general", "browsing"] {
+        let frame = window.frame
+        XCTAssertEqual(contentHeight(window), AereSettingsTabsView.defaultSize.height, accuracy: 0.5)
+        for tab in tabIDs.reversed() {
             press(tab, in: window, view)
-            XCTAssertEqual(contentHeight(window), view.fittedSize(for: tab).height, accuracy: 0.5, "Height of \(tab)")
-            XCTAssertEqual(window.contentRect(forFrameRect: window.frame).width, AereSettingsTabsView.width, accuracy: 0.5)
-            XCTAssertEqual(window.frame.maxY, previousTop, accuracy: 0.5, "Top edge fixed at \(tab)")
-            XCTAssertEqual(window.frame.minX, previousLeft, accuracy: 0.5)
-            previousTop = window.frame.maxY
-            previousLeft = window.frame.minX
+            XCTAssertEqual(window.frame, frame, "Same window at \(tab)")
+            XCTAssertEqual(view.currentPageScroller?.frame, view.scrollerFrame, "The page fills its area at \(tab)")
+            XCTAssertEqual(view.currentPageScroller?.documentVisibleRect.minY ?? -1, 0, accuracy: 0.5, "\(tab) opens at its top")
         }
-        XCTAssertNotEqual(AereSettingsTabsView.size(for: "browsing").height, AereSettingsTabsView.size(for: "shortcuts").height,
-                          "The tabs really differ in size")
     }
 
-    func animatedSwitchPassesThroughInBetweenSizes() async throws {
+    func animatedSwitchCrossfadesThePages() async throws {
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let (window, view) = openSettings()
         defer { window.orderOut(nil) }
         AereSettingsTabsView.transitionDuration = Self.watchedTransition
-        let startFrame = window.frame
-        let startHeight = contentHeight(window)
-        // The tab whose height differs most from the open page (General's height changes as rows are added, #1409).
-        let tabID = try XCTUnwrap(["appearance", "browsing", "privacy", "shortcuts", "siteSearch"].max {
-            abs(view.fittedSize(for: $0).height - startHeight) < abs(view.fittedSize(for: $1).height - startHeight)
-        })
-        let target = view.fittedSize(for: tabID).height
-        XCTAssertGreaterThan(abs(target - startHeight), 24, "The two pages really differ in height")
-        XCTAssertTrue(driver.pressElement(identifier: "aere.settings.tab.\(tabID)", in: window))
+        let frame = window.frame
+        XCTAssertTrue(driver.pressElement(identifier: "aere.settings.tab.privacy", in: window))
         XCTAssertTrue(view.isTransitioning)
-        XCTAssertEqual(view.selectedPageID, tabID)
-        let low = min(startHeight, target) + 6, high = max(startHeight, target) - 6
-        var sawMiddle = false
+        XCTAssertEqual(view.selectedPageID, "privacy")
+        XCTAssertNotNil(driver.findView(identifier: "aere.settings.page.general", in: window), "The old page fades out")
+        XCTAssertNotNil(driver.findView(identifier: "aere.settings.page.privacy", in: window), "while the new one fades in")
         let finished = await driver.waitForCondition(timeout: 20, description: "animated switch ends") {
-            let height = self.contentHeight(window)
-            if view.isTransitioning, height > low, height < high { sawMiddle = true }
-            XCTAssertEqual(window.frame.maxY, startFrame.maxY, accuracy: 0.5, "Top edge fixed while animating")
+            XCTAssertEqual(window.frame, frame, "The window keeps still")
             return !view.isTransitioning
         }
         XCTAssertTrue(finished, "The switch ends")
-        XCTAssertTrue(sawMiddle, "A frame between the old and new size was on screen")
-        XCTAssertEqual(contentHeight(window), target, accuracy: 0.5)
-        XCTAssertEqual(window.frame.maxY, startFrame.maxY, accuracy: 0.5)
-        XCTAssertEqual(view.currentPage?.alphaValue, 1)
+        XCTAssertEqual(view.currentPageScroller?.alphaValue, 1)
         XCTAssertNil(driver.findView(identifier: "aere.settings.page.general", in: window), "The old page left")
     }
 
@@ -160,7 +155,8 @@ extension SettingsTabsE2ETests {
         AereSettingsTabsView.transitionDuration = 5
         XCTAssertTrue(driver.pressElement(identifier: "aere.settings.tab.shortcuts", in: window))
         XCTAssertFalse(view.isTransitioning)
-        XCTAssertEqual(contentHeight(window), view.fittedSize(for: "shortcuts").height, accuracy: 0.5)
+        XCTAssertTrue(view.currentPage is ShortcutsEditorView)
+        XCTAssertNil(driver.findView(identifier: "aere.settings.page.general", in: window), "The old page left at once")
     }
 
     func selectedTabSurvivesReopeningAndRelaunch() async throws {
@@ -173,7 +169,6 @@ extension SettingsTabsE2ETests {
         window.orderOut(nil)
         (window, view) = openSettings()
         XCTAssertEqual(view.selectedPageID, "privacy", "A new Settings window opens on the last tab")
-        XCTAssertEqual(contentHeight(window), view.fittedSize(for: "privacy").height, accuracy: 0.5)
         window.orderOut(nil)
 
         relaunchSession(storageID: storage, arguments: ["-AppleInterfaceStyle", "Light"])
@@ -206,7 +201,7 @@ extension SettingsTabsE2ETests {
         XCTAssertTrue(driver.pressElement(identifier: "aere.settings.reduceMotionToggle", in: window))
         XCTAssertTrue(AereSettings.shared.alwaysReduceMotion)
         XCTAssertTrue(AereTheme.reduceMotion)
-        press("browsing", in: window, view)
+        press("media", in: window, view)
         XCTAssertTrue(driver.pressElement(identifier: "aere.settings.askDownloadLocationToggle", in: window))
         XCTAssertTrue(AereSettings.shared.askWhereToSaveDownloads)
         window.orderOut(nil)
@@ -217,7 +212,7 @@ extension SettingsTabsE2ETests {
         XCTAssertTrue(AereSettings.shared.alwaysReduceMotion)
         press("appearance", in: window, view)
         XCTAssertTrue(try toggle("aere.settings.reduceMotionToggle", in: window).isOn)
-        press("browsing", in: window, view)
+        press("media", in: window, view)
         XCTAssertTrue(try toggle("aere.settings.askDownloadLocationToggle", in: window).isOn)
     }
 

@@ -866,7 +866,7 @@ final class CommandBarController: NSObject {
     /// (Play-test 2026-12-12) Whether "@agent" rows can start anything (Agents on, not a private window); when not, "@…"
     /// text searches first.
     var agentsAvailableProvider: () -> Bool = { AereSettings.shared.agentsEnabled }
-    /// (M13b) Site-search keywords (Settings ▸ Site Search).
+    /// (M13b) Site-search keywords (Settings ▸ Search).
     var siteSearchProvider: () -> [SiteSearchEngine] = { AereSettings.shared.siteSearch.engines }
     /// (M13b) The site the bar searches while in "Search <site>" mode (nil: the normal bar).
     private(set) var siteSearch: SiteSearchEngine?
@@ -875,7 +875,7 @@ final class CommandBarController: NSObject {
     /// (M16d) Pages found by meaning (off the main actor; nil: no history index, or an incognito window).
     var meaningProvider: ((String) async -> [HistoryHit])?
     private var meaningHits: [HistoryHit] = []
-    /// (M16d) The "Ask <provider>" row for the typed text (Settings ▸ AI ▸ Ask AI with); nil: no row.
+    /// (M16d) The "Ask <provider>" row for the typed text (Settings ▸ Search ▸ "Ask AI with"); nil: no row.
     var askProvider: (String) -> AskAIDestination? = { AereSettings.shared.askDestination(for: $0) }
     /// (M14) Notes whose title or text matches (off the main actor). Nil for incognito windows.
     var noteProvider: ((String) async -> [NoteHit])?

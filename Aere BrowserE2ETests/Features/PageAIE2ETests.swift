@@ -56,12 +56,6 @@ final class PageAIE2ETests: AereE2ETestCase {
         try commandBarCommand(#selector(NSResponder.insertNewline(_:)))
     }
 
-    func findAIPage(in view: NSView) -> AISettingsPageView? {
-        if let page = view as? AISettingsPageView { return page }
-        for sub in view.subviews { if let found = findAIPage(in: sub) { return found } }
-        return nil
-    }
-
     func paStart(contextSize: Int? = nil) -> NSWindow { startPageAI(contextSize: contextSize) }
 
     func waitForRequest(_ count: Int = 1) async -> Bool {
@@ -622,8 +616,8 @@ final class PageAIE2ETests: AereE2ETestCase {
             resetAskProviderHooks()
             let storage = UUID()
             relaunchSession(storageID: storage)
-            AereSettings.shared.setSelectedSettingsTab("ai")
-            let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.size(for: "ai")))
+            AereSettings.shared.setSelectedSettingsTab("search")
+            let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.defaultSize))
             let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = view
@@ -644,7 +638,7 @@ final class PageAIE2ETests: AereE2ETestCase {
             let box = try XCTUnwrap(driver.findView(identifier: "aere.settings.ai.askCustomTemplate", in: window) as? NSTextField)
             box.stringValue = "javascript:alert(1)%s"
             view.window?.makeFirstResponder(box)
-            (view.subviews.compactMap { $0 as? AISettingsPageView }.first ?? findAIPage(in: view))?.commitCustomTemplate()
+            try XCTUnwrap(view.currentPage as? AereSettingsPaneView).askTemplate.commit()
             XCTAssertEqual(AereSettings.shared.askCustomTemplate, "")
         }
     }

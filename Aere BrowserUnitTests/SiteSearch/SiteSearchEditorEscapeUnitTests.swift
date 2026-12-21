@@ -2,7 +2,7 @@
 import AppKit
 import XCTest
 
-/// (2026-12-16, found by hand) Settings ▸ Search Keywords: Return on a row opens its Edit form, and Esc there did nothing. Esc does
+/// (2026-12-16, found by hand) Settings ▸ Search, search keywords: Return on a row opens its Edit form, and Esc there did nothing. Esc does
 /// what Cancel does: the form is empty again (or shows what was being typed for a new site), and the row has the keyboard.
 @MainActor
 final class SiteSearchEditorEscapeUnitTests: AereUnitTestCase {

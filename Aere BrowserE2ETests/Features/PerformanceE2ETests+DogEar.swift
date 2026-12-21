@@ -161,19 +161,19 @@ extension PerformanceE2ETests {
     // MARK: The setting
 
     private func browsingSettingsWindow() throws -> NSWindow {
-        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.size))
+        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.defaultSize))
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
         window.appearance = NSAppearance(named: .aqua)
         window.contentView = view
         window.orderBack(nil)
-        XCTAssertTrue(driver.pressElement(identifier: "aere.settings.tab.browsing", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.settings.tab.tabs", in: window))
         view.layoutSubtreeIfNeeded()
         return window
     }
 
-    /// The Browsing tab's "Put unused tabs to sleep" menu (Sooner, Normally, Later, Never) sets the budget, the glance
+    /// Tabs & Spaces' "Put unused tabs to sleep" menu (Sooner, Normally, Later, Never) sets the budget, the glance
     /// rule and the idle sweep together, at once and after a relaunch; a launch flag still wins for its own rule.
     func testPutUnusedTabsToSleepSettingDrivesEveryRule() async throws {
         defer { resetIdleTabHooks() }
@@ -189,7 +189,7 @@ extension PerformanceE2ETests {
         XCTAssertEqual(pickerItems("aere.settings.tabSleep", in: window),
                        ["sooner", "normally", "later", "never"].map { "aere.settings.tabSleep.\($0)" })
         XCTAssertEqual((driver.findView(identifier: "aere.settings.tabSleep", in: window) as? ScribbleNSButton)?.title,
-                       "Normally  ▾")
+                       "Normally")
         var labels: [String] = []
         func walk(_ view: NSView) {
             if let field = view as? NSTextField { labels.append(field.stringValue) }
@@ -243,6 +243,6 @@ extension PerformanceE2ETests {
         XCTAssertEqual(workspace.hibernationThreshold, 10 * 60)
         window = try browsingSettingsWindow()
         XCTAssertEqual((driver.findView(identifier: "aere.settings.tabSleep", in: window) as? ScribbleNSButton)?.title,
-                       "Sooner  ▾")
+                       "Sooner")
     }
 }

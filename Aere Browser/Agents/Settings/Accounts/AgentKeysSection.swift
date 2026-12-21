@@ -59,11 +59,11 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
     private let keyed = KeyedItemList(markIdentifier: "aere.settings.agents.keys.focusMark")
 
     let noteLabel = ScribbleLabels.body("Optional. Only for agents that use them (today, OpenCode). Keys stay in your Mac's Keychain.",
-                                        size: 12, swatch: .inkSecondary)
-    let profileLabel = ScribbleLabels.body("", size: 11.5, swatch: .inkSecondary)
-    let addPicker = ScribbleMenuButton(identifier: "aere.settings.agents.keys.add", title: "+ Add a service")
+                                        size: 12, swatch: .settingsInkSecondary)
+    let profileLabel = ScribbleLabels.body("", size: 12, swatch: .settingsInkSecondary)
+    let addPicker = ScribbleMenuButton.flat(identifier: "aere.settings.agents.keys.add", title: "+ Add a service")
     let emptyLabel = ScribbleLabels.body("Nothing added yet. OpenCode also finds Ollama and LM Studio on this Mac by itself.",
-                                         size: 12, swatch: .inkSecondary)
+                                         size: 12, swatch: .settingsInkSecondary)
     private var columnLabels: [NSTextField] = []
     private var rowViews: [AgentKeyService: KeyRowView] = [:]
     let card = AgentKeyAddCard()
@@ -77,7 +77,7 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
         addPicker.button.style = .primary
         addPicker.menuProvider = { [weak self] in self?.addMenu() ?? NSMenu() }
         for (key, title) in [("service", "Service"), ("value", "Key or address"), ("usedBy", "Used by"), ("status", "Status")] {
-            let label = ScribbleLabels.body(title, size: 11, swatch: .inkSecondary, weight: .semibold)
+            let label = ScribbleLabels.body(title, size: 11, swatch: .settingsInkSecondary, weight: .semibold)
             ScribbleLabels.identify(label, "aere.settings.agents.keys.column.\(key)", label: title)
             columnLabels.append(label)
         }
@@ -427,20 +427,16 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
     }
 
     private func plan(width: CGFloat, apply: Bool) -> CGFloat {
-        var y: CGFloat = 0
-        let addSize = addPicker.intrinsicContentSize
-        let headerHeight = ceil(headerLabel.fittingSize.height)
-        if apply {
-            headerLabel.frame = NSRect(x: 0, y: (addSize.height - headerHeight) / 2, width: width - addSize.width - 12, height: headerHeight)
-            addPicker.frame = NSRect(x: width - addSize.width, y: 0, width: addSize.width, height: addSize.height)
-        }
-        y += addSize.height + 4
+        var y = headerBlock(width: width, apply: apply)
+        let addSize = addPicker.intrinsicContentSize, top = y
+        if apply { addPicker.frame = NSRect(x: width - addSize.width, y: y, width: addSize.width, height: addSize.height) }
         for label in [noteLabel, profileLabel] {
             let height = AgentsLayout.height(of: label, width: width - addSize.width - 12)
             guard height > 0 else { continue }
             if apply { label.frame = NSRect(x: 0, y: y, width: width - addSize.width - 12, height: height) }
-            y += height + 4
+            y += height + 2
         }
+        y = max(y, top + addSize.height)
         y += 8
         if !card.isHidden {
             let height = card.height(forWidth: width)
@@ -478,16 +474,16 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
         let service: AgentKeyService
         weak var owner: AgentKeysSectionView?
         let nameLabel = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .semibold)
-        let valueLabel = AgentsLayout.valueLabel("", size: 12.5, swatch: .ink)
-        let usedByLabel = ScribbleLabels.body("OpenCode", size: 12, swatch: .inkSecondary)
-        let statusLabel = AgentsLayout.valueLabel("", size: 12.5, swatch: .inkSecondary, weight: .medium)
+        let valueLabel = AgentsLayout.valueLabel("", size: 12, swatch: .ink)
+        let usedByLabel = ScribbleLabels.body("OpenCode", size: 12, swatch: .settingsInkSecondary)
+        let statusLabel = AgentsLayout.valueLabel("", size: 12, swatch: .settingsInkSecondary, weight: .medium)
         let menuButton: ScribbleMenuButton
 
         init(service: AgentKeyService, owner: AgentKeysSectionView) {
             self.service = service
             self.owner = owner
             let raw = service.rawValue
-            menuButton = ScribbleMenuButton(identifier: "aere.settings.agents.keys.menu.\(raw)", title: "⋯")
+            menuButton = ScribbleMenuButton.flat(identifier: "aere.settings.agents.keys.menu.\(raw)", title: "⋯")
             super.init(itemID: raw)
             ScribbleLabels.identify(self, "aere.settings.agents.keys.row.\(raw)", label: service.title)
             setAccessibilityValue(raw)
@@ -510,12 +506,12 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
             nameLabel.stringValue = service == .local ? row.serverTitle : service.title
             valueLabel.stringValue = row.shown
             valueLabel.expose(value: row.shown)
-            valueLabel.font = service == .local ? AereTheme.nsBodyFont(size: 12.5) : NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+            valueLabel.font = service == .local ? AereTheme.nsBodyFont(size: 12) : NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
             statusLabel.stringValue = statusText
             statusLabel.expose(value: statusValue)
             let good = statusValue == "works" || statusValue.hasPrefix("models:")
             let bad = statusValue == "refused" || statusValue == "notRunning"
-            statusLabel.textColor = (good ? AereTheme.Swatch.ink : bad ? AereTheme.Swatch.accent : AereTheme.Swatch.inkSecondary).nsColor
+            statusLabel.textColor = (good ? AereTheme.Swatch.ink : bad ? AereTheme.Swatch.accent : AereTheme.Swatch.settingsInkSecondary).nsColor
             needsLayout = true
         }
 
@@ -568,8 +564,8 @@ final class AgentKeyAddCard: ScribbleDrawnView {
     var onAdd: (() -> Void)?
     var onCancel: (() -> Void)?
     var onSaveAnyway: (() -> Void)?
-    let titleLabel = ScribbleLabels.body("", size: 13.5, swatch: .ink, weight: .semibold)
-    let bodyLabel = ScribbleLabels.body("", size: 12, swatch: .inkSecondary)
+    let titleLabel = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .semibold)
+    let bodyLabel = ScribbleLabels.body("", size: 12, swatch: .settingsInkSecondary)
     let field = NSSecureTextField(string: "")
     let addressField = NSTextField(string: "")
     /// An optional key for an OpenAI-style address (vLLM, LiteLLM…).
@@ -578,16 +574,16 @@ final class AgentKeyAddCard: ScribbleDrawnView {
     private let keyBox = AgentKeyFieldBox()
     let saveAnywayButton: ScribbleNSButton
     let problemLabel = ScribbleLabels.body("", size: 12, swatch: .accent, weight: .medium)
-    let statusLabel = AgentsLayout.valueLabel("", size: 12, swatch: .inkSecondary)
+    let statusLabel = AgentsLayout.valueLabel("", size: 12, swatch: .settingsInkSecondary)
     let addButton: ScribbleNSButton
     let cancelButton: ScribbleNSButton
     private(set) var busy: Busy = .idle
 
     init() {
-        addButton = ScribbleNSButton.make("Check and add", identifier: "aere.settings.agents.keys.cardAdd", style: .primary,
+        addButton = ScribbleNSButton.flat("Check and add", identifier: "aere.settings.agents.keys.cardAdd", style: .primary,
                                           target: nil, action: nil)
-        cancelButton = ScribbleNSButton.make("Cancel", identifier: "aere.settings.agents.keys.cardCancel", target: nil, action: nil)
-        saveAnywayButton = ScribbleNSButton.make("Save anyway", identifier: "aere.settings.agents.keys.cardSaveAnyway",
+        cancelButton = ScribbleNSButton.flat("Cancel", identifier: "aere.settings.agents.keys.cardCancel", target: nil, action: nil)
+        saveAnywayButton = ScribbleNSButton.flat("Save anyway", identifier: "aere.settings.agents.keys.cardSaveAnyway",
                                                  target: nil, action: nil)
         super.init(frame: .zero)
         ScribbleLabels.identify(self, "aere.settings.agents.keys.card", label: "Add a service")

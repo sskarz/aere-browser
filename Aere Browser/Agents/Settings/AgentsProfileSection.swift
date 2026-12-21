@@ -20,14 +20,12 @@
 import AppKit
 import Foundation
 
-final class AgentsProfileSection: AgentsSectionView {
+final class AgentsProfileSection: AgentsRowsSection {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     private(set) var toggle: ScribbleToggle!
-    let toggleLabel = ScribbleLabels.body("Let agents use my signed-in sessions", size: 13, swatch: .ink, weight: .medium)
-    let noteLabel = ScribbleLabels.body("Off: agents use a separate, empty profile. Turning it on asks you first.",
-                                        size: 12, swatch: .inkSecondary)
-    let infoLabel = AgentsLayout.valueLabel(size: 11.5)
+    let noteLabel = SettingsText.note("Off: agents use a separate, empty profile. Turning it on asks you first.")
+    let infoLabel = AgentsLayout.valueLabel(swatch: .settingsInkSecondary)
     let card: AgentsInlineCardView
 
     init() {
@@ -36,9 +34,8 @@ final class AgentsProfileSection: AgentsSectionView {
         super.init(title: "Your logins", identifier: "aere.settings.agents.profile")
         toggle = ScribbleToggle(identifier: "aere.settings.agents.signedInSessions", label: "Let agents use my signed-in sessions",
                                 target: self, action: #selector(toggled))
-        AgentsLayout.wrap(noteLabel)
+        toggle.look = .onOff
         AgentsLayout.wrap(infoLabel)
-        AgentsLayout.wrap(toggleLabel)
         ScribbleLabels.identify(noteLabel, "aere.settings.agents.profileNote")
         AgentsLayout.expose(infoLabel, "aere.settings.agents.consentInfo", value: "")
         card.titleLabel.stringValue = "Let agents act as you?"
@@ -48,7 +45,8 @@ final class AgentsProfileSection: AgentsSectionView {
         card.primaryButton.title = "Agree"
         card.onPrimary = { [weak self] in self?.agree() }
         card.onSecondary = { [weak self] in self?.cancel() }
-        [toggle!, toggleLabel, noteLabel, infoLabel, card].forEach(addSubview)
+        setRows([SettingsRowView(rowID: "aere.settings.agents.signedInSessions", label: "Let agents use my signed-in sessions",
+                                 notes: [noteLabel, infoLabel], controls: [toggle], detail: card)])
         refresh()
     }
 
@@ -99,35 +97,5 @@ final class AgentsProfileSection: AgentsSectionView {
     override func setAgentsOn(_ on: Bool) {
         if !on { card.dismiss() }
         super.setAgentsOn(on)
-    }
-
-    override func height(forWidth width: CGFloat) -> CGFloat { plan(width: width, apply: false) }
-
-    override func layout() {
-        super.layout()
-        _ = plan(width: bounds.width, apply: true)
-    }
-
-    private func plan(width: CGFloat, apply: Bool) -> CGFloat {
-        var y = headerBlock(width: width, apply: apply)
-        let labelWidth = width - 28
-        let labelHeight = max(AgentsLayout.height(of: toggleLabel, width: labelWidth), 18)
-        if apply {
-            toggle.frame = NSRect(x: -3, y: y, width: 24, height: 24)
-            toggleLabel.frame = NSRect(x: 28, y: y + (24 - labelHeight) / 2, width: labelWidth, height: labelHeight)
-        }
-        y += 24 + 4
-        for label in [noteLabel, infoLabel] {
-            let height = AgentsLayout.height(of: label, width: labelWidth)
-            guard height > 0 else { continue }
-            if apply { label.frame = NSRect(x: 28, y: y, width: labelWidth, height: height) }
-            y += height + 4
-        }
-        if !card.isHidden {
-            let height = card.height(forWidth: width)
-            if apply { card.frame = NSRect(x: 0, y: y + 4, width: width, height: height) }
-            y += height + 8
-        }
-        return y
     }
 }

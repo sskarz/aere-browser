@@ -2,10 +2,10 @@
 //  AereSettingsWindow.swift
 //  Aere Browser
 //
-//  The Settings window, owned by AppKit (not by a SwiftUI `Settings` scene): the tabs view sizes its window itself
-//  (`AereSettingsTabsView.select`), and a scene that sizes its window from the content would fight that frame.
-//  Opened by the app menu's "Settings…" (⌘,). Under the XCTest host / `--ui-testing` it is ordered back and the
-//  app never activates.
+//  The Settings window, owned by AppKit (not by a SwiftUI `Settings` scene, which would size the window from its content).
+//  Opened by the app menu's "Settings…" (⌘,). It has one size for every section, 900 × 700 at first; a size the person drags
+//  it to is kept. Its three buttons sit in the sidebar. Under the XCTest host / `--ui-testing` it is ordered back and the app
+//  never activates.
 //
 
 import AppKit
@@ -16,15 +16,18 @@ final class AereSettingsWindowController: NSWindowController, NSWindowDelegate {
     let tabsView: AereSettingsTabsView
 
     init(nonIntrusive: Bool) {
-        // (#1406) No taller than the screen (a taller page scrolls), and resizable in height.
-        let size = AereSettingsTabsView.fittedSize(for: AereSettings.shared.selectedSettingsTab, on: NSScreen.main)
+        let size = AereSettingsTabsView.fittedSize(on: NSScreen.main)
         tabsView = AereSettingsTabsView(frame: NSRect(origin: .zero, size: size))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.collectionBehavior.insert(.fullScreenNone)
         window.title = "Settings"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.contentView = tabsView
+        window.contentMinSize = NSSize(width: min(size.width, AereSettingsTabsView.minimumSize.width),
+                                       height: min(size.height, AereSettingsTabsView.minimumSize.height))
         window.setFrameAutosaveName("")
         if nonIntrusive {
             window.animationBehavior = .none
@@ -32,7 +35,6 @@ final class AereSettingsWindowController: NSWindowController, NSWindowDelegate {
         }
         super.init(window: window)
         window.delegate = self
-        tabsView.updateWindowLimits()
         window.center()
     }
 
@@ -42,9 +44,9 @@ final class AereSettingsWindowController: NSWindowController, NSWindowDelegate {
     func show(nonIntrusive: Bool) {
         guard let window else { return }
         tabsView.finishTransition()
-        // The stored tab may have changed since the window was last up.
+        // The stored section may have changed since the window was last up.
         let stored = AereSettings.shared.selectedSettingsTab
-        if stored != tabsView.selectedPageID { tabsView.select(stored, animated: false) }
+        if stored != AereSettingsTabsView.section(of: tabsView.selectedPageID) { tabsView.select(stored, animated: false) }
         tabsView.refresh()
         if nonIntrusive {
             window.orderBack(nil)
@@ -53,6 +55,12 @@ final class AereSettingsWindowController: NSWindowController, NSWindowDelegate {
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
         }
+        tabsView.picture.stage.resume()
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard let size = window?.contentView?.bounds.size else { return }
+        AereSettings.shared.setSettingsWindowSize(size)
     }
 
     func windowWillClose(_ notification: Notification) {

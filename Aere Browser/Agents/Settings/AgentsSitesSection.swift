@@ -68,18 +68,18 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
     private var generation = 0
     /// Rows drawn at most (a source with tens of thousands of grants must not build tens of thousands of views).
     static let maxRows = 200
-    let unavailableLabel = ScribbleLabels.body("Site grants aren't available in this build.", size: 12, swatch: .inkSecondary)
-    let emptyLabel = ScribbleLabels.body("No sites yet. An agent asks first; you can also add one here.", size: 12, swatch: .inkSecondary)
-    let moreLabel = ScribbleLabels.body("", size: 12, swatch: .inkSecondary)
+    let unavailableLabel = ScribbleLabels.body("Site grants aren't available in this build.", size: 12, swatch: .settingsInkSecondary)
+    let emptyLabel = ScribbleLabels.body("No sites yet. An agent asks first; you can also add one here.", size: 12, swatch: .settingsInkSecondary)
+    let moreLabel = ScribbleLabels.body("", size: 12, swatch: .settingsInkSecondary)
     let addField = ScribbleFieldBox(identifier: "aere.settings.agents.grantAddField", placeholder: "example.com")
-    let addLevel = ScribbleMenuButton(identifier: "aere.settings.agents.grantAddLevel", title: "Read")
+    let addLevel = ScribbleMenuButton.popUp(identifier: "aere.settings.agents.grantAddLevel", title: "Read")
     let addButton: ScribbleNSButton
     let addProblem = ScribbleBanner(identifier: "aere.settings.agents.grantAddProblem")
     private var addLevelValue: AgentGrantLevel = .read
     private var source: (any AgentGrantEditing)? { AgentServices.shared.grantEditor }
 
     init() {
-        addButton = ScribbleNSButton.make("Add", identifier: "aere.settings.agents.grantAdd", target: nil, action: nil)
+        addButton = ScribbleNSButton.flat("Add", identifier: "aere.settings.agents.grantAdd", target: nil, action: nil)
         super.init(title: "Sites agents can use", identifier: "aere.settings.agents.sites")
         addButton.target = self
         addButton.action = #selector(addPressed)
@@ -179,14 +179,14 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
             let shown = AgentOrigin.isReserved(grant.origin) ? Self.reservedTitle(grant.origin) : grant.origin
             let origin = AgentsLayout.valueLabel(shown, size: 13, swatch: .ink, weight: .medium)
             AgentsLayout.expose(origin, "aere.settings.agents.grant.\(index)", value: shown)
-            let level = ScribbleMenuButton(identifier: "aere.settings.agents.grantLevel.\(index)",
+            let level = ScribbleMenuButton.popUp(identifier: "aere.settings.agents.grantLevel.\(index)",
                                            title: grant.level == .read ? "Read" : "Read and act")
             level.menuProvider = { [weak self] in
                 self?.levelMenu(prefix: "aere.settings.agents.grantLevel.\(index)", current: grant.level) { new in
                     self?.edit(grant, level: new, expiresAt: grant.expiresAt)
                 } ?? NSMenu()
             }
-            let expiry = ScribbleMenuButton(identifier: "aere.settings.agents.grantExpiry.\(index)", title: Self.expiryTitle(grant.expiresAt))
+            let expiry = ScribbleMenuButton.popUp(identifier: "aere.settings.agents.grantExpiry.\(index)", title: Self.expiryTitle(grant.expiresAt))
             expiry.menuProvider = { [weak self] in
                 self?.expiryMenu(prefix: "aere.settings.agents.grantExpiry.\(index)") { choice in
                     self?.edit(grant, level: grant.level, expiresAt: choice.date(from: Date()))
@@ -194,7 +194,7 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
             }
             // History is only ever read: no Read / Read and act choice.
             level.isHidden = AgentOrigin.isReserved(grant.origin)
-            let remove = ScribbleNSButton.make("Remove…", identifier: "aere.settings.agents.grantRemove.\(index)", target: self,
+            let remove = ScribbleNSButton.flat("Remove…", identifier: "aere.settings.agents.grantRemove.\(index)", target: self,
                                                action: #selector(removePressed(_:)))
             remove.tag = index
             remove.setAccessibilityLabel("Remove \(shown)")
@@ -324,9 +324,7 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
 
     private func plan(width: CGFloat, apply: Bool) -> CGFloat {
         var y: CGFloat = 0
-        let headerHeight = ceil(headerLabel.fittingSize.height)
-        if apply { headerLabel.frame = NSRect(x: 0, y: y, width: width, height: headerHeight) }
-        y += headerHeight + 8
+        y += headerBlock(width: width, apply: apply)
         if source == nil {
             let height = AgentsLayout.height(of: unavailableLabel, width: width)
             if apply { unavailableLabel.frame = NSRect(x: 0, y: y, width: width, height: height) }

@@ -5,7 +5,7 @@
 //  (M16d) "Ask <provider>" rows in the Command Bar (Arc's "Ask ChatGPT"). This is NOT on-device AI and does not use the
 //  on-device master switch: the row opens the provider's own website in a new tab with the question filled in, signed
 //  in with the user's own account in that profile. Only the typed question is used, only when the user picks the row;
-//  never page text, tabs or history. Chosen in Settings ▸ AI ▸ "Ask AI with" (`aere.ai.askProvider`, default none = no
+//  never page text, tabs or history. Chosen in Settings ▸ Search ▸ "Ask AI with" (`aere.ai.askProvider`, default none = no
 //  row; custom = `aere.ai.askCustomTemplate`, validated exactly like a site-search template).
 //
 //  Prefill evidence (docs/features/m16-previews-ask-history.md): a provider has a `prefillTemplate` only where a

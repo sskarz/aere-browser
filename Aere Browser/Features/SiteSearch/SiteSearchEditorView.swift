@@ -2,7 +2,7 @@
 //  SiteSearchEditorView.swift
 //  Aere Browser
 //
-//  (M13b) Settings ▸ Site Search (`aere.siteSearchEditor`): the Command Bar's site-search keywords. Each row
+//  (M13b) Settings ▸ Search, "Search keywords" (`aere.siteSearchEditor`): the Command Bar's site-search keywords. Each row
 //  (`aere.siteSearchEditor.row.<keyword>`) shows the keyword in a chip, the site's name and its URL, with Edit and
 //  Delete (`aere.siteSearchEditor.edit.<keyword>` / `.delete.<keyword>`). The form below adds a site or, after
 //  Edit, saves changes to it: Keyword / Name / URL with %s fields (`aere.siteSearchEditor.keywordField`,
@@ -25,7 +25,7 @@ final class SiteSearchRowView: KeyedItemView {
     private let nameLabel: NSTextField
     private let urlLabel: NSTextField
 
-    static let height: CGFloat = 48
+    static let height: CGFloat = 44
     /// Room for the focus line round the row.
     static let inset: CGFloat = 6
 
@@ -37,9 +37,11 @@ final class SiteSearchRowView: KeyedItemView {
         deleteButton = ScribbleNSButton.make("Delete", identifier: "aere.siteSearchEditor.delete.\(engine.keyword)",
                                              target: target, action: delete)
         deleteButton.setAccessibilityLabel("Delete \(engine.name)")
+        editButton.look = .flat
+        deleteButton.look = .flat
         keywordLabel = ScribbleLabels.body(engine.keyword, size: 12, swatch: .ink, weight: .bold)
         nameLabel = ScribbleLabels.body(engine.name, size: 13, swatch: .ink, weight: .medium)
-        urlLabel = ScribbleLabels.body(engine.template, size: 11, swatch: .inkSecondary)
+        urlLabel = ScribbleLabels.body(engine.template, size: 12, swatch: .settingsInkSecondary)
         urlLabel.lineBreakMode = .byTruncatingMiddle
         super.init(itemID: engine.id.uuidString)
         deleteButton.removesAtOnce = true
@@ -55,7 +57,7 @@ final class SiteSearchRowView: KeyedItemView {
 
     private var chipRect: NSRect {
         let width = min(96, ceil(keywordLabel.fittingSize.width) + 20)
-        return NSRect(x: 2 + Self.inset, y: (bounds.height - 26) / 2, width: width, height: 26)
+        return NSRect(x: Self.inset, y: (bounds.height - 24) / 2, width: width, height: 24)
     }
 
     override func layout() {
@@ -65,11 +67,11 @@ final class SiteSearchRowView: KeyedItemView {
         keywordLabel.frame = NSRect(x: chip.minX + 10, y: chip.midY - keywordHeight / 2, width: chip.width - 18,
                                     height: keywordHeight)
         let deleteWidth = deleteButton.intrinsicContentSize.width
-        deleteButton.frame = NSRect(x: bounds.width - Self.inset - deleteWidth, y: (bounds.height - 34) / 2, width: deleteWidth, height: 34)
+        let height = ScribbleNSButton.flatHeight
+        deleteButton.frame = NSRect(x: bounds.width - Self.inset - deleteWidth, y: (bounds.height - height) / 2, width: deleteWidth, height: height)
         let editWidth = editButton.intrinsicContentSize.width
-        editButton.frame = NSRect(x: deleteButton.frame.minX - 6 - editWidth, y: deleteButton.frame.minY, width: editWidth,
-                                  height: 34)
-        let textX = max(chip.maxX + 12, 110 + Self.inset)
+        editButton.frame = NSRect(x: deleteButton.frame.minX - 8 - editWidth, y: deleteButton.frame.minY, width: editWidth, height: height)
+        let textX = max(chip.maxX + 12, 84 + Self.inset)
         let textWidth = max(0, editButton.frame.minX - 10 - textX)
         let nameHeight = nameLabel.fittingSize.height
         let urlHeight = urlLabel.fittingSize.height
@@ -81,21 +83,28 @@ final class SiteSearchRowView: KeyedItemView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        // The keyword in a small paper chip, like the Command Bar's "Search <site>" chip.
-        ScribbleCardPainter.drawCard(ctx, rect: chipRect.insetBy(dx: 1, dy: 1),
-                                     seed: AereTheme.seed(for: "siteSearchChip.\(engine.keyword)"), dark: dark, radius: 8,
-                                     offset: AereTheme.compactShadowOffset - 1, face: .paper,
-                                     lineWidth: AereTheme.hairline + 0.3, wobble: 0.4)
+        // The keyword on a small key.
+        SettingsKeyChip.draw(ctx, in: chipRect, dark: dark)
     }
 }
 
-final class SiteSearchEditorView: ScribbleDrawnView, AereSettingsPage, NSTextFieldDelegate {
-    private let titleLabel = ScribbleLabels.title("Site Search", size: 22)
-    private let hintLabel = ScribbleLabels.body("Type a keyword in the Command Bar, then press Tab to search that site.",
-                                                size: 12)
+/// A small key with a thicker lower edge: a keyword, or a shortcut's keys.
+enum SettingsKeyChip {
+    static func draw(_ ctx: CGContext, in rect: CGRect, dark: Bool, face: AereTheme.Swatch = .settingsPaper, edge: AereTheme.Swatch = .settingsLine) {
+        let key = rect.insetBy(dx: 0.7, dy: 0.7)
+        ScribbleFlat.fill(ctx, CGPath(roundedRect: key, cornerWidth: 7, cornerHeight: 7, transform: nil), edge, dark: dark)
+        let top = CGPath(roundedRect: CGRect(x: key.minX, y: key.minY, width: key.width, height: key.height - 2), cornerWidth: 7, cornerHeight: 7, transform: nil)
+        ScribbleFlat.fill(ctx, top, face, dark: dark)
+        ScribbleFlat.stroke(ctx, top, edge, width: ScribbleFlat.softLine, dark: dark)
+    }
+}
+
+/// The keywords and the form under them, as a block of a group in Settings (its heading holds `restoreButton`).
+final class SiteSearchEditorView: FlippedDrawnView, SettingsMeasured, NSTextFieldDelegate {
+    private let hintRow = SettingsRowView(rowID: "aere.siteSearchEditor.hint", label: "Search one site with a keyword",
+                                          notes: [SettingsText.note("Type a keyword in the Command Bar, then press Tab to search that site.")],
+                                          tutorial: .searchKeywords)
     private(set) var restoreButton: ScribbleNSButton!
-    let scrollView = NSScrollView()
-    private let document = SettingsListDocumentView()
     private(set) var rows: [SiteSearchRowView] = []
     private let formTitle = ScribbleLabels.body("Add a site", size: 13, swatch: .ink, weight: .semibold)
     let keywordBox = ScribbleFieldBox(identifier: "aere.siteSearchEditor.keywordField", placeholder: "Keyword")
@@ -120,8 +129,6 @@ final class SiteSearchEditorView: ScribbleDrawnView, AereSettingsPage, NSTextFie
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         ScribbleLabels.identify(self, "aere.siteSearchEditor", label: "Site Search")
-        hintLabel.lineBreakMode = .byWordWrapping
-        hintLabel.maximumNumberOfLines = 2
         restoreButton = ScribbleNSButton.make("Restore Defaults", identifier: "aere.siteSearchEditor.restoreDefaults",
                                               target: self, action: #selector(restoreAction))
         saveButton = ScribbleNSButton.make("Add", identifier: "aere.siteSearchEditor.save", style: .primary, target: self,
@@ -129,12 +136,7 @@ final class SiteSearchEditorView: ScribbleDrawnView, AereSettingsPage, NSTextFie
         cancelButton = ScribbleNSButton.make("Cancel", identifier: "aere.siteSearchEditor.cancel", target: self,
                                              action: #selector(cancelAction))
         cancelButton.isHidden = true
-        ScribbleLabels.identify(scrollView, "aere.siteSearchEditor.list", label: "Sites")
-        scrollView.drawsBackground = false
-        scrollView.hasVerticalScroller = true
-        scrollView.autohidesScrollers = true
-        scrollView.borderType = .noBorder
-        scrollView.documentView = document
+        for button in [restoreButton!, saveButton!, cancelButton!] { button.look = .flat }
         for box in [keywordBox, nameBox, urlBox] {
             // Return in any field saves (only Return: leaving a field must not try to save a half-typed site).
             box.field.cell?.sendsActionOnEndEditing = false
@@ -142,8 +144,7 @@ final class SiteSearchEditorView: ScribbleDrawnView, AereSettingsPage, NSTextFie
             box.field.action = #selector(saveAction)
             box.field.delegate = self
         }
-        [titleLabel, hintLabel, restoreButton!, scrollView, formTitle, keywordBox, nameBox, urlBox, saveButton!,
-         cancelButton!, banner].forEach(addSubview)
+        [hintRow, formTitle, keywordBox, nameBox, urlBox, saveButton!, cancelButton!, banner].forEach(addSubview)
         observers.append(NotificationCenter.default.addObserver(forName: SiteSearchSettings.didChangeNotification, object: nil,
                                                                 queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
@@ -153,13 +154,7 @@ final class SiteSearchEditorView: ScribbleDrawnView, AereSettingsPage, NSTextFie
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    deinit {
-        MainActor.assumeIsolated {
-            observers.forEach(NotificationCenter.default.removeObserver)
-        }
-    }
-
-    override var isFlipped: Bool { true }
+    isolated deinit { observers.forEach(NotificationCenter.default.removeObserver) }
 
     /// Rebuilds the rows from the saved list.
     func refresh() {
@@ -168,12 +163,12 @@ final class SiteSearchEditorView: ScribbleDrawnView, AereSettingsPage, NSTextFie
             keyed.update {
                 rows.forEach { $0.removeFromSuperview() }
                 rows = engines.map(makeRow)
-                rows.forEach(document.addSubview)
+                rows.forEach { addSubview($0) }
                 return rows
             }
         }
         if let editingID, AereSettings.shared.siteSearch.engine(id: editingID) == nil { endEditing() }
-        needsLayout = true
+        settingsHeightChanged()
     }
 
     private func makeRow(_ engine: SiteSearchEngine) -> SiteSearchRowView {
@@ -194,7 +189,7 @@ final class SiteSearchEditorView: ScribbleDrawnView, AereSettingsPage, NSTextFie
                                                           template: urlBox.field.stringValue, replacing: editingID)
         if let problem {
             banner.message = problem.message
-            needsLayout = true
+            settingsHeightChanged()
             return
         }
         let id = editingID
@@ -220,7 +215,7 @@ final class SiteSearchEditorView: ScribbleDrawnView, AereSettingsPage, NSTextFie
         guard let engine = AereSettings.shared.siteSearch.engine(id: id) else { return }
         if editingID != nil, editingID != id, form != filled {
             banner.message = "Save or cancel your changes first."
-            needsLayout = true
+            settingsHeightChanged()
             return
         }
         defer { window?.makeFirstResponder(keywordBox.field) }
@@ -234,7 +229,7 @@ final class SiteSearchEditorView: ScribbleDrawnView, AereSettingsPage, NSTextFie
         saveButton.setAccessibilityLabel("Save")
         cancelButton.isHidden = false
         banner.message = nil
-        needsLayout = true
+        settingsHeightChanged()
     }
 
     @objc private func deleteAction(_ sender: ScribbleNSButton) {
@@ -273,71 +268,55 @@ final class SiteSearchEditorView: ScribbleDrawnView, AereSettingsPage, NSTextFie
         saveButton.setAccessibilityLabel("Add")
         cancelButton.isHidden = true
         banner.message = nil
-        needsLayout = true
+        settingsHeightChanged()
     }
 
     // MARK: Layout and drawing
 
+    func height(forWidth width: CGFloat) -> CGFloat { plan(width: width, apply: false) }
+
     override func layout() {
         super.layout()
-        let x: CGFloat = 28
-        let width = bounds.width - 2 * x
-        let titleSize = titleLabel.fittingSize
-        titleLabel.frame = NSRect(x: x, y: 20, width: titleSize.width + 2, height: titleSize.height)
-        let restoreWidth = restoreButton.intrinsicContentSize.width
-        restoreButton.frame = NSRect(x: bounds.width - x - restoreWidth, y: titleLabel.frame.midY - 17, width: restoreWidth,
-                                     height: 34)
-        var y = titleLabel.frame.maxY + 12
-        hintLabel.preferredMaxLayoutWidth = width
-        let hintHeight = hintLabel.fittingSize.height
-        hintLabel.frame = NSRect(x: x, y: y, width: width, height: hintHeight)
-        y += hintHeight + 8
+        _ = plan(width: bounds.width, apply: true)
+        needsDisplay = true
+    }
 
-        // The form sits at the bottom; the list takes the room above it.
-        let bannerHeight = banner.isHidden ? 0 : banner.height(forWidth: width) + 4
-        let formHeight: CGFloat = 22 + 36 + 8 + 36 + 10 + 34 + bannerHeight
-        let formTop = bounds.height - 16 - formHeight
-        scrollView.frame = NSRect(x: x - 6, y: y + 2, width: width + 12, height: max(60, formTop - 14 - y))
-        let rowWidth = scrollView.contentSize.width - 18
-        var rowY: CGFloat = 4
+    private func plan(width: CGFloat, apply: Bool) -> CGFloat {
+        let x = SettingsMetrics.rowInset, inner = width - 2 * x
+        func put(_ view: NSView, _ frame: NSRect) { if apply { view.frame = frame } }
+        var y = hintRow.height(forWidth: width)
+        put(hintRow, NSRect(x: 0, y: 0, width: width, height: y))
         for row in rows {
-            row.frame = NSRect(x: 6 - SiteSearchRowView.inset, y: rowY, width: rowWidth + 2 * SiteSearchRowView.inset, height: SiteSearchRowView.height)
-            rowY += SiteSearchRowView.height
+            put(row, NSRect(x: x - SiteSearchRowView.inset, y: y, width: inner + 2 * SiteSearchRowView.inset, height: SiteSearchRowView.height))
+            y += SiteSearchRowView.height
         }
-        document.frame = NSRect(x: 0, y: 0, width: scrollView.contentSize.width, height: rowY + 6)
-
-        var formY = scrollView.frame.maxY + 14
-        let formTitleHeight = formTitle.fittingSize.height
-        formTitle.frame = NSRect(x: x, y: formY, width: width, height: formTitleHeight)
-        formY += 22
-        keywordBox.frame = NSRect(x: x, y: formY, width: 110, height: 36)
-        nameBox.frame = NSRect(x: keywordBox.frame.maxX + 10, y: formY, width: width - 120, height: 36)
-        formY += 36 + 8
-        urlBox.frame = NSRect(x: x, y: formY, width: width, height: 36)
-        formY += 36 + 10
+        y += 12
+        let titleHeight = ceil(formTitle.fittingSize.height)
+        put(formTitle, NSRect(x: x, y: y, width: inner, height: titleHeight))
+        y += titleHeight + 6
+        put(keywordBox, NSRect(x: x, y: y, width: 110, height: 36))
+        put(nameBox, NSRect(x: x + 120, y: y, width: inner - 120, height: 36))
+        y += 36 + 8
+        put(urlBox, NSRect(x: x, y: y, width: inner, height: 36))
+        y += 36 + 10
+        let height = ScribbleNSButton.flatHeight
         let saveWidth = max(76, saveButton.intrinsicContentSize.width)
-        saveButton.frame = NSRect(x: x, y: formY, width: saveWidth, height: 34)
-        cancelButton.frame = NSRect(x: saveButton.frame.maxX + 10, y: formY, width: cancelButton.intrinsicContentSize.width,
-                                    height: 34)
-        formY += 34 + 4
+        put(saveButton, NSRect(x: x, y: y, width: saveWidth, height: height))
+        put(cancelButton, NSRect(x: x + saveWidth + 8, y: y, width: cancelButton.intrinsicContentSize.width, height: height))
+        y += height + 12
         if !banner.isHidden {
-            banner.frame = NSRect(x: x, y: formY, width: width, height: banner.height(forWidth: width))
+            let height = banner.height(forWidth: inner)
+            put(banner, NSRect(x: x, y: y, width: inner, height: height))
+            y += height + 10
         }
+        return y
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        ScribbleTexture.fillPaper(ctx, rect: bounds, dark: dark, scale: window?.backingScaleFactor ?? 2)
-        ScribbleCardPainter.drawUnderline(ctx, under: titleLabel.frame, textWidth: titleLabel.fittingSize.width,
-                                          seed: AereTheme.seed(for: "siteSearchEditor.title"), dark: dark)
-        for y in [scrollView.frame.minY - 1, scrollView.frame.maxY + 4] {
-            ctx.addPath(ScribblePen.curve(through: ScribblePen.linePoints(
-                from: CGPoint(x: scrollView.frame.minX + 6, y: y), to: CGPoint(x: scrollView.frame.maxX - 6, y: y),
-                seed: AereTheme.seed(for: "siteSearchEditor.rule\(Int(y))"), wobble: 0.5)).cgPath)
-            ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
-            ctx.setLineWidth(AereTheme.hairline)
-            ctx.strokePath()
+        ctx.setFillColor(AereTheme.Swatch.settingsLine.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
+        for y in rows.map(\.frame.minY) + [(rows.last?.frame ?? hintRow.frame).maxY] {
+            ctx.fill(CGRect(x: 0, y: y - SettingsMetrics.separator / 2, width: bounds.width, height: SettingsMetrics.separator))
         }
     }
 }

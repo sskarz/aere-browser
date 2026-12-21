@@ -258,7 +258,7 @@ final class AppIdentityE2ETests: AereE2ETestCase {
         // Neither new row sits outside the pane.
         pane.layoutSubtreeIfNeeded()
         for view in [toggle, note, versionLabel] as [NSView] {
-            XCTAssertTrue(pane.bounds.contains(view.frame), "\(view.identifier?.rawValue ?? "?") is inside the pane")
+            XCTAssertTrue(pane.bounds.contains(pane.convert(view.bounds, from: view)), "\(view.identifier?.rawValue ?? "?") is inside the pane")
         }
     }
 
@@ -332,13 +332,13 @@ final class AppIdentityE2ETests: AereE2ETestCase {
     private func bid_SettingsShowsTheDevBuild() throws {
         let pane = AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: 480, height: AereSettingsPaneView.height))
         pane.layoutSubtreeIfNeeded()
-        let label = pane.buildLabel
+        let label = try XCTUnwrap(pane.buildLabel)
         XCTAssertEqual(label.identifier?.rawValue, "aere.settings.buildLabel")
         XCTAssertFalse(label.isHidden)
         XCTAssertEqual(label.stringValue, "Dev build · \(AereBuildIdentity.current.bundleIdentifier)")
         XCTAssertGreaterThanOrEqual(label.frame.width, label.fittingSize.width - 1.5, "The label fits")
-        let title = try XCTUnwrap(pane.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Settings" })
-        XCTAssertLessThanOrEqual(title.frame.maxX, label.frame.minX, "Title and label don't overlap")
+        let version = try XCTUnwrap(pane.versionLabel)
+        XCTAssertLessThanOrEqual(version.frame.maxY, label.frame.minY + 0.5, "The version and the build don't overlap")
         let button = try XCTUnwrap(pane.defaultBrowserButton)
         XCTAssertEqual(button.title, "Make Aere Browser Dev Your Default Browser")
     }

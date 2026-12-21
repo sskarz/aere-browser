@@ -5,7 +5,7 @@
 //  (M13b) Auto picture-in-picture (Arc's "automatic PiP"): when a tab with a playing video stops being shown in a
 //  window — another tab selected, another Space, a Split View pane taken away — that video pops out into the
 //  floating MiniplayerPanel (default) or native System PiP when `aere.media.useNativePiP` is enabled; when the
-//  window shows the tab again, the video returns cleanly into the page. Settings ▸ Browsing switch
+//  window shows the tab again, the video returns cleanly into the page. Settings ▸ Tabs & Spaces switch
 //  `aere.media.autoPictureInPicture` (on by default).
 //
 

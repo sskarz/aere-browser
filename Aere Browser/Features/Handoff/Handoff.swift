@@ -121,7 +121,7 @@ enum HandoffPolicy {
 extension AereSettings {
     static let handoffKey = "aere.handoff.enabled"
 
-    /// Settings ▸ Privacy "Allow Handoff with your other devices" (default on).
+    /// Settings ▸ General "Allow Handoff with your other devices" (default on).
     var handoffEnabled: Bool {
         defaults.object(forKey: Self.handoffKey) as? Bool ?? true
     }

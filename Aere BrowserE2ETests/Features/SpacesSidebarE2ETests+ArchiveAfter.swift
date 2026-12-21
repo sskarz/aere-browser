@@ -3,20 +3,20 @@ import AppKit
 import Foundation
 import XCTest
 
-/// (2026-12-13) Settings ▸ Browsing ▸ "Archive Today tabs after": 12 hours (default), 1 day, 1 week, 1 month, Never.
+/// (2026-12-13) Settings ▸ Tabs & Spaces ▸ "Archive Today tabs after": 12 hours (default), 1 day, 1 week, 1 month, Never.
 /// The archive sweep reads the choice; a shorter time never archives open tabs at once (their clock restarts at the
 /// change); Never never archives; pinned tabs never archive; the choice survives a relaunch.
 @MainActor
 extension SpacesSidebarE2ETests {
     private func archiveSettingsWindow() throws -> NSWindow {
-        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.size))
+        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.defaultSize))
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
         window.appearance = NSAppearance(named: .aqua)
         window.contentView = view
         window.orderBack(nil)
-        XCTAssertTrue(driver.pressElement(identifier: "aere.settings.tab.browsing", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.settings.tab.tabs", in: window))
         view.layoutSubtreeIfNeeded()
         return window
     }
@@ -47,7 +47,7 @@ extension SpacesSidebarE2ETests {
         defer { settingsWindow.orderOut(nil) }
         XCTAssertEqual(pickerItems("aere.settings.archiveTodayAfter", in: settingsWindow),
                        ["twelveHours", "oneDay", "oneWeek", "oneMonth", "never"].map { "aere.settings.archiveTodayAfter.\($0)" })
-        XCTAssertEqual(archivePickerTitle(in: settingsWindow), "12 hours  ▾")
+        XCTAssertEqual(archivePickerTitle(in: settingsWindow), "12 hours")
         var labels: [String] = []
         func walk(_ view: NSView) {
             if let field = view as? NSTextField { labels.append(field.stringValue) }
@@ -66,7 +66,7 @@ extension SpacesSidebarE2ETests {
         try choose("aere.settings.archiveTodayAfter.never", inPicker: "aere.settings.archiveTodayAfter", in: settingsWindow)
         XCTAssertEqual(AereSettings.shared.todayArchiveAfter, .never)
         XCTAssertEqual(workspace.archiveThreshold, 0, "Never turns the sweep off")
-        XCTAssertEqual(archivePickerTitle(in: settingsWindow), "Never  ▾")
+        XCTAssertEqual(archivePickerTitle(in: settingsWindow), "Never")
         workspace.archiveSweep(now: now.addingTimeInterval(365 * 86400))
         XCTAssertNotNil(workspace.items[thirteenHours.id])
         XCTAssertNotNil(workspace.items[twoDays.id])
@@ -107,7 +107,7 @@ extension SpacesSidebarE2ETests {
         XCTAssertEqual(workspace.archiveClockStart.map { $0.timeIntervalSinceReferenceDate.rounded() },
                        clockStart.timeIntervalSinceReferenceDate.rounded())
         settingsWindow = try archiveSettingsWindow()
-        XCTAssertEqual(archivePickerTitle(in: settingsWindow), "1 month  ▾")
+        XCTAssertEqual(archivePickerTitle(in: settingsWindow), "1 month")
 
         // A test's --archive-threshold-seconds shortens only the default choice.
         settingsWindow.orderOut(nil)

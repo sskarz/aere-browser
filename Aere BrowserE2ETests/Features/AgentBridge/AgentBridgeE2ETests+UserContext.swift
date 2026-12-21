@@ -322,7 +322,7 @@ extension AgentBridgeE2ETests {
         AereSettings.shared.setSelectedSettingsTab("agents")
         AereSettings.shared.defaults.set(true, forKey: AgentsSettingsPageView.showAdvancedKey)
         defer { AereSettings.shared.defaults.removeObject(forKey: AgentsSettingsPageView.showAdvancedKey) }
-        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.size(for: "agents")))
+        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.defaultSize))
         let settings = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         settings.isReleasedWhenClosed = false
         settings.animationBehavior = .none

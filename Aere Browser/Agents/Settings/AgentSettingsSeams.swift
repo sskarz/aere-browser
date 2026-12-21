@@ -41,7 +41,6 @@ enum AgentSettingsHooks {
         exportDestination = nil
         chooseUploadFolder = nil
         answerDelay = 0.5
-        AgentsSettingsPageView.resetMeasuredHeight()
         AgentsConnectSection.resetAutoChatSetupForTests()
         AgentConnectFlow.resetForTests()
         AereAgentRoster.lastSeen = nil

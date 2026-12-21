@@ -25,7 +25,8 @@
 //  While the master switch is off the sections stay on the page (findable by id) but dimmed and disabled, and NOTHING
 //  runs: no detection process, no connector call, no grants or audit read. The page loads only while it is in a window
 //  and the switch is on. The page is a scroll view's document (`AereSettingsTabsView`), so it may be taller than the
-//  window; its height follows its content (`measuredHeight`, updated after each layout).
+//  window; its height follows its content.
+//  (Settings redesign, docs/design/settings-redesign) Each block is a group of rows (`SettingsGroupView`).
 //  Agents are their own module, separate from Settings ▸ On-Device AI ("on this Mac only"): agents send what they read to
 //  the provider they name.
 //
@@ -37,22 +38,16 @@ enum AgentsSettingsPage {
     /// The page shown by `AereSettingsTabsView` (its `Page.make`).
     @MainActor
     static func makeView() -> AereSettingsPage {
-        AgentsSettingsPageView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: height()))
+        AgentsSettingsPageView(frame: .zero)
     }
-
-    @MainActor
-    static func height() -> CGFloat { AgentsSettingsPageView.height() }
 }
 
-final class AgentsSettingsPageView: NSView, AereSettingsPage {
+final class AgentsSettingsPageView: SettingsFormView {
     static let showAdvancedKey = "aere.settings.agents.showAdvanced"
 
-    private let titleLabel = ScribbleLabels.title("AI Agents", size: 26)
     private(set) var enabledToggle: ScribbleToggle!
-    private let enabledLabel = ScribbleLabels.body("Let AI agents use Aere", size: 13, swatch: .ink, weight: .medium)
-    let noteLabel = ScribbleLabels.body("Agents like Claude Code and Codex can browse for you in their own clearly marked tabs, "
-                                        + "only on the sites you allow. What they read goes to the AI service they use.",
-                                        size: 12, swatch: .inkSecondary)
+    let noteLabel = SettingsText.note("Agents like Claude Code and Codex can browse for you in their own clearly marked tabs, "
+                                      + "only on the sites you allow. What they read goes to the AI service they use.")
     let connect = AgentsConnectSection()
     /// Codex's ChatGPT sign-in, inside the Codex row of "Your agents".
     let accounts = AgentAccountsSectionView(frame: .zero)
@@ -69,17 +64,18 @@ final class AgentsSettingsPageView: NSView, AereSettingsPage {
     let allowedClients = AgentsAllowedClientsSection()
     let runLimit = AgentsRunLimitSection()
     let copies = AgentsCopiesSection()
-    /// One header over Browse with Aere and the three switches.
-    private let permissionsLabel = ScribbleLabels.body("What agents can do", size: 15, swatch: .ink, weight: .semibold)
     /// "More": the sections most people never need.
     private(set) var moreButton: ScribbleNSButton!
     static let moreSummaryText = "Connect automatically · Running now · Activity log · Apps that connect without asking · Agents working at once · Saved copies"
-    let moreSummary = ScribbleLabels.body(AgentsSettingsPageView.moreSummaryText, size: 12, swatch: .inkSecondary)
+    let moreSummary = SettingsText.note(AgentsSettingsPageView.moreSummaryText)
     private var sections: [AgentsSectionView] {
         [connect, keys, browse, sites, profile, pane, monitor, autoConnect, activeSessions, audit, allowedClients, runLimit, copies]
     }
-    /// The sections behind "More", in page order.
-    private var moreSections: [AgentsSectionView] { [autoConnect, activeSessions, audit, allowedClients, runLimit, copies] }
+    private var mainGroups: [SettingsGroupView] = []
+    /// The groups behind "More", in page order.
+    private var moreGroups: [SettingsGroupView] = []
+    /// The sites list, under its row.
+    private var sitesBox: AgentsSectionBox!
     private var observer: NSObjectProtocol?
 
     /// Whether the sections under "More" are on the page (remembered across launches).
@@ -87,29 +83,19 @@ final class AgentsSettingsPageView: NSView, AereSettingsPage {
     /// Whether the sites list under "Browse with Aere" is unfolded (folded each time the page is made).
     private(set) var showsSites = false
 
-    /// The height the live page last laid out at (so the window and the scroll view follow what is on the page).
-    private static var measuredHeight: CGFloat?
-
     override init(frame frameRect: NSRect) {
         showsMore = AereSettings.shared.defaults.bool(forKey: Self.showAdvancedKey)
         super.init(frame: frameRect)
         ScribbleLabels.identify(self, "aere.settings.page.agents", label: "AI Agents")
         enabledToggle = ScribbleToggle(identifier: "aere.settings.agents.enabled", label: "Let AI agents use Aere",
                                        target: self, action: #selector(enabledToggled))
+        enabledToggle.look = .onOff
         ScribbleLabels.identify(noteLabel, "aere.settings.agents.note")
-        noteLabel.lineBreakMode = .byWordWrapping
-        noteLabel.maximumNumberOfLines = 0
-        moreButton = ScribbleNSButton.make("▸ More", identifier: "aere.settings.agents.moreToggle",
-                                           target: self, action: #selector(morePressed))
+        moreButton = ScribbleNSButton.flat("Show", identifier: "aere.settings.agents.moreToggle", target: self, action: #selector(morePressed))
         ScribbleLabels.identify(moreSummary, "aere.settings.agents.moreSummary")
-        AgentsLayout.wrap(moreSummary)
-        [titleLabel, enabledToggle!, enabledLabel, noteLabel, moreButton!, moreSummary].forEach(addSubview)
-        for section in sections { section.onNeedsRelayout = { [weak self] in self?.needsLayout = true } }
+        for section in sections { section.onNeedsRelayout = { [weak section] in section?.settingsHeightChanged() } }
         // (Settings redesign) Sign in with ChatGPT is part of the Codex row, not a section of its own.
-        accounts.onNeedsRelayout = { [weak self] in
-            self?.connect.relayout()
-            self?.needsLayout = true
-        }
+        accounts.onNeedsRelayout = { [weak self] in self?.connect.relayout() }
         connect.setAccessory(accounts, for: .codex) { [weak accounts] width in accounts?.height(forWidth: width) ?? 0 }
         // OpenCode's row says how many services it can use.
         keys.onRowsChanged = { [weak self] rows in self?.connect.openCodeServices = rows.count }
@@ -119,9 +105,24 @@ final class AgentsSettingsPageView: NSView, AereSettingsPage {
             self.browse.update(count: count, shown: self.showsSites)
         }
         autoConnect.onTurnedOn = { [weak self] in self?.connect.connectFoundAgents() }
-        ScribbleLabels.identify(permissionsLabel, "aere.settings.agents.permissions")
-        addSubview(permissionsLabel)
-        for section in [profile, pane, monitor, sites] as [AgentsSectionView] { section.showsHeader = false }
+        sitesBox = AgentsSectionBox(sites, left: SettingsMetrics.rowInset + SettingsMetrics.indent)
+        let permissions = SettingsGroupView("What agents can do", [browse, sitesBox, monitor, profile, pane])
+        ScribbleLabels.identify(permissions.headingLabel, "aere.settings.agents.permissions")
+        mainGroups = [
+            SettingsGroupView([SettingsRowView(rowID: "aere.settings.agents.enabled", label: "Let AI agents use Aere", notes: [noteLabel],
+                                               controls: [enabledToggle])]),
+            SettingsGroupView("Your agents", [AgentsSectionBox(connect)]),
+            SettingsGroupView("Your own keys", [AgentsSectionBox(keys)]),
+            permissions,
+            SettingsGroupView([SettingsRowView(rowID: "aere.settings.agents.moreToggle", label: "More", notes: [moreSummary], controls: [moreButton])]),
+        ]
+        moreGroups = [
+            SettingsGroupView([autoConnect, runLimit]),
+            SettingsGroupView("Running now", [AgentsSectionBox(activeSessions)]),
+            SettingsGroupView("Activity log", [AgentsSectionBox(audit)]),
+            SettingsGroupView("Apps that connect without asking", [AgentsSectionBox(allowedClients)]),
+            SettingsGroupView("Saved copies", [AgentsSectionBox(copies)]),
+        ]
         placeSections()
         observer = NotificationCenter.default.addObserver(forName: AereSettings.didChangeNotification, object: nil,
                                                           queue: .main) { [weak self] _ in
@@ -132,26 +133,18 @@ final class AgentsSettingsPageView: NSView, AereSettingsPage {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    deinit {
-        MainActor.assumeIsolated { observer.map(NotificationCenter.default.removeObserver) }
-    }
+    isolated deinit { observer.map(NotificationCenter.default.removeObserver) }
 
-    override var isFlipped: Bool { true }
-
-    /// Puts the main sections on the page, and the ones under "More" only while they are shown.
+    /// Puts the main groups on the page, and the ones under "More" only while they are shown.
     private func placeSections() {
-        let more = moreSections
-        for section in sections {
-            let wanted = !more.contains(where: { $0 === section }) || showsMore
-            if wanted, section.superview !== self { addSubview(section) }
-            if !wanted, section.superview != nil { section.removeFromSuperview() }
-        }
+        setGroups(mainGroups + (showsMore ? moreGroups : []))
+        sitesBox.isHidden = !showsSites
         sites.isHidden = !showsSites
         browse.update(count: sites.siteCount, shown: showsSites)
-        moreButton.title = showsMore ? "▾ More" : "▸ More"
+        moreButton.title = showsMore ? "Hide" : "Show"
         moreButton.setAccessibilityLabel("More")
         moreButton.setAccessibilityValue(showsMore ? "shown" : "hidden")
-        moreButton.invalidateIntrinsicContentSize()
+        moreButton.settingsHeightChanged()
     }
 
     /// Folds or unfolds "More" (and remembers the choice).
@@ -161,7 +154,6 @@ final class AgentsSettingsPageView: NSView, AereSettingsPage {
         AereSettings.shared.defaults.set(shown, forKey: Self.showAdvancedKey)
         placeSections()
         refresh()
-        needsLayout = true
     }
 
     /// Folds or unfolds the sites list under "Browse with Aere".
@@ -169,29 +161,29 @@ final class AgentsSettingsPageView: NSView, AereSettingsPage {
         guard shown != showsSites else { return }
         showsSites = shown
         placeSections()
-        needsLayout = true
+        sitesBox.settingsHeightChanged()
     }
 
     @objc private func morePressed() {
         setShowsMore(!showsMore)
-        if showsMore {
-            layoutSubtreeIfNeeded()
-            autoConnect.scrollToVisible(autoConnect.bounds)
-        }
+        if showsMore { reveal(autoConnect) }
     }
 
     private func sitesPressed() {
         setShowsSites(!showsSites)
-        if showsSites {
-            layoutSubtreeIfNeeded()
-            sites.scrollToVisible(sites.bounds)
-        }
+        if showsSites { reveal(sites) }
     }
 
-    func refresh() {
+    private func reveal(_ view: NSView) {
+        enclosing(AereSettingsTabsView.self)?.layoutSubtreeIfNeeded()
+        layoutSubtreeIfNeeded()
+        view.scrollToVisible(view.bounds)
+    }
+
+    override func refresh() {
         let on = AereSettings.shared.agentsEnabled
         enabledToggle.isOn = on
-        for section in sections where section.superview != nil { section.setAgentsOn(on); section.refresh() }
+        for section in sections where section.isDescendant(of: self) { section.setAgentsOn(on); section.refresh() }
         // (Review round, perf #12) Every settings change lands here: the accounts' Keychain read runs only while the
         // page is in a window and Agents are on (turning them on, or showing the page, refreshes it).
         if on, window != nil { accounts.refresh() }
@@ -204,107 +196,5 @@ final class AgentsSettingsPageView: NSView, AereSettingsPage {
 
     @objc private func enabledToggled() {
         AereSettings.shared.setAgentsEnabled(enabledToggle.isOn)
-    }
-
-    // MARK: Height
-
-    static func height() -> CGFloat {
-        if let measuredHeight { return measuredHeight }
-        let page = AgentsSettingsPageView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: 400))
-        return ceil(page.plan(applying: false)) + 24
-    }
-
-    static func resetMeasuredHeight() { measuredHeight = nil }
-
-    // MARK: Layout
-
-    override func layout() {
-        super.layout()
-        let height = ceil(plan(applying: true)) + 24
-        if Self.measuredHeight != height {
-            Self.measuredHeight = height
-            // The scroll view's document follows (AereSettingsTabsView.layout reads the page's height).
-            DispatchQueue.main.async { [weak self] in
-                guard let tabs = self?.enclosingScrollView?.superview else { return }
-                tabs.needsLayout = true
-            }
-        }
-    }
-
-    private func sectionHeight(_ view: NSView, _ width: CGFloat) -> CGFloat {
-        if let section = view as? AgentsSectionView { return ceil(section.height(forWidth: width)) }
-        return 0
-    }
-
-    private func plan(applying: Bool) -> CGFloat {
-        let x = AgentsLayout.inset
-        let width = bounds.width - 2 * x
-        var y: CGFloat = 24
-        func put(_ view: NSView, _ frame: NSRect) { if applying { view.frame = frame } }
-        let titleSize = titleLabel.fittingSize
-        put(titleLabel, NSRect(x: x, y: y, width: width, height: titleSize.height))
-        y += titleSize.height + 16
-        put(enabledToggle, NSRect(x: x - 3, y: y, width: 24, height: 24))
-        let enabledHeight = enabledLabel.fittingSize.height
-        put(enabledLabel, NSRect(x: x + 28, y: y + (24 - enabledHeight) / 2, width: width - 28, height: enabledHeight))
-        y += 24 + 4
-        noteLabel.preferredMaxLayoutWidth = width - 28
-        let noteHeight = ceil(noteLabel.sizeThatFits(NSSize(width: width - 28, height: .greatestFiniteMagnitude)).height)
-        put(noteLabel, NSRect(x: x + 28, y: y, width: width - 28, height: noteHeight))
-        y += noteHeight + 26
-
-        /// A full-width section.
-        func full(_ view: NSView) {
-            let height = sectionHeight(view, width)
-            put(view, NSRect(x: x, y: y, width: width, height: height))
-            y += height + (height > 0 ? 28 : 0)
-        }
-
-        full(connect)
-        full(keys)
-        // One group, one column: each switch with at most a line or two under it.
-        let permissionsHeight = ceil(permissionsLabel.fittingSize.height)
-        put(permissionsLabel, NSRect(x: x, y: y, width: width, height: permissionsHeight))
-        y += permissionsHeight + 10
-        let browseHeight = sectionHeight(browse, width)
-        put(browse, NSRect(x: x, y: y, width: width, height: browseHeight))
-        y += browseHeight + 14
-        if showsSites {
-            // The sites list, set in under its row.
-            let sitesHeight = sectionHeight(sites, width - 20)
-            put(sites, NSRect(x: x + 20, y: y, width: width - 20, height: sitesHeight))
-            y += sitesHeight + 18
-        }
-        for section in [profile, pane, monitor] as [AgentsSectionView] {
-            let height = sectionHeight(section, width)
-            put(section, NSRect(x: x, y: y, width: width, height: height))
-            y += height + 14
-        }
-        y += 14
-        let button = moreButton.intrinsicContentSize
-        let buttonWidth = button.width + 6
-        let buttonHeight = max(button.height, 30)
-        put(moreButton, NSRect(x: x, y: y, width: buttonWidth, height: buttonHeight))
-        let summaryWidth = max(80, width - buttonWidth - 14)
-        let summaryHeight = AgentsLayout.height(of: moreSummary, width: summaryWidth)
-        put(moreSummary, NSRect(x: x + buttonWidth + 14, y: y + max(0, (buttonHeight - summaryHeight) / 2),
-                                width: summaryWidth, height: summaryHeight))
-        y += max(buttonHeight, summaryHeight)
-        if showsMore {
-            y += 24
-            for section in moreSections { full(section) }
-        }
-        return y
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        ScribbleTexture.fillPaper(ctx, rect: bounds, dark: AereTheme.Swatch.isDark(effectiveAppearance),
-                                  scale: window?.backingScaleFactor ?? 2)
     }
 }
