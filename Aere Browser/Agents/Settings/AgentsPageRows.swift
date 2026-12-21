@@ -18,12 +18,10 @@
 import AppKit
 import Foundation
 
-final class AgentsBrowseRow: AgentsSectionView {
+final class AgentsBrowseRow: AgentsRowsSection {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    let titleLabel = ScribbleLabels.body("Browse with Aere", size: 13, swatch: .ink, weight: .medium)
-    let noteLabel = ScribbleLabels.body("Agents browse in their own clearly marked tabs, only on the sites you allow. "
-                                        + "They ask before visiting a new one.", size: 12, swatch: .inkSecondary)
+    let noteLabel = SettingsText.note("Agents browse in their own clearly marked tabs, only on the sites you allow. They ask before visiting a new one.")
     private(set) var sitesButton: ScribbleNSButton!
     /// Called when the sites button is pressed (the page folds or unfolds the sites list).
     var onToggleSites: (() -> Void)?
@@ -32,12 +30,11 @@ final class AgentsBrowseRow: AgentsSectionView {
 
     init() {
         super.init(title: "Browse with Aere", identifier: "aere.settings.agents.browse")
-        showsHeader = false
         ScribbleLabels.identify(noteLabel, "aere.settings.agents.browseNote")
-        AgentsLayout.wrap(noteLabel)
-        sitesButton = ScribbleNSButton.make("Sites ›", identifier: "aere.settings.agents.sitesToggle", target: self,
+        sitesButton = ScribbleNSButton.flat("Sites ›", identifier: "aere.settings.agents.sitesToggle", target: self,
                                             action: #selector(sitesPressed))
-        [titleLabel, noteLabel, sitesButton!].forEach(addSubview)
+        setRows([SettingsRowView(rowID: "aere.settings.agents.sitesToggle", label: "Browse with Aere", notes: [noteLabel],
+                                 controls: [sitesButton], tutorial: .agentTab)])
         update(count: nil, shown: false)
     }
 
@@ -55,83 +52,40 @@ final class AgentsBrowseRow: AgentsSectionView {
             sitesButton.title = title
             sitesButton.setAccessibilityLabel(title)
             sitesButton.invalidateIntrinsicContentSize()
-            relayout()
+            sitesButton.settingsHeightChanged()  // Its row makes room for it.
         }
         sitesButton.setAccessibilityValue(shown ? "shown" : "hidden")
     }
-
-    override func height(forWidth width: CGFloat) -> CGFloat { plan(width: width, apply: false) }
-
-    override func layout() {
-        super.layout()
-        _ = plan(width: bounds.width, apply: true)
-    }
-
-    private func plan(width: CGFloat, apply: Bool) -> CGFloat {
-        let button = sitesButton.intrinsicContentSize
-        let buttonWidth = button.width + 6
-        let buttonHeight = max(button.height, 28)
-        let textWidth = max(60, width - buttonWidth - 16)
-        let titleHeight = ceil(titleLabel.fittingSize.height)
-        let noteHeight = AgentsLayout.height(of: noteLabel, width: textWidth)
-        if apply {
-            titleLabel.frame = NSRect(x: 0, y: 0, width: textWidth, height: titleHeight)
-            noteLabel.frame = NSRect(x: 0, y: titleHeight + 2, width: textWidth, height: noteHeight)
-            sitesButton.frame = NSRect(x: width - buttonWidth, y: 0, width: buttonWidth, height: buttonHeight)
-        }
-        return max(titleHeight + 2 + noteHeight, buttonHeight)
-    }
 }
 
-final class AgentsAutoConnectSection: AgentsSectionView {
+final class AgentsAutoConnectSection: AgentsRowsSection {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     private(set) var autoToggle: ScribbleToggle!
-    let autoLabel = ScribbleLabels.body("Connect agents automatically", size: 13, swatch: .ink, weight: .medium)
-    let autoNote = ScribbleLabels.body("Aere connects every coding agent it finds on this Mac, so you never have to press Set it up. "
-                                       + "One you disconnect stays that way until you connect it again.",
-                                       size: 12, swatch: .inkSecondary)
+    let autoNote = SettingsText.note("Aere connects every coding agent it finds on this Mac, so you never have to press Set it up. "
+                                     + "One you disconnect stays that way until you connect it again.")
     /// Called after the switch is turned on (the page asks "Your agents" to connect what it found).
     var onTurnedOn: (() -> Void)?
 
     init() {
         super.init(title: "Connect agents automatically", identifier: "aere.settings.agents.autoConnectSection")
-        showsHeader = false
         autoToggle = ScribbleToggle(identifier: "aere.settings.agents.autoConnect", label: "Connect agents automatically",
                                     target: self, action: #selector(autoToggled))
-        AgentsLayout.wrap(autoNote)
+        autoToggle.look = .onOff
         ScribbleLabels.identify(autoNote, "aere.settings.agents.autoConnectNote")
-        [autoToggle!, autoLabel, autoNote].forEach(addSubview)
+        setRows([SettingsRowView(rowID: "aere.settings.agents.autoConnect", label: "Connect agents automatically", notes: [autoNote],
+                                 controls: [autoToggle])])
         refresh()
     }
 
     override func refresh() {
         autoToggle.isOn = AgentConnectFlow.autoConnect
         let available = AgentServices.shared.connectors != nil
-        for view in [autoToggle!, autoLabel, autoNote] as [NSView] { view.isHidden = !available }
+        for view in [autoToggle!, autoNote] + rows as [NSView] { view.isHidden = !available }
     }
 
     @objc private func autoToggled() {
         AgentConnectFlow.autoConnect = autoToggle.isOn
         if autoToggle.isOn { onTurnedOn?() }
-    }
-
-    override func height(forWidth width: CGFloat) -> CGFloat { plan(width: width, apply: false) }
-
-    override func layout() {
-        super.layout()
-        _ = plan(width: bounds.width, apply: true)
-    }
-
-    private func plan(width: CGFloat, apply: Bool) -> CGFloat {
-        guard !autoToggle.isHidden else { return 0 }
-        let labelHeight = ceil(autoLabel.fittingSize.height)
-        if apply {
-            autoToggle.frame = NSRect(x: -3, y: 0, width: 24, height: 24)
-            autoLabel.frame = NSRect(x: 28, y: (24 - labelHeight) / 2, width: width - 28, height: labelHeight)
-        }
-        let noteHeight = AgentsLayout.height(of: autoNote, width: width - 28)
-        if apply { autoNote.frame = NSRect(x: 28, y: 28, width: width - 28, height: noteHeight) }
-        return 28 + noteHeight
     }
 }

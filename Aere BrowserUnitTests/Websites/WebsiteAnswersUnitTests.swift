@@ -1,7 +1,7 @@
 @testable import Aere_Browser
 import XCTest
 
-/// Settings ▸ Websites: one list out of the five places that remember something about a site, and removing, Undo and Forget
+/// Settings ▸ Websites & Extensions ▸ All websites: one list out of the five places that remember something about a site, and removing, Undo and Forget
 /// This Site on each of them. The real `Workspace`, database and answer stores.
 final class WebsiteAnswersUnitTests: WindowTabsTestCase {
     private var privacy: PrivacySiteSettings!

@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (Gap round 2026-12-10) Spotlight: pinned tabs, Favorites and Note titles (and, when asked, open Today tabs) of every
-//  persistent profile are put in the system index, so ⌘Space finds them. OFF by default (Settings ▸ Privacy,
+//  persistent profile are put in the system index, so ⌘Space finds them. OFF by default (Settings ▸ General,
 //  `aere.spotlight.enabled`; open tabs `aere.spotlight.includeOpenTabs`, also off). Switching it off deletes everything
 //  this app indexed; deleting a profile deletes its domain; an incognito window is never indexed (it is another
 //  Workspace, which the indexer never sees). Only titles, addresses and the Space's name are indexed: never a note's
@@ -345,7 +345,7 @@ extension AereSettings {
     static let spotlightEnabledKey = "aere.spotlight.enabled"
     static let spotlightIncludesOpenTabsKey = "aere.spotlight.includeOpenTabs"
 
-    /// Settings ▸ Privacy "Show pinned tabs, Favorites and Notes in Spotlight". Off by default.
+    /// Settings ▸ General "Show pinned tabs, Favorites and Notes in Spotlight". Off by default.
     var spotlightEnabled: Bool { defaults.bool(forKey: Self.spotlightEnabledKey) }
 
     func setSpotlightEnabled(_ on: Bool) {

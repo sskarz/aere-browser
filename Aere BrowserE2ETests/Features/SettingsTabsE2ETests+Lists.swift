@@ -3,7 +3,7 @@
 //  Aere BrowserE2ETests
 //
 //  (Managing things) The lists behind Settings: every one has a button there, and every row has the right-click menu, the
-//  keys and Undo. Settings ▸ Websites in the real Settings window.
+//  keys and Undo. Settings ▸ All Websites in the real Settings window.
 //
 
 import AppKit
@@ -48,10 +48,10 @@ extension SettingsTabsE2ETests {
     func testEveryListHasAButtonInSettingsThatOpensIt() async throws {
         let browser = try browser, window = try XCTUnwrap(browser.window)
         let buttons = [("general", "profilesButton", "aere.profilesManagerSheet"), ("general", "restoreBackupButton", "aere.backupRestoreCard"),
-                       ("browsing", "manageExtensionsButton", "aere.extensionsManager"), ("browsing", "manageWebAppsButton", "aere.webAppsCard"),
-                       ("browsing", "flightPathsButton", "aere.atcRulesCard"), ("browsing", "alwaysTranslateButton", "aere.alwaysTranslateCard"),
-                       ("privacy", "passwordsButton", "aere.passwordsCard"), ("privacy", "neverSavedButton", "aere.passwordsCard"),
-                       ("privacy", "addressesButton", "aere.addressesCard"), ("privacy", "filterListsButton", "aere.contentBlockingCard")]
+                       ("websites", "manageExtensionsButton", "aere.extensionsManager"), ("websites", "manageWebAppsButton", "aere.webAppsCard"),
+                       ("tabs", "flightPathsButton", "aere.atcRulesCard"), ("websites", "alwaysTranslateButton", "aere.alwaysTranslateCard"),
+                       ("passwords", "passwordsButton", "aere.passwordsCard"), ("passwords", "neverSavedButton", "aere.passwordsCard"),
+                       ("passwords", "addressesButton", "aere.addressesCard"), ("privacy", "filterListsButton", "aere.contentBlockingCard")]
         for (tab, button, card) in buttons {
             let (settingsWindow, _) = try settings(tab)
             let view = try XCTUnwrap(driver.findView(identifier: "aere.settings.\(button)", in: settingsWindow) as? NSButton, button)
@@ -127,7 +127,7 @@ extension SettingsTabsE2ETests {
         // Always-translated languages.
         AereSettings.shared.setAlwaysTranslate("fr", true)
         AereSettings.shared.setAlwaysTranslate("de", true)
-        let (settingsWindow, _) = try settings("browsing")
+        let (settingsWindow, _) = try settings("websites")
         XCTAssertTrue(driver.pressElement(identifier: "aere.settings.alwaysTranslateButton", in: settingsWindow))
         try pick("aere.alwaysTranslate.fr", in: window)
         saveSnapshot(window: window, "manage-languages")
@@ -162,7 +162,7 @@ extension SettingsTabsE2ETests {
 
     func testKeywordsAndShortcutsHaveTheKeysAndUndo() async throws {
         let searches = AereSettings.shared.siteSearch, bindings = AereSettings.shared.shortcuts
-        var (window, tabs) = try settings("siteSearch")
+        var (window, tabs) = try settings("search")
         defer { window.orderOut(nil) }
         let before = searches.engines, first = try XCTUnwrap(before.first)
         try pick("aere.siteSearchEditor.row.\(first.keyword)", in: window)
@@ -195,7 +195,7 @@ extension SettingsTabsE2ETests {
         XCTAssertFalse(bindings.isCustomised(shortcut))
     }
 
-    /// Settings ▸ Websites: found by search, opened, changed, removed with Undo, its data deleted, forgotten.
+    /// Settings ▸ Websites & Extensions ▸ All websites: found by search, opened, changed, removed with Undo, its data deleted, forgotten.
     func testWebsitesPageListsChangesRemovesAndForgets() async throws {
         let browser = try browser, workspace = browser.workspace
         let tab = try await openTabAndWait(fixtureURL("/page-a"))
@@ -207,7 +207,7 @@ extension SettingsTabsE2ETests {
         answers.set("off", for: .blocking, origin: "https://other.org")
         let countBefore = answers.all.count
 
-        let (window, tabs) = try settings("websites")
+        let (window, tabs) = try settings("websiteList")
         defer { window.orderOut(nil) }
         let page = try XCTUnwrap(tabs.currentPage as? WebsitesSettingsView)
         let host = try XCTUnwrap(fixtureURL("/page-a").host())

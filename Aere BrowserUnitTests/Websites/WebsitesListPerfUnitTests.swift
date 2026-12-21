@@ -2,7 +2,7 @@
 import Foundation
 import XCTest
 
-/// (Perf, n6) Settings ▸ Websites with thousands of origins: listing them (`WebsiteEntry.list`), each website's summary
+/// (Perf, n6) Settings ▸ Websites & Extensions ▸ All websites with thousands of origins: listing them (`WebsiteEntry.list`), each website's summary
 /// (its row), and the search field, which filters every website on each keystroke (`WebsiteEntry.matches`). Checks the
 /// list, the summaries and every search's result against main's code (copied below), then times them and prints
 /// `PERF-WEBSITES` lines. Uses only APIs main has too, so the same file times main and a branch (/tmp/n6/perf.md).

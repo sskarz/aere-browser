@@ -34,9 +34,9 @@ extension AgentSettingsE2ETests {
             XCTAssertEqual((driver.findView(identifier: "aere.settings.agents.keys", in: window) as? AgentKeysSectionView)?.headerLabel.stringValue,
                            "Your own keys")
             XCTAssertEqual(agentText("aere.settings.agents.permissions", in: window), "What agents can do")
-            XCTAssertEqual((driver.findView(identifier: "aere.settings.agents.moreToggle", in: window) as? NSButton)?.title, "▸ More")
+            XCTAssertEqual((driver.findView(identifier: "aere.settings.agents.moreToggle", in: window) as? NSButton)?.title, "Show")
             // Inside "What agents can do": Browse with Aere first, then the switches.
-            let order = ["permissions", "browse", "profile", "pane", "monitor"].map { "aere.settings.agents.\($0)" }
+            let order = ["permissions", "browse", "monitor", "profile", "pane"].map { "aere.settings.agents.\($0)" }
             lastY = -1
             for id in order {
                 let view = try XCTUnwrap(driver.findView(identifier: id, in: window), id)
@@ -53,7 +53,7 @@ extension AgentSettingsE2ETests {
         await scenario("More is folded by default and its sections are out of the view tree") {
             XCTAssertEqual(agentValue("aere.settings.agents.moreToggle", in: window), "hidden")
             for section in [page.autoConnect, page.activeSessions, page.audit, page.allowedClients, page.runLimit] as [NSView] {
-                XCTAssertNil(section.superview, "\(section.identifier?.rawValue ?? "?") is out of the tree while folded")
+                XCTAssertNil(section.window, "\(section.identifier?.rawValue ?? "?") is out of the tree while folded")
             }
             // "Browse with Aere": its button unfolds the sites list (no sites yet: "0 sites ›").
             let sitesButton = self.driver.findView(identifier: "aere.settings.agents.sitesToggle", in: window) as? NSButton
@@ -88,13 +88,12 @@ extension AgentSettingsE2ETests {
         await scenario("unfolding More shows its five parts, and the choice is remembered across a relaunch") {
             XCTAssertTrue(driver.pressElement(identifier: "aere.settings.agents.moreToggle", in: window))
             XCTAssertEqual(agentValue("aere.settings.agents.moreToggle", in: window), "shown")
-            XCTAssertEqual((driver.findView(identifier: "aere.settings.agents.moreToggle", in: window) as? NSButton)?.title, "▾ More")
+            XCTAssertEqual((driver.findView(identifier: "aere.settings.agents.moreToggle", in: window) as? NSButton)?.title, "Hide")
             for id in ["autoConnect", "activeSessions", "audit", "allowedClients", "runLimit"] {
                 XCTAssertNotNil(driver.findView(identifier: "aere.settings.agents.\(id)", in: window), id)
             }
             XCTAssertTrue(AereSettings.shared.defaults.bool(forKey: AgentsSettingsPageView.showAdvancedKey))
             closeUIWindows()
-            AgentsSettingsPageView.resetMeasuredHeight()
             relaunchSession(storageID: storage, arguments: ["-AppleInterfaceStyle", "Light"])
             AereSettings.shared.setAgentsEnabled(true)
             let (again, _) = openAgentsSettingsAsIs(dark: true)
@@ -135,7 +134,7 @@ extension AgentSettingsE2ETests {
     /// Opens Settings ▸ AI Agents without touching the remembered fold (the usual helper sets it).
     private func openAgentsSettingsAsIs(dark: Bool = false) -> (NSWindow, AereSettingsTabsView) {
         AereSettings.shared.setSelectedSettingsTab("agents")
-        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.size(for: "agents")))
+        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.defaultSize))
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none

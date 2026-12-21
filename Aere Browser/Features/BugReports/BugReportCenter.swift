@@ -10,9 +10,9 @@
 //  - Something failed while Aere kept running: AppKit catches the exception and calls `-[NSApplication reportException:]`;
 //    `ExceptionReporting` hears it and a toast offers "Report Bug". Each kind of failure is offered once per launch, three at
 //    most.
-//  - Help ▸ Report a Bug…, the Command Bar ("report a bug") and Settings ▸ General: the person's own report.
+//  - Help ▸ Report a Bug…, the Command Bar ("report a bug") and Settings ▸ About & Updates: the person's own report.
 //
-//  Nothing is ever sent without the person pressing Send. Settings ▸ General ▸ "Offer to report problems" turns the offers
+//  Nothing is ever sent without the person pressing Send. Settings ▸ About & Updates ▸ "Offer to report problems" turns the offers
 //  (not Help ▸ Report a Bug…) off. Under tests nothing starts by itself; tests call the entry points.
 //
 
@@ -335,7 +335,7 @@ extension SystemServices {
         BugReportCenter.shared.sessionWillClose()
     }
 
-    /// Help ▸ Report a Bug…, Settings ▸ General ▸ Report a Bug….
+    /// Help ▸ Report a Bug…, Settings ▸ About & Updates ▸ Report a Bug….
     static func reportBug() {
         AereAppController.shared.showFromSettings { BugReportCenter.shared.presentManual(in: $0) }
     }

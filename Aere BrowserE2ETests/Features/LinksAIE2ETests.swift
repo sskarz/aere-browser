@@ -486,7 +486,7 @@ final class LinksAIE2ETests: AereE2ETestCase {
         _ = hiStart()
         try await seed(sample)
         AereSettings.shared.setSelectedSettingsTab("ai")
-        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.size(for: "ai")))
+        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.defaultSize))
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none

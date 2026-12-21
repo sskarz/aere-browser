@@ -190,7 +190,7 @@ extension ShortcutsE2ETests {
         XCTAssertEqual(MacSystemShortcuts.parse([:]), [:], "No entries: macOS's default, off")
 
         MacSystemShortcuts.desktopSwitchOverride = [KeyCombo("1", .control): 1, KeyCombo("2", .control): 2]
-        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.size))
+        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.defaultSize))
         let settingsWindow = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         settingsWindow.isReleasedWhenClosed = false
         settingsWindow.animationBehavior = .none

@@ -740,7 +740,7 @@ final class OnboardingE2ETests: AereE2ETestCase {
         pane.layoutSubtreeIfNeeded()
         try choose("aere.settings.searchEngine.kagi", inPicker: "aere.settings.searchEngine", in: settingsWindow)
         XCTAssertEqual(AereSettings.shared.searchEngine, .kagi)
-        XCTAssertEqual(pane.searchPicker.button.accessibilityValue() as? String, "kagi")
+        XCTAssertEqual(pane.searchPicker.button.accessibilityValue() as? String, SearchEngine.kagi.displayName)
         let workspace = try XCTUnwrap(AereAppController.shared.workspace)
         press("aere.settings.contentBlockingToggle", in: settingsWindow)
         XCTAssertFalse(workspace.contentBlocking.isEnabled(inSpace: browser.currentSpaceID))

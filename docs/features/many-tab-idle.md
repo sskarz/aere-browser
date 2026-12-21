@@ -100,7 +100,7 @@ opens right where you left off). Benchmark report 2026-12-18: with 30 idle real-
 (Ardia 18 s) and woke 307 times/s (Chromium browsers 197–260). Owner (2026-12-18): address it, keep the memory lead,
 don't break audio / video / PiP or tabs people expect alive.
 
-**Settings ▸ Browsing ▸ "Put unused tabs to sleep"** (`TabSleepSetting.swift`, `aere.settings.tabSleep`, key
+**Settings ▸ Tabs & Spaces ▸ "Put unused tabs to sleep"** (`TabSleepSetting.swift`, `aere.settings.tabSleep`, key
 `aere.tabs.sleepPace`), one choice for all three rules:
 
 | Choice | Budget | Glance (hidden after < 15 s shown) | Idle sweep |

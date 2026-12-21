@@ -16,7 +16,7 @@
 //  Workspace refuses (`Workspace.sleepBackgroundTab` / `awakeReason`: prompts, save banners, sound / PiP, camera / mic,
 //  a running page download, typed form text, a load younger than a minute, a site allowed to send notifications).
 //  Video playing without sound in a hidden tab (a muted autoplay preview) no longer keeps it awake (Dog-ear, 2026-12-18).
-//  Peek and Little Arc tabs have no sidebar item and are never looked at. Settings ▸ Browsing ▸ "Put unused tabs to
+//  Peek and Little Arc tabs have no sidebar item and are never looked at. Settings ▸ Tabs & Spaces ▸ "Put unused tabs to
 //  sleep" picks the budget and glance time (`TabSleepSetting.swift`).
 //
 //  Nothing polls. The budget is checked `delay` seconds after a tab stops being shown or a background tab finishes

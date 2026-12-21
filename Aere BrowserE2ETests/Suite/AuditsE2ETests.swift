@@ -78,7 +78,7 @@ final class AuditsE2ETests: AereE2ETestCase {
 
     /// The Settings pane in its own window, as the Settings scene shows it.
     func openSettings(dark: Bool = false) -> (NSWindow, AereSettingsPaneView) {
-        let pane = AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: 480, height: AereSettingsPaneView.height))
+        let pane = AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: AereSettingsPaneView.height))
         let window = NSWindow(contentRect: pane.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
@@ -166,7 +166,7 @@ final class AuditsE2ETests: AereE2ETestCase {
             try choose("aere.settings.searchEngine.\(engine.rawValue)", inPicker: "aere.settings.searchEngine",
                        in: settingsWindow)
             XCTAssertEqual(AereSettings.shared.searchEngine, engine)
-            XCTAssertEqual(pane.searchPicker.button.accessibilityValue() as? String, engine.rawValue)
+            XCTAssertEqual(pane.searchPicker.button.accessibilityValue() as? String, engine.displayName)
             XCTAssertTrue(pane.searchPicker.title.hasPrefix(engine.displayName), "The picker shows \(engine.displayName)")
             let suggestion = try XCTUnwrap(searchSuggestion(for: "macOS tips", in: browser, window: window),
                                            "A search row for \(engine)")
@@ -438,7 +438,8 @@ final class AuditsE2ETests: AereE2ETestCase {
         XCTAssertEqual(app.defaultBrowserRequestCount, 1, "Counted, not sent to macOS, under tests")
         XCTAssertTrue(note.stringValue.hasPrefix("Asked macOS"), "The note says what happened: \(note.stringValue)")
         settingsWindow.contentView?.layoutSubtreeIfNeeded()
-        XCTAssertGreaterThanOrEqual(note.frame.width, note.fittingSize.width - 1, "The longer note fits")
+        let needed = try XCTUnwrap(note.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: note.frame.width, height: 10_000)).height
+        XCTAssertGreaterThanOrEqual(note.frame.height, needed - 1, "The longer note fits: every line of it shows")
 
         press("aere.settings.importButton", in: settingsWindow)
         var controller = try XCTUnwrap(onboarding, "Import opens onboarding")

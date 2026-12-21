@@ -37,7 +37,7 @@ import WebKit
 extension AereSettings {
     static let readingListRemoveAfterReadingKey = "aere.readingList.removeAfterReading"
 
-    /// Settings ▸ Browsing "Remove Reading List items after reading" (default off).
+    /// Settings ▸ Tabs & Spaces "Remove Reading List items after reading" (default off).
     var readingListRemovesAfterReading: Bool {
         defaults.object(forKey: Self.readingListRemoveAfterReadingKey) as? Bool ?? false
     }

@@ -16,6 +16,7 @@ nonisolated extension ManagedItems {
     ]
 
     static let notManagedRows: [NotManaged] = [
+        .init(source: .row("SettingsRowView"), reason: "A line of Settings: a setting with its switch, menu or button."),
         .init(source: .row("AgentPaneRowView"), reason: "A part of a chat’s transcript. It goes with the chat."),
         .init(source: .row("AgentPaneUserRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
         .init(source: .row("AgentPaneAgentRow"), reason: "A part of a chat’s transcript. It goes with the chat."),

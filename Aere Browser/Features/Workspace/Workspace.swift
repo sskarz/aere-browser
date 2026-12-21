@@ -343,10 +343,10 @@ final class Workspace {
     let engine: TabEngine
     let isIncognito: Bool
     /// Idle time before the idle sweep puts a background tab to sleep (0 = never). The launch's value until the app
-    /// applies Settings ▸ Browsing ▸ "Put unused tabs to sleep" (`setHibernationThreshold`, `TabSleepSetting.swift`).
+    /// applies Settings ▸ Tabs & Spaces ▸ "Put unused tabs to sleep" (`setHibernationThreshold`, `TabSleepSetting.swift`).
     private(set) var hibernationThreshold: TimeInterval
     /// Idle time before a Today item is archived (0 = never). The launch's value (12 h, `--archive-threshold-seconds`)
-    /// until the app applies Settings ▸ Browsing ▸ "Archive Today tabs after" (`setArchiveClock`).
+    /// until the app applies Settings ▸ Tabs & Spaces ▸ "Archive Today tabs after" (`setArchiveClock`).
     private(set) var archiveThreshold: TimeInterval
     /// (2026-12-13) When the archive time was last shortened: items last used before it count from it instead (no mass
     /// archive when the time is shortened; `TodayArchiveSetting.swift`).
@@ -960,7 +960,7 @@ final class Workspace {
         siteSettings[SiteKey(profileID: profileID, origin: origin)] ?? SiteSettingsRecord(profileID: profileID, origin: origin)
     }
 
-    /// Every origin of the profile with a zoom, a permission answer or ad blocking off (Settings ▸ Websites).
+    /// Every origin of the profile with a zoom, a permission answer or ad blocking off (Settings ▸ Websites & Extensions ▸ All websites).
     func allSiteSettings(profileID: UUID) -> [SiteSettingsRecord] { siteSettings.values.filter { $0.profileID == profileID } }
 
     /// Undo of a removed notifications answer: it keeps the day it was given.
@@ -2755,7 +2755,7 @@ final class Workspace {
         hibernationTimer = schedule(every: interval) { $0.hibernationSweep() }
     }
 
-    /// (Dog-ear) Settings ▸ Browsing ▸ "Put unused tabs to sleep" changed the idle time (0 = never). Applies from the
+    /// (Dog-ear) Settings ▸ Tabs & Spaces ▸ "Put unused tabs to sleep" changed the idle time (0 = never). Applies from the
     /// next sweep; a tab's idle clock is its last use, so a shorter time can put several old tabs to sleep at once
     /// (each still asked whether it is busy).
     func setHibernationThreshold(_ threshold: TimeInterval) {
@@ -2959,7 +2959,7 @@ final class Workspace {
         }
     }
 
-    /// (2026-12-13) Settings ▸ Browsing ▸ "Archive Today tabs after": the threshold (0 = never) and the moment it was
+    /// (2026-12-13) Settings ▸ Tabs & Spaces ▸ "Archive Today tabs after": the threshold (0 = never) and the moment it was
     /// last shortened. Applies from the next sweep. Never for a private workspace (it never archives).
     func setArchiveClock(threshold: TimeInterval, clockStart: Date?) {
         guard !isIncognito, threshold.isFinite, threshold >= 0 else { return }

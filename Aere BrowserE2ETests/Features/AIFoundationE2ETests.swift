@@ -26,7 +26,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
 
     func openSettings(tab: String = "ai") -> (NSWindow, AereSettingsTabsView) {
         AereSettings.shared.setSelectedSettingsTab(tab)
-        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.size(for: tab)))
+        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.defaultSize))
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
@@ -103,11 +103,15 @@ final class AIFoundationE2ETests: AereE2ETestCase {
             lowView.layoutSubtreeIfNeeded()
             let page = try XCTUnwrap(driver.findView(identifier: "aere.settings.page.ai", in: lowWindow) as? AISettingsPageView)
             page.refresh()
-            let groups = page.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.filter { $0.hasPrefix("Automatically") }
+            let groups = page.groups.map(\.heading).filter { $0.hasPrefix("Automatically") }
             XCTAssertEqual(groups, ["Automatically · only when plugged in or above 50 % battery · paused now: battery at 30 %"])
             XCTAssertEqual(AISettingsPageView.pausedReason(nil), nil)
-            // Every tab fits the sidebar, which fits the window's shortest height.
-            XCTAssertLessThanOrEqual(AereSettingsTabsView.sidebarHeight, AereSettingsTabsView.minimumContentHeight)
+            // Every section fits the sidebar at the window's shortest height.
+            lowWindow.setContentSize(AereSettingsTabsView.minimumSize)
+            lowView.layoutSubtreeIfNeeded()
+            for button in lowView.tabButtons {
+                XCTAssertTrue(lowView.bounds.contains(lowView.convert(button.bounds, from: button)), "\(button.tabTitle) fits the sidebar")
+            }
         }
         // The test host's executable never contains the server-side model's name (the ai-guard script checks the
         // sources; this checks what was built).
@@ -195,6 +199,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
                 XCTAssertEqual((driver.findView(identifier: "aere.settings.ai.status", in: window) as? NSTextField)?.stringValue, text)
                 let button = driver.findView(identifier: "aere.settings.ai.openSystemSettings", in: window)
                 XCTAssertEqual(button != nil && !(button!.isHidden), showsButton, code)
+                if showsButton { XCTAssertEqual(button?.frame.size, button?.intrinsicContentSize, "It has its place in the row") }
                 // A request fails with the same reason, and the notice names it.
                 if case .unavailable(let reason) = availability {
                     XCTAssertEqual(ai.refusal(for: .summarise, isIncognito: false), .unavailable(reason))

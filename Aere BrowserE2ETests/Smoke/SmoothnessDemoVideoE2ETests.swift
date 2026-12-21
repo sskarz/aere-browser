@@ -501,7 +501,7 @@ final class SmoothnessDemoVideoE2ETests: AereE2ETestCase {
         let view = controller.tabsView
         view.select("general", animated: false)
         try await Task.sleep(for: .milliseconds(200))
-        let hops = [("general", "privacy"), ("privacy", "appearance"), ("appearance", "browsing")]
+        let hops = [("general", "privacy"), ("privacy", "appearance"), ("appearance", "tabs")]
         for (slow, label) in Self.speeds {
             for (from, to) in hops {
                 let titles = Dictionary(uniqueKeysWithValues: AereSettingsTabsView.pages.map { ($0.id, $0.title) })

@@ -40,7 +40,7 @@ struct AereLaunchOptions: Sendable {
     /// `--glance-hibernate-seconds=N`, `--glance-visible-seconds=N`, `--background-tab-delay-seconds=N`. On in the real app,
     /// off under the XCTest host unless a flag is passed. The flags count in the Dev build only.
     let backgroundTabs: BackgroundTabBudget.Configuration
-    /// (Dog-ear) `--hibernation-threshold-seconds` was passed: it wins over Settings ▸ Browsing ▸ "Put unused tabs to sleep".
+    /// (Dog-ear) `--hibernation-threshold-seconds` was passed: it wins over Settings ▸ Tabs & Spaces ▸ "Put unused tabs to sleep".
     let hasHibernationFlag: Bool
     /// (Dog-ear) Which background-tab flags were passed: each wins over the Settings choice for its own rule.
     let backgroundTabFlags: BackgroundTabBudget.Configuration.Flags
@@ -372,8 +372,8 @@ final class AereAppController {
                                                                   queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.engine.refreshRatePreferenceDidChange()
-                self?.applyTodayArchiveSetting()  // (2026-12-13) Settings ▸ Browsing ▸ Archive Today tabs after
-                self?.applyTabSleepSetting()  // (Dog-ear) Settings ▸ Browsing ▸ Put unused tabs to sleep
+                self?.applyTodayArchiveSetting()  // (2026-12-13) Settings ▸ Tabs & Spaces ▸ Archive Today tabs after
+                self?.applyTabSleepSetting()  // (Dog-ear) Settings ▸ Tabs & Spaces ▸ Put unused tabs to sleep
             }
         }
     }
@@ -386,7 +386,7 @@ final class AereAppController {
                                   clockStart: settings.todayArchiveClockStart)
     }
 
-    /// (Dog-ear) Applies Settings ▸ Browsing ▸ "Put unused tabs to sleep" (`TabSleepSetting.swift`) to the background-tab
+    /// (Dog-ear) Applies Settings ▸ Tabs & Spaces ▸ "Put unused tabs to sleep" (`TabSleepSetting.swift`) to the background-tab
     /// rules and to every open workspace's idle sweep. Launch flags win over the choice for the rules they name.
     func applyTabSleepSetting() {
         let pace = AereSettings.shared.storedTabSleepPace
@@ -708,7 +708,7 @@ final class AereAppController {
         }
     }
 
-    /// (2026-12-09) Settings ▸ Browsing "Manage Extensions…": the Extensions card (turn on / off, remove) in the front
+    /// (2026-12-09) Settings ▸ Websites & Extensions ▸ Extensions ▸ Manage…: the Extensions card (turn on / off, remove) in the front
     /// non-private browser window, opening one if there is none. Returns the window that shows it.
     @discardableResult
     func showExtensionsManager() -> BrowserWindowController? { showFromSettings { $0.showExtensions() } }

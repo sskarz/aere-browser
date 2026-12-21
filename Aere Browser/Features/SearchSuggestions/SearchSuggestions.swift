@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (Apps 2026-12-10) Search suggestions as you type in the Command Bar (Safari / Chrome). ON by default since 2026-12-12
-//  (Sanskar: like Zen / Firefox); onboarding and Settings ▸ Privacy turn them off.
+//  (Sanskar: like Zen / Firefox); onboarding and Settings ▸ Search turn them off.
 //
 //  • What is sent: only the text typed in the Command Bar, to the chosen search engine's documented OpenSearch
 //    suggestion address (`SearchEngine.suggestionTemplate`), and only when `SearchSuggestionPolicy` says the text is
@@ -25,7 +25,7 @@ import Foundation
 extension AereSettings {
     static let searchSuggestionsKey = "aere.searchSuggestions.enabled"
 
-    /// "Show search suggestions as you type" (Settings ▸ Privacy). On unless the user turns it off (2026-12-12).
+    /// "Show search suggestions as you type" (Settings ▸ Search). On unless the user turns it off (2026-12-12).
     var searchSuggestionsEnabled: Bool { defaults.object(forKey: Self.searchSuggestionsKey) as? Bool ?? true }
 
     func setSearchSuggestionsEnabled(_ on: Bool) {
