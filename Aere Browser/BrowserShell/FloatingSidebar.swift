@@ -153,6 +153,27 @@ final class FloatingSidebarShadowView: ScribbleDrawnView {
     }
 }
 
+/// (2026-12-18) The floating sidebar's ink outline, above the sidebar and a Space slide's preview (below the header):
+/// rows and the next Space's look sliding across the card's edge go under it, not over it.
+final class FloatingSidebarOutlineView: ScribbleDrawnView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.floatingSidebarOutline")
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        SidebarView.strokeFloatingOutline(ctx, in: bounds, dark: AereTheme.Swatch.isDark(effectiveAppearance))
+    }
+}
+
 extension BrowserRootView {
     // (M13a) Real-app pointer tracking for the collapsed sidebar: a tracking area over the whole window that works while
     // the app is inactive. Not under the test host, where only synthesized events may move the sidebar.

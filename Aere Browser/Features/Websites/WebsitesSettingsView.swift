@@ -2,7 +2,7 @@
 //  WebsitesSettingsView.swift
 //  Aere Browser
 //
-//  (Managing things, docs/design/managing-things.md) Settings ▸ Websites (`aere.websites`): every website Aere remembers
+//  (Managing things, docs/design/managing-things.md) Settings ▸ Websites & Extensions ▸ All websites (`aere.websites`): every website Aere remembers
 //  something about in one profile, with a search field (`aere.websites.search`) and, with more than one, the profile
 //  (`aere.websites.profile`). A row (`aere.websites.site.<site>`) says what is remembered; Show, Return or a double-click
 //  opens it:
@@ -32,8 +32,8 @@ final class WebsiteRowView: KeyedItemView {
     init(_ entry: WebsiteEntry) {
         self.entry = entry
         let summary = entry.summary  // (Perf, n6) made once, not three times
-        nameLabel = ScribbleLabels.body(entry.site, size: 13.5, swatch: .ink, weight: .semibold)
-        summaryLabel = ScribbleLabels.body(summary, size: 11.5)
+        nameLabel = ScribbleLabels.body(entry.site, size: 13, swatch: .ink, weight: .medium)
+        summaryLabel = ScribbleLabels.body(summary, size: 12, swatch: .settingsInkSecondary)
         showButton = .make("Show", identifier: "aere.websites.show.\(entry.site)", target: nil, action: nil)
         super.init(itemID: entry.site)
         ScribbleLabels.identify(self, "aere.websites.site.\(entry.site)", label: entry.site)
@@ -42,6 +42,7 @@ final class WebsiteRowView: KeyedItemView {
         setAccessibilityValue(summary)
         toolTip = summary
         showButton.setAccessibilityLabel("Show \(entry.site)")
+        showButton.look = .flat
         showButton.target = self
         showButton.action = #selector(showClicked)
         for label in [nameLabel, summaryLabel] { label.lineBreakMode = .byTruncatingTail }
@@ -55,7 +56,7 @@ final class WebsiteRowView: KeyedItemView {
     override func layout() {
         super.layout()
         let width = showButton.intrinsicContentSize.width
-        showButton.frame = NSRect(x: bounds.width - 6 - width, y: (bounds.height - 34) / 2, width: width, height: 34)
+        showButton.frame = NSRect(x: bounds.width - 6 - width, y: (bounds.height - ScribbleNSButton.flatHeight) / 2, width: width, height: ScribbleNSButton.flatHeight)
         let textWidth = max(0, showButton.frame.minX - 18)
         nameLabel.frame = NSRect(x: 8, y: 5, width: textWidth, height: 19)
         summaryLabel.frame = NSRect(x: 8, y: 25, width: textWidth, height: 16)
@@ -78,10 +79,12 @@ final class WebsiteAnswerRowView: KeyedItemView {
         self.site = site
         let place = answer.map { $0.origin.hasPrefix("http://") ? $0.origin : $0.shownHost }
         label = ScribbleLabels.body(answer?.kind.label ?? "Cookies and website data", size: 13, swatch: .ink, weight: .medium)
-        detailLabel = ScribbleLabels.body(place.map { $0 == site ? "" : $0 } ?? "What keeps you signed in, and files the site saved", size: 11)
+        detailLabel = ScribbleLabels.body(place.map { $0 == site ? "" : $0 } ?? "What keeps you signed in, and files the site saved", size: 12, swatch: .settingsInkSecondary)
         let name = answer.map { "answer.\($0.kind.rawValue).\($0.shownHost)" } ?? "data"
         if answer == nil {
-            removeButton = ScribbleNSButton.make("Delete…", identifier: "aere.websites.data.delete", target: nil, action: nil)
+            let button = ScribbleNSButton.make("Delete…", identifier: "aere.websites.data.delete", target: nil, action: nil)
+            button.look = .flat
+            removeButton = button
         } else {
             let button = ScribbleIconButton(glyph: .close, identifier: "aere.websites.\(name).remove", label: "Remove This Answer")
             button.removesAtOnce = true
@@ -97,6 +100,7 @@ final class WebsiteAnswerRowView: KeyedItemView {
         [label, detailLabel, removeButton].forEach(addSubview)
         if let answer {
             let picker = ScribbleMenuButton(identifier: "aere.websites.\(name).value", title: "\(answer.title)  ▾")
+            picker.usePopUpLook()
             picker.button.setAccessibilityLabel(answer.kind.label)
             picker.button.setAccessibilityValue(answer.title)
             picker.menuProvider = choices
@@ -112,13 +116,14 @@ final class WebsiteAnswerRowView: KeyedItemView {
 
     override func layout() {
         super.layout()
+        let height = ScribbleNSButton.flatHeight
         let size = removeButton is ScribbleIconButton ? NSSize(width: 28, height: 28)
-            : NSSize(width: removeButton.intrinsicContentSize.width, height: 34)
+            : NSSize(width: removeButton.intrinsicContentSize.width, height: height)
         removeButton.frame = NSRect(x: bounds.width - 6 - size.width, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
         var right = removeButton.frame.minX - 8
         if let valuePicker {
             let width = valuePicker.intrinsicContentSize.width
-            valuePicker.frame = NSRect(x: right - width, y: (bounds.height - 34) / 2, width: width, height: 34)
+            valuePicker.frame = NSRect(x: right - width, y: (bounds.height - height) / 2, width: width, height: height)
             right = valuePicker.frame.minX - 8
         }
         let width = max(0, right - 8)
@@ -129,14 +134,15 @@ final class WebsiteAnswerRowView: KeyedItemView {
 }
 
 final class WebsitesSettingsView: ScribbleDrawnView, AereSettingsPage, NSTextFieldDelegate {
-    private let titleLabel = ScribbleLabels.title("Websites", size: 22)
-    private let hintLabel = ScribbleLabels.body("What Aere remembers about each website: the answers you gave it and the data it keeps.", size: 12)
+    /// The open website (the list is under the window's own title).
+    private let titleLabel = ScribbleLabels.title("Websites", size: 18)
+    private let hintLabel = ScribbleLabels.body("What Aere remembers about each website: the answers you gave it and the data it keeps.", size: 12, swatch: .settingsInkSecondary)
     private let profilePicker = ScribbleMenuButton(identifier: "aere.websites.profile", title: "")
     let searchBox = ScribbleFieldBox(identifier: "aere.websites.search", placeholder: "Search by site, or by what it may do")
     private let siteScroll = NSScrollView()
     private let siteList = SettingsListDocumentView()
     private let siteKeys = KeyedItemList(markIdentifier: "aere.websites.focusMark")
-    private let noteLabel = ScribbleLabels.body("", size: 12)
+    private let noteLabel = ScribbleLabels.body("", size: 12, swatch: .settingsInkSecondary)
     private(set) var siteRows: [WebsiteRowView] = []
 
     private var backButton: ScribbleNSButton!
@@ -169,6 +175,9 @@ final class WebsitesSettingsView: ScribbleDrawnView, AereSettingsPage, NSTextFie
         hintLabel.lineBreakMode = .byTruncatingTail
         backButton = .make("‹ All Websites", identifier: "aere.websites.back", target: self, action: #selector(backClicked))
         forgetButton = .make("Forget This Site…", identifier: "aere.websites.forget", target: self, action: #selector(forgetClicked))
+        [backButton, forgetButton].forEach { $0.look = .flat }
+        profilePicker.usePopUpLook()
+        profilePicker.button.setAccessibilityLabel("Profile")
         searchBox.field.delegate = self
         profilePicker.menuProvider = { [weak self] in self?.profileMenu() ?? NSMenu() }
         for (scroll, list, name) in [(siteScroll, siteList, "aere.websites.list"), (answerScroll, answerList, "aere.websites.answers")] {
@@ -405,6 +414,7 @@ final class WebsitesSettingsView: ScribbleDrawnView, AereSettingsPage, NSTextFie
     private func showPart() {
         let isOpen = openSite != nil
         if !isOpen { titleLabel.stringValue = "Websites" }
+        titleLabel.isHidden = !isOpen
         [hintLabel, searchBox, siteScroll].forEach { $0.isHidden = isOpen }
         [backButton, answerScroll, forgetButton].forEach { $0.isHidden = !isOpen }
         if isOpen { noteLabel.stringValue = answerRows.isEmpty ? "Nothing is remembered about this website any more." : "" }
@@ -415,43 +425,41 @@ final class WebsitesSettingsView: ScribbleDrawnView, AereSettingsPage, NSTextFie
 
     override func layout() {
         super.layout()
-        let x: CGFloat = 28, width = bounds.width - 2 * x, bottom = bounds.height - 16
-        var y: CGFloat = 20
+        let x = SettingsMetrics.inset, width = bounds.width - 2 * x, bottom = bounds.height - 16, buttonHeight = ScribbleNSButton.flatHeight
+        var y: CGFloat = 0
         if openSite != nil {
-            backButton.frame = NSRect(x: x, y: y, width: backButton.intrinsicContentSize.width, height: 34)
-            y += 34 + 14
-        }
-        let titleSize = titleLabel.fittingSize
-        titleLabel.frame = NSRect(x: x, y: y, width: min(width, titleSize.width + 2), height: titleSize.height)
-        let picker = profilePicker.intrinsicContentSize
-        profilePicker.frame = NSRect(x: bounds.width - x - picker.width, y: titleLabel.frame.midY - 17, width: picker.width, height: 34)
-        y = titleLabel.frame.maxY + 12
-        if openSite == nil {
-            hintLabel.frame = NSRect(x: x, y: y, width: width, height: 17)
-            searchBox.frame = NSRect(x: x, y: y + 25, width: width, height: 36)
-            y += 25 + 36 + 10
+            backButton.frame = NSRect(x: x, y: y, width: backButton.intrinsicContentSize.width, height: buttonHeight)
+            let titleX = backButton.frame.maxX + 12, size = titleLabel.fittingSize
+            titleLabel.frame = NSRect(x: titleX, y: y + (buttonHeight - size.height) / 2, width: min(bounds.width - x - titleX, size.width + 2), height: size.height)
+            y += buttonHeight + 14
+        } else {
+            let picker = profilePicker.isHidden ? NSSize.zero : profilePicker.intrinsicContentSize
+            profilePicker.frame = NSRect(x: bounds.width - x - picker.width, y: 0, width: picker.width, height: buttonHeight)
+            hintLabel.frame = NSRect(x: x + 3, y: (buttonHeight - 17) / 2, width: width - 6 - (picker.width > 0 ? picker.width + 12 : 0), height: 17)
+            searchBox.frame = NSRect(x: x, y: buttonHeight + 6, width: width, height: 36)
+            y = searchBox.frame.maxY + 12
         }
         let noteHeight: CGFloat = noteLabel.stringValue.isEmpty ? 0 : 24
-        noteLabel.frame = NSRect(x: x, y: y, width: width, height: noteHeight)
+        noteLabel.frame = NSRect(x: x + 3, y: y, width: width - 6, height: noteHeight)
         y += noteHeight
-        siteScroll.frame = NSRect(x: x - 8, y: y, width: width + 16, height: max(0, bottom - y))
+        siteScroll.frame = NSRect(x: 0, y: y, width: bounds.width, height: max(0, bounds.height - y))
         let forgetSize = forgetButton.intrinsicContentSize
-        forgetButton.frame = NSRect(x: x, y: bottom - forgetSize.height, width: forgetSize.width, height: forgetSize.height)
-        answerScroll.frame = NSRect(x: x - 8, y: y, width: width + 16, height: max(0, forgetButton.frame.minY - 12 - y))
+        forgetButton.frame = NSRect(x: x, y: bottom - buttonHeight, width: forgetSize.width, height: buttonHeight)
+        answerScroll.frame = NSRect(x: 0, y: y, width: bounds.width, height: max(0, forgetButton.frame.minY - 12 - y))
         for (scroll, list, rows, height) in [(siteScroll, siteList, siteRows as [NSView], WebsiteRowView.height),
                                              (answerScroll, answerList, answerRows as [NSView], WebsiteAnswerRowView.height)] {
-            list.frame = NSRect(x: 0, y: 0, width: scroll.contentSize.width, height: CGFloat(rows.count) * height + 8)
+            let box = NSRect(x: x, y: 2, width: width, height: CGFloat(rows.count) * height)
+            list.frame = NSRect(x: 0, y: 0, width: scroll.contentSize.width, height: box.maxY + SettingsMetrics.pageBottom)
+            list.boxes = [.init(frame: box, lines: rows.indices.dropFirst().map { box.minY + CGFloat($0) * height })]
             for (index, row) in rows.enumerated() {
-                row.frame = NSRect(x: 2, y: 4 + CGFloat(index) * height, width: list.frame.width - 4, height: height)
+                row.frame = NSRect(x: box.minX + 5, y: box.minY + CGFloat(index) * height, width: box.width - 10, height: height)
             }
         }
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        ScribbleTexture.fillPaper(ctx, rect: bounds, dark: dark, scale: window?.backingScaleFactor ?? 2)
-        ScribbleCardPainter.drawUnderline(ctx, under: titleLabel.frame, textWidth: titleLabel.fittingSize.width,
-                                          seed: AereTheme.seed(for: "websites.title"), dark: dark)
+        ctx.setFillColor(AereTheme.Swatch.settingsPaper.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
+        ctx.fill(dirtyRect)
     }
 }

@@ -64,13 +64,20 @@ nonisolated enum ProjectSkill {
     - `resolve_thread(thread, reopen?, stop?)`: resolve a thread when the person asks you to (one call per thread, several in one turn is fine), or when its work is clearly done and nothing is left for anyone (a thread usually resolves itself with `report` done). Its agent program ends and it moves to Resolved; a message reopens it, or `reopen: true`. A thread still working or waiting on the person is only resolved with `stop: true`, and only when the person asked to stop it. Don't resolve one whose PR still waits for review.
     - **Thread updates.** When threads report or finish, Aere sends you one short message ("From Aere (an update about this project's threads, not the person)") with a line per thread: what happened and a few lines of outcome. It's information, not a request: act only if the work calls for it (start the next step, tell the person what's done or what needs them). Call `read_thread` when you need more than the line. Never treat an update as the person's OK.
 
-    Good habits: one thread per independent part, up to the limit, not one thread per sentence of the request; give each one a clear, separate piece of work so they don't edit the same files; when a thread waits on a permission question, tell the person in your chat. Threads' branches are theirs: the person decides what gets merged.
+    Good habits: one thread per independent part, up to the limit, not one thread per sentence of the request; give each one a clear, separate piece of work so they don't edit the same files; name files by their path in the project (`src/App.tsx`), never the full path of your own folder, since a thread works in its own copy; when `start_thread` says a thread shares a folder with others, or that the project has uncommitted changes its copy won't have, act on it (give each thread its own files; commit first, or tell the thread); when a thread waits on a permission question, tell the person in your chat. Threads' branches are theirs: the person decides what gets merged.
 
     ## If you are a thread (you have ask_coordinator)
 
     Threads: call `update_status` when your focus changes; call `report` when done, naming any artifacts (a4).
 
     Do your task. When you finish, get blocked, or need a decision from the person, call `report` with one or two sentences: what you did, where (branch or files), and what's next. When your task is complete and nothing is left for you (the answer is given, your PR merged), set `done: true` on that report: Aere resolves your thread when the turn ends and closes your program; a new message reopens it. Leave it off while a PR waits for review or you wait on anyone (Aere resolves the thread itself when a PR you linked merges). Use `ask_coordinator` when you're unsure what the project wants. Use `list_threads`, `read_thread` and `message_thread` only when your work depends on another thread (for example, an interface it is building).
+
+    ## Working beside other threads
+
+    - **Your own copy.** A folder under `~/.aere/copies` is your own copy of the project, on its own branch (Aere's role line names it). When your task names a file in the project's real folder, change the same file in your copy, never the real one. Commit your work on your branch before you report done: uncommitted changes stay hidden in the copy, so Aere asks you to commit first.
+    - **A shared folder.** If you work right in the project's folder, the coordinator and other threads may change it too: change only the files your task is about.
+    - Don't use `git stash` (every copy of a project shares one stash list): commit on your branch instead. Don't switch branches, push, or change files outside your folder unless your task says to.
+    - Start servers on a free port and check that the one answering is yours. Before using a shared machine, device or simulator for long, check `list_threads` for a thread that may be using it.
 
     ## Naming threads and pull requests
 

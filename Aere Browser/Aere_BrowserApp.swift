@@ -38,8 +38,12 @@ struct AereLaunchOptions: Sendable {
     let hibernationThreshold: TimeInterval
     /// (Many-tab idle) The background-tab budget and the glance rule: `--background-tab-budget=N`,
     /// `--glance-hibernate-seconds=N`, `--glance-visible-seconds=N`, `--background-tab-delay-seconds=N`. On in the real app,
-    /// off under the XCTest host unless a flag is passed.
+    /// off under the XCTest host unless a flag is passed. The flags count in the Dev build only.
     let backgroundTabs: BackgroundTabBudget.Configuration
+    /// (Dog-ear) `--hibernation-threshold-seconds` was passed: it wins over Settings ▸ Tabs & Spaces ▸ "Put unused tabs to sleep".
+    let hasHibernationFlag: Bool
+    /// (Dog-ear) Which background-tab flags were passed: each wins over the Settings choice for its own rule.
+    let backgroundTabFlags: BackgroundTabBudget.Configuration.Flags
     /// Idle time before a Today tab or Easel is archived (`--archive-threshold-seconds=N`).
     let archiveThreshold: TimeInterval
     /// How long archived tabs and Easels stay restorable (`--archive-retention-seconds=N`, default 30 days).
@@ -213,7 +217,12 @@ struct AereLaunchOptions: Sendable {
             },
             searchURLTemplate: environment["AERE_SEARCH_URL_TEMPLATE"].flatMap { allowsTestHooks && $0.contains("%s") ? $0 : nil },
             hibernationThreshold: seconds("--hibernation-threshold-seconds=", default: defaultHibernationThreshold),
-            backgroundTabs: BackgroundTabBudget.Configuration.parse(arguments: arguments, underTests: isUITesting),
+            // (Cleanup review) The budget / glance flags are test hooks like `--hibernation-threshold-seconds`: the
+            // shipped app ignores them (Dev builds only).
+            backgroundTabs: BackgroundTabBudget.Configuration.parse(arguments: allowsTestHooks ? arguments : [],
+                                                                    underTests: isUITesting),
+            hasHibernationFlag: seconds("--hibernation-threshold-seconds=", default: -1) > 0,
+            backgroundTabFlags: BackgroundTabBudget.Configuration.flags(in: allowsTestHooks ? arguments : []),
             archiveThreshold: seconds("--archive-threshold-seconds=", default: defaultArchiveThreshold),
             archiveRetention: seconds("--archive-retention-seconds=", default: ArchivePolicy.retention),
             liveFolderRefreshInterval: seconds("--live-folder-refresh-seconds=", default: LiveFolderPolicy.refreshInterval),
@@ -278,6 +287,8 @@ final class AereAppController {
     /// (M17 pass 2) Unloads background tabs while macOS reports memory pressure (a simulated source under the
     /// XCTest host and `--ui-testing`, driven only by tests).
     @ObservationIgnored private(set) var memoryPressure: MemoryPressureUnloader
+    /// (Dog-ear) The "Put unused tabs to sleep" pick last applied (nil: none stored).
+    @ObservationIgnored private var appliedTabSleepPace: TabSleepPace?
     /// Sparkle auto-update; inert (no network, timers or alerts) in Dev builds, under tests and without a feed + key.
     let updater: AereUpdater
     @ObservationIgnored private var settingsObserver: NSObjectProtocol?
@@ -308,6 +319,8 @@ final class AereAppController {
 
     /// (M8) The onboarding window while it is up (first run, or replayed from the Command Bar / Settings).
     @ObservationIgnored private(set) var onboarding: OnboardingWindowController?
+    /// (First Ink) The first-launch overlay while it plays.
+    @ObservationIgnored private var firstInk: FirstInkController?
     /// The Settings window (AppKit-owned; made on first use).
     @ObservationIgnored private(set) var settingsController: AereSettingsWindowController?
     /// (M8) "Make Aere your default browser" requests this session (recorded, not sent, under tests).
@@ -352,13 +365,15 @@ final class AereAppController {
         connectNowPlaying()
         memoryPressure.workspaces = { [weak self] in self?.openWorkspaces ?? [] }
         memoryPressure.start()
-        BackgroundTabBudget.shared.configuration = initialOptions.backgroundTabs
+        BackgroundTabBudget.shared.configuration = initialOptions.backgroundTabs(for: AereSettings.shared.storedTabSleepPace)
+        appliedTabSleepPace = AereSettings.shared.storedTabSleepPace
         // (M17 pass 2) Settings changes that open web views follow at once (the refresh rate).
         settingsObserver = NotificationCenter.default.addObserver(forName: AereSettings.didChangeNotification, object: nil,
                                                                   queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.engine.refreshRatePreferenceDidChange()
-                self?.applyTodayArchiveSetting()  // (2026-12-13) Settings ▸ Browsing ▸ Archive Today tabs after
+                self?.applyTodayArchiveSetting()  // (2026-12-13) Settings ▸ Tabs & Spaces ▸ Archive Today tabs after
+                self?.applyTabSleepSetting()  // (Dog-ear) Settings ▸ Tabs & Spaces ▸ Put unused tabs to sleep
             }
         }
     }
@@ -369,6 +384,18 @@ final class AereAppController {
         let settings = AereSettings.shared
         workspace.setArchiveClock(threshold: settings.todayArchiveAfter.threshold(launchDefault: launchOptions.archiveThreshold),
                                   clockStart: settings.todayArchiveClockStart)
+    }
+
+    /// (Dog-ear) Applies Settings ▸ Tabs & Spaces ▸ "Put unused tabs to sleep" (`TabSleepSetting.swift`) to the background-tab
+    /// rules and to every open workspace's idle sweep. Launch flags win over the choice for the rules they name.
+    func applyTabSleepSetting() {
+        let pace = AereSettings.shared.storedTabSleepPace
+        // Only a new pick changes anything (other settings post the same notice; a test's own configuration stays).
+        guard pace != appliedTabSleepPace else { return }
+        appliedTabSleepPace = pace
+        BackgroundTabBudget.shared.configuration = launchOptions.backgroundTabs(for: pace)
+        let threshold = launchOptions.hibernationThreshold(for: pace)
+        for workspace in openWorkspaces { workspace.setHibernationThreshold(threshold) }
     }
 
     /// The persistent workspace and every incognito window's (memory pressure looks at all of them).
@@ -478,7 +505,7 @@ final class AereAppController {
 
     private func makeWorkspace(store: AereStore?, snapshot: WorkspaceSnapshot) -> Workspace {
         let workspace = Workspace(store: store, snapshot: snapshot, engine: engine,
-                                  hibernationThreshold: launchOptions.hibernationThreshold,
+                                  hibernationThreshold: launchOptions.hibernationThreshold(for: AereSettings.shared.storedTabSleepPace),
                                   archiveThreshold: launchOptions.archiveThreshold,
                                   archiveRetention: launchOptions.archiveRetention,
                                   liveFolderRefreshInterval: launchOptions.liveFolderRefreshInterval,
@@ -681,7 +708,7 @@ final class AereAppController {
         }
     }
 
-    /// (2026-12-09) Settings ▸ Browsing "Manage Extensions…": the Extensions card (turn on / off, remove) in the front
+    /// (2026-12-09) Settings ▸ Websites & Extensions ▸ Extensions ▸ Manage…: the Extensions card (turn on / off, remove) in the front
     /// non-private browser window, opening one if there is none. Returns the window that shows it.
     @discardableResult
     func showExtensionsManager() -> BrowserWindowController? { showFromSettings { $0.showExtensions() } }
@@ -827,7 +854,8 @@ final class AereAppController {
     /// ⇧⌘N: a window with its own throwaway profile (non-persistent data store, no history, nothing saved).
     @discardableResult
     func openIncognitoWindow() -> BrowserWindowController {
-        let incognito = Workspace.incognito(engine: engine, hibernationThreshold: launchOptions.hibernationThreshold)
+        let incognito = Workspace.incognito(engine: engine,
+                                            hibernationThreshold: launchOptions.hibernationThreshold(for: AereSettings.shared.storedTabSleepPace))
         let controller = BrowserWindowController(workspace: incognito, options: launchOptions,
                                                  contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720))
         controller.window?.identifier = NSUserInterfaceItemIdentifier("aere.incognitoWindow")
@@ -926,6 +954,23 @@ final class AereAppController {
                                                 y: browserWindow.frame.maxY - 40))
         } else {
             window.center()
+        }
+        // (First Ink) On the very first launch the overlay plays over every screen and lands on the welcome page.
+        if !replay, scene == .welcome,
+           FirstInkController.shouldPlay(options: launchOptions, alreadyShown: AereSettings.shared.firstInkShown,
+                                         launchedForSignIn: AppSignInCenter.shared.launchedForSignIn),
+           let mark = controller.welcomeMarkScreenRect() {
+            AereSettings.shared.markFirstInkShown()
+            let ink = FirstInkController(windowFrame: window.frame, markRect: mark,
+                                         dark: AereTheme.Swatch.isDark(NSApp.effectiveAppearance)) { [weak self, weak controller] skipped in
+                guard let self, let controller, let window = controller.window else { return }
+                self.firstInk = nil
+                controller.beginAfterFirstInk(skipped: skipped)
+                self.orderIn(window)
+            }
+            firstInk = ink
+            ink.play()
+            return controller
         }
         orderIn(window)
         return controller
@@ -1160,7 +1205,8 @@ final class AereAppController {
             connectNowPlaying()
             memoryPressure.reset()
             BackgroundTabBudget.shared.reset()
-            BackgroundTabBudget.shared.configuration = parsed.backgroundTabs
+            BackgroundTabBudget.shared.configuration = parsed.backgroundTabs(for: AereSettings.shared.storedTabSleepPace)
+            appliedTabSleepPace = AereSettings.shared.storedTabSleepPace
             aiService.shutDown()
             aiService = AIService.make(for: parsed)
             // XCTest's setUp is synchronous and needs the window now, so the simulated launch waits for the
@@ -1619,6 +1665,10 @@ struct BrowserCommands: Commands {
             Button("Check for Updates…") { updater.checkForUpdates() }
                 .disabled(!updater.canCheckForUpdates)
                 .help(updater.status.reason ?? "Look for a newer version of Aere Browser.")
+        }
+        // (Report Bug 2026-12-19) Help ▸ Report a Bug… (Aere has no help book: the system's item only searched menus).
+        CommandGroup(replacing: .help) {
+            Button("Report a Bug…") { SystemServices.reportBug() }
         }
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") { AereAppController.shared.showSettings() }

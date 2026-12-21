@@ -164,7 +164,7 @@ Only overrides are stored. A shortcut set back to its defaults removes its entry
 
 **Editor** (`SiteSearchEditorView`, `aere.siteSearchEditor`)
 - Title, a hint, and Restore Defaults (`aere.siteSearchEditor.restoreDefaults`).
-- A list (`aere.siteSearchEditor.list`) of rows (`aere.siteSearchEditor.row.<keyword>`). Each row has the keyword as a paper chip, the name and the middle-truncated template, plus Edit (`.edit.<keyword>`) and Delete (`.delete.<keyword>`). (2026-12-16) Return edits and ⌫ deletes the row; Delete and Restore Defaults have Undo, a deleted keyword comes back at its place.
+- A list of rows (`aere.siteSearchEditor.row.<keyword>`). Each row has the keyword as a paper chip, the name and the middle-truncated template, plus Edit (`.edit.<keyword>`) and Delete (`.delete.<keyword>`). (2026-12-16) Return edits and ⌫ deletes the row; Delete and Restore Defaults have Undo, a deleted keyword comes back at its place.
 - Below the list, an "Add a site" form:
   - Fields `aere.siteSearchEditor.keywordField` / `nameField` / `urlField`. Return in any field saves.
   - Add / Save (`aere.siteSearchEditor.save`) and Cancel (`aere.siteSearchEditor.cancel`, shown while editing). (2026-12-16) Esc in the form while editing does what Cancel does; while adding a site it leaves the typed text alone.

@@ -48,14 +48,18 @@ enum AgentsLayout {
     }
 
     /// Switches the controls inside `view` on or off (labels stay as they are); the view dims while off.
-    static func setControls(in view: NSView, enabled: Bool) {
+    static func setControls(in view: NSView, enabled: Bool) { setControls(in: view, enabled: enabled, dims: true) }
+
+    private static func setControls(in view: NSView, enabled: Bool, dims: Bool) {
         for subview in view.subviews {
+            // (What a row does can be looked at while agents are off.)
+            if subview is SettingsPlayButton { continue }
             if let button = subview as? NSButton { button.isEnabled = enabled }
             else if let field = subview as? NSTextField, field.isEditable { field.isEnabled = enabled }
-            setControls(in: subview, enabled: enabled)
+            setControls(in: subview, enabled: enabled, dims: false)
         }
         // (A row's labels and buttons dim themselves; the row on top of that would make them too faint to read.)
-        if !(view is KeyedItemView) { view.alphaValue = enabled ? 1 : 0.55 }
+        if !(view is KeyedItemView) { view.alphaValue = enabled || !dims ? 1 : 0.55 }
     }
 }
 
@@ -67,10 +71,10 @@ final class AgentsValueLabel: NSTextField {
     override func accessibilityValue() -> String? { exposed ?? stringValue }
 }
 
-final class AgentsInlineCardView: ScribbleDrawnView {
+final class AgentsInlineCardView: ScribbleDrawnView, SettingsMeasured {
     let titleLabel = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .semibold)
     let bodyLabel = ScribbleLabels.body("", size: 12, swatch: .ink)
-    let detailLabel = ScribbleLabels.body("", size: 11.5, swatch: .inkSecondary)
+    let detailLabel = ScribbleLabels.body("", size: 12, swatch: .settingsInkSecondary)
     let errorLabel = ScribbleLabels.body("", size: 12, swatch: .accent)
     let primaryButton: ScribbleNSButton
     let secondaryButton: ScribbleNSButton
@@ -82,8 +86,8 @@ final class AgentsInlineCardView: ScribbleDrawnView {
     private let seed: Int
 
     init(identifier: String, primaryID: String, primaryTitle: String, secondaryID: String, secondaryTitle: String) {
-        primaryButton = ScribbleNSButton.make(primaryTitle, identifier: primaryID, style: .primary, target: nil, action: nil)
-        secondaryButton = ScribbleNSButton.make(secondaryTitle, identifier: secondaryID, target: nil, action: nil)
+        primaryButton = ScribbleNSButton.flat(primaryTitle, identifier: primaryID, style: .primary, target: nil, action: nil)
+        secondaryButton = ScribbleNSButton.flat(secondaryTitle, identifier: secondaryID, target: nil, action: nil)
         seed = AereTheme.seed(for: identifier)
         super.init(frame: .zero)
         primaryButton.target = self
@@ -183,7 +187,7 @@ final class AgentsInlineCardView: ScribbleDrawnView {
 
 /// A section of the Agents page: a header, content, its own height. The page lays sections out in order.
 @MainActor
-class AgentsSectionView: NSView {
+class AgentsSectionView: NSView, SettingsMeasured {
     var onNeedsRelayout: (() -> Void)?
     /// Whether the master switch is on (controls dim while it is off; the sections stay findable).
     private(set) var agentsOn = false
@@ -241,5 +245,63 @@ class AgentsSectionView: NSView {
             if let tabs = current as? AereSettingsTabsView { tabs.scrollToVisible(view); return }
             ancestor = current.superview
         }
+    }
+}
+
+/// A section that is rows of Settings, one or more, each as wide as the group.
+class AgentsRowsSection: AgentsSectionView, SettingsRowStack {
+    private(set) var rows: [SettingsRowView] = []
+
+    func setRows(_ rows: [SettingsRowView]) {
+        showsHeader = false
+        self.rows = rows
+        rows.forEach { addSubview($0) }
+    }
+
+    private var shownRows: [SettingsRowView] { rows.filter { !$0.isHidden } }
+
+    override func height(forWidth width: CGFloat) -> CGFloat { shownRows.map { $0.height(forWidth: width) }.reduce(0, +) }
+
+    override func layout() {
+        super.layout()
+        var y: CGFloat = 0
+        for row in shownRows {
+            let height = row.height(forWidth: bounds.width)
+            row.frame = NSRect(x: 0, y: y, width: bounds.width, height: height)
+            y += height
+        }
+    }
+}
+
+/// A section set in from the edges of its group. Search finds it by its title and `words`: the names of what is, or can be, in it.
+final class AgentsSectionBox: FlippedDrawnView, SettingsMeasured, SettingsFindable {
+    private let words: [String]
+    let section: AgentsSectionView
+    private let insets: NSEdgeInsets
+
+    init(_ section: AgentsSectionView, left: CGFloat = SettingsMetrics.rowInset, words: [String] = []) {
+        self.section = section
+        self.words = words
+        insets = NSEdgeInsets(top: 10, left: left, bottom: 12, right: SettingsMetrics.rowInset)
+        super.init(frame: .zero)
+        section.showsHeader = false
+        addSubview(section)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    var rowID: String { section.accessibilityIdentifier() }
+    var name: String { section.headerLabel.stringValue }
+    var searchText: String { ([name] + words).joined(separator: " ") }
+    func showFound() {}
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        ceil(section.height(forWidth: width - insets.left - insets.right)) + insets.top + insets.bottom
+    }
+
+    override func layout() {
+        super.layout()
+        section.frame = NSRect(x: insets.left, y: insets.top, width: bounds.width - insets.left - insets.right,
+                               height: bounds.height - insets.top - insets.bottom)
     }
 }

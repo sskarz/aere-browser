@@ -384,6 +384,25 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         tick()
     }
 
+    /// (First Ink) The welcome page's mark in screen coordinates, where the first-launch overlay lands it.
+    func welcomeMarkScreenRect() -> CGRect? {
+        guard let window else { return nil }
+        // The window hasn't been shown yet, so ask for the layout that sizes the canvas.
+        window.contentView?.needsLayout = true
+        window.contentView?.layoutSubtreeIfNeeded()
+        guard canvas.bounds.width > 200, canvas.bounds.height > 200 else { return nil }
+        let stage = OnboardingStage(bounds: canvas.bounds)
+        let rect = canvas.convert(stage.rect(OnboardingArt.markRect), to: nil)
+        return window.convertToScreen(rect)
+    }
+
+    /// (First Ink) The overlay has drawn the welcome mark: carry on from that frame (or from the start if skipped).
+    func beginAfterFirstInk(skipped: Bool) {
+        if timeline.scene == .welcome { timeline.advanceScene(to: skipped ? 0 : FirstInkTimeline.welcomeHandoff) }
+        canvas.needsDisplay = true
+        updateTimer()
+    }
+
     func tick() {
         guard !isShutDown else { return }
         syncChrome()
@@ -573,6 +592,10 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func importBrowser(_ browser: DetectedBrowser, profileID: String?) {
+        // (Import test 2026-12-19) Found while macOS kept its folder private (no profiles then): read them now, so the
+        // folder name and the re-import key match a browser whose profiles were readable from the start.
+        var browser = browser
+        if browser.profiles.isEmpty { browser.profiles = BrowserImporter.profiles(of: browser.kind, at: browser.dataURL) }
         // (K4) One "From Chrome" folder and one set of Spaces per browser profile: the first profile keeps the plain
         // name, another gets its name added ("From Chrome (Work)"), so two profiles never merge into each other.
         let profile = profileID.flatMap { id in browser.profiles.first { $0.id == id } } ?? browser.profiles.first
@@ -580,7 +603,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         let folderName = isFirst ? "From \(browser.kind.displayName)"
             : "From \(browser.kind.displayName) (\(String(Workspace.cleanedName(profile?.name ?? "").prefix(30))))"
         runImport(source: browser.kind.displayName, folderName: folderName,
-                  sourceKey: "\(browser.kind.rawValue)/\(profile?.id ?? "")") {
+                  sourceKey: "\(browser.kind.rawValue)/\(profile?.id ?? "")") { [browser] in
             try BrowserImporter.load(browser, profileID: profileID)
         }
     }
@@ -671,7 +694,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         if let engine = payload.searchEngine { AereSettings.shared.setSearchEngine(engine) }
         let summary = Self.summary(source: payload.source, newSpaces: spaces.made.count, keptSpaces: spaces.reused.count,
                                    pinnedInNew: spaces.pinnedInNew, pinned: spaces.pinned, bookmarks: bookmarks,
-                                   history: history)
+                                   history: history, leftOut: Self.leftOut(payload))
         importSummaries.append(summary)
         artState.summary.append("\(payload.source) imported")
         canvas.artState = artState
@@ -681,7 +704,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     /// (K4) "Imported 1 bookmark from Chrome. Already here: 2 bookmarks and 4 history entries." — what was added,
     /// then what was skipped because Aere had it; "Nothing new to import from Chrome." when nothing was added.
     static func summary(source: String, newSpaces: Int, keptSpaces: Int, pinnedInNew: Int, pinned: Workspace.ImportCounts,
-                        bookmarks: Workspace.ImportCounts, history: Workspace.ImportCounts) -> String {
+                        bookmarks: Workspace.ImportCounts, history: Workspace.ImportCounts, leftOut: [String] = []) -> String {
         func count(_ n: Int, _ one: String, _ many: String) -> String {
             "\(n.formatted(.number.grouping(.automatic))) \(n == 1 ? one : many)"
         }
@@ -706,7 +729,31 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         if history.existing > 0 { kept.append(count(history.existing, "history entry", "history entries")) }
         var line = added.isEmpty ? "Nothing new to import from \(source)." : "Imported \(list(added)) from \(source)."
         if !kept.isEmpty { line += " Already here: \(list(kept))." }
+        // (Import test 2026-12-19) What stayed behind is said, never dropped silently.
+        if !leftOut.isEmpty { line += " Left in \(source): \(list(leftOut))." }
         return line
+    }
+
+    /// The parts of `payload` the import left in the other browser, as summary phrases.
+    static func leftOut(_ payload: BrowserImportPayload) -> [String] {
+        func count(_ n: Int, _ one: String, _ many: String) -> String {
+            "\(n.formatted(.number.grouping(.automatic))) \(n == 1 ? one : many)"
+        }
+        var parts: [String] = []
+        if payload.historyLeftOut > 0 {
+            parts.append(count(payload.historyLeftOut, "older history entry", "older history entries"))
+        }
+        if payload.bookmarksPastLimit > 0 {
+            parts.append(count(payload.bookmarksPastLimit, "bookmark", "bookmarks")
+                + " past the first \(BrowserImporter.bookmarkLimit.formatted(.number.grouping(.automatic)))")
+        }
+        if payload.nonWebBookmarksLeftOut > 0 {
+            parts.append(count(payload.nonWebBookmarksLeftOut, "bookmark that isn't a web page", "bookmarks that aren't web pages"))
+        }
+        if payload.tabsLocked {
+            parts.append("the open tabs (\(payload.source) keeps them encrypted)")
+        }
+        return parts
     }
 
     private func refreshImportStatus() {

@@ -45,11 +45,11 @@ final class AgentsActiveSessionsSection: AgentsSectionView {
 
     private var rows: [Row] = []
     private let keyed = KeyedItemList(markIdentifier: "aere.settings.agents.sessionFocusMark")
-    let emptyLabel = ScribbleLabels.body("No agent is connected right now.", size: 12, swatch: .inkSecondary)
+    let emptyLabel = ScribbleLabels.body("No agent is connected right now.", size: 12, swatch: .settingsInkSecondary)
     let noteLabel = ScribbleLabels.body("Run lets an agent execute its own JavaScript in its tabs (it can then press or fill "
                                         + "anything on a site it may act on). Upload folders are the only places it may "
                                         + "attach files from. Both end with the session.",
-                                        size: 12, swatch: .inkSecondary)
+                                        size: 12, swatch: .settingsInkSecondary)
     let problem = ScribbleBanner(identifier: "aere.settings.agents.sessionProblem")
     let runCard: AgentsInlineCardView
     /// The session the open run card asks about.
@@ -122,19 +122,19 @@ final class AgentsActiveSessionsSection: AgentsSectionView {
             let folderURLs = AgentSafety.uploadFolders(forSession: session.id)
             let folders = AgentsLayout.valueLabel(folderURLs.isEmpty ? "No upload folders"
                                                   : "Uploads from " + folderURLs.map(\.path).joined(separator: ", "),
-                                                  size: 11.5)
+                                                  size: 12)
             AgentsLayout.wrap(folders)
             AgentsLayout.expose(folders, "aere.settings.agents.sessionFolders.\(index)",
                                 value: folderURLs.map(\.path).joined(separator: "\n"))
             let runOn = AgentSafety.isRunAllowed(for: session.id)
-            let run = ScribbleNSButton.make(runOn ? "Stop run" : "Allow run…", identifier: "aere.settings.agents.sessionRun.\(index)",
+            let run = ScribbleNSButton.flat(runOn ? "Stop run" : "Allow run…", identifier: "aere.settings.agents.sessionRun.\(index)",
                                             target: self, action: #selector(runPressed(_:)))
             run.tag = index
             run.setAccessibilityValue(runOn ? "on" : "off")
-            let add = ScribbleNSButton.make("Add Upload Folder…", identifier: "aere.settings.agents.sessionAddFolder.\(index)",
+            let add = ScribbleNSButton.flat("Add Upload Folder…", identifier: "aere.settings.agents.sessionAddFolder.\(index)",
                                             target: self, action: #selector(addFolderPressed(_:)))
             add.tag = index
-            let revoke = ScribbleNSButton.make("Revoke", identifier: "aere.settings.agents.sessionRevoke.\(index)",
+            let revoke = ScribbleNSButton.flat("Revoke", identifier: "aere.settings.agents.sessionRevoke.\(index)",
                                                target: self, action: #selector(revokePressed(_:)))
             revoke.tag = index
             revoke.isHidden = !runOn && folderURLs.isEmpty
@@ -275,9 +275,7 @@ final class AgentsActiveSessionsSection: AgentsSectionView {
 
     private func plan(width: CGFloat, apply: Bool) -> CGFloat {
         var y: CGFloat = 0
-        let headerHeight = ceil(headerLabel.fittingSize.height)
-        if apply { headerLabel.frame = NSRect(x: 0, y: y, width: width, height: headerHeight) }
-        y += headerHeight + 8
+        y += headerBlock(width: width, apply: apply)
         let noteHeight = AgentsLayout.height(of: noteLabel, width: width)
         if apply { noteLabel.frame = NSRect(x: 0, y: y, width: width, height: noteHeight) }
         y += noteHeight + 8

@@ -1,0 +1,10 @@
+{
+  "name": "aere-bug-relay",
+  "private": true,
+  "type": "module",
+  "description": "Files bug reports sent from inside Aere as GitHub issues (Cloudflare Worker).",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "deploy": "npx wrangler@4 deploy"
+  }
+}

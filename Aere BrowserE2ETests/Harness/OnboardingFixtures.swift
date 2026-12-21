@@ -59,7 +59,7 @@ nonisolated struct FakeBrowserHome {
         Visit(url: "https://numbat.example/", title: "Numbat news", count: 2, hoursAgo: 80),
         // Visited but never bookmarked: only history can find it.
         Visit(url: "https://bandicoot.example/guide", title: "Bandicoot burrow guide", count: 5, hoursAgo: 6),
-        // Older than 90 days: left behind.
+        // Older than 90 days: imported too (no age limit since the 2026-12-19 import test).
         Visit(url: "https://ancient.example/", title: "Ancient page", count: 12, hoursAgo: 24 * 120),
         // Not a web page: skipped.
         Visit(url: "chrome://settings/", title: "Settings", count: 3, hoursAgo: 1),

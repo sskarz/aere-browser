@@ -47,7 +47,7 @@ A file on its way to the Trash still goes there, and Undo can still save the fil
 | A download off the list | Clear Browsing Data, Forget This Site, its profile | `DownloadCenter.forgetTakenOff` |
 | Reading List page, capture, tab put away, note, Sketchbook | Its profile only: Clear Browsing Data and Forget This Site leave these alone, on screen or not | The row stays in the store until the Undo is over (`ItemDeletions`) and goes with the profile |
 | Highlight | Its profile, a private window's end | Undo asks for the profile first |
-| What a site may do (Settings ▸ Websites, the site card) | Forget This Site, its profile; Clear Browsing Data with site data for a notifications answer (its range) | `ClearedLog`, `WebsiteAnswers.putBack` |
+| What a site may do (Settings ▸ Websites & Extensions ▸ All websites, the site card) | Forget This Site, its profile; Clear Browsing Data with site data for a notifications answer (its range) | `ClearedLog`, `WebsiteAnswers.putBack` |
 | Site whose passwords are never saved | Forget This Site, its profile | `ClearedLog`, `PasswordManager.putBackException` |
 | Password | Its profile only: Forget This Site and Clear Browsing Data leave saved passwords alone | Undo asks for the profile first |
 | Agent chat, thread, coordinator chat, project | Its window closing, Agents turned off, quitting: the delete is then final | `AgentChatRemoval.finishSetAside`, `ProjectDeletion.finishAll` |

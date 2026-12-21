@@ -9,7 +9,9 @@
 //  What is read, per family (paths are relative to `ImportSources.home`, the user's home by default):
 //    • Chromium (Chrome, Brave, Edge, Vivaldi, Opera, Chromium, Arc's "User Data"): `Local State` (profiles),
 //      `<profile>/Bookmarks` (JSON), `<profile>/History` (SQLite `urls`), `<profile>/Preferences` (search).
-//    • Firefox: `profiles.ini`, `<profile>/places.sqlite` (`moz_bookmarks` + `moz_places`).
+//    • Firefox: `profiles.ini`, `<profile>/places.sqlite` (`moz_bookmarks` + `moz_places`), the open and pinned tabs
+//      from its session file (`sessionstore.jsonlz4`, or `sessionstore-backups/recovery.jsonlz4` while it runs) and
+//      the default search engine from `search.json.mozlz4`.
 //    • Zen (Firefox-based): the same, plus `<profile>/zen-sessions.jsonlz4` (mozLz4 JSON) for its workspaces
 //      (Spaces) and pinned tabs / pinned folders / essentials.
 //    • Safari: `Library/Safari/Bookmarks.plist`, `Library/Safari/History.db` (Full Disk Access required).
@@ -149,6 +151,30 @@ nonisolated struct ImportedSpace: Sendable, Equatable {
     var pinned: [ImportedBookmark]
 }
 
+/// (Tab import 2026-12-19) The tabs another browser has open: pinned tabs, then each window's tabs in order (a tab group
+/// is a folder of its tabs), and groups saved and closed (Firefox). `leftOut` counts tabs past `maxTabs`.
+nonisolated struct ImportedTabs: Sendable, Equatable {
+    var pinned: [ImportedBookmark] = []
+    var windows: [[ImportedBookmark]] = []
+    var savedGroups: [ImportedBookmark] = []
+    var leftOut = 0
+
+    /// "Pinned Tabs", "Open Tabs" (one folder per window when there are several) and "Saved Tab Groups", the empty
+    /// ones left out.
+    var folders: [ImportedBookmark] {
+        var folders: [ImportedBookmark] = []
+        if !pinned.isEmpty { folders.append(.folder("Pinned Tabs", pinned)) }
+        let open = windows.filter { !$0.isEmpty }
+        if open.count == 1 {
+            folders.append(.folder("Open Tabs", open[0]))
+        } else if open.count > 1 {
+            folders.append(.folder("Open Tabs", open.enumerated().map { ImportedBookmark.folder("Window \($0.offset + 1)", $0.element) }))
+        }
+        if !savedGroups.isEmpty { folders.append(.folder("Saved Tab Groups", savedGroups)) }
+        return folders
+    }
+}
+
 /// A browser profile (Chromium browsers and Firefox can have several).
 nonisolated struct BrowserProfile: Sendable, Equatable, Identifiable {
     /// Folder name relative to the browser's data folder (e.g. `Default`, `Profile 1`).
@@ -176,10 +202,27 @@ nonisolated struct BrowserImportPayload: Sendable {
     var searchEngine: SearchEngine?
     /// Parts that could not be read (shown in the summary, never fatal).
     var problems: [String] = []
+    /// (Import test 2026-12-19) What stayed in the other browser, so the summary can say so instead of dropping it
+    /// silently: history past `historyLimit` (or older than `historyWindow`), bookmark links that aren't web pages
+    /// (bookmarklets, `place:` queries, `file:` links) and bookmarks past `bookmarkLimit`.
+    var historyLeftOut = 0
+    var nonWebBookmarksLeftOut = 0
+    var bookmarksPastLimit = 0
+    /// (Tab import 2026-12-19) The browser keeps its open tabs encrypted with its own key (newer Chromium session
+    /// files), so they stayed behind.
+    var tabsLocked = false
 
     var bookmarkCount: Int { bookmarks.reduce(0) { $0 + $1.linkCount } }
     var pinnedCount: Int { spaces.reduce(0) { $0 + $1.pinned.reduce(0) { $0 + $1.linkCount } } }
     var isEmpty: Bool { bookmarks.isEmpty && history.isEmpty && spaces.isEmpty }
+
+    /// Sets the (capped) bookmarks and counts what the cap left out.
+    mutating func setBookmarks(_ tree: [ImportedBookmark]) {
+        let result = BrowserImporter.cappedCounting(tree)
+        bookmarks = result.nodes
+        nonWebBookmarksLeftOut = result.nonWeb
+        bookmarksPastLimit = result.pastLimit
+    }
 }
 
 nonisolated enum BrowserImportError: Error, Equatable, LocalizedError {
@@ -201,10 +244,18 @@ nonisolated enum BrowserImportError: Error, Equatable, LocalizedError {
 // MARK: - Importer
 
 nonisolated enum BrowserImporter {
-    /// History older than this is left behind.
-    static let historyWindow: TimeInterval = 90 * 24 * 3600
-    /// At most this many history entries (most recent first).
-    static let historyLimit = 10_000
+    /// History older than this is left behind; nil = no age limit. (Import test 2026-12-19) Was 90 days, which
+    /// silently dropped a long-time user's older history; now only `historyLimit` applies.
+    static let historyWindow: TimeInterval? = nil
+    /// At most this many history entries (most recent first). The summary says how many were left out.
+    static let historyLimit = 50_000
+
+    /// The earliest visit an import brings over: `historyWindow` back from `now`, never before 1995 (an earlier date is a
+    /// damaged row, not a visit).
+    static func historySince(_ now: Date) -> Date {
+        let floor = Date(timeIntervalSince1970: 788_918_400)  // 1995-01-01
+        return max(floor, historyWindow.map { now.addingTimeInterval(-$0) } ?? floor)
+    }
     /// At most this many bookmarks per import, and folders at most this deep (deeper ones are flattened).
     static let bookmarkLimit = 5_000
     static let maxFolderDepth = 8
@@ -225,14 +276,17 @@ nonisolated enum BrowserImporter {
             guard fm.fileExists(atPath: data.path, isDirectory: &isDirectory), isDirectory.boolValue else { return nil }
             let app = locateApp(kind, sources.appLocator)
             if sources.requiresInstalledApp, app == nil { return nil }
-            let profiles: [BrowserProfile]
-            switch kind.family {
-            case .chromium: profiles = chromiumProfiles(at: data, flat: kind == .opera)
-            case .arc, .dia: profiles = chromiumProfiles(at: data.appendingPathComponent("User Data", isDirectory: true), flat: false)
-            case .firefox, .zen: profiles = firefoxProfiles(at: data)
-            case .safari: profiles = []
-            }
-            return DetectedBrowser(kind: kind, dataURL: data, appURL: app, profiles: profiles)
+            return DetectedBrowser(kind: kind, dataURL: data, appURL: app, profiles: profiles(of: kind, at: data))
+        }
+    }
+
+    /// The profiles in `kind`'s data folder `data` (none for Safari, or when macOS keeps the folder private).
+    static func profiles(of kind: BrowserKind, at data: URL) -> [BrowserProfile] {
+        switch kind.family {
+        case .chromium: chromiumProfiles(at: data, flat: kind == .opera)
+        case .arc, .dia: chromiumProfiles(at: data.appendingPathComponent("User Data", isDirectory: true), flat: false)
+        case .firefox, .zen: firefoxProfiles(at: data)
+        case .safari: []
         }
     }
 
@@ -319,6 +373,11 @@ nonisolated enum BrowserImporter {
             }
         }
 
+        // (Import test 2026-12-19) A browser found while macOS kept its folder private has no profiles yet: read them
+        // now (the person may have granted Full Disk Access and pressed Try Again), so the import doesn't say "nothing found".
+        var browser = browser
+        if browser.profiles.isEmpty { browser.profiles = profiles(of: browser.kind, at: browser.dataURL) }
+
         do {
             return try loadPayload(browser, profileID: profileID, scratch: scratch, now: now)
         } catch BrowserImportError.permissionDenied {
@@ -336,6 +395,7 @@ nonisolated enum BrowserImporter {
             let folder = profile.map { $0.id.isEmpty ? browser.dataURL : browser.dataURL.appendingPathComponent($0.id) }
                 ?? browser.dataURL.appendingPathComponent("Default")
             try loadChromium(folder: folder, into: &payload, scratch: scratch, now: now)
+            loadChromiumTabs(folder: folder, into: &payload)
         case .arc:
             try loadArc(browser, profile: profile, into: &payload, scratch: scratch, now: now)
         case .dia:
@@ -344,7 +404,12 @@ nonisolated enum BrowserImporter {
             guard let profile else { throw BrowserImportError.nothingFound(browser.kind.displayName) }
             let folder = browser.dataURL.appendingPathComponent(profile.id, isDirectory: true)
             try loadFirefox(folder: folder, into: &payload, scratch: scratch, now: now)
-            if browser.kind == .zen { loadZenSessions(folder: folder, into: &payload) }
+            loadFirefoxSearchEngine(folder: folder, into: &payload)
+            if browser.kind == .zen {
+                loadZenSessions(folder: folder, into: &payload)
+            } else {
+                loadFirefoxTabs(folder: folder, into: &payload)
+            }
         case .safari:
             try loadSafari(folder: browser.dataURL, into: &payload, scratch: scratch, now: now)
         }
@@ -363,7 +428,9 @@ nonisolated enum BrowserImporter {
         }
         let bookmarks = BrowserImportFormats.netscapeBookmarks(html)
         guard !bookmarks.isEmpty else { throw BrowserImportError.nothingFound(url.lastPathComponent) }
-        return BrowserImportPayload(source: url.lastPathComponent, bookmarks: capped(bookmarks))
+        var payload = BrowserImportPayload(source: url.lastPathComponent)
+        payload.setBookmarks(bookmarks)
+        return payload
     }
 
     private static func loadChromium(folder: URL, into payload: inout BrowserImportPayload, scratch: URL,
@@ -373,7 +440,7 @@ nonisolated enum BrowserImporter {
         if fm.fileExists(atPath: bookmarksURL.path) {
             do {
                 let data = try readFile(bookmarksURL)
-                payload.bookmarks = capped(try BrowserImportFormats.chromiumBookmarks(data))
+                payload.setBookmarks(try BrowserImportFormats.chromiumBookmarks(data))
             } catch let error as BrowserImportError {
                 throw error
             } catch {
@@ -384,8 +451,9 @@ nonisolated enum BrowserImporter {
         if fm.fileExists(atPath: historyURL.path) {
             do {
                 let copy = try copyDatabase(historyURL, to: scratch)
-                payload.history = try BrowserImportFormats.chromiumHistory(copy, since: now.addingTimeInterval(-historyWindow),
-                                                                         limit: historyLimit)
+                let read = try BrowserImportFormats.chromiumHistoryCounting(copy, since: historySince(now), limit: historyLimit)
+                payload.history = read.entries
+                payload.historyLeftOut = read.leftOut
             } catch let error as BrowserImportError {
                 throw error
             } catch {
@@ -417,10 +485,13 @@ nonisolated enum BrowserImporter {
             var chromium = BrowserImportPayload(source: payload.source)
             try loadChromium(folder: folder, into: &chromium, scratch: scratch, now: now)
             payload.history = chromium.history
+            payload.historyLeftOut = chromium.historyLeftOut
             payload.searchEngine = chromium.searchEngine
             payload.problems += chromium.problems
             // Arc keeps its pinned tabs in the sidebar file; a Bookmarks file there is rarely used but kept.
             payload.bookmarks = chromium.bookmarks
+            payload.nonWebBookmarksLeftOut = chromium.nonWebBookmarksLeftOut
+            payload.bookmarksPastLimit = chromium.bookmarksPastLimit
         }
     }
 
@@ -459,16 +530,119 @@ nonisolated enum BrowserImporter {
         }
         let copy = try copyDatabase(places, to: scratch)
         do {
-            payload.bookmarks = capped(try BrowserImportFormats.firefoxBookmarks(copy))
+            payload.setBookmarks(try BrowserImportFormats.firefoxBookmarks(copy))
         } catch {
             payload.problems.append("bookmarks")
         }
         do {
-            payload.history = try BrowserImportFormats.firefoxHistory(copy, since: now.addingTimeInterval(-historyWindow),
-                                                                    limit: historyLimit)
+            let read = try BrowserImportFormats.firefoxHistoryCounting(copy, since: historySince(now), limit: historyLimit)
+            payload.history = read.entries
+            payload.historyLeftOut = read.leftOut
         } catch {
             payload.problems.append("history")
         }
+    }
+
+    /// (Import test 2026-12-19) Firefox's open and pinned tabs and tab groups, from its newest session file (while
+    /// Firefox runs it writes `recovery.jsonlz4`, at quit `sessionstore.jsonlz4`). A missing file is normal; an
+    /// unreadable one is a problem note.
+    private static func loadFirefoxTabs(folder: URL, into payload: inout BrowserImportPayload) {
+        let candidates = [folder.appendingPathComponent("sessionstore.jsonlz4"),
+                          folder.appendingPathComponent("sessionstore-backups/recovery.jsonlz4")]
+        guard let newest = newestRegularFile(candidates) else { return }
+        do {
+            addTabs(try BrowserImportFormats.firefoxTabs(try readFile(newest)), into: &payload)
+        } catch let error as BrowserImportError {
+            if case .permissionDenied = error { return }
+            payload.problems.append("Firefox's open tabs")
+        } catch {
+            payload.problems.append("Firefox's open tabs")
+        }
+    }
+
+    /// (Tab import 2026-12-19) A Chromium browser's open and pinned tabs and tab groups, from the newest complete session
+    /// file in `<profile>/Sessions` (`Session_<time>`; a browser from before 2021 with no `Sessions` folder keeps
+    /// `Current Session` in the profile). The file being written while the browser runs is the newest, so it is what the
+    /// person has open now; one the browser was still rewriting (no marker) is passed over for the next newest, as
+    /// Chromium's own restore does.
+    ///
+    /// Observed on Chrome for Testing 158 (2026-12-19): every session is written twice, plain (format 3) in `Sessions` and
+    /// encrypted with the browser's Keychain key (format 5) in `Sessions_Encrypted`, within the same second. If only the
+    /// encrypted one is kept up to date (no plain file, or a plain one more than ten minutes older), the tabs are left
+    /// behind and the summary says so. A missing file is normal; an unreadable one is a problem note.
+    private static func loadChromiumTabs(folder: URL, into payload: inout BrowserImportPayload) {
+        func sessionFiles(_ name: String) -> [URL] {
+            let sessions = folder.appendingPathComponent(name, isDirectory: true)
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: sessions.path)) ?? []
+            return names.filter { $0.hasPrefix("Session_") && isSafePathComponent($0) }.sorted(by: >).prefix(64)
+                .map { sessions.appendingPathComponent($0) }
+        }
+        var plain = sessionFiles("Sessions").filter(isRegularFile).sorted { modified($0) > modified($1) }
+        if plain.isEmpty, !FileManager.default.fileExists(atPath: folder.appendingPathComponent("Sessions").path) {
+            let current = folder.appendingPathComponent("Current Session")
+            if isRegularFile(current) { plain = [current] }
+        }
+        let encrypted = newestRegularFile(sessionFiles("Sessions_Encrypted"))
+        if let encrypted, plain.first.map({ modified($0) < modified(encrypted).addingTimeInterval(-600) }) ?? true {
+            payload.tabsLocked = true
+            return
+        }
+        for file in plain.prefix(4) {
+            do {
+                addTabs(try BrowserImportFormats.chromiumTabs(try readFile(file)), into: &payload)
+                return
+            } catch is BrowserImportFormats.IncompleteSessionError {
+                continue
+            } catch is BrowserImportFormats.EncryptedSessionError {
+                payload.tabsLocked = true
+                return
+            } catch let error as BrowserImportError {
+                if case .permissionDenied = error { return }
+                payload.problems.append("\(payload.source)'s open tabs")
+                return
+            } catch {
+                payload.problems.append("\(payload.source)'s open tabs")
+                return
+            }
+        }
+        if !plain.isEmpty { payload.problems.append("\(payload.source)'s open tabs") }
+    }
+
+    private static func isRegularFile(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+    }
+
+    private static func modified(_ url: URL) -> Date {
+        (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+    }
+
+    /// The most recently changed of `urls` that is a plain file (not a link or a folder).
+    static func newestRegularFile(_ urls: [URL]) -> URL? {
+        urls.compactMap { url -> (URL, Date)? in
+            guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
+                  values.isRegularFile == true else { return nil }
+            return (url, values.contentModificationDate ?? .distantPast)
+        }
+        .max { $0.1 == $1.1 ? $0.0.lastPathComponent < $1.0.lastPathComponent : $0.1 < $1.1 }?.0
+    }
+
+    /// Puts the tab folders ahead of the bookmarks. Tabs are web addresses only (the parsers check); tabs past the
+    /// bookmark limit, or past what one session file is read for, are counted.
+    private static func addTabs(_ tabs: ImportedTabs, into payload: inout BrowserImportPayload) {
+        payload.bookmarksPastLimit += tabs.leftOut
+        let folders = tabs.folders
+        guard !folders.isEmpty else { return }
+        let budget = max(0, bookmarkLimit - payload.bookmarkCount)
+        let kept = cappedCounting(folders, limit: budget)
+        payload.bookmarksPastLimit += kept.pastLimit
+        payload.bookmarks = kept.nodes + payload.bookmarks
+    }
+
+    /// (Import test 2026-12-19) The default search engine Firefox (or Zen) was set to, from `search.json.mozlz4`.
+    private static func loadFirefoxSearchEngine(folder: URL, into payload: inout BrowserImportPayload) {
+        let url = folder.appendingPathComponent("search.json.mozlz4")
+        guard FileManager.default.fileExists(atPath: url.path), let data = try? readFile(url) else { return }
+        payload.searchEngine = BrowserImportFormats.firefoxSearchEngine(data)
     }
 
     /// Zen's workspaces and pinned tabs from `zen-sessions.jsonlz4`. A missing file is normal (a profile that
@@ -496,7 +670,7 @@ nonisolated enum BrowserImporter {
         }
         if fm.fileExists(atPath: bookmarksURL.path) {
             do {
-                payload.bookmarks = capped(try BrowserImportFormats.safariBookmarks(try readFile(bookmarksURL)))
+                payload.setBookmarks(try BrowserImportFormats.safariBookmarks(try readFile(bookmarksURL)))
             } catch let error as BrowserImportError {
                 if case .unreadable = error { payload.problems.append("bookmarks") } else { throw mapSafari(error) }
             } catch {
@@ -507,8 +681,9 @@ nonisolated enum BrowserImporter {
         if fm.fileExists(atPath: historyURL.path) {
             do {
                 let copy = try copyDatabase(historyURL, to: scratch)
-                payload.history = try BrowserImportFormats.safariHistory(copy, since: now.addingTimeInterval(-historyWindow),
-                                                                       limit: historyLimit)
+                let read = try BrowserImportFormats.safariHistoryCounting(copy, since: historySince(now), limit: historyLimit)
+                payload.history = read.entries
+                payload.historyLeftOut = read.leftOut
             } catch let error as BrowserImportError {
                 throw mapSafari(error)
             } catch {
@@ -586,13 +761,41 @@ nonisolated enum BrowserImporter {
     /// Caps a bookmark tree at `bookmarkLimit` links and `maxFolderDepth` levels (deeper folders are flattened
     /// into their parent at the limit), drops non-web links and empty folders.
     static func capped(_ nodes: [ImportedBookmark]) -> [ImportedBookmark] {
-        var budget = bookmarkLimit
+        cappedCounting(nodes).nodes
+    }
+
+    /// `capped`, also counting what it left out: links that aren't web pages, and web links past `limit`.
+    static func cappedCounting(_ nodes: [ImportedBookmark], limit: Int = bookmarkLimit)
+        -> (nodes: [ImportedBookmark], nonWeb: Int, pastLimit: Int) {
+        var budget = limit
+        var nonWeb = 0
+        var pastLimit = 0
+        func isWeb(_ url: URL) -> Bool {
+            guard let scheme = url.scheme?.lowercased() else { return false }
+            return scheme == "http" || scheme == "https"
+        }
+        /// Firefox's `place:` queries ("Most Visited", "Recent Tags") are smart folders the browser made, not links the
+        /// person saved: dropped without being counted.
+        func isQuery(_ url: URL) -> Bool { url.scheme?.lowercased() == "place" }
+        /// Counts the left-out links of a subtree that is skipped once the budget is spent.
+        func countRest(_ nodes: ArraySlice<ImportedBookmark>) {
+            for node in nodes {
+                if let url = node.url, !isQuery(url) { if isWeb(url) { pastLimit += 1 } else { nonWeb += 1 } }
+                countRest(node.children[...])
+            }
+        }
         func walk(_ nodes: [ImportedBookmark], depth: Int) -> [ImportedBookmark] {
             var result: [ImportedBookmark] = []
-            for node in nodes {
-                guard budget > 0 else { break }
+            for (index, node) in nodes.enumerated() {
+                guard budget > 0 else {
+                    countRest(nodes[index...])
+                    break
+                }
                 if let url = node.url {
-                    guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { continue }
+                    guard isWeb(url) else {
+                        if !isQuery(url) { nonWeb += 1 }
+                        continue
+                    }
                     budget -= 1
                     result.append(ImportedBookmark(title: PageText.singleLine(node.title, limit: 300), url: url))
                 } else if depth >= maxFolderDepth {
@@ -607,6 +810,7 @@ nonisolated enum BrowserImporter {
             }
             return result
         }
-        return walk(nodes, depth: 0)
+        let result = walk(nodes, depth: 0)
+        return (result, nonWeb, pastLimit)
     }
 }

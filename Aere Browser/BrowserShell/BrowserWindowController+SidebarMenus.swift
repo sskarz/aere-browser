@@ -3,7 +3,8 @@
 //  Aere Browser
 //
 //  The right-click menu of everything in the sidebar: a tab, a pinned tab, a favorite, a folder, a note, a Sketchbook, the
-//  agent chat's row, a Space's dot. (Managing things) Each is an `ItemMenu`, so they all have the same order.
+//  agent chat's row, a Space's dot. (Managing things) Each is an `ItemMenu`, so they all have the same order. (Lend a tab)
+//  A web tab can be handed to a running agent and taken back.
 //
 
 import AppKit
@@ -148,6 +149,7 @@ extension BrowserWindowController {
         if !isIncognito, Workspace.origin(of: item.tab?.state.url ?? item.url) != nil {
             own.append(.submenu(title: "Add to Sketchbook", identifier: "aere.menu.addToEasel", addToEaselSubmenu(itemID: id)))
         }
+        own += agentLendEntries(for: item)  // (Lend a tab) hand this tab to a running agent, or take it back
         own += tabPlaceEntries(for: item)
         if item.section == .today, workspace.store != nil, !isIncognito {
             own.append(.action(.init("Archive Tab", "aere.menu.archive") { [weak self] in self?.archiveTab(id: id) }))
@@ -159,6 +161,61 @@ extension BrowserWindowController {
             menu.delete = [.init("Delete Tab", "aere.menu.deleteTab") { [weak self] in self?.deleteItem(id) }]
         }
         return menu
+    }
+
+    // MARK: Lending a tab to an agent
+
+    /// (Lend a tab) "Let an Agent Use This Tab ▸" (the running agent sessions) on the person's own web tab, or "Take This
+    /// Tab Back" on a tab they lent. Nothing in a private window, with Agents off, on a tab an agent opened or on a page
+    /// agents may never use (`AgentSessionManager.lendRefusal`).
+    private func agentLendEntries(for item: SidebarItem) -> [ItemMenu.Entry] {
+        guard !isIncognito, AereSettings.shared.agentsEnabled else { return [] }
+        let id = item.id
+        let manager = AgentSessionManager.shared
+        if let control = item.tab?.state.agentControl {
+            guard let session = manager.sessions[control.sessionID], session.isLent(id) else { return [] }
+            return [.action(.init("Take This Tab Back", "aere.menu.takeTabBack") { [weak session] in
+                _ = session?.takeBack(id)
+            })]
+        }
+        let url: URL? = item.tab.flatMap { $0.state.currentItemURL ?? $0.state.url } ?? item.url
+        guard AgentSessionManager.lendRefusal(for: url) == nil else { return [] }
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        // (SEC-H2) A lent tab runs on the person's own signed-in data: nothing to choose while that switch is off.
+        guard AereSettings.shared.agentsMayUseSignedInSessions else {
+            let off = submenu.addAction(AgentSessionManager.lendNeedsSignedInSessions, "aere.menu.lendTab.signedInOff") {}
+            off.isEnabled = false
+            return [.submenu(title: "Let an Agent Use This Tab", identifier: "aere.menu.lendTab", submenu)]
+        }
+        let choices = manager.lendChoices()
+        if choices.isEmpty {
+            let none = submenu.addAction("No agent is running", "aere.menu.lendTab.none") {}
+            none.isEnabled = false
+        }
+        for (index, choice) in choices.enumerated() {
+            let session = choice.session
+            submenu.addAction(choice.name, "aere.menu.lendTab.\(index + 1)") { [weak self, weak session] in
+                guard let self, let session else { return }
+                self.lendTab(id, to: session)
+            }
+        }
+        return [.submenu(title: "Let an Agent Use This Tab", identifier: "aere.menu.lendTab", submenu)]
+    }
+
+    /// Hands the tab to `session`; a refusal shows as a notice (the tab stays as it was).
+    private func lendTab(_ id: UUID, to session: AgentSession) {
+        guard let item = workspace.items[id], let tab = workspace.tab(for: item) as? WebKitTab else { return }
+        let name = AgentAttentionCaption.singleLine(session.agent.displayName, limit: 40)
+        Task { @MainActor [weak self] in
+            do {
+                try await AgentSessionManager.shared.lend(tab, to: session)
+                self?.rootView.pageNotice.show("\(name) can use this tab now. To take it back, right-click the tab.", kind: .info)
+            } catch {
+                let reason = (error as? AgentError)?.message ?? error.localizedDescription
+                self?.rootView.pageNotice.show("Couldn't hand the tab to \(name): \(reason)", kind: .problem)
+            }
+        }
     }
 
     private func splitEntries(_ id: UUID) -> [ItemMenu.Entry] {

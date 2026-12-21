@@ -31,6 +31,8 @@ enum AgentMonitorLayout {
     static let headerHeight: CGFloat = 30
     static var viewportWidth: CGFloat { cardWidth - 2 * pad }
     static let captionHeight: CGFloat = 18
+    /// Attention's note / failure card (`AgentAttentionNoteCard.height`).
+    static var noteHeight: CGFloat { 28 + AereTheme.shadowOffset }
     static let buttonHeight: CGFloat = 28
     static let buttonGap: CGFloat = 6
     static let thumbnailSize = NSSize(width: 72, height: 58)
@@ -258,6 +260,8 @@ final class AgentMonitorPanel: NSPanel {
 
     private func isOverViewport(_ event: NSEvent) -> Bool {
         let viewport = card.viewport
+        // (2026-12-18) A hidden lens (no tab) is not there: presses on the caption / thumbnails under it go through.
+        guard !viewport.isHidden else { return false }
         let point = viewport.convert(event.locationInWindow, from: nil)
         return viewport.bounds.contains(point)
     }
@@ -364,6 +368,8 @@ final class AgentMonitorCardView: FlippedView {
     let expandButton = AgentMonitorButton(frame: .zero)
     /// (#1642) The shown session has ended: Pause / Resume and Stop are hidden.
     private(set) var isEnded = false
+    /// The shown session has a tab of its own to show in the lens (see `layout`).
+    private(set) var hasPage = true
     private(set) var thumbnails: [AgentMonitorThumbnailView] = []
     private var colorHex = "#2F6FDE"
 
@@ -383,6 +389,7 @@ final class AgentMonitorCardView: FlippedView {
         stopButton.title = "Stop"
         stopButton.style = .primary
         expandButton.title = "Expand"
+        for button in [takeOverButton, pauseButton, stopButton, expandButton] { button.labelInset = 7 }
         ScribbleLabels.identify(takeOverButton, "aere.agentMonitor.takeOver", label: "Take over from the agent")
         ScribbleLabels.identify(pauseButton, "aere.agentMonitor.pause", label: "Pause the agent")
         ScribbleLabels.identify(stopButton, "aere.agentMonitor.stop", label: "Stop the agent")
@@ -396,9 +403,11 @@ final class AgentMonitorCardView: FlippedView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     /// Lays the card out for a viewport of `aspect` (height / width) and `thumbnailCount` thumbnails (none below 2).
+    /// `hasPage` false (2026-12-18, owner): the session has no tab of its own (it only looks at the person's tabs or page,
+    /// or hasn't opened one yet): no lens box and no buttons (each needs a tab), just the name and the caption.
     /// Returns true when the buttons moved (the press guard re-arms).
     @discardableResult
-    func layout(aspect: CGFloat, thumbnailCount: Int, ended: Bool = false) -> Bool {
+    func layout(aspect: CGFloat, thumbnailCount: Int, ended: Bool = false, hasPage: Bool = true) -> Bool {
         let pad = AgentMonitorLayout.pad
         let width = AgentMonitorLayout.cardWidth
         let inner = AgentMonitorLayout.viewportWidth
@@ -410,22 +419,30 @@ final class AgentMonitorCardView: FlippedView {
                                   height: (inner * aspect).rounded())
         viewport.frame = viewportRect
         ring.frame = viewportRect.insetBy(dx: -4, dy: -4)
-        captionLabel.frame = NSRect(x: pad + 2, y: viewportRect.maxY + 9, width: inner - 4,
-                                    height: AgentMonitorLayout.captionHeight)
+        viewport.isHidden = !hasPage
+        ring.isHidden = !hasPage
+        captionLabel.frame = NSRect(x: pad + 2, y: hasPage ? viewportRect.maxY + 9 : AgentMonitorLayout.headerHeight + 4,
+                                    width: inner - 4, height: AgentMonitorLayout.captionHeight)
         let buttonsY = captionLabel.frame.maxY + 6
         let gap = AgentMonitorLayout.buttonGap
         // (#1642, owner's default) After the session ended only Take over and Expand are left (nothing to pause or stop).
-        let endedChanged = ended != isEnded
+        let endedChanged = ended != isEnded || hasPage != self.hasPage
         isEnded = ended
-        let shown = ended ? [takeOverButton, expandButton] : [takeOverButton, pauseButton, stopButton, expandButton]
-        let buttonWidth = floor((inner - CGFloat(shown.count - 1) * gap) / CGFloat(shown.count))
-        for (index, button) in shown.enumerated() {
-            button.frame = NSRect(x: pad + CGFloat(index) * (buttonWidth + gap), y: buttonsY, width: buttonWidth,
-                                  height: AgentMonitorLayout.buttonHeight)
+        self.hasPage = hasPage
+        let shown = !hasPage ? [] : ended ? [takeOverButton, expandButton] : [takeOverButton, pauseButton, stopButton, expandButton]
+        var x = pad
+        for (button, buttonWidth) in zip(shown, buttonWidths(shown, room: inner - CGFloat(shown.count - 1) * gap)) {
+            button.frame = NSRect(x: x, y: buttonsY, width: buttonWidth, height: AgentMonitorLayout.buttonHeight)
+            x += buttonWidth + gap
         }
-        pauseButton.isHidden = ended
-        stopButton.isHidden = ended
-        var bottom = buttonsY + AgentMonitorLayout.buttonHeight
+        pauseButton.isHidden = ended || !hasPage
+        stopButton.isHidden = ended || !hasPage
+        takeOverButton.isHidden = !hasPage
+        expandButton.isHidden = !hasPage
+        // Without a page, attention's note / failure card sits right under the header, over the caption (its own text
+        // says what the caption would): the card keeps room for it so it never covers the name or the thumbnails.
+        var bottom = hasPage ? buttonsY + AgentMonitorLayout.buttonHeight
+            : max(captionLabel.frame.maxY, AgentMonitorLayout.headerHeight + AgentMonitorLayout.noteHeight + 2)
         let count = thumbnailCount >= 2 ? thumbnailCount : 0
         let changed = count != thumbnails.count
         while thumbnails.count > count { thumbnails.removeLast().removeFromSuperview() }
@@ -454,6 +471,55 @@ final class AgentMonitorCardView: FlippedView {
         setFrameSize(newSize)
         needsDisplay = true
         return moved
+    }
+
+    /// (2026-12-18) The button row's widths, filling `room`. Equal widths when every label fits on one line that way;
+    /// otherwise each button gets what its label needs plus an equal share of what is left, so "Take over" and "Expand"
+    /// never wrap onto two lines (equal quarters of the 340 pt card were too narrow for them). Pause is measured with
+    /// "Resume" too, so nothing moves when it flips. If even that can't fit, the labels step down a point at a time.
+    private func buttonWidths(_ buttons: [AgentMonitorButton], room: CGFloat) -> [CGFloat] {
+        guard !buttons.isEmpty else { return [] }
+        func needed(_ button: AgentMonitorButton) -> CGFloat {
+            let titles = button === pauseButton ? ["Pause", "Resume", button.title] : [button.title]
+            return titles.map { Self.oneLineWidth(of: button, for: $0) }.max() ?? 0
+        }
+        var titleSize: CGFloat = 13
+        var needs: [CGFloat] = []
+        while true {
+            for button in buttons where button.titleSize != titleSize { button.titleSize = titleSize }
+            needs = buttons.map(needed)
+            if needs.reduce(0, +) <= room || titleSize <= 11 { break }
+            titleSize -= 1
+        }
+        let equal = floor(room / CGFloat(buttons.count))
+        var widths: [CGFloat]
+        // Equal when that already fits, and (never expected) when even the smallest labels can't fit: wrapping beats
+        // running off the card.
+        if needs.allSatisfy({ $0 <= equal }) || needs.reduce(0, +) > room {
+            widths = Array(repeating: equal, count: buttons.count)
+        } else {
+            let spare = max(0, room - needs.reduce(0, +))
+            widths = needs.map { floor($0 + spare / CGFloat(buttons.count)) }
+        }
+        // The last button ends at the row's right edge (rounding never leaves a ragged gap).
+        widths[widths.count - 1] = max(widths[widths.count - 1], room - widths.dropLast().reduce(0, +))
+        return widths
+    }
+
+    /// (Perf, n8) `oneLineWidth` is pure in the label and the button's title size, style and inset, and every monitor
+    /// refresh measured the same few labels again (6-18 times): each width is measured once.
+    private struct LabelWidthKey: Hashable {
+        var title: String, titleSize: CGFloat, style: ScribbleNSButton.Style, labelInset: CGFloat
+    }
+    private static var labelWidths: [LabelWidthKey: CGFloat] = [:]
+
+    private static func oneLineWidth(of button: AgentMonitorButton, for title: String) -> CGFloat {
+        let key = LabelWidthKey(title: title, titleSize: button.titleSize, style: button.style, labelInset: button.labelInset)
+        if let known = labelWidths[key] { return known }
+        let width = button.oneLineWidth(for: title)
+        if labelWidths.count > 256 { labelWidths.removeAll(keepingCapacity: true) }
+        labelWidths[key] = width
+        return width
     }
 
     /// The card's face (without the checker shadow).

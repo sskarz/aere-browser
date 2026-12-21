@@ -345,7 +345,7 @@ final class AgentAttentionMarksView: AgentAttentionOverlayView {
             if !folded {
                 note.text = need.note
                 let width = note.fittingWidth(max: max(120, cardRect.width - 16))
-                note.frame = NSRect(x: (cardRect.midX - width / 2).rounded(), y: cardRect.minY + Self.noteTop(in: cardRect),
+                note.frame = NSRect(x: (cardRect.midX - width / 2).rounded(), y: cardRect.minY + (noteTop ?? Self.noteTop(in: cardRect)),
                                     width: width, height: AgentAttentionNoteCard.height)
                 note.isHidden = false
                 caret.frame = NSRect(x: note.frame.minX + 14, y: note.frame.maxY + 1, width: 2, height: 14)
@@ -364,7 +364,7 @@ final class AgentAttentionMarksView: AgentAttentionOverlayView {
             if !folded {
                 reasonLabel.text = reason
                 let width = reasonLabel.fittingWidth(max: max(120, cardRect.width - 16))
-                reasonLabel.frame = NSRect(x: (cardRect.midX - width / 2).rounded(), y: cardRect.minY + Self.noteTop(in: cardRect),
+                reasonLabel.frame = NSRect(x: (cardRect.midX - width / 2).rounded(), y: cardRect.minY + (noteTop ?? Self.noteTop(in: cardRect)),
                                            width: width, height: AgentAttentionNoteCard.height)
                 reasonLabel.isHidden = false
             }

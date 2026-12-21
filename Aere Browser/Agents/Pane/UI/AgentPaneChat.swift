@@ -444,6 +444,9 @@ final class AgentPaneChat {
     var onForked: ((String) -> Void)?
     /// (Inkwell) What the agent last reported about its usage (context, cost, tokens, plan limits); empty until it does.
     private(set) var usage = AgentChatUsage()
+    /// (2026-12-19) How an update of its agent started from this chat's usage menu went ("…Start a new Antigravity chat"):
+    /// said in that menu instead of offering the update again, since this chat keeps the agent it started with.
+    var agentUpdateNote: String?
     /// (Inkwell review) What the chat knew before its agent woke from rest, shown until the new process reports each part
     /// afresh (its first reports are partial: an account, a plan).
     private var usageBeforeWake = AgentChatUsage()

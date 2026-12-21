@@ -31,9 +31,9 @@ final class AgentAccountsSectionView: NSView {
     private final class Row {
         let option: AgentAccountOption
         let title: NSTextField
-        let detail = ScribbleLabels.body("", size: 11.5, swatch: .inkSecondary)
-        let status = ScribbleLabels.body("", size: 12, swatch: .inkSecondary, weight: .semibold)
-        let problem = ScribbleLabels.body("", size: 11.5, swatch: .accent)
+        let detail = ScribbleLabels.body("", size: 12, swatch: .settingsInkSecondary)
+        let status = ScribbleLabels.body("", size: 12, swatch: .settingsInkSecondary, weight: .semibold)
+        let problem = ScribbleLabels.body("", size: 12, swatch: .accent)
         var connect: ScribbleNSButton?
         var remove: ScribbleNSButton!
         var task: Task<Void, Never>?
@@ -75,10 +75,10 @@ final class AgentAccountsSectionView: NSView {
             // One line under the Codex row: "(logo) ChatGPT plan · Not signed in   [Sign In]".
             addSubview(chatGPTLogo)
             row.title.stringValue = "ChatGPT plan"
-            row.title.font = AereTheme.nsBodyFont(size: 12.5, weight: .medium)
+            row.title.font = AereTheme.nsBodyFont(size: 12, weight: .medium)
             row.detail.isHidden = true
             row.status.alignment = .left
-            row.status.font = AereTheme.nsBodyFont(size: 12.5)
+            row.status.font = AereTheme.nsBodyFont(size: 12)
         }
         observer = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { if self?.window != nil { self?.refresh() } }
@@ -109,11 +109,11 @@ final class AgentAccountsSectionView: NSView {
         row.status.setAccessibilityElement(true)
         row.problem.setAccessibilityElement(true)
         [row.title, row.detail, row.status, row.problem].forEach(addSubview)
-        let button = ScribbleNSButton.make(option.actionTitle, identifier: base + ".connect", style: .secondary,
+        let button = ScribbleNSButton.flat(option.actionTitle, identifier: base + ".connect", style: .secondary,
                                            target: self, action: #selector(connectPressed(_:)))
         row.connect = button
         addSubview(button)
-        row.remove = ScribbleNSButton.make("Remove", identifier: base + ".remove", style: .secondary, target: self,
+        row.remove = ScribbleNSButton.flat("Remove", identifier: base + ".remove", style: .secondary, target: self,
                                            action: #selector(removePressed(_:)))
         addSubview(row.remove)
         rows.append(row)

@@ -115,13 +115,12 @@ final class AgentsGroundworkE2ETests: AereE2ETestCase {
         XCTAssertTrue(AgentServices.shared.driver === AgentDriver.shared, "the driver area installs its driver")
 
         XCTAssertEqual(AereSettingsTabsView.pages.map(\.id).last, "agents")
-        XCTAssertLessThanOrEqual(AereSettingsTabsView.sidebarHeight, AereSettingsTabsView.size(for: "agents").height,
-                                 "every tab fits the Settings window's sidebar")
 
-        let page = AgentsSettingsPage.makeView()
-        page.frame = NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: AgentsSettingsPage.height())
+        let page = try XCTUnwrap(AgentsSettingsPage.makeView() as? AgentsSettingsPageView)
+        page.frame = NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: page.pageHeight(forWidth: AereSettingsTabsView.pageWidth) ?? 0)
         page.layoutSubtreeIfNeeded()
-        let toggle = try XCTUnwrap(page.subviews.first { $0.identifier?.rawValue == "aere.settings.agents.enabled" } as? ScribbleToggle)
+        let toggle = try XCTUnwrap(page.enabledToggle)
+        XCTAssertEqual(toggle.identifier?.rawValue, "aere.settings.agents.enabled")
         XCTAssertFalse(toggle.isOn)
         var posted: Bool?
         let token = NotificationCenter.default.addObserver(forName: AereSettings.agentsEnabledDidChange, object: nil,

@@ -3,9 +3,9 @@ import AppKit
 import Foundation
 import XCTest
 
-/// Settings in six / seven tabs (General, Appearance, Browsing, Privacy, Shortcuts, Site Search, AI): every old
-/// `aere.settings.*` id on exactly one tab, an animated window resize + crossfade between tabs (instant under Reduce
-/// Motion), the remembered tab, and every control still writing the same defaults keys.
+/// Settings in twelve sections: every old `aere.settings.*` id in exactly one of them, one window size for all with a
+/// crossfade between pages (instant under Reduce Motion), the remembered section, and every control still writing the same
+/// defaults keys.
 ///
 /// One class for the former SettingsTabsSmoke and AdversarialSettingsTabs classes. Each old test body is a part
 /// (functions named after the old tests, in the `+Smoke` / `+Adversarial` files) run inside a `scenario(…)` on a fresh session.
@@ -16,9 +16,7 @@ final class SettingsTabsE2ETests: AereE2ETestCase {
         try super.tearDownWithError()
     }
 
-    /// The transition for parts that must catch the window between two sizes. The curve starts fast, so of a 0.5 s switch
-    /// only the first ~0.2 s has an in-between size; a machine busy that long (several suites at once) jumped past it and
-    /// the part failed although the animation ran.
+    /// The transition for parts that must catch a switch halfway, also on a busy machine.
     static let watchedTransition: TimeInterval = 3
 
     func resetSettingsHooks() {
@@ -46,26 +44,26 @@ final class SettingsTabsE2ETests: AereE2ETestCase {
         try await settingsPart("AdversarialSettingsTabs.testGarbageStoredTabsOpenGeneralWithoutCrashing") { try await garbageStoredTabsOpenGeneralWithoutCrashing() }
     }
 
-    /// Merged from: SettingsTabsSmoke.testSwitchingTabsResizesTheWindowKeepingTheTopLeft, .testAnimatedSwitchPassesThroughInBetweenSizes,
-    /// .testReduceMotionSwitchesInstantlyEvenWithALongHook, AdversarialSettingsTabs.testAnimatedSwitchOnTheRealWindowPassesThroughInBetweenSizesAndStaysPut,
+    /// Merged from: SettingsTabsSmoke.testSwitchingTabsKeepsTheWindowFrame, .testAnimatedSwitchCrossfadesThePages,
+    /// .testReduceMotionSwitchesInstantlyEvenWithALongHook, AdversarialSettingsTabs.testAnimatedSwitchOnTheRealWindowKeepsItsFrameAndStaysPut,
     /// .testReduceMotionToggledOnAppearanceMakesTheNextSwitchInstant. Guards lessons: none numbered.
-    func testSwitchingResizesTheWindowAnimatedOrInstantUnderReduceMotion() async throws {
-        try await settingsPart("SettingsTabsSmoke.testSwitchingTabsResizesTheWindowKeepingTheTopLeft") { try await switchingTabsResizesTheWindowKeepingTheTopLeft() }
-        try await settingsPart("SettingsTabsSmoke.testAnimatedSwitchPassesThroughInBetweenSizes") { try await animatedSwitchPassesThroughInBetweenSizes() }
+    func testSwitchingKeepsTheWindowAndCrossfadesOrIsInstantUnderReduceMotion() async throws {
+        try await settingsPart("SettingsTabsSmoke.testSwitchingTabsKeepsTheWindowFrame") { try await switchingTabsKeepsTheWindowFrame() }
+        try await settingsPart("SettingsTabsSmoke.testAnimatedSwitchCrossfadesThePages") { try await animatedSwitchCrossfadesThePages() }
         try await settingsPart("SettingsTabsSmoke.testReduceMotionSwitchesInstantlyEvenWithALongHook") { try await reduceMotionSwitchesInstantlyEvenWithALongHook() }
-        try await settingsPart("AdversarialSettingsTabs.testAnimatedSwitchOnTheRealWindowPassesThroughInBetweenSizesAndStaysPut") { try await animatedSwitchOnTheRealWindowPassesThroughInBetweenSizesAndStaysPut() }
+        try await settingsPart("AdversarialSettingsTabs.testAnimatedSwitchOnTheRealWindowKeepsItsFrameAndStaysPut") { try await animatedSwitchOnTheRealWindowKeepsItsFrameAndStaysPut() }
         try await settingsPart("AdversarialSettingsTabs.testReduceMotionToggledOnAppearanceMakesTheNextSwitchInstant") { try await reduceMotionToggledOnAppearanceMakesTheNextSwitchInstant() }
     }
 
     /// Merged from: AdversarialSettingsTabs.testRealSettingsWindowIsAppKitOwnedAndFollowsEveryTab, .testSixTabsPressedWithinOneAnimationAndBackMidAnimation,
-    /// .testClosingTheWindowMidAnimationThenReopening, .testReopeningFollowsATabStoredMeanwhile, .testWindowMadeSmallerBeforeSwitchingStillEndsAtTheTabsSize.
+    /// .testClosingTheWindowMidAnimationThenReopening, .testReopeningFollowsATabStoredMeanwhile, .testWindowMadeSmallerKeepsThatSizeAndEveryPageFits.
     /// Guards lessons: #498 (a replaced animation's stale completion must not end the newer switch).
     func testTheRealSettingsWindowSurvivesRapidSwitchingClosingAndResizing() async throws {
         try await settingsPart("AdversarialSettingsTabs.testRealSettingsWindowIsAppKitOwnedAndFollowsEveryTab") { try await realSettingsWindowIsAppKitOwnedAndFollowsEveryTab() }
         try await settingsPart("AdversarialSettingsTabs.testSixTabsPressedWithinOneAnimationAndBackMidAnimation") { try await sixTabsPressedWithinOneAnimationAndBackMidAnimation() }
         try await settingsPart("AdversarialSettingsTabs.testClosingTheWindowMidAnimationThenReopening") { try await closingTheWindowMidAnimationThenReopening() }
         try await settingsPart("AdversarialSettingsTabs.testReopeningFollowsATabStoredMeanwhile") { try await reopeningFollowsATabStoredMeanwhile() }
-        try await settingsPart("AdversarialSettingsTabs.testWindowMadeSmallerBeforeSwitchingStillEndsAtTheTabsSize") { try await windowMadeSmallerBeforeSwitchingStillEndsAtTheTabsSize() }
+        try await settingsPart("AdversarialSettingsTabs.testWindowMadeSmallerKeepsThatSizeAndEveryPageFits") { try await windowMadeSmallerKeepsThatSizeAndEveryPageFits() }
     }
 
     /// Merged from: SettingsTabsSmoke.testToggleOnAnotherTabPersistsAndBehavesAsBefore, .testResetSidebarWidthButtonOnAppearance,

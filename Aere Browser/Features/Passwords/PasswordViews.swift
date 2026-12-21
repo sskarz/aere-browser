@@ -81,7 +81,7 @@ final class PasswordsCard: OverlayCardView {
     private let emptyLabel = ScribbleLabels.body("", size: 12.5)
     let statusLabel = ScribbleLabels.body("", size: 11.5)
     private var neverHeader: NSTextField?
-    /// Settings ▸ Never-Saved Sites…: the keyboard starts on the first of them.
+    /// Settings ▸ Passwords & Addresses ▸ Sites that never save: the keyboard starts on the first of them.
     var startsAtNeverSaved = false
     private(set) var logins: [SavedLogin] = []
     private(set) var exceptions: [PasswordExceptionRecord] = []

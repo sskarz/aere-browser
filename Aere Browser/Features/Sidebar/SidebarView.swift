@@ -11,6 +11,7 @@
 //
 
 import AppKit
+import QuartzCore
 import SwiftUI
 
 /// What one window's sidebar shows (built by BrowserWindowController from the Workspace).
@@ -143,6 +144,8 @@ final class SidebarView: FlippedDrawnView {
     let tidyTabsButton = ScribbleIconButton(glyph: .sortLines, identifier: "aere.tidyTabsButton", label: "Group Today Tabs")
     let tidyCancelButton = ScribbleIconButton(glyph: .close, identifier: "aere.tidyTabsCancel", label: "Stop Grouping")
     let tidyStatusLabel = ScribbleLabels.body("Grouping…", size: 12, swatch: .inkSecondary)
+    /// (Ink Threads) While Group Tabs works: threads between the tabs it finds belong together (TidyThreads.swift).
+    let tidyThreads = TidyThreadsView()
     let pinnedPlaceholder = ScribbleLabels.body("Pin tabs to keep them here.", size: 11.5)
     let todaySection = FlippedView()
     private let todayHeader = SectionHeaderView(title: "Today")
@@ -323,7 +326,8 @@ final class SidebarView: FlippedDrawnView {
         spaceSwitcher.setAccessibilityRole(.group)
 
         [pinnedHeader, newFolderButton, pinnedPlaceholder].forEach(pinnedSection.addSubview)
-        [todayHeader, newEaselButton, tidyTabsButton, tidyCancelButton, tidyStatusLabel, newTabButton].forEach(todaySection.addSubview)
+        [todayHeader, newEaselButton, tidyTabsButton, tidyCancelButton, tidyStatusLabel, newTabButton, tidyThreads].forEach(todaySection.addSubview)
+        tidyThreads.sidebar = self
         [projectSection, pinnedSection, todaySection].forEach(listView.addSubview)
         projectSection.isHidden = true
         extensionsToolbar.isHidden = true
@@ -342,11 +346,18 @@ final class SidebarView: FlippedDrawnView {
 
     override var isOpaque: Bool { !isFloating && drawsBackdrop }
 
-    /// (M13a) The collapsed sidebar: it floats over the page card as a card of its own (rounded, ink outline; the
-    /// root view draws its checker shadow).
+    /// (M13a) The collapsed sidebar: it floats over the page card as a card of its own (rounded; the root view draws
+    /// its checker shadow and, above it and anything sliding in it, its ink outline: `FloatingSidebarOutlineView`).
     var isFloating = false {
         didSet { if isFloating != oldValue { needsDisplay = true } }
     }
+
+    /// (2026-12-18) How far the sidebar is from where it rests (a floating slide or the collapse moving it past the
+    /// window's edge). The backdrop is painted as if it were at rest: moving a view doesn't repaint it, so a paint
+    /// made mid-move (a Space colour fade, an appearance change) is what shows once it lands. Painted against the
+    /// window where it was, the part past the window's edge was left unpainted and stayed see-through after landing
+    /// (the page and the checker shadow showed through a band down the sidebar's side).
+    var backdropShift: CGSize = .zero
 
     static let floatingRadius: CGFloat = 14
 
@@ -366,32 +377,97 @@ final class SidebarView: FlippedDrawnView {
                                                      outline: false, anchored: true).cgPath)
             ctx.clip()
         }
+        // The window's canvas and the paper's phase as they are with the sidebar at rest (`backdropShift`).
+        let shift = backdropShift
+        let canvas = (superview.map { convert($0.bounds, from: $0) } ?? bounds).offsetBy(dx: shift.width, dy: shift.height)
+        let restingOrigin = superview.map { convert(NSPoint.zero, to: $0) } ?? frame.origin
+        let phase = NSPoint(x: restingOrigin.x - shift.width, y: restingOrigin.y - shift.height)
         if let spaceColor {
             // The window's blend, laid out over the root view so it joins the frame around the sidebar. The
             // sidebar's own appearance already follows the colour's mode.
-            let canvas = superview.map { convert($0.bounds, from: $0) } ?? bounds
             SpaceBackdrop.fill(ctx, rect: dirtyRect, canvas: canvas, color: spaceColor, dark: dark, scale: scale)
         } else {
-            let phase = superview.map { convert(NSPoint.zero, to: $0) } ?? frame.origin
             ScribbleTexture.fillPaper(ctx, rect: dirtyRect, dark: dark, scale: scale, phase: phase)
         }
         if let fade = colorFade, fade.alpha > 0 {
-            let canvas = superview.map { convert($0.bounds, from: $0) } ?? bounds
-            let phase = superview.map { convert(NSPoint.zero, to: $0) } ?? frame.origin
             let systemDark = AereTheme.Swatch.isDark(superview?.effectiveAppearance ?? effectiveAppearance)
             SpaceBackdrop.fade(ctx, alpha: fade.alpha) {
                 SpaceBackdrop.paint(ctx, look: fade.look, rect: dirtyRect, canvas: canvas, systemDark: systemDark,
                                     scale: scale, phase: phase)
             }
         }
-        if isFloating {
-            ctx.restoreGState()
-            ctx.addPath(ScribblePen.roughRoundedRect(floatingFace, radius: Self.floatingRadius, seed: seed, wobble: 0.5,
-                                                     outline: true, anchored: true).cgPath)
-            ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
-            ctx.setLineWidth(AereTheme.line * 0.85)
-            ctx.strokePath()
+        if isFloating { ctx.restoreGState() }
+    }
+
+    /// (2026-12-18) The floating card's ink outline (the root view's `FloatingSidebarOutlineView` strokes it above the
+    /// sidebar and a Space slide's preview, so nothing sliding across the card's edge covers it).
+    static func strokeFloatingOutline(_ ctx: CGContext, in bounds: CGRect, dark: Bool) {
+        ctx.addPath(ScribblePen.roughRoundedRect(bounds.insetBy(dx: 1, dy: 1), radius: floatingRadius,
+                                                 seed: AereTheme.seed(for: "floatingSidebar"), wobble: 0.5,
+                                                 outline: true, anchored: true).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.setLineWidth(AereTheme.line * 0.85)
+        ctx.strokePath()
+    }
+
+    /// (2026-12-18) What a Space slide may show of a floating sidebar (and of the next Space's preview over it): the
+    /// card up to the outer edge of its ink, so the next Space's look and the rows crossing the edge stay inside the
+    /// outline instead of filling its rounded corners and the sliver outside its line. The hand-drawn card is not
+    /// symmetric (each corner has its own radius, the line bows in and out) and whether a mask layer's y runs down or up
+    /// in a flipped view's layer is AppKit's business, so the mask is that shape AND its upside-down twin: never past the
+    /// ink either way up, and never further in than the ink's inner edge (the twin differs by under the line's width).
+    static func floatingSlideMask(in bounds: CGRect) -> CGPath {
+        let seed = AereTheme.seed(for: "floatingSidebar")
+        let face = bounds.insetBy(dx: 1, dy: 1)
+        let fill = ScribblePen.roughRoundedRect(face, radius: floatingRadius, seed: seed, wobble: 0.5, outline: false,
+                                                anchored: true).cgPath
+        let line = ScribblePen.roughRoundedRect(face, radius: floatingRadius, seed: seed, wobble: 0.5, outline: true,
+                                                anchored: true).cgPath
+            .copy(strokingWithWidth: AereTheme.line * 0.85, lineCap: .round, lineJoin: .round, miterLimit: 2)
+        let card = fill.union(line)
+        var flip = CGAffineTransform(translationX: 0, y: bounds.minY + bounds.maxY).scaledBy(x: 1, y: -1)
+        guard let twin = card.copy(using: &flip) else { return card }
+        return card.intersection(twin)
+    }
+
+    /// The last slide mask's size and path (made once per size: a few path operations).
+    private static var slideMaskCache: (size: CGSize, path: CGPath)?
+
+    private static func cachedSlideMask(for size: CGSize) -> CGPath {
+        if let cache = slideMaskCache, cache.size == size { return cache.path }
+        let path = floatingSlideMask(in: CGRect(origin: .zero, size: size))
+        slideMaskCache = (size, path)
+        return path
+    }
+
+    /// (2026-12-18) A Space slide moves the contents: they are clipped to the sidebar (and, floating, to its card).
+    func setSlideClipping(_ on: Bool) {
+        if clipsToBounds != on { clipsToBounds = on }
+        if on, isFloating { wantsLayer = true }
+        Self.applySlideMask(to: self, on: on && isFloating)
+    }
+
+    /// Puts the floating card's slide mask on `view`'s layer (or takes it off), without implicit animation.
+    static func applySlideMask(to view: NSView, on: Bool) {
+        guard let layer = view.layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard on else {
+            if layer.mask != nil { layer.mask = nil }
+            return
         }
+        let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+        mask.frame = view.bounds
+        mask.path = cachedSlideMask(for: view.bounds.size)
+        if layer.mask !== mask { layer.mask = mask }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
+        super.setFrameSize(newSize)
+        // A size change mid-slide (a width set in another window) keeps the mask on the card.
+        if changed, layer?.mask != nil { Self.applySlideMask(to: self, on: true) }
     }
 
     // MARK: Swipe between Spaces (M13a)
@@ -599,6 +675,8 @@ final class SidebarView: FlippedDrawnView {
         needsLayout = true
         layoutSubtreeIfNeeded()
         if sameSpace { blendRows(from: before) }
+        keepTidyThreadsOnTop()
+        tidyThreads.sidebarDidApply()
         keyboard.rowsDidChange()
         animateStaples(from: staplesBefore, gone: goneStaples, animated: sameSpace)
         let selectedEasel = (pinnedRows + todayRows).first {
@@ -651,19 +729,35 @@ final class SidebarView: FlippedDrawnView {
     @objc private func tidyClicked() { onTidyTabs?() }
     @objc private func tidyCancelClicked() { onCancelTidy?() }
 
-    /// (M16b) What the Today header shows for Tidy Tabs: nothing, the Group Tabs button, or (while the model works) "Tidying…" with a
-    /// cancel button. The status label shows "Tidying…".
+    /// (M16b) What the Today header shows for Tidy Tabs: nothing, the Group Tabs button, or (while the model works) a
+    /// cancel button and the working state. (Ink Threads, 2026-12-18) The working state keeps "Today" and turns its red
+    /// underline into the ink trail; without motion (Reduce Motion, the XCTest host, off screen) the header gives way to
+    /// the "Grouping…" status label as before.
     private(set) var tidyIsWorking = false
     private(set) var tidyIsAvailable = false
     func setTidy(available: Bool, working: Bool) {
         guard available != tidyIsAvailable || working != tidyIsWorking else { return }
         tidyIsAvailable = available
         tidyIsWorking = working
+        let inks = working && ToastMotion.plan(for: self).map { !$0.reduced } ?? false
         tidyTabsButton.isHidden = !available || working
         tidyCancelButton.isHidden = !working
-        tidyStatusLabel.isHidden = !working
-        todayHeader.alphaValue = working ? 0 : 1
+        tidyStatusLabel.isHidden = !working || inks
+        todayHeader.alphaValue = working && !inks ? 0 : 1
+        todayHeader.setWorking(inks)
         needsLayout = true
+    }
+
+    /// (Ink Threads) The header shows the ink trail now (tests).
+    var tidyHeaderIsInking: Bool { todayHeader.isWorking }
+
+    /// (Ink Threads) A grouping went in: the tick beside "Today".
+    func playTidyDoneMark() { todayHeader.playDoneMark() }
+
+    /// (Ink Threads) The threads draw over the Today rows (a row added later would otherwise cover them).
+    func keepTidyThreadsOnTop() {
+        guard !tidyThreads.isHidden, todaySection.subviews.last !== tidyThreads else { return }
+        todaySection.addSubview(tidyThreads, positioned: .above, relativeTo: nil)
     }
     /// (M10) Fades the page tools over the address pill in or out (`AddressPillView.onToolsVisibilityChange`).
     /// Hidden tools keep their place, accessibility and shortcuts; only their ink goes. (M12d QA, #144) While the
@@ -913,7 +1007,11 @@ final class SidebarView: FlippedDrawnView {
     /// Rows that stayed slide from where they were to where they are; rows that came in fade in. The model frames
     /// are already final (hit testing, layout and drag and drop never see the animation).
     private func blendRows(from before: RowPositions) {
-        guard swipeOffset == 0, let plan = AereMotion.plan(.sidebarRows, window: window) else { return }
+        guard swipeOffset == 0, var plan = AereMotion.plan(.sidebarRows, window: window) else { return }
+        // (Ink Threads) A Group Tabs plan going in: the rows glide into their folders a little slower.
+        if let glide = tidyThreads.takeRowBlendDuration(), !plan.reduced, AereMotion.durationOverride == nil {
+            plan = AereMotion.Plan(duration: glide, reduced: false)
+        }
         var steps: [AereMotion.Step] = []
         func translation(_ dy: CGFloat) -> NSValue { NSValue(caTransform3D: CATransform3DMakeTranslation(0, dy, 0)) }
         if !plan.reduced {
@@ -1009,6 +1107,9 @@ final class SidebarView: FlippedDrawnView {
             ty += TabRowView.height + spacing + 1
         }
         todaySection.frame = NSRect(x: 0, y: todayTop, width: width, height: ty)
+        // Only the margin left of the tab icons (where the threads run), so it never covers a row for VoiceOver.
+        tidyThreads.frame = NSRect(x: 0, y: 0, width: min(width, AereMotion.Timing.TidyThreads.marginWidth), height: ty)
+        tidyThreads.layoutThreads()
         layoutStaples()
         let contentHeight = todaySection.frame.maxY + 8
         listView.frame = NSRect(x: 0, y: 0, width: width, height: max(contentHeight, scrollView.contentSize.height))

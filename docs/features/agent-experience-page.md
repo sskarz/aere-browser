@@ -154,7 +154,7 @@ A thread's own chat says "Reported back to the coordinator · 2:31 PM" where it 
 ### Context tab (`ProjectContextView.swift`)
 
 - **Folders** (`aere.context.folders`, "+ Add" `aere.context.addFolder`): one row per folder (`aere.context.folder.N`)
-  with its glyph, name, parent path and, for git folders, "Own copy per thread" or "Works in the folder".
+  with its glyph, name, parent path and "Own copy per thread", or "Threads share this folder" when threads work right in it (2026-12-18, `docs/features/thread-safety.md`).
   - **The row's ··· menu**: Show in Finder, Own copy per thread, Work right in it, and Remove from project.
   - **A missing folder** says "Can't find this folder" and offers Locate….
   - **No folders**: "No folders. Threads work in a scratch folder of their own." and "+ Add a folder".

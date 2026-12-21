@@ -6,7 +6,7 @@
 //  Nothing in it is sent to an agent as a prompt (owner's rule: Aere never injects prompts).
 //
 //    - Folders (`aere.context.folders`): "Folders" with "+ Add" at the right; a row per folder (`ProjectFolderRowView`:
-//      folder glyph, name, parent path, "Own copy per thread" / "Works in the folder" for git folders, `···` with Show in
+//      folder glyph, name, parent path, "Own copy per thread" or "Threads share this folder" (2026-12-18), `···` with Show in
 //      Finder, the own-copy choice and Remove from Project; a missing folder says "Can't find this folder" and offers
 //      Locate…). No folders: "No folders. Threads work in a scratch folder of their own." and "+ Add a folder". A folder
 //      dropped anywhere on the tab is added.
@@ -482,6 +482,8 @@ final class ProjectFolderRowView: KeyedItemView {
     var inSheet = false
     private(set) var folder = AereProject.Folder(path: "/", mode: .inPlace, isGit: false)
     private(set) var isMissing = false
+    /// (2026-12-18, thread safety) A folder threads work right in (a plain folder, or a git folder set to "Work right in it").
+    static let sharedLabel = "Threads share this folder"
     private let nameLabel = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .medium)
     private let pathLabel = ScribbleLabels.body("", size: 11)
     private let modeLabel = ScribbleLabels.body("", size: 11)
@@ -521,7 +523,8 @@ final class ProjectFolderRowView: KeyedItemView {
             modeLabel.stringValue = "Can't find this folder"
             modeLabel.textColor = AereTheme.Swatch.warningText.nsColor
         } else {
-            modeLabel.stringValue = folder.isGit ? (folder.mode == .ownCopy ? "Own copy per thread" : "Works in the folder") : ""
+            // (2026-12-18, thread safety) A folder threads work right in is shared by all of them: said so.
+            modeLabel.stringValue = folder.isGit && folder.mode == .ownCopy ? "Own copy per thread" : Self.sharedLabel
             modeLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
         }
         locateButton.isHidden = !missing || inSheet

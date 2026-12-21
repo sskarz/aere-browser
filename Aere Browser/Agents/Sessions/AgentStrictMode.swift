@@ -141,6 +141,19 @@ final class AgentStrictMode {
         attached[session] = known
     }
 
+    /// (Lend a tab, review) `tab` left the session (the person took it back): the list comes off it and it is no longer
+    /// one of the session's tabs a refresh puts the list on.
+    func detach(_ tab: WebKitTab, session: AgentSessionID) {
+        attached[session] = attached[session]?.filter { $0.tab != nil && $0.tab !== tab }
+        guard let list = lists[session] else { return }
+        tab.webView?.configuration.userContentController.remove(list)
+    }
+
+    /// Tests: whether strict mode's list of `session` counts `tab` among its tabs.
+    func isAttached(_ tab: WebKitTab, session: AgentSessionID) -> Bool {
+        (attached[session] ?? []).contains { $0.tab === tab }
+    }
+
     private func detach(session: AgentSessionID) {
         generations[session] = nil
         if let identifier = identifiers.removeValue(forKey: session), let store { Task { try? await store.removeContentRuleList(forIdentifier: identifier) } }

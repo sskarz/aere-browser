@@ -32,6 +32,8 @@ final class BrowserRootView: NSView {
     var downloadFlight: DownloadFlightView?
     /// Flights started (tests).
     var flightsStarted = 0
+    /// (Cue, 2026-12-18) The voice helper at the page card's bottom-left corner (hidden while Cue is off).
+    let cue = CueView()
     /// The find bar while it is open (⌘F).
     private(set) var findBar: FindBarView?
     /// (M16c) The Ask on Page answer card, under the find bar while it is open.
@@ -68,6 +70,8 @@ final class BrowserRootView: NSView {
     private(set) var isSidebarRevealed = false
     /// The checker shadow under the floating sidebar.
     let floatingShadow = FloatingSidebarShadowView()
+    /// (2026-12-18) The floating sidebar's ink outline, above it (and a Space slide's preview), below the header.
+    let floatingOutline = FloatingSidebarOutlineView()
     /// The floating sidebar's reveal / hide logic (pointer at the edge, delays, held reveals).
     private(set) lazy var floating = FloatingSidebarController(root: self)
     /// The real app's pointer tracking for the floating sidebar (FloatingSidebar.swift).
@@ -127,7 +131,7 @@ final class BrowserRootView: NSView {
         didSet {
             guard spaceColor != oldValue else { return }
             let appearance = spaceColor?.appearanceName.flatMap(NSAppearance.init(named:))
-            for view in [sidebar, header, bezel] as [NSView] { view.appearance = appearance }
+            for view in [sidebar, floatingOutline, header, bezel] as [NSView] { view.appearance = appearance }
             sidebar.spaceColor = spaceColor
             bezel.spaceColor = spaceColor
             needsDisplay = true
@@ -203,7 +207,8 @@ final class BrowserRootView: NSView {
         bezel.thickness = Self.bezelThickness
         bezel.theme = .paper
         floatingShadow.isHidden = true
-        [sidebar, container, floatingShadow, header, zoomIndicator, pageNotice, sharedSpaceOffer, resizeHandle, bezel, downloadTag].forEach(addSubview)
+        floatingOutline.isHidden = true
+        [sidebar, floatingOutline, container, floatingShadow, header, zoomIndicator, pageNotice, sharedSpaceOffer, cue, resizeHandle, bezel, downloadTag].forEach(addSubview)
         agentPaneDivider.isHidden = true
         setAccessibilityValue(layoutDescription)
     }
@@ -598,10 +603,12 @@ final class BrowserRootView: NSView {
             // card's top right, right under a right-hand floating header, and would take the traffic lights' clicks.
             addSubview(floatingShadow, positioned: .below, relativeTo: bezel)
             addSubview(sidebar, positioned: .above, relativeTo: floatingShadow)
-            addSubview(header, positioned: .above, relativeTo: sidebar)
+            addSubview(floatingOutline, positioned: .above, relativeTo: sidebar)
+            addSubview(header, positioned: .above, relativeTo: floatingOutline)
             if let findBar { addSubview(findBar, positioned: .below, relativeTo: floatingShadow) }
         } else {
             addSubview(sidebar, positioned: .below, relativeTo: container)
+            addSubview(floatingOutline, positioned: .above, relativeTo: sidebar)
             if let findBar { addSubview(findBar, positioned: .below, relativeTo: bezel) }
         }
         addSubview(resizeHandle, positioned: .below, relativeTo: bezel)
@@ -762,6 +769,8 @@ final class BrowserRootView: NSView {
         sidebar.setAccessibilityElement(sidebarShown)
         header.isHidden = !sidebarShown
         floatingShadow.isHidden = moving || !(floatsSidebar && sidebarShown)
+        // The outline goes with the floating card, through a collapse / expand too (the sidebar is a card meanwhile).
+        floatingOutline.isHidden = !(sidebar.isFloating && sidebarShown)
         // The handle stays through a drag that folded the sidebar away (it is still receiving the drag).
         resizeHandle.isHidden = (!sidebarShown || moving) && !resizeHandle.isDragging
     }
@@ -852,6 +861,12 @@ final class BrowserRootView: NSView {
         // `headerInset` no longer lays the sidebar out on every pass: a new size still does (as it always did).
         if sidebar.frame.size != sidebarFrame.size { sidebar.needsLayout = true }
         sidebar.frame = sidebarFrame
+        floatingOutline.frame = sidebarFrame
+        // (2026-12-18) The backdrop is painted as where the sidebar rests in this arrangement (docked, or through a
+        // collapse / expand: the column; floating: the card), wherever a slide has it now.
+        let resting = floatsSidebar && transition == nil
+            ? floatingSidebarFrame : mirrored(NSRect(x: b, y: b, width: sidebarWidth, height: h - 2 * b))
+        sidebar.backdropShift = CGSize(width: sidebarFrame.minX - resting.minX, height: sidebarFrame.minY - resting.minY)
         container.frame = containerFrame
         layoutAgentPane(card: containerFrame)
         let edge = isSidebarOnRight ? sidebarFrame.minX : sidebarFrame.maxX
@@ -876,6 +891,11 @@ final class BrowserRootView: NSView {
         let zoomSize = ZoomIndicatorView.size
         zoomIndicator.frame = NSRect(x: card.midX - zoomSize.width / 2, y: card.minY + 14, width: zoomSize.width,
                                      height: zoomSize.height)
+        if !cue.isHidden {
+            let cueWidth = cue.preferredWidth(maxWidth: max(CueView.mascotSize, card.width - 32))
+            cue.frame = NSRect(x: card.minX + 14, y: card.maxY - CueView.height - 12, width: cueWidth,
+                                 height: CueView.height)
+        }
         let noticeWidth = pageNotice.preferredWidth(maxWidth: max(120, card.width - 40))
         pageNotice.frame = NSRect(x: card.midX - noticeWidth / 2, y: card.maxY - PageNoticeView.height - 16,
                                   width: noticeWidth, height: PageNoticeView.height)

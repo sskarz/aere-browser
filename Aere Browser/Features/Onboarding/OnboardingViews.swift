@@ -683,6 +683,15 @@ final class OnboardingNoticeCard: NSView {
 
     override var isFlipped: Bool { true }
 
+    var title: String {
+        get { titleLabel.stringValue }
+        set {
+            titleLabel.stringValue = newValue
+            setAccessibilityLabel(newValue)
+            needsLayout = true
+        }
+    }
+
     var message: String {
         get { messageLabel.stringValue }
         set {

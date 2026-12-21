@@ -192,7 +192,7 @@ final class AgentMonitorController {
         let listed = thumbnailList(entries, shown: entry.sessionID)
         let ended = Self.hasEnded(entry.sessionID)
         let moved = card.layout(aspect: AgentMonitorLayout.viewportAspect(for: pageSize), thumbnailCount: listed.count,
-                                ended: ended)
+                                ended: ended, hasPage: entry.tabID != nil)
         card.apply(Self.named(entry, names))
         panel.pill.apply(Self.named(entry, names))
         wireButtons(entry)
@@ -382,6 +382,7 @@ final class AgentMonitorController {
     private func applyAttention(_ entry: AgentMonitorEntry?) {
         guard let panel else { return }
         let reduce = AereTheme.reduceMotion
+        panel.cardOverlay.noteTop = panel.card.hasPage ? nil : AgentMonitorLayout.headerHeight
         panel.cardOverlay.apply(isFolded ? nil : entry, folded: false, cardRect: panel.cardRectInOverlay, reduceMotion: reduce)
         panel.pillOverlay.apply(isFolded ? entry : nil, folded: true, cardRect: panel.pillRectInOverlay, reduceMotion: reduce)
     }

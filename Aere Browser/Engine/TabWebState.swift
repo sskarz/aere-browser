@@ -276,6 +276,10 @@ final class TabWebState {
     /// (`reportsPlayingAudio`); see `isAudible`.
     var isPlayingAudio = false
     var reportsPlayingAudio = false
+    /// (Dog-ear) The person muted the page's player with Aere's own controls (the sidebar media card, the miniplayer):
+    /// that mute is theirs, not an autoplay preview's, so the tab is kept awake like one muted from its row. Not drawn.
+    /// Cleared when a new document commits, like `media`.
+    @ObservationIgnored var personMutedMedia = false
     /// (M13a) The URL the current back/forward entry was first requested with (before server redirects), so a
     /// pinned tab that loaded its home URL and was redirected still counts as at home (`PinnedHome`).
     var currentItemInitialURL: URL?

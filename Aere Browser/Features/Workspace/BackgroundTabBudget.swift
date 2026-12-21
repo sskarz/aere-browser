@@ -13,8 +13,11 @@
 //  Never touched: tabs shown in any window (selected, Split View panes, previewed by a Space slide), neighbour-warm
 //  tabs (a neighbouring Space's selected tab, or all its Split View panes; they count toward the budget but are never
 //  evicted, so a Space switch stays instant), and any tab the
-//  Workspace refuses (`Workspace.sleepBackgroundTab`: prompts, save banners, audio / media / PiP, camera / mic, a
-//  running page download, typed form text). Peek and Little Arc tabs have no sidebar item and are never looked at.
+//  Workspace refuses (`Workspace.sleepBackgroundTab` / `awakeReason`: prompts, save banners, sound / PiP, camera / mic,
+//  a running page download, typed form text, a load younger than a minute, a site allowed to send notifications).
+//  Video playing without sound in a hidden tab (a muted autoplay preview) no longer keeps it awake (Dog-ear, 2026-12-18).
+//  Peek and Little Arc tabs have no sidebar item and are never looked at. Settings ▸ Tabs & Spaces ▸ "Put unused tabs to
+//  sleep" picks the budget and glance time (`TabSleepSetting.swift`).
 //
 //  Nothing polls. The budget is checked `delay` seconds after a tab stops being shown or a background tab finishes
 //  loading (a later event replaces the pending check, so quick switching never evicts anything); the glance rule has
@@ -42,20 +45,41 @@ final class BackgroundTabBudget {
 
         var isActive: Bool { budget > 0 || glanceHiddenSeconds > 0 }
 
+        /// (Dog-ear) Which of the four flags a launch passed (each then wins over the Settings choice).
+        nonisolated struct Flags: Equatable, Sendable {
+            var budget = false
+            var glanceHidden = false
+            var glanceVisible = false
+            var delay = false
+        }
+
+        private static func number(_ prefix: String, in arguments: [String]) -> Double? {
+            guard let raw = arguments.first(where: { $0.hasPrefix(prefix) })?.dropFirst(prefix.count),
+                  let value = Double(raw), value >= 0, value.isFinite else { return nil }
+            return value
+        }
+
+        private static func budgetFlag(in arguments: [String]) -> Int? {
+            guard let value = number("--background-tab-budget=", in: arguments), value <= 100_000 else { return nil }
+            return Int(value)
+        }
+
         /// `--background-tab-budget=N`, `--glance-hibernate-seconds=N`, `--glance-visible-seconds=N`,
         /// `--background-tab-delay-seconds=N` over the defaults (off under the XCTest host).
         static func parse(arguments: [String], underTests: Bool) -> Configuration {
             var result = underTests ? Configuration.off : Configuration.appDefault
-            func number(_ prefix: String) -> Double? {
-                guard let raw = arguments.first(where: { $0.hasPrefix(prefix) })?.dropFirst(prefix.count),
-                      let value = Double(raw), value >= 0, value.isFinite else { return nil }
-                return value
-            }
-            if let value = number("--background-tab-budget="), value <= 100_000 { result.budget = Int(value) }
-            if let value = number("--glance-hibernate-seconds=") { result.glanceHiddenSeconds = value }
-            if let value = number("--glance-visible-seconds=") { result.glanceVisibleSeconds = value }
-            if let value = number("--background-tab-delay-seconds=") { result.delay = value }
+            if let value = budgetFlag(in: arguments) { result.budget = value }
+            if let value = number("--glance-hibernate-seconds=", in: arguments) { result.glanceHiddenSeconds = value }
+            if let value = number("--glance-visible-seconds=", in: arguments) { result.glanceVisibleSeconds = value }
+            if let value = number("--background-tab-delay-seconds=", in: arguments) { result.delay = value }
             return result
+        }
+
+        static func flags(in arguments: [String]) -> Flags {
+            Flags(budget: budgetFlag(in: arguments) != nil,
+                  glanceHidden: number("--glance-hibernate-seconds=", in: arguments) != nil,
+                  glanceVisible: number("--glance-visible-seconds=", in: arguments) != nil,
+                  delay: number("--background-tab-delay-seconds=", in: arguments) != nil)
         }
     }
 
@@ -244,15 +268,25 @@ final class BackgroundTabBudget {
         checkStartedAt = Date()
         budgetChecks += 1
         reconcile(now: Date())
-        let background = backgroundTabs()
+        let now = Date()
+        // (Dog-ear) Sites allowed to send notifications stay awake for good: they don't use up the budget either, or a
+        // few mail and chat tabs would make every other background tab sleep the moment it is left.
+        // (Perf, n8) Each tab's reason is worked out once here and reused for the candidates below.
+        var awake: [ObjectIdentifier: TabSleepLog.Reason] = [:]
+        let background = backgroundTabs().filter { entry in
+            guard let tab = entry.item.tab else { return false }
+            let reason = entry.workspace.awakeReason(entry.item, tab, now: now)
+            if let reason { awake[ObjectIdentifier(entry.item)] = reason }
+            return !entry.workspace.allowsNotifications(tab)
+        }
         let excess = background.count - configuration.budget
         guard excess > 0 else { return }
-        let now = Date()
         let candidates = background.filter { entry in
-            guard !entry.isWarm, let state = entry.item.tab?.state else { return false }
+            guard !entry.isWarm, entry.item.tab != nil else { return false }
             // A tab that did not answer lately (hung page) or was refused is left alone until its retry time.
             if let retry = records[entry.item.id]?.retryAfter, retry > now { return false }
-            return Workspace.mayUnloadUnderPressure(state) && !state.isLoading
+            // (Dog-ear) Busy tabs (sound, PiP, prompts, a young load, a site allowed to notify…) aren't candidates.
+            return awake[ObjectIdentifier(entry.item)] == nil
         }
             .sorted { lhs, rhs in
                 // Shown-once tabs first (least recently used first); tabs nobody has looked at go only when those run out.
@@ -268,7 +302,10 @@ final class BackgroundTabBudget {
     /// Puts the oldest candidates to sleep one after another until `need` have gone (a busy one is skipped).
     private func sleepNext(_ list: ArraySlice<(Workspace, SidebarItem)>, need: Int) {
         // What is still over budget now (a tab that was selected, closed or slept meanwhile changes the count).
-        let need = min(need, backgroundTabs().count - configuration.budget)
+        let counted = backgroundTabs().filter { entry in
+            entry.item.tab.map { !entry.workspace.allowsNotifications($0) } ?? false
+        }
+        let need = min(need, counted.count - configuration.budget)
         guard need > 0, let (workspace, item) = list.first else {
             isChecking = false
             if checkAgain {
@@ -360,7 +397,7 @@ final class BackgroundTabBudget {
             }
         }
         for entry in due {
-            entry.workspace.sleepBackgroundTab(entry.item, isWanted: { [weak self] in self?.epoch == asked }) { [weak self] slept in
+            entry.workspace.sleepBackgroundTab(entry.item, rule: "glance", isWanted: { [weak self] in self?.epoch == asked }) { [weak self] slept in
                 guard let self, self.epoch == asked else { return }
                 if slept {
                     self.record(entry.item.id, .glance)

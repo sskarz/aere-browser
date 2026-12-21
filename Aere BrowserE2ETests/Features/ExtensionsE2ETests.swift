@@ -145,7 +145,7 @@ final class ExtensionsE2ETests: AereE2ETestCase {
     }
 
     /// (2026-12-09, owner: "you can't remove them") Removing an extension is apparent: the toolbar icon's right-click
-    /// menu (Manage / Disable / Remove…, as Zen) with a confirm card, Settings ▸ Browsing "Manage Extensions…", and a
+    /// menu (Manage / Disable / Remove…, as Zen) with a confirm card, Settings ▸ Websites & Extensions "Manage…", and a
     /// worded two-press Remove in the Extensions card. Each path deletes the files, the record and the toolbar icon.
     func testToolbarMenuAndSettingsRemoveExtensions() async throws {
         try makeZipScratchFolder()
@@ -204,11 +204,11 @@ final class ExtensionsE2ETests: AereE2ETestCase {
         XCTAssertNotNil(driver.findView(identifier: "aere.extensionsManager", in: window))
         browser.dismissOverlay()
 
-        // Settings ▸ Browsing "Manage Extensions…" opens the same card in the browser window.
-        let pane = AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: 576, height: 600), group: .browsing)
+        // Settings ▸ Websites & Extensions "Manage…" opens the same card in the browser window.
+        let pane = AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: 576, height: 600), group: .websites)
         pane.layoutSubtreeIfNeeded()
         XCTAssertFalse(pane.manageExtensionsButton.isHidden)
-        XCTAssertTrue(pane.bounds.contains(pane.manageExtensionsButton.frame), "The button is laid out on the page")
+        XCTAssertTrue(pane.bounds.contains(pane.convert(pane.manageExtensionsButton.bounds, from: pane.manageExtensionsButton)), "The button is laid out on the page")
         pane.manageExtensionsButton.performClick(nil)
         let managerShown = await waitUntil { self.driver.findView(identifier: "aere.extensionsManager", in: window) != nil }
         XCTAssertTrue(managerShown, "Settings opens the Extensions card")

@@ -165,6 +165,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     let historySwipe = HistorySwipeController()
     /// The slide between two Spaces (a swipe following the fingers, or a click / command), SpaceSlide.swift.
     lazy var spaceSlide = SpaceSlideController(window: self)
+    /// (Cue, 2026-12-18) Voice control for this window (BrowserWindowController+Cue.swift).
+    private(set) lazy var cue: CueController = {
+        let controller = CueController(listener: CueController.makeListener(isTesting: isTesting))
+        controller.owner = self
+        return controller
+    }()
     /// (#660) The pending neighbour warming (SpaceWarming.swift), tabs woken ahead of a switch, live page previews shown.
     var neighbourWarmWork: DispatchWorkItem?
     var warmWakeCount = 0
@@ -253,6 +259,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             return self.handleEscape()
         }
         tabSwitcher.owner = self
+        startCue()
         window.tabSwitcherFlagsHandler = { [weak self] flags in self?.tabSwitcher.flagsChanged(flags) }
         window.tabSwitcherKeyHandler = { [weak self] event in self?.tabSwitcher.handleKey(event) ?? false }
         window.undoManagerProvider = { [weak self] responder in self?.tidyUndoManager(forResponder: responder) }
@@ -452,10 +459,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             // (M13a QA, #201) A tab muted from its row shows muted here, so this button unmutes it (both mutes).
             if tab.state.isAudioMuted {
                 tab.setAudioMuted(false)
+                tab.state.personMutedMedia = false
                 if muted { tab.callInAereWorld("return window.__aereMedia.setMuted(false);") }
                 self.updateMediaControls()
                 return
             }
+            tab.state.personMutedMedia = !muted  // (Dog-ear) their mute keeps the tab awake
             tab.callInAereWorld("return window.__aereMedia.setMuted(\(!muted));")
         }
         // (Media controls 2026-12-13) Skips, the timeline and previous / next track act on the card's tab.
@@ -1997,7 +2006,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (M12b) Incognito windows offer only the page commands (they save files but record nothing). (M13a) And
         // the window commands (mute, pinned URL, layout), which record no browsing.
         let all = isIncognito ? AppCommand.pageCommands + AppCommand.windowCommands + AppCommand.pageToolCommands
-            + [.checkForUpdates, .showLibrary, .showDownloads]
+            + [.checkForUpdates, .reportBug, .showLibrary, .showDownloads]
             : AppCommand.allCases.filter { $0 != .makeLiveFolder || discoveredFeedURL != nil }
         // (Easel canvas round) An Easel or a Note has no page: the commands about the page in front aren't offered.
         let offered = (hasNoPageSelected ? all.filter { !AppCommand.selectedPageCommands.contains($0) } : all)
@@ -2111,6 +2120,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .captureToClipboard: captureRegion(to: .clipboard)
         case .captureToEasel: captureRegion(to: .easel)
         case .checkForUpdates: AereAppController.shared.updater.checkForUpdates()
+        case .reportBug:
+            commandBar.dismiss()
+            BugReportCenter.shared.presentManual(in: self)
         case .previewUpdateCard: if AereBuildIdentity.current.isDev { AereUpdateCenter.shared.startPreview() }
         case .newLiveFolder, .makeLiveFolder, .refreshLiveFolders, .markLiveFoldersRead: runLiveFolderCommand(command)
         case .newGitHubLiveFolder: Self.showNewGitHubLiveFolder(in: self)
@@ -3312,6 +3324,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     func windowDidResignKey(_ notification: Notification) {
         HandoffController.shared.windowResignedKey(self)
         tabSwitcher.cancel()
+        cue.windowResignedKey()
         rootView.sidebar.clearPress()
     }
 

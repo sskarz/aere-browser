@@ -319,11 +319,22 @@ enum AereProjects {
     /// (Tests) Scratch folders go here instead.
     static var scratchRootOverride: URL?
 
+    private static var scratchRoot: URL {
+        scratchRootOverride ?? AgentWorktrees.root.deletingLastPathComponent().appendingPathComponent("scratch", isDirectory: true)
+    }
+
+    /// (2026-12-18) `folder` is a project's scratch folder: its name is only an id ("project-bf05bd2b-…"), so a chat
+    /// working there shows no folder line.
+    static func isScratchFolder(_ folder: URL) -> Bool {
+        let folder = folder.standardizedFileURL
+        return folder.lastPathComponent.hasPrefix("project-")
+            && folder.deletingLastPathComponent().resolvingSymlinksInPath().path == scratchRoot.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
     /// The empty folder threads of a project with no folders share (made when first needed).
     static func scratchFolder(for project: AereProject) -> URL? {
-        let root = scratchRootOverride ?? AgentWorktrees.root.deletingLastPathComponent().appendingPathComponent("scratch", isDirectory: true)
         // Named by id only: renaming the project keeps its scratch folder.
-        let folder = root.appendingPathComponent("project-" + project.id.uuidString.lowercased(), isDirectory: true)
+        let folder = scratchRoot.appendingPathComponent("project-" + project.id.uuidString.lowercased(), isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])

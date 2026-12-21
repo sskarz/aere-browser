@@ -110,7 +110,8 @@ extension WebKitTab {
             completion(.gone)
             return true
         }
-        guard let webView, !isAgentControlled, !state.isCrashed else {
+        // (Lend a tab) Not on a tab the person lent: it is theirs, and their unsaved work still asks before it goes.
+        guard let webView, !isAgentsOwnTab, !state.isCrashed else {
             completion(.leave)
             return true
         }
@@ -176,7 +177,8 @@ extension WebKitTab {
                      initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void) {
         beforeUnloadAsks += 1
         // (M18) An agent's tab leaves, as it always did; a page whose dialogs the person blocked can't ask either.
-        guard !isClosed, !isAgentControlled, !dialogsBlocked else { return completionHandler(true) }
+        // (Lend a tab) A tab the person lent still asks: the page and what they typed in it are theirs.
+        guard !isClosed, !isAgentsOwnTab, !dialogsBlocked else { return completionHandler(true) }
         // Only a page the person pressed or typed in may hold them back. WebKit doesn't check this on the `_tryClose`
         // path (#1842), so Aere does: a real mouse or key press on this document (`AereWebView.lastUserInputAt`, reset
         // at every commit).
@@ -221,9 +223,10 @@ extension WebKitTab {
 /// (Pages 2026-12-13) Closing a window or quitting: each tab that may ask is asked in turn; the first "Stay" stops it.
 @MainActor
 enum LeavePageGate {
-    /// Tabs whose pages may ask before they go: live (not hibernated), not an agent's, not crashed.
+    /// Tabs whose pages may ask before they go: live (not hibernated), not the agent's own (a tab the person lent to an
+    /// agent still asks), not crashed.
     static func tabsThatMayAsk(_ tabs: [WebKitTab]) -> [WebKitTab] {
-        tabs.filter { !$0.isClosed && $0.webView != nil && !$0.isAgentControlled && !$0.state.isCrashed }
+        tabs.filter { !$0.isClosed && $0.webView != nil && !$0.isAgentsOwnTab && !$0.state.isCrashed }
     }
 
     /// Asks `tabs` one after the other; `completion(true)` when all may go.
