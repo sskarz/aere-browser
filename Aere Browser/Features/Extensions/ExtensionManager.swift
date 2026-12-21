@@ -594,6 +594,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
             return
         }
         workspace.extensions.add(record)
+        AereMoveLog.note(.extensions)
         rebuildStoreUserScripts()
     }
 

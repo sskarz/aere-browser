@@ -24,6 +24,7 @@ extension AereSettings {
 
     func setSidebarOnRight(_ on: Bool) {
         guard on != sidebarOnRight else { return }
+        AereMoveLog.note(.side)
         defaults.set(on, forKey: Self.sidebarOnRightKey)
         NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }

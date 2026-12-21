@@ -44,6 +44,17 @@ nonisolated extension ManagedItems {
             noSource: "The same table as a Today tab, in another section; drawn as a tile."
         ),
         .init(
+            name: "Learn Aere",
+            found: "The tab list, while it is open.",
+            made: "Help ▸ Learn Aere, or the Command Bar.",
+            opened: "Click its row.",
+            renamed: nil,
+            closed: "⌘W, the × on its row, or Close Learn Aere on right-click.",
+            removed: "Closing it takes the row away.",
+            removal: .nothingLost(because: "It is always in the Help menu, and its stamps are kept."),
+            sources: [.sidebarRow("learn"), .row("LearnRowView")]
+        ),
+        .init(
             name: "Folder",
             found: "The sidebar, pinned or in Today.",
             made: "The New Folder button, New Folder with Tab on right-click, or Tidy Tabs.",

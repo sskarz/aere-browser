@@ -92,9 +92,10 @@ extension BrowserWindowController {
     /// The button shows when Tidy Tabs is switched on and the window isn't private; it turns into "Tidying…" + × while a
     /// run is going.
     func refreshTidyButton() {
-        let available = !isIncognito && AereSettings.shared.aiFeatureSwitch(.tidyTabs)
-        rootView.sidebar.setTidy(available: available, working: tidy.isRunning)
+        rootView.sidebar.setTidy(available: offersTidyButton, working: tidy.isRunning)
     }
+
+    var offersTidyButton: Bool { (!isIncognito || workspace.isPractice) && AereSettings.shared.aiFeatureSwitch(.tidyTabs) }
 
     /// Re-reads the button when Settings ▸ AI changes.
     func observeTidySettings() {
@@ -149,7 +150,7 @@ extension BrowserWindowController {
         hideTidyNotices()
         stopWatchingForModelReady()
         let service = AereAppController.shared.aiService
-        if let failure = service.refusal(for: .tidyTabs, isIncognito: isIncognito) {
+        if let failure = service.refusal(for: .tidyTabs, isIncognito: isIncognito && !workspace.isPractice) {
             tidy.finish(.refused(AIService.code(failure)))
             showAINotice(failure)
             return
@@ -183,10 +184,17 @@ extension BrowserWindowController {
         }
         tidy.begin()
         refreshTidyButton()
+        let isPractice = workspace.isPractice
         tidy.task = Task { [weak self] in
             var outcome: TidyTabsPlanner.Outcome?
             var failure: Error?
-            do { outcome = try await planner.plan(for: tabs, hadExistingGroups: hadGroups) } catch { failure = error }
+            do {
+                if isPractice {
+                    outcome = try await PracticePage.sort(tabs, onProgress: { planner.onProgress?($0) })
+                } else {
+                    outcome = try await planner.plan(for: tabs, hadExistingGroups: hadGroups)
+                }
+            } catch { failure = error }
             guard let self, self.tidy.token == token else { return }
             // (Ink Threads) Groups named in the run's last answer: their threads ink in before the rows move (Esc still
             // stops it meanwhile; nothing has moved yet).
@@ -273,6 +281,7 @@ extension BrowserWindowController {
             rootView.sidebar.tidyThreads.didApply(createdFolders: record.createdFolders)
             tidy.undoRecord = record
             registerTidyUndo()
+            noteMove(.group)
             end(.applied(groups: record.groupCount, grouped: record.groupedCount), batches: outcome.batches)
             showUndoNotice(record, of: candidates.count)
         } catch {

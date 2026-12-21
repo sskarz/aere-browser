@@ -137,7 +137,7 @@ struct CommandBarSuggestion: Equatable {
             // (2026-12-13) The page tools' names start with everyday words ("zoom", "find", "web", "actual"): typed alone,
             // or followed by other words, those are searches. They match while typed only once the text goes past the first
             // word ("zoom i", "find o"), and never as "alias + more words".
-            if AppCommand.pageToolCommands.contains(command) {
+            if AppCommand.everydayWordCommands.contains(command) {
                 guard lowered.contains(where: \.isWhitespace) else { return nil }
                 if title.hasPrefix(folded) { return 3 }
                 if command.keywords.contains(where: { $0.hasPrefix(lowered) }) { return 4 }
@@ -455,6 +455,9 @@ enum AppCommand: String, CaseIterable, Equatable {
     case checkForUpdates
     /// (Report Bug 2026-12-19) The person's own bug report (Help ▸ Report a Bug…).
     case reportBug
+    /// (Learn Aere) Every move in one place, and the five of the first minute (Help has both).
+    case learnAere
+    case fiveMoves
     /// (2026-12-10) Dev builds only: plays the update card with a pretend update.
     case previewUpdateCard
     /// (M14) Live Folders: a pinned folder filled from an RSS / Atom feed.
@@ -523,6 +526,9 @@ enum AppCommand: String, CaseIterable, Equatable {
     /// (2026-12-13) Page tools with a shortcut and no menu item: offered only while a web page is in front (Reader only
     /// when the page has an article), never in the Tools menu.
     static let pageToolCommands: [AppCommand] = [.reader, .findOnPage, .zoomIn, .zoomOut, .actualSize, .webInspector]
+    /// Commands whose names start with everyday words ("find", "learn", "help"): with other words after them those are
+    /// searches ("learn spanish", "help desk jobs").
+    static let everydayWordCommands: [AppCommand] = pageToolCommands + [.learnAere, .fiveMoves]
 
     /// The key the command runs the same way as.
     var pageToolShortcut: BrowserShortcut? {
@@ -559,7 +565,7 @@ enum AppCommand: String, CaseIterable, Equatable {
     /// The commands the Tools menu lists (History and the page commands have their own menus).
     static var toolsMenuCommands: [AppCommand] {
         allCases.filter {
-            ![.showHistory, .clearBrowsingData, .checkForUpdates, .reportBug, .previewUpdateCard, .showLibrary, .tidyTabs, .addToDock, .lockPrivateWindows,
+            ![.showHistory, .clearBrowsingData, .checkForUpdates, .reportBug, .learnAere, .fiveMoves, .previewUpdateCard, .showLibrary, .tidyTabs, .addToDock, .lockPrivateWindows,
               .addToReadingList, .newProject, .newPrivateWindow, .goToSidebar].contains($0) && !pageCommands.contains($0) && !windowCommands.contains($0)
                 && !captureMenuCommands.contains($0) && !pageToolCommands.contains($0)
         }
@@ -624,6 +630,8 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .splitGrid: "Split Grid"
         case .checkForUpdates: "Check for Updates"
         case .reportBug: "Report a Bug"
+        case .learnAere: "Learn Aere"
+        case .fiveMoves: "Five Quick Moves"
         case .previewUpdateCard: "Preview Update Card"
         case .newLiveFolder: "New Feed Folder"
         case .newGitHubLiveFolder: "New Feed Folder from GitHub"
@@ -722,6 +730,8 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .checkForUpdates: ["check for updates", "updates", "update", "software update", "new version", "update aere"]
         case .reportBug: ["report a bug", "report bug", "bug report", "file a bug", "report a problem", "send feedback",
                           "aere crashed", "something went wrong"]
+        case .learnAere: ["learn aere", "help", "tutorial", "tips", "what can aere do", "keyboard shortcuts", "learn"]
+        case .fiveMoves: ["five quick moves", "quick moves", "walkthrough"]
         case .previewUpdateCard: ["preview update card", "update card", "preview update"]
         case .newLiveFolder: ["new feed folder", "feed folder", "new live folder", "live folder", "rss", "atom", "feed", "subscribe", "rss feed"]
         case .newGitHubLiveFolder: ["new feed folder from github", "feed folder github", "github feed folder", "new live folder from github", "github", "pull requests", "prs", "live folder github", "github live folder"]
@@ -906,6 +916,8 @@ final class CommandBarController: NSObject {
     private(set) var discardedHistoryResults = 0
     var onCommit: ((CommandBarSuggestion, Mode) -> Void)?
     var onDismiss: (() -> Void)?
+    /// (Learn Aere) The bar became "Search <site>".
+    var onSiteSearch: (() -> Void)?
     /// (Apps 2026-12-10) Search suggestions as you type (Features/SearchSuggestions/), and whether this window may
     /// ask for them (false for incognito windows).
     let webSuggestions = SearchSuggestionsController()
@@ -1011,6 +1023,7 @@ final class CommandBarController: NSObject {
     /// (M13b) Turns the bar into "Search <site>": a chip before the field, the field emptied, one row per query.
     func enterSiteSearch(_ engine: SiteSearchEngine) {
         siteSearch = engine
+        onSiteSearch?()
         card.siteChipTitle = engine.name
         applyPlaceholder()
         input.stringValue = ""

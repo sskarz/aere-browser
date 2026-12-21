@@ -183,7 +183,9 @@ final class LinkPreviewController {
             guard !Task.isCancelled, let card = self.card, card.url == url else { return }
             self.previewTask = nil
             switch state {
-            case .ready(let content): card.apply(.ready(content))
+            case .ready(let content):
+                card.apply(.ready(content))
+                self.browser?.noteMove(.preview)
             case .needsPeek(let title): card.apply(.needsPeek(title: title))
             case .refused(let why): card.apply(.refused(why))
             case .failed(let code): card.apply(.failed(code))

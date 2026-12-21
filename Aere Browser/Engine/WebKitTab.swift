@@ -659,6 +659,11 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             var request = URLRequest(url: url)
             for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
             firstLoadHeaderNames = Set(headers.keys)
+            // (Learn Aere) The pages of the practice window are Aere's own.
+            if let html = PracticePage.html(for: url, profileID: profile.id) {
+                webView.loadSimulatedRequest(request, responseHTML: html)
+                return
+            }
             let navigation = webView.load(request)
             privacyNavigation.userDidLoad(url, navigation: navigation, tab: self)
         }
@@ -749,6 +754,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             recoverFromCrash()
         } else if let failed = state.navigationFailure?.failingURL, webView.url == nil || state.navigationFailure != nil {
             load(failed)
+        } else if let url = webView.url, PracticePage.html(for: url, profileID: profile.id) != nil {
+            load(url)
         } else {
             webView.reload()
         }

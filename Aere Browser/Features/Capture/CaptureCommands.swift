@@ -57,6 +57,7 @@ struct CaptureFront: Equatable {
     var projectSide: String?
     var item: UUID?
     var agentChat: Bool
+    var learn: Bool
     var peek: ObjectIdentifier?
 }
 
@@ -206,6 +207,7 @@ extension BrowserWindowController {
         overlay.onCancel = { [weak self] in _ = self?.cancelCapture() }
         rootView.addSubview(overlay)
         capture.overlay = overlay
+        learn.cards?.follow()  // Cue's card is never in the picture
         CaptureOverlayView.refreshHover(in: rootView)
         CaptureOverlayView.quietToolTips(in: rootView, true)
         overlay.needsLayout = true
@@ -295,7 +297,7 @@ extension BrowserWindowController {
 
     /// What the window shows in front: the selected item, the agent chat over it, a Peek.
     private var whatIsInFront: CaptureFront {
-        CaptureFront(space: currentSpaceID, projectSide: projectSide?.rawValue, item: selectedItemID, agentChat: isShowingAgentChat, peek: peek.map { ObjectIdentifier($0) })
+        CaptureFront(space: currentSpaceID, projectSide: projectSide?.rawValue, item: selectedItemID, agentChat: isShowingAgentChat, learn: isShowingLearn, peek: peek.map { ObjectIdentifier($0) })
     }
 
     /// The page a region capture picks from: the page in front when it is shown and can be captured, else nil (the
@@ -496,6 +498,7 @@ extension BrowserWindowController {
         capture.renderTask = nil
         capture.lastOutcome = outcome
         capture.finishedCount += 1
+        if case .captured = outcome { noteMove(.capture) }
         if case .refused(let error) = outcome { rootView.pageNotice.show(error.message, kind: .problem) }
     }
 

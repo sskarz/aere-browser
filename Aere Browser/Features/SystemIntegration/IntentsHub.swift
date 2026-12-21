@@ -79,6 +79,7 @@ final class SystemIntegration {
 
     /// Opens a Spotlight result now, or once the workspace exists. Returns false only when it can't be one of ours.
     func openSpotlightResult(_ identifier: String) -> Bool {
+        if SpotlightItem.parse(identifier) != nil { AereMoveLog.note(.spotlight) }
         if let spotlight { return spotlight.open(identifier: identifier) }
         guard SpotlightItem.parse(identifier) != nil else { return false }
         pendingSpotlightIdentifier = identifier

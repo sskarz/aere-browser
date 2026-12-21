@@ -109,6 +109,7 @@ final class TabSwitcherController {
         items = list
         index = step >= 0 ? 1 : list.count - 1
         isActive = true
+        owner.noteMove(.recent)
         holdModifiers = Self.holdModifiers(forStep: step)
         let work = DispatchWorkItem { [weak self] in self?.showCardNow() }
         showWork = work

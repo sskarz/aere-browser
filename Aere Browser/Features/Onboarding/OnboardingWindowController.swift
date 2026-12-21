@@ -61,6 +61,8 @@ final class OnboardingRootView: NSView {
     let pointer = OnboardingPointerView(frame: .zero)
     let bar: OnboardingBarView
     let pendingLinkCard: OnboardingNoticeCard
+    /// (Learn Aere) Cue's card on the last page.
+    let cue = CueCardLayer(frame: .zero)
 
     init(bar: OnboardingBarView, pendingLinkCard: OnboardingNoticeCard) {
         self.bar = bar
@@ -75,6 +77,13 @@ final class OnboardingRootView: NSView {
             addSubview(view)
         }
         if let agents = agentsStep?.view { addSubview(agents, positioned: .below, relativeTo: bar) }
+        addSubview(cue)
+        // At the bottom right, over the bar.
+        cue.page = { [weak self] in
+            guard let self else { return .zero }
+            let size = self.cue.cardView?.paperSize ?? .zero
+            return NSRect(x: self.bounds.maxX - size.width - 24, y: self.bounds.maxY - OnboardingStage.barHeight - size.height - 64, width: size.width, height: 0)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -85,6 +94,7 @@ final class OnboardingRootView: NSView {
         super.layout()
         canvas.frame = bounds
         pointer.frame = bounds
+        cue.frame = bounds
         let stage = OnboardingStage(bounds: bounds)
         let panelRect = stage.rect(CGRect(x: 90, y: 136, width: 1020, height: 560))
         importPanel.frame = panelRect
@@ -148,6 +158,9 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     var tourScenes: [OnboardingScene] { OnboardingScene.allCases.filter { $0 != .agents || includesAgentsStep } }
     /// Next pressed on the agents step: it is connecting (Next waits).
     private(set) var isCommittingAgents = false
+    /// (Learn Aere) Show Me on Cue's card: the five quick moves come after the setup.
+    private(set) var wantsFiveMoves = false
+    private var declinedFiveMoves = false
     var onboardingWindow: OnboardingWindow { window as! OnboardingWindow }
 
     private struct ImportRun {
@@ -362,8 +375,32 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         setHidden(importPanel, !(ready && timeline.scene == .importData))
         setHidden(customizePanel, !(ready && timeline.scene == .customize))
         if let agents = agentsStep?.view { setHidden(agents, !(ready && timeline.scene == .agents)) }
+        syncCue(ready && timeline.scene == .done)
         setHidden(bar, exiting)
         setHidden(rootView.pendingLinkCard, exiting || pendingURLs.isEmpty)
+    }
+
+    /// (Learn Aere) "Five quick moves?" on the last page, once it has settled. It never takes the keyboard: Return still
+    /// starts browsing.
+    private func syncCue(_ isWanted: Bool) {
+        let cue = rootView.cue
+        guard isWanted, !declinedFiveMoves else {
+            if cue.isShowing, !isWanted { cue.clear() }
+            return
+        }
+        guard !cue.isShowing else { return }
+        cue.onGo = { [weak self] in
+            self?.wantsFiveMoves = true
+            self?.finish(.finished)
+        }
+        let later: () -> Void = { [weak self] in
+            self?.declinedFiveMoves = true
+            self?.rootView.cue.leave()
+        }
+        cue.onOther = later
+        cue.onClose = later
+        cue.show(CueCard(title: "Five quick moves?", text: "About a minute, in a practice Space. None of your own tabs are touched.",
+                         button: "Show Me", other: "Maybe Later"))
     }
 
     private func setHidden(_ view: NSView, _ hidden: Bool) {

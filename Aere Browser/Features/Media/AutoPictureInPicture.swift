@@ -238,6 +238,7 @@ final class AutoPictureInPicture {
 
     private func popOut(_ id: UUID, tab: WebKitTab, workspace: Workspace) {
         poppedOut.insert(id)
+        if !workspace.isIncognito { AereMoveLog.note(.video) }
         let index = events.count
         events.append(Event(kind: .enter, itemID: id, result: nil))
 

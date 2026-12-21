@@ -27,6 +27,7 @@ extension BrowserWindowController {
         case .space(let id): return workspace.space(id).flatMap(spaceItemMenu)
         case .item(let id):
             if id == agentChatRowID { return agentChatTabItemMenu() }
+            if id == learn.rowID { return learnTabItemMenu() }
             guard let item = workspace.items[id] else { return nil }
             return switch item.kind {
             case .tab: tabItemMenu(item)
@@ -66,6 +67,11 @@ extension BrowserWindowController {
         return menu
     }
 
+    private func pinFromMenu(_ id: UUID) {
+        noteMove(.pin)
+        workspace.pin(id)
+    }
+
     // MARK: Sketchbooks and notes
 
     /// Pin and archive, or unpin: a note and a Sketchbook have the same ones as a tab (the same ids, so the same tests and
@@ -78,7 +84,7 @@ extension BrowserWindowController {
                 self.workspace.unpin(id, to: self.currentSpace)
             })]
         }
-        var entries: [ItemMenu.Entry] = [.action(.init("Pin \(kind)", "aere.menu.pin") { [weak self] in self?.workspace.pin(id) })]
+        var entries: [ItemMenu.Entry] = [.action(.init("Pin \(kind)", "aere.menu.pin") { [weak self] in self?.pinFromMenu(id) })]
         if workspace.store != nil, !isIncognito {
             entries.append(.action(.init("Archive \(kind)", "aere.menu.archive") { [weak self] in self?.closeTab(id: id) }))
         }
@@ -248,14 +254,17 @@ extension BrowserWindowController {
         let isToday = section == .today
         var entries: [ItemMenu.Entry] = []
         if isToday {
-            entries.append(.action(.init("Pin Tab", "aere.menu.pin") { [weak self] in self?.workspace.pin(id) }))
+            entries.append(.action(.init("Pin Tab", "aere.menu.pin") { [weak self] in self?.pinFromMenu(id) }))
         } else {
             entries.append(.action(.init("Unpin Tab", "aere.menu.unpin") { [weak self] in
                 guard let self else { return }
                 self.workspace.unpin(id, to: self.currentSpace)
             }))
         }
-        entries.append(.action(.init("Add to Favorites", "aere.menu.addToFavorites") { [weak self] in self?.workspace.addToFavorites(id) }))
+        entries.append(.action(.init("Add to Favorites", "aere.menu.addToFavorites") { [weak self] in
+            self?.noteMove(.pin)
+            self?.workspace.addToFavorites(id)
+        }))
         entries.append(.action(.init("New Folder with Tab", "aere.menu.newFolder") { [weak self] in self?.newFolderNamingIt(containing: id) }))
         if isToday {
             // (Tidy Tabs) Folders in Today: a new one around this tab, and a list to move it between them.

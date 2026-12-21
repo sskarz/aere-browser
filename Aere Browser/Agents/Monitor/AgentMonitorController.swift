@@ -403,6 +403,7 @@ final class AgentMonitorController {
     }
 
     private func present(_ panel: AgentMonitorPanel) {
+        AereMoveLog.note(.monitor)
         if isTestingUI {
             panel.orderBack(nil)
             return

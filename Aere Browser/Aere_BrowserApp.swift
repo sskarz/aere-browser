@@ -864,6 +864,34 @@ final class AereAppController {
         return controller
     }
 
+    /// (Learn Aere) The practice window: a throwaway Space in place of `home` for the five quick moves.
+    func openPracticeWindow(over home: BrowserWindowController?) -> BrowserWindowController {
+        let practice = Workspace.practice(engine: engine)
+        PracticePage.profiles.formUnion(practice.profiles.map(\.id))
+        // As large as the window it lies over, but never cramped, and never a full-screen window's twin.
+        let front = home?.window.flatMap { $0.styleMask.contains(.fullScreen) || $0.isMiniaturized ? nil : $0 }
+        var size = front?.frame.size ?? NSSize(width: 1240, height: 800)
+        size = NSSize(width: max(size.width, 980), height: max(size.height, 660))
+        let controller = BrowserWindowController(workspace: practice, options: launchOptions, contentRect: NSRect(origin: .zero, size: size))
+        browserControllers.append(controller)
+        guard let window = controller.window else { return controller }
+        window.identifier = NSUserInterfaceItemIdentifier("aere.practiceWindow")
+        window.setAccessibilityIdentifier("aere.practiceWindow")
+        window.isRestorable = false
+        if let front {
+            var frame = NSRect(x: front.frame.minX, y: front.frame.maxY - size.height, width: size.width, height: size.height)
+            if let screen = front.screen?.visibleFrame {
+                frame.origin.x = max(screen.minX, min(frame.minX, screen.maxX - frame.width))
+                frame.origin.y = max(screen.minY, min(frame.minY, screen.maxY - frame.height))
+            }
+            window.setFrame(frame, display: false)
+        } else {
+            window.center()
+        }
+        orderIn(window)
+        return controller
+    }
+
     /// Orders `window` in: in front in the app; behind everything, not restorable and with the app deactivated under
     /// non-intrusive tests.
     private func orderIn(_ window: NSWindow) {
@@ -1020,6 +1048,7 @@ final class AereAppController {
         // (M18) Feature rows of the Customize step (Agents may open Settings ▸ Agents), after the browser window.
         for row in controller.customizePanel.extraRows { row.onboardingDidFinish(completed: outcome == .finished) }
         controller.agentsStep?.onboardingDidFinish(completed: outcome == .finished && controller.includesAgentsStep)
+        if controller.wantsFiveMoves { startFiveMoves() }  // (Learn Aere) Cue's card on the last page
         controller.window?.orderOut(nil)
         controller.window?.close()
     }
@@ -1064,6 +1093,7 @@ final class AereAppController {
 
     private func presentLittleArc(workspace: Workspace, space: Space, url: URL?,
                                   relativeTo window: NSWindow?) -> LittleArcWindowController {
+        if !workspace.isIncognito { AereMoveLog.note(.paperPlane) }
         let controller = LittleArcWindowController(workspace: workspace, space: space, url: url, options: launchOptions)
         controller.onClose = { [weak self] closed in self?.littleArcControllers.removeAll { $0 === closed } }
         littleArcControllers.append(controller)
@@ -1087,6 +1117,7 @@ final class AereAppController {
         if activeMainWindow === controller.window {
             activeMainWindow = browserControllers.last { !$0.isIncognito }?.window
         }
+        PracticePage.profiles.subtract(controller.workspace.profiles.map(\.id))
         if controller.workspace.isIncognito {
             // (#361) Its private Little Arc windows go with it (they share its data store and can only open into it).
             for littleArc in littleArcControllers where littleArc.workspace === controller.workspace {
@@ -1447,12 +1478,13 @@ final class AereAppController {
                 // (#361) A link from another app while an incognito window is in front opens a private Little Arc.
                 // (#1401) Not while that window is locked: it would show the locked session's pages and cookies
                 // without Touch ID, so the link opens as if no private window were in front.
-                if let front = currentBrowser, front.isIncognito, !front.privateLock.isLocked {
+                if let front = currentBrowser, front.isIncognito, !front.workspace.isPractice, !front.privateLock.isLocked {
                     openLittleArc(url: url, privateWorkspace: front.workspace)
                 } else {
                     openLittleArc(url: url, spaceID: spaceID)
                 }
             case .space(let spaceID):
+                AereMoveLog.note(.flightPaths)
                 openTab(url: url, inSpace: spaceID)
             case .tab:
                 openable.append(url)
@@ -1460,7 +1492,8 @@ final class AereAppController {
         }
         guard !openable.isEmpty else { return }
         // (#1401) A locked private window never takes a link (it would load, unseen, in the locked session).
-        let target = currentBrowser.map { $0.privateLock.isLocked ? browserControllers.last(where: { !$0.isIncognito }) : $0 }
+        // (Learn Aere) Nor does the practice window.
+        let target = currentBrowser.map { $0.privateLock.isLocked || $0.workspace.isPractice ? browserControllers.last(where: { !$0.isIncognito }) : $0 }
         if let browser = target ?? nil {
             for url in openable { browser.openTab(url: url) }
             if !launchOptions.isNonIntrusiveTesting { browser.window?.makeKeyAndOrderFront(nil) }
@@ -1668,6 +1701,9 @@ struct BrowserCommands: Commands {
         }
         // (Report Bug 2026-12-19) Help ▸ Report a Bug… (Aere has no help book: the system's item only searched menus).
         CommandGroup(replacing: .help) {
+            Button("Learn Aere") { AereAppController.shared.showLearn() }
+            Button("Five Quick Moves") { AereAppController.shared.startFiveMoves() }
+            Divider()
             Button("Report a Bug…") { SystemServices.reportBug() }
         }
         CommandGroup(replacing: .appSettings) {

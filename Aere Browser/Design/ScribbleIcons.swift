@@ -57,6 +57,8 @@ nonisolated enum ScribbleGlyph: String {
     case collapse
     // ⋯, a thread's menu: three dots.
     case more
+    // (Learn Aere) An index card with its red rule's line and two lines of writing.
+    case learn
 
     /// (2026-12-13) The Ink tap mark's stroke inside `rect`: a short wave leaving the dot, in a 24-unit grid centred
     /// on `rect` (y-down). The `.agent` glyph strokes it in ink; `agentTip(in:)` is its red ink.
@@ -432,6 +434,14 @@ nonisolated enum ScribbleGlyph: String {
             path.addPath(ScribblePen.roughRoundedRect(board, radius: 1.5, seed: seed, wobble: 0.3, outline: true).cgPath)
             ScribblePen.stroke(path, CGPoint(x: board.midX - w * 0.2, y: board.maxY), CGPoint(x: board.midX - w * 0.36, y: r.midY + r.height * 0.3), seed: seed &+ 1)
             ScribblePen.stroke(path, CGPoint(x: board.midX + w * 0.2, y: board.maxY), CGPoint(x: board.midX + w * 0.36, y: r.midY + r.height * 0.3), seed: seed &+ 2)
+        case .learn:
+            let w = r.width * 0.62, h = r.height * 0.46
+            let card = CGRect(x: r.midX - w / 2, y: r.midY - h / 2, width: w, height: h)
+            path.addPath(ScribblePen.roughRoundedRect(card, radius: 1.8, seed: seed, wobble: 0.3, outline: true).cgPath)
+            for (line, reach) in [1, 0.7, 0.5].enumerated() {
+                let y = card.minY + h * (0.32 + 0.22 * CGFloat(line)), inset = line == 0 ? 0 : w * 0.16
+                ScribblePen.stroke(path, CGPoint(x: card.minX + inset, y: y), CGPoint(x: card.minX + w * reach, y: y), seed: seed &+ line &+ 3)
+            }
         case .note:
             // A page with a folded corner and three written lines.
             let w = r.width * 0.42, h = r.height * 0.56

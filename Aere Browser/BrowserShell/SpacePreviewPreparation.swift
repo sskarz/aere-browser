@@ -116,6 +116,7 @@ extension SidebarContent {
             case .easel(let name): row.tag = 2; row.name = name
             case .note(let name): row.tag = 3; row.name = name
             case .agentChat(let name): row.tag = 4; row.name = name
+            case .learn: row.tag = 5
             }
             return row
         }
