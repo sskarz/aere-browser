@@ -156,10 +156,10 @@ final class OnboardingE2ETests: AereE2ETestCase {
 
         (controller, window) = try lastPage()
         press("aere.cueCard.go", in: window)
-        let browser = try await completeExit(controller)
+        _ = try await completeExit(controller)
         let started = await waitUntil { self.app.browserControllers.contains { $0.workspace.isPractice } }
         XCTAssertTrue(started, "Show Me starts the five moves")
-        XCTAssertFalse(browser.workspace.isPractice, "Their own window is there too")
+        XCTAssertEqual(app.browserControllers.count { !$0.workspace.isPractice }, 1, "Their own window is there too")
     }
 
     /// Runs every old class's teardown once more: a failed assertion aborts the test before the scenario's `defer`.

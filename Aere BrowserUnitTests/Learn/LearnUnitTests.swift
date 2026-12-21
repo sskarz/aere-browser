@@ -126,6 +126,16 @@ final class LearnUnitTests: AereUnitTestCase {
         }
     }
 
+    /// A small button of the sidebar: the card is on the page, not over the rest of the sidebar.
+    func testTheCardOfASidebarButtonIsOnThePage() {
+        let bounds = CGRect(x: 0, y: 0, width: 1100, height: 720), size = CGSize(width: 304, height: 140)
+        let onRight = CGRect(x: 260, y: 8, width: 832, height: 704), onLeft = CGRect(x: 8, y: 8, width: 832, height: 704)
+        let left = CueInk.place(size, target: CGRect(x: 90, y: 16, width: 28, height: 28), page: onRight, in: bounds)
+        XCTAssertTrue(onRight.contains(left), "\(left)")
+        let right = CueInk.place(size, target: CGRect(x: 1060, y: 16, width: 28, height: 28), page: onLeft, in: bounds)
+        XCTAssertTrue(onLeft.contains(right), "\(right)")
+    }
+
     func testTheLineGoesRoundTheThingAndEndsAsTheCardsRule() {
         let target = CGRect(x: 12, y: 120, width: 210, height: 34), card = CGRect(x: 300, y: 150, width: 304, height: 170)
         let line = CueInk.path(target: target, card: card)

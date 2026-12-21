@@ -223,7 +223,9 @@ extension SettingsTabsE2ETests {
 
     private func aereDefaults() -> [String: String] {
         var out: [String: String] = [:]
-        for (key, value) in AereSettings.shared.defaults.dictionaryRepresentation() where key.hasPrefix("aere.") && key != AereSettings.selectedSettingsTabKey {
+        // (The first change of the sidebar's side also stamps that move in Learn Aere; a stamp is no setting.)
+        let others = [AereSettings.selectedSettingsTabKey, AereMoveLog.key]
+        for (key, value) in AereSettings.shared.defaults.dictionaryRepresentation() where key.hasPrefix("aere.") && !others.contains(key) {
             out[key] = "\(value)"
         }
         return out

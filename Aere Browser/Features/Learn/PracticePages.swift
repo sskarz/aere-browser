@@ -24,7 +24,7 @@ struct PracticePage: Equatable {
         host: "slowtravel", title: "Kyoto in autumn", heading: "Kyoto in autumn",
         text: "The maples turn from the hills down. Come in the last week of November, walk early, and leave the famous temples for a rainy day.",
         color: "#ec9576",
-        drawing: "<circle cx='300' cy='70' r='34' fill='#f6e08f' stroke='#23211d' stroke-width='3'/><path d='M0 230 Q90 130 190 200 T400 170 V270 H0Z' fill='#9dc7a4' stroke='#23211d' stroke-width='3'/><path d='M120 232V150M80 150h80M88 170h64M104 150v82M136 150v82' fill='none' stroke='#23211d' stroke-width='6' stroke-linecap='round'/>")
+        drawing: "<circle cx='300' cy='70' r='34' fill='#f6e08f' stroke='#23211d' stroke-width='3'/><path d='M0 230 Q90 130 190 200 T400 170 V270 H0Z' fill='#9dc7a4' stroke='#23211d' stroke-width='3'/><path d='M120 150v20M80 150h80M88 170h64M104 150v82M136 150v82' fill='none' stroke='#23211d' stroke-width='6' stroke-linecap='round'/>")
     static let flights = PracticePage(
         host: "farefinder", title: "Flights to Osaka", heading: "Flights to Osaka",
         text: "Tuesday mornings are quietest. Eleven hours, one meal, and a window seat on the left for the mountains.",

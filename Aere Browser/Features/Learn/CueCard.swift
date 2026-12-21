@@ -99,7 +99,8 @@ enum CueInk {
     }
 
     /// Where a card of `size` goes for `target` in a window of `bounds`: beside it where there is more room, a little lower
-    /// so the line has somewhere to run; with no target (or no room) over the page.
+    /// so the line has somewhere to run; for something in the sidebar on the page, so the sidebar's other things stay in sight;
+    /// with no target (or no room) over the page.
     static func place(_ size: CGSize, target: CGRect?, page: CGRect, in bounds: CGRect) -> CGRect {
         let gap: CGFloat = 62, edge: CGFloat = 14, top: CGFloat = 50
         func clamped(_ x: CGFloat, _ y: CGFloat) -> CGRect {
@@ -109,8 +110,15 @@ enum CueInk {
         let middle = CGPoint(x: page.midX - size.width / 2, y: page.minY + max(46, (page.height - size.height) * 0.42))
         guard let target else { return clamped(middle.x, middle.y) }
         let right = bounds.width - target.maxX - gap - edge, left = target.minX - gap - edge
+        let inset: CGFloat = 40, y = target.midY + 58 - ruleY
+        if target.maxX <= page.minX, page.minX + inset + size.width + edge <= bounds.width {
+            return clamped(max(target.maxX + gap, page.minX + inset), y)
+        }
+        if target.minX >= page.maxX, page.maxX - inset - size.width >= edge {
+            return clamped(min(target.minX - gap, page.maxX - inset) - size.width, y)
+        }
         if max(left, right) >= size.width {
-            return clamped(right >= left ? target.maxX + gap : target.minX - gap - size.width, target.midY + 58 - ruleY)
+            return clamped(right >= left ? target.maxX + gap : target.minX - gap - size.width, y)
         }
         // Something as wide as the window: under it, or over it.
         let under = target.maxY + gap
