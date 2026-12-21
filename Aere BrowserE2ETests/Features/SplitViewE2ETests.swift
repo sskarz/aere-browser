@@ -62,6 +62,15 @@ final class SplitViewE2ETests: AereE2ETestCase {
         try await freshScenario("SplitStaples.reduceMotionFadesOnly") { try await self.splitStaples_reduceMotionFadesOnly() }
     }
 
+    /// (Ink spring) Opening, layouts, swap and close glide with final frames; interruptions leave nothing behind; a divider
+    /// gives past its limit and springs back; Reduce Motion only fades.
+    func testSplitChangesSpring() async throws {
+        try await freshScenario("SplitSpring.openLayoutSwapAndCloseGlide", first: true) { try await self.splitSpring_openLayoutSwapAndCloseGlide() }
+        try await freshScenario("SplitSpring.interruptionsLeaveNothingBehind") { try await self.splitSpring_interruptionsLeaveNothingBehind() }
+        try await freshScenario("SplitSpring.dividerGivesPastItsLimitAndSpringsBack") { try await self.splitSpring_dividerGivesPastItsLimitAndSpringsBack() }
+        try await freshScenario("SplitSpring.reduceMotionOnlyFades") { try await self.splitSpring_reduceMotionOnlyFades() }
+    }
+
     // MARK: - From SplitViewSmokeE2ETests
     // M5 / F3.1 Split View: 2–4 live tabs side by side in the page card. Every check that matters proves the
     // web views were reparented, not reloaded: `#load-token`, typed input values and the fixture request log.

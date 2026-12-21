@@ -18,6 +18,9 @@
 //  the layout ("horizontal", "vertical", "grid"); aere.splitLayoutButton in the focused header cycles it, and a
 //  right-click on a header opens the split's menu (layouts, swap, unsplit).
 //
+//  (2026-12-21, Ink spring) Changes move on a spring (SplitSpring.swift, docs/features/split-spring.md). The frames here
+//  are always the final ones; only the layers are on their way.
+//
 
 import AppKit
 import SwiftUI
@@ -67,6 +70,20 @@ final class SplitContainerView: FlippedDrawnView {
     static let minPaneHeight: CGFloat = 120
     static let dividerWidth: CGFloat = 8
 
+    /// (Ink spring) The change on its way, if any.
+    private(set) var springRun: SplitSpringRun?
+    /// (Ink spring) How far the divider being dragged is held past its limit (points it gives; 0 = not past it).
+    private(set) var rubber: CGFloat = 0
+    /// How far the pointer is past the limit of the divider it drags.
+    private var dragOver: CGFloat = 0
+    private var dragRole: SplitDividerView.Role?
+
+    /// (Ink spring) The tab that filled the card until now, when a split opens around it: where its page is on screen.
+    struct Opening {
+        var tab: BrowserTabHandle
+        var pose: SplitSpringMath.Pose
+    }
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         ScribbleLabels.identify(self, "aere.splitContainer", label: "Split View")
@@ -92,7 +109,10 @@ final class SplitContainerView: FlippedDrawnView {
     /// Shows the layout. Panes are matched to tabs by identity: a tab that stays in the split keeps its pane
     /// (and its web view never moves); new tabs get new panes; panes of departed tabs release their view.
     /// (M15a) Changing the arrangement only moves the panes: no web view is reparented.
-    func apply(_ layout: Layout) {
+    /// (Ink spring) `animated`: panes that stay glide from where they are on screen (`opening`: the page that filled the
+    /// card), new ones come in from their edge. A split none of whose tabs were on screen just appears.
+    func apply(_ layout: Layout, opening: Opening? = nil, animated: Bool = false) {
+        let before = Before(self)
         var existing: [ObjectIdentifier: SplitPaneView] = [:]
         for pane in panes { if let tab = pane.tab { existing[ObjectIdentifier(tab)] = pane } }
         var next: [SplitPaneView] = []
@@ -103,6 +123,13 @@ final class SplitContainerView: FlippedDrawnView {
                 next.append(makePane())
             }
         }
+        let stays = opening.map { opening in layout.tabs.contains { $0 === opening.tab } } ?? before.panes.contains { next.contains($0) }
+        let plan = animated && stays ? ToastMotion.plan(for: self) : nil
+        let springs = plan.map { !$0.reduced } ?? false
+        // (Ink spring) What leaving panes show goes on their ghosts while they still have it, and a pane that gets smaller
+        // keeps its page at its size until its edge is at its mark.
+        let ghosts = springs ? makeGhosts(before: before, next: next) : []
+        if springs { hold(before: before, opening: opening, next: next, tabs: layout.tabs) }
         // Release first, then attach: a web view must leave its old pane before a new one takes it.
         for pane in existing.values {
             pane.unbind()
@@ -124,10 +151,204 @@ final class SplitContainerView: FlippedDrawnView {
         // while it was still zero-sized was resized from nothing to its full size, and WebKit drew one frame with no text.
         needsLayout = true
         layoutSubtreeIfNeeded()
+        let moves = before.panes != panes || zip(panes, before.frames).contains { $0.frame != $1 }
+        if !moves {
+            // The same split again (a refresh for any model change): a change on its way goes on.
+            for (pane, size) in zip(panes, before.held) { pane.heldSize = size }
+        } else if !springs {
+            landSpring()
+        }
         for (pane, tab) in zip(next, layout.tabs) where pane.tab !== tab { pane.bind(to: tab) }
         setFocused(layout.focusedIndex)
         needsLayout = true
         layoutSubtreeIfNeeded()
+        guard moves, plan != nil else { return }
+        if springs {
+            spring(from: before, opening: opening, ghosts: ghosts)
+        } else {
+            for pane in panes where !before.panes.contains(pane) && pane.tab !== opening?.tab { SplitSpringRun.fadeIn(pane) }
+        }
+    }
+
+    // MARK: Motion (Ink spring)
+
+    /// The split as it was before a change.
+    private struct Before {
+        let kind: SplitLayout
+        let panes: [SplitPaneView]
+        let frames: [CGRect]
+        /// Where each pane is on screen (a change may come in the middle of another).
+        let poses: [SplitSpringMath.Pose]
+        /// The size each pane's page is laid out at now.
+        let sizes: [CGSize]
+        let held: [CGSize?]
+        let dividers: [(role: SplitDividerView.Role, axis: SplitDividerView.Axis, bow: (offset: CGFloat, speed: CGFloat))]
+
+        @MainActor init(_ split: SplitContainerView) {
+            kind = split.kind
+            panes = split.panes
+            frames = split.panes.map(\.frame)
+            let shown = split.shifted(by: split.rubber)
+            poses = split.panes.indices.map { split.springRun?.pose(of: split.panes[$0]) ?? .init(shown[$0]) }
+            sizes = split.panes.map(\.layoutSize)
+            held = split.panes.map(\.heldSize)
+            dividers = split.dividers.map { ($0.role, $0.axis, split.springRun?.bow(of: $0) ?? (0, 0)) }
+        }
+
+        func index(of pane: SplitPaneView) -> Int? { panes.firstIndex { $0 === pane } }
+    }
+
+    /// Ends a change on its way: everything is where its frame says.
+    func landSpring() {
+        springRun?.finish()
+        if rubber != 0 {
+            rubber = 0
+            for view in panes as [NSView] + dividers { SplitSpringRun.rest(view) }
+        }
+    }
+
+    /// Ghosts of the panes that are not in `next`, in pane order (`spring` sends them on their way).
+    private func makeGhosts(before: Before, next: [SplitPaneView]) -> [SplitGhostView] {
+        before.panes.indices.filter { !next.contains(before.panes[$0]) }.map {
+            SplitGhostView(of: before.panes[$0], place: before.poses[$0], index: $0)
+        }
+    }
+
+    private func hold(before: Before, opening: Opening?, next: [SplitPaneView], tabs: [BrowserTabHandle]) {
+        for (pane, tab) in zip(next, tabs) {
+            if let index = before.index(of: pane) {
+                pane.heldSize = before.sizes[index]
+            } else if let opening, tab === opening.tab {
+                // The page filled the card; under a header it keeps that size.
+                pane.heldSize = CGSize(width: bounds.width, height: bounds.height + SplitPaneView.headerHeight)
+            }
+        }
+    }
+
+    private func spring(from before: Before, opening: Opening?, ghosts: [SplitGhostView]) {
+        let now = SplitArrangement(kind: kind, rects: panes.map(\.frame))
+        func old(_ pane: SplitPaneView) -> SplitSpringMath.Pose? {
+            before.index(of: pane).map { before.poses[$0] } ?? (pane.tab === opening?.tab ? opening?.pose : nil)
+        }
+        let was = SplitArrangement(kind: before.kind, rects: before.frames)
+        for ghost in ghosts {
+            // Another tab in its place (dropped on its middle): it stays under the page that fades in.
+            let isReplaced = before.panes.count == panes.count && !before.panes.contains(panes[ghost.index])
+            ghost.go(to: isReplaced ? nil : was.offstage(ghost.index, card: bounds, gap: Self.dividerWidth) { i in
+                panes.contains(before.panes[i]) ? before.panes[i].frame : nil
+            })
+        }
+        let isReplacement = ghosts.contains { $0.isCovered }
+        var movers: [SplitSpringRun.Mover] = []
+        for (index, pane) in panes.enumerated() {
+            let from = old(pane) ?? .init(isReplacement ? pane.frame : now.offstage(index, card: bounds, gap: Self.dividerWidth) {
+                old(panes[$0])?.rect
+            })
+            movers.append(.init(view: pane, path: .init(from: from, to: pane.frame), heldSize: pane.layoutSize,
+                                restSize: pane.frame.size, isOnTop: index == focusedIndex))
+        }
+        // The run before this one hands over: the panes go on from where they are, at the speed they have.
+        springRun?.handOver()
+        rubber = 0
+        for ghost in ghosts { addSubview(ghost, positioned: .below, relativeTo: nil) }
+        let paths = movers.map(\.path)
+        let isNewLayout = before.kind != kind && before.panes.count > 1
+        let lines = dividers.map { divider -> SplitSpringRun.DividerMover in
+            let was = before.dividers.first { $0.role == divider.role && $0.axis == divider.axis }
+            return .init(divider: divider, position: Self.position(of: divider, paths: paths),
+                         inksFrom: isNewLayout ? AereMotion.Timing.SplitSpring.inkWait : was == nil ? 0 : nil,
+                         bow: isNewLayout ? (0, 0) : was?.bow ?? (0, 0))
+        }
+        let run = SplitSpringRun(movers: movers, dividers: lines, ghosts: ghosts, card: bounds,
+                                 onCross: { [weak self] in self?.releaseHeld() },
+                                 onFinish: { [weak self] in self?.springRun = nil })
+        springRun = run
+        if isReplacement { for pane in panes where old(pane) == nil { SplitSpringRun.fadeIn(pane) } }
+        if let opening, let pane = panes.first(where: { $0.tab === opening.tab }) { pane.bringHeaderIn() }
+        run.start()
+    }
+
+    private func releaseHeld() {
+        for pane in panes where pane.heldSize != nil {
+            pane.heldSize = nil
+            pane.layoutSubtreeIfNeeded()
+        }
+    }
+
+    /// Where a divider is while the panes at its sides move: between them.
+    private static func position(of divider: SplitDividerView, paths: [SplitSpringMath.Path]) -> (TimeInterval) -> CGFloat {
+        let edges: (SplitSpringMath.Edge, SplitSpringMath.Edge)
+        switch divider.role {
+        case .between(let i):
+            edges = divider.axis == .horizontalBar ? (paths[i].maxY, paths[i + 1].minY) : (paths[i].maxX, paths[i + 1].minX)
+        case .column: edges = (paths[0].maxX, paths[1].minX)
+        case .row: edges = (paths[0].maxY, paths[2].minY)
+        }
+        return { (edges.0.value(at: $0) + edges.1.value(at: $0) - dividerWidth) / 2 }
+    }
+
+    /// The panes' frames with the dragged divider `by` points past where it rests.
+    private func shifted(by amount: CGFloat, role: SplitDividerView.Role? = nil) -> [CGRect] {
+        var rects = panes.map(\.frame)
+        guard amount != 0, let role = role ?? dragRole else { return rects }
+        for i in rects.indices {
+            let r = rects[i]
+            let vertical: Bool, isBefore: Bool
+            switch role {
+            case .between(let d):
+                guard i == d || i == d + 1 else { continue }
+                (vertical, isBefore) = (kind == .vertical, i == d)
+            case .column:
+                if rects.count == 3, i == 2 { continue }
+                (vertical, isBefore) = (false, i % 2 == 0)
+            case .row: (vertical, isBefore) = (true, i < 2)
+            }
+            let low = isBefore ? 0 : amount, size = isBefore ? amount : -amount
+            rects[i] = vertical ? CGRect(x: r.minX, y: r.minY + low, width: r.width, height: max(0, r.height + size))
+                : CGRect(x: r.minX + low, y: r.minY, width: max(0, r.width + size), height: r.height)
+        }
+        return rects
+    }
+
+    /// Holds the dragged divider a little past its limit, the panes at its sides with it.
+    private func holdRubber(_ amount: CGFloat, role: SplitDividerView.Role) {
+        // Not past it: the views' own frames are all there is.
+        guard amount != 0 || rubber != 0 else { return }
+        rubber = amount
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        for (pane, rect) in zip(panes, shifted(by: amount, role: role)) {
+            if rect == pane.frame { SplitSpringRun.rest(pane) } else { SplitSpringRun.hold(pane, at: rect, content: pane.frame.size) }
+        }
+        for divider in dividers where divider.role == role {
+            if amount == 0 { SplitSpringRun.rest(divider); continue }
+            let vertical = divider.axis == .verticalBar
+            SplitSpringRun.hold(divider, at: divider.frame.offsetBy(dx: vertical ? amount : 0, dy: vertical ? 0 : amount),
+                                content: divider.frame.size)
+        }
+    }
+
+    /// A tab is about to fill the card again (`tab`'s pane stays, the others go): where its page is, and the ghosts of the
+    /// panes that go. Nil: `tab` isn't in this split. Call before `clear()`.
+    func beginCollapse(to tab: BrowserTabHandle) -> (page: SplitSpringMath.Pose, ghosts: [SplitGhostView])? {
+        let before = Before(self)
+        guard let staying = panes.firstIndex(where: { $0.tab === tab }) else { return nil }
+        let old = SplitArrangement(kind: kind, rects: before.frames)
+        let ghosts = panes.indices.filter { $0 != staying }.map { index in
+            let ghost = SplitGhostView(of: panes[index], place: before.poses[index], index: index)
+            ghost.go(to: old.offstage(index, card: bounds, gap: Self.dividerWidth) { $0 == staying ? bounds : nil })
+            return ghost
+        }
+        var page = before.poses[staying]
+        page.minY = min(page.maxY, page.minY + SplitPaneView.headerHeight)
+        return (page, ghosts)
+    }
+
+    /// The card has another size (window, sidebar): nothing glides across it.
+    override func setFrameSize(_ newSize: NSSize) {
+        if newSize != frame.size { landSpring() }
+        super.setFrameSize(newSize)
     }
 
     /// (M15a) The dividers the arrangement needs: one between each pair of panes along the axis (ids
@@ -168,6 +389,7 @@ final class SplitContainerView: FlippedDrawnView {
 
     /// Releases every pane's web view (leaving the split).
     func clear() {
+        landSpring()
         for pane in panes {
             pane.unbind()
             pane.removeFromSuperview()
@@ -301,6 +523,10 @@ final class SplitContainerView: FlippedDrawnView {
     }
 
     private func dragDivider(_ role: SplitDividerView.Role, by delta: CGFloat) {
+        if springRun != nil { landSpring() }
+        dragRole = role
+        // (Ink spring) The pointer keeps the place it took the divider at: past the limit the divider only gives a little,
+        // and it moves again once the pointer is back.
         switch role {
         case .between(let index):
             guard panes.indices.contains(index + 1) else { return }
@@ -308,35 +534,46 @@ final class SplitContainerView: FlippedDrawnView {
             var lengths = paneLengths()
             let pair = lengths[index] + lengths[index + 1]
             let minimum = min(axisMinimum, pair / 2)
-            let first = min(max(minimum, lengths[index] + delta), pair - minimum)
+            let wanted = lengths[index] + dragOver + delta
+            let first = min(max(minimum, wanted), pair - minimum)
+            dragOver = wanted - first
             lengths[index] = first
             lengths[index + 1] = pair - first
             fractions = lengths.map { Double($0 / available) }
         case .column, .row:
             let (column, row, _) = gridGeometry()
             let d = Self.dividerWidth
+            let wanted = (role == .column ? column : row) + dragOver + delta
             if role == .column {
                 let width = max(1, bounds.width - d)
-                gridFractions[0] = Double((column + delta) / width)
+                gridFractions[0] = Double(wanted / width)
             } else {
                 let height = max(1, bounds.height - d)
-                gridFractions[1] = Double((row + delta) / height)
+                gridFractions[1] = Double(wanted / height)
             }
             // Keep the stored value where the clamped geometry puts it (no dead zone past the minimum).
             let clamped = gridGeometry()
+            let over = wanted - (role == .column ? clamped.columnWidth : clamped.rowHeight)
+            dragOver = abs(over) < 1 ? 0 : over  // under a point is only the rounding to whole points
             gridFractions = [Double(clamped.columnWidth / max(1, bounds.width - d)),
                              panes.count > 2 ? Double(clamped.rowHeight / max(1, bounds.height - d)) : gridFractions[1]]
         }
         needsLayout = true
         layoutSubtreeIfNeeded()
+        let gives = ToastMotion.plan(for: self).map { !$0.reduced } ?? false
+        holdRubber(gives ? SplitSpringMath.rubberBand(dragOver) : 0, role: role)
     }
 
     private func dividerDragEnded() {
+        dragOver = 0
         if kind == .grid {
             onGridFractionsChanged?(gridFractions[0], gridFractions[1])
         } else {
             onFractionsChanged?(fractions)
         }
+        // (Ink spring) Let go past the limit: it springs back to it.
+        if rubber != 0 { spring(from: Before(self), opening: nil, ghosts: []) }
+        dragRole = nil
     }
 
     /// (M17 pass 2) The card colour between the panes is the layer's background on screen (no page-sized bitmap,
@@ -381,8 +618,30 @@ final class SplitPaneView: FlippedView {
 
     static let headerHeight: CGFloat = 28
 
+    /// (Ink spring) While its edges are on their way to a smaller frame the pane keeps its header and page at this size, cut
+    /// off at its edge (nil at rest).
+    var heldSize: CGSize? {
+        didSet { if heldSize != oldValue { needsLayout = true } }
+    }
+    /// The size the header and the page are laid out in.
+    var layoutSize: CGSize {
+        CGSize(width: max(bounds.width, heldSize?.width ?? 0), height: max(bounds.height, heldSize?.height ?? 0))
+    }
+
+    /// (Ink spring) A page that filled the card gets its header: it comes down over the card's top edge, the page with it.
+    func bringHeaderIn() {
+        for view in [header, content] {
+            guard let layer = view.layer else { continue }
+            ToastMotion.add(ToastMotion.basic("transform.translation.y", from: -Self.headerHeight, to: 0,
+                                              duration: AereMotion.Timing.SplitSpring.header,
+                                              timing: AereMotion.Curve.fastStart.timingFunction),
+                            to: layer, key: SplitSpringRun.headerKey)
+        }
+    }
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        clipsToBounds = true
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         header.onFocus = { [weak self] in self?.onFocus?() }
@@ -413,9 +672,10 @@ final class SplitPaneView: FlippedView {
 
     override func layout() {
         super.layout()
-        header.frame = NSRect(x: 0, y: 0, width: bounds.width, height: Self.headerHeight)
-        content.frame = NSRect(x: 0, y: Self.headerHeight, width: bounds.width,
-                               height: max(0, bounds.height - Self.headerHeight))
+        let size = layoutSize
+        header.frame = NSRect(x: 0, y: 0, width: size.width, height: Self.headerHeight)
+        content.frame = NSRect(x: 0, y: Self.headerHeight, width: size.width,
+                               height: max(0, size.height - Self.headerHeight))
     }
 
     override func accessibilityPerformPress() -> Bool {
@@ -554,6 +814,8 @@ final class SplitDividerView: ScribbleDrawnView {
         }
     }
     private var last: NSPoint?
+    /// (Ink spring) The line and its grip while they draw themselves and bend (nil at rest: `draw` has them).
+    private(set) var inkLayer: CALayer?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -601,28 +863,103 @@ final class SplitDividerView: ScribbleDrawnView {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
         ctx.fill(bounds)
-        let seed = AereTheme.seed(for: "splitDivider.\(identifier?.rawValue ?? "")")
-        let vertical = axis == .verticalBar
-        let from = vertical ? CGPoint(x: bounds.midX, y: 6) : CGPoint(x: 6, y: bounds.midY)
-        let to = vertical ? CGPoint(x: bounds.midX, y: bounds.maxY - 6) : CGPoint(x: bounds.maxX - 6, y: bounds.midY)
-        ctx.addPath(ScribblePen.curve(through: ScribblePen.linePoints(from: from, to: to, seed: seed, wobble: 0.4,
-                                                                       step: 10)).cgPath)
+        guard inkLayer == nil else { return }
+        ctx.addPath(rule())
         ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
         ctx.setLineWidth(AereTheme.hairline)
         ctx.setLineCap(.round)
         ctx.strokePath()
-        // Grip: three short dashes across the rule.
-        for i in -1...1 {
-            let o = CGFloat(i) * 5
-            if vertical {
-                ctx.move(to: CGPoint(x: bounds.midX - 2.5, y: bounds.midY + o))
-                ctx.addLine(to: CGPoint(x: bounds.midX + 2.5, y: bounds.midY + o))
-            } else {
-                ctx.move(to: CGPoint(x: bounds.midX + o, y: bounds.midY - 2.5))
-                ctx.addLine(to: CGPoint(x: bounds.midX + o, y: bounds.midY + 2.5))
-            }
-        }
+        ctx.addPath(grip(around: CGPoint(x: bounds.midX, y: bounds.midY)))
         ctx.setLineWidth(1.4)
         ctx.strokePath()
+    }
+
+    /// The hand-drawn rule, its middle `bow` points off (the ends stay).
+    private func rule(bow: CGFloat = 0) -> CGPath {
+        let vertical = axis == .verticalBar
+        let from = vertical ? CGPoint(x: bounds.midX, y: 6) : CGPoint(x: 6, y: bounds.midY)
+        let to = vertical ? CGPoint(x: bounds.midX, y: bounds.maxY - 6) : CGPoint(x: bounds.maxX - 6, y: bounds.midY)
+        let seed = AereTheme.seed(for: "splitDivider.\(identifier?.rawValue ?? "")")
+        var points = ScribblePen.linePoints(from: from, to: to, seed: seed, wobble: 0.4, step: 10)
+        if bow != 0 {
+            let last = CGFloat(max(1, points.count - 1))
+            for i in points.indices {
+                let off = bow * sin(.pi * CGFloat(i) / last)
+                if vertical { points[i].x += off } else { points[i].y += off }
+            }
+        }
+        return ScribblePen.curve(through: points).cgPath
+    }
+
+    /// Grip: three short dashes across the rule.
+    private func grip(around center: CGPoint) -> CGPath {
+        let path = CGMutablePath()
+        for i in -1...1 {
+            let o = CGFloat(i) * 5
+            if axis == .verticalBar {
+                path.move(to: CGPoint(x: center.x - 2.5, y: center.y + o))
+                path.addLine(to: CGPoint(x: center.x + 2.5, y: center.y + o))
+            } else {
+                path.move(to: CGPoint(x: center.x + o, y: center.y - 2.5))
+                path.addLine(to: CGPoint(x: center.x + o, y: center.y + 2.5))
+            }
+        }
+        return path
+    }
+
+    /// (Ink spring) The line bends through `bow` (points off its place, evenly spaced over `duration`), its paper and its
+    /// grip with it; `inksFrom`: a new line draws itself from then on, and its grip pops.
+    func playInk(bow: [CGFloat], duration: TimeInterval, inksFrom: TimeInterval?) {
+        endInk()
+        guard let layer, bounds.width > 0, bounds.height > 0 else { return }
+        typealias T = AereMotion.Timing.SplitSpring
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let ink = AereTheme.Swatch.ink.cgColor(dark: dark), scale = window?.backingScaleFactor ?? 2
+        let root = CALayer()
+        root.frame = bounds
+        let paper = ToastMotion.shapeLayer(stroke: AereTheme.Swatch.paper.cgColor(dark: dark), width: min(bounds.width, bounds.height))
+        paper.lineCap = .butt
+        let line = ToastMotion.shapeLayer(stroke: ink, width: AereTheme.hairline)
+        let mark = ToastMotion.shapeLayer(stroke: ink, width: 1.4)
+        mark.frame = CGRect(x: bounds.midX - 8, y: bounds.midY - 8, width: 16, height: 16)
+        mark.path = grip(around: CGPoint(x: 8, y: 8))
+        paper.path = rule()
+        line.path = paper.path
+        for shape in [paper, line, mark] {
+            shape.contentsScale = scale
+            root.addSublayer(shape)
+        }
+        layer.addSublayer(root)
+        inkLayer = root
+        needsDisplay = true
+        if bow.contains(where: { abs($0) > 0.1 }) {
+            let paths = bow.map { rule(bow: $0) }
+            for shape in [paper, line] {
+                let bend = CAKeyframeAnimation(keyPath: "path")
+                bend.values = paths
+                bend.duration = duration
+                ToastMotion.add(bend, to: shape, key: "aere.split.bow")
+            }
+            let sway = CAKeyframeAnimation(keyPath: axis == .verticalBar ? "position.x" : "position.y")
+            let rest = axis == .verticalBar ? mark.position.x : mark.position.y
+            sway.values = bow.map { rest + $0 }
+            sway.duration = duration
+            ToastMotion.add(sway, to: mark, key: "aere.split.bow")
+        }
+        guard let inksFrom else { return }
+        ToastMotion.draw(line, delay: inksFrom, duration: T.ink, timing: AereMotion.Curve.fastStart.timingFunction,
+                         key: "aere.split.ink")
+        let pop = ToastMotion.spring("transform.scale", from: 0, to: 1, zeta: T.gripDamping, omega: T.gripOmega,
+                                     duration: max(0.1, duration - inksFrom - T.gripDelay))
+        ToastMotion.add(pop, to: mark, key: "aere.split.grip", delay: inksFrom + T.gripDelay)
+    }
+
+    /// The line is at rest: `draw` has it again.
+    func endInk() {
+        guard let inkLayer else { return }
+        inkLayer.removeFromSuperlayer()
+        self.inkLayer = nil
+        needsDisplay = true
+        displayIfNeeded()
     }
 }
