@@ -193,6 +193,26 @@ class ScribbleDrawnButton: NSButton {
     /// old tracking loop.)
     var removesAtOnce = false
 
+    /// The keyboard came here with a key press (Tab), so the control draws a line round itself. A click, or a window that
+    /// just opened, doesn't.
+    private(set) var showsKeyboardFocus = false { didSet { if showsKeyboardFocus != oldValue { needsDisplay = true } } }
+
+    private static var isMovingByKeyboard: Bool {
+        guard let event = NSApp.currentEvent, event.type == .keyDown else { return false }
+        return !event.modifierFlags.contains(.command)
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        showsKeyboardFocus = became && Self.isMovingByKeyboard
+        return became
+    }
+
+    override func resignFirstResponder() -> Bool {
+        showsKeyboardFocus = false
+        return super.resignFirstResponder()
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true

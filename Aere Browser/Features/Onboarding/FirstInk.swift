@@ -14,7 +14,10 @@
 
 import AppKit
 import CoreGraphics
+import os
 import QuartzCore
+
+private let firstInkLog = Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "first-ink")
 
 // MARK: - Timing (pure, unit-tested)
 
@@ -96,21 +99,6 @@ nonisolated enum FirstInkGeometry {
     static func distance(from point: CGPoint, to rect: CGRect) -> CGFloat {
         let dx = max(rect.minX - point.x, 0, point.x - rect.maxX), dy = max(rect.minY - point.y, 0, point.y - rect.maxY)
         return hypot(dx, dy)
-    }
-
-    /// The paper's wobbly edge: a circle that breathes a little, like a drop of ink spreading.
-    static func blob(centre: CGPoint, radius: CGFloat, phase: Double) -> CGPath {
-        let path = CGMutablePath()
-        let n = 120
-        for i in 0..<n {
-            let a = Double(i) / Double(n) * 2 * .pi
-            // Never inside `radius` (the sines dip to -0.026), so the full bloom still covers the farthest corner.
-            let k = 1.026 + 0.014 * sin(5 * a + phase) + 0.008 * sin(9 * a - phase * 1.7) + 0.004 * sin(17 * a + phase * 0.6)
-            let p = CGPoint(x: centre.x + CGFloat(cos(a) * k) * radius, y: centre.y + CGFloat(sin(a) * k) * radius)
-            if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
-        }
-        path.closeSubpath()
-        return path
     }
 
     /// A hand-inked rounded rectangle as points (pen order from the top-left, overshooting the start a little).
@@ -242,10 +230,13 @@ struct FirstInkSketch {
 final class FirstInkController {
     /// Whether this launch should play it: first-run onboarding only, once per Mac, never under tests or Reduce
     /// Motion, and not when the app was opened for an app's sign-in (those windows stay on top). A forced
-    /// `--show-onboarding` launch plays it only with `--first-ink` (play-tests); `--no-first-ink` always wins.
+    /// `--show-onboarding` launch plays it only with `--first-ink` (play-tests); `--no-first-ink` always wins. Both
+    /// switches are test hooks: only the Dev build reads them (`allowsTestHooks`), the shipped app ignores them.
     static func shouldPlay(options: AereLaunchOptions, arguments: [String] = ProcessInfo.processInfo.arguments,
                            alreadyShown: Bool = false, launchedForSignIn: Bool = false,
-                           reduceMotion: Bool? = nil, underTests: Bool? = nil) -> Bool {
+                           reduceMotion: Bool? = nil, underTests: Bool? = nil,
+                           allowsTestHooks: Bool = AereBuildIdentity.current.isDev) -> Bool {
+        let arguments = allowsTestHooks ? arguments : []
         if arguments.contains("--no-first-ink") { return false }
         if underTests ?? (options.isXCTestHost || options.isUITesting || options.isNonIntrusiveTesting) { return false }
         if (reduceMotion ?? AereTheme.reduceMotion) || NSScreen.screens.isEmpty { return false }
@@ -260,7 +251,11 @@ final class FirstInkController {
     private let onDone: (_ skipped: Bool) -> Void
     private var overlays: [NSWindow] = []
     private var sketches: [FirstInkSketch] = []
+    private var stages: [FirstInkStage] = []
+    private var markArt: FirstInkMarkArt?
     private var finished = false
+    /// Frame pacing, logged when it ends (how smooth it was on this Mac).
+    private var frames = 0, droppedFrames = 0, lastFrameAt: Double = -1, worstGap: Double = 0, renderTime: CFTimeInterval = 0
     private(set) var startTime: CFTimeInterval = 0
 
     init(windowFrame: CGRect, markRect: CGRect, dark: Bool, onDone: @escaping (_ skipped: Bool) -> Void) {
@@ -300,31 +295,48 @@ final class FirstInkController {
         let scene = FirstInkScene(centre: centre, reach: reach, everything: globals.reduce(CGRect.null) { $0.union($1) },
                                   bigMark: bigMark, landingMark: landingMark, landingFrame: landingFrame,
                                   sketches: sketches, rank: rank, dark: dark)
-        startTime = CACurrentMediaTime()
+        let markArt = FirstInkMarkArt(size: landingMark.size, density: max(1, big) * (screens.map(\.backingScaleFactor).max() ?? 2),
+                                      dark: dark)
+        self.markArt = markArt
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         for screen in screens {
             let window = FirstInkWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.isOpaque = false
             window.backgroundColor = .clear
             window.hasShadow = false
+            window.ignoresMouseEvents = false   // clear areas still take the click that skips
             window.level = .screenSaver
             window.isReleasedWhenClosed = false
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             window.animationBehavior = .none
             window.setAccessibilityElement(false)
             let view = FirstInkView(frame: CGRect(origin: .zero, size: screen.frame.size))
-            view.scene = scene
-            view.origin = CGPoint(x: screen.frame.minX, y: h0 - screen.frame.maxY)
-            view.startTime = startTime
-            view.onTick = { [weak self] t in self?.tick(t) }
             view.onSkip = { [weak self] in self?.finish(skipped: true) }
             window.contentView = view
             window.setFrame(screen.frame, display: false)
-            window.orderFrontRegardless()
+            if let root = view.layer {
+                // The stage is laid out y-up; undo any flip the hosting view might pass down.
+                if root.contentsAreFlipped() { root.isGeometryFlipped.toggle() }
+                stages.append(FirstInkStage(scene: scene, screen: FirstInkGeometry.global(screen.frame, primaryHeight: h0),
+                                            scale: screen.backingScaleFactor, root: root, markArt: markArt))
+            }
             overlays.append(window)
         }
-        if let key = overlays.first(where: { $0.screen == home }) ?? overlays.first {
+        stages.forEach { $0.update(at: 0, mark: nil) }
+        CATransaction.commit()
+        overlays.forEach { $0.orderFrontRegardless() }
+        let homeWindow = overlays.first(where: { $0.screen == home }) ?? overlays.first
+        if let key = homeWindow {
             key.makeKey()
             key.makeFirstResponder(key.contentView)
+        }
+        // One clock (the home screen's display link) drives every screen's layers.
+        startTime = CACurrentMediaTime()
+        if let clock = view(of: homeWindow) {
+            clock.startTime = startTime
+            clock.onFrame = { [weak self] t, duration in self?.render(at: t, frameDuration: duration) }
+            clock.startClock()
         }
         // A safety net: if the display link never runs (display asleep), still hand over.
         DispatchQueue.main.asyncAfter(deadline: .now() + FirstInkTimeline.total + 2) { [weak self] in
@@ -332,20 +344,40 @@ final class FirstInkController {
         }
     }
 
-    private func view(of window: NSWindow?) -> FirstInkView? { window?.contentView as? FirstInkView }
-
-    private func tick(_ t: Double) {
+    /// One frame: only layer properties change (positions, opacities, stroke ends); the window server composites.
+    private func render(at t: Double, frameDuration: Double) {
+        guard !finished else { return }
+        let now = CACurrentMediaTime()
+        if lastFrameAt >= 0 {
+            let gap = t - lastFrameAt
+            worstGap = max(worstGap, gap)
+            if frameDuration > 0, gap > 1.5 * frameDuration { droppedFrames += Int((gap / frameDuration).rounded()) - 1 }
+        }
+        lastFrameAt = t
+        frames += 1
+        defer { renderTime += CACurrentMediaTime() - now }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let mark = markArt?.update(at: t)
+        stages.forEach { $0.update(at: t, mark: mark) }
+        CATransaction.commit()
         if t >= FirstInkTimeline.total { finish(skipped: false) }
     }
+
+    private func view(of window: NSWindow?) -> FirstInkView? { window?.contentView as? FirstInkView }
 
     /// Hands over to onboarding (which orders its window in), then lets the overlay go.
     private func finish(skipped: Bool) {
         guard !finished else { return }
         finished = true
+        let played = max(0, lastFrameAt)
+        let perFrame = renderTime * 1000 / Double(max(1, frames))
+        firstInkLog.notice("First Ink \(skipped ? "skipped" : "played", privacy: .public): \(self.frames) frames in \(played, format: .fixed(precision: 2)) s, \(self.droppedFrames) dropped, worst gap \(self.worstGap * 1000, format: .fixed(precision: 1)) ms, \(perFrame, format: .fixed(precision: 2)) ms main-thread work per frame")
         overlays.forEach { view(of: $0)?.stop(); $0.ignoresMouseEvents = true }
         onDone(skipped)
         let windows = overlays
         overlays = []
+        stages = []
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = skipped ? 0.2 : 0.25
             windows.forEach { $0.animator().alphaValue = 0 }
@@ -364,6 +396,7 @@ private final class FirstInkWindow: NSWindow {
 struct FirstInkScene {
     let centre: CGPoint
     let reach: CGFloat
+    /// Every screen together (global).
     let everything: CGRect
     let bigMark: CGRect
     let landingMark: CGRect
@@ -373,26 +406,39 @@ struct FirstInkScene {
     let dark: Bool
 }
 
-// MARK: - Drawing
+// MARK: - Drawing (Core Animation)
+//
+// Every screen's overlay is a tree of layers built once. Each frame only moves, fades and trims them (positions,
+// opacities, stroke ends, the paper's clip), and the window server composites on the GPU, so it keeps up with
+// 120 Hz displays. The only CPU drawing per frame is the mark while it draws itself, into a mark-sized bitmap.
+// (The first version redrew every screen in CoreGraphics each frame, tiling the dot grid and 1.5 pt checker
+// shadows across the whole display, which dropped frames on large Retina screens.)
 
+/// One screen's overlay: a layer-hosting view that takes the click or key that skips.
 final class FirstInkView: NSView {
-    var scene: FirstInkScene?
-    /// This screen's top-left in global y-down points.
-    var origin: CGPoint = .zero
-    var startTime: CFTimeInterval = 0
-    var onTick: ((Double) -> Void)?
+    /// (time of the frame about to be shown, one frame's duration)
+    var onFrame: ((Double, Double) -> Void)?
     var onSkip: (() -> Void)?
+    var startTime: CFTimeInterval = 0
     private var link: CADisplayLink?
 
-    override var isFlipped: Bool { true }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        let root = CALayer()
+        root.frame = CGRect(origin: .zero, size: frame.size)
+        layer = root          // set before wantsLayer: a layer-hosting view (AppKit never redraws it)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
     override var acceptsFirstResponder: Bool { true }
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        guard window != nil, link == nil else { return }
+    /// Starts the frame clock (the home screen's overlay drives every screen).
+    func startClock() {
+        guard link == nil, window != nil else { return }
         let link = displayLink(target: self, selector: #selector(step(_:)))
-        // Each frame redraws a whole screen on the CPU: 60 fps is plenty, even on ProMotion displays.
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         self.link = link
     }
@@ -402,9 +448,9 @@ final class FirstInkView: NSView {
         link = nil
     }
 
+    /// The time of the frame about to be shown, so motion is paced by the display, not by when the callback ran.
     @objc private func step(_ link: CADisplayLink) {
-        needsDisplay = true
-        onTick?(CACurrentMediaTime() - startTime)
+        onFrame?(link.targetTimestamp - startTime, link.targetTimestamp - link.timestamp)
     }
 
     /// The first click skips even when Aere isn't the active app yet.
@@ -412,172 +458,419 @@ final class FirstInkView: NSView {
     override func mouseDown(with event: NSEvent) { onSkip?() }
     override func rightMouseDown(with event: NSEvent) { onSkip?() }
     override func keyDown(with event: NSEvent) { onSkip?() }
+}
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext, let scene else { return }
-        let t = CACurrentMediaTime() - startTime
-        let scale = window?.backingScaleFactor ?? 2
+/// The Aere mark as a bitmap, redrawn only while it changes (drawing itself, the landing ripple). It is drawn at
+/// the welcome page's mark size, at a pixel density high enough for its big size in the middle of the screen,
+/// and scaled down onto the welcome page as the paper folds (so it lands exactly as the page draws it).
+final class FirstInkMarkArt {
+    typealias T = FirstInkTimeline
+    let size: CGSize
+    let pad: CGFloat = 16
+    private let density: CGFloat
+    private let dark: Bool
+    /// Two bitmaps, drawn into in turn, so the one on screen is never written to (no copy per frame).
+    private var contexts: [CGContext] = []
+    private var drawCount = 0
+    private var lastKey = ""
+
+    init(size: CGSize, density: CGFloat, dark: Bool) {
+        self.size = size
+        self.density = max(1, density)
+        self.dark = dark
+    }
+
+    var bounds: CGRect { CGRect(x: 0, y: 0, width: size.width + 2 * pad, height: size.height + 2 * pad) }
+
+    /// The new bitmap when the mark changed at `t`, else nil.
+    func update(at t: Double) -> CGImage? {
+        guard t >= T.markStart, size.width > 1, size.height > 1 else { return nil }
+        var frame = AereBrowserMarkView.Frame()
+        frame.drawn = CGFloat(ScribbleEase.segment(t, T.markStart, T.markDuration))
+        let landed = T.markStart + T.markDuration
+        frame.cursorOn = t >= landed
+        if t > landed && t < landed + 0.5 {
+            frame.loopScale = AereBrowserMarkView.ripple((t - landed) / 0.5 * 2 * .pi, amount: 0.3)
+        }
+        let key = "\(Int(frame.drawn * 4000))|\(frame.cursorOn)|\(frame.loopScale)"
+        guard key != lastKey else { return nil }
+        lastKey = key
+        if contexts.isEmpty {
+            contexts = (0..<2).compactMap { _ in
+                CGContext(data: nil, width: Int((bounds.width * density).rounded(.up)),
+                          height: Int((bounds.height * density).rounded(.up)), bitsPerComponent: 8, bytesPerRow: 0,
+                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            }
+        }
+        guard !contexts.isEmpty else { return nil }
+        let ctx = contexts[drawCount % contexts.count]
+        drawCount += 1
         ctx.saveGState()
-        ctx.translateBy(x: -origin.x, y: -origin.y)
-        FirstInkPainter(ctx: ctx, scene: scene, t: t, scale: scale).draw()
+        ctx.clear(CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
+        // y-down points, as the mark draws in its own (flipped) view
+        ctx.translateBy(x: 0, y: CGFloat(ctx.height))
+        ctx.scaleBy(x: density, y: -density)
+        AereBrowserMarkView.draw(frame: frame, in: ctx, rect: CGRect(origin: CGPoint(x: pad, y: pad), size: size),
+                                 dark: dark, showsShadow: true)
         ctx.restoreGState()
+        return ctx.makeImage()
     }
 }
 
-/// Draws one frame in global y-down points.
-private struct FirstInkPainter {
-    let ctx: CGContext
-    let scene: FirstInkScene
-    let t: Double
-    let scale: CGFloat
-
+/// One screen's layers. Scene geometry is global y-down points; layers here are this screen's y-up points.
+final class FirstInkStage {
     typealias T = FirstInkTimeline
-    private var ink: CGColor { AereTheme.Swatch.ink.cgColor(dark: scene.dark) }
-    private var paper: CGColor { AereTheme.Swatch.paper.cgColor(dark: scene.dark) }
-    private var card: CGColor { AereTheme.Swatch.card.cgColor(dark: scene.dark) }
-    private var accent: CGColor { AereTheme.Swatch.accent.cgColor(dark: scene.dark) }
+    private let scene: FirstInkScene
+    private let screen: CGRect
+    private let dim = CALayer()
+    private let paper = CALayer()
+    private let edge = CALayer()
+    private let caret = CALayer()
+    private let mark: CALayer?
+    private let markArt: FirstInkMarkArt
+    private var sketches: [Sketch] = []
 
-    func draw() {
+    private enum Curve { case segment, linear, easeOut }
+
+    private struct Sketch {
+        let model: FirstInkSketch
+        let rank: Int
+        let root: CALayer
+        let shadow: CALayer
+        let card: CALayer
+        let bezel: CALayer
+        let thread: CAShapeLayer
+        let strokes: [(layer: CAShapeLayer, start: Double, duration: Double, curve: Curve)]
+    }
+
+    init(scene: FirstInkScene, screen: CGRect, scale: CGFloat, root: CALayer, markArt: FirstInkMarkArt) {
+        self.scene = scene
+        self.screen = screen
+        self.markArt = markArt
+        // The mark, only on the screens it crosses.
+        let markSpan = scene.bigMark.union(scene.landingMark).insetBy(dx: -markArt.pad, dy: -markArt.pad)
+        if markSpan.intersects(screen) {
+            let layer = CALayer()
+            layer.bounds = markArt.bounds
+            layer.contentsGravity = .resize
+            layer.isHidden = true
+            mark = layer
+        } else {
+            mark = nil
+        }
+        let ink = AereTheme.Swatch.ink.cgColor(dark: scene.dark)
+        let card = AereTheme.Swatch.card.cgColor(dark: scene.dark)
+
+        root.frame = CGRect(origin: .zero, size: screen.size)
+        dim.frame = root.bounds
+        dim.backgroundColor = CGColor(gray: 0, alpha: 1)
+        dim.opacity = 0
+        root.addSublayer(dim)
+
+        // The paper: a flat colour plus a shared dot-grid tile. It clips itself to a circle (the bloom) or rounded
+        // rectangle (the fold); its bounds origin always equals its frame origin, so its sublayers stay in this
+        // screen's coordinates however it is cut.
+        let sheet = root.bounds.insetBy(dx: -40, dy: -40)
+        paper.frame = sheet
+        paper.bounds = sheet
+        paper.backgroundColor = AereTheme.Swatch.paper.cgColor(dark: scene.dark)
+        paper.masksToBounds = true
+        paper.cornerCurve = .circular
+        paper.isHidden = true
+        root.addSublayer(paper)
+        let dotTile = AereTheme.dotSpacing * 32
+        if let tile = Self.dotTile(color: AereTheme.Swatch.dots.cgColor(dark: scene.dark), size: dotTile, scale: scale) {
+            // Keep the grid on global multiples of the dot spacing (y-up: anchored at this screen's top edge).
+            let phase = CGPoint(x: -Self.mod(screen.minX, dotTile), y: Self.mod(screen.height + screen.minY, dotTile) - dotTile)
+            paper.addSublayer(Self.tiles(tile, size: dotTile, scale: scale, cover: sheet, phase: phase))
+        }
+
+        if let mark { paper.addSublayer(mark) }
+
+        // The sketched windows, each with its ink thread.
+        let checkerTile: CGFloat = AereTheme.checkerCell * 2 * 128
+        let checker = Self.checkerTile(color: ink, size: checkerTile, scale: scale)
+        for (i, model) in scene.sketches.enumerated() {
+            let w = model.frame.width, h = model.frame.height
+            let local = CGRect(x: -w / 2, y: -h / 2, width: w, height: h)
+
+            let thread = Self.shape(in: paper.bounds, scale: scale, width: 2.5, color: ink)
+            thread.isHidden = true
+            paper.addSublayer(thread)
+
+            let sketch = CALayer()
+            sketch.bounds = local
+            sketch.isHidden = true
+            sketch.allowsGroupOpacity = false     // each piece fades on its own (as before), no offscreen pass
+
+            let shadow = CALayer()
+            shadow.bounds = local
+            shadow.cornerRadius = 18
+            shadow.masksToBounds = true
+            shadow.opacity = 0
+            shadow.allowsGroupOpacity = false
+            if let checker {
+                shadow.addSublayer(Self.tiles(checker, size: checkerTile, scale: scale, cover: local, phase: local.origin,
+                                              smooth: true))
+            }
+            sketch.addSublayer(shadow)
+
+            let cardLayer = CALayer()
+            cardLayer.frame = local
+            cardLayer.cornerRadius = 18
+            cardLayer.backgroundColor = card
+            cardLayer.opacity = 0
+            sketch.addSublayer(cardLayer)
+
+            let bezel = CALayer()
+            bezel.frame = local
+            bezel.cornerRadius = 18
+            bezel.backgroundColor = model.colour.cgColor(dark: scene.dark)
+            bezel.opacity = 0
+            let inner = CALayer()
+            inner.frame = CGRect(x: 9, y: 9, width: w - 18, height: h - 18)
+            inner.cornerRadius = 11
+            inner.backgroundColor = card
+            bezel.addSublayer(inner)
+            sketch.addSublayer(bezel)
+
+            // Sketch paths are y-down around the window's centre: flip them into the layer's y-up space.
+            var strokes: [(layer: CAShapeLayer, start: Double, duration: Double, curve: Curve)] = []
+            func add(_ points: [CGPoint], width: CGFloat, start: Double, duration: Double, curve: Curve) {
+                let layer = Self.shape(in: local, scale: scale, width: width, color: ink)
+                let path = CGMutablePath()
+                path.addLines(between: points.map { CGPoint(x: $0.x, y: -$0.y) })
+                layer.path = path
+                layer.strokeEnd = 0
+                sketch.addSublayer(layer)
+                strokes.append((layer: layer, start: start, duration: duration, curve: curve))
+            }
+            add(model.outer, width: 3, start: model.reach - 0.12, duration: 0.75, curve: .segment)
+            add(model.inner, width: 1.8, start: model.reach + 0.05, duration: 0.65, curve: .segment)
+            for (j, loop) in model.loops.enumerated() {
+                add(loop, width: 2, start: model.reach + 0.25 + Double(j) * 0.07, duration: 0.22, curve: .linear)
+            }
+            for (j, line) in model.lines.enumerated() {
+                add(line, width: 2, start: model.reach + 0.35 + Double(j) * 0.04, duration: 0.45, curve: .easeOut)
+            }
+            paper.addSublayer(sketch)
+            sketches.append(Sketch(model: model, rank: scene.rank[i], root: sketch, shadow: shadow, card: cardLayer,
+                                   bezel: bezel, thread: thread, strokes: strokes))
+        }
+
+        edge.borderColor = ink
+        edge.cornerCurve = .circular
+        edge.isHidden = true
+        root.addSublayer(edge)
+
+        caret.backgroundColor = AereTheme.Swatch.accent.cgColor(dark: scene.dark)
+        caret.isHidden = true
+        root.addSublayer(caret)
+    }
+
+    // MARK: Per frame
+
+    func update(at t: Double, mark image: CGImage?) {
         let fold = CGFloat(T.fold(at: t))
         // The desktop dims while the caret waits, and comes back as the paper folds away.
-        let dim = CGFloat(ScribbleEase.segment(t, 0, 0.6)) * (1 - fold)
-        if dim > 0 {
-            ctx.setFillColor(CGColor(gray: 0, alpha: 0.3 * dim))
-            ctx.fill(scene.everything.insetBy(dx: -10, dy: -10))
-        }
-        let bloom = FirstInkTimeline.bloomRadius(at: t, reach: scene.reach)
-        if t >= T.bloomStart, bloom > 0 {
-            let paperPath: CGPath
+        dim.opacity = Float(0.3 * ScribbleEase.segment(t, 0, 0.6) * (1 - Double(fold)))
+
+        let bloom = T.bloomRadius(at: t, reach: scene.reach)
+        let paperShown = t >= T.bloomStart && bloom > 0
+        paper.isHidden = !paperShown
+        if paperShown {
+            let full = scene.reach + 2
+            let rect: CGRect, corner: CGFloat
             if fold > 0 {
-                let from = scene.everything.insetBy(dx: -40, dy: -40)
-                let rect = FirstInkGeometry.lerp(from, scene.landingFrame, fold)
-                paperPath = CGPath(roundedRect: rect, cornerWidth: 16 * fold, cornerHeight: 16 * fold, transform: nil)
+                // The sheet over every screen folds down into the onboarding window (the full circle and this
+                // rectangle both cover every screen at fold 0, so the switch can't be seen).
+                rect = FirstInkGeometry.lerp(scene.everything.insetBy(dx: -40, dy: -40), scene.landingFrame, fold)
+                corner = 16 * fold
             } else {
-                paperPath = FirstInkGeometry.blob(centre: scene.centre, radius: bloom, phase: (t - T.bloomStart) * 1.6)
+                let r = min(full, bloom + 2)
+                rect = CGRect(x: scene.centre.x - r, y: scene.centre.y - r, width: 2 * r, height: 2 * r)
+                corner = r
             }
-            ctx.saveGState()
-            ctx.addPath(paperPath)
-            ctx.clip()
-            ctx.setFillColor(paper)
-            ctx.fill(scene.everything.insetBy(dx: -40, dy: -40))
-            if let dots = ScribbleTexture.dots(AereTheme.Swatch.dots.cgColor(dark: scene.dark), scale: scale) {
-                ctx.draw(dots, in: CGRect(x: 0, y: 0, width: AereTheme.dotSpacing, height: AereTheme.dotSpacing), byTiling: true)
+            let cut = local(rect)
+            if paper.frame != cut || paper.cornerRadius != corner {
+                paper.frame = cut
+                paper.bounds = cut
+                paper.cornerRadius = corner
             }
-            drawMark()
-            for (i, sketch) in scene.sketches.enumerated() { drawSketch(sketch, rank: scene.rank[i]) }
-            ctx.restoreGState()
+
             // The inked edge of the spreading paper.
             let p = Double(bloom / max(1, scene.reach))
-            if fold == 0, p < 1 {
-                let fade = CGFloat(p < 0.75 ? 1 : 1 - (p - 0.75) / 0.25)
-                ctx.setStrokeColor(ink.copy(alpha: fade) ?? ink)
-                ctx.setLineWidth(CGFloat(16 - 12 * p))
-                ctx.addPath(paperPath)
-                ctx.strokePath()
+            edge.isHidden = !(fold == 0 && p < 1)
+            if !edge.isHidden {
+                let width = CGFloat(16 - 12 * p)
+                edge.frame = local(rect).insetBy(dx: -width / 2, dy: -width / 2)
+                edge.cornerRadius = corner + width / 2
+                edge.borderWidth = width
+                edge.opacity = Float(p < 0.75 ? 1 : 1 - (p - 0.75) / 0.25)
             }
+        } else {
+            edge.isHidden = true
         }
-        drawCaret()
+
+        updateMark(at: t, fold: fold, image: image)
+        for sketch in sketches { update(sketch, at: t) }
+        updateCaret(at: t)
+    }
+
+    /// The Aere mark draws itself as the windows arrive, then shrinks onto the welcome page's mark.
+    private func updateMark(at t: Double, fold: CGFloat, image: CGImage?) {
+        guard let mark else { return }
+        mark.isHidden = t < T.markStart
+        if let image { mark.contents = image }
+        // Smooth shrinking onto the welcome page, once the image stops changing (mipmaps are built once).
+        if t >= T.markStart + T.markDuration + 0.5, mark.minificationFilter != .trilinear { mark.minificationFilter = .trilinear }
+        let rect = FirstInkGeometry.lerp(scene.bigMark, scene.landingMark, fold)
+        mark.position = local(CGPoint(x: rect.midX, y: rect.midY))
+        let s = rect.width / max(1, scene.landingMark.width)
+        mark.transform = CATransform3DMakeScale(s, s, 1)
     }
 
     /// The red caret: blinks in the middle of the screen, then drops into the mark as it lands.
-    private func drawCaret() {
-        guard t >= T.caretIn, t < T.markStart + T.markDuration else { return }
+    private func updateCaret(at t: Double) {
+        let blinkingOff = t > 0.5 && t < T.bloomStart && Int((t - 0.5) / 0.22) % 2 == 1
+        guard t >= T.caretIn, t < T.markStart + T.markDuration, !blinkingOff else {
+            caret.isHidden = true
+            return
+        }
         let pop = CGFloat(ScribbleEase.easeOut(ScribbleEase.linear(t, T.caretIn, 0.25)))
         let home = CGRect(x: scene.centre.x - 6, y: scene.centre.y - 48, width: 12, height: 96)
         let target = FirstInkGeometry.markCursor(in: scene.bigMark)
         let drop = CGFloat(ScribbleEase.segment(t, T.markStart + T.markDuration - 0.4, 0.4))
         var rect = FirstInkGeometry.lerp(home, target, drop)
         rect = CGRect(x: rect.minX, y: rect.midY - rect.height / 2 * pop, width: rect.width, height: rect.height * pop)
-        let blinking = t > 0.5 && t < T.bloomStart
-        if blinking && Int((t - 0.5) / 0.22) % 2 == 1 { return }
-        ctx.setFillColor(accent)
-        ctx.fill(rect)
+        caret.isHidden = false
+        caret.frame = local(rect)
     }
 
-    /// The Aere mark draws itself as the windows arrive, then shrinks onto the welcome page's mark.
-    private func drawMark() {
-        guard t >= T.markStart else { return }
-        var frame = AereBrowserMarkView.Frame()
-        frame.drawn = CGFloat(ScribbleEase.segment(t, T.markStart, T.markDuration))
-        frame.cursorOn = t >= T.markStart + T.markDuration
-        let landed = T.markStart + T.markDuration
-        if t > landed && t < landed + 0.5 {
-            frame.loopScale = AereBrowserMarkView.ripple((t - landed) / 0.5 * 2 * .pi, amount: 0.3)
+    private func update(_ s: Sketch, at t: Double) {
+        let g = T.gather(at: t, index: s.rank, count: scene.sketches.count)
+        let shown = t >= s.model.reach - 0.12 && g < 1
+        s.root.isHidden = !shown
+        guard shown else {
+            s.thread.isHidden = true
+            return
         }
-        let rect = FirstInkGeometry.lerp(scene.bigMark, scene.landingMark, CGFloat(T.fold(at: t)))
-        AereBrowserMarkView.draw(frame: frame, in: ctx, rect: rect, dark: scene.dark, showsShadow: true)
-    }
-
-    private func drawSketch(_ s: FirstInkSketch, rank: Int) {
-        let g = T.gather(at: t, index: rank, count: scene.sketches.count)
-        guard t >= s.reach - 0.12, g < 1 else { return }
         let target = CGPoint(x: scene.bigMark.midX, y: scene.bigMark.midY)
-        let at = FirstInkGeometry.spiral(from: s.centre, to: target, progress: g)
+        let at = FirstInkGeometry.spiral(from: s.model.centre, to: target, progress: g)
         let size = 1 - 0.93 * CGFloat(pow(g, 0.85))
-        let alpha = CGFloat(g < 0.78 ? 1 : 1 - (g - 0.78) / 0.22)
+        let alpha = Float(g < 0.78 ? 1 : 1 - (g - 0.78) / 0.22)
 
         // ink thread trailing the sketch into the mark
+        s.thread.isHidden = g <= 0
         if g > 0 {
             let path = CGMutablePath()
             let from = max(0, g - 0.38)
             for i in 0...24 {
-                let p = FirstInkGeometry.spiral(from: s.centre, to: target, progress: from + (g - from) * Double(i) / 24)
+                let p = local(FirstInkGeometry.spiral(from: s.model.centre, to: target, progress: from + (g - from) * Double(i) / 24))
                 if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
             }
-            ctx.setStrokeColor(ink.copy(alpha: alpha) ?? ink)
-            ctx.setLineWidth(2.5)
-            ctx.setLineCap(.round)
-            ctx.addPath(path)
-            ctx.strokePath()
+            s.thread.path = path
+            s.thread.opacity = alpha
         }
 
-        ctx.saveGState()
-        ctx.setAlpha(alpha)
-        ctx.translateBy(x: at.x, y: at.y)
-        ctx.rotate(by: CGFloat(1.2 * g))
-        ctx.scaleBy(x: size, y: size)
-        let local = CGRect(x: -s.frame.width / 2, y: -s.frame.height / 2, width: s.frame.width, height: s.frame.height)
-        let fill = CGFloat(ScribbleEase.segment(t, s.reach + 0.25, 0.35))
-        if fill > 0 {
-            // checker shadow, Space-colour bezel (as they gather), card
-            let lift: CGFloat = 8 + 6 * CGFloat(ScribbleEase.segment(t, T.gatherStart - 0.2, 0.3))
-            // Tile resolution in quarter steps, so a shrinking window reuses a few cached tiles, not one per frame.
-            if let checker = ScribbleTexture.checker(ink, scale: max(0.5, (scale * size * 4).rounded() / 4)) {
-                ctx.saveGState()
-                ctx.addPath(CGPath(roundedRect: local.offsetBy(dx: lift, dy: lift), cornerWidth: 18, cornerHeight: 18, transform: nil))
-                ctx.clip()
-                ctx.setAlpha(alpha * fill)
-                ctx.draw(checker, in: CGRect(x: 0, y: 0, width: AereTheme.checkerCell * 2, height: AereTheme.checkerCell * 2), byTiling: true)
-                ctx.restoreGState()
+        s.root.position = local(at)
+        // y-up: the y-down turn runs the other way
+        s.root.transform = CATransform3DScale(CATransform3DMakeRotation(-CGFloat(1.2 * g), 0, 0, 1), size, size, 1)
+        s.root.opacity = alpha
+
+        let fill = Float(ScribbleEase.segment(t, s.model.reach + 0.25, 0.35))
+        let lift = 8 + 6 * CGFloat(ScribbleEase.segment(t, T.gatherStart - 0.2, 0.3))
+        s.shadow.position = CGPoint(x: lift, y: -lift)
+        s.shadow.opacity = fill
+        s.card.opacity = fill
+        s.bezel.opacity = fill > 0 ? Float(ScribbleEase.segment(t, T.colourStart + Double(s.rank) * 0.07, 0.22)) : 0
+        for stroke in s.strokes {
+            let x: Double
+            switch stroke.curve {
+            case .segment: x = ScribbleEase.segment(t, stroke.start, stroke.duration)
+            case .linear: x = ScribbleEase.linear(t, stroke.start, stroke.duration)
+            case .easeOut: x = ScribbleEase.easeOut(ScribbleEase.linear(t, stroke.start, stroke.duration))
             }
-            let colour = CGFloat(ScribbleEase.segment(t, T.colourStart + Double(rank) * 0.07, 0.22))
-            ctx.setFillColor(card.copy(alpha: fill) ?? card)
-            ctx.addPath(CGPath(roundedRect: local, cornerWidth: 18, cornerHeight: 18, transform: nil))
-            ctx.fillPath()
-            if colour > 0 {
-                ctx.setFillColor(s.colour.cgColor(dark: scene.dark).copy(alpha: colour) ?? card)
-                ctx.addPath(CGPath(roundedRect: local, cornerWidth: 18, cornerHeight: 18, transform: nil))
-                ctx.fillPath()
-                ctx.setFillColor(card)
-                ctx.addPath(CGPath(roundedRect: local.insetBy(dx: 9, dy: 9), cornerWidth: 11, cornerHeight: 11, transform: nil))
-                ctx.fillPath()
-            }
+            let end = CGFloat(min(1, max(0, x)))
+            if stroke.layer.strokeEnd != end { stroke.layer.strokeEnd = end }
         }
-        ctx.setStrokeColor(ink)
-        ctx.setLineCap(.round)
-        ctx.setLineJoin(.round)
-        stroke(s.outer, ScribbleEase.segment(t, s.reach - 0.12, 0.75), width: 3)
-        stroke(s.inner, ScribbleEase.segment(t, s.reach + 0.05, 0.65), width: 1.8)
-        for (i, loop) in s.loops.enumerated() { stroke(loop, ScribbleEase.linear(t, s.reach + 0.25 + Double(i) * 0.07, 0.22), width: 2) }
-        for (i, line) in s.lines.enumerated() { stroke(line, ScribbleEase.easeOut(ScribbleEase.linear(t, s.reach + 0.35 + Double(i) * 0.04, 0.45)), width: 2) }
-        ctx.restoreGState()
     }
 
-    private func stroke(_ points: [CGPoint], _ fraction: Double, width: CGFloat) {
-        let n = Int(Double(points.count) * min(1, max(0, fraction)))
-        guard n > 1 else { return }
-        ctx.setLineWidth(width)
-        ctx.addLines(between: Array(points.prefix(n)))
-        ctx.strokePath()
+    // MARK: Coordinates and building blocks
+
+    private func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - screen.minX, y: screen.maxY - p.y) }
+
+    private func local(_ r: CGRect) -> CGRect {
+        CGRect(x: r.minX - screen.minX, y: screen.maxY - r.maxY, width: r.width, height: r.height)
+    }
+
+    private static func mod(_ a: CGFloat, _ m: CGFloat) -> CGFloat { a - (a / m).rounded(.down) * m }
+
+    /// A stroke-only shape layer whose coordinates are `space` (a sublayer filling its parent's bounds).
+    private static func shape(in space: CGRect, scale: CGFloat, width: CGFloat, color: CGColor) -> CAShapeLayer {
+        let layer = CAShapeLayer()
+        layer.frame = space
+        layer.bounds = space
+        layer.contentsScale = scale
+        layer.fillColor = nil
+        layer.strokeColor = color
+        layer.lineWidth = width
+        layer.lineCap = .round
+        layer.lineJoin = .round
+        return layer
+    }
+
+    /// A grid of layers sharing one tile image: the GPU repeats the texture and nothing is redrawn.
+    private static func tiles(_ image: CGImage, size: CGFloat, scale: CGFloat, cover rect: CGRect, phase: CGPoint,
+                              smooth: Bool = false) -> CALayer {
+        let grid = CALayer()
+        grid.frame = rect
+        grid.bounds = rect
+        let x0 = phase.x + ((rect.minX - phase.x) / size).rounded(.down) * size
+        let y0 = phase.y + ((rect.minY - phase.y) / size).rounded(.down) * size
+        var y = y0
+        while y < rect.maxY {
+            var x = x0
+            while x < rect.maxX {
+                let tile = CALayer()
+                tile.frame = CGRect(x: x, y: y, width: size, height: size)
+                tile.contents = image
+                tile.contentsScale = scale
+                // A shrinking sketch's 1.5 pt checker averages to grey instead of shimmering.
+                if smooth { tile.minificationFilter = .trilinear }
+                grid.addSublayer(tile)
+                x += size
+            }
+            y += size
+        }
+        return grid
+    }
+
+    private static func bitmap(_ size: CGFloat, scale: CGFloat, draw: (CGContext) -> Void) -> CGImage? {
+        let px = max(1, Int((size * scale).rounded()))
+        guard let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.scaleBy(x: CGFloat(px) / size, y: CGFloat(px) / size)
+        draw(ctx)
+        return ctx.makeImage()
+    }
+
+    /// The paper's dot grid, `size` points square (a whole number of dot spacings), drawn once.
+    private static func dotTile(color: CGColor, size: CGFloat, scale: CGFloat) -> CGImage? {
+        guard let dots = ScribbleTexture.dots(color, scale: scale) else { return nil }
+        return bitmap(size, scale: scale) { ctx in
+            ctx.draw(dots, in: CGRect(x: 0, y: 0, width: AereTheme.dotSpacing, height: AereTheme.dotSpacing), byTiling: true)
+        }
+    }
+
+    /// The 50% checkerboard of hard shadows, `size` points square (a whole number of cells), drawn once.
+    private static func checkerTile(color: CGColor, size: CGFloat, scale: CGFloat) -> CGImage? {
+        guard let cell = ScribbleTexture.checker(color, scale: scale) else { return nil }
+        return bitmap(size, scale: scale) { ctx in
+            ctx.draw(cell, in: CGRect(x: 0, y: 0, width: AereTheme.checkerCell * 2, height: AereTheme.checkerCell * 2),
+                     byTiling: true)
+        }
     }
 }

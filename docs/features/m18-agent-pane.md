@@ -541,6 +541,20 @@ goes to it by that command's name ("/continue" → "/resume"); the person's own 
 goes as the command alone; "/help /model and more" filters by "model"; in a test host the pane's pasteboard is a
 private one from the start.
 
+### Updating an agent (2026-12-19)
+
+Settings ▸ AI Agents ▸ Your agents: each agent on this Mac has **Update <agent>** in its row's menu (right-click, and its
+… button where the row shows one, `aere.menu.agent.update`). The row reads "Updating…" (value `updating`), and the message line then shows the
+agent's own last line ("Claude Code is up to date (2.1.345)") or why it stopped. `AgentUpdater` runs the person's copy's
+OWN updater, the same as typing it in Terminal: `claude update`, `codex update`, `agy update`, `opencode upgrade` and
+`copilot update`. Each finds out for itself whether it came from its installer, npm or Homebrew. A copy Aere installed in
+its own Agent Adapters folder is installed again at the build Aere pins instead. Nothing else changes, and nothing uses
+sudo. The usage meter's **Update Antigravity** (agy before 1.5.31 has no `/usage`, so no plan limits) goes the same way
+(`AgentUpdates`, one update at a time per agent). A chat already running keeps its agent, and the next chat starts the
+new version. Claude Code is the exception: its chats run its ACP adapter (`claude-agent-acp`, Aere's pinned copy unless
+the person has their own), so `claude update` updates the person's `claude` command (sign-in, Tools & skills), and the
+adapter moves with Aere's own updates.
+
 ### MCP servers & skills, as in each agent (2026-12-17)
 
 Each agent's own MCP servers and skills, in plain words: Settings ▸ AI Agents ▸ Your agents ▸ **Tools & skills** on the

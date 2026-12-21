@@ -35,7 +35,7 @@ extension AgentSettingsE2ETests {
     func openAgentsSettings(dark: Bool = false, advanced: Bool = true, sites: Bool = true) -> (NSWindow, AereSettingsTabsView) {
         AereSettings.shared.setSelectedSettingsTab("agents")
         AereSettings.shared.defaults.set(advanced, forKey: AgentsSettingsPageView.showAdvancedKey)
-        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.size(for: "agents")))
+        let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.defaultSize))
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
@@ -165,8 +165,8 @@ extension AgentSettingsE2ETests {
 
         // Section order, top to bottom.
         let page = try page(in: window)
-        let order = ["connect", "keys", "permissions", "browse", "profile", "pane", "monitor", "moreToggle", "autoConnectSection",
-                     "activeSessions", "audit", "allowedClients", "runLimitSection", "copies"]
+        let order = ["connect", "keys", "permissions", "browse", "monitor", "profile", "pane", "moreToggle", "autoConnectSection",
+                     "runLimitSection", "activeSessions", "audit", "allowedClients", "copies"]
             .map { "aere.settings.agents.\($0)" }
         var lastY: CGFloat = -1   // strictly increasing except where a section has no height yet
         for id in order {

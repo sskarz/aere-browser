@@ -16,7 +16,7 @@
 //  Workspace refuses (`Workspace.sleepBackgroundTab` / `awakeReason`: prompts, save banners, sound / PiP, camera / mic,
 //  a running page download, typed form text, a load younger than a minute, a site allowed to send notifications).
 //  Video playing without sound in a hidden tab (a muted autoplay preview) no longer keeps it awake (Dog-ear, 2026-12-18).
-//  Peek and Little Arc tabs have no sidebar item and are never looked at. Settings ▸ Browsing ▸ "Put unused tabs to
+//  Peek and Little Arc tabs have no sidebar item and are never looked at. Settings ▸ Tabs & Spaces ▸ "Put unused tabs to
 //  sleep" picks the budget and glance time (`TabSleepSetting.swift`).
 //
 //  Nothing polls. The budget is checked `delay` seconds after a tab stops being shown or a background tab finishes
@@ -271,17 +271,22 @@ final class BackgroundTabBudget {
         let now = Date()
         // (Dog-ear) Sites allowed to send notifications stay awake for good: they don't use up the budget either, or a
         // few mail and chat tabs would make every other background tab sleep the moment it is left.
+        // (Perf, n8) Each tab's reason is worked out once here and reused for the candidates below.
+        var awake: [ObjectIdentifier: TabSleepLog.Reason] = [:]
         let background = backgroundTabs().filter { entry in
-            entry.item.tab.map { entry.workspace.awakeReason(entry.item, $0, now: now) != .notifications } ?? false
+            guard let tab = entry.item.tab else { return false }
+            let reason = entry.workspace.awakeReason(entry.item, tab, now: now)
+            if let reason { awake[ObjectIdentifier(entry.item)] = reason }
+            return !entry.workspace.allowsNotifications(tab)
         }
         let excess = background.count - configuration.budget
         guard excess > 0 else { return }
         let candidates = background.filter { entry in
-            guard !entry.isWarm, let tab = entry.item.tab else { return false }
+            guard !entry.isWarm, entry.item.tab != nil else { return false }
             // A tab that did not answer lately (hung page) or was refused is left alone until its retry time.
             if let retry = records[entry.item.id]?.retryAfter, retry > now { return false }
             // (Dog-ear) Busy tabs (sound, PiP, prompts, a young load, a site allowed to notify…) aren't candidates.
-            return entry.workspace.awakeReason(entry.item, tab, now: now) == nil
+            return awake[ObjectIdentifier(entry.item)] == nil
         }
             .sorted { lhs, rhs in
                 // Shown-once tabs first (least recently used first); tabs nobody has looked at go only when those run out.
@@ -298,7 +303,7 @@ final class BackgroundTabBudget {
     private func sleepNext(_ list: ArraySlice<(Workspace, SidebarItem)>, need: Int) {
         // What is still over budget now (a tab that was selected, closed or slept meanwhile changes the count).
         let counted = backgroundTabs().filter { entry in
-            entry.item.tab.map { entry.workspace.awakeReason(entry.item, $0) != .notifications } ?? false
+            entry.item.tab.map { !entry.workspace.allowsNotifications($0) } ?? false
         }
         let need = min(need, counted.count - configuration.budget)
         guard need > 0, let (workspace, item) = list.first else {

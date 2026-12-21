@@ -347,7 +347,7 @@ final class AgentBridgeCLI {
         let name = AgentBridgeText.cleaned(parent, limit: 40)
         // A key-less script's card covers every call of that script: it says so.
         let shown = client?.name ?? "\(name.isEmpty ? "shell" : name) (aere \(script ? "script" : "command line"))"
-        let identity = AgentIdentity(displayName: shown, clientID: clientID, kind: .cli, version: nil)
+        let identity = AgentIdentity(displayName: shown, clientID: clientID, kind: .cli, version: nil, isUnverified: client == nil)
         let requester = AgentBridgeConsent.Requester(clientID: clientID, displayName: shown, verified: client != nil,
                                                      startedBy: caller?.summary)
         let task = Task { @MainActor () throws -> any AgentSessionHandle in

@@ -65,7 +65,7 @@ struct AgentPaneChatStatus: Equatable {
             return AgentPaneChatStatus(kind: .ready, line: "Ready")
         case .waiting:
             let place = chat.queuePosition.map { $0 == 1 ? " (next in line)" : " (\(ordinal($0)) in line)" } ?? ""
-            let why = AgentRunSlots.shared.isUnderPressure ? "Waiting for memory to free up" : "Waiting for a free slot"
+            let why = AgentRunSlots.shared.isHeldByMemory ? "Waiting for memory to free up" : "Waiting for a free slot"
             return AgentPaneChatStatus(kind: .waiting, line: why + place)
         case .running:
             if let question = chat.pendingPermission {

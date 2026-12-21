@@ -58,7 +58,7 @@ nonisolated struct WebsiteAnswer: Equatable, Identifiable {
         var choices: [(value: String?, title: String)] { Self.choiceTable[self] ?? makeChoices }
 
         /// (Perf, n6) Every kind's `choices`, made once: each answer's `title` reads them, for every website's summary on
-        /// every keystroke in Settings ▸ Websites' search field (zoom's thirteen were formatted each time).
+        /// every keystroke in Settings ▸ Websites & Extensions ▸ All websites' search field (zoom's thirteen were formatted each time).
         private static let choiceTable: [Kind: [(value: String?, title: String)]] =
             Dictionary(uniqueKeysWithValues: allCases.map { ($0, $0.makeChoices) })
 

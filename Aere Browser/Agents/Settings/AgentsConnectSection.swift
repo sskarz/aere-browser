@@ -81,17 +81,17 @@ final class AgentsConnectSection: AgentsSectionView {
     /// (PR MCP servers & skills) "Tools & skills" on an agent that is on this Mac (`aere.settings.agents.tools.<agent>`).
     private var toolsButtons: [AereAgent: ScribbleNSButton] = [:]
     private let keyed = KeyedItemList(markIdentifier: "aere.settings.agents.agentFocusMark")
-    let subtitleLabel = ScribbleLabels.body("New chats start with the one you used last", size: 12, swatch: .inkSecondary)
+    let subtitleLabel = ScribbleLabels.body("New chats start with the one you used last", size: 12, swatch: .settingsInkSecondary)
     /// Looks for the agents again (what "Agent programs on this Mac" did).
     let refreshButton: ScribbleNSButton
     /// (Agents redesign PR 1) How many services "Your own keys" holds, for OpenCode's line (nil: not read yet).
     var openCodeServices: Int? { didSet { if openCodeServices != oldValue { render() } } }
     /// Agents this page connected by itself (tests).
     private(set) var autoConnectCount = 0
-    let unavailableLabel = ScribbleLabels.body("Connecting agents isn't available in this build.", size: 12, swatch: .inkSecondary)
+    let unavailableLabel = ScribbleLabels.body("Connecting agents isn't available in this build.", size: 12, swatch: .settingsInkSecondary)
     let messageLabel = AgentsLayout.valueLabel()
     let noteLabel = ScribbleLabels.body("Connect sets Aere up inside the agent and teaches it how to browse. "
-                                        + "It still only gets the sites you allow.", size: 11.5, swatch: .inkSecondary)
+                                        + "It still only gets the sites you allow.", size: 12, swatch: .settingsInkSecondary)
     /// A view shown under an agent's row while that agent is on this Mac (the ChatGPT sign-in under Codex).
     private var accessories: [AereAgent: NSView] = [:]
     /// Measures an accessory's height for a width.
@@ -102,6 +102,8 @@ final class AgentsConnectSection: AgentsSectionView {
     private var workingIsSetup = false
     /// Whether `working` is being disconnected.
     private var workingIsDisconnect = false
+    /// (2026-12-19) Whether `working` is being updated (its own updater, `AgentUpdater`).
+    private var workingIsUpdate = false
     /// Connected agents whose Agent pane chat still needs its one-time setup (Claude Code without its adapter).
     private(set) var chatSetupNeeded: Set<AereAgent> = []
     /// Tests: check for a missing program as the real app does.
@@ -115,7 +117,7 @@ final class AgentsConnectSection: AgentsSectionView {
     private(set) var autoSkillCount = 0
 
     init() {
-        refreshButton = ScribbleNSButton.make("Check again", identifier: "aere.settings.agents.detectRefresh", target: nil, action: nil)
+        refreshButton = ScribbleNSButton.flat("Check again", identifier: "aere.settings.agents.detectRefresh", target: nil, action: nil)
         super.init(title: "Your agents", identifier: "aere.settings.agents.connect")
         refreshButton.target = self
         refreshButton.action = #selector(refreshPressed)
@@ -131,26 +133,26 @@ final class AgentsConnectSection: AgentsSectionView {
         [subtitleLabel, refreshButton, unavailableLabel, messageLabel, noteLabel].forEach(addSubview)
         for agent in AereAgent.allCases {
             let raw = agent.rawValue
-            let name = ScribbleLabels.body(agent.displayName, size: 13.5, swatch: .ink, weight: .semibold)
+            let name = ScribbleLabels.body(agent.displayName, size: 13, swatch: .ink, weight: .semibold)
             ScribbleLabels.identify(name, "aere.settings.agents.name.\(raw)", label: agent.displayName)
-            let status = AgentsLayout.valueLabel("", size: 11.5)
+            let status = AgentsLayout.valueLabel("", size: 12)
             let logo = AgentBrandLogoView(logo: agent.logo, size: 28)
             ScribbleLabels.identify(logo, "aere.settings.agents.logo.\(raw)")
             logos[agent] = logo
             let row = KeyedItemView(itemID: raw)
             ScribbleLabels.identify(row, "aere.settings.agents.agentRow.\(raw)", label: agent.displayName)
             row.itemMenu = { [weak self] in self?.rowMenu(agent) ?? ItemMenu() }
-            let more = ScribbleMenuButton(identifier: "aere.settings.agents.more.\(raw)", title: "⋯")
+            let more = ScribbleMenuButton.flat(identifier: "aere.settings.agents.more.\(raw)", title: "⋯")
             more.button.setAccessibilityLabel("More for \(agent.displayName)")
             more.menuProvider = { [weak self] in self?.rowMenu(agent).build() ?? NSMenu() }
             rowViews[agent] = row
             moreButtons[agent] = more
             addSubview(row)
             AgentsLayout.expose(status, "aere.settings.agents.connectStatus.\(raw)", value: "unknown")
-            let connect = ScribbleNSButton.make("Connect", identifier: "aere.settings.agents.connect.\(raw)", target: self,
+            let connect = ScribbleNSButton.flat("Connect", identifier: "aere.settings.agents.connect.\(raw)", target: self,
                                                 action: #selector(connectPressed(_:)))
             connect.tag = Self.index(of: agent)
-            let tools = ScribbleNSButton.make("Tools & skills", identifier: "aere.settings.agents.tools.\(raw)", target: self,
+            let tools = ScribbleNSButton.flat("Tools & skills", identifier: "aere.settings.agents.tools.\(raw)", target: self,
                                               action: #selector(toolsPressed(_:)))
             tools.tag = Self.index(of: agent)
             tools.setAccessibilityLabel("\(agent.displayName) tools and skills")
@@ -412,6 +414,39 @@ final class AgentsConnectSection: AgentsSectionView {
         }
     }
 
+    // MARK: Update
+
+    /// (2026-12-19) An agent on this Mac can be updated: its own updater for the person's copy, a fresh copy of Aere's own
+    /// (`AgentUpdater`). In the row's menu (its … button and right-click).
+    private func canUpdate(_ agent: AereAgent) -> Bool {
+        // Not while an update of it runs from elsewhere (the usage menu's "Update Antigravity").
+        !AgentUpdates.running.contains(agent.paneKind) && ["connected", "notConnected", "connectedNeedsSetup", "ready", "signedOut", "needsSetup"].contains(state(of: agent).value)
+    }
+
+    private func update(_ agent: AereAgent) {
+        guard agentsOn, working == nil, canUpdate(agent) else { return }
+        working = agent
+        workingIsUpdate = true
+        setMessage("")
+        render()
+        Task { @MainActor [weak self] in
+            let line: String
+            do {
+                line = try await AgentUpdates.run(agent.paneKind, name: agent.displayName)
+            } catch {
+                line = "Aere couldn't update \(agent.displayName). \(error.localizedDescription)"
+            }
+            guard let self else { return }
+            // Agents switched off (or on again with something else running) meanwhile: that state stands.
+            guard self.working == agent, self.workingIsUpdate else { return }
+            self.working = nil
+            self.workingIsUpdate = false
+            // The page's one message line sits under every row: say whose updater spoke ("Done", OpenCode's).
+            self.setMessage(line.localizedCaseInsensitiveContains(agent.displayName) ? line : "\(agent.displayName): \(line)")
+            self.reload()
+        }
+    }
+
     // MARK: The row's menu, Disconnect
 
     private func isConnected(_ agent: AereAgent) -> Bool {
@@ -434,6 +469,9 @@ final class AgentsConnectSection: AgentsSectionView {
         if let action { menu.own.append(.action(.init(action, "aere.menu.agent.connect") { [weak self] in self?.press(agent) })) }
         if hasTools(agent) {
             menu.own.append(.action(.init("Tools & Skills…", "aere.menu.agent.tools") { [weak self] in self?.openTools(agent) }))
+        }
+        if canUpdate(agent) {
+            menu.own.append(.action(.init("Update \(agent.displayName)", "aere.menu.agent.update") { [weak self] in self?.update(agent) }))
         }
         menu.own.append(.action(.init("Check Again", "aere.menu.agent.refresh") { [weak self] in self?.refreshPressed() }))
         if isConnected(agent) {
@@ -566,7 +604,7 @@ final class AgentsConnectSection: AgentsSectionView {
     }
 
     override func setAgentsOn(_ on: Bool) {
-        if !on { working = nil; workingIsSetup = false; workingIsDisconnect = false }
+        if !on { working = nil; workingIsSetup = false; workingIsDisconnect = false; workingIsUpdate = false }
         super.setAgentsOn(on)
     }
 
@@ -584,6 +622,7 @@ final class AgentsConnectSection: AgentsSectionView {
     /// (`AereAgentState.line`), the same the Agent pane shows, except while this page is working on the agent.
     private func state(of agent: AereAgent) -> (text: String, value: String, button: RowButton?) {
         if working == agent {
+            if workingIsUpdate { return ("Updating…", "updating", nil) }
             return (workingIsDisconnect ? "Disconnecting…" : workingIsSetup ? "Setting up…" : "Connecting…", "connecting", nil)
         }
         guard agentsOn else { return ("—", "unknown", nil) }
@@ -644,7 +683,7 @@ final class AgentsConnectSection: AgentsSectionView {
             nameLabels[agent]?.isHidden = !available
             statusLabels[agent]?.isHidden = !available
             logos[agent]?.isHidden = !available
-            let here = ["connected", "notConnected", "connectedNeedsSetup", "needsSetup", "ready", "connecting", "signedOut"].contains(value)
+            let here = ["connected", "notConnected", "connectedNeedsSetup", "needsSetup", "ready", "connecting", "updating", "signedOut"].contains(value)
             accessories[agent]?.isHidden = !available || !agentsOn || !here
             connectButtons[agent]?.isHidden = !available || button == nil
             rowViews[agent]?.isHidden = !available
@@ -667,7 +706,7 @@ final class AgentsConnectSection: AgentsSectionView {
             }
             statusLabels[agent]?.stringValue = text
             statusLabels[agent]?.expose(value: value)
-            statusLabels[agent]?.textColor = (value == "connected" || value == "ready" ? AereTheme.Swatch.ink : AereTheme.Swatch.inkSecondary).nsColor
+            statusLabels[agent]?.textColor = (value == "connected" || value == "ready" ? AereTheme.Swatch.ink : AereTheme.Swatch.settingsInkSecondary).nsColor
             nameLabels[agent]?.setAccessibilityValue(listing(agent).value)
         }
         keyed.update { available ? AereAgent.allCases.compactMap { rowViews[$0] } : [] }
@@ -699,19 +738,16 @@ final class AgentsConnectSection: AgentsSectionView {
     }
 
     private func plan(width: CGFloat, apply: Bool) -> CGFloat {
-        var y: CGFloat = 0
-        let headerHeight = ceil(headerLabel.fittingSize.height)
+        var y = headerBlock(width: width, apply: apply)
         let refresh = refreshButton.isHidden ? .zero : refreshButton.intrinsicContentSize
-        let top = max(headerHeight, refresh.height)
+        let subtitleWidth = width - (refresh.width > 0 ? refresh.width + 12 : 0)
+        let subtitleHeight = AgentsLayout.height(of: subtitleLabel, width: subtitleWidth), top = max(subtitleHeight, refresh.height)
         if apply {
-            headerLabel.frame = NSRect(x: 0, y: (top - headerHeight) / 2, width: width - refresh.width - 12, height: headerHeight)
-            // Right edge of the page's other header buttons ("+ Add a service") and the keys table.
-            refreshButton.frame = NSRect(x: width - refresh.width, y: 0, width: refresh.width, height: refresh.height)
+            subtitleLabel.frame = NSRect(x: 0, y: y + (top - subtitleHeight) / 2, width: subtitleWidth, height: subtitleHeight)
+            // Right edge of the page's other buttons ("+ Add a service") and the keys table.
+            refreshButton.frame = NSRect(x: width - refresh.width, y: y, width: refresh.width, height: refresh.height)
         }
-        y += top + 2
-        let subtitleHeight = AgentsLayout.height(of: subtitleLabel, width: width)
-        if apply { subtitleLabel.frame = NSRect(x: 0, y: y, width: width, height: subtitleHeight) }
-        y += subtitleHeight + 10
+        y += top + 6
         if !hasConnector {
             let height = AgentsLayout.height(of: unavailableLabel, width: width)
             if apply { unavailableLabel.frame = NSRect(x: 0, y: y, width: width, height: height) }
@@ -720,7 +756,7 @@ final class AgentsConnectSection: AgentsSectionView {
         // (2026-12-12) The automatic switch first, then one roomy row per agent: logo, name with its status under it
         // (and what Aere can't do with it, when there's something), and its button at the right. An agent's accessory
         // (Codex: the ChatGPT sign-in) sits under its row, lined up with the name.
-        let rowWidth = min(width, 560)
+        let rowWidth = width
         let textX: CGFloat = 42
         for agent in AereAgent.allCases {
             guard let name = nameLabels[agent], let status = statusLabels[agent], let connect = connectButtons[agent],

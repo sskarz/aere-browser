@@ -2,7 +2,7 @@
 //  TodayArchiveSetting.swift
 //  Aere Browser
 //
-//  (2026-12-13) Settings ▸ Browsing ▸ "Archive Today tabs after": 12 hours (the default, and the only choice
+//  (2026-12-13) Settings ▸ Tabs & Spaces ▸ "Archive Today tabs after": 12 hours (the default, and the only choice
 //  before), 1 day, 1 week, 1 month or Never. Pinned tabs and Favorites are never archived, whatever the choice.
 //
 //  Applying a change (`Workspace.setArchiveClock`): the next sweep (within 5 minutes) uses the new time against each

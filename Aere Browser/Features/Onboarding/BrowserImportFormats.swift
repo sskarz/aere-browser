@@ -13,6 +13,20 @@ import Foundation
 nonisolated enum BrowserImportFormats {
     struct FormatError: Error {}
 
+    /// History read from a browser: the entries brought over, and how many web pages the window or limit left out.
+    struct HistoryRead {
+        var entries: [ImportedHistoryEntry]
+        var leftOut: Int
+    }
+
+    /// SQL that keeps only web addresses in column `column` (LIKE is case-insensitive for ASCII).
+    static func webURLFilter(_ column: String = "url") -> String {
+        "(\(column) LIKE 'http://%' OR \(column) LIKE 'https://%')"
+    }
+
+    /// How many of `total` web pages a read didn't bring over.
+    private static func leftOut(total: Int, read: Int) -> Int { max(0, total - read) }
+
     // MARK: Chromium
 
     /// Chrome-style `Bookmarks` JSON: `roots.bookmark_bar` → top level, `roots.other` → "Other Bookmarks",
@@ -54,19 +68,28 @@ nonisolated enum BrowserImportFormats {
 
     /// Chromium `History` (`urls` table), visited since `since`, most recent first.
     static func chromiumHistory(_ database: URL, since: Date, limit: Int) throws -> [ImportedHistoryEntry] {
+        try chromiumHistoryCounting(database, since: since, limit: limit).entries
+    }
+
+    /// `chromiumHistory`, plus how many web pages it left behind (older than `since` or past `limit`).
+    static func chromiumHistoryCounting(_ database: URL, since: Date, limit: Int) throws -> HistoryRead {
         let db = try SQLiteConnection(url: database)
         defer { db.close() }
+        var total = 0
+        // The count and the read share one filter, so `leftOut` is exactly what the limit kept back.
+        try db.query("SELECT COUNT(*) FROM urls WHERE hidden = 0 AND last_visit_time >= ? AND \(webURLFilter())",
+                     [.integer(chromiumTime(since))]) { total = $0.int(0) }
         var entries: [ImportedHistoryEntry] = []
         let sql = """
             SELECT url, title, visit_count, last_visit_time FROM urls
-            WHERE hidden = 0 AND last_visit_time >= ? ORDER BY last_visit_time DESC LIMIT ?
+            WHERE hidden = 0 AND last_visit_time >= ? AND \(webURLFilter()) ORDER BY last_visit_time DESC LIMIT ?
             """
         try db.query(sql, [.integer(chromiumTime(since)), .int(limit)]) { row in
             guard let url = row.string(0).flatMap(URL.init(string:)), isWeb(url) else { return }
             entries.append(ImportedHistoryEntry(url: url, title: row.string(1) ?? "", visitCount: max(1, row.int(2)),
                                                 lastVisit: date(chromium: row.int64(3))))
         }
-        return entries
+        return HistoryRead(entries: entries, leftOut: leftOut(total: total, read: entries.count))
     }
 
     /// The default search engine from Chromium's `Preferences` (`default_search_provider_data`).
@@ -88,15 +111,21 @@ nonisolated enum BrowserImportFormats {
     static func firefoxBookmarks(_ database: URL) throws -> [ImportedBookmark] {
         let db = try SQLiteConnection(url: database)
         defer { db.close() }
-        struct Row { var id: Int; var type: Int; var parent: Int; var position: Int; var title: String; var url: String?; var guid: String }
+        struct Row {
+            var id: Int; var type: Int; var parent: Int; var position: Int; var title: String; var url: String?; var guid: String
+            var place: Int
+        }
         var rows: [Row] = []
         try db.query("""
-            SELECT b.id, b.type, b.parent, b.position, COALESCE(b.title, ''), p.url, COALESCE(b.guid, '')
+            SELECT b.id, b.type, b.parent, b.position, COALESCE(b.title, ''), p.url, COALESCE(b.guid, ''), COALESCE(b.fk, 0)
             FROM moz_bookmarks b LEFT JOIN moz_places p ON p.id = b.fk
             """) { row in
             rows.append(Row(id: row.int(0), type: row.int(1), parent: row.int(2), position: row.int(3),
-                            title: row.string(4) ?? "", url: row.string(5), guid: row.string(6) ?? ""))
+                            title: row.string(4) ?? "", url: row.string(5), guid: row.string(6) ?? "", place: row.int(7)))
         }
+        // Pages with a keyword (`moz_keywords`): their "%s" is a search placeholder. An old profile may lack the table.
+        var keywordPlaces = Set<Int>()
+        try? db.query("SELECT place_id FROM moz_keywords") { _ = keywordPlaces.insert($0.int(0)) }
         var children: [Int: [Row]] = [:]
         for row in rows { children[row.parent, default: []].append(row) }
         func build(_ parent: Int, depth: Int) -> [ImportedBookmark] {
@@ -104,7 +133,8 @@ nonisolated enum BrowserImportFormats {
             return (children[parent] ?? []).sorted { $0.position < $1.position }.compactMap { row in
                 switch row.type {
                 case 1:
-                    guard let url = row.url.flatMap(URL.init(string:)) else { return nil }
+                    let isKeyword = keywordPlaces.contains(row.place)
+                    guard let url = row.url.flatMap({ isKeyword ? keywordSearchURL($0) : URL(string: $0) }) else { return nil }
                     return ImportedBookmark(title: row.title, url: url)
                 case 2:
                     return .folder(row.title, build(row.id, depth: depth + 1))
@@ -128,19 +158,410 @@ nonisolated enum BrowserImportFormats {
 
     /// Firefox `moz_places` visited since `since` (`last_visit_date` is microseconds since 1970).
     static func firefoxHistory(_ database: URL, since: Date, limit: Int) throws -> [ImportedHistoryEntry] {
+        try firefoxHistoryCounting(database, since: since, limit: limit).entries
+    }
+
+    /// `firefoxHistory`, plus how many visited web pages it left behind (older than `since` or past `limit`).
+    static func firefoxHistoryCounting(_ database: URL, since: Date, limit: Int) throws -> HistoryRead {
         let db = try SQLiteConnection(url: database)
         defer { db.close() }
+        var total = 0
+        try db.query("""
+            SELECT COUNT(*) FROM moz_places
+            WHERE hidden = 0 AND visit_count > 0 AND last_visit_date >= ? AND \(webURLFilter())
+            """, [.integer(Int64(since.timeIntervalSince1970 * 1_000_000))]) { total = $0.int(0) }
         var entries: [ImportedHistoryEntry] = []
         try db.query("""
             SELECT url, COALESCE(title, ''), visit_count, last_visit_date FROM moz_places
-            WHERE hidden = 0 AND visit_count > 0 AND last_visit_date >= ?
+            WHERE hidden = 0 AND visit_count > 0 AND last_visit_date >= ? AND \(webURLFilter())
             ORDER BY last_visit_date DESC LIMIT ?
             """, [.integer(Int64(since.timeIntervalSince1970 * 1_000_000)), .int(limit)]) { row in
             guard let url = row.string(0).flatMap(URL.init(string:)), isWeb(url) else { return }
             entries.append(ImportedHistoryEntry(url: url, title: row.string(1) ?? "", visitCount: max(1, row.int(2)),
                                                 lastVisit: Date(timeIntervalSince1970: Double(row.int64(3)) / 1_000_000)))
         }
-        return entries
+        return HistoryRead(entries: entries, leftOut: leftOut(total: total, read: entries.count))
+    }
+
+    /// Largest number of tabs read from one session file (Firefox or Chromium); more are counted, not read.
+    static let maxTabs = 10_000
+
+    /// The title a tab group folder gets: its name, or "Unnamed group" like the browsers say for one without a name.
+    static func tabGroupTitle(_ name: String?) -> String {
+        let title = PageText.singleLine(name ?? "", limit: 200)
+        return title.isEmpty ? "Unnamed group" : title
+    }
+
+    /// A tab's link, web addresses only; the title falls back to the host.
+    private static func tabLink(_ raw: String, _ title: String) -> ImportedBookmark? {
+        guard raw.utf8.count <= 8_192, let url = URL(string: raw), isWeb(url) else { return nil }
+        let title = PageText.singleLine(title, limit: 200)
+        return ImportedBookmark(title: title.isEmpty ? (url.host() ?? raw) : title, url: url)
+    }
+
+    /// Collects one window's tabs in order: a grouped tab joins its group's folder, which sits where the group's first
+    /// tab is. Each address once per folder (the same page in two groups or windows stays in both).
+    private struct TabWindowBuilder {
+        var items: [ImportedBookmark] = []
+        private var seen = Set<String>()
+        private var groupSlots: [String: Int] = [:]
+        private var groupSeen: [String: Set<String>] = [:]
+
+        mutating func add(_ link: ImportedBookmark, group: String?, title: @autoclosure () -> String) {
+            let key = link.url?.absoluteString ?? ""
+            guard let group else {
+                if seen.insert(key).inserted { items.append(link) }
+                return
+            }
+            if let slot = groupSlots[group] {
+                if groupSeen[group, default: []].insert(key).inserted { items[slot].children.append(link) }
+            } else {
+                groupSlots[group] = items.count
+                groupSeen[group] = [key]
+                items.append(.folder(title(), [link]))
+            }
+        }
+    }
+
+    /// (Import test 2026-12-19) Firefox's `sessionstore.jsonlz4` / `recovery.jsonlz4`: `windows[*].tabs[*]`, each with
+    /// `entries` (`url`, `title`), a 1-based `index` of the entry it shows, `pinned`, `hidden` and `groupId`;
+    /// `windows[*].groups[*]` (`id`, `name`) are the window's tab groups, and the top-level `savedGroups[*]` (`name`,
+    /// `tabs[*].state`) the groups saved and closed. Returns the pinned tabs, each window's tabs (a group is a folder)
+    /// and the saved groups, web addresses only. Closed windows and tabs are not read. Container tabs
+    /// (`userContextId`) come over as plain tabs: Aere has no containers.
+    static func firefoxTabs(_ data: Data) throws -> ImportedTabs {
+        let json = try JSONSerialization.jsonObject(with: try mozLz4Decompress(data))
+        guard let root = json as? [String: Any], let windows = root["windows"] as? [Any] else { throw FormatError() }
+        var result = ImportedTabs()
+        var pinnedSeen = Set<String>()
+        var read = 0
+        func shownLink(_ tab: [String: Any]) -> ImportedBookmark? {
+            let entries = (tab["entries"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+            guard !entries.isEmpty else { return nil }
+            let index = (tab["index"] as? Int) ?? entries.count
+            let entry = entries[min(max(index, 1), entries.count) - 1]
+            guard let raw = entry["url"] as? String else { return nil }
+            return tabLink(raw, (entry["title"] as? String) ?? "")
+        }
+        for case let window as [String: Any] in windows.prefix(64) {
+            var groupNames: [String: String] = [:]
+            for case let group as [String: Any] in window["groups"] as? [Any] ?? [] {
+                if let id = group["id"] as? String { groupNames[id] = group["name"] as? String ?? "" }
+            }
+            var builder = TabWindowBuilder()
+            for case let tab as [String: Any] in window["tabs"] as? [Any] ?? [] {
+                guard read < maxTabs else { result.leftOut += 1; continue }
+                read += 1
+                guard (tab["hidden"] as? Bool) != true, let link = shownLink(tab) else { continue }
+                if (tab["pinned"] as? Bool) == true {
+                    if pinnedSeen.insert(link.url?.absoluteString ?? "").inserted { result.pinned.append(link) }
+                    continue
+                }
+                let group = tab["groupId"] as? String
+                builder.add(link, group: group, title: tabGroupTitle(group.flatMap { groupNames[$0] }))
+            }
+            result.windows.append(builder.items)
+        }
+        for case let group as [String: Any] in (root["savedGroups"] as? [Any] ?? []).prefix(1_000) {
+            var builder = TabWindowBuilder()
+            for case let saved as [String: Any] in group["tabs"] as? [Any] ?? [] {
+                guard read < maxTabs else { result.leftOut += 1; continue }
+                read += 1
+                if let link = shownLink(saved["state"] as? [String: Any] ?? saved) { builder.add(link, group: nil, title: "") }
+            }
+            if !builder.items.isEmpty {
+                result.savedGroups.append(.folder(tabGroupTitle(group["name"] as? String), builder.items))
+            }
+        }
+        return result
+    }
+
+    // MARK: Chromium session files
+
+    /// A Chromium session file Aere can't read without the browser's key (format 5, encrypted with the Keychain; 2 and 4
+    /// were earlier encrypted formats).
+    struct EncryptedSessionError: Error {}
+
+    /// A format 3 Chromium session file with no marker: the browser was still rewriting it. Chromium itself restores from
+    /// the newest file that has one (`FindLastSessionFile`), so the importer moves on to the next newest.
+    struct IncompleteSessionError: Error {}
+
+    /// Most navigations kept per tab. Chromium writes about six around the shown page; a crafted file can't make the
+    /// replay slow with more.
+    static let maxNavigationsPerTab = 1_000
+
+    /// Largest number of commands read from one Chromium session file.
+    static let maxSessionCommands = 2_000_000
+
+    /// Reads little-endian numbers and Chromium "pickle" fields (4-byte aligned) from a byte range, never past its end.
+    private struct SessionBytes {
+        let bytes: [UInt8]
+        var position: Int
+        let end: Int
+
+        init(_ bytes: [UInt8], from start: Int, to end: Int) {
+            self.bytes = bytes
+            position = start
+            self.end = min(end, bytes.count)
+        }
+
+        func available(_ count: Int) -> Bool { count >= 0 && position <= end && end - position >= count }
+
+        mutating func uint32() -> UInt32? {
+            guard available(4) else { return nil }
+            var value: UInt32 = 0
+            for i in 0..<4 { value |= UInt32(bytes[position + i]) << (8 * UInt32(i)) }
+            position += 4
+            return value
+        }
+
+        mutating func int32() -> Int32? { uint32().map { Int32(bitPattern: $0) } }
+
+        mutating func uint64() -> UInt64? {
+            guard let low = uint32(), let high = uint32() else { return nil }
+            return UInt64(high) << 32 | UInt64(low)
+        }
+
+        mutating func skip(_ count: Int) -> Bool {
+            guard available(count) else { return false }
+            position += count
+            return true
+        }
+
+        /// A pickle string: an int32 byte length, the bytes, padding to 4.
+        mutating func string() -> String? {
+            guard let length = int32(), length >= 0, available(Int(length)) else { return nil }
+            let text = String(decoding: bytes[position..<(position + Int(length))], as: UTF8.self)
+            position += Int(length)
+            return skip((4 - Int(length) % 4) % 4) || position == end ? text : nil
+        }
+
+        /// A pickle UTF-16 string: an int32 length in UTF-16 units, the units, padding to 4.
+        mutating func string16() -> String? {
+            guard let length = int32(), length >= 0, length < Int32.max / 2, available(Int(length) * 2) else { return nil }
+            var units: [UInt16] = []
+            units.reserveCapacity(Int(length))
+            for i in 0..<Int(length) {
+                units.append(UInt16(bytes[position + 2 * i]) | UInt16(bytes[position + 2 * i + 1]) << 8)
+            }
+            position += Int(length) * 2
+            let text = String(decoding: units, as: UTF16.self)
+            return skip((4 - Int(length) * 2 % 4) % 4) || position == end ? text : nil
+        }
+
+        /// The command's contents as a pickle: a uint32 payload size, then the payload.
+        static func pickle(_ bytes: [UInt8], from start: Int, to end: Int) -> SessionBytes? {
+            var outer = SessionBytes(bytes, from: start, to: end)
+            guard let size = outer.uint32(), outer.available(Int(size)) else { return nil }
+            return SessionBytes(bytes, from: outer.position, to: outer.position + Int(size))
+        }
+    }
+
+    /// (Tab import 2026-12-19) A Chromium session file (`<profile>/Sessions/Session_<time>`, older browsers
+    /// `Current Session`), the "SNSS" command log Chrome, Brave, Edge, Vivaldi, Opera and Chromium keep their windows in.
+    /// Replays the commands the way Chromium's own session restore does (components/sessions/core/
+    /// session_service_commands.cc): tab ↔ window, tab order, each tab's navigations and the one it shows, pinned state,
+    /// tab groups and their titles, closed tabs and windows, pruned navigations. Only normal browser windows count (no
+    /// pop-ups or app windows). Returns the pinned tabs and each window's tabs in order (oldest window first), a tab group
+    /// being a folder, web addresses only. A cut-off last command (the browser was writing) ends the read; an unknown
+    /// command is skipped. Throws `EncryptedSessionError` for an encrypted file and `FormatError` for anything else.
+    static func chromiumTabs(_ data: Data) throws -> ImportedTabs {
+        let bytes = [UInt8](data)
+        var header = SessionBytes(bytes, from: 0, to: bytes.count)
+        guard header.uint32() == 0x5353_4E53, let version = header.int32() else { throw FormatError() }
+        switch version {
+        case 1, 3: break
+        case 2, 4, 5: throw EncryptedSessionError()
+        default: throw FormatError()
+        }
+
+        struct Navigation { var index: Int32; var url: String; var title: String }
+        struct Tab {
+            var window: Int32 = 0
+            var visualIndex: Int32 = -1
+            var navigations: [Navigation] = []
+            var current: Int32 = 0
+            var pinned = false
+            var group: String?
+        }
+        struct Window { var type: Int32 = 0; var constrained = true }
+        var tabs: [Int32: Tab] = [:]
+        var windows: [Int32: Window] = [:]
+        var groupTitles: [String: String] = [:]
+        func groupKey(_ high: UInt64, _ low: UInt64) -> String { String(high, radix: 16) + ":" + String(low, radix: 16) }
+        /// The first navigation whose index is at least `index` (navigations stay sorted by index).
+        func closest(_ navigations: [Navigation], _ index: Int32) -> Int {
+            navigations.firstIndex { $0.index >= index } ?? navigations.count
+        }
+        func prune(_ tab: inout Tab, index: Int32, count: Int32) {
+            if tab.current >= index && tab.current < index &+ count {
+                tab.current = index &- 1
+            } else if tab.current >= index &+ count {
+                tab.current = tab.current &- count
+            }
+            let from = closest(tab.navigations, index)
+            let to = max(from, closest(tab.navigations, index &+ count))
+            tab.navigations.removeSubrange(from..<to)
+            for i in tab.navigations.indices where tab.navigations[i].index >= index {
+                tab.navigations[i].index = tab.navigations[i].index &- count
+            }
+        }
+
+        var offset = 8
+        var commands = 0
+        var sawMarker = false
+        replay: while offset + 2 <= bytes.count, commands < maxSessionCommands {
+            let size = Int(bytes[offset]) | Int(bytes[offset + 1]) << 8
+            guard size >= 1, offset + 2 + size <= bytes.count else { break }
+            let id = bytes[offset + 2]
+            let start = offset + 3
+            let end = offset + 2 + size
+            offset = end
+            commands += 1
+            var fields = SessionBytes(bytes, from: start, to: end)
+            switch id {
+            case 0: // SetTabWindow {window, tab}
+                guard let window = fields.int32(), let tab = fields.int32() else { break replay }
+                tabs[tab, default: Tab()].window = window
+            case 2: // SetTabIndexInWindow {tab, index}
+                guard let tab = fields.int32(), let index = fields.int32() else { break replay }
+                tabs[tab, default: Tab()].visualIndex = index
+            case 5: // TabNavigationPathPrunedFromBack {tab, index}
+                guard let tab = fields.int32(), let index = fields.int32() else { break replay }
+                var value = tabs[tab, default: Tab()]
+                value.navigations.removeSubrange(closest(value.navigations, index)...)
+                tabs[tab] = value
+            case 6: // UpdateTabNavigation (pickle: tab, index, url, title, …)
+                guard var pickle = SessionBytes.pickle(bytes, from: start, to: end), let tab = pickle.int32(),
+                      let index = pickle.int32(), let url = pickle.string() else { break replay }
+                let title = pickle.string16() ?? ""
+                var value = tabs[tab, default: Tab()]
+                let at = closest(value.navigations, index)
+                let navigation = Navigation(index: index, url: url, title: title)
+                if at < value.navigations.count, value.navigations[at].index == index {
+                    value.navigations[at] = navigation
+                } else if value.navigations.count < maxNavigationsPerTab {
+                    value.navigations.insert(navigation, at: at)
+                }
+                tabs[tab] = value
+            case 7: // SetSelectedNavigationIndex {tab, index}
+                guard let tab = fields.int32(), let index = fields.int32() else { break replay }
+                tabs[tab, default: Tab()].current = index
+            case 9: // SetWindowType {window, type}
+                guard let window = fields.int32(), let type = fields.int32() else { break replay }
+                windows[window] = Window(type: type, constrained: false)
+            case 11: // TabNavigationPathPrunedFromFront {tab, count}
+                guard let tab = fields.int32(), let count = fields.int32(), count > 0 else { break replay }
+                prune(&tabs[tab, default: Tab()], index: 0, count: count)
+            case 12: // SetPinnedState {tab, bool}
+                guard let tab = fields.int32(), fields.available(1) else { break replay }
+                tabs[tab, default: Tab()].pinned = bytes[fields.position] != 0
+            case 16: // TabClosed {id, time}
+                guard let tab = fields.int32() else { break replay }
+                tabs[tab] = nil
+            case 17: // WindowClosed {id, time}
+                guard let window = fields.int32() else { break replay }
+                windows[window] = nil
+            case 24: // TabNavigationPathPruned {tab, index, count}
+                guard let tab = fields.int32(), let index = fields.int32(), let count = fields.int32(),
+                      index >= 0, count > 0 else { break replay }
+                prune(&tabs[tab, default: Tab()], index: index, count: count)
+            case 25: // SetTabGroup {tab, (4 bytes padding), token high, token low, has_group}
+                guard let tab = fields.int32(), fields.skip(4), let high = fields.uint64(), let low = fields.uint64(),
+                      fields.available(1) else { break replay }
+                tabs[tab, default: Tab()].group = bytes[fields.position] != 0 ? groupKey(high, low) : nil
+            case 27: // SetTabGroupMetadata2 (pickle: token high, low, title, …)
+                guard var pickle = SessionBytes.pickle(bytes, from: start, to: end), let high = pickle.uint64(),
+                      let low = pickle.uint64(), let title = pickle.string16() else { break replay }
+                groupTitles[groupKey(high, low)] = title
+            case 255: // The marker the browser writes once a rewrite is complete.
+                sawMarker = true
+            default:
+                continue // Window bounds, selected tab, app names, user agents …: nothing Aere brings over.
+            }
+        }
+
+        if version == 3, !sawMarker { throw IncompleteSessionError() }
+
+        // Like Chromium: a tab belongs to a normal window that is still open, and shows the navigation it selected (or
+        // the next one after a prune, or the last).
+        var result = ImportedTabs()
+        var byWindow: [Int32: [(id: Int32, tab: Tab)]] = [:]
+        for (id, tab) in tabs where tab.window != 0 && !tab.navigations.isEmpty {
+            guard let window = windows[tab.window], !window.constrained, window.type == 0 else { continue }
+            byWindow[tab.window, default: []].append((id, tab))
+        }
+        var pinnedSeen = Set<String>()
+        var read = 0
+        for windowID in byWindow.keys.sorted() {
+            let ordered = byWindow[windowID, default: []].sorted {
+                $0.tab.visualIndex == $1.tab.visualIndex ? $0.id < $1.id : $0.tab.visualIndex < $1.tab.visualIndex
+            }
+            var builder = TabWindowBuilder()
+            for (_, tab) in ordered {
+                guard read < maxTabs else { result.leftOut += 1; continue }
+                read += 1
+                let shown = min(closest(tab.navigations, tab.current), tab.navigations.count - 1)
+                let navigation = tab.navigations[shown]
+                guard let link = tabLink(navigation.url, navigation.title) else { continue }
+                if tab.pinned {
+                    if pinnedSeen.insert(link.url?.absoluteString ?? "").inserted { result.pinned.append(link) }
+                    continue
+                }
+                builder.add(link, group: tab.group, title: tabGroupTitle(tab.group.flatMap { groupTitles[$0] }))
+            }
+            result.windows.append(builder.items)
+        }
+        return result
+    }
+
+    /// (Import test 2026-12-19) The default search engine in Firefox's `search.json.mozlz4`: `metaData.defaultEngineId`
+    /// (older files: `metaData.current`, the engine's name) names one of `engines` (`id`, `_name`, `_urls[*].template`).
+    /// The engine's address picks the matching Aere engine; an engine stored without addresses (Firefox's built-in
+    /// ones) is matched by its id or name. Nil when the file names no default or no engine Aere offers.
+    static func firefoxSearchEngine(_ data: Data) -> SearchEngine? {
+        guard let raw = try? mozLz4Decompress(data),
+              let root = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] else { return nil }
+        let meta = root["metaData"] as? [String: Any] ?? [:]
+        let defaultID = (meta["defaultEngineId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let currentName = (meta["current"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        guard defaultID != nil || currentName != nil else { return nil }
+        let engines = (root["engines"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+        let engine = engines.first { engine in
+            if let defaultID { return (engine["id"] as? String) == defaultID }
+            return (engine["_name"] as? String) == currentName
+        }
+        if let engine {
+            let links = engine["_urls"] as? [Any] ?? []
+            for case let link as [String: Any] in links {
+                guard let template = (link["template"] as? String)?.replacingOccurrences(of: "{searchTerms}", with: "x"),
+                      let host = URLComponents(string: template)?.host else { continue }
+                if let match = SearchEngine.matching(host: host) { return match }
+            }
+            // An engine with its own addresses that match none of Aere's is someone else's ("Google via Startpage").
+            if !links.isEmpty { return nil }
+            if let name = engine["_name"] as? String, let match = searchEngine(named: name) { return match }
+        }
+        return (defaultID ?? currentName).flatMap(searchEngine(named:))
+    }
+
+    /// An Aere engine for a Firefox engine id or name ("ddg", "DuckDuckGo", "google", "Bing", …).
+    static func searchEngine(named name: String) -> SearchEngine? {
+        let key = name.lowercased()
+        if key == "ddg" || key.hasPrefix("ddg@") || key.contains("duckduckgo") { return .duckDuckGo }
+        if key.contains("brave") { return .brave }
+        if key.contains("bing") { return .bing }
+        if key.contains("kagi") { return .kagi }
+        if key.contains("ecosia") { return .ecosia }
+        if key.contains("google") { return .google }
+        return nil
+    }
+
+    /// A keyword search bookmark's address. (Import test 2026-12-19) Its "%s" (or "%S") is the search placeholder,
+    /// not a valid escape, so URL(string:) turned it into "%25s", a link that searched for "%s"; the placeholder is
+    /// dropped instead, which leaves the search page. Only for bookmarks that have a keyword.
+    static func keywordSearchURL(_ raw: String) -> URL? {
+        URL(string: raw.replacingOccurrences(of: "%s", with: "").replacingOccurrences(of: "%S", with: ""))
     }
 
     // MARK: Zen
@@ -310,8 +731,19 @@ nonisolated enum BrowserImportFormats {
     /// Safari `History.db`: `history_items` with their latest `history_visits` row (`visit_time` is seconds
     /// since 2001-01-01).
     static func safariHistory(_ database: URL, since: Date, limit: Int) throws -> [ImportedHistoryEntry] {
+        try safariHistoryCounting(database, since: since, limit: limit).entries
+    }
+
+    /// `safariHistory`, plus how many visited web pages it left behind (older than `since` or past `limit`).
+    static func safariHistoryCounting(_ database: URL, since: Date, limit: Int) throws -> HistoryRead {
         let db = try SQLiteConnection(url: database)
         defer { db.close() }
+        var total = 0
+        try db.query("""
+            SELECT COUNT(*) FROM (
+                SELECT MAX(v.visit_time) AS last_visit FROM history_items i JOIN history_visits v ON v.history_item = i.id
+                WHERE \(webURLFilter("i.url")) GROUP BY i.id HAVING last_visit >= ?)
+            """, [.real(since.timeIntervalSinceReferenceDate)]) { total = $0.int(0) }
         var entries: [ImportedHistoryEntry] = []
         try db.query("""
             SELECT i.url,
@@ -319,13 +751,14 @@ nonisolated enum BrowserImportFormats {
                     ORDER BY v2.visit_time DESC LIMIT 1),
                    i.visit_count, MAX(v.visit_time) AS last_visit
             FROM history_items i JOIN history_visits v ON v.history_item = i.id
+            WHERE \(webURLFilter("i.url"))
             GROUP BY i.id HAVING last_visit >= ? ORDER BY last_visit DESC LIMIT ?
             """, [.real(since.timeIntervalSinceReferenceDate), .int(limit)]) { row in
             guard let url = row.string(0).flatMap(URL.init(string:)), isWeb(url) else { return }
             entries.append(ImportedHistoryEntry(url: url, title: row.string(1) ?? "", visitCount: max(1, row.int(2)),
                                                 lastVisit: Date(timeIntervalSinceReferenceDate: row.double(3))))
         }
-        return entries
+        return HistoryRead(entries: entries, leftOut: leftOut(total: total, read: entries.count))
     }
 
     // MARK: Arc
@@ -452,7 +885,10 @@ nonisolated enum BrowserImportFormats {
                 let attributes = text.substring(with: NSRange(location: open, length: close - open))
                 let end = indexOf("</a", from: close) ?? length
                 let title = decodeEntities(text.substring(with: NSRange(location: close + 1, length: end - close - 1)))
-                if let href = attribute("href", in: attributes), let url = URL(string: decodeEntities(href)) {
+                // A keyword bookmark (Firefox's export writes SHORTCUTURL) has a search placeholder in its address.
+                let isKeyword = attribute("shortcuturl", in: attributes) != nil
+                if let href = attribute("href", in: attributes).map(decodeEntities),
+                   let url = isKeyword ? keywordSearchURL(href) : URL(string: href) {
                     stack[stack.count - 1].children.append(ImportedBookmark(title: title, url: url))
                 }
                 index = end

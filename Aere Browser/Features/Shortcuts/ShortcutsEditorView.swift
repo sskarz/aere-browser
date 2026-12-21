@@ -20,15 +20,6 @@ import AppKit
 import Foundation
 import SwiftUI
 
-/// A page of the Settings window (`AereSettingsTabsView`).
-@MainActor
-protocol AereSettingsPage: NSView {
-    /// Re-read the settings (the window was shown, or another window changed them).
-    func refresh()
-}
-
-extension AereSettingsPaneView: AereSettingsPage {}
-
 /// One shortcut's key field. Click to record; the next key press (with ⌘ or ⌃) is offered to the editor.
 final class ShortcutRecorderView: ScribbleDrawnView {
     /// A combo was pressed (the editor decides whether it is taken).
@@ -121,6 +112,11 @@ final class ShortcutRecorderView: ScribbleDrawnView {
 
     private weak var returnsTo: NSView?
 
+    override func becomeFirstResponder() -> Bool {
+        needsDisplay = true
+        return super.becomeFirstResponder()
+    }
+
     override func mouseDown(with event: NSEvent) { beginRecording() }
 
     override func accessibilityPerformPress() -> Bool {
@@ -130,6 +126,7 @@ final class ShortcutRecorderView: ScribbleDrawnView {
 
     override func resignFirstResponder() -> Bool {
         isRecording = false
+        needsDisplay = true
         returnsTo = nil
         return super.resignFirstResponder()
     }
@@ -177,33 +174,36 @@ final class ShortcutRecorderView: ScribbleDrawnView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let seed = AereTheme.seed(for: identifier?.rawValue ?? "recorder")
         let box = bounds.insetBy(dx: 1, dy: 2)
-        ScribbleCardPainter.drawCard(ctx, rect: box, seed: seed, dark: dark, radius: 8, offset: 0,
-                                     face: isRecording ? .card : .paper,
-                                     lineWidth: isRecording ? AereTheme.line : AereTheme.hairline, wobble: 0.4)
         let text: String
         let swatch: AereTheme.Swatch
         if isRecording {
             text = heldModifiers.isEmpty ? "Type shortcut…" : heldModifiers.symbols + "…"
-            swatch = .inkSecondary
-            // The red text cursor: this field is listening.
-            ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
-            ctx.fill(CGRect(x: box.minX + 9, y: box.midY - 8, width: 3, height: 16))
+            swatch = .settingsInkSecondary
         } else {
             text = displayText
-            swatch = displayText == "None" ? .inkSecondary : .ink
+            swatch = displayText == "None" ? .settingsInkSecondary : .ink
         }
         let font = isRecording || displayText == "None" ? AereTheme.nsBodyFont(size: 12) : AereTheme.nsBodyFont(size: 13, weight: .semibold)
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: swatch.resolved(dark: dark)]
         let size = (text as NSString).size(withAttributes: attributes)
-        let maxWidth = box.width - 26
-        let drawn = size.width > maxWidth ? NSRect(x: box.minX + 18, y: box.midY - size.height / 2, width: maxWidth,
-                                                   height: size.height)
-            : NSRect(x: box.midX - size.width / 2 + (isRecording ? 4 : 0), y: box.midY - size.height / 2,
-                     width: size.width, height: size.height)
-        (text as NSString).draw(with: drawn, options: [.truncatesLastVisibleLine, .usesLineFragmentOrigin],
-                                attributes: attributes)
+        guard isRecording else {
+            // The keys on one small key at the end of the row; the whole field takes the click.
+            let width = min(box.width, max(30, ceil(size.width) + 18))
+            let key = NSRect(x: box.maxX - width, y: box.midY - 13, width: width, height: 26)
+            SettingsKeyChip.draw(ctx, in: key, dark: dark, edge: window?.firstResponder === self ? .accent : .settingsLine)
+            (text as NSString).draw(with: NSRect(x: key.minX + 9, y: key.midY - 1 - size.height / 2, width: width - 16, height: size.height),
+                                    options: [.truncatesLastVisibleLine, .usesLineFragmentOrigin], attributes: attributes)
+            return
+        }
+        let path = CGPath(roundedRect: box, cornerWidth: ScribbleFlat.cornerRadius, cornerHeight: ScribbleFlat.cornerRadius, transform: nil)
+        ScribbleFlat.fill(ctx, path, .settingsPaper, dark: dark)
+        ScribbleFlat.stroke(ctx, path, .ink, width: ScribbleFlat.line, dark: dark)
+        // The red text cursor: this field is listening.
+        ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+        ctx.fill(CGRect(x: box.minX + 9, y: box.midY - 8, width: 3, height: 16))
+        (text as NSString).draw(with: NSRect(x: box.minX + 18, y: box.midY - size.height / 2, width: box.width - 26, height: size.height),
+                                options: [.truncatesLastVisibleLine, .usesLineFragmentOrigin], attributes: attributes)
     }
 }
 
@@ -216,7 +216,7 @@ final class ShortcutRowView: KeyedItemView {
     let systemNote: NSTextField
     private let titleLabel: NSTextField
 
-    static let height: CGFloat = 36
+    static let height: CGFloat = 40
     /// Room for the focus line round the row.
     static let inset: CGFloat = 6
 
@@ -226,8 +226,9 @@ final class ShortcutRowView: KeyedItemView {
         resetButton = ScribbleNSButton.make("Reset", identifier: "aere.shortcutsEditor.reset.\(shortcut.id)", target: target,
                                             action: resetAction)
         resetButton.setAccessibilityLabel("Reset \(shortcut.title)")
+        resetButton.look = .flat
         titleLabel = ScribbleLabels.body(shortcut.title, size: 13, swatch: .ink, weight: .medium)
-        systemNote = ScribbleLabels.body("", size: 11, swatch: .inkSecondary)
+        systemNote = ScribbleLabels.body("", size: 12, swatch: .settingsInkSecondary)
         systemNote.lineBreakMode = .byWordWrapping
         systemNote.maximumNumberOfLines = 3
         systemNote.isHidden = true
@@ -258,13 +259,12 @@ final class ShortcutRowView: KeyedItemView {
 
     override func layout() {
         super.layout()
-        let resetWidth = resetButton.intrinsicContentSize.width
-        resetButton.frame = NSRect(x: bounds.width - Self.inset - resetWidth, y: (Self.height - 34) / 2, width: resetWidth, height: 34)
         let recorderWidth: CGFloat = 150
-        recorder.frame = NSRect(x: resetButton.frame.minX - 10 - recorderWidth, y: 3, width: recorderWidth,
-                                height: Self.height - 6)
+        recorder.frame = NSRect(x: bounds.width - Self.inset - recorderWidth, y: 4, width: recorderWidth, height: Self.height - 8)
+        let resetWidth = resetButton.intrinsicContentSize.width, resetHeight = ScribbleNSButton.flatHeight
+        resetButton.frame = NSRect(x: recorder.frame.minX - 8 - resetWidth, y: (Self.height - resetHeight) / 2, width: resetWidth, height: resetHeight)
         let height = titleLabel.fittingSize.height
-        titleLabel.frame = NSRect(x: Self.inset, y: (Self.height - height) / 2, width: max(0, recorder.frame.minX - 10 - Self.inset),
+        titleLabel.frame = NSRect(x: Self.inset, y: (Self.height - height) / 2, width: max(0, resetButton.frame.minX - 10 - Self.inset),
                                   height: height)
         if !systemNote.isHidden {
             let width = bounds.width - 2 * Self.inset
@@ -274,15 +274,16 @@ final class ShortcutRowView: KeyedItemView {
     }
 }
 
-/// A flipped container for the scrolling lists in Settings.
-final class SettingsListDocumentView: NSView {
-    override var isFlipped: Bool { true }
+extension ShortcutRowView: SettingsFindable {
+    var rowID: String { "aere.shortcutsEditor.recorder.\(shortcut.id)" }
+    var name: String { shortcut.title }
+    var searchText: String { "\(shortcut.title) \(recorder.displayText)" }
+    func showFound() { window?.makeFirstResponder(self) }
 }
 
 final class ShortcutsEditorView: ScribbleDrawnView, AereSettingsPage {
-    private let titleLabel = ScribbleLabels.title("Keyboard Shortcuts", size: 22)
     private let hintLabel = ScribbleLabels.body("Click a shortcut, then press the new keys. ⌫ removes it, Esc cancels.",
-                                                size: 12)
+                                                size: 12, swatch: .settingsInkSecondary)
     let banner = ScribbleBanner(identifier: "aere.shortcutsEditor.message")
     private(set) var swapButton: ScribbleNSButton!
     private(set) var keepButton: ScribbleNSButton!
@@ -307,6 +308,7 @@ final class ShortcutsEditorView: ScribbleDrawnView, AereSettingsPage {
                                            action: #selector(keepAction))
         resetAllButton = ScribbleNSButton.make("Reset All", identifier: "aere.shortcutsEditor.resetAll", target: self,
                                                action: #selector(resetAllAction))
+        for button in [swapButton!, keepButton!, resetAllButton!] { button.look = .flat }
         swapButton.isHidden = true
         keepButton.isHidden = true
         ScribbleLabels.identify(scrollView, "aere.shortcutsEditor.list", label: "Shortcuts")
@@ -317,7 +319,7 @@ final class ShortcutsEditorView: ScribbleDrawnView, AereSettingsPage {
         scrollView.documentView = document
 
         for section in BrowserShortcut.Section.allCases {
-            let label = ScribbleLabels.body(section.rawValue.uppercased(), size: 11, swatch: .inkSecondary, weight: .bold)
+            let label = SettingsText.heading(section.rawValue)
             sectionLabels.append((section, label))
             document.addSubview(label)
             for shortcut in BrowserShortcut.all where shortcut.section == section {
@@ -333,7 +335,7 @@ final class ShortcutsEditorView: ScribbleDrawnView, AereSettingsPage {
             }
         }
         keyed.update { rows }
-        [titleLabel, hintLabel, resetAllButton!, banner, swapButton!, keepButton!, scrollView].forEach(addSubview)
+        [hintLabel, resetAllButton!, banner, swapButton!, keepButton!, scrollView].forEach(addSubview)
         observers.append(NotificationCenter.default.addObserver(forName: ShortcutBindings.didChangeNotification, object: nil,
                                                                 queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
@@ -454,18 +456,14 @@ final class ShortcutsEditorView: ScribbleDrawnView, AereSettingsPage {
 
     override func layout() {
         super.layout()
-        let x: CGFloat = 28
-        let width = bounds.width - 2 * x
-        let titleSize = titleLabel.fittingSize
-        titleLabel.frame = NSRect(x: x, y: 20, width: titleSize.width + 2, height: titleSize.height)
+        let x = SettingsMetrics.inset, width = bounds.width - 2 * x, buttonHeight = ScribbleNSButton.flatHeight
         let resetAllWidth = resetAllButton.intrinsicContentSize.width
-        resetAllButton.frame = NSRect(x: bounds.width - x - resetAllWidth, y: titleLabel.frame.midY - 17,
-                                      width: resetAllWidth, height: 34)
-        var y = titleLabel.frame.maxY + 12
-        hintLabel.preferredMaxLayoutWidth = width
+        resetAllButton.frame = NSRect(x: bounds.width - x - resetAllWidth, y: 0, width: resetAllWidth, height: buttonHeight)
+        let hintWidth = width - resetAllWidth - 15
+        hintLabel.preferredMaxLayoutWidth = hintWidth
         let hintHeight = hintLabel.fittingSize.height
-        hintLabel.frame = NSRect(x: x, y: y, width: width, height: hintHeight)
-        y += hintHeight + 8
+        hintLabel.frame = NSRect(x: x + 3, y: max(0, (buttonHeight - hintHeight) / 2), width: hintWidth, height: hintHeight)
+        var y = max(buttonHeight, hintHeight) + 8
         if !banner.isHidden {
             let height = banner.height(forWidth: width)
             banner.frame = NSRect(x: x, y: y, width: width, height: height)
@@ -473,27 +471,32 @@ final class ShortcutsEditorView: ScribbleDrawnView, AereSettingsPage {
         }
         if !swapButton.isHidden {
             let swapWidth = swapButton.intrinsicContentSize.width
-            swapButton.frame = NSRect(x: x + 12, y: y, width: swapWidth, height: 34)
-            keepButton.frame = NSRect(x: swapButton.frame.maxX + 10, y: y, width: keepButton.intrinsicContentSize.width,
-                                      height: 34)
-            y += 34 + 6
+            swapButton.frame = NSRect(x: x + 3, y: y, width: swapWidth, height: buttonHeight)
+            keepButton.frame = NSRect(x: swapButton.frame.maxX + 8, y: y, width: keepButton.intrinsicContentSize.width, height: buttonHeight)
+            y += buttonHeight + 8
         }
-        scrollView.frame = NSRect(x: x - 6, y: y + 2, width: width + 12, height: max(60, bounds.height - y - 14))
+        scrollView.frame = NSRect(x: 0, y: y, width: bounds.width, height: max(60, bounds.height - y))
 
-        let rowWidth = scrollView.contentSize.width - 18
-        var rowY: CGFloat = 6
+        let inset = SettingsMetrics.rowInset, rowWidth = width - 2 * inset
+        var rowY: CGFloat = 4
+        var boxes: [SettingsListDocumentView.Box] = []
         for (section, label) in sectionLabels {
-            let height = label.fittingSize.height
-            label.frame = NSRect(x: 6, y: rowY + 8, width: rowWidth, height: height)
-            rowY += height + 12
+            let height = ceil(label.fittingSize.height)
+            label.frame = NSRect(x: x + 3, y: rowY, width: width - 6, height: height)
+            rowY += height + SettingsMetrics.headingGap
+            var box = SettingsListDocumentView.Box(frame: NSRect(x: x, y: rowY, width: width, height: 0))
             for row in rows where row.shortcut.section == section {
                 let height = row.height(forWidth: rowWidth)
-                row.frame = NSRect(x: 6 - ShortcutRowView.inset, y: rowY, width: rowWidth + 2 * ShortcutRowView.inset, height: height)
+                if rowY > box.frame.minY { box.lines.append(rowY) }
+                row.frame = NSRect(x: x + inset - ShortcutRowView.inset, y: rowY, width: rowWidth + 2 * ShortcutRowView.inset, height: height)
                 rowY += height
             }
-            rowY += 6
+            box.frame.size.height = rowY - box.frame.minY
+            boxes.append(box)
+            rowY += SettingsMetrics.groupGap
         }
-        document.frame = NSRect(x: 0, y: 0, width: scrollView.contentSize.width, height: rowY + 8)
+        document.boxes = boxes
+        document.frame = NSRect(x: 0, y: 0, width: scrollView.contentSize.width, height: rowY)
         if let target = scrollTarget, let row = row(for: target) {
             scrollTarget = nil
             row.scrollToVisible(row.bounds.insetBy(dx: 0, dy: -6))
@@ -505,17 +508,7 @@ final class ShortcutsEditorView: ScribbleDrawnView, AereSettingsPage {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        ScribbleTexture.fillPaper(ctx, rect: bounds, dark: dark, scale: window?.backingScaleFactor ?? 2)
-        ScribbleCardPainter.drawUnderline(ctx, under: titleLabel.frame, textWidth: titleLabel.fittingSize.width,
-                                          seed: AereTheme.seed(for: "shortcutsEditor.title"), dark: dark)
-        // A faint ink rule above the list.
-        let y = scrollView.frame.minY - 1
-        ctx.addPath(ScribblePen.curve(through: ScribblePen.linePoints(
-            from: CGPoint(x: scrollView.frame.minX + 6, y: y), to: CGPoint(x: scrollView.frame.maxX - 6, y: y),
-            seed: AereTheme.seed(for: "shortcutsEditor.rule"), wobble: 0.5)).cgPath)
-        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
-        ctx.setLineWidth(AereTheme.hairline)
-        ctx.strokePath()
+        ctx.setFillColor(AereTheme.Swatch.settingsPaper.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
+        ctx.fill(dirtyRect)
     }
 }

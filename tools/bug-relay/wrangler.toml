@@ -1,0 +1,38 @@
+# Aere bug relay: Cloudflare Worker that files bug reports from inside Aere as GitHub issues (README.md).
+name = "aere-bug-relay"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+# Where issues go. The App (or token) must be allowed to write issues there.
+GITHUB_REPO = "sskarz/aere-browser"
+# Secrets, set with `npx wrangler secret put <NAME>` (never in this file):
+#   GITHUB_APP_ID            the GitHub App's id (number on its settings page)
+#   GITHUB_APP_PRIVATE_KEY   its private key, converted to PKCS#8 (README)
+#   GITHUB_TOKEN             instead of the App: a fine-grained token with Issues: Read and write on GITHUB_REPO only
+
+# Per sender (by IP): 2 reports a minute.
+[[ratelimits]]
+name = "PER_SENDER"
+namespace_id = "31001"
+
+  [ratelimits.simple]
+  limit = 2
+  period = 60
+
+# Everyone together: 10 reports a minute.
+[[ratelimits]]
+name = "EVERYONE"
+namespace_id = "31002"
+
+  [ratelimits.simple]
+  limit = 10
+  period = 60
+
+# Hour and day caps (40 an hour, 200 a day, 20 repeat comments a day on one issue), kept in a KV namespace. This is the
+# live relay's namespace; a copy deployed to another Cloudflare account must make its own
+# (`npx wrangler kv namespace create COUNTS`) and put its id here.
+[[kv_namespaces]]
+binding = "COUNTS"
+id = "2cf8c91669a44ae088badd45f0d87b50"

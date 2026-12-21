@@ -18,13 +18,19 @@ About 6.4 s. Any click or key skips it straight to the setup guide.
   when Aere was opened for an app's sign-in (Sign-in Slip windows stay on top).
 - A forced `--show-onboarding` launch skips it unless `--first-ink` is also passed
   (`pt start --onboarding -- --first-ink` play-tests it; `--first-ink` ignores the once-only flag).
+- `--first-ink` / `--no-first-ink` count in the Dev build only; the shipped app ignores them.
 - Windows come from `CGWindowListCopyWindowInfo` bounds only: no Screen Recording permission, no window titles,
   no pixels. Every sketch is the same generic ink, never a window's real content.
 
 ## Code
 - `Features/Onboarding/FirstInk.swift`: timing (`FirstInkTimeline`), geometry (`FirstInkGeometry`), the overlay
   windows (`FirstInkController`, one borderless click-catching window per screen at screen-saver level) and the
-  painter.
+  drawing (`FirstInkStage`): Core Animation layers built once per screen (paper colour + one shared dot-grid tile,
+  a circle / rounded-rect mask, shape layers for the sketches trimmed with `strokeEnd`, shared checker tiles for
+  their shadows). Each frame only sets layer properties and the window server composites on the GPU, at up to
+  120 fps; the only CPU drawing is the mark while it draws itself (`FirstInkMarkArt`, a mark-sized bitmap).
+  Don't go back to drawing the screen in `draw(_:)`: redrawing every display each frame (tiled dots and 1.5 pt
+  checkers over the whole Retina screen) is what made the first version stutter.
 - `AereAppController.presentOnboarding` plays it, then orders the onboarding window in and calls
   `OnboardingWindowController.beginAfterFirstInk(skipped:)`, which moves the welcome scene to 2.3 s.
 - Unit tests: `Aere BrowserUnitTests/Design/FirstInkUnitTests.swift`.

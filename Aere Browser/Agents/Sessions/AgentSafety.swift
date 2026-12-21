@@ -307,11 +307,9 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
             AgentSessionManager.shared.takeOver(tab: tab.id)
             return
         }
-        let lent = lentKey(tab)
-        grants.add(origin: origin, level: .read, scope: .session, session: session, lentTab: lent,
-                   lentProfileID: lent == nil ? nil : tab.profile.id)
+        grants.add(origin: origin, level: .read, scope: .session, session: session)
         strictRefreshIfNeeded(session)
-        setLease(origin, session: session.id, lentTab: lent)
+        setLease(origin, session: session.id)
         writeAudit(session: session, tool: .navigate, origin: origin, action: "user typed \(AgentAuditText.cleanedURL(url))",
                    decision: "allowed", scope: .session, profileID: session.profileID)
     }

@@ -104,6 +104,7 @@ final class AgentInkwellButton: FlippedDrawnView {
 enum AgentInkwell {
     static let detailsID = "aere.agentPane.usage.details"
     static let contextCommandID = "aere.agentPane.usage.contextCommand"
+    static let updateAgentID = "aere.agentPane.usage.updateAgent"
 
     /// The agent reported something the ring and its menu can show.
     static func hasSomethingToShow(_ usage: AgentChatUsage) -> Bool {
@@ -217,7 +218,11 @@ enum AgentInkwell {
     }
 
     /// The Inkwell menu's rows. `details`: the advanced part is open. `offersContextCommand`: the agent lists `/context`.
-    static func items(_ usage: AgentChatUsage, agent: String, details: Bool, offersContextCommand: Bool, now: Date = Date()) -> [AgentPaneMenuItem] {
+    /// `tooOldForLimits`: the agent's version (or "" when unknown) is too old to report plan limits a newer one does
+    /// (Antigravity before 1.5.31): the menu says so and offers to update it instead of saying it reports none.
+    /// `updateNote`: an update started from here runs or ran ("Updating Antigravity…"): said instead of the offer.
+    static func items(_ usage: AgentChatUsage, agent: String, details: Bool, offersContextCommand: Bool, tooOldForLimits: String? = nil,
+                      updateNote: String? = nil, now: Date = Date()) -> [AgentPaneMenuItem] {
         var items: [AgentPaneMenuItem] = []
         if let used = usage.contextUsed, let size = usage.contextSize, let fraction = usage.contextFraction {
             items.append(.heading("Context"))
@@ -238,7 +243,15 @@ enum AgentInkwell {
             items.append(.heading("Spent"))
             items.append(.meter("aere.agentPane.usage.cost", "This chat", value: money(cost, currency: usage.costCurrency), fraction: nil, tone: .ink))
         }
-        if !usage.hasLimits {
+        if !usage.hasLimits, let old = tooOldForLimits {
+            let which = old.isEmpty ? "This version of \(agent)" : "\(agent) \(old)"
+            items.append(.note("\(which) doesn't report plan limits. A newer one does."))
+            if let updateNote {
+                items.append(.note(updateNote))
+            } else {
+                items.append(AgentPaneMenuItem(kind: .action, id: updateAgentID, title: "Update \(agent)", detail: "Gets its newest version"))
+            }
+        } else if !usage.hasLimits {
             items.append(.note("\(agent) doesn't report plan limits, so none are shown."))
         }
         let hasDetails = usage.lastTurn != nil || usage.chatTotal != nil || (usage.cost != nil && usage.isSubscription == true)

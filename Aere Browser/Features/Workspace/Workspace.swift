@@ -343,10 +343,10 @@ final class Workspace {
     let engine: TabEngine
     let isIncognito: Bool
     /// Idle time before the idle sweep puts a background tab to sleep (0 = never). The launch's value until the app
-    /// applies Settings ▸ Browsing ▸ "Put unused tabs to sleep" (`setHibernationThreshold`, `TabSleepSetting.swift`).
+    /// applies Settings ▸ Tabs & Spaces ▸ "Put unused tabs to sleep" (`setHibernationThreshold`, `TabSleepSetting.swift`).
     private(set) var hibernationThreshold: TimeInterval
     /// Idle time before a Today item is archived (0 = never). The launch's value (12 h, `--archive-threshold-seconds`)
-    /// until the app applies Settings ▸ Browsing ▸ "Archive Today tabs after" (`setArchiveClock`).
+    /// until the app applies Settings ▸ Tabs & Spaces ▸ "Archive Today tabs after" (`setArchiveClock`).
     private(set) var archiveThreshold: TimeInterval
     /// (2026-12-13) When the archive time was last shortened: items last used before it count from it instead (no mass
     /// archive when the time is shortened; `TodayArchiveSetting.swift`).
@@ -401,7 +401,21 @@ final class Workspace {
     /// (M16b) Tidy Tabs puts folders into the item table and takes them out (apply, rollback, undo).
     func tidySetItem(_ id: UUID, _ item: SidebarItem?) { items[id] = item }
     /// Per-origin site settings (zoom, permissions), keyed by `SiteKey`.
-    private var siteSettings: [SiteKey: SiteSettingsRecord] = [:]
+    private var siteSettings: [SiteKey: SiteSettingsRecord] = [:] {
+        didSet { notificationsAllowedProfiles = nil }
+    }
+    /// (Perf, n8) The profiles with at least one site allowed to send notifications, worked out on first use after any
+    /// change to `siteSettings` (nil: not known). Lets `awakeReason` skip parsing every tab's origin when none is.
+    private var notificationsAllowedProfiles: Set<UUID>?
+
+    /// True when some site of the profile is allowed to send notifications.
+    private func hasNotificationsAllowedSite(profileID: UUID) -> Bool {
+        if let known = notificationsAllowedProfiles { return known.contains(profileID) }
+        var profiles = Set<UUID>()
+        for record in siteSettings.values where record.permissions[.notifications] == true { profiles.insert(record.profileID) }
+        notificationsAllowedProfiles = profiles
+        return profiles.contains(profileID)
+    }
     /// Data stores deleted this session (with the error, if WebKit refused).
     private(set) var removedDataStores: [(id: UUID, error: Error?)] = []
     /// (M6) Air Traffic Control rules for links from other apps.
@@ -946,7 +960,7 @@ final class Workspace {
         siteSettings[SiteKey(profileID: profileID, origin: origin)] ?? SiteSettingsRecord(profileID: profileID, origin: origin)
     }
 
-    /// Every origin of the profile with a zoom, a permission answer or ad blocking off (Settings ▸ Websites).
+    /// Every origin of the profile with a zoom, a permission answer or ad blocking off (Settings ▸ Websites & Extensions ▸ All websites).
     func allSiteSettings(profileID: UUID) -> [SiteSettingsRecord] { siteSettings.values.filter { $0.profileID == profileID } }
 
     /// Undo of a removed notifications answer: it keeps the day it was given.
@@ -2741,7 +2755,7 @@ final class Workspace {
         hibernationTimer = schedule(every: interval) { $0.hibernationSweep() }
     }
 
-    /// (Dog-ear) Settings ▸ Browsing ▸ "Put unused tabs to sleep" changed the idle time (0 = never). Applies from the
+    /// (Dog-ear) Settings ▸ Tabs & Spaces ▸ "Put unused tabs to sleep" changed the idle time (0 = never). Applies from the
     /// next sweep; a tab's idle clock is its last use, so a shorter time can put several old tabs to sleep at once
     /// (each still asked whether it is busy).
     func setHibernationThreshold(_ threshold: TimeInterval) {
@@ -2801,9 +2815,17 @@ final class Workspace {
         if state.media?.isInPictureInPicture == true || (tab as? WebKitTab)?.isHostedInMiniplayer == true { return .pictureInPicture }
         if Self.playsSound(state) { return .playback }
         if state.isLoading, now.timeIntervalSince(item.lastActiveAt) < loadingGrace { return .loading }
-        if let origin = PasswordPolicy.origin(of: state.url), !tab.profile.isIncognito,
-           permissionDecision(.notifications, origin: origin, profileID: tab.profile.id) == true { return .notifications }
+        if allowsNotifications(tab) { return .notifications }
         return nil
+    }
+
+    /// (Dog-ear) The tab's site may send notifications (not in a private profile), so it stays awake for good and the
+    /// background-tab budget doesn't count it, whatever other reason `awakeReason` gives first (a load, sound…).
+    func allowsNotifications(_ tab: BrowserTabHandle) -> Bool {
+        // (Perf, n8) Most people allow no site to notify: skip the origin parse then.
+        guard !tab.profile.isIncognito, hasNotificationsAllowedSite(profileID: tab.profile.id),
+              let origin = PasswordPolicy.origin(of: tab.state.url) else { return false }
+        return permissionDecision(.notifications, origin: origin, profileID: tab.profile.id) == true
     }
 
     /// (Dog-ear) Playback that keeps a hidden tab awake: anything WebKit hears (`_isPlayingAudio`, every frame), and any
@@ -2937,7 +2959,7 @@ final class Workspace {
         }
     }
 
-    /// (2026-12-13) Settings ▸ Browsing ▸ "Archive Today tabs after": the threshold (0 = never) and the moment it was
+    /// (2026-12-13) Settings ▸ Tabs & Spaces ▸ "Archive Today tabs after": the threshold (0 = never) and the moment it was
     /// last shortened. Applies from the next sweep. Never for a private workspace (it never archives).
     func setArchiveClock(threshold: TimeInterval, clockStart: Date?) {
         guard !isIncognito, threshold.isFinite, threshold >= 0 else { return }

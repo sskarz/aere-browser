@@ -393,4 +393,62 @@ extension AgentPaneUnitTests {
         let items = AgentInkwell.items(usage, agent: "Antigravity", details: false, offersContextCommand: false)
         XCTAssertTrue(items.contains { $0.title == "Gemini Models" })
     }
+    /// (2026-12-19) Antigravity before 1.5.31 has no `/usage`: the menu says so and offers its own updater instead of
+    /// "doesn't report plan limits"; versions compare as numbers.
+    func testInkwellTooOldAntigravityOffersAnUpdate() {
+        XCTAssertEqual(AgentAntigravityRuntime.isOlder("1.5.29", than: "1.5.31"), true)
+        XCTAssertEqual(AgentAntigravityRuntime.isOlder("1.5.31", than: "1.5.31"), false)
+        XCTAssertEqual(AgentAntigravityRuntime.isOlder("1.6.0", than: "1.5.31"), false)
+        XCTAssertEqual(AgentAntigravityRuntime.isOlder("1.10.0", than: "1.9.9"), false)
+        XCTAssertEqual(AgentAntigravityRuntime.isOlder("2", than: "1.5.31"), false)
+        XCTAssertNil(AgentAntigravityRuntime.isOlder(nil, than: "1.5.31"))
+        XCTAssertNil(AgentAntigravityRuntime.isOlder("beta", than: "1.5.31"))
+        XCTAssertEqual(AgentAntigravityRuntime.isOlder(AgentAntigravityRuntime.version, than: AgentAntigravityRuntime.usageVersion), false,
+                       "Aere's own copy must be new enough to report plan limits")
+        let old = AgentInkwell.items(AgentChatUsage(), agent: "Antigravity", details: false, offersContextCommand: false, tooOldForLimits: "1.5.29")
+        XCTAssertTrue(old.contains { $0.title == "Antigravity 1.5.29 doesn't report plan limits. A newer one does." })
+        XCTAssertTrue(old.contains { $0.id == AgentInkwell.updateAgentID && $0.title == "Update Antigravity" })
+        XCTAssertFalse(old.contains { $0.title.contains("so none are shown") })
+        // While (and after) an update runs, the menu says so instead of offering it again.
+        let updating = AgentInkwell.items(AgentChatUsage(), agent: "Antigravity", details: false, offersContextCommand: false,
+                                          tooOldForLimits: "1.5.29", updateNote: "Updating Antigravity…")
+        XCTAssertTrue(updating.contains { $0.title == "Updating Antigravity…" })
+        XCTAssertFalse(updating.contains { $0.id == AgentInkwell.updateAgentID })
+        let unknown = AgentInkwell.items(AgentChatUsage(), agent: "Antigravity", details: false, offersContextCommand: false, tooOldForLimits: "")
+        XCTAssertTrue(unknown.contains { $0.title.hasPrefix("This version of Antigravity") })
+        let current = AgentInkwell.items(AgentChatUsage(), agent: "Antigravity", details: false, offersContextCommand: false)
+        XCTAssertFalse(current.contains { $0.id == AgentInkwell.updateAgentID })
+        XCTAssertTrue(current.contains { $0.title == "Antigravity doesn't report plan limits, so none are shown." })
+    }
+    /// (2026-12-19) Every agent updates with its own updater (the person's copy), and says how it went in one line.
+    func testAgentUpdaterRunsEachHarnessOwnUpdater() async throws {
+        XCTAssertEqual(AgentUpdater.ownCommand(.claude), ["update"])
+        XCTAssertEqual(AgentUpdater.ownCommand(.codex), ["update"])
+        XCTAssertEqual(AgentUpdater.ownCommand(.antigravity), ["update"])
+        XCTAssertEqual(AgentUpdater.ownCommand(.copilot), ["update"])
+        XCTAssertEqual(AgentUpdater.ownCommand(.opencode), ["upgrade"])
+        XCTAssertEqual(AgentUpdater.lastLine("Checking…\n\u{1B}[32mClaude Code is up to date (2.1.345)\u{1B}[0m\n\n"),
+                       "Claude Code is up to date (2.1.345)")
+        XCTAssertNil(AgentUpdater.lastLine("\n  \n"))
+        XCTAssertEqual(AgentUpdater.lastLine("┌  Upgrade\n│  Using method: curl\n└  Done\n"), "Done")
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("aere-update-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let good = folder.appendingPathComponent("agy")
+        try "#!/bin/sh\n[ \"$1\" = update ] || exit 9\necho Downloading\necho 'Update successful!'\n".write(to: good, atomically: true, encoding: .utf8)
+        let bad = folder.appendingPathComponent("opencode")
+        try "#!/bin/sh\necho 'Install anyways?' >&2\nexit 1\n".write(to: bad, atomically: true, encoding: .utf8)
+        for file in [good, bad] { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path) }
+        let env = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory()]
+        let said = try await AgentUpdater.update(.antigravity, name: "Antigravity",
+                                                 program: AgentToolsProgram(executable: good, environment: env), loginPath: nil)
+        XCTAssertEqual(said, "Update successful!")
+        do {
+            _ = try await AgentUpdater.update(.opencode, name: "OpenCode", program: AgentToolsProgram(executable: bad, environment: env), loginPath: nil)
+            XCTFail("a failing updater must throw")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "OpenCode's updater stopped: Install anyways?")
+        }
+    }
 }

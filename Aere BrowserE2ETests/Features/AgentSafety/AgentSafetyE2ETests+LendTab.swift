@@ -10,8 +10,19 @@ import XCTest
 extension AgentSafetyE2ETests {
     // MARK: Helpers
 
-    /// A tab of the person's own, on A's `/safety/home`, in the first window.
+    /// (SEC-H2) Lending needs "Let agents use my signed-in sessions" (a lent tab runs on the person's signed-in data):
+    /// turned on (with its consent) for the test, off again at teardown. Sessions opened before keep the Agent profile.
+    func allowLending() {
+        guard !AereSettings.shared.agentsMayUseSignedInSessions else { return }
+        AereSettings.shared.setAgentsUseSignedInSessions(false)
+        AereSettings.shared.setAgentsUseSignedInSessions(true, consentAt: Date())
+        addTeardownBlock { @MainActor in AereSettings.shared.setAgentsUseSignedInSessions(false) }
+    }
+
+    /// A tab of the person's own, on A's `/safety/home`, in the first window. Lending is allowed from here on
+    /// (`allowLending`).
     func personsTab(_ path: String = "/safety/home") async throws -> WebKitTab {
+        allowLending()
         let opened = try await openTabAndWait(urlA(path))
         let tab = try XCTUnwrap(opened as? WebKitTab)
         XCTAssertNil(tab.state.agentControl, "the person's own tab")
@@ -605,10 +616,22 @@ extension AgentSafetyE2ETests {
         XCTAssertFalse(none.isEnabled)
         XCTAssertEqual(menu.item(withIdentifier: "aere.menu.lendTab")?.title, "Let an Agent Use This Tab")
         XCTAssertNil(menu.item(withIdentifier: "aere.menu.takeTabBack"))
+        XCTAssertNil(menu.item(withIdentifier: "aere.menu.lendTab.signedInOff"))
 
+        // (SEC-H2) "Let agents use my signed-in sessions" off: the submenu only says why, no session to choose. The
+        // sessions are opened with it off, so they keep the Agent profile (their own tabs in the agent window).
+        AereSettings.shared.setAgentsUseSignedInSessions(false)
         let first = try await openAgentSession()
         let second = try await openAgentSession()
         menu = try XCTUnwrap(browser.menu(for: target))
+        let off = try XCTUnwrap(menu.item(withIdentifier: "aere.menu.lendTab.signedInOff"))
+        XCTAssertFalse(off.isEnabled)
+        XCTAssertNil(menu.item(withIdentifier: "aere.menu.lendTab.1"), "no session offered while the switch is off")
+        XCTAssertNil(menu.item(withIdentifier: "aere.menu.lendTab.none"))
+        AereSettings.shared.setAgentsUseSignedInSessions(true, consentAt: Date())
+
+        menu = try XCTUnwrap(browser.menu(for: target))
+        XCTAssertNil(menu.item(withIdentifier: "aere.menu.lendTab.signedInOff"))
         XCTAssertNil(menu.item(withIdentifier: "aere.menu.lendTab.none"))
         XCTAssertEqual(menu.item(withIdentifier: "aere.menu.lendTab.1")?.title, "Test Agent")
         XCTAssertEqual(menu.item(withIdentifier: "aere.menu.lendTab.2")?.title, "Test Agent · 2")

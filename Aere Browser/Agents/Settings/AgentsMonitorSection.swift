@@ -26,49 +26,25 @@ extension AereSettings {
     }
 }
 
-final class AgentsMonitorSection: AgentsSectionView {
+final class AgentsMonitorSection: AgentsRowsSection {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     private(set) var toggle: ScribbleToggle!
-    let toggleLabel = ScribbleLabels.body("Show a floating monitor while an agent works", size: 13, swatch: .ink,
-                                          weight: .medium)
-    let noteLabel = ScribbleLabels.body("Pause, stop or take over at any time.",
-                                        size: 12, swatch: .inkSecondary)
+    let noteLabel = SettingsText.note("Pause, stop or take over at any time.")
 
     init() {
         super.init(title: "Watch agents work", identifier: "aere.settings.agents.monitor")
         toggle = ScribbleToggle(identifier: "aere.settings.agents.showMonitor",
                                 label: "Show a floating monitor while an agent works",
                                 target: self, action: #selector(toggled))
-        AgentsLayout.wrap(noteLabel)
-        AgentsLayout.wrap(toggleLabel)
+        toggle.look = .onOff
         ScribbleLabels.identify(noteLabel, "aere.settings.agents.monitorNote")
-        [toggle!, toggleLabel, noteLabel].forEach(addSubview)
+        setRows([SettingsRowView(rowID: "aere.settings.agents.showMonitor", label: "Show a floating monitor while an agent works",
+                                 notes: [noteLabel], controls: [toggle], tutorial: .agentMonitor)])
         refresh()
     }
 
     override func refresh() { toggle.isOn = AereSettings.shared.agentsShowMonitor }
 
     @objc private func toggled() { AereSettings.shared.setAgentsShowMonitor(toggle.isOn) }
-
-    override func height(forWidth width: CGFloat) -> CGFloat { plan(width: width, apply: false) }
-
-    override func layout() {
-        super.layout()
-        _ = plan(width: bounds.width, apply: true)
-    }
-
-    private func plan(width: CGFloat, apply: Bool) -> CGFloat {
-        var y = headerBlock(width: width, apply: apply)
-        let labelWidth = width - 28
-        let labelHeight = max(AgentsLayout.height(of: toggleLabel, width: labelWidth), 18)
-        if apply {
-            toggle.frame = NSRect(x: -3, y: y, width: 24, height: 24)
-            toggleLabel.frame = NSRect(x: 28, y: y + (24 - labelHeight) / 2, width: labelWidth, height: labelHeight)
-        }
-        y += 24 + 4
-        let noteHeight = AgentsLayout.height(of: noteLabel, width: labelWidth)
-        if apply { noteLabel.frame = NSRect(x: 28, y: y, width: labelWidth, height: noteHeight) }
-        return y + noteHeight
-    }
 }

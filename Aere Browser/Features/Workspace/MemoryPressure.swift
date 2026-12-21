@@ -47,10 +47,13 @@ protocol MemoryPressureSource: AnyObject {
 final class SystemMemoryPressureSource: MemoryPressureSource {
     private var source: DispatchSourceMemoryPressure?
 
-    var currentLevel: MemoryPressureLevel {
+    var currentLevel: MemoryPressureLevel { Self.kernelLevel ?? .normal }
+
+    /// The kernel's level now, nil when it can't be read.
+    static var kernelLevel: MemoryPressureLevel? {
         var value: Int32 = 0
         var size = MemoryLayout<Int32>.size
-        guard sysctlbyname("kern.memorystatus_vm_pressure_level", &value, &size, nil, 0) == 0 else { return .normal }
+        guard sysctlbyname("kern.memorystatus_vm_pressure_level", &value, &size, nil, 0) == 0 else { return nil }
         switch value {
         case 4: return .critical
         case 2: return .warning
