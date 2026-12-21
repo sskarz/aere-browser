@@ -95,6 +95,7 @@ final class WebViewHostContainerView: NSView {
         if let tab, tab === primaryPane.hostedTab, !isShowingSplit, hostedEasel == nil { return }
         // (#484) The page that is leaving stays in a ghost view under the incoming one while it fades in.
         finishTabBlend()
+        landSplitCollapse()
         // (#660) A Space switch whose target page was already shown sliding in has nothing left to fade.
         let outgoing = suppressNextTabBlend ? nil : outgoingPageForBlend(to: tab)
         removeEasel()
@@ -106,6 +107,7 @@ final class WebViewHostContainerView: NSView {
     /// (M6) Shows an Easel canvas full-card (the selected tab's web view is detached, like a tab switch).
     func show(easel view: NSView) {
         finishTabBlend()
+        landSplitCollapse()
         // (2026-12-17) A slide to an empty Space has the start page lent out: a refresh meanwhile must not take it back
         // under the Sketchbook (the incoming side would turn to the bare face until landing).
         let startPageLent = hasSpacePush && spacePreviewBorrowed != nil && spacePreviewBorrowed === primaryPane.placeholder
@@ -123,7 +125,12 @@ final class WebViewHostContainerView: NSView {
     }
 
     private func showPrimary(_ tab: BrowserTabHandle?) {
+        // (Ink spring) The split closes around `tab`: its page grows from its pane, the others make room.
+        var collapse: (page: SplitSpringMath.Pose, ghosts: [SplitGhostView])?
         if isShowingSplit {
+            if let tab, splitChangesMove, let plan = ToastMotion.plan(for: splitView), !plan.reduced {
+                collapse = splitView.beginCollapse(to: tab)
+            }
             // Release the panes first so the selected tab's web view is free to move into the primary pane.
             splitView.clear()
             splitView.isHidden = true
@@ -131,11 +138,52 @@ final class WebViewHostContainerView: NSView {
             isShowingSplit = false
         }
         primaryPane.show(tab: tab)
+        if let collapse { springToPrimary(from: collapse.page, ghosts: collapse.ghosts) }
+    }
+
+    // MARK: Split View motion (Ink spring, SplitSpring.swift)
+
+    /// The split that was closing around the page in the card, until the page fills it.
+    private(set) var splitCollapse: SplitSpringRun?
+
+    /// Whether a Split View change may glide now: not while the card or a Space is moving, nor when a Space switch lands.
+    private var splitChangesMove: Bool { !isTransitioning && !hasSpacePush && !suppressNextTabBlend && hostedEasel == nil }
+
+    private func springToPrimary(from pose: SplitSpringMath.Pose, ghosts: [SplitGhostView]) {
+        primaryPane.layoutSubtreeIfNeeded()
+        for ghost in ghosts { clipView.addSubview(ghost, positioned: .below, relativeTo: primaryPane) }
+        primaryPane.wantsLayer = true
+        primaryPane.clipsToBounds = true
+        let size = primaryPane.frame.size
+        let run = SplitSpringRun(movers: [.init(view: primaryPane, path: .init(from: pose, to: primaryPane.frame), heldSize: size,
+                                                restSize: size, isOnTop: true)],
+                                 ghosts: ghosts, card: clipView.bounds,
+                                 onFinish: { [weak self] in
+                                     self?.splitCollapse = nil
+                                     self?.primaryPane.clipsToBounds = false
+                                 })
+        splitCollapse = run
+        run.start()
+    }
+
+    private func landSplitCollapse() { splitCollapse?.finish() }
+
+    /// Every Split View change on its way is where it goes (the card is about to move, or to show something else).
+    private func landSplitMotion() {
+        landSplitCollapse()
+        splitView.landSpring()
     }
 
     /// Shows a Split View: `layout.tabs` side by side, `layout.focusedIndex` marked as the focused pane.
     func showSplit(_ layout: SplitContainerView.Layout) {
         finishTabBlend()
+        // (Ink spring) The page that fills the card is one of the panes: the split opens around it.
+        let moves = splitChangesMove
+        var opening: SplitContainerView.Opening?
+        if moves, !isShowingSplit, let tab = primaryPane.hostedTab, layout.tabs.contains(where: { $0 === tab }) {
+            opening = .init(tab: tab, pose: splitCollapse?.pose(of: primaryPane) ?? .init(clipView.bounds))
+        }
+        landSplitCollapse()
         removeEasel()
         if !isShowingSplit {
             primaryPane.detachAll()
@@ -143,7 +191,7 @@ final class WebViewHostContainerView: NSView {
             splitView.isHidden = false
             isShowingSplit = true
         }
-        splitView.apply(layout)
+        splitView.apply(layout, opening: opening, animated: moves)
         if isTransitioning { paintBackdrop() }
     }
 
@@ -175,6 +223,7 @@ final class WebViewHostContainerView: NSView {
             // The page panes always fill the card, also on every frame of a sidebar collapse: the page's moving edge
             // is the card's moving edge (page-edge-collapse.md).
             let content = clipView.bounds
+            if primaryPane.frame.size != content.size { landSplitCollapse() }
             let pushed = content.offsetBy(dx: spaceOutgoingOffset, dy: 0)
             setContentFrame(primaryPane, pushed)
             setContentFrame(splitView, pushed)
@@ -235,6 +284,7 @@ final class WebViewHostContainerView: NSView {
                         borrowing restView: NSView? = nil, split: SplitContainerView.Layout? = nil) -> Bool {
         endSpacePreview()
         finishTabBlend()
+        landSplitMotion()
         hasSpacePush = true
         spacePushesBegun += 1
         spacePreviewDirection = direction == 0 ? 1 : direction
@@ -588,6 +638,7 @@ final class WebViewHostContainerView: NSView {
     /// view.
     func beginTransition() {
         finishTabBlend()
+        landSplitMotion()
         isTransitioning = true
         // (#466, #635) The card's edge artwork is not redrawn on every frame of the movement: its strips keep their
         // pictures (corners at their drawn size, only the straight middles stretch) and are drawn once at the end.

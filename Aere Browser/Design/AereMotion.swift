@@ -105,7 +105,7 @@ enum AereMotion {
             ("historySwipeBadgeOut", historySwipeBadgeOut), ("historySwipeCancel", historySwipeCancel),
         ]
         /// No transition is longer than this. (Showpieces outside `all` are the exceptions: the Library drawer, the toasts,
-        /// and Group Tabs' glide into its folders, `TidyThreads.rows`; none of them makes anything wait.)
+        /// Group Tabs' glide into its folders, `TidyThreads.rows`, and Split View's `SplitSpring`; none makes anything wait.)
         static let cap: TimeInterval = 0.25
 
         /// (2026-12-14, Library drawer) The drawer's choreography, as the owner approved it in the mockup ("Page lift +
@@ -277,6 +277,49 @@ enum AereMotion {
             static let slash: TimeInterval = 0.14
             static let nopeAt: TimeInterval = 0.55
             static let nope: TimeInterval = 0.5
+        }
+
+        /// (2026-12-21, Ink spring, SplitSpring.swift, docs/features/split-spring.md) Split View changes, as the owner picked
+        /// them from the mockups: pages go about 5 % past their mark and settle in half a second, and the ink line between
+        /// them bends as it lands. Outside `all`/`cap` like the toasts; nothing waits for it (frames are final at once).
+        nonisolated enum SplitSpring {
+            // Pages: every edge is this spring (damping ratio, natural frequency in rad/s).
+            static let damping = 0.70
+            static let omega = 20.0
+            /// How long the pages' spring runs (within half a point of rest by then).
+            static let settle: TimeInterval = 0.55
+            static let sampleRate = 120.0
+            /// A 1 → 2 pane change: the pane's header comes in over the page.
+            static let header: TimeInterval = 0.16
+            /// A tab that takes a pane's place, and every new pane under Reduce Motion, fades in.
+            static let fade: TimeInterval = 0.1
+            // The line between the panes: draws itself, then its grip pops; its middle lags behind its ends and rings.
+            static let line: TimeInterval = 0.95
+            static let ink: TimeInterval = 0.22
+            /// The line waits for a new layout to take shape before it draws itself.
+            static let inkWait: TimeInterval = 0.12
+            static let gripDelay: TimeInterval = 0.12
+            static let gripDamping = 0.42
+            static let gripOmega = 30.0
+            static let bowDamping = 0.2
+            static let bowOmega = 34.0
+            /// How much of a change of speed goes into the line, and the limits that keep it a line.
+            static let bowKick = 0.13
+            static let bowSpeedLimit = 2600.0
+            static let bowKickLimit = 420.0
+            static let bowMaximum = 11.0
+            static let bowRate = 60.0
+            // A divider dragged past its limit gives a little, and springs back when let go.
+            static let rubberMaximum: CGFloat = 44
+            static let rubberGive: CGFloat = 0.5
+            /// Longer than anyone holds a divider (the hold ends with the drag).
+            static let holdLength: TimeInterval = 3600
+            // The drop zone under a dragged tab.
+            static let zoneFrom: CGFloat = 0.94
+            static let zoneDamping = 0.7
+            static let zoneOmega = 30.0
+            static let zoneSettle: TimeInterval = 0.32
+            static let zoneIn: TimeInterval = 0.07
         }
     }
 

@@ -137,9 +137,38 @@ final class SplitDropZoneView: ScribbleDrawnView {
     /// Shows `target`'s zone (nil clears it).
     func show(_ target: SplitDropTarget?) {
         guard target != self.target else { return }
+        let old = self.target
         self.target = target
         setAccessibilityValue(target?.description ?? "")
         needsDisplay = true
+        glide(from: old)
+    }
+
+    /// (Ink spring) The zone pops up a little smaller, and springs from one place to the next. The whole picture moves: it
+    /// is drawn once at its new place.
+    private func glide(from old: SplitDropTarget?) {
+        guard let layer else { return }
+        typealias T = AereMotion.Timing.SplitSpring
+        let key = "aere.split.zone", fade = "aere.split.zoneFade"
+        guard let zone = target.map({ convert($0.zone, from: superview) }), zone.width > 0, zone.height > 0,
+              let plan = ToastMotion.plan(for: self), !plan.reduced else {
+            layer.removeAnimation(forKey: key)
+            layer.removeAnimation(forKey: fade)
+            return
+        }
+        let from: CGRect
+        if let old { from = convert(old.zone, from: superview) } else {
+            from = zone.insetBy(dx: zone.width * (1 - T.zoneFrom) / 2, dy: zone.height * (1 - T.zoneFrom) / 2)
+            ToastMotion.add(ToastMotion.basic("opacity", from: 0, to: 1, duration: T.zoneIn), to: layer, key: fade)
+        }
+        // From the place it has on screen, also in the middle of another glide.
+        let shown = old == nil ? CATransform3DIdentity : (layer.presentation()?.transform ?? CATransform3DIdentity)
+        let sx = from.width / zone.width, sy = from.height / zone.height
+        let start = CATransform3DConcat(CATransform3D(m11: sx, m12: 0, m13: 0, m14: 0, m21: 0, m22: sy, m23: 0, m24: 0,
+                                                      m31: 0, m32: 0, m33: 1, m34: 0, m41: from.minX - zone.minX * sx,
+                                                      m42: from.minY - zone.minY * sy, m43: 0, m44: 1), shown)
+        ToastMotion.add(ToastMotion.spring("transform", from: NSValue(caTransform3D: start), to: AereMotion.identityTransform,
+                                           zeta: T.zoneDamping, omega: T.zoneOmega, duration: T.zoneSettle), to: layer, key: key)
     }
 
     // MARK: NSDraggingDestination (the app)
