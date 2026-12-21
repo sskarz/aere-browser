@@ -67,6 +67,7 @@ final class SplitViewE2ETests: AereE2ETestCase {
     func testSplitChangesSpring() async throws {
         try await freshScenario("SplitSpring.openLayoutSwapAndCloseGlide", first: true) { try await self.splitSpring_openLayoutSwapAndCloseGlide() }
         try await freshScenario("SplitSpring.interruptionsLeaveNothingBehind") { try await self.splitSpring_interruptionsLeaveNothingBehind() }
+        try await freshScenario("SplitSpring.landsByItself") { try await self.splitSpring_landsByItself() }
         try await freshScenario("SplitSpring.dividerGivesPastItsLimitAndSpringsBack") { try await self.splitSpring_dividerGivesPastItsLimitAndSpringsBack() }
         try await freshScenario("SplitSpring.reduceMotionOnlyFades") { try await self.splitSpring_reduceMotionOnlyFades() }
     }

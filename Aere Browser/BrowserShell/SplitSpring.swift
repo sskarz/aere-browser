@@ -96,6 +96,18 @@ nonisolated enum SplitSpringMath {
             if abs(maxY.to - card.maxY) < 0.5, maxY.from >= maxY.to { y1 = max(y1, card.maxY) }
             return CGRect(x: x0, y: y0, width: max(0, x1 - x0), height: max(0, y1 - y0))
         }
+
+        /// Where the pane is for a change that takes over at `t`: an edge that `shown` keeps on the card's is there, at rest
+        /// (the spring under it is a few points inside, and would show paper from there).
+        func handOver(at t: TimeInterval, in card: CGRect) -> Pose {
+            var pose = pose(at: t)
+            let shown = shown(at: t, in: card)
+            if shown.minX < pose.minX { (pose.minX, pose.speed[0]) = (shown.minX, 0) }
+            if shown.minY < pose.minY { (pose.minY, pose.speed[1]) = (shown.minY, 0) }
+            if shown.maxX > pose.maxX { (pose.maxX, pose.speed[2]) = (shown.maxX, 0) }
+            if shown.maxY > pose.maxY { (pose.maxY, pose.speed[3]) = (shown.maxY, 0) }
+            return pose
+        }
     }
 
     /// The first moment `reached` is true (its last sample's time when it never is).
@@ -170,8 +182,10 @@ nonisolated struct SplitArrangement {
     func offstage(_ index: Int, card: CGRect, gap: CGFloat, other: (Int) -> CGRect?) -> CGRect {
         let rect = rects[index]
         if along == .grid {
-            if index > 1 { return rect.offsetBy(dx: 0, dy: card.maxY + gap - rect.minY) }
-            return index == 0 ? rect.offsetBy(dx: card.minX - gap - rect.maxX, dy: 0)
+            // The third pane alone in the second row comes from below. With a fourth, each comes from its own side: the third
+            // gives up its right half as the fourth comes in, so no card shows between them.
+            if index == 2, rects.count == 3 { return rect.offsetBy(dx: 0, dy: card.maxY + gap - rect.minY) }
+            return index % 2 == 0 ? rect.offsetBy(dx: card.minX - gap - rect.maxX, dy: 0)
                 : rect.offsetBy(dx: card.maxX + gap - rect.minX, dy: 0)
         }
         let vertical = along == .y
@@ -219,6 +233,8 @@ final class SplitSpringRun: AereMotion.Choreography {
         let divider: SplitDividerView
         /// Its leading edge along its axis at a moment.
         let position: (TimeInterval) -> CGFloat
+        /// How far it reaches across at a moment (nil: as far as its frame).
+        var length: ((TimeInterval) -> CGFloat)?
         /// It wasn't there before: its line draws itself, from this many seconds in.
         var inksFrom: TimeInterval?
         var bow: (offset: CGFloat, speed: CGFloat) = (0, 0)
@@ -274,7 +290,7 @@ final class SplitSpringRun: AereMotion.Choreography {
     /// Where `view` is right now (nil: this run doesn't move it, or it is over).
     func pose(of view: NSView) -> SplitSpringMath.Pose? {
         guard !isFinished, let mover = movers.first(where: { $0.view === view }) else { return nil }
-        return mover.path.pose(at: elapsed)
+        return mover.path.handOver(at: elapsed, in: card)
     }
 
     /// How bent a divider's line is right now.
@@ -300,7 +316,9 @@ final class SplitSpringRun: AereMotion.Choreography {
             if let web = Self.webView(in: mover.view),
                mover.restSize.width > before.width + 1 || mover.restSize.height > before.height + 1 {
                 // What WebKit hasn't painted at the new size yet shows the page's own colour.
-                web.beginBackdrop()
+                // (While it loads it has none: WebKit's default is dark grey, so the card's face, as in a Space push.)
+                let dark = AereTheme.Swatch.isDark(mover.view.effectiveAppearance)
+                web.beginBackdrop(fallback: web.isLoading || web.url == nil ? AereTheme.Swatch.card.resolved(dark: dark) : nil)
                 backdropped.append(web)
             }
         }
@@ -319,8 +337,9 @@ final class SplitSpringRun: AereMotion.Choreography {
         let divider = mover.divider, frame = divider.frame, vertical = divider.axis == .verticalBar
         let times = SplitSpringMath.times(T.settle)
         let rects = times.map { t -> CGRect in
-            vertical ? CGRect(x: mover.position(t), y: frame.minY, width: frame.width, height: frame.height)
-                : CGRect(x: frame.minX, y: mover.position(t), width: frame.width, height: frame.height)
+            let length = max(0, mover.length?(t) ?? (vertical ? frame.height : frame.width))
+            return vertical ? CGRect(x: mover.position(t), y: frame.minY, width: frame.width, height: length)
+                : CGRect(x: frame.minX, y: mover.position(t), width: length, height: frame.height)
         }
         Self.move(divider, through: rects, content: rects.map(\.size), duration: T.settle)
         divider.layer?.zPosition = 3

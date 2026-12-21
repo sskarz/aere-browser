@@ -8,12 +8,12 @@ line between them bends as it lands. Before this every split change was instant.
 
 | Change | Motion |
 |---|---|
-| A tab joins the page (drop, menu, Command Bar) | The page's edge springs back to make room; the new pane comes in from the edge it opens at (a pane between two others opens at their seam, a grid's second row comes from below). The page's header slides down over it. |
+| A tab joins the page (drop, menu, Command Bar) | The page's edge springs back to make room; the new pane comes in from the edge it opens at (a pane between two others opens at their seam, a grid's third pane comes from below, its fourth from the right). The page's header slides down over it. |
 | Another layout, a swap, a pane that closes | Every pane springs from where it is to its new place. In a swap the focused page crosses over the other. A closed pane leaves over its edge. |
 | Unsplit, or the last partner closed | The page that stays grows from its pane to the whole card. |
 | A tab dropped on a pane's middle | It fades in over the page it replaces (0.1 s). |
 | The line between panes | A new one draws itself and its grip pops; every line bends as the split speeds up and stops, and rings a little. |
-| Dragging a divider | 1:1, as before. Past a pane's smallest size it gives a little (at most 44 pt, less and less), and springs back when let go. The saved sizes are always the clamped ones. |
+| Dragging a divider | 1:1, as before. Past a pane's smallest size it gives a little (at most 44 pt, less and less), and springs back when let go. The saved sizes are always the clamped ones (a grid's smallest column or row is also never under 15 %, the least that is saved). |
 | The drop zone under a dragged tab | Pops up, and springs from one half to the next. |
 
 A Space switch, the sidebar collapsing, a window resize, and a split none of whose tabs were on screen: no motion.
