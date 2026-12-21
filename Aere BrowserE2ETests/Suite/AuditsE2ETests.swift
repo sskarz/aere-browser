@@ -438,7 +438,8 @@ final class AuditsE2ETests: AereE2ETestCase {
         XCTAssertEqual(app.defaultBrowserRequestCount, 1, "Counted, not sent to macOS, under tests")
         XCTAssertTrue(note.stringValue.hasPrefix("Asked macOS"), "The note says what happened: \(note.stringValue)")
         settingsWindow.contentView?.layoutSubtreeIfNeeded()
-        XCTAssertGreaterThanOrEqual(note.frame.width, note.fittingSize.width - 1, "The longer note fits")
+        let needed = try XCTUnwrap(note.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: note.frame.width, height: 10_000)).height
+        XCTAssertGreaterThanOrEqual(note.frame.height, needed - 1, "The longer note fits: every line of it shows")
 
         press("aere.settings.importButton", in: settingsWindow)
         var controller = try XCTUnwrap(onboarding, "Import opens onboarding")
