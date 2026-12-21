@@ -33,6 +33,10 @@ Reduce Motion: a new pane fades in (0.1 s); nothing else moves.
   layout leaves a run alone.
 - **Leaving panes** are `SplitGhostView`s: a picture of the header over the live page while nothing else shows it (as the
   tab blend does). A closed tab's page is gone by then, so its ghost is a plain sheet.
+- **The line stays under crossing pages.** In a swap or another layout, pages pass over where the line is; it is drawn below
+  them until the last one has left it (`underKey`), so it never cuts through a page.
+- **Layers from the start.** A new pane and a new line have their layers when they are made (`wantsLayer`): AppKit would
+  make them at the next display, after the run has started, and the opening would not move.
 - **Unsplit** plays on the card's `primaryPane` (`WebViewHostContainerView.springToPrimary`).
 - Gates: `ToastMotion.plan(for:)`. Runs register as an `AereMotion.Choreography`, so `finishAll` / `advanceAll(toFraction: 1)`
   land them in tests.

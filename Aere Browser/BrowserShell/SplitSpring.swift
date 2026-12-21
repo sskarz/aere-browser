@@ -245,6 +245,7 @@ final class SplitSpringRun: AereMotion.Choreography {
     static let stretchKey = "aere.split.stretch"
     static let fadeKey = "aere.split.fade"
     static let headerKey = "aere.split.header"
+    static let underKey = "aere.split.under"
 
     private let movers: [Mover]
     private let dividers: [DividerMover]
@@ -343,6 +344,20 @@ final class SplitSpringRun: AereMotion.Choreography {
         }
         Self.move(divider, through: rects, content: rects.map(\.size), duration: T.settle)
         divider.layer?.zPosition = 3
+        // Pages that cross it (a swap, another layout) pass over it: its line never cuts through a page.
+        let lastCrossed = times.indices.last(where: { i in
+            let line = rects[i].insetBy(dx: 1.5, dy: 1.5)
+            return movers.contains { $0.path.pose(at: times[i]).rect.intersects(line) }
+        }).map { times[$0] }
+        if let lastCrossed, let layer = divider.layer {
+            let clear = min(T.settle, lastCrossed + 1 / T.sampleRate)
+            let under = CAKeyframeAnimation(keyPath: "zPosition")
+            under.values = [0.5, 3]
+            under.keyTimes = [0, NSNumber(value: clear / T.settle), 1]
+            under.calculationMode = .discrete
+            under.duration = T.settle
+            ToastMotion.add(under, to: layer, key: Self.underKey)
+        }
         let bowTimes = SplitSpringMath.times(T.line, rate: T.bowRate)
         // A line that isn't there yet doesn't bend before it is drawn.
         let from = mover.inksFrom ?? 0
@@ -431,7 +446,7 @@ final class SplitSpringRun: AereMotion.Choreography {
     /// `view`'s layer is where its frame says again.
     static func rest(_ view: NSView) {
         guard let layer = view.layer else { return }
-        for key in [positionKey, boundsKey, stretchKey] { layer.removeAnimation(forKey: key) }
+        for key in [positionKey, boundsKey, stretchKey, underKey] { layer.removeAnimation(forKey: key) }
         layer.zPosition = 0
     }
 

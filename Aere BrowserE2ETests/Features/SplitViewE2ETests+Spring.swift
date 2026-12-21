@@ -36,7 +36,7 @@ extension SplitViewE2ETests {
         XCTAssertNil(browser.rootView.container.splitCollapse, what, file: file, line: line)
         XCTAssertTrue(ghosts(in: browser).isEmpty, what, file: file, line: line)
         for view in split.panes as [NSView] + split.dividers {
-            for key in [Run.positionKey, Run.boundsKey, Run.stretchKey] {
+            for key in [Run.positionKey, Run.boundsKey, Run.stretchKey, Run.underKey] {
                 XCTAssertNil(view.layer?.animation(forKey: key), "\(what) \(key)", file: file, line: line)
             }
             XCTAssertEqual(view.layer?.zPosition, 0, what, file: file, line: line)
@@ -74,6 +74,7 @@ extension SplitViewE2ETests {
             XCTAssertEqual(xs.last ?? 0, paneB.frame.minX, accuracy: 0.5)
             XCTAssertNotNil(paneA.header.layer?.animation(forKey: Run.headerKey))
             XCTAssertNotNil(split.dividers[0].inkLayer, "the line draws itself")
+            XCTAssertNil(split.dividers[0].layer?.animation(forKey: Run.underKey), "no page crosses the line")
             // The same split again (any refresh) leaves it alone.
             let run = split.springRun
             browser.refreshSelection()
@@ -91,8 +92,15 @@ extension SplitViewE2ETests {
             XCTAssertFalse(split.springRun === first)
             XCTAssertEqual(first?.isFinished, true)
             XCTAssertTrue(webA.isDescendant(of: split.panes[1]))
+            XCTAssertNotNil(split.dividers[0].layer?.animation(forKey: Run.underKey), "the pages cross over the line")
             AereMotion.advanceAll(toFraction: 1)
             assertAtRest(split, browser, "stacked and swapped")
+            browser.swapFocusedPane()
+            let under = try XCTUnwrap(split.dividers[0].layer?.animation(forKey: Run.underKey) as? CAKeyframeAnimation, "a swap alone too")
+            XCTAssertGreaterThan(under.keyTimes?[1].doubleValue ?? 0, 0.05)
+            XCTAssertLessThan(under.keyTimes?[1].doubleValue ?? 1, 0.6, "over them again before it is at rest")
+            AereMotion.advanceAll(toFraction: 1)
+            assertAtRest(split, browser, "swapped back")
             browser.setSplitLayout(.horizontal)
 
             // Close in the middle of that: A grows from its pane, the split is gone at once, its ghost leaves.
