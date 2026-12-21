@@ -63,6 +63,8 @@ final class PracticeWalk {
     private var onEnd: ((Outcome) -> Void)?
     /// The move of this step was used; its card is being put away.
     private(set) var isStepDone = false
+    /// The move was used in the moment before its card came.
+    private var isAlreadyDone = false
 
     /// How long things take: next to nothing under tests.
     private static var pace: TimeInterval { AereLaunchOptions.current.isXCTestHost ? 0.05 : 1 }
@@ -96,11 +98,37 @@ final class PracticeWalk {
         layer.onOther = { [weak self] in self?.end(.learnMore) }
         layer.onClose = { [weak self] in self?.end(.left) }
         layer.show(step.card(in: steps), target: { [weak self] in self?.target(of: step) },
-                   way: { [weak self] in step == .split ? self.flatMap { $0.window.splitGlide(of: $0.item(.flights)?.id) } : nil })
+                   way: { [weak self] in step == .split ? self.flatMap { $0.window.splitGlide(of: $0.tabToBring) } : nil })
+        layer.onFollow = { [weak self] in self?.mend(step) }
+        guard isAlreadyDone else { return }
+        // Done before its card was there: the card says so.
+        isAlreadyDone = false
+        used(step.move)
+    }
+
+    /// Puts back the tabs a step can't do without, if they were closed meanwhile.
+    private func mend(_ step: Step) {
+        guard outcome == nil, !isStepDone else { return }
+        switch step {
+        case .split:
+            if window.currentSplitGroup == nil, window.tabToDrag == nil {
+                [PracticePage.kyoto, .flights].filter { item($0) == nil }.forEach { openTab($0) }
+                if window.selectedItemID == nil { select(.kyoto) }
+            }
+        case .sort:
+            if !window.tidy.isRunning, window.workspace.tidyCandidates(in: window.currentSpace).count < 2 {
+                PracticePage.pile.filter { item($0) == nil }.forEach { openTab($0) }
+            }
+        default: break
+        }
     }
 
     private func used(_ move: AereMove?) {
-        guard outcome == nil, !isStepDone, let move, move == step.move, window.cueCards.isShowing else { return }
+        guard outcome == nil, !isStepDone, let move, move == step.move else { return }
+        guard window.cueCards.isShowing else {
+            isAlreadyDone = true
+            return
+        }
         isStepDone = true
         window.cueCards.celebrate { [weak self] in self?.goOn() }
     }
@@ -111,6 +139,7 @@ final class PracticeWalk {
         waitUntilClear(of: done) { [weak self] in
             guard let self, self.outcome == nil else { return }
             self.step = next
+            (self.isStepDone, self.isAlreadyDone) = (false, false)
             self.prepare(after: done)
             self.after(0.35) { [weak self] in self?.showCard() }
         }
@@ -151,7 +180,7 @@ final class PracticeWalk {
         let sidebar = window.rootView.sidebar
         return switch step {
         case .go: window.learnRect(sidebar.newTabButton)
-        case .split: window.learnRect(item(.flights).flatMap { sidebar.row(for: $0.id) })
+        case .split: window.learnRect(tabToBring.flatMap { sidebar.row(for: $0) })
         case .sort: window.learnRect(sidebar.tidyTabsButton)
         case .hide: window.learnRect(window.rootView.header.sidebarToggle)
         case .shot, .end: nil
@@ -170,6 +199,12 @@ final class PracticeWalk {
     }
 
     // MARK: The practice tabs
+
+    /// The tab to drag: the flights, or another one when they are on the page already.
+    private var tabToBring: UUID? {
+        guard let flights = item(.flights)?.id, !window.displayedItemIDs.contains(flights) else { return window.tabToDrag }
+        return flights
+    }
 
     private func item(_ page: PracticePage) -> SidebarItem? {
         window.workspace.items.values.first { $0.kind == .tab && PracticePage.page(at: $0.tab?.state.url ?? $0.url) == page }

@@ -21,7 +21,7 @@ A tab of the window (`LearnWindowState`, `BrowserWindowController+Learn.swift`) 
 
 ## What is kept
 
-`aere.learn.firstUsed`: which moves were used and when first, nothing else, on this Mac only. A move is noted where it really happens (`noteMove(_:)`, `AereMoveLog.note(_:in:)`), so its stamp says the same however it was done. Private windows note nothing. To add a move: a case in `AereMove`, its words, a picture, a target and an action in `BrowserWindowController+Learn.swift`, and one `noteMove` where it happens.
+`aere.learn.firstUsed`: which moves were used and when first, nothing else, on this Mac only. A move is noted where it really happens (`noteMove(_:)`, `AereMoveLog.note(_:in:)`), so its stamp says the same however it was done. Private windows note nothing. A private window that locks isn't noted either, as the date would say that one was open: that stamp comes from its Show Me. To add a move: a case in `AereMove`, its words, a picture, a target and an action in `BrowserWindowController+Learn.swift`, and one `noteMove` where it happens.
 
 ## Cue's card
 
@@ -29,9 +29,9 @@ A tab of the window (`LearnWindowState`, `BrowserWindowController+Learn.swift`) 
 
 ## The five quick moves
 
-`PracticeWalk.swift`: Go anywhere (⌘T), Side by side, Sort the pile, Take a picture, Just the page. Each is over when its move was used, however it was done; nothing goes on by itself. Without Group Tabs (on-device AI off or not there) there are four.
+`PracticeWalk.swift`: Go anywhere (⌘T), Side by side, Sort the pile, Take a picture, Just the page. Each is over when its move was used, however it was done; nothing goes on by itself. A tab that a step needs comes back if it was closed. Without Group Tabs (on-device AI off or not there) there are four.
 
-They happen in a practice window (`openPracticeWindow(over:)`, `Workspace.practice`): a throwaway Space in memory, never stored, with made-up pages (`PracticePages.swift`) whose addresses end in `.example` and whose HTML is in the app, so nothing is asked from the network. Group Tabs there gives a written answer in place of the model's. Links from other apps never open in it, it is never restored, and closing it in any way ends the walk.
+They happen in a practice window (`openPracticeWindow(over:)`, `Workspace.practice`): a throwaway Space in memory, never stored, with made-up pages (`PracticePages.swift`) whose addresses end in `.example` and whose HTML is in the app, so nothing is asked from the network, their icons included. A page that is brought back (⇧⌘T, after a crash or a nap) is written again. Group Tabs there gives a written answer in place of the model's. Links from other apps never open in it, it is never restored, and closing it in any way ends the walk.
 
 ## Tests
 

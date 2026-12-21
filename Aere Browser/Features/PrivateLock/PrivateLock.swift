@@ -210,7 +210,6 @@ final class PrivateLockController {
             browser.lockPrivateWindow(trigger: trigger)
             locked += 1
         }
-        if locked > 0 { AereMoveLog.note(.privateLock) }
         return locked
     }
 

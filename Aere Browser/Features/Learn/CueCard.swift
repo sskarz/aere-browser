@@ -493,6 +493,8 @@ final class CueCardLayer: NSView {
     var onClose: (() -> Void)?
     /// Something is being picked in the window (a region to capture): the card keeps out of the way.
     var isCovered: () -> Bool = { false }
+    /// Asked with every look at where the thing is: a walk puts back what its step needs.
+    var onFollow: (() -> Void)?
     private var follower: Timer?
     private(set) var isCelebrating = false
     /// The way a dragged tab goes, from its row to the page (nil: nothing to show now).
@@ -571,6 +573,7 @@ final class CueCardLayer: NSView {
     func follow() {
         guard cardView != nil else { return }
         isHidden = isCovered()
+        onFollow?()
         if !isCelebrating, way() != shownWay { showWay(after: 0.6) }
         let new = target()
         guard new != shownTarget else { return }
@@ -742,6 +745,8 @@ final class CueCardLayer: NSView {
         super.viewDidMoveToWindow()
         if window == nil { clear() }
     }
+
+    isolated deinit { follower?.invalidate() }
 }
 
 /// A tab on its way from its row to the page.

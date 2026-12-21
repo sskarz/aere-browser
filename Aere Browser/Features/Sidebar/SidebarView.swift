@@ -28,6 +28,14 @@ struct SidebarContent {
             case agentChat(name: String)
             /// Learn Aere, opened as a tab.
             case learn
+
+            /// A row of the window itself, not an item of the Space.
+            var isWindowTab: Bool {
+                switch self {
+                case .agentChat, .learn: true
+                default: false
+                }
+            }
         }
         let id: UUID
         let kind: Kind

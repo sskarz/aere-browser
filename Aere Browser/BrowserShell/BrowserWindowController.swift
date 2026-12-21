@@ -592,7 +592,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             easelCanvases[id] = nil
         }
         if item.kind == .note { releaseNoteEditor(id) }  // (M14) pending edits are saved before the note is archived
+        let staysOnLearn = isShowingLearn
         windowTabs.close(id)
+        if staysOnLearn { keepLearnInFront() }
         reloadSidebar()
         refreshSelection()
     }
@@ -1016,10 +1018,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (M16d) A link preview card closes first.
         if linkPreviews.dismissOnEscape() { return true }
         if askCopyCardTakesEscape, dismissAskCopyCard() { return true }
-        if rootView.overlay == nil, capture.overlay == nil {
-            if closeShowMe() { return true }
-            if isShowingLearn, learnPage.escape() { return true }
-        }
         // (M16b) Esc stops a Tidy Tabs run.
         if tidy.isRunning {
             cancelTidy()
@@ -1036,6 +1034,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if let layer = AddressSuggestionsLayer.visible(in: window) {
             layer.dismiss()
             return true
+        }
+        // (Learn Aere) Cue's card, then the open move or the search; a card over the window closes before them.
+        if rootView.overlay == nil {
+            if closeShowMe() { return true }
+            if isShowingLearn, learnPage.escape() { return true }
         }
         // (M12f) Esc in a card's form (an address, a password, a Flight Path, a profile's name) goes back to the list; a
         // second Esc closes the card.

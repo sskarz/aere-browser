@@ -82,8 +82,8 @@ final class LearnPageView: FlippedDrawnView, NSTextFieldDelegate {
                 MainActor.assumeIsolated { if let self { body(self) } }
             }))
         }
-        observe(AereMoveLog.didChangeNotification) { $0.refresh() }
-        observe(AereSettings.didChangeNotification) { $0.refresh() }
+        observe(AereMoveLog.didChangeNotification) { if $0.window != nil { $0.refresh() } }
+        observe(AereSettings.didChangeNotification) { if $0.window != nil { $0.refresh() } }
         observe(NSView.boundsDidChangeNotification, scroll.contentView) { $0.drawPicturesInSight() }
         refresh()
     }
@@ -93,6 +93,12 @@ final class LearnPageView: FlippedDrawnView, NSTextFieldDelegate {
     isolated deinit { observers.forEach { $0.removeObserver($1) } }
 
     override var mouseDownCanMoveWindow: Bool { false }
+
+    /// Out of the window it wasn't kept up to date.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { refresh() }
+    }
 
     // MARK: Contents
 
@@ -162,7 +168,9 @@ final class LearnPageView: FlippedDrawnView, NSTextFieldDelegate {
         }
         needsLayout = true
         layoutSubtreeIfNeeded()
-        NSAccessibility.post(element: detail as Any, notification: .layoutChanged)
+        // Its card is hidden now: the keyboard goes on from the move's button.
+        if let detail, window?.firstResponder === cards[move] { window?.makeFirstResponder(detail.showMeButton) }
+        NSAccessibility.post(element: detail as Any, notification: .layoutChanged, userInfo: [.uiElements: [detail as Any]])
     }
 
     /// The move before or after, round the ends, within what the page shows.
@@ -185,7 +193,10 @@ final class LearnPageView: FlippedDrawnView, NSTextFieldDelegate {
         guard let move = detail?.move else { return }
         close()
         layoutSubtreeIfNeeded()
-        if let card = cards[move], !card.isHidden { list.scrollToVisible(card.frame.insetBy(dx: 0, dy: -20)) }
+        guard let card = cards[move], !card.isHidden else { return }
+        list.scrollToVisible(card.frame.insetBy(dx: 0, dy: -20))
+        // Whatever had the keyboard went with the move.
+        if window?.firstResponder === window, !(window?.makeFirstResponder(card) ?? false) { window?.makeFirstResponder(searchField) }
     }
 
     /// Esc: the move closes, then the search empties. False when there was neither.
@@ -435,6 +446,8 @@ final class LearnMoveCard: ScribbleDrawnButton {
         let new = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
         addTrackingArea(new)
         area = new
+        // A card that scrolled away from the pointer hears of no exit.
+        if isHovering, let window, !visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) { isHovering = false }
     }
 
     override func mouseEntered(with event: NSEvent) { isHovering = true }

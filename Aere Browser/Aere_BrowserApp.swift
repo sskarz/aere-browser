@@ -1128,7 +1128,7 @@ final class AereAppController {
             engine.downloads.discardItems(ofProfiles: Set(controller.workspace.profiles.map(\.id)))
             controller.workspace.shutdown()
             // (M9) The private session ends with the last incognito window: extensions' private storage goes too.
-            if !browserControllers.contains(where: \.isIncognito) { contentServices?.extensions.endPrivateSession() }
+            if !browserControllers.contains(where: { $0.isIncognito && !$0.workspace.isPractice }) { contentServices?.extensions.endPrivateSession() }
         } else if !browserControllers.contains(where: { $0.workspace === controller.workspace }) {
             // Last window: keep the tabs (they come back next time) but free their web content.
             controller.workspace.hibernateAll()

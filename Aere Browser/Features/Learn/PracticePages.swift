@@ -6,6 +6,7 @@
 //  their pages are written here, so practising asks the network for nothing.
 //
 
+import AppKit
 import Foundation
 
 /// A made-up page.
@@ -74,13 +75,37 @@ struct PracticePage: Equatable {
         return page(at: url)?.html
     }
 
+    @MainActor
+    static func isPractice(_ url: URL, profileID: UUID) -> Bool { profiles.contains(profileID) && page(at: url) != nil }
+
+    /// The page's icon in the sidebar: a dot of its colour. Drawn here, as nothing of a practice page is fetched.
+    @MainActor
+    static func icon(for url: URL?, profileID: UUID) -> NSImage? {
+        guard !profiles.isEmpty, profiles.contains(profileID), let page = page(at: url) else { return nil }
+        if let icon = icons[page.host] { return icon }
+        let hex = Int(page.color.dropFirst(), radix: 16) ?? 0
+        let color = NSColor(srgbRed: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
+        let icon = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { _ in
+            let dot = NSBezierPath(ovalIn: NSRect(x: 2.5, y: 2.5, width: 27, height: 27))
+            color.setFill()
+            dot.fill()
+            NSColor(srgbRed: 0.137, green: 0.129, blue: 0.114, alpha: 1).setStroke()
+            dot.lineWidth = 3
+            dot.stroke()
+            return true
+        }
+        icons[page.host] = icon
+        return icon
+    }
+
+    @MainActor private static var icons: [String: NSImage] = [:]
+
     /// The throwaway profiles of the practice windows open now.
     @MainActor static var profiles: Set<UUID> = []
 
     var html: String {
         """
         <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>\(title)</title>
-        <link rel="icon" href="data:image/svg+xml,\(Self.escaped("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='\(color)' stroke='#23211d' stroke-width='3'/></svg>"))">
         <style>
         :root{color-scheme:light dark;--paper:#fffdf7;--ink:#23211d;--soft:#6b675e}
         @media (prefers-color-scheme:dark){:root{--paper:#232220;--ink:#efece4;--soft:#aba69a}}
@@ -95,8 +120,6 @@ struct PracticePage: Equatable {
         <figure><svg viewBox="0 0 400 270" preserveAspectRatio="xMidYMid slice" role="img" aria-label="A drawing">\(drawing)</svg></figure></main></body></html>
         """
     }
-
-    private static func escaped(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "" }
 }
 
 // MARK: - Sorting them

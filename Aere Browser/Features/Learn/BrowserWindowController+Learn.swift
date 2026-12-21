@@ -70,6 +70,9 @@ extension BrowserWindowController {
         if wasFront { focusSelectedContent() }
     }
 
+    /// The tab under Learn Aere was closed: the page stays, over the tab selected now.
+    func keepLearnInFront() { learn.over = selectedItemID }
+
     func learnTabItemMenu() -> ItemMenu? {
         guard learn.isOpen else { return nil }
         return ItemMenu(open: [.init("Open Learn Aere", "aere.menu.learn.open") { [weak self] in self?.showLearn() }],
@@ -81,6 +84,7 @@ extension BrowserWindowController {
         learn.walk?.windowWillClose()
         learn.walk = nil
         endShowMe()
+        learn.cards?.clear()
         learn.page = nil
     }
 
@@ -99,7 +103,7 @@ extension BrowserWindowController {
         if let layer = learn.cards { return layer }
         let layer = CueCardLayer(frame: rootView.bounds)
         layer.page = { [weak self] in self.map { $0.rootView.container.convert($0.rootView.container.cardRect, to: $0.rootView) } ?? .zero }
-        layer.isCovered = { [weak self] in self?.capture.overlay != nil }
+        layer.isCovered = { [weak self] in self.map { $0.capture.overlay != nil || $0.capture.isRunning } ?? false }
         if let overlay = rootView.overlay {
             rootView.addSubview(layer, positioned: .below, relativeTo: overlay)
         } else {
@@ -142,7 +146,7 @@ extension BrowserWindowController {
     }
 
     /// The first tab of the list that isn't on the page: the one to drag beside it.
-    private var tabToDrag: UUID? {
+    var tabToDrag: UUID? {
         let shown = Set(displayedItemIDs)
         return workspace.visibleTabItems(in: currentSpace).first { !shown.contains($0.id) && $0.section != .favorite }?.id
     }
@@ -168,6 +172,8 @@ extension BrowserWindowController {
         layer.onGo = { [weak self] in
             guard let self else { return }
             guard let act else { return self.endShowMe() }
+            // A lock itself is never noted: it would say that a private window was open, and when.
+            if move == .privateLock { self.noteMove(move) }
             // Its card would lie over what it opens.
             self.learn.cards?.leave { act() }
         }
@@ -180,10 +186,12 @@ extension BrowserWindowController {
                            button: act == nil ? "Got It" : "Do It for Me", other: "Back"),
                    target: { [weak self] in self?.learnTarget(of: move) },
                    way: { [weak self] in move == .split ? self?.splitGlide(of: self?.tabToDrag) : nil })
-        learn.observer = NotificationCenter.default.addObserver(forName: AereMoveLog.didUseNotification, object: self, queue: .main) { [weak self] note in
+        learn.observer = NotificationCenter.default.addObserver(forName: AereMoveLog.didUseNotification, object: nil, queue: .main) { [weak self] note in
+            // Some moves happen in no window in particular (a setting, a download).
+            let place = note.object.map { ObjectIdentifier($0 as AnyObject) }
             let used = note.userInfo?["move"] as? AereMove
             MainActor.assumeIsolated {
-                guard let self, used == move, self.learn.shown == move else { return }
+                guard let self, used == move, self.learn.shown == move, place == nil || place == ObjectIdentifier(self) else { return }
                 if let layer = self.learn.cards, layer.isShowing { layer.celebrate { [weak self] in self?.endShowMe() } } else { self.endShowMe() }
             }
         }
