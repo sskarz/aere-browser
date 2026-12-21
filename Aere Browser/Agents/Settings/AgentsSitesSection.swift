@@ -72,7 +72,8 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
     let emptyLabel = ScribbleLabels.body("No sites yet. An agent asks first; you can also add one here.", size: 12, swatch: .settingsInkSecondary)
     let moreLabel = ScribbleLabels.body("", size: 12, swatch: .settingsInkSecondary)
     let addField = ScribbleFieldBox(identifier: "aere.settings.agents.grantAddField", placeholder: "example.com")
-    let addLevel = ScribbleMenuButton.popUp(identifier: "aere.settings.agents.grantAddLevel", title: "Read")
+    let addLevel = ScribbleMenuButton.popUp(identifier: "aere.settings.agents.grantAddLevel", title: "Read",
+                                            label: "What agents may do on it")
     let addButton: ScribbleNSButton
     let addProblem = ScribbleBanner(identifier: "aere.settings.agents.grantAddProblem")
     private var addLevelValue: AgentGrantLevel = .read
@@ -180,13 +181,14 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
             let origin = AgentsLayout.valueLabel(shown, size: 13, swatch: .ink, weight: .medium)
             AgentsLayout.expose(origin, "aere.settings.agents.grant.\(index)", value: shown)
             let level = ScribbleMenuButton.popUp(identifier: "aere.settings.agents.grantLevel.\(index)",
-                                           title: grant.level == .read ? "Read" : "Read and act")
+                                           title: grant.level == .read ? "Read" : "Read and act", label: "What agents may do on \(shown)")
             level.menuProvider = { [weak self] in
                 self?.levelMenu(prefix: "aere.settings.agents.grantLevel.\(index)", current: grant.level) { new in
                     self?.edit(grant, level: new, expiresAt: grant.expiresAt)
                 } ?? NSMenu()
             }
-            let expiry = ScribbleMenuButton.popUp(identifier: "aere.settings.agents.grantExpiry.\(index)", title: Self.expiryTitle(grant.expiresAt))
+            let expiry = ScribbleMenuButton.popUp(identifier: "aere.settings.agents.grantExpiry.\(index)", title: Self.expiryTitle(grant.expiresAt),
+                                                  label: "How long agents may use \(shown)")
             expiry.menuProvider = { [weak self] in
                 self?.expiryMenu(prefix: "aere.settings.agents.grantExpiry.\(index)") { choice in
                     self?.edit(grant, level: grant.level, expiresAt: choice.date(from: Date()))

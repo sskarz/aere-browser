@@ -113,14 +113,24 @@ final class ScribbleMenuButton: NSView {
     /// (Settings) Flat, with the two arrows of a pop-up menu.
     func usePopUpLook() {
         button.look = .popUp
+        sayChoice()
         invalidateIntrinsicContentSize()
+    }
+
+    /// (VoiceOver) A pop-up menu's name says what it is for (its row's); what is chosen in it is its value.
+    private func sayChoice() {
+        button.setAccessibilityValue(title.trimmingCharacters(in: CharacterSet(charactersIn: " ▾")))
     }
 
     var title: String {
         get { button.title }
         set {
             button.title = newValue
-            if button.look == .card { button.setAccessibilityLabel(newValue) }
+            switch button.look {
+            case .card: button.setAccessibilityLabel(newValue)
+            case .popUp: sayChoice()
+            case .flat: break
+            }
             invalidateIntrinsicContentSize()
             needsLayout = true
             superview?.needsLayout = true

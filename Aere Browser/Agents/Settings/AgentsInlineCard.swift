@@ -273,13 +273,15 @@ class AgentsRowsSection: AgentsSectionView, SettingsRowStack {
     }
 }
 
-/// A section set in from the edges of its group.
-final class AgentsSectionBox: FlippedDrawnView, SettingsMeasured {
+/// A section set in from the edges of its group. Search finds it by its title and `words`: the names of what is, or can be, in it.
+final class AgentsSectionBox: FlippedDrawnView, SettingsMeasured, SettingsFindable {
+    private let words: [String]
     let section: AgentsSectionView
     private let insets: NSEdgeInsets
 
-    init(_ section: AgentsSectionView, left: CGFloat = SettingsMetrics.rowInset) {
+    init(_ section: AgentsSectionView, left: CGFloat = SettingsMetrics.rowInset, words: [String] = []) {
         self.section = section
+        self.words = words
         insets = NSEdgeInsets(top: 10, left: left, bottom: 12, right: SettingsMetrics.rowInset)
         super.init(frame: .zero)
         section.showsHeader = false
@@ -287,6 +289,11 @@ final class AgentsSectionBox: FlippedDrawnView, SettingsMeasured {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    var rowID: String { section.accessibilityIdentifier() }
+    var name: String { section.headerLabel.stringValue }
+    var searchText: String { ([name] + words).joined(separator: " ") }
+    func showFound() {}
 
     func height(forWidth width: CGFloat) -> CGFloat {
         ceil(section.height(forWidth: width - insets.left - insets.right)) + insets.top + insets.bottom

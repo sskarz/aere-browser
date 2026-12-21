@@ -131,7 +131,7 @@ final class SettingsPlayButton: ScribbleDrawnButton {
         isBordered = false
         setButtonType(.momentaryChange)
         focusRingType = .none
-        ScribbleLabels.identify(self, "aere.settings.play.\(rowID)", label: "Show how “\(label)” works")
+        ScribbleLabels.identify(self, "aere.settings.play.\(rowID.split(separator: ".").last ?? "")", label: "Show how “\(label)” works")
         toolTip = "Show how it works"
         target = self
         action = #selector(pressed)

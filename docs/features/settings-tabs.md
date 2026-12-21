@@ -4,9 +4,9 @@ The Settings window (⌘,) since 2026-12-21: one window size, a sidebar with twe
 
 ## The window
 
-- `AereSettingsWindowController` (`Features/Settings/AereSettingsWindow.swift`) owns one AppKit window. Its size is the same for every page: 900 × 700 pt to start, 900 × 540 at least, smaller if the screen is. The person may make it larger; the last size is kept (`aere.settings.windowSize`).
+- `AereSettingsWindowController` (`Features/Settings/AereSettingsWindow.swift`) owns one AppKit window. Its size is the same for every page: 900 × 700 pt to start, 900 × 540 at least, smaller if the screen is. The person may make it larger, by hand or with the green button; the last size is kept (`aere.settings.windowSize`). Tab goes from the search field through the sections and on to the page.
 - `AereSettingsTabsView` (`AereSettingsTabs.swift`): the sidebar (`SettingsSidebar.swift`, 228 pt), the back button and the page's name, the picture panel, and under it the page in its own scroll view (`aere.settings.pageScroll.<id>`). A switch crossfades, at once under Reduce Motion; the window never moves.
-- **Search** (`aere.settings.search`, ⌘F): lists single settings by label, note, group, section and what their picture says. Choosing one opens its page, scrolls to the row and lights it up. Esc or × clears it.
+- **Search** (`aere.settings.search`, ⌘F): lists every single setting that has all the words, in any order, in its label, note, group, section or picture; those with them in their label come first. It also finds search keywords, shortcuts, and the agents and services on the agents page by name. Choosing one opens its page, scrolls to the row and lights it up. Esc or × clears it, and so does opening Settings again.
 - **Back** (`aere.settings.back`, ⌘[): the page before.
 - Section ids are the tab ids: `aere.settings.tab.<id>`, page `aere.settings.page.<id>`. A stored `aere.settings.selectedTab` from before the redesign opens the section that took its place.
 
@@ -45,7 +45,7 @@ Colours and sizes are in `Design/AereTheme+Settings.swift` and `SettingsMetrics`
 
 ## Tests
 
-`SettingsTabsE2ETests`: `+Smoke` (which setting is where, ids, every page in light and dark), `+Adversarial` (the window), `+Lists`, `+PlainLabels`, `+Scrolling`, `+Pictures` (every picture has a row and its words fit; it follows the pointer and the keyboard; it stops when paused, hidden, closed or still; search and back). `testSettingsRedesignScreenshots` makes the pictures in `docs/pr-screenshots/settings-redesign/`; it runs with `TEST_RUNNER_AERE_SETTINGS_SHOTS=1`.
+`SettingsTabsE2ETests`: `+Smoke` (which setting is where, ids, every page in light and dark), `+Adversarial` (the window), `+Lists`, `+PlainLabels`, `+Scrolling`, `+Pictures` (every picture has a row and its words fit; it follows the pointer and the keyboard; it stops when paused, hidden, closed or still; search and back), `+Details` (forms and messages scroll into sight, what menus say to VoiceOver, what search finds, Tab order, a page fading out). `testSettingsRedesignScreenshots` makes the pictures in `docs/pr-screenshots/settings-redesign/`; it runs with `TEST_RUNNER_AERE_SETTINGS_SHOTS=1`.
 
 # Before the redesign
 

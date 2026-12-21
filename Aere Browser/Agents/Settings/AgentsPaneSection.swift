@@ -27,7 +27,7 @@ final class AgentsPaneSection: AgentsRowsSection {
     let shortcutLabel = SettingsText.note("")
     let noteLabel = SettingsText.note("Agents can see your tabs and ask to read a page or search your history. Passwords and private windows are never shared.")
     static let kinds: [AgentPaneAgentKind] = AgentPaneAgentKind.allCases
-    let permissionPicker = ScribbleMenuButton.popUp(identifier: "aere.settings.agents.panePermission", title: "Auto")
+    let permissionPicker = ScribbleMenuButton.popUp(identifier: "aere.settings.agents.panePermission", title: "Auto", label: "New chats start in")
     let permissionNote = SettingsText.note("")
 
     static func name(of kind: AgentPaneAgentKind) -> String { AereAgent(kind: kind).displayName }
@@ -36,7 +36,6 @@ final class AgentsPaneSection: AgentsRowsSection {
         super.init(title: "Agent chat pane", identifier: "aere.settings.agents.pane")
         ScribbleLabels.identify(shortcutLabel, "aere.settings.agents.paneShortcut")
         ScribbleLabels.identify(noteLabel, "aere.settings.agents.paneNote")
-        permissionPicker.button.setAccessibilityLabel("New chats start in")
         permissionPicker.menuProvider = { [weak self] in self?.permissionMenu() ?? NSMenu() }
         setRows([SettingsRowView(rowID: "aere.settings.agents.paneShortcut", label: "Agent pane", notes: [noteLabel, shortcutLabel]),
                  SettingsRowView(rowID: "aere.settings.agents.panePermission", label: "New chats start in", notes: [permissionNote],
@@ -78,12 +77,11 @@ final class AgentsPaneSection: AgentsRowsSection {
 final class AgentsRunLimitSection: AgentsRowsSection {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    let runLimitPicker = ScribbleMenuButton.popUp(identifier: "aere.settings.agents.runLimit", title: "Automatic")
+    let runLimitPicker = ScribbleMenuButton.popUp(identifier: "aere.settings.agents.runLimit", title: "Automatic", label: "Agents working at once")
     let runLimitNote = SettingsText.note("")
 
     init() {
         super.init(title: "Agents working at once", identifier: "aere.settings.agents.runLimitSection")
-        runLimitPicker.button.setAccessibilityLabel("Agents working at once")
         ScribbleLabels.identify(runLimitNote, "aere.settings.agents.runLimitNote")
         runLimitPicker.menuProvider = { [weak self] in self?.runLimitMenu() ?? NSMenu() }
         setRows([SettingsRowView(rowID: "aere.settings.agents.runLimit", label: "Agents working at once", notes: [runLimitNote],

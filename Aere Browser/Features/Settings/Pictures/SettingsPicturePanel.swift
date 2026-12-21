@@ -211,6 +211,7 @@ final class SettingsPicturePanel: FlippedDrawnView {
     let captionLabel = SettingsText.wrapping(ScribbleLabels.body("", size: 12.5, swatch: .ink))
     private(set) var stepLabels: [NSTextField] = []
     private var settingsObserver: NSObjectProtocol?
+    private var motionObserver: NSObjectProtocol?
 
     init() {
         super.init(frame: .zero)
@@ -223,11 +224,22 @@ final class SettingsPicturePanel: FlippedDrawnView {
         settingsObserver = NotificationCenter.default.addObserver(forName: AereSettings.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
+        // The Mac's own Reduce Motion.
+        motionObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+                                                                          object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.stage.update()
+                self?.refresh()
+            }
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    isolated deinit { settingsObserver.map(NotificationCenter.default.removeObserver) }
+    isolated deinit {
+        settingsObserver.map(NotificationCenter.default.removeObserver)
+        motionObserver.map(NSWorkspace.shared.notificationCenter.removeObserver)
+    }
 
     var tutorial: SettingsTutorial? { stage.tutorial }
 

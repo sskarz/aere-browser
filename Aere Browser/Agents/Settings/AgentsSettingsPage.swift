@@ -31,6 +31,7 @@
 //  the provider they name.
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 
@@ -111,8 +112,8 @@ final class AgentsSettingsPageView: SettingsFormView {
         mainGroups = [
             SettingsGroupView([SettingsRowView(rowID: "aere.settings.agents.enabled", label: "Let AI agents use Aere", notes: [noteLabel],
                                                controls: [enabledToggle])]),
-            SettingsGroupView("Your agents", [AgentsSectionBox(connect)]),
-            SettingsGroupView("Your own keys", [AgentsSectionBox(keys)]),
+            SettingsGroupView("Your agents", [AgentsSectionBox(connect, words: AereAgent.allCases.map(\.displayName) + ["ChatGPT plan", "Sign in"])]),
+            SettingsGroupView("Your own keys", [AgentsSectionBox(keys, words: AgentKeyService.allCases.map(\.title) + ["API key", "Add a service"])]),
             permissions,
             SettingsGroupView([SettingsRowView(rowID: "aere.settings.agents.moreToggle", label: "More", notes: [moreSummary], controls: [moreButton])]),
         ]

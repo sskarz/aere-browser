@@ -52,7 +52,7 @@ final class AgentsBrowseRow: AgentsRowsSection {
             sitesButton.title = title
             sitesButton.setAccessibilityLabel(title)
             sitesButton.invalidateIntrinsicContentSize()
-            relayout()
+            sitesButton.settingsHeightChanged()  // Its row makes room for it.
         }
         sitesButton.setAccessibilityValue(shown ? "shown" : "hidden")
     }

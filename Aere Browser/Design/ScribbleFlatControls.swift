@@ -116,9 +116,10 @@ extension ScribbleNSButton {
 }
 
 extension ScribbleMenuButton {
-    /// A pop-up menu for a row in Settings.
-    static func popUp(identifier: String, title: String) -> ScribbleMenuButton {
+    /// A pop-up menu for a row in Settings. `label`: what it is for (VoiceOver).
+    static func popUp(identifier: String, title: String, label: String) -> ScribbleMenuButton {
         let button = ScribbleMenuButton(identifier: identifier, title: title)
+        button.button.setAccessibilityLabel(label)
         button.usePopUpLook()
         return button
     }

@@ -166,11 +166,15 @@ nonisolated enum AereTheme {
 
     // MARK: Motion
 
+    /// macOS's Reduce Motion (a test sets its own answer: it can't change the Mac's setting).
+    @MainActor
+    static var systemReducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
     /// True when motion must stop: the system Reduce Motion setting, the `--reduce-motion` launch flag, or
     /// (M8) the "Always reduce motion" setting chosen during onboarding or in Settings.
     @MainActor
     static var reduceMotion: Bool {
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || AereLaunchOptions.current.reduceMotion
+        systemReducesMotion() || AereLaunchOptions.current.reduceMotion
             || AereSettings.shared.alwaysReduceMotion
     }
 }

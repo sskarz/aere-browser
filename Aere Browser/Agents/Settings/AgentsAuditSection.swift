@@ -61,7 +61,8 @@ final class AgentsAuditSection: AgentsSectionView {
     let unavailableLabel = ScribbleLabels.body("The audit log isn't available in this build.", size: 12, swatch: .settingsInkSecondary)
     let emptyLabel = ScribbleLabels.body("Nothing yet.", size: 12, swatch: .settingsInkSecondary)
     let statusLabel = AgentsLayout.valueLabel()
-    let filterButton = ScribbleMenuButton.popUp(identifier: "aere.settings.agents.auditFilter", title: "All agents")
+    let filterButton = ScribbleMenuButton.popUp(identifier: "aere.settings.agents.auditFilter", title: "All agents",
+                                                       label: "Show the activity of")
     let jsonButton: ScribbleNSButton
     let csvButton: ScribbleNSButton
     let clearButton: ScribbleNSButton

@@ -199,6 +199,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
                 XCTAssertEqual((driver.findView(identifier: "aere.settings.ai.status", in: window) as? NSTextField)?.stringValue, text)
                 let button = driver.findView(identifier: "aere.settings.ai.openSystemSettings", in: window)
                 XCTAssertEqual(button != nil && !(button!.isHidden), showsButton, code)
+                if showsButton { XCTAssertEqual(button?.frame.size, button?.intrinsicContentSize, "It has its place in the row") }
                 // A request fails with the same reason, and the notice names it.
                 if case .unavailable(let reason) = availability {
                     XCTAssertEqual(ai.refusal(for: .summarise, isIncognito: false), .unavailable(reason))

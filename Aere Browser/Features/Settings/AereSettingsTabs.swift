@@ -46,8 +46,6 @@ final class AereSettingsTabsView: NSView {
     static var transitionDuration: TimeInterval?
     /// Space left free above and below a window that fills the screen's height.
     static let screenMargin: CGFloat = 12
-    /// Most settings that search lists at once.
-    static let mostHits = 12
 
     /// The size the window opens at on `screen`: the last one, or `defaultSize`, never larger than the screen allows.
     static func fittedSize(on screen: NSScreen?) -> NSSize {
@@ -280,21 +278,27 @@ final class AereSettingsTabsView: NSView {
 
     // MARK: Search and rows
 
-    /// The settings that `query` finds, in the sidebar's order.
+    /// The settings with every word of `query` in them, in any order. Those that have them in their name come first; else they
+    /// are in the sidebar's order.
     private func find(_ query: String) -> [SettingsSearchHitButton] {
-        var hits: [SettingsSearchHitButton] = []
+        let words = query.split(whereSeparator: \.isWhitespace)
+        func matches(_ text: String) -> Bool { words.allSatisfy { text.localizedStandardContains($0) } }
+        var named: [SettingsSearchHitButton] = [], others: [SettingsSearchHitButton] = []
         for section in Self.pages + Self.subpages {
             for row in page(section.id)?.settingsRows ?? [] {
-                guard "\(row.searchText) \(section.title)".localizedStandardContains(query) else { continue }
+                let heading = row.enclosing(SettingsGroupView.self)?.heading ?? ""
+                guard matches("\(row.searchText) \(heading) \(section.title)") else { continue }
                 let hit = SettingsSearchHitButton(pageID: section.id, rowID: row.rowID, name: row.name, section: section.title)
                 hit.target = self
                 hit.action = #selector(hitPressed(_:))
-                hits.append(hit)
-                if hits.count == Self.mostHits { return hits }
+                if matches(row.name) { named.append(hit) } else { others.append(hit) }
             }
         }
-        return hits
+        return named + others
     }
+
+    /// The sections again instead of what search found.
+    func clearSearch() { sidebar.clearSearch() }
 
     @objc private func hitPressed(_ sender: SettingsSearchHitButton) {
         sidebar.chosenHit = sender.rowID
@@ -323,9 +327,9 @@ final class AereSettingsTabsView: NSView {
     /// The row whose picture is on top.
     private(set) weak var picturedRow: SettingsRowView?
 
-    /// The pointer or the keyboard came to a row: its picture shows, if it has one.
+    /// The pointer or the keyboard came to a row: its picture shows, if it has one. (Not a row of the page that is fading out.)
     func rowPointed(_ row: SettingsRowView) {
-        guard let tutorial = row.tutorial, row.isDescendant(of: self) else { return }
+        guard let tutorial = row.tutorial, let page = currentPage, row.isDescendant(of: page) else { return }
         mark(row)
         if row !== picturedRow {
             picturedRow?.playButton?.isShowing = false
@@ -356,7 +360,11 @@ final class AereSettingsTabsView: NSView {
         guard let view = window?.firstResponder as? NSView, view.isDescendant(of: self) else { return }
         let row = view as? SettingsRowView ?? view.enclosing(SettingsRowView.self)
         row?.point()
-        if (view as? ScribbleDrawnButton)?.showsKeyboardFocus == true { scrollToVisible(row ?? view) }
+        if let editor = view as? NSText {
+            scrollToVisible(row ?? editor.delegate as? NSView ?? editor)
+        } else if (view as? ScribbleDrawnButton)?.showsKeyboardFocus == true {
+            scrollToVisible(row ?? view)
+        }
     }
 
     // MARK: Keys

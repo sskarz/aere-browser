@@ -380,6 +380,7 @@ final class SettingsAskTemplateView: FlippedDrawnView, SettingsMeasured, NSTextF
         box.isHidden = !isCustom
         if box.field.currentEditor() == nil { box.field.stringValue = settings.askCustomTemplate }
         if !isCustom { problemLabel.stringValue = "" }
+        problemLabel.isHidden = problemLabel.stringValue.isEmpty
     }
 
     func controlTextDidEndEditing(_ obj: Notification) { commit() }
@@ -389,6 +390,7 @@ final class SettingsAskTemplateView: FlippedDrawnView, SettingsMeasured, NSTextF
         let problem = AereSettings.shared.setAskCustomTemplate(box.field.stringValue)
         problemLabel.stringValue = problem.map { "That address won't work: \($0.message)" } ?? ""
         problemLabel.setAccessibilityValue(problemLabel.stringValue)
+        problemLabel.isHidden = problem == nil
         settingsHeightChanged()
     }
 

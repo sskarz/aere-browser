@@ -78,7 +78,7 @@ final class AuditsE2ETests: AereE2ETestCase {
 
     /// The Settings pane in its own window, as the Settings scene shows it.
     func openSettings(dark: Bool = false) -> (NSWindow, AereSettingsPaneView) {
-        let pane = AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: 480, height: AereSettingsPaneView.height))
+        let pane = AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: AereSettingsPaneView.height))
         let window = NSWindow(contentRect: pane.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
@@ -166,7 +166,7 @@ final class AuditsE2ETests: AereE2ETestCase {
             try choose("aere.settings.searchEngine.\(engine.rawValue)", inPicker: "aere.settings.searchEngine",
                        in: settingsWindow)
             XCTAssertEqual(AereSettings.shared.searchEngine, engine)
-            XCTAssertEqual(pane.searchPicker.button.accessibilityValue() as? String, engine.rawValue)
+            XCTAssertEqual(pane.searchPicker.button.accessibilityValue() as? String, engine.displayName)
             XCTAssertTrue(pane.searchPicker.title.hasPrefix(engine.displayName), "The picker shows \(engine.displayName)")
             let suggestion = try XCTUnwrap(searchSuggestion(for: "macOS tips", in: browser, window: window),
                                            "A search row for \(engine)")

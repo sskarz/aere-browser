@@ -132,7 +132,6 @@ final class SettingsRowSet: NSObject {
                 let chosen = selected()
                 let title = choices.first { $0.id == chosen }?.title ?? chosen
                 if menus[id]?.title != title { menus[id]?.title = title }
-                menus[id]?.button.setAccessibilityValue(chosen)
                 menus[id]?.button.isEnabled = isEnabled
             case let .buttons(specs):
                 for button in specs { buttons[button.identifier]?.isEnabled = isEnabled && button.isEnabled() }

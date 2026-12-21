@@ -88,6 +88,13 @@ final class SiteSearchRowView: KeyedItemView {
     }
 }
 
+extension SiteSearchRowView: SettingsFindable {
+    var rowID: String { "aere.siteSearchEditor.row.\(engine.keyword)" }
+    var name: String { "\(engine.name) (\(engine.keyword))" }
+    var searchText: String { "\(engine.keyword) \(engine.name)" }
+    func showFound() { window?.makeFirstResponder(self) }
+}
+
 /// A small key with a thicker lower edge: a keyword, or a shortcut's keys.
 enum SettingsKeyChip {
     static func draw(_ ctx: CGContext, in rect: CGRect, dark: Bool, face: AereTheme.Swatch = .settingsPaper, edge: AereTheme.Swatch = .settingsLine) {
@@ -189,7 +196,7 @@ final class SiteSearchEditorView: FlippedDrawnView, SettingsMeasured, NSTextFiel
                                                           template: urlBox.field.stringValue, replacing: editingID)
         if let problem {
             banner.message = problem.message
-            settingsHeightChanged()
+            showForm()
             return
         }
         let id = editingID
@@ -215,10 +222,13 @@ final class SiteSearchEditorView: FlippedDrawnView, SettingsMeasured, NSTextFiel
         guard let engine = AereSettings.shared.siteSearch.engine(id: id) else { return }
         if editingID != nil, editingID != id, form != filled {
             banner.message = "Save or cancel your changes first."
-            settingsHeightChanged()
+            showForm()
             return
         }
-        defer { window?.makeFirstResponder(keywordBox.field) }
+        defer {
+            window?.makeFirstResponder(keywordBox.field)
+            showForm()
+        }
         guard editingID != id else { return }
         if editingID == nil { draft = form }
         editingID = id
@@ -229,7 +239,14 @@ final class SiteSearchEditorView: FlippedDrawnView, SettingsMeasured, NSTextFiel
         saveButton.setAccessibilityLabel("Save")
         cancelButton.isHidden = false
         banner.message = nil
+    }
+
+    /// Brings the form and what is wrong with it into sight: it is under the list, at the end of a page that scrolls.
+    private func showForm() {
         settingsHeightChanged()
+        enclosing(AereSettingsTabsView.self)?.layoutSubtreeIfNeeded()
+        let top = formTitle.frame.minY - 12
+        scrollToVisible(NSRect(x: 0, y: top, width: bounds.width, height: bounds.height - top))
     }
 
     @objc private func deleteAction(_ sender: ScribbleNSButton) {

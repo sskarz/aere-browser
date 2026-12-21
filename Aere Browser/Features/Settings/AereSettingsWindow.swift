@@ -29,6 +29,9 @@ final class AereSettingsWindowController: NSWindowController, NSWindowDelegate {
         window.contentMinSize = NSSize(width: min(size.width, AereSettingsTabsView.minimumSize.width),
                                        height: min(size.height, AereSettingsTabsView.minimumSize.height))
         window.setFrameAutosaveName("")
+        // Tab goes on from the search field to the sections and the page. (Without this AppKit makes no loop, as the window has
+        // a first responder of its own.)
+        window.autorecalculatesKeyViewLoop = true
         if nonIntrusive {
             window.animationBehavior = .none
             window.isRestorable = false
@@ -44,6 +47,7 @@ final class AereSettingsWindowController: NSWindowController, NSWindowDelegate {
     func show(nonIntrusive: Bool) {
         guard let window else { return }
         tabsView.finishTransition()
+        tabsView.clearSearch()
         // The stored section may have changed since the window was last up.
         let stored = AereSettings.shared.selectedSettingsTab
         if stored != AereSettingsTabsView.section(of: tabsView.selectedPageID) { tabsView.select(stored, animated: false) }

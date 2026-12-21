@@ -25,7 +25,7 @@ extension SettingsTabsE2ETests {
     func testEveryPictureHasARowAndItsWordsFit() throws {
         for dark in [false, true] {
             let (window, view) = open("general", dark: dark)
-            var shown: Set<SettingsTutorial> = []
+            var shown: Set<SettingsTutorial> = [], marks: [String] = []
             for section in AereSettingsTabsView.pages {
                 view.select(section.id, animated: false)
                 view.layoutSubtreeIfNeeded()
@@ -33,6 +33,7 @@ extension SettingsTabsE2ETests {
                 XCTAssertEqual(view.picture.isHidden, rows.isEmpty, "\(section.id): a panel only where there is a picture")
                 if let first = rows.first { XCTAssertEqual(view.picture.tutorial, first.tutorial, "\(section.id) starts with its first picture") }
                 let area = view.scrollerFrame
+                marks += rows.compactMap { $0.playButton?.accessibilityIdentifier() }
                 for row in rows {
                     let tutorial = try XCTUnwrap(row.tutorial)
                     row.point()
@@ -48,6 +49,7 @@ extension SettingsTabsE2ETests {
                     if shown.insert(tutorial).inserted { try savePicture(tutorial, dark: dark) }
                 }
             }
+            XCTAssertEqual(Set(marks).count, marks.count, "Every play mark has an id of its own")
             XCTAssertEqual(shown, Set(SettingsTutorial.allCases), "Every picture is somewhere")
             window.orderOut(nil)
         }
@@ -104,7 +106,7 @@ extension SettingsTabsE2ETests {
         let byKeyboard = await waitUntil { view.picture.tutorial == .flightPaths }
         XCTAssertTrue(byKeyboard, "The picture follows the keyboard")
         // And the play mark.
-        XCTAssertTrue(driver.pressElement(identifier: "aere.settings.play.aere.settings.archiveTodayAfter", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.settings.play.archiveTodayAfter", in: window))
         XCTAssertEqual(view.picture.tutorial, .archive)
         XCTAssertEqual(view.picture.accessibilityValue() as? String, SettingsTutorial.archive.title)
     }
