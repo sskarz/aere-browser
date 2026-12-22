@@ -66,12 +66,14 @@ enum ProjectDeletion {
         var memoryNotes = 0
         /// (Project tools) Tools of its own.
         var tools = 0
+        /// (Project skills)
+        var skills = 0
 
         /// Something wouldn't come back with Undo, or the person has copies to decide on.
         var asks: Bool { working > 0 || coordinatorWorks || unsaved > 0 || !copies.isEmpty }
 
         static func == (a: Summary, b: Summary) -> Bool {
-            a.memoryNotes == b.memoryNotes && a.tools == b.tools && a.coordinatorWorks == b.coordinatorWorks && a.unsaved == b.unsaved && a.keepers == b.keepers && a.projectID == b.projectID && a.name == b.name && a.threads == b.threads && a.allowedRules == b.allowedRules
+            a.memoryNotes == b.memoryNotes && a.tools == b.tools && a.skills == b.skills && a.coordinatorWorks == b.coordinatorWorks && a.unsaved == b.unsaved && a.keepers == b.keepers && a.projectID == b.projectID && a.name == b.name && a.threads == b.threads && a.allowedRules == b.allowedRules
                 && a.working == b.working && a.copies == b.copies && a.artifacts?.count == b.artifacts?.count
                 && a.artifacts?.bytes == b.artifacts?.bytes
         }
@@ -91,6 +93,7 @@ enum ProjectDeletion {
             }
             if memoryNotes > 0 { lines.append(memoryNotes == 1 ? "Its memory (1 note)" : "Its memory (\(memoryNotes) notes)") }
             if tools > 0 { lines.append(tools == 1 ? "Its 1 tool and that tool's keys" : "Its \(tools) tools and their keys") }
+            if skills > 0 { lines.append(skills == 1 ? "Its 1 skill" : "Its \(skills) skills") }
             switch allowedRules {
             case 0: lines.append("Its reports")
             case 1: lines.append("Its reports and the 1 thing threads may do without asking")
@@ -151,6 +154,7 @@ enum ProjectDeletion {
                               artifacts: artifacts)
         summary.memoryNotes = ProjectMemoryTool.items(for: projectID).filter { !$0.isIndex }.count
         summary.tools = ProjectKit.tools(in: projectID).count
+        summary.skills = ProjectSkills.skills(in: projectID).count
         return lookedAtAgain(summary)
     }
 

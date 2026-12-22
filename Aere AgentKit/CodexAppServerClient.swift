@@ -249,6 +249,7 @@ public actor CodexAppServerClient: AgentChatClient {
         if let note = options.roleNote, let instructions = await developerInstructions(adding: note, cwd: folder?.path) {
             params["developerInstructions"] = instructions
         }
+        await addSkills(options.skillsFolder)
         let answer: AgentJSON?
         do {
             answer = try await call("thread/start", params, timeout: Self.requestTimeout)
@@ -265,6 +266,19 @@ public actor CodexAppServerClient: AgentChatClient {
         await adoptThread(object, options: options)
         await refreshCommands(reload: false)
         return id
+    }
+
+    /// (Project skills, 2026-12-22) The project's own skills, beside the ones Codex finds by itself. It holds for this
+    /// app-server only, which runs this one chat; nothing is written to the person's Codex settings. An older Codex that
+    /// doesn't know the call goes on without them.
+    private func addSkills(_ folder: URL?) async {
+        guard let folder else { return }
+        do {
+            _ = try await call("skills/extraRoots/set", ["extraRoots": [folder.path]], timeout: Self.requestTimeout)
+        } catch {
+            guard !closed else { return }
+            continuation.yield(.notice("This version of Codex can't load the project's skills. Update Codex to use them here."))
+        }
     }
 
     /// What `thread/start` and `thread/resume` both carry: Aere's MCP server and the project's in the per-thread config, and the model
@@ -357,6 +371,10 @@ public actor CodexAppServerClient: AgentChatClient {
             guard !closed else { throw AgentChatError.notReady("The agent hasn't started yet.") }
             guard threadID == nil else { throw AgentChatError.protocolError("This chat already has a thread.") }
         }
+        await addSkills(options.skillsFolder)
+        // (That was a wait too.)
+        guard !closed else { throw AgentChatError.notReady("The agent hasn't started yet.") }
+        guard threadID == nil else { throw AgentChatError.protocolError("This chat already has a thread.") }
         // Notifications for the thread (an unfinished item's `item/started`) may come before the answer.
         threadID = id
         let answer: AgentJSON?

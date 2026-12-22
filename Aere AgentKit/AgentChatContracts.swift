@@ -98,6 +98,11 @@ nonisolated public struct AgentChatSessionOptions: Sendable, Equatable {
     /// every other agent and outside a project. Never anything the person or a page wrote.
     public var roleNote: String?
 
+    /// (Project skills, 2026-12-22) The folder that holds the project's own skills (a folder with a SKILL.md each), for an
+    /// agent told of it in words of its own: Codex (`skills/extraRoots/set`). Agents that read skills in their extra roots
+    /// have it in `additionalDirectories`, OpenCode in its environment.
+    public var skillsFolder: URL?
+
     /// Aere's own server first, then the project's.
     public var allServers: [AgentChatMCPServer] { [mcpServer] + projectServers }
 

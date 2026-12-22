@@ -81,6 +81,10 @@ protocol AgentPaneLaunching: AnyObject {
     /// `profileID` is the chat's own profile: saved keys are read from it only (none when it's nil), never from the
     /// front window's.
     func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?) throws -> any AgentChatClient
+    /// (Project skills) The same for a chat with skills of its project's own, in `skillsFolder`: OpenCode is told of them in
+    /// its environment. A default leaves them out.
+    func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?,
+                    skillsFolder: URL?) throws -> any AgentChatClient
     /// Aere's MCP server entry for a chat whose session is `sessionID`: the embedded `aere` helper with that chat's
     /// key (`AgentPaneSessionKeying.issueKey`) in `AERE_CLIENT_TOKEN`.
     func mcpServer(for sessionID: AgentSessionID) throws -> AgentChatMCPServer
@@ -92,6 +96,11 @@ protocol AgentPaneLaunching: AnyObject {
 }
 
 extension AgentPaneLaunching {
+    func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?,
+                    skillsFolder: URL?) throws -> any AgentChatClient {
+        try makeClient(for: kind, model: model, projectFolder: projectFolder, profileID: profileID)
+    }
+
     func setUp(_ kind: AgentPaneAgentKind, progress: @escaping @MainActor (String) -> Void) async throws {
         try await setUp(kind)
     }

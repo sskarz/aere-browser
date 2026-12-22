@@ -52,37 +52,14 @@ extension ProjectContextView {
     }
 }
 
-final class ProjectToolRowView: KeyedItemView {
+final class ProjectToolRowView: ProjectKitItemView {
     private(set) var item: ProjectContextView.ToolItem
     var onCheck: (() -> Void)?
     var onSwitch: ((Bool) -> Void)?
-    var isReadOnly = false
-    private let nameLabel = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .medium)
-    private let lineLabel = ScribbleLabels.body("", size: 11.5)
-    private let detailLabel = ScribbleLabels.body("", size: 11)
-    let moreButton: ScribbleIconButton
-    private let baseID: String
-    private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
-
-    static let preferredHeight: CGFloat = 58
 
     init(item: ProjectContextView.ToolItem, identifier: String) {
         self.item = item
-        baseID = identifier
-        moreButton = ScribbleIconButton(glyph: .chevronDown, identifier: identifier + ".more", label: "Tool options")
-        super.init(itemID: item.id.uuidString, kind: "tool")
-        ScribbleLabels.identify(self, identifier, label: item.name)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.group)
-        for label in [nameLabel, lineLabel, detailLabel] {
-            label.lineBreakMode = .byTruncatingTail
-            label.setAccessibilityElement(false)
-        }
-        moreButton.target = self
-        moreButton.action = #selector(morePressed)
-        moreButton.lineWidth = 1.3
-        itemMenu = { [weak self] in self?.rowMenu() ?? ItemMenu() }
-        [nameLabel, lineLabel, detailLabel, moreButton].forEach(addSubview)
+        super.init(itemID: item.id.uuidString, kind: "tool", identifier: identifier, optionsLabel: "Tool options")
         apply(item)
     }
 
@@ -90,84 +67,18 @@ final class ProjectToolRowView: KeyedItemView {
 
     func apply(_ item: ProjectContextView.ToolItem) {
         self.item = item
-        nameLabel.stringValue = item.name
-        nameLabel.textColor = (item.isOn ? AereTheme.Swatch.ink : .inkSecondary).nsColor
-        lineLabel.stringValue = item.line
-        lineLabel.textColor = (item.hasProblem ? AereTheme.Swatch.warningText : .inkSecondary).nsColor
-        detailLabel.stringValue = item.detail
-        setAccessibilityLabel(item.name)
-        setAccessibilityValue("\(item.line), \(item.detail)")
-        toolTip = item.hasProblem ? item.line : nil
-        needsLayout = true
-        needsDisplay = true
+        show(.init(name: item.name, line: item.line, detail: item.detail, isOn: item.isOn, hasProblem: item.hasProblem, glyph: .puzzle))
     }
 
-    private func rowMenu() -> ItemMenu {
+    override func rowMenu() -> ItemMenu {
         var menu = ItemMenu()
-        guard !isReadOnly else {
-            menu.delete = [.init("Remove from Project", "\(baseID).remove") { [weak self] in self?.onDelete?() }]
-            return menu
-        }
+        menu.delete = [.init("Remove from Project", "\(baseID).remove") { [weak self] in self?.onDelete?() }]
+        guard !isReadOnly else { return menu }
         menu.open = [.init("Edit…", "\(baseID).edit") { [weak self] in self?.onOpen?() }]
         let isOn = item.isOn
         menu.own = [.action(.init("Check Again", "\(baseID).check", isEnabled: isOn) { [weak self] in self?.onCheck?() }),
                     .action(.init(isOn ? "Turn Off" : "Turn On", "\(baseID).switch") { [weak self] in self?.onSwitch?(!isOn) })]
-        menu.delete = [.init("Remove from Project", "\(baseID).remove") { [weak self] in self?.onDelete?() }]
         return menu
-    }
-
-    func menu() -> NSMenu { rowMenu().build() ?? NSMenu() }
-
-    @objc private func morePressed() {
-        menu().popUp(positioning: nil, at: NSPoint(x: moreButton.frame.minX, y: moreButton.frame.maxY + 2), in: self)
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        guard let onOpen else { return false }
-        onOpen()
-        return true
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
-    }
-
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
-
-    override func mouseUp(with event: NSEvent) {
-        guard event.clickCount == 1, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-        onOpen?()
-    }
-
-    override func layout() {
-        super.layout()
-        let x: CGFloat = 36
-        let right = bounds.width - 34
-        moreButton.frame = NSRect(x: right + 4, y: 10, width: 24, height: 24)
-        nameLabel.frame = NSRect(x: x, y: 5, width: right - x - 4, height: 18)
-        lineLabel.frame = NSRect(x: x, y: 23, width: right - x - 4, height: 15)
-        detailLabel.frame = NSRect(x: x, y: 39, width: right - x - 4, height: 14)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        if hovering {
-            ctx.addPath(ScribblePen.roughRoundedRect(bounds.insetBy(dx: 1, dy: 1), radius: 8, seed: AereTheme.seed(for: item.id.uuidString),
-                                                     wobble: 0.35, outline: false).cgPath)
-            ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.16) ?? .clear)
-            ctx.fillPath()
-        }
-        ctx.addPath(ScribbleGlyph.puzzle.path(in: CGRect(x: 10, y: 9, width: 18, height: 18), seed: AereTheme.seed(for: item.name)))
-        let swatch: AereTheme.Swatch = item.hasProblem ? .warningText : item.isOn ? .ink : .inkFaint
-        ctx.setStrokeColor(swatch.cgColor(dark: dark))
-        ctx.setLineWidth(1.4)
-        ctx.setLineCap(.round)
-        ctx.setLineJoin(.round)
-        ctx.strokePath()
     }
 }
 

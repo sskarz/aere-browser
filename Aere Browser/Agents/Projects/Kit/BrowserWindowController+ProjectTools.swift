@@ -18,23 +18,23 @@ extension BrowserWindowController {
         context.onSwitchTool = { [weak self] id, isOn in
             guard let self, let project = self.openProjectID else { return }
             ProjectKit.setOn(isOn, id, in: project)
-            self.projectToolsChanged(in: project)
+            self.projectKitChanged(in: project)
         }
         context.onRemoveTool = { [weak self] id in self?.removeProjectTool(id) }
     }
 
     /// (Play-test) A box nobody has written in yet is a new chat to the person, but its agent may be running already, and
-    /// agents read their tools only when they start: that box starts again, with what is typed in it.
-    private func projectToolsChanged(in project: UUID, says: Bool = true) {
+    /// agents read their tools and skills only when they start: that box starts again, with what is typed in it.
+    func projectKitChanged(in project: UUID, says: Bool = true) {
         refreshProjectDesk()
         if let box = agentPaneController.chat, box.projectSpaceID == project, box.isNewChat || box.isNewCoordinatorBox {
             agentPaneController.restartNewChat()
         }
-        if says { sayWhenToolsApply(in: project) }
+        if says { sayWhenKitApplies(in: project) }
     }
 
-    /// Open chats read the project's tools when their agent starts.
-    private func sayWhenToolsApply(in project: UUID) {
+    /// Open chats read the project's tools and skills when their agent starts.
+    func sayWhenKitApplies(in project: UUID) {
         let hasOpenChat = ProjectSpaces.allChats.contains { chat in
             chat.projectSpaceID == project && ![.closed, .resting].contains(chat.phase) && chat.agentProcessIdentifier != nil
         }
@@ -81,7 +81,7 @@ extension BrowserWindowController {
         card.onSaved = { [weak self] in
             guard let self else { return }
             self.dismissOverlay()
-            self.projectToolsChanged(in: project)
+            self.projectKitChanged(in: project)
         }
         presentCard(card, .centered)
     }
@@ -113,13 +113,13 @@ extension BrowserWindowController {
     func removeProjectTool(_ id: UUID) {
         guard let project = openProjectID, let removed = ProjectKit.remove(id, in: project) else { return }
         let keys = Task { await ProjectKit.takeKeys(of: id, in: project) }
-        projectToolsChanged(in: project, says: false)  // (the Undo note stands there)
+        projectKitChanged(in: project, says: false)  // (the Undo note stands there)
         ItemUndoToast.show("Removed \(removed.tool.name) from the project", in: window,
                            failure: AereProjects.project(project) == nil ? "The project is gone" : "Already deleted") { [weak self] in
             guard ProjectKit.putBack(removed, in: project) else { return false }
             Task { @MainActor [weak self] in
                 await ProjectKit.giveBackKeys(await keys.value, of: id, in: project)
-                self?.projectToolsChanged(in: project, says: false)  // (with its keys: an agent that starts now needs them)
+                self?.projectKitChanged(in: project, says: false)  // (with its keys: an agent that starts now needs them)
             }
             self?.refreshProjectDesk()
             return true

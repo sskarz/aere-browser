@@ -36,6 +36,25 @@ extension AgentPaneUnitTests {
         await client.close()
     }
 
+    /// (Project skills, 2026-12-22) A project's own skills reach Codex as an extra root, and one too old for that says so.
+    func testCodexIsGivenAProjectsSkills() async throws {
+        let scratch = try makeScratch()
+        let skills = URL(fileURLWithPath: scratch.path("skills"), isDirectory: true)
+        try FileManager.default.createDirectory(at: skills.appendingPathComponent("release-post"), withIntermediateDirectories: true)
+        try Data("---\nname: release-post\ndescription: d\n---\n".utf8).write(to: skills.appendingPathComponent("release-post/SKILL.md"))
+        let (client, log, _) = try await startFake(codex: true, scratch: scratch, skills: skills)
+        let listed = await waitUntil { self.commands(log).contains { $0.name == "release-post" } }
+        XCTAssertTrue(listed, "\(commands(log).map(\.name))")
+        XCTAssertEqual(notices(log), [])
+        await client.close()
+
+        let (old, oldLog, _) = try await startFake(codex: true, ["--no-extra-roots"], scratch: scratch, skills: skills)
+        let told = await waitUntil { !self.commands(oldLog).isEmpty && !self.notices(oldLog).isEmpty }
+        XCTAssertTrue(told, "the chat goes on all the same")
+        XCTAssertEqual(notices(oldLog), ["This version of Codex can't load the project's skills. Update Codex to use them here."])
+        await old.close()
+    }
+
     func testCodexRunsASkillAsItsTerminalDoes() async throws {
         let scratch = try makeScratch()
         let (client, log, _) = try await startFake(codex: true, scratch: scratch)

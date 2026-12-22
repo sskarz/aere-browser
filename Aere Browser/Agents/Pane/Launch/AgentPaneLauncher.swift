@@ -363,8 +363,14 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     }
 
     func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?) throws -> any AgentChatClient {
+        try makeClient(for: kind, model: model, projectFolder: projectFolder, profileID: profileID, skillsFolder: nil)
+    }
+
+    func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?,
+                    skillsFolder: URL?) throws -> any AgentChatClient {
         if var launch = AgentPaneServices.testLaunchOverride?(kind) {
             if let projectFolder { launch.workingDirectory = projectFolder }
+            if kind == .opencode, let skillsFolder { launch.environment = Self.adding(skills: skillsFolder, to: launch.environment) }
             return track(Self.client(for: launch, projectFolder: nil))
         }
         guard let plan = plan(for: kind) else {
@@ -378,6 +384,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
                 let inherited = plan.environment ?? Self.baseEnvironment(loginPath: plan.loginPath)
                 let added = await Self.openCodeAdditions(inherited: inherited, profileID: profileID)
                 if !added.isEmpty { plan.environment = inherited.merging(added) { own, _ in own } }
+                // (Project skills) After those, so that both fit in the one variable.
+                if let skillsFolder { plan.environment = Self.adding(skills: skillsFolder, to: plan.environment ?? inherited) }
             }
             var credential: String?
             if let variable = plan.keyVariable {
@@ -401,6 +409,14 @@ final class AgentPaneLauncher: AgentPaneLaunching {
                 if isTemporary { try? FileManager.default.removeItem(at: folder) }
             }
         })
+    }
+
+    /// (Project skills, 2026-12-22) OpenCode's environment with the folder of the project's own skills. As it was when the
+    /// person's own inline config can't be read.
+    nonisolated static func adding(skills folder: URL, to environment: [String: String]) -> [String: String] {
+        let name = AgentOpenCodeEnvironment.inlineConfigVariable
+        guard let config = AgentOpenCodeEnvironment.addingSkills(folder, to: environment[name]) else { return environment }
+        return environment.merging([name: config]) { _, new in new }
     }
 
     /// (OpenCode) What `AgentOpenCodeEnvironment` adds from the chat's profile's "Other AI services" (`profileID`; nothing

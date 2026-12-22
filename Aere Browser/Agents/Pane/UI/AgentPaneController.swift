@@ -3960,6 +3960,7 @@ enum AgentPaneFeature {
                 _ = await ProjectThreadMerge.tidyMergedBranches()
                 // (Project tools) The keys of projects deleted just before Aere quit.
                 await ProjectKit.finishForgetting()
+                await ProjectSkills.tidyCopies()
             }
         }
         ProjectSpaces.install()

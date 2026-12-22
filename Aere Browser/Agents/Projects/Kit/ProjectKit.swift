@@ -44,19 +44,25 @@ nonisolated struct ProjectTool: Codable, Equatable, Identifiable, Sendable {
         "\(Self.slug(name))_\(id.uuidString.lowercased().prefix(4))"
     }
 
-    /// Lower-case letters, digits and dashes, 1 to 20 of them. Never one that reads as Aere's own server ("aere",
+    /// 1 to 20 letters, digits and dashes. Never one that reads as Aere's own server ("aere",
     /// "aere_5bf1d3d7"): what that one may do without a card must not pass to a tool with its name.
     static func slug(_ name: String) -> String {
+        let out = dashed(name, limit: 20)
+        if out.isEmpty { return "tool" }
+        return out.hasPrefix("aere") ? "my-" + out : out
+    }
+
+    /// `name` in lower-case letters, digits and dashes, `limit` of them at most; "" when it has none.
+    static func dashed(_ name: String, limit: Int) -> String {
         let folded = name.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil).lowercased()
         var out = ""
         for scalar in folded.unicodeScalars {
             if ("a"..."z").contains(scalar) || ("0"..."9").contains(scalar) { out.unicodeScalars.append(scalar) }
             else if !out.isEmpty, !out.hasSuffix("-") { out += "-" }
         }
-        out = String(out.prefix(20))
+        out = String(out.prefix(limit))
         while out.hasSuffix("-") { out.removeLast() }
-        if out.isEmpty { return "tool" }
-        return out.hasPrefix("aere") ? "my-" + out : out
+        return out
     }
 
     /// What to start, with its keys filled in. Nil: what was typed can't be read as a command or an address.
@@ -304,9 +310,10 @@ enum ProjectKit {
         await keys.save(taken, of: id, project: project)
     }
 
-    /// The project was deleted: its tools and their keys go with it.
+    /// The project was deleted: its tools, their keys and its skills go with it.
     static func forget(_ project: UUID) {
         loaded[project] = []
+        ProjectSkills.forgetCopies(of: project)
         // The folder's name says it is deleted until the Keychain is done: Aere may quit first (`finishForgetting`).
         let folder = folder(for: project), gone = folder.appendingPathExtension(deletedExtension)
         guard FileManager.default.fileExists(atPath: folder.path) else { return }
@@ -340,5 +347,6 @@ enum ProjectKit {
         loaded = [:]
         keys = makeKeyStore()
         ProjectToolStarter.resetForTests()
+        ProjectSkills.resetForTests()
     }
 }

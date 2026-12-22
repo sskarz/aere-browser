@@ -20,6 +20,9 @@
 //      inline config names a variable in the provider's `env` list (OpenCode's documented way to give a provider its
 //      key) and that variable holds the key. With no key saved, the inline config is exactly what it was before.
 //
+//    • (Project skills, 2026-12-22) A project's own skills: one more folder in the inline config's `skills`, added to
+//      whatever that variable holds (`addingSkills`).
+//
 //  The keys are in OpenCode's environment, so the commands it runs can read them too, exactly like a key exported in
 //  the person's shell profile; Settings says so (`AgentAccountCatalog.openCodeNote`).
 //
@@ -90,6 +93,21 @@ nonisolated public enum AgentOpenCodeEnvironment {
             if usableKey { added[localKeyVariable] = localKey }
         }
         return added
+    }
+
+    /// (Project skills, 2026-12-22) `config` (what the inline config variable holds already: the person's own, or the local
+    /// model's address) with one more folder of skills. OpenCode adds the folders named here to the ones in the person's
+    /// files (checked with 2.6.1). Nil when `config` can't be read as JSON: it is the person's, so it stays as it is.
+    public static func addingSkills(_ folder: URL, to config: String?) -> String? {
+        var object: [String: Any] = [:]
+        if let config, !isUnset(config) {
+            guard let read = (try? JSONSerialization.jsonObject(with: Data(config.utf8))) as? [String: Any] else { return nil }
+            object = read
+        }
+        guard let folders = (object["skills"] ?? [Any]()) as? [Any] else { return nil }
+        object["skills"] = folders + [folder.path]
+        return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]))
+            .map { String(decoding: $0, as: UTF8.self) }
     }
 
     /// Variables Aere needs the saved keys for (the ones `inherited` doesn't set already): reading a key from the

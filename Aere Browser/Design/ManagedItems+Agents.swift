@@ -137,6 +137,17 @@ nonisolated extension ManagedItems {
             sources: [.row("ProjectToolRowView")]
         ),
         .init(
+            name: "Skill of a project (one only its chats use)",
+            found: "The Skills section of the project’s Context tab.",
+            made: "+ Add there: pick the folder that holds its SKILL.md.",
+            opened: "Click its row, or Open on right-click or in its ··· menu: its SKILL.md opens in your editor. Show in Finder shows its files.",
+            renamed: "By the name in its SKILL.md.",
+            closed: nil,
+            removed: "Remove from Project on right-click or in its ··· menu, or ⌫: it goes to the Trash, and for good with its project. Turn Off keeps it.",
+            removal: .undo,
+            sources: [.row("ProjectSkillRowView")]
+        ),
+        .init(
             name: "What a project’s agents may do without asking",
             found: "The project’s Context tab.",
             made: "“Always allow in this project” when an agent asks.",

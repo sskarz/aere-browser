@@ -1,6 +1,6 @@
 # A project's own tools
 
-(2026-12-22, part 1 of 3; skills and instructions follow.) A project can have MCP servers of its own, a Discord one for example. Only that project's chats load them. A chat of another project, or of none, is never told about them, so they cost it no context.
+(2026-12-22, part 1 of 3; its own skills are in [project-skills.md](project-skills.md), instructions follow.) A project can have MCP servers of its own, a Discord one for example. Only that project's chats load them. A chat of another project, or of none, is never told about them, so they cost it no context.
 
 ## For the person
 

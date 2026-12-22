@@ -413,6 +413,7 @@ final class AgentPaneChat {
         watchedSkills = next
         onChange?(.options)
     }
+    private var saidAboutSkills = false
     /// (PR 2) Watches the agent's skill folders while it runs (`AgentPaneSkillWatch`).
     private(set) var skillWatch: AgentPaneSkillWatch?
     /// Tests: no watch (a chat's folder is the test's own).
@@ -1831,8 +1832,10 @@ final class AgentPaneChat {
                 await askAboutProjectServers(in: folder, source: projectServersSource)
                 guard phase == .starting else { return }
             }
+            let skills = await projectSkills()
+            guard phase == .starting else { return }
             let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: workplace.workingFolder,
-                                                 profileID: profileID)
+                                                 profileID: profileID, skillsFolder: skills?.skills)
             // A fresh start: nothing from an earlier agent stands for this one.
             usageBeforeWake = AgentChatUsage()
             if !usage.isEmpty {
@@ -1850,6 +1853,7 @@ final class AgentPaneChat {
             options.roleNote = ProjectMCPTools.roleNote(for: handle.id, kind: choice.kind)
             // (Project tools, 2026-12-22) The project's own tools; a chat outside a project gets none.
             options.projectServers = ProjectToolStarter.servers(for: projectSpaceID, beside: server)
+            give(skills, to: &options, agent: info)
             let id: String
             var reopened = false
             var droppedStaleReplay = false
@@ -3896,9 +3900,11 @@ final class AgentPaneChat {
                     await self.askAboutProjectServers(in: folder, source: self.projectServersSource)
                     guard self.phase == .starting else { return }
                 }
+                let skills = await self.projectSkills()
+                guard self.phase == .starting else { return }
                 let client = try launcher.makeClient(for: self.choice.kind, model: self.model,
                                                      projectFolder: self.workplace.workingFolder ?? self.keptFolder,
-                                                     profileID: self.profileID)
+                                                     profileID: self.profileID, skillsFolder: skills?.skills)
                 self.usageBeforeWake = self.usage
                 self.attach(client)
                 let info = try await client.start()
@@ -3910,6 +3916,7 @@ final class AgentPaneChat {
                 options.roleNote = ProjectMCPTools.roleNote(for: sessionID, kind: self.choice.kind)
                 // (Project tools) As the project has them now: one added, changed or turned off while the chat rested counts.
                 options.projectServers = ProjectToolStarter.servers(for: self.projectSpaceID, beside: server)
+                self.give(skills, to: &options, agent: info)
                 self.isWaking = true
                 self.historyLoadedSeen = false
                 let cwd = self.sessionCwd
@@ -3946,6 +3953,39 @@ final class AgentPaneChat {
                 self.failWake("Couldn't pick this chat up again: \(why). Start a new chat to go on.")
             }
         }
+    }
+
+    /// (Project skills, 2026-12-22) The project's own skills as this chat's agent reads them, made before it starts. Nil
+    /// outside a project, and when the project has none on. What goes wrong is said once and never stops the chat.
+    private func projectSkills() async -> ProjectSkillCopy? {
+        guard let project = projectSpaceID, ProjectSkills.hasSkills(in: project) else { return nil }
+        guard ProjectSkillCopies.Layout(choice.kind) != nil else {
+            sayAboutSkills("\(choice.displayName) can't load a project's own skills yet. This chat goes on without them.")
+            return nil
+        }
+        do {
+            return try await ProjectSkills.copy(for: choice.kind, in: project)
+        } catch {
+            sayAboutSkills("The project's skills couldn't be made ready: \(error.localizedDescription) This chat goes on without them.")
+            return nil
+        }
+    }
+
+    private func give(_ skills: ProjectSkillCopy?, to options: inout AgentChatSessionOptions, agent: AgentChatAgentInfo) {
+        guard let skills else { return }
+        options.skillsFolder = skills.skills
+        guard ProjectSkillCopies.readsExtraRoots(choice.kind) else { return }
+        options.additionalDirectories.append(skills.root)
+        if !agent.acceptsAdditionalDirectories {
+            sayAboutSkills("This version of \(choice.displayName) can't load the project's skills. Update it to use them here.")
+        }
+    }
+
+    /// Once in a chat, however often its agent starts again.
+    private func sayAboutSkills(_ text: String) {
+        guard phase == .starting, !saidAboutSkills else { return }
+        saidAboutSkills = true
+        appendEntry(.notice(text: text, isProblem: true))
     }
 
     /// (Project tools, 2026-12-22) Some agents open a session only once its MCP servers answered. When that takes too long,

@@ -143,6 +143,7 @@ USAGE = "--usage" in args
 # codex: the person's own developer_instructions that config/read returns; --no-config-read answers it as unknown.
 DEV_INSTRUCTIONS = arg_value("--dev-instructions")
 NO_CONFIG_READ = "--no-config-read" in args
+NO_EXTRA_ROOTS = "--no-extra-roots" in args
 FAKE_AUTH_QUERY = ("response_type=code&client_id=app_fakeCodexClient&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"
                    "&scope=openid+profile+email+offline_access&code_challenge=fakeChallenge-123_abc&code_challenge_method=S256"
                    "&id_token_add_organizations=true&codex_cli_simplified_flow=true&state=fakeState-XYZ_789&originator=codex_cli_rs")
@@ -1143,6 +1144,14 @@ def codex_main():
                 send({"id": msg["id"], "result": {"data": catalog[1:], "nextCursor": None}})
             else:
                 send({"id": msg["id"], "result": {"data": catalog[:1], "nextCursor": "page-2"}})
+        elif method == "skills/extraRoots/set" and not NO_EXTRA_ROOTS:
+            # As codex does: every folder with a SKILL.md in them is a skill from the next skills/list on.
+            for root in (msg.get("params") or {}).get("extraRoots") or []:
+                for name in sorted(os.listdir(root)):
+                    path = os.path.join(root, name, "SKILL.md")
+                    if os.path.exists(path):
+                        CX_SKILLS.append({"name": name, "description": "From an extra root", "path": path, "scope": "user", "enabled": True})
+            send({"id": msg["id"], "result": {}})
         elif method == "skills/list":
             state["skills_params"] = msg.get("params") or {}
             send({"id": msg["id"], "result": {"data": [{"cwd": state.get("cwd") or "/", "skills": CX_SKILLS, "errors": []}]}})

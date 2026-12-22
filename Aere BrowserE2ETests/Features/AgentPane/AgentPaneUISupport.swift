@@ -107,9 +107,13 @@ final class FakePaneChatClient: AgentChatClient {
                                       acceptsEmbeddedContext: acceptsEmbeddedContext,
                                       canListSessions: history != nil, canLoadSessions: history != nil)
         info.canDeleteSessions = history != nil && deletesSessions
+        info.acceptsAdditionalDirectories = acceptsAdditionalDirectories
         info.steering = steering
         return info
     }
+
+    /// (Project skills) Whether it takes extra roots, as Claude Code and Antigravity do.
+    var acceptsAdditionalDirectories = true
 
     /// (2026-12-17, queueing) How it takes a message into a running turn, and the messages it was steered.
     var steering: AgentChatSteering = .none
@@ -622,6 +626,15 @@ final class FakePaneLauncher: AgentPaneLaunching {
     private(set) var folders: [URL?] = []
     /// (Nightly security review) The profile each client was made for (its saved keys come only from there).
     private(set) var profiles: [UUID?] = []
+
+    /// (Project skills) The folder of the project's own skills each client was made with, when it was made with any.
+    private(set) var skillsFolders: [URL?] = []
+
+    func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?,
+                    skillsFolder: URL?) throws -> any AgentChatClient {
+        skillsFolders.append(skillsFolder)
+        return try makeClient(for: kind, model: model, projectFolder: projectFolder, profileID: profileID)
+    }
 
     func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?) throws -> any AgentChatClient {
         folders.append(projectFolder)
