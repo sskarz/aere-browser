@@ -45,6 +45,15 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
 
     // MARK: Read-only copy
 
+    /// The home the browsers are read from: this Mac's own, or a test home (`tools/e2e.sh --real-import=<folder>`, e.g.
+    /// one filled by tools/import-fill), so the check can run without touching anyone's real browser data.
+    private var sourceHome: URL {
+        if let path = ProcessInfo.processInfo.environment["AERE_REAL_IMPORT_HOME"], !path.isEmpty {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+    }
+
     private enum CopyError: Error { case permission, other }
 
     /// Copies one file with plain reads (never SQLite, never a write to the source). Returns false when the
@@ -146,8 +155,9 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
                                  to: to.appendingPathComponent("zen-sessions.jsonlz4"))
                 }
                 // (Import test 2026-12-19) Firefox's session files (open and pinned tabs) and its search engine file.
+                // With their dates: Aere reads the newer of the two session files.
                 for file in ["sessionstore.jsonlz4", "sessionstore-backups/recovery.jsonlz4", "search.json.mozlz4"] {
-                    try copyFile(from.appendingPathComponent(file), to: to.appendingPathComponent(file))
+                    try copyDated(from.appendingPathComponent(file), to: to.appendingPathComponent(file))
                 }
             }
         case .safari:
@@ -191,7 +201,7 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
         let copyHome = root.appendingPathComponent("home", isDirectory: true)
         try fm.createDirectory(at: copyHome, withIntermediateDirectories: true)
         scratchRoot = root
-        let realHome = fm.homeDirectoryForCurrentUser
+        let realHome = sourceHome
 
         var copied: [BrowserKind] = []
         var skipped: [BrowserKind: String] = [:]
@@ -246,7 +256,10 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
                 XCTAssertLessThanOrEqual(payload.history.count, BrowserImporter.historyLimit, "\(kind.rawValue): history cap")
                 XCTAssertLessThanOrEqual(tree.maxDepth, BrowserImporter.maxFolderDepth + 1, "\(kind.rawValue): folder depth")
                 XCTAssertLessThanOrEqual(spaceFolders.maxDepth, BrowserImporter.maxFolderDepth + 1, "\(kind.rawValue): pinned folder depth")
-                XCTAssertLessThanOrEqual(tree.folders, max(1, payload.bookmarkCount), "\(kind.rawValue): more folders than links")
+                // A deep chain of folders with one link at the bottom is real (the filled test profiles have one), so a
+                // folder chain's worth of slack on top of one folder per link.
+                XCTAssertLessThanOrEqual(tree.folders, max(1, payload.bookmarkCount) + BrowserImporter.maxFolderDepth + 1,
+                                         "\(kind.rawValue): far more folders than links")
                 XCTAssertLessThanOrEqual(tree.untitledFolders * 2, max(2, tree.folders), "\(kind.rawValue): most folders are untitled")
                 XCTAssertLessThanOrEqual(payload.spaces.count, 64, "\(kind.rawValue): Space count")
                 let badDates = payload.history.filter { $0.lastVisit < earliest || $0.lastVisit > latest }.count
@@ -304,7 +317,7 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
         let copyHome = root.appendingPathComponent("home", isDirectory: true)
         try fm.createDirectory(at: copyHome, withIntermediateDirectories: true)
         scratchRoot = root
-        guard try copyBrowser(.dia, realHome: fm.homeDirectoryForCurrentUser, copyHome: copyHome) else {
+        guard try copyBrowser(.dia, realHome: sourceHome, copyHome: copyHome) else {
             print("REAL-IMPORT dia found=false")
             throw XCTSkip("Dia has no data on this Mac")
         }

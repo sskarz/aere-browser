@@ -12,6 +12,7 @@
 #   tools/e2e.sh --slot 1 --real-import -only-testing:"Aere BrowserE2ETests/RealBrowserImportE2ETests"
 #                                                  opt-in import check against THIS Mac's real browser data (sets
 #                                                  TEST_RUNNER_AERE_REAL_IMPORT=1): read-only copies into /tmp, Dev build only
+#   tools/e2e.sh ... --real-import=/tmp/test-home  the same, reading browsers from a test home (filled by tools/import-fill)
 #   tools/e2e.sh --slot 4 --real-ask -only-testing:"Aere BrowserE2ETests/RealAskProviderE2ETests"
 #                                                  opt-in "Ask <provider>" check against the providers' LIVE sites (sets
 #                                                  TEST_RUNNER_AERE_REAL_ASK=1): signed out, one harmless question each
@@ -83,6 +84,7 @@ verbose=0
 real_sites=0
 real_ask=0
 real_import=0
+real_import_home=""
 real_ai=0
 wait_minutes=0
 build_only=0
@@ -110,6 +112,7 @@ while (( $# )); do
     --real-sites) real_sites=1; shift ;;
     --real-ask) real_ask=1; shift ;;
     --real-import) real_import=1; shift ;;
+    --real-import=*) real_import=1; real_import_home="${1#--real-import=}"; shift ;;
     --real-ai) real_ai=1; shift ;;
     --build-only) build_only=1; shift ;;
     --no-build) no_build=1; shift ;;
@@ -495,6 +498,11 @@ base=(-skipPackagePluginValidation
 # to /tmp/aere-real-import-<uuid>/ and imports from the copies into the test session's throwaway storage. It
 # refuses to run in anything but a Dev bundle id. Only counts and timings are printed (REAL-IMPORT lines).
 (( real_import )) && export TEST_RUNNER_AERE_REAL_IMPORT=1 && echo "    real import: ON (TEST_RUNNER_AERE_REAL_IMPORT=1; read-only copies of this Mac's browser data, Dev build only)"
+if [[ -n "$real_import_home" ]]; then
+  [[ -d "$real_import_home" ]] || { echo "error: --real-import=$real_import_home is not a folder" >&2; exit 64; }
+  export TEST_RUNNER_AERE_REAL_IMPORT_HOME="$real_import_home"
+  echo "    real import home: $real_import_home (instead of this Mac's own home)"
+fi
 
 # --real-ai: RealAIE2ETests uses Apple's real on-device model (only with --ai-engine=apple in the session). It never
 # downloads a model or shows a prompt; it skips when the model isn't available. Invented text only; M16-METRIC lines.
