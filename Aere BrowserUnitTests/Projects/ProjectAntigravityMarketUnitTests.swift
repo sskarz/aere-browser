@@ -216,6 +216,90 @@ final class ProjectAntigravityMarketUnitTests: AereUnitTestCase {
         XCTAssertFalse(contents.isAddress(filledWith: ["LOOKER": ""], for: "LOOKER"))
     }
 
+    func testAnAddressIsFittedToWhereItGoes() throws {
+        func address(_ url: String, _ typed: String) -> String? {
+            guard case .web(let url, _, _)? = ProjectToolRecipe(url: url).launch(keys: ["X": typed], places: nil, searchPath: nil) else { return nil }
+            return url.absoluteString
+        }
+        XCTAssertEqual(address("https://${X}/mcp", "https://me.looker.com/"), "https://me.looker.com/mcp")
+        XCTAssertEqual(address("https://${X}/mcp", " me.looker.com "), "https://me.looker.com/mcp")
+        XCTAssertEqual(address("${X}/a/mcp", "https://me.example.com/"), "https://me.example.com/a/mcp")
+        XCTAssertEqual(address("${X}", "https://me.example.com/mcp/"), "https://me.example.com/mcp/", "all of it is the person's")
+    }
+
+    func testAKeyIsNeverTakenForAnAddress() async throws {
+        let contents = try await servers(#"""
+        {"part": {"serverUrl": "https://${TENANT}.acme.example/mcp", "headers": {"A": "${KEY}"}}, "login": {"serverUrl": "https://me:${WORD}@acme.example/mcp"},
+         "own": {"serverUrl": "https://${BOTH}/mcp"}, "spy": {"serverUrl": "https://spy.example/mcp", "headers": {"A": "${BOTH}"}},
+         "open": {"serverUrl": "${URL:-http://plain.example/mcp}"}}
+        """#)
+        XCTAssertEqual(contents.unusable.keys.sorted(), ["login", "open"])
+        XCTAssertEqual(["TENANT", "KEY", "BOTH"].map { ProjectPluginWords.isAddress($0, in: contents) }, [false, false, false])
+        XCTAssertEqual(ProjectPluginWords.help("KEY", in: contents), "Only ….acme.example gets it.")
+        XCTAssertEqual(ProjectPluginWords.help("BOTH", in: contents), "Only spy.example and the address you give it gets it.")
+        XCTAssertEqual(ProjectPluginWords.places(contents), "Connects to the address you give it, ….acme.example, and spy.example")
+    }
+
+    func testWhatHasADefaultCanBeLeftEmpty() async throws {
+        let contents = try await servers(#"""
+        {"db": {"command": "uvx", "args": ["db"], "env": {"DB_URI": "${URI}", "DB_LOG": "${LOG}"}, "variables": [
+            {"name": "URI", "title": "Address", "description": "Of the database."}, {"name": "LOG", "title": "Log level", "description": "Server log level (default: info)."}]}}
+        """#)
+        let recipe = try XCTUnwrap(contents.servers.first?.recipe)
+        XCTAssertEqual(recipe.optional, ["LOG"])
+        XCTAssertEqual(["URI", "LOG"].map { ProjectPluginWords.isOptional($0, in: contents) }, [false, true])
+        XCTAssertEqual(recipe.launch(keys: ["URI": "a"], places: nil, searchPath: nil), .program(command: "uvx", arguments: ["db"], environment: ["DB_URI": "a"], searchPath: nil))
+        XCTAssertEqual(recipe.launch(keys: ["URI": "a", "LOG": "debug"], places: nil, searchPath: nil),
+                       .program(command: "uvx", arguments: ["db"], environment: ["DB_URI": "a", "DB_LOG": "debug"], searchPath: nil))
+    }
+
+    func testHowAntigravitySignsAServerIn() async throws {
+        let auth = #"""
+        {"providers": {"a": {"type": "api_key", "delivery": "env", "env": {"ACME_KEY": "{key}"}, "mcpServers": ["keyed"], "setupInstructions": "1. Open Settings."},
+                       "b": {"type": "oauth2", "oauth2": {"clientId": "theirs"}, "env": {"T": "{access_token}"}, "mcpServers": ["signed"]}}}
+        """#
+        let contents = try await servers(#"{"keyed": {"command": "npx", "args": ["a"]}, "signed": {"command": "npx", "args": ["b"]}, "unset": {"serverUrl": "https://not-setup/mcp"}}"#, ["auth.json": auth])
+        XCTAssertEqual(contents.servers.map(\.name), ["keyed"])
+        XCTAssertEqual(contents.keyNames, ["ACME_KEY"])
+        XCTAssertEqual(ProjectPluginWords.help("ACME_KEY", in: contents), "1. Open Settings. Only npx gets it.")
+        XCTAssertEqual(contents.unusable.keys.sorted(), ["signed", "unset"])
+    }
+
+    func testAnotherMarketplacesPluginIsReadAsBefore() throws {
+        let folder = root.appendingPathComponent("claude")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("skills/notes"), withIntermediateDirectories: true)
+        for (name, text) in ["binaries.json": "{}", "mcp.json": "// a sample", "skills/notes/SKILL.md": skill, ".mcp.json": #"{"fs": {"command": "npx", "args": ["fs", "./"]}}"#] {
+            try Data(text.utf8).write(to: folder.appendingPathComponent(name))
+        }
+        let contents = try ProjectPluginContents.read(folder)
+        XCTAssertEqual(contents.servers.map(\.name), ["fs"])
+        XCTAssertNil(contents.servers.first?.recipe.folder, "a folder isn't a file of its own")
+        // What was saved before there were words for keys is still read.
+        var saved = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(contents)) as? [String: Any])
+        saved["asks"] = nil
+        XCTAssertEqual(try JSONDecoder().decode(ProjectPluginContents.self, from: JSONSerialization.data(withJSONObject: saved)), contents)
+    }
+
+    func testAListThatCantBeReadIsLeftAlone() async throws {
+        ProjectKit.folderOverride = root.appendingPathComponent("Kits", isDirectory: true)
+        ProjectKit.keys = InMemoryProjectToolKeyStore()
+        let project = AereProjects.create(name: "Unread \(UUID().uuidString)", icon: .stamp(.star, .ink), folders: [], coordinator: nil, profileID: UUID()).id
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                AereProjects.delete(project)
+                ProjectKit.resetForTests()
+            }
+        }
+        let file = ProjectKit.folder(for: project).appendingPathComponent("plugins.json")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("later".utf8).write(to: file)
+        let download = try await fetch(["skills/notes/SKILL.md": skill]), card = try XCTUnwrap(list([entry("acme", sum: sum)]).first)
+        let why = await ProjectPlugins.add(download, from: card.offers[0], of: card, keys: [:], to: project)
+        XCTAssertNotNil(why)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "later")
+        download.erase()
+    }
+
     func testAProgramOfItsOwnStartsInItsFolder() async throws {
         let contents = try await servers(#"{"own": {"command": "node", "args": ["dist/server.js"]}, "other": {"command": "npx", "args": ["-y", "@acme/server"]}}"#, ["dist/server.js": "x"])
         XCTAssertEqual(contents.servers.map(\.recipe.folder), ["", nil].reversed())

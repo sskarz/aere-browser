@@ -23,6 +23,8 @@ nonisolated struct ProjectToolRecipe: Codable, Equatable, Sendable {
     /// …or a web address with its headers.
     var url: String?
     var headers: [String: String] = [:]
+    /// Blanks of its environment that its maker has a default for: left empty, the program isn't given them.
+    var optional: [String]?
 
     /// Where the plugin's files are, and where it may keep its own.
     struct Places: Equatable, Sendable {
@@ -70,18 +72,58 @@ nonisolated struct ProjectToolRecipe: Codable, Equatable, Sendable {
         return names
     }
 
-    /// The blanks in where its address leads (not in its path or what follows): an address of the person's own, not a key.
-    var addressNames: Set<String> {
-        guard let url else { return [] }
-        let start = url.range(of: "://")?.upperBound ?? url.startIndex
-        let end = url[start...].firstIndex { "/?#".contains($0) } ?? url.endIndex
-        return Set(Self.blanks(in: String(url[..<end])).filter { $0.fallback == nil && !$0.isPlace }.map(\.name))
+    /// Its address up to the path: "https://mcp.example.com", "https://${HOST}", "${URL}".
+    private var site: String? {
+        guard let url else { return nil }
+        // (A default may have an address in it.)
+        let blanks = Self.blanks(in: url)
+        func isInBlank(_ index: String.Index) -> Bool { blanks.contains { $0.range.contains(index) } }
+        var start = url.startIndex, from = url.startIndex
+        while let mark = url.range(of: "://", range: from..<url.endIndex) {
+            from = mark.upperBound
+            if !isInBlank(mark.lowerBound) {
+                start = mark.upperBound
+                break
+            }
+        }
+        let end = url[start...].indices.first { "/?#".contains(url[$0]) && !isInBlank($0) } ?? url.endIndex
+        return String(url[..<end])
     }
 
-    /// Whose server it is; nil when the person says that, or for a program.
+    /// The blank that is all of where its address leads: an address of the person's own, not a key.
+    var addressName: String? {
+        guard let site, let blank = Self.blanks(in: site).first, blank.fallback == nil, !blank.isPlace, blank.range.upperBound == site.endIndex,
+              ["", "https://", "http://"].contains(site[..<blank.range.lowerBound].lowercased()) else { return nil }
+        return blank.name
+    }
+
+    /// Whether a blank is a user or a password in its address: no way to give a key that Aere takes.
+    var hasLogin: Bool { site.map { site in
+        let blanks = Self.blanks(in: site)
+        return site.indices.contains { index in site[index] == "@" && !blanks.contains { $0.range.contains(index) } }
+    } ?? false }
+
+    /// Whose server it is ("….example.com" when a part of that is a blank); nil when the person says that, or for a program.
     var host: String? {
-        guard let url, addressNames.isEmpty else { return nil }
-        return URL(string: Self.filled(url, keys: [:], places: nil))?.host()
+        guard let site, addressName == nil else { return nil }
+        let names = Set(Self.blanks(in: site).filter { $0.fallback == nil && !$0.isPlace }.map(\.name))
+        let mark = "aere-blank"
+        let filled = Self.filled(site, keys: Dictionary(uniqueKeysWithValues: names.map { ($0, mark) }), places: nil)
+        return URL(string: filled.contains("://") ? filled : "https://" + filled)?.host()?.replacingOccurrences(of: mark, with: "…")
+    }
+
+    /// How many times it has the blank `name`.
+    func uses(of name: String) -> Int { texts.reduce(0) { $0 + Self.blanks(in: $1).filter { $0.name == name }.count } }
+
+    /// `keys`, with what was typed for its address as the address needs it: "https://me.example.com/" where only the host goes.
+    private func fitted(_ keys: [String: String]) -> [String: String] {
+        guard let url, let name = addressName, var value = keys[name] else { return keys }
+        value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !url.hasPrefix("${") {
+            for prefix in ["https://", "http://"] where value.lowercased().hasPrefix(prefix) { value.removeFirst(prefix.count) }
+        }
+        if site != url || !url.hasPrefix("${") { while value.hasSuffix("/") { value.removeLast() } }
+        return keys.merging([name: value]) { _, new in new }
     }
 
     /// For the person: "npx -y some-server", "https://mcp.example.com/mcp".
@@ -91,7 +133,7 @@ nonisolated struct ProjectToolRecipe: Codable, Equatable, Sendable {
 
     /// What to start. Nil: it can't be (an address that isn't one, or not over https).
     func launch(keys: [String: String], places: Places?, searchPath: String?) -> ProjectToolLaunch? {
-        let keys = keys.merging(searchPath.map { ["PATH": $0] } ?? [:]) { own, _ in own }
+        let keys = fitted(keys).merging(searchPath.map { ["PATH": $0] } ?? [:]) { own, _ in own }
         func fill(_ text: String) -> String { Self.filled(text, keys: keys, places: places) }
         if let url {
             guard let address = URL(string: fill(url)), ProjectToolLaunch.isWebAddress(address), ProjectToolLaunch.mayReach(address) else { return nil }
@@ -112,7 +154,8 @@ nonisolated struct ProjectToolRecipe: Codable, Equatable, Sendable {
                 command = program
             }
         }
-        var environment = environment.mapValues(fill)
+        let left = Set((optional ?? []).filter { (keys[$0] ?? "").isEmpty })
+        var environment = environment.filter { !Self.blanks(in: $0.value).contains { left.contains($0.name) } }.mapValues(fill)
         if let places {
             environment["CLAUDE_PLUGIN_ROOT"] = places.root
             environment["CLAUDE_PLUGIN_DATA"] = places.data

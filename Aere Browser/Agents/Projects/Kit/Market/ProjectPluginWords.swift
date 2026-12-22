@@ -99,17 +99,24 @@ nonisolated enum ProjectPluginWords {
 
     /// What the person is asked for: its maker's word for it, or its name.
     static func ask(_ name: String, in contents: ProjectPluginContents) -> String {
-        contents.asks[name].flatMap { $0.title.isEmpty ? nil : $0.title } ?? name
+        contents.asks?[name].flatMap { $0.title.isEmpty ? nil : $0.title } ?? name
     }
 
     /// Its maker's words about it, then what Aere knows: "Create one in Settings. Only api.example.com gets it."
     static func help(_ name: String, in contents: ProjectPluginContents) -> String {
-        [contents.asks[name]?.help ?? "", isAddress(name, in: contents) ? "Its tools are there." : use(of: name, in: contents)].filter { !$0.isEmpty }.joined(separator: " ")
+        [contents.asks?[name]?.help ?? "", isAddress(name, in: contents) ? "Its tools are there." : use(of: name, in: contents),
+         isOptional(name, in: contents) ? "You can leave it empty." : ""].filter { !$0.isEmpty }.joined(separator: " ")
     }
 
-    /// Whether it is where its server is, and not a key.
+    /// Whether it is where its server is, and nothing else: not a key.
     static func isAddress(_ name: String, in contents: ProjectPluginContents) -> Bool {
-        contents.servers.contains { $0.recipe.addressNames.contains(name) }
+        let users = contents.servers.map(\.recipe).filter { $0.uses(of: name) > 0 }
+        return !users.isEmpty && users.allSatisfy { $0.addressName == name && $0.uses(of: name) == 1 }
+    }
+
+    /// Whether everything that would be given it can do without.
+    static func isOptional(_ name: String, in contents: ProjectPluginContents) -> Bool {
+        contents.servers.map(\.recipe).filter { $0.uses(of: name) > 0 }.allSatisfy { $0.optional?.contains(name) == true }
     }
 
     /// Where the key called `name` goes: "Only api.githubcopilot.com gets it."

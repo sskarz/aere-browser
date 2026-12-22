@@ -158,7 +158,7 @@ final class ProjectPluginCard: OverlayCardView {
             for (index, name) in contents.keyNames.enumerated() {
                 let isSaved = savedKeys.contains(name), isAddress = ProjectPluginWords.isAddress(name, in: contents), title = ProjectPluginWords.ask(name, in: contents)
                 let box = ScribbleFieldBox(identifier: "aere.pluginCard.key.\(index)",
-                                           placeholder: isSaved ? "Saved. Paste a new one to change it" : isAddress ? "Paste the address" : contents.asks[name] == nil ? "Paste the key" : "Paste it here",
+                                           placeholder: isSaved ? "Saved. Paste a new one to change it" : isAddress ? "Paste the address" : contents.asks?[name] == nil ? "Paste the key" : "Paste it here",
                                            isSecret: !isAddress)
                 box.field.stringValue = typed[name] ?? ""
                 box.field.delegate = self
@@ -227,13 +227,15 @@ final class ProjectPluginCard: OverlayCardView {
         guard state == .ready, !saveButton.isHidden, let save else { return }
         let keys = typedKeys
         let draft = keyBoxes.map { ProjectToolDraft.Key(name: $0.name, value: keys[$0.name]) }
-        if let missing = draft.first(where: { $0.value == nil && !savedKeys.contains($0.name) }) { 
-            return show(.ready, problem: contents?.asks[missing.name] == nil ? "Paste the key for \(missing.name)." : "\(ask(missing.name)) is still empty.")
+        if let missing = draft.first(where: { key in
+            key.value == nil && !savedKeys.contains(key.name) && contents.map { ProjectPluginWords.isOptional(key.name, in: $0) } != true
+        }) {
+            return show(.ready, problem: contents?.asks?[missing.name] == nil ? "Paste the key for \(missing.name)." : "\(ask(missing.name)) is still empty.")
         }
         if let bad = keys.first(where: { $0.value.count > 8000 || $0.value.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F } }) {
-            return show(.ready, problem: "\(contents?.asks[bad.key] == nil ? "The key for \(bad.key)" : ask(bad.key)) has a line break or another hidden character in it. Paste it again.")
+            return show(.ready, problem: "\(contents?.asks?[bad.key] == nil ? "The key for \(bad.key)" : ask(bad.key)) has a line break or another hidden character in it. Paste it again.")
         }
-        if let contents, let bad = keys.keys.sorted().first(where: { ProjectPluginWords.isAddress($0, in: contents) && !contents.isAddress(filledWith: keys, for: $0) }) {
+        if let contents, let bad = keys.keys.sorted().first(where: { !contents.isAddress(filledWith: keys, for: $0) }) {
             return show(.ready, problem: "\(ask(bad)) isn’t an address Aere can use. Look at how its maker writes it.")
         }
         if purpose == .added, keys.isEmpty { return cancelClicked() }

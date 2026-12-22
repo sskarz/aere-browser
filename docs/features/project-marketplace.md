@@ -13,7 +13,7 @@ A card opens the plugin's details. Aere fetches its files first, so the card sho
 - what it brings, and what each agent has of it;
 - where its tools are: the web address they connect to, or the program they run on this Mac;
 - whether anything runs by itself in Claude Code's chats, and what (**See what it runs**, all of it, never cut);
-- its keys, each with who gets it, in its maker's words where it has some. They go to the Keychain. So does an address of the person's own ("your n8n's address"), which shows while it is typed.
+- its keys, each with who gets it, in its maker's words where it has some. They go to the Keychain. So does an address of the person's own ("your n8n's address"), which shows while it is typed. A setting its maker names a default for can be left empty.
 
 **Add to Project** adds it at once, then checks its tools in the background and says how it went. Its row (**From the marketplace**, above Tools) has **Details…**, **Update…** when its marketplace has another version, **Check Again**, **Turn Off** and **Remove from Project**, with Undo. Nothing updates by itself: a new version may run something new, so the person sees it first.
 
@@ -40,7 +40,7 @@ They are read when the marketplace opens, at most once an hour (`ProjectMarketpl
 
 What runs without anyone asking is shown before the plugin is added: hooks with their arguments, monitors, mods (`modules` in `hooks.json`), language servers, scripts named above the text of a skill, command or helper agent, and the programs in `bin`. When one of those lists is there and can't be read, the plugin is refused. Each list is written again as Aere understood it, so an agent can't read another meaning in it. This list of kinds is Claude Code's as of 2.1.355 ([its reference](https://code.claude.com/docs/en/plugins/manifest-reference)); a new kind has to be added to `ProjectPluginContents`.
 
-A server becomes a `ProjectToolRecipe`: a command or a web address, with blanks. `${CLAUDE_PLUGIN_ROOT}` and its like are filled with the plugin's folder; `${HOME}` and the like with this Mac's; any other blank is a key the person gives, or its default. A sign-in made for another app (a client id in the file) is never used. A server Aere can't start is left out, and the card says why: among them those that use Antigravity's own Google sign-in or its own copy of Node. A program that is given one of the plugin's files by its short name (`node dist/server.js`) starts in the plugin's folder. What only Antigravity reads (its rules, and hooks in a `hooks.json` at the top) no agent is given.
+A server becomes a `ProjectToolRecipe`: a command or a web address, with blanks. Only a blank that is the whole of where an address leads is the person's own address; one that is a part of it, or is sent anywhere else, is a key, and the card names the rest of the address. `${CLAUDE_PLUGIN_ROOT}` and its like are filled with the plugin's folder; `${HOME}` and the like with this Mac's; any other blank is a key the person gives, or its default. A sign-in made for another app (a client id in the file) is never used. A server Aere can't start is left out, and the card says why: among them those that use a sign-in, an address or a copy of Node that only Antigravity has (`auth.json`; a key of the person's named there is asked for like any other). A program that is given one of the plugin's files by its short name (`node dist/server.js`) starts in the plugin's folder. What only Antigravity reads (its rules, and hooks in a `hooks.json` at the top) no agent is given.
 
 ## What each agent has
 

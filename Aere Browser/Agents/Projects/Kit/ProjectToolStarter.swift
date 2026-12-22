@@ -81,11 +81,13 @@ enum ProjectToolStarter {
         guard let keys = tool.keyNames.isEmpty ? [:] : await inTime(deadline, { await store.keys(of: id, project: project) }) else {
             return refuse("Aere couldn't read its key from your Keychain.")
         }
-        let missing = tool.keyNames.filter { (keys[$0] ?? "").isEmpty }
-        guard missing.isEmpty else { return refuse("Its key \(missing[0]) is missing.") }
+        let recipe = tool.plugin?.recipe
+        if let missing = tool.keyNames.first(where: { (keys[$0] ?? "").isEmpty && recipe?.optional?.contains($0) != true }) {
+            return refuse("Its \(recipe?.addressName == missing ? "address" : "key") \(missing) is missing.")
+        }
         let path = await environment()["PATH"], places: ProjectToolRecipe.Places?
         do { places = try await ProjectPlugins.places(for: tool, in: project) } catch { return refuse(error.localizedDescription) }
-        guard var launch = tool.launch(keys: keys, searchPath: path, places: places) else { return refuse(tool.isWeb ? "Its address isn't one Aere can use." : "What it runs can't be read.") }
+        guard var launch = tool.launch(keys: keys, searchPath: path, places: places) else { return refuse(unreadable(tool)) }
         do {
             let found = await inTime(deadline) { () -> Result<ProjectToolLaunch?, any Error>? in
                 do { return .success(try await signedIn(launch, tool, in: project, refused: refused)) } catch { return .failure(error) }
@@ -184,12 +186,14 @@ enum ProjectToolStarter {
     /// A first `npx` or `uvx` start downloads the tool.
     static var checkTimeout: TimeInterval = 90
 
+    private static func unreadable(_ tool: ProjectTool) -> String { tool.isWeb ? "Its address isn't one Aere can use." : "What it runs can't be read." }
+
     /// Starts `tool` with `keys` as an agent would, asks what it can do, and stops it again. `project`: whose sign-in it is reached with.
     static func check(_ tool: ProjectTool, keys: [String: String], places: ProjectToolRecipe.Places? = nil, in project: UUID? = nil) async -> Checked {
         if let testCheck { return await testCheck(tool, keys) }
         let environment = await environment()
         guard let launch = tool.launch(keys: keys, searchPath: environment["PATH"], places: places) else {
-            return Checked(problem: "What it runs can't be read.")
+            return Checked(problem: unreadable(tool))
         }
         if case .program(let command, _, _, _, _) = launch, ProjectToolLaunch.program(command, searchPath: environment["PATH"]) == nil {
             return Checked(problem: missingProgram(command))

@@ -168,7 +168,7 @@ extension BrowserWindowController {
             }
             if isOpen { self?.dismissOverlay() }
             self?.projectKitChanged(in: project, says: false)
-            self?.checkProjectPlugin(listing, in: project, after: plugin == nil ? "Added" : download == nil ? "Saved the key of" : "Updated")
+            self?.checkProjectPlugin(listing, in: project, after: plugin == nil ? "Added" : download == nil ? "Saved your changes to" : "Updated")
             return nil
         }
         card.onGone = { [weak card] in

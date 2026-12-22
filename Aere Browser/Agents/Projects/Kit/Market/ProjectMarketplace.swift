@@ -83,7 +83,7 @@ final class ProjectMarketplace {
                 group.addTask { await self?.read("claude", .claude) { try await Self.file(of: ProjectPluginCatalog.claudeRepo, market: .claude) } }
                 group.addTask { await self?.read("claude-list", .directory) { try await Self.claudeList() } }
                 group.addTask { await self?.read("codex", .codex) { try await Self.codexList() } }
-                group.addTask { await self?.read("antigravity", .antigravity) { try await Self.antigravityList() } }
+                for file in ProjectPluginCatalog.antigravityFiles { group.addTask { await self?.read(file, .antigravity) { try await Self.antigravityList(file) } } }
                 for repo in Self.added { group.addTask { await self?.read("github:" + repo, .repo(repo)) { try await Self.file(of: repo, market: .repo(repo)) } } }
             }
             guard let self else { return }
@@ -100,7 +100,7 @@ final class ProjectMarketplace {
             lists[key] = list
         } catch {
             // (An older list is better than none.)
-            if lists[key] == nil { failed.append(market) }
+            if lists[key] == nil, !failed.contains(market) { failed.append(market) }
         }
         await show()
     }
@@ -131,17 +131,10 @@ final class ProjectMarketplace {
         throw last
     }
 
-    nonisolated static func antigravityList() async throws -> [ProjectPluginListing] {
-        var list: [ProjectPluginListing] = [], last: Error = ProjectPluginArchive.broken
-        for file in ProjectPluginCatalog.antigravityFiles {
-            guard let url = URL(string: file) else { continue }
-            do {
-                list += ProjectPluginCatalog.antigravityFile(try await ProjectPluginDownload.get(url, limit: 20 * 1_048_576))
-            } catch {
-                last = error
-            }
-        }
-        guard !list.isEmpty else { throw last }
+    nonisolated static func antigravityList(_ file: String) async throws -> [ProjectPluginListing] {
+        guard let url = URL(string: file) else { throw ProjectPluginArchive.broken }
+        let list = ProjectPluginCatalog.antigravityFile(try await ProjectPluginDownload.get(url, limit: 20 * 1_048_576))
+        guard !list.isEmpty else { throw ProjectPluginArchive.broken }
         return list
     }
 

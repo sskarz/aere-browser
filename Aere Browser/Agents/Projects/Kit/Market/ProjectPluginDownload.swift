@@ -60,12 +60,12 @@ nonisolated struct ProjectPluginDownload: Equatable, Sendable {
                 let commit = try await AgentToolsFiles.offMain { try ProjectPluginArchive.unpack(archive, path: path, to: folder) }
                 if let commit, ProjectPluginSource(ref: commit).isFixed { source.ref = commit }
             }
-            let manifest = offer.manifest
+            let manifest = offer.manifest, isAntigravity = offer.market == .antigravity
             let contents = try await AgentToolsFiles.offMain {
                 // (Throws for a link that leads out of it.)
                 _ = try ProjectSkillCopies.entries(of: folder, limits: .plugin)
                 if let manifest { try complete(folder, with: manifest) }
-                return try ProjectPluginContents.read(folder)
+                return try ProjectPluginContents.read(folder, isAntigravity: isAntigravity)
             }
             guard !contents.isEmpty else { throw AgentToolsFailure("There is nothing in it that agents can use.") }
             return ProjectPluginDownload(folder: folder, source: source, contents: contents)

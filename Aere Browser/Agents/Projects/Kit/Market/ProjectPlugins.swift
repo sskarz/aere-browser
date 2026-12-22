@@ -72,9 +72,12 @@ enum ProjectPlugins {
 
     static func plugins(in project: UUID) -> [ProjectPlugin] {
         if let plugins = loaded[project] { return plugins }
-        let plugins = (try? Data(contentsOf: file(for: project))).flatMap { try? JSONDecoder().decode(File.self, from: $0) }?.plugins ?? []
-        loaded[project] = plugins
-        return plugins
+        let url = file(for: project)
+        let plugins = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(File.self, from: $0) }?.plugins
+        // (One that is there and can't be read isn't an empty one: `write` leaves it alone.)
+        guard plugins != nil || !FileManager.default.fileExists(atPath: url.path) else { return [] }
+        loaded[project] = plugins ?? []
+        return plugins ?? []
     }
 
     static func plugin(_ id: String, in project: UUID) -> ProjectPlugin? { plugins(in: project).first { $0.id == id } }
@@ -87,6 +90,7 @@ enum ProjectPlugins {
     static func tools(of id: String, in project: UUID) -> [ProjectTool] { ProjectKit.tools(in: project).filter { $0.plugin?.id == id } }
 
     private static func write(_ plugins: [ProjectPlugin], in project: UUID) -> Bool {
+        guard loaded[project] != nil else { return false }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         do {
