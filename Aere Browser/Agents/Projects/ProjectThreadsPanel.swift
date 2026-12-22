@@ -340,7 +340,7 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
             next = gridItems(query: text)
         } else if !text.isEmpty {
             let ids = matched ?? ProjectThreadsSearch.match(searcher.index, query: text)
-            let list = model.rows.filter { ids.contains($0.id) && filter.keeps($0) }.sorted(by: ProjectThreadsModel.newestFirst)
+            let list = model.rows.filter { ids.contains($0.id) && filter.keeps($0) }.sorted { ProjectThreadsModel.newestFirst($0, $1) }
             if list.isEmpty {
                 // (PR C) Only artifacts match: the shelf says so.
                 if !hasArtifacts { next = [.noMatch(text)] }

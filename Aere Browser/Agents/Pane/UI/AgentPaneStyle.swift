@@ -11,21 +11,21 @@
 import AppKit
 
 struct AgentPaneStyle: Equatable {
-    enum Kind { case compact, page, panel }
+    nonisolated enum Kind { case compact, page, panel }
 
     var kind = Kind.compact
     /// The project's stamp colour, behind the person's own messages (nil: a project with a picture).
     var tint: ProjectStampColor?
 
-    static let compact = AgentPaneStyle()
+    nonisolated static let compact = AgentPaneStyle()
 
-    var isRoomy: Bool { kind != .compact }
+    nonisolated var isRoomy: Bool { kind != .compact }
 
     // MARK: Text
 
     var bodySize: CGFloat { isRoomy ? 15 : 13.5 }
     var bodyFont: NSFont { AereTheme.nsBodyFont(size: bodySize) }
-    var codeFont: NSFont { .monospacedSystemFont(ofSize: isRoomy ? 13 : 11.5, weight: .regular) }
+    nonisolated var codeFont: NSFont { .monospacedSystemFont(ofSize: isRoomy ? 13 : 11.5, weight: .regular) }
     /// Tables.
     var tableSize: CGFloat { isRoomy ? 14 : 12.5 }
     /// What Aere says around the messages ("Stopped.", who sent it).
