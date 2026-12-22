@@ -44,7 +44,7 @@ final class AgentPaneDrafts {
     }
 
     private var words: [Box: String] = [:]
-    private var files: [Box: AgentPaneCarriedFiles] = [:]
+    private var files: [Box: [AgentPaneCarriedFiles]] = [:]
 
     /// `text` as a draft: nil when there is nothing in it.
     nonisolated static func draft(_ text: String) -> String? {
@@ -76,16 +76,17 @@ final class AgentPaneDrafts {
         words[box] = words[box].map { draft + "\n\n" + $0 } ?? draft
     }
 
+    /// They join the files that wait in `box` already.
     func keep(_ carried: AgentPaneCarriedFiles?, in box: Box) {
         guard let carried else { return }
-        files.updateValue(carried, forKey: box)?.discard()
+        files[box, default: []].append(carried)
     }
 
-    func takeFiles(_ box: Box) -> AgentPaneCarriedFiles? { files.removeValue(forKey: box) }
+    func takeFiles(_ box: Box) -> [AgentPaneCarriedFiles] { files.removeValue(forKey: box) ?? [] }
 
     /// The window closes: nothing will take them.
     func drop() {
-        files.values.forEach { $0.discard() }
+        files.values.joined().forEach { $0.discard() }
         files = [:]
         words = [:]
     }

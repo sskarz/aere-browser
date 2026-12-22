@@ -1243,7 +1243,7 @@ final class AgentPaneChat {
     /// (Nightly review) An empty chat the pane may end by itself (×, New Chat): nothing said, nothing running, nothing
     /// waiting to be sent, not a coordinator and not a thread the coordinator started (it is still starting, its task queued).
     var isDisposableWhenEmpty: Bool {
-        entries.isEmpty && !isBusy && queuedMessages.isEmpty && !isCoordinator && !startedByCoordinator
+        entries.isEmpty && !isBusy && queuedMessages.isEmpty && personQueue.isEmpty && !isCoordinator && !startedByCoordinator
     }
 
     /// (Agents redesign PR 2) Nothing was said yet (no message from the person or anyone, no answer): the pane shows the
@@ -1697,12 +1697,14 @@ final class AgentPaneChat {
 
     var isNewChat: Bool {
         // (Review) A reopened chat (its replay may still be on its way) is never the new chat box.
-        resume == nil && !isBusy && queuedMessages.isEmpty && !isCoordinator && !startedByCoordinator && !entries.contains { entry in
-            switch entry.kind {
-            case .user, .agent, .activity, .card: true
-            case .notice: false
+        // (2026-12-22, review) Nor is one whose first message waits for the agent to start: leaving it lost that message.
+        resume == nil && !isBusy && queuedMessages.isEmpty && personQueue.isEmpty && !isCoordinator && !startedByCoordinator
+            && !entries.contains { entry in
+                switch entry.kind {
+                case .user, .agent, .activity, .card: true
+                case .notice: false
+                }
             }
-        }
     }
 
     /// Where this chat's waiting message is in line (1 = next), nil when nothing waits.

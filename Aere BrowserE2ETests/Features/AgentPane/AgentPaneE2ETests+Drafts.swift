@@ -154,4 +154,81 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { panes.chat === coordinator }
         XCTAssertEqual(box(controller), "and the footer")
     }
+
+    /// (Review) A box emptied by hand, then another chat with an empty box: ⌘Z there brings nothing of the first chat's.
+    func testUndoNeverCrossesTwoEmptyBoxes() async throws {
+        _ = paneRig()
+        let (controller, window) = try paneWindow()
+        agentsSide(controller)
+        let first = try await talkedInChat("One", controller, window)
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        let second = try await talkedInChat("Two", controller, window)
+        try write("private words", controller, window)
+        let composer = try paneView(controller).composer
+        composer.selectAll(nil)
+        composer.deleteBackward(nil)
+        XCTAssertEqual(box(controller), "")
+        XCTAssertTrue(composer.undoManager?.canUndo ?? false)
+        paneShowChat(controller, first)
+        XCTAssertFalse(composer.undoManager?.canUndo ?? true)
+        window.makeFirstResponder(composer)
+        composer.undo(nil)
+        XCTAssertEqual(box(controller), "")
+        paneShowChat(controller, second)
+        XCTAssertEqual(box(controller), "")
+    }
+
+    /// (Review) The first message waits for the agent to start: the chat is no empty box any more. Another chat and back
+    /// loses neither the message nor what was typed after it.
+    func testAChatWhoseFirstMessageWaitsIsKept() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        agentsSide(controller)
+        let panes = controller.agentPaneController
+        let first = try await talkedInChat("One", controller, window)
+        rig.launcher.holdsStart = true
+        let before = rig.launcher.clients.count
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        _ = await waitUntil(timeout: 5) { panes.chat?.isNewChat == true && rig.launcher.clients.count > before }
+        let starting = try XCTUnwrap(panes.chat)
+        try await paneSend("Look at the README", controller: controller, window: window)
+        XCTAssertEqual(starting.personQueue.count, 1)
+        XCTAssertFalse(starting.isNewChat)
+        XCTAssertFalse(starting.isDisposableWhenEmpty)
+        try write("and the licence", controller, window)
+        paneShowChat(controller, first)
+        XCTAssertEqual(box(controller), "")
+        XCTAssertTrue(panes.chats.contains { $0 === starting }, "still there")
+        paneShowChat(controller, starting)
+        XCTAssertEqual(box(controller), "and the licence")
+        rig.launcher.holdsStart = false
+        rig.launcher.clients.last?.releaseStart()
+        _ = await waitUntil(timeout: 5) { self.paneTranscriptText(controller).contains("U: Look at the README") }
+        XCTAssertTrue(paneTranscriptText(controller).contains("U: Look at the README"), paneTranscriptText(controller))
+        XCTAssertEqual(box(controller), "and the licence")
+    }
+
+    /// (Review) The new chat box left open behind another chat: its files wait with its words, and join what waits already.
+    func testTheNewChatBoxKeepsItsFilesBehindAnotherChat() async throws {
+        _ = paneRig()
+        let (controller, window) = try paneWindow()
+        agentsSide(controller)
+        let panes = controller.agentPaneController
+        let talked = try await talkedInChat("One", controller, window)
+        for name in ["first.txt", "second.txt"] {
+            paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+            _ = await waitUntil(timeout: 5) { panes.chat?.isNewChat == true && panes.chat?.phase == .ready }
+            let fresh = try XCTUnwrap(panes.chat)
+            try fresh.attachments.add(data: Data("notes".utf8), name: name, mimeType: "text/plain")
+            if name == "first.txt" { try write("Plan the trip", controller, window) }
+            paneShowChat(controller, talked)
+            XCTAssertEqual(box(controller), "")
+            XCTAssertTrue(talked.attachments.pending.isEmpty, "never another chat's")
+        }
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        _ = await waitUntil(timeout: 5) { panes.chat?.isNewChat == true && panes.chat?.phase == .ready }
+        XCTAssertEqual(box(controller), "Plan the trip")
+        XCTAssertEqual(panes.chat?.attachments.pending.map(\.name), ["first.txt", "second.txt"])
+        XCTAssertEqual(try paneView(controller).composerCard.fileChips.count, 2)
+    }
 }
