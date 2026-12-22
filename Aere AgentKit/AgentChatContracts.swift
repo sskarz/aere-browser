@@ -580,6 +580,8 @@ nonisolated public enum AgentChatStopReason: String, Sendable, Equatable {
 /// Everything the pane renders. Chunks arrive in order; a tool call's later updates carry the same `id`.
 nonisolated public enum AgentChatEvent: Sendable, Equatable {
     case messageChunk(String)
+    /// The message its chunks made is complete; later text is another one (Codex says so, other agents don't).
+    case messageEnded
     case thoughtChunk(String)
     case toolCall(AgentChatToolCall)
     case toolCallUpdate(AgentChatToolCall)

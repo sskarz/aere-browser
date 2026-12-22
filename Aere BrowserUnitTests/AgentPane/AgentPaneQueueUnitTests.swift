@@ -117,7 +117,56 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertTrue(ready)
         await settle()
         XCTAssertEqual(chat.entries.last?.kind, .agent(text: "Meanwhile I check the links. All of them work."))
+        XCTAssertEqual(chat.entries.filter { if case .agent = $0.kind { true } else { false } }.count, 3)
         XCTAssertEqual(agent.prompts, ["First"], "nothing more to send")
+    }
+
+    /// Codex runs a command and writes on while the card is up: the step goes on in its own row, and what Codex says to the
+    /// answer isn't joined to what it said before.
+    func testAnAnswerMidTurnLeavesTheStepsAndMessagesBeforeItWhole() async throws {
+        let settles = AgentPaneChat.settlesStreamingText
+        AgentPaneChat.settlesStreamingText = true
+        addTeardownBlock { MainActor.assumeIsolated { AgentPaneChat.settlesStreamingText = settles } }
+        let agent = FakeAgent()
+        let chat = await runningChat(.codex, steering: .codexTurnSteer, agent: agent)
+        func answer() {
+            chat.answerPermission(requestID: chat.pendingPermission?.id, optionID: "choice.1")
+            chat.answerPermission(requestID: chat.pendingPermission?.id, optionID: AgentChatQuestion.skipID)
+        }
+        agent.say(.asked(codexQuestions()))
+        agent.say(.toolCall(tool(.inProgress)))
+        let running = await until { chat.workingLabel != "waiting for you" && chat.pendingPermission != nil && chat.entries.count == 3 }
+        XCTAssertTrue(running, "it works on: \(chat.workingLabel)")
+        answer()
+        agent.say(.toolCallUpdate(tool(.completed)))
+        agent.say(.asked(codexQuestions("call_2")))
+        agent.say(.messageChunk("I'll wait for your pick."))
+        agent.say(.messageEnded)
+        let written = await until { chat.pendingPermission != nil && chat.eventsHandled >= 6 && chat.pendingRevealCharacters == 0 }
+        XCTAssertTrue(written)
+        answer()
+        // Answered in the middle of a message, then another message.
+        agent.say(.asked(codexQuestions("call_3")))
+        agent.say(.messageChunk("Posting"))
+        let third = await until { chat.pendingPermission != nil && chat.eventsHandled >= 8 }
+        XCTAssertTrue(third)
+        answer()
+        agent.say(.messageChunk(" there."))
+        agent.say(.messageEnded)
+        agent.say(.messageChunk("Done."))
+        let all = await until { chat.eventsHandled >= 11 }
+        XCTAssertTrue(all)
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        let steps = chat.entries.compactMap { if case .activity(let activity) = $0.kind { activity } else { nil } }
+        XCTAssertEqual(steps.count, 1, "one row for the one step")
+        XCTAssertEqual(steps.first?.isRunning, false)
+        XCTAssertEqual(steps.first?.tools.map(\.status), [.completed])
+        let said = chat.entries.filter { !$0.isOnCard }.compactMap { if case .agent(let text) = $0.kind { text } else { nil } }
+        XCTAssertEqual(said, ["I'll wait for your pick.", "Posting there.", "Done."])
+        let waited = try XCTUnwrap(chat.entries.firstIndex { $0.kind == .agent(text: "I'll wait for your pick.") })
+        guard case .card = chat.entries[waited + 1].kind else { return XCTFail("the answer comes after the finished message") }
     }
 
     /// The turn's end leaves the questions, with what was answered of them; the answers are then the next message.
@@ -171,6 +220,24 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertTrue(sent)
         XCTAssertEqual(agent.prompts.last, agent.steers.last)
         XCTAssertEqual(userTexts(chat).count, 2)
+    }
+
+    /// Others' messages waiting for the chat don't turn the person's answer away.
+    func testAnAnswerWaitsBesideAFullLineOfOthersMessages() async throws {
+        let agent = FakeAgent()
+        agent.answerSteers(.refused(nil))
+        let chat = await runningChat(.codex, steering: .codexTurnSteer, agent: agent)
+        for number in 0..<AgentPaneChat.maxQueuedMessages { XCTAssertTrue(chat.deliver("\(number)", from: "the coordinator")) }
+        XCTAssertFalse(chat.deliver("one more", from: "the coordinator"))
+        agent.say(.asked(codexQuestions()))
+        let shown = await until { chat.pendingPermission != nil }
+        XCTAssertTrue(shown)
+        chat.answerPermission(requestID: chat.pendingPermission?.id, optionID: "choice.1")
+        chat.answerPermission(requestID: chat.pendingPermission?.id, optionID: AgentChatQuestion.skipID)
+        let waits = await until { chat.queuedMessages.count == AgentPaneChat.maxQueuedMessages + 1 }
+        XCTAssertTrue(waits)
+        XCTAssertEqual(chat.queuedMessages.last?.raw, agent.steers.first)
+        XCTAssertEqual(notices(chat), [])
     }
 
     /// More questions than may wait are the agent's message, as before; so are those of an agent that ended.

@@ -65,6 +65,7 @@ Most harnesses have a question tool. Aere now renders the harness's own question
 **Questions Codex doesn't wait for** (`AgentChatEvent.asked`, 2026-12-22). They use the same card and the same form (‹ ›, one summary at the end) but hold no turn, like `ask_person`: the message box stays, Stop and a turn's end leave them, at most 3 wait, and the chat may rest. `AgentPaneChat.openForms` keeps the form's `AgentChatQuestionRun`, since the client has nothing to answer.
 - The answers go together, in the exact form Codex's own app writes: into the running turn (`turn/steer`; Codex may be waiting a little for them), else as the next message. Every question skipped sends nothing.
 - The agent's message with the questions keeps its row in the chat's data (a relaunch and `read_thread` have it), but the transcript leaves it out while the card is up and after it was answered (`AgentPaneEntry.isOnCard`). So does the message with the answers (`codexAnswerSource`): "You answered Codex" says it. If the agent ends first, the questions show as text.
+- An answer given while Codex works doesn't begin a turn (`AgentPaneChat.startsTurn`): the steps before it go on in their row, and it stands above a message still being written, below a finished one (`AgentChatEvent.messageEnded`).
 - An answer changes nothing about whose work the agent does (`latestMessageIsThePersons`), and doesn't name the chat.
 - Questions with hidden characters, or more than may wait, stay ordinary text.
 - Known limit: Stop right after an answer went into the turn can lose it, as in Codex itself.

@@ -1086,11 +1086,13 @@ public actor CodexAppServerClient: AgentChatClient {
                 streamedMessages.remove(asked.id)
                 reviewSaid = true
                 continuation.yield(.asked(asked))
-            } else if (item["type"] as? String) == "agentMessage", let id = item["id"] as? String,
-                      streamedMessages.remove(id) == nil, let text = item["text"] as? String, !text.isEmpty {
+            } else if (item["type"] as? String) == "agentMessage", let id = item["id"] as? String {
                 // (PR 2) A message that came whole (a review's answer): no deltas went before it.
-                reviewSaid = true
-                continuation.yield(.messageChunk(text))
+                if streamedMessages.remove(id) == nil, let text = item["text"] as? String, !text.isEmpty {
+                    reviewSaid = true
+                    continuation.yield(.messageChunk(text))
+                }
+                continuation.yield(.messageEnded)
             }
         case "thread/tokenUsage/updated":
             guard (params["threadId"] as? String) == threadID, let tokens = params["tokenUsage"] as? [String: Any] else { return }
