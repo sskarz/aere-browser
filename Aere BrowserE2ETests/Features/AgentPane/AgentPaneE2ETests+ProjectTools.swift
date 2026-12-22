@@ -16,7 +16,7 @@ extension AgentPaneE2ETests {
       case "$line" in
         *'"initialize"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"tiny\",\"version\":\"1\"}}}" ;;
         *tools*list*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"tools\":[{\"name\":\"say\",\"inputSchema\":{\"type\":\"object\"}}]}}" ;;
-        *tools*call*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"key=$TOKEN aere=${AERE_AGENT_KEY:-none}${AERE_SOCKET:+socket} $1\"}]}}" ;;
+        *tools*call*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"key=$TOKEN aere=${AERE_CLIENT_TOKEN:-none}${AERE_SOCKET:+socket} $1\"}]}}" ;;
       esac
     done
     """#
@@ -113,6 +113,9 @@ extension AgentPaneE2ETests {
         client.fakeProcessIdentifier = other.process.processIdentifier
         let outside = problem(await (try start(tool.id, key: key)).initialize())
         XCTAssertEqual(outside, "This tool can only be started by its chat's agent.")
+        client.fakeProcessIdentifier = nil
+        let untold = problem(await (try start(tool.id, key: key)).initialize())
+        XCTAssertEqual(untold, "This tool can only be started by its chat's agent.", "nor when Aere can't tell who asks")
         client.fakeProcessIdentifier = getpid()
 
         // Removed: its key is gone, and a chat that still has it is refused.

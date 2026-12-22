@@ -1,6 +1,7 @@
 @testable import Aere_Browser
 import AereAgentKit
 import Foundation
+import os
 import XCTest
 
 /// (Project tools, 2026-12-22) The rules a project's own tools keep: what may be typed, what agents are told, where the keys
@@ -78,7 +79,6 @@ final class ProjectToolsUnitTests: AereUnitTestCase {
         XCTAssertNil(problem("Discord", "npx -y mcp-discord", [("DISCORD_TOKEN", "abc"), ("", "")]), "an empty row is nothing")
         XCTAssertNil(problem("Site", "https://example.com/mcp", [("Authorization", "Bearer abc")]))
         XCTAssertNil(problem("Site", "http://localhost:8000/mcp", [("X-Key", "abc")]), "this Mac needs no certificate")
-        XCTAssertNil(problem("Site", "http://example.com/mcp"), "without a key")
         XCTAssertNil(problem("Discord", "~/bin/server --port 1"))
         XCTAssertNil(problem("Discord", "npx x", [("TOKEN", nil)], saved: ["TOKEN"]))
         XCTAssertEqual(problem("  "), "Give it a name.")
@@ -86,7 +86,7 @@ final class ProjectToolsUnitTests: AereUnitTestCase {
         XCTAssertEqual(problem("Discord", " "), "Type the command it runs, or its web address.")
         XCTAssertEqual(problem("Discord", "./server"), "Type the program's whole path, starting with / or ~/.")
         XCTAssertEqual(problem("Discord", "npx a\nrm b"), "Type the command on one line.")
-        XCTAssertEqual(problem("Site", "http://example.com/mcp", [("Authorization", "abc")]), "Aere only sends keys to addresses that start with https.")
+        XCTAssertEqual(problem("Site", "http://example.com/mcp"), "Use an address that starts with https.")
         XCTAssertEqual(problem("Discord", "npx x", [("TOKEN", nil)]), "Paste the key for TOKEN.")
         XCTAssertEqual(problem("Discord", "npx x", [("TOKEN", "")]), "Paste the key for TOKEN.")
         XCTAssertEqual(problem("Discord", "npx x", [("", "abc")]), "Type each key's name, like DISCORD_TOKEN.")
@@ -100,11 +100,11 @@ final class ProjectToolsUnitTests: AereUnitTestCase {
         XCTAssertNotNil(problem("Many", others: (0..<ProjectToolDraft.maxTools).map { ProjectTool(name: "T\($0)", target: "x") }))
     }
 
-    func testKeysOnlyGoOverHTTPSOrNearby() throws {
+    func testAWebToolIsAtHTTPSOrNearby() throws {
         for (address, may) in [("https://example.com", true), ("http://example.com", false), ("http://127.0.0.1:3000", true), ("http://[::1]:3000", true),
                                ("http://mini.local/mcp", true), ("http://192.168.1.4", true), ("http://172.20.0.1", true), ("http://172.40.0.1", false),
                                ("http://10.0.0.1.example.com", false), ("http://localhost.example.com", false), ("http://fd.example.com", false)] {
-            XCTAssertEqual(ProjectToolLaunch.maySendKeys(to: try XCTUnwrap(URL(string: address))), may, address)
+            XCTAssertEqual(ProjectToolLaunch.mayReach(try XCTUnwrap(URL(string: address))), may, address)
         }
     }
 
@@ -193,6 +193,24 @@ final class ProjectToolsUnitTests: AereUnitTestCase {
         let late = await ProjectKit.save(tool, keys: [:], in: project)
         XCTAssertNotNil(late, "a card left open can't bring it back")
         XCTAssertEqual(keys.count, 0)
+    }
+
+    func testNothingIsLostToALockedKeychainAndADeletionIsFinishedAtTheNextLaunch() async throws {
+        let project = makeProject(), tool = discord()
+        _ = await ProjectKit.save(tool, keys: ["DISCORD_TOKEN": "secret-token"], in: project)
+        keys.fails.withLock { $0 = true }
+        XCTAssertNotNil(ProjectKit.remove(tool.id, in: project))
+        let taken = await ProjectKit.takeKeys(of: tool.id, in: project)
+        XCTAssertEqual(taken, [:])
+        XCTAssertEqual(keys.count, 1, "a key that couldn't be read for Undo isn't thrown away")
+        keys.fails.withLock { $0 = false }
+
+        // Aere quit before the Keychain was asked: the folder still says it was deleted.
+        let folder = ProjectKit.folder(for: project)
+        try FileManager.default.moveItem(at: folder, to: folder.appendingPathExtension("deleted"))
+        await ProjectKit.finishForgetting()
+        XCTAssertEqual(keys.count, 0)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [])
     }
 
     func testAProblemGoesAwayOnlyWhenAStartProvesIt() async {

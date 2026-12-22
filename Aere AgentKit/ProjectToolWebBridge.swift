@@ -14,6 +14,8 @@
 //    - A server that forgot the session (404) gets a new one, once, and the request is sent again.
 //    - A request that can't be answered gets an error of its own, in words, so an agent never waits for ever.
 //    - A redirect to another site isn't followed: the key would go with it.
+//    - When `initialize` doesn't work, the agent has a server with no tools here that says why, as for a program that
+//      can't start (HelperProjectTool.swift): a tool never stops a chat.
 //
 //  Not done: the separate GET stream (a server's messages outside any request) and picking a broken stream up again.
 //
@@ -69,6 +71,8 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
     /// How long a server may be silent in the middle of a request (tools can take minutes), and for the short ones.
     public static let requestSilence: TimeInterval = 600
     public static let shortSilence: TimeInterval = 60
+    /// Under the 30 s an agent gets to open a session: some wait for their MCP servers in it.
+    public static let helloSilence: TimeInterval = 20
     public static let maxBodyBytes = 64 * 1024 * 1024
 
     /// What one POST carries and what came back so far.
@@ -86,6 +90,8 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
         var received = Data()
         var parser = ServerSentEventParser()
         var answered = false
+        /// Its answer is out (or won't come): nobody waits for it any more, also when the server keeps the stream open.
+        var isSettled = false
         /// Where the server sent the request on to, when that wasn't followed.
         var redirect: URL?
         /// Where the server sent the request on to, when that is followed: the same request goes there next.
@@ -112,6 +118,8 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
     private var sessionID: String?
     private var protocolVersion: String?
     private var initializeBody: Data?
+    /// Why `initialize` didn't work: the agent then has a server with no tools here, which stops no chat.
+    private var failure: String?
     private let running = DispatchGroup()
     /// One session is opened again at a time.
     private let reopening = DispatchQueue(label: "aere.project-tool.reopen")
@@ -150,10 +158,12 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
         let method = message["method"] as? String
         let id = method == nil ? nil : message["id"].flatMap { $0 is NSNull ? nil : $0 }
         let isInitialize = method == "initialize"
-        if isInitialize { lock.withLock { initializeBody = line; sessionID = nil; protocolVersion = nil } }
+        if isInitialize { lock.withLock { initializeBody = line; sessionID = nil; protocolVersion = nil; failure = nil } }
+        if !isInitialize, let failure = lock.withLock({ failure }) { return answerWithout(method: method, id: id, failure) }
         let exchange = Exchange(body: line, id: id, isInitialize: isInitialize, isReopening: false, mayRetry: !isInitialize)
         start(exchange)
-        if isInitialize || id == nil { exchange.done.wait() }
+        // (In order, as the protocol wants it; but a server that never ends its answer to a notification can't hold the rest.)
+        if isInitialize { exchange.done.wait() } else if id == nil { _ = exchange.done.wait(timeout: .now() + 10) }
     }
 
     /// The agent is done: waits a little for what still runs, and tells the server the session is over.
@@ -179,8 +189,8 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
     }
 
     private func start(_ exchange: Exchange, at address: URL? = nil) {
-        running.enter()
-        var request = URLRequest(url: address ?? url, timeoutInterval: exchange.id == nil || exchange.isInitialize ? Self.shortSilence : Self.requestSilence)
+        if exchange.hops == 0 { running.enter() }
+        var request = URLRequest(url: address ?? url, timeoutInterval: exchange.isInitialize ? Self.helloSilence : exchange.id == nil ? Self.shortSilence : Self.requestSilence)
         request.httpMethod = "POST"
         request.httpBody = exchange.body
         exchange.sessionID = lock.withLock { sessionID }
@@ -198,10 +208,14 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
                            newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         let sameSite = request.url.map { $0.host()?.lowercased() == url.host()?.lowercased() && $0.port == url.port
             && ($0.scheme == url.scheme || $0.scheme == "https") } ?? false
-        // Never by `URLSession` itself: whether the body and the headers go along would be its choice. (After any status but
-        // these two the POST becomes a GET, which would lose the message.)
+        // Never by `URLSession` itself: it would turn some into a GET, which loses the message, and whether the headers go
+        // along would be its choice.
         if let exchange = exchange(of: task) {
-            if sameSite, [307, 308].contains(response.statusCode), exchange.hops < 3 { exchange.next = request.url } else { exchange.redirect = request.url }
+            if sameSite, [301, 302, 307, 308].contains(response.statusCode), exchange.hops < 3 {
+                exchange.next = request.url
+            } else {
+                exchange.redirect = request.url
+            }
         }
         completionHandler(nil)
     }
@@ -237,15 +251,13 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
             exchange.next = nil
             exchange.hops += 1
             exchange.received = Data()
-            start(exchange, at: next)
-            return running.leave()
+            return start(exchange, at: next)
         }
         if exchange.status == 404, exchange.mayRetry, exchange.sessionID != nil {
             exchange.mayRetry = false
             reopening.async { [self] in
                 if lock.withLock({ sessionID == exchange.sessionID }) { reopen() }
                 start(again: exchange)
-                running.leave()
             }
             return
         }
@@ -256,18 +268,48 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
         }
         if exchange.id != nil, !exchange.answered, !exchange.isReopening {
             let why = Self.why(status: exchange.status, error: error, redirect: exchange.redirect, host: url.host() ?? "")
-            write(["jsonrpc": "2.0", "id": exchange.id ?? NSNull(), "error": ["code": -32000, "message": why] as [String: Any]])
-            if exchange.isInitialize { failed(why) }
+            if exchange.isInitialize {
+                fail(exchange, why)
+            } else {
+                write(["jsonrpc": "2.0", "id": exchange.id ?? NSNull(), "error": ["code": -32000, "message": why] as [String: Any]])
+            }
         }
+        settle(exchange)
+    }
+
+    private func settle(_ exchange: Exchange) {
+        guard lock.withLock({ () -> Bool in defer { exchange.isSettled = true }; return !exchange.isSettled }) else { return }
         exchange.done.signal()
         running.leave()
+    }
+
+    /// The agent's `initialize` didn't work: it gets a server with no tools that says why.
+    private func fail(_ exchange: Exchange, _ why: String) {
+        let first = lock.withLock { () -> Bool in defer { failure = why }; return failure == nil }
+        exchange.answered = true
+        let asked = (try? JSONSerialization.jsonObject(with: exchange.body)) as? [String: Any]
+        write(["jsonrpc": "2.0", "id": exchange.id ?? NSNull(), "result": [
+            "protocolVersion": (asked?["params"] as? [String: Any])?["protocolVersion"] as? String ?? "2025-06-18",
+            "capabilities": ["tools": ["listChanged": false]], "serverInfo": ["name": url.host() ?? "tool", "version": "0"],
+            "instructions": why, ProjectToolLaunch.problemKey: why,
+        ] as [String: Any]])
+        if first { failed(why) }
+    }
+
+    private func answerWithout(method: String?, id: Any?, _ why: String) {
+        guard let method, let id else { return }
+        switch method {
+        case "ping": write(["jsonrpc": "2.0", "id": id, "result": [String: Any]()])
+        case "tools/list": write(["jsonrpc": "2.0", "id": id, "result": ["tools": [Any]()]])
+        default: write(["jsonrpc": "2.0", "id": id, "error": ["code": -32000, "message": why] as [String: Any]])
+        }
     }
 
     private func start(again exchange: Exchange) {
         let again = Exchange(body: exchange.body, id: exchange.id, isInitialize: false, isReopening: false, mayRetry: false)
         start(again)
-        if exchange.id == nil { again.done.wait() }
-        exchange.done.signal()
+        if exchange.id == nil { _ = again.done.wait(timeout: .now() + 10) }
+        settle(exchange)
     }
 
     /// The same `initialize` again, then `notifications/initialized`.
@@ -281,7 +323,7 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
         let ready = Exchange(body: Data(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.utf8), id: nil,
                              isInitialize: false, isReopening: false, mayRetry: false)
         start(ready)
-        ready.done.wait()
+        _ = ready.done.wait(timeout: .now() + 10)
     }
 
     // MARK: To the agent
@@ -292,16 +334,28 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
         if let list = parsed as? [[String: Any]] {
             for message in list { note(message, for: exchange) }
             if !exchange.isReopening { list.forEach(write) }
+            if exchange.answered { settle(exchange) }
             return
         }
         guard let message = parsed as? [String: Any] else { return }
+        // Its own "no" to `initialize`, in its own words.
+        if exchange.isInitialize, !exchange.isReopening, Self.isAnswer(message, to: exchange.id), let error = message["error"] as? [String: Any] {
+            let said = (error["message"] as? String).map { $0.split(whereSeparator: \.isNewline).joined(separator: " ") } ?? ""
+            fail(exchange, said.isEmpty ? "\(url.host() ?? "It") answered with an error." : String(said.prefix(300)))
+            return settle(exchange)
+        }
         note(message, for: exchange)
         if !exchange.isReopening { output(Self.oneLine(data)) }
+        if exchange.answered { settle(exchange) }
+    }
+
+    private static func isAnswer(_ message: [String: Any], to asked: Any?) -> Bool {
+        guard message["method"] == nil, let id = message["id"], let asked else { return false }
+        return (id as? NSObject) == (asked as? NSObject)
     }
 
     private func note(_ message: [String: Any], for exchange: Exchange) {
-        guard message["method"] == nil, let id = message["id"], let asked = exchange.id,
-              (id as? NSObject) == (asked as? NSObject) else { return }
+        guard Self.isAnswer(message, to: exchange.id) else { return }
         exchange.answered = true
         if exchange.isInitialize, let version = (message["result"] as? [String: Any])?["protocolVersion"] as? String {
             lock.withLock { protocolVersion = version }
@@ -328,7 +382,8 @@ nonisolated public final class ProjectToolWebBridge: NSObject, URLSessionDataDel
     /// Why a request got no answer, in a sentence for the agent (and, in "Check", for the person).
     static func why(status: Int, error: Error?, redirect: URL?, host: String) -> String {
         if let redirect {
-            return redirect.host()?.lowercased() == host.lowercased() ? "This address has moved to \(redirect.absoluteString). Use that one instead."
+            // (Never the address itself: some have a key in them.)
+            return redirect.host()?.lowercased() == host.lowercased() ? "\(host) sends this address on to another one of its own. Use that one instead."
                 : "\(host) sends this address on to \(redirect.host() ?? "another site"). Aere doesn't follow, because the key would go there too."
         }
         switch status {

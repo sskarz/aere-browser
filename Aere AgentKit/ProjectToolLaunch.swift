@@ -55,9 +55,9 @@ nonisolated public enum ProjectToolLaunch: Sendable, Equatable, CustomStringConv
         ["http", "https"].contains(url.scheme?.lowercased() ?? "") && !(url.host() ?? "").isEmpty
     }
 
-    /// Whether a key may be sent to `url`: over https, or to this Mac or the home network, where people run servers
-    /// without a certificate. Anywhere else, plain http would show the key to everyone on the way.
-    public static func maySendKeys(to url: URL) -> Bool {
+    /// Whether a tool may be at `url`: over https, or on this Mac or the home network, where people run servers without a
+    /// certificate. Anywhere else, plain http would show the key and all the tool says to everyone on the way.
+    public static func mayReach(_ url: URL) -> Bool {
         if url.scheme?.lowercased() == "https" { return true }
         return isNearby(host: url.host() ?? "")
     }

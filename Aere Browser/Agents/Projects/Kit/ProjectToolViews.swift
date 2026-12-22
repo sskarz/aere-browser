@@ -10,6 +10,7 @@
 
 import AppKit
 import Foundation
+import SwiftUI
 
 extension ProjectContextView {
     /// A row of the Tools section.
@@ -234,6 +235,7 @@ final class ProjectToolCard: OverlayCardView {
     /// What the last check looked at: the same again needs no second one.
     private var checked: ProjectToolDraft?
     private var nextKeyIndex = 0
+    private var isBusy = false
     private var task: Task<Void, Never>?
     let isEdit: Bool
 
@@ -263,7 +265,7 @@ final class ProjectToolCard: OverlayCardView {
         checkButton = .make("Check", identifier: "aere.toolCard.check", target: self, action: #selector(checkClicked))
         cancelButton = .make("Cancel", identifier: "aere.toolCard.cancel", target: self, action: #selector(cancelClicked))
         addKeyButton.onPress = { [weak self] in
-            guard let self, let row = self.addKeyRow(savedName: nil) else { return }
+            guard let self, !self.isBusy, let row = self.addKeyRow(savedName: nil) else { return }
             self.edited()
             self.focus(row.nameBox.field)
         }
@@ -340,10 +342,7 @@ final class ProjectToolCard: OverlayCardView {
         statusLabel.textColor = (isBad ? AereTheme.Swatch.warningText : .inkSecondary).nsColor
         statusLabel.setAccessibilityLabel(statusLabel.stringValue)
         statusLabel.setAccessibilityValue(status.value)
-        let isBusy = status == .checking
-        saveButton.isEnabled = !isBusy
-        checkButton.isEnabled = !isBusy
-        for field in [nameBox.field, targetBox.field] + keyRows.flatMap({ [$0.nameBox.field, $0.valueBox.field] }) { field.isEditable = !isBusy }
+        setBusy(status == .checking)
         let failed = if case .failed = status { true } else { false }
         saveButton.title = failed ? (isEdit ? "Save Anyway" : "Add Anyway") : (isEdit ? "Save" : "Add to Project")
         saveButton.setAccessibilityLabel(saveButton.title)
@@ -353,23 +352,33 @@ final class ProjectToolCard: OverlayCardView {
         needsLayout = true
     }
 
+    /// While it is tried or saved, what is in the card stays as it is.
+    private func setBusy(_ isBusy: Bool) {
+        self.isBusy = isBusy
+        saveButton.isEnabled = !isBusy
+        checkButton.isEnabled = !isBusy
+        for field in [nameBox.field, targetBox.field] + keyRows.flatMap({ [$0.nameBox.field, $0.valueBox.field] }) { field.isEditable = !isBusy }
+        keyRows.forEach { $0.removeButton.isEnabled = !isBusy }
+    }
+
     @objc func checkClicked() { run(thenSave: false) }
 
     /// Adds it: a tool that wasn't checked as it stands is checked first, and one that doesn't work needs a second press.
     @objc func saveClicked() {
-        guard status != .checking else { return }
+        guard !isBusy else { return }
+        let draft = draft
         guard isChecked(draft) else { return run(thenSave: true) }
         if let why = problem?(draft) { return show(.problem(why)) }
         switch status {
-        case .works(let tools): finish(.init(tools: tools))
-        case .failed(let why): finish(.init(problem: why))
+        case .works(let tools): finish(draft, .init(tools: tools))
+        case .failed(let why): finish(draft, .init(problem: why))
         case .idle, .checking, .problem: run(thenSave: true)
         }
     }
 
     private func run(thenSave: Bool) {
         let draft = draft
-        guard status != .checking, let check else { return }
+        guard !isBusy, let check else { return }
         if let why = problem?(draft) {
             checked = nil
             return show(.problem(why))
@@ -380,14 +389,14 @@ final class ProjectToolCard: OverlayCardView {
             guard let self, !Task.isCancelled else { return }
             self.checked = draft
             self.show(found.problem.map { Status.failed($0) } ?? .works(found.tools))
-            if thenSave, found.problem == nil { self.finish(found) }
+            if thenSave, found.problem == nil { self.finish(draft, found) }
         }
     }
 
-    private func finish(_ found: ProjectToolStarter.Checked) {
-        let draft = draft
+    /// Saves `draft`, the tool that was checked.
+    private func finish(_ draft: ProjectToolDraft, _ found: ProjectToolStarter.Checked) {
         guard let save else { return }
-        saveButton.isEnabled = false
+        setBusy(true)
         task = Task { @MainActor [weak self] in
             let why = await save(draft, found)
             guard let self, !Task.isCancelled else { return }

@@ -6,6 +6,7 @@
 //  project's own MCP servers. Everything here is a press of the person's; no agent can reach it.
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 

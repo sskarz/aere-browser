@@ -14,12 +14,12 @@ Web addresses that need a sign-in page (OAuth) are not supported yet: only a key
 
 1. **The chat starts.** `ProjectToolStarter.servers(for:beside:)` adds one MCP server per tool that is on to the chat's session options (`AgentChatSessionOptions.projectServers`), beside Aere's own. ACP agents get them in `session/new` and `session/load` (`mcpServers`), Codex in the thread's `config.mcp_servers`. No agent's settings are edited.
 2. **Each one is Aere's helper:** `aere project-tool <id>`, with the chat's key. That is all the agent is handed. Antigravity writes the environment of its MCP servers in plain text into its saved conversations, and others log it, so a tool's own key must not be in there.
-3. **The helper asks Aere** (wire mode `"tool"`, `AgentBridgeServer`). Aere answers when the key is an open chat's, the chat's project has that tool turned on, and the helper doesn't run outside the chat's own agent program. The answer is one line with what to start and its keys.
+3. **The helper asks Aere** (wire mode `"tool"`, `AgentBridgeServer`). Aere answers when the key is an open chat's, the chat's project has that tool turned on, and the helper runs under the chat's own agent program (not when that can't be told either). An agent may start all its tools at once and Aere takes 16 connections, so a helper that finds no room tries again for 10 s. The answer is one line with what to start and its keys.
 4. **The helper starts it** (`aere/HelperProjectTool.swift`):
    - a command: it becomes that program (`execve`), so the agent talks to it directly. The program gets the agent's environment without Aere's variables, the login PATH, and its keys as environment variables. It starts in the home folder: `npx` and others read files of the folder they start in, and a project's folder may hold anyone's.
    - a web address: it relays each line to the address (`ProjectToolWebBridge`, MCP's Streamable HTTP) with the keys as headers.
 
-A tool that can't start never stops a chat. The helper then answers as an MCP server with no tools, the row in the Context tab turns to "Couldn't start: …", and the chat says it once.
+A tool that can't start never stops a chat. The helper then answers as an MCP server with no tools, the row in the Context tab turns to "Couldn't start: …", and the chat says it once. That goes for a web address that refuses the key too. Some agents open a session only when its MCP servers have answered: when that takes longer than their 30 s, the chat opens without the project's tools and says so.
 
 **Check** does the same with a one-time key (`aere_toolcheck_…`, accepted once and only from a helper Aere itself started), then asks the tool for `initialize` and `tools/list` and stops it (90 s at most: a first `npx` run downloads).
 
@@ -30,19 +30,23 @@ A tool that can't start never stops a chat. The helper then answers as an MCP se
 | The list: names, commands or addresses, key **names** | `<storage folder>/Project Kits/<project>/tools.json` (0600) |
 | The keys | the login Keychain, one item per tool, service `….project-tools.<project>`; no Touch ID, because chats start tools while the person is away |
 
-Removing a tool takes its keys out of the Keychain at once; Undo has them in memory for its few seconds. Deleting the project removes all of it.
+Removing a tool takes its keys out of the Keychain at once; Undo has them in memory for its few seconds. Deleting the project removes all of it: its folder is renamed to `<project>.deleted` until the Keychain is done, so a quit in between is finished at the next launch.
+
+The command and the address are saved as typed. A key typed inside one is in that file in plain text and shows in **Edit…**: put it in a key's own field.
 
 ## Rules
 
 - Only the person adds, changes or removes a tool. No agent can: no MCP tool or command reaches `ProjectKit`.
 - A key is never written to a file, a log, a command line, an accessibility value or an error sentence (`ProjectToolCheck.line` takes it out of what a crashed program printed).
-- Keys go to `https` addresses only, or to this Mac and the home network. A redirect to another site is not followed.
+- A web address is `https`, or on this Mac or the home network. A redirect within its site is followed, one to another site is not.
 - A program is a whole path or a name on the login PATH, never a path relative to a folder.
 - Agents know a tool as `discord_3f9a` (its name and a piece of its id), so it is never taken for the person's own global server of that name, and never for Aere's own (`aere…` becomes `my-aere…`). Cards and steps say "Discord: send message" (`ProjectToolNames`).
 
 What this doesn't do: once a tool runs, its key is in that program's environment, and an agent that may run any command can look at the person's other programs. The rules above keep the key out of what agents store and send, not away from an agent that goes looking for it with the person's permission to run commands.
 
 ## Limits
+
+Check runs a program in the person's login environment. In a chat it gets what the agent passes on to its MCP servers, plus the login PATH and its keys; Codex passes on little. A tool that needs another variable (a proxy, say) should have it as one of its keys.
 
 20 tools in a project, 6 keys in a tool. A project's tools come on top of the person's own global ones, which each agent still loads.
 

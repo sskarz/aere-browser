@@ -117,9 +117,7 @@ nonisolated struct ProjectToolDraft: Equatable, Sendable {
         if trimmedTarget.count > 4000 || trimmedTarget.contains(where: \.isNewline) { return "Type the command on one line." }
         if isWeb {
             guard let url = URL(string: trimmedTarget), ProjectToolLaunch.isWebAddress(url) else { return "That isn't a web address." }
-            if !filledKeys.isEmpty, !ProjectToolLaunch.maySendKeys(to: url) {
-                return "Aere only sends keys to addresses that start with https."
-            }
+            if !ProjectToolLaunch.mayReach(url) { return "Use an address that starts with https." }
         } else {
             guard let command = Self.words(trimmedTarget)?.first else { return "Type the command it runs, or its web address." }
             if command.contains("/"), !command.hasPrefix("/") { return "Type the program's whole path, starting with / or ~/." }
@@ -236,7 +234,8 @@ enum ProjectKit {
             return "This project's tools changed while you were typing. Try again."
         }
         guard write(tools, in: project) else {
-            if old == nil { await keys.remove(tool: tool.id, project: project) }
+            // The list still names the old keys.
+            if old == nil { await keys.remove(tool: tool.id, project: project) } else if let kept { await keys.save(kept, of: tool.id, project: project) }
             return saveFailure
         }
         return nil
@@ -293,8 +292,9 @@ enum ProjectKit {
 
     /// A removed tool's keys leave the Keychain at once, so none is left behind if Aere quits before Undo is over; Undo has
     /// them only in memory, to save again (`giveBackKeys`).
+    /// Keys that can't be read now (a locked Keychain) stay there: Undo has them again, and they go with the project.
     static func takeKeys(of id: UUID, in project: UUID) async -> [String: String] {
-        let taken = await keys.keys(of: id, project: project) ?? [:]
+        guard let taken = await keys.keys(of: id, project: project) else { return [:] }
         await keys.remove(tool: id, project: project)
         return taken
     }
@@ -307,10 +307,31 @@ enum ProjectKit {
     /// The project was deleted: its tools and their keys go with it.
     static func forget(_ project: UUID) {
         loaded[project] = []
-        let folder = folder(for: project), keys = keys
-        Task.detached(priority: .utility) {
-            try? FileManager.default.removeItem(at: folder)
+        // The folder's name says it is deleted until the Keychain is done: Aere may quit first (`finishForgetting`).
+        let folder = folder(for: project), gone = folder.appendingPathExtension(deletedExtension)
+        guard FileManager.default.fileExists(atPath: folder.path) else { return }
+        let isMarked = (try? FileManager.default.moveItem(at: folder, to: gone)) != nil
+        erase(isMarked ? gone : folder, of: project)
+    }
+
+    private static let deletedExtension = "deleted"
+
+    @discardableResult
+    private static func erase(_ folder: URL, of project: UUID) -> Task<Void, Never> {
+        let keys = keys
+        return Task.detached(priority: .utility) {
             await keys.removeAll(project: project)
+            try? FileManager.default.removeItem(at: folder)
+        }
+    }
+
+    /// At launch: projects deleted just before Aere quit.
+    static func finishForgetting() async {
+        let root = folder(for: UUID()).deletingLastPathComponent()
+        for folder in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        where folder.pathExtension == deletedExtension {
+            guard let project = UUID(uuidString: folder.deletingPathExtension().lastPathComponent) else { continue }
+            await erase(folder, of: project).value
         }
     }
 

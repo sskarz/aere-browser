@@ -18,15 +18,29 @@ import Darwin
 import Foundation
 
 nonisolated enum HelperProjectTool {
+    private static let unreachable = "Aere isn't reachable, so this tool can't start."
+
     static func run(id: String, socketPath: String) -> Never {
-        guard let fd = HelperSocket.connectOrLaunch(socketPath),
-              HelperHello.send(fd, mode: "tool", extra: ["tool": id]) else {
-            HelperMCP.fallback("Aere isn't reachable, so this tool can't start.", tool: "project-tool")
+        // Aere takes 16 connections at once, and an agent may start all of a project's tools together: these last only as
+        // long as the answer, so one that finds no room waits for it.
+        let deadline = Date().addingTimeInterval(10)
+        var opened: (fd: Int32, reader: HelperLineReader)?
+        while opened == nil {
+            guard let fd = HelperSocket.connectOrLaunch(socketPath) else { HelperMCP.fallback(unreachable, tool: "project-tool") }
+            // (A refusal may come, and the connection close, before the hello is written: the answer says which it was.)
+            let isSent = HelperHello.send(fd, mode: "tool", extra: ["tool": id])
+            let reader = HelperLineReader(fd: fd)
+            guard let refusal = HelperHello.answer(reader) else {
+                opened = (fd, reader)
+                break
+            }
+            close(fd)
+            guard refusal.code == "busy", Date() < deadline else {
+                HelperMCP.fallback(isSent || refusal.code != "unreachable" ? refusal.message : unreachable, tool: "project-tool")
+            }
+            usleep(200_000)
         }
-        let reader = HelperLineReader(fd: fd)
-        if let refusal = HelperHello.answer(reader) {
-            HelperMCP.fallback(refusal.message, tool: "project-tool")
-        }
+        guard let (fd, reader) = opened else { HelperMCP.fallback(unreachable, tool: "project-tool") }
         let answer = reader.nextLine().flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
         close(fd)
         let name = answer["name"] as? String ?? "This tool"

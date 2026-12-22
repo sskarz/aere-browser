@@ -343,14 +343,18 @@ final class AgentBridgeClient {
             // logged and still works; unknown cases are logged too.
             let agentPID = ProjectSpaces.allChats.first { $0.sessionID == sessionID }?.agentProcessIdentifier
             let chain = caller.map { AgentSessionCallers.chain(from: $0.parentPID) }
-            switch AgentSessionCallers.paneKeyCaller(agentPID: agentPID, callerChain: chain) {
+            let from = AgentSessionCallers.paneKeyCaller(agentPID: agentPID, callerChain: chain)
+            // (Project tools) The answer would hold the tool's own keys: only to the chat's agent, never to a program outside
+            // it, or to one whose starter can't be told (it exited, which leaves no chain).
+            if modeName == "tool", from != .chatsOwnAgent {
+                return refuse("notAllowed", "This tool can only be started by its chat's agent.", nil)
+            }
+            switch from {
             case .chatsOwnAgent:
                 break
             case .unknown:
                 AgentPaneLog.notice("chat key used where its agent can't be checked (agent \(agentPID ?? 0), parent \(caller?.parentPID ?? 0))")
             case .outside:
-                // (Project tools) The answer would hold the tool's own keys: never to a program outside the chat's agent.
-                guard modeName != "tool" else { return refuse("notAllowed", "This tool can only be started by its chat's agent.", nil) }
                 AgentPaneLog.notice("chat key used from outside its agent (agent \(agentPID ?? 0), parent \(caller?.parentPID ?? 0)); allowed while harnesses are checked")
             }
             paneSession = live

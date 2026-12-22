@@ -68,7 +68,7 @@ enum ProjectToolStarter {
             return .refused("\(tool.name) couldn't start: \(why)")
         }
         if let problem { return refuse(ProjectToolCheck.line(problem, secrets: [])) }
-        guard let keys = await ProjectKit.keys.keys(of: id, project: project) else {
+        guard let keys = tool.keyNames.isEmpty ? [:] : await keysInTime(of: id, in: project) else {
             return refuse("Aere couldn't read its key from your Keychain.")
         }
         let missing = tool.keyNames.filter { (keys[$0] ?? "").isEmpty }
@@ -84,6 +84,27 @@ enum ProjectToolStarter {
         }
         ProjectKit.noteStart(of: id, in: project)
         return .launch(launch, name: tool.name)
+    }
+
+    /// (Tests may shorten it.)
+    static var keyWait: Duration = .seconds(10)
+
+    /// The tool's keys, or nil when they can't be read, or not soon: macOS may be asking to unlock the Keychain while nobody
+    /// is there, and the agent is waiting for its tool.
+    private static func keysInTime(of id: UUID, in project: UUID) async -> [String: String]? {
+        let store = ProjectKit.keys
+        return await withCheckedContinuation { continuation in
+            var waiting: CheckedContinuation<[String: String]?, Never>? = continuation
+            func finish(_ keys: [String: String]?) {
+                waiting?.resume(returning: keys)
+                waiting = nil
+            }
+            Task { @MainActor in finish(await store.keys(of: id, project: project)) }
+            Task { @MainActor in
+                try? await Task.sleep(for: keyWait)
+                finish(nil)
+            }
+        }
     }
 
     private static var told: [AgentSessionID: Set<String>] = [:]
@@ -155,6 +176,7 @@ enum ProjectToolStarter {
         testEnvironment = nil
         testCheck = nil
         checkTimeout = 90
+        keyWait = .seconds(10)
         checks = [:]
         told = [:]
     }
