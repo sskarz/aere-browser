@@ -516,6 +516,8 @@ final class AgentPaneChat {
     /// (Review) A stable id for the project's records (reports, the saved transcript) that outlive the chat object. A
     /// thread reopened after a quit takes its saved key back.
     var projectKey = UUID()
+    /// (2026-12-22) What was typed for this chat and not sent, while its words aren't in the pane's box (`AgentPaneDrafts`).
+    var unsentDraft: String?
     /// (PR 4) Rows to show instead of the agent's own replay (a saved project chat: its cards are Aere's, the agent
     /// doesn't know them); shown first in a chat that starts again.
     var restoredEntries: [(kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?)]?
@@ -1241,7 +1243,7 @@ final class AgentPaneChat {
     /// (Nightly review) An empty chat the pane may end by itself (×, New Chat): nothing said, nothing running, nothing
     /// waiting to be sent, not a coordinator and not a thread the coordinator started (it is still starting, its task queued).
     var isDisposableWhenEmpty: Bool {
-        entries.isEmpty && !isBusy && queuedMessages.isEmpty && !isCoordinator && !startedByCoordinator
+        entries.isEmpty && !isBusy && queuedMessages.isEmpty && personQueue.isEmpty && !isCoordinator && !startedByCoordinator
     }
 
     /// (Agents redesign PR 2) Nothing was said yet (no message from the person or anyone, no answer): the pane shows the
@@ -1695,12 +1697,14 @@ final class AgentPaneChat {
 
     var isNewChat: Bool {
         // (Review) A reopened chat (its replay may still be on its way) is never the new chat box.
-        resume == nil && !isBusy && queuedMessages.isEmpty && !isCoordinator && !startedByCoordinator && !entries.contains { entry in
-            switch entry.kind {
-            case .user, .agent, .activity, .card: true
-            case .notice: false
+        // (2026-12-22, review) Nor is one whose first message waits for the agent to start: leaving it lost that message.
+        resume == nil && !isBusy && queuedMessages.isEmpty && personQueue.isEmpty && !isCoordinator && !startedByCoordinator
+            && !entries.contains { entry in
+                switch entry.kind {
+                case .user, .agent, .activity, .card: true
+                case .notice: false
+                }
             }
-        }
     }
 
     /// Where this chat's waiting message is in line (1 = next), nil when nothing waits.
