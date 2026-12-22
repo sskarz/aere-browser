@@ -1,0 +1,46 @@
+diff --git a/Aere Browser/Agents/Sessions/AgentGrants.swift b/Aere Browser/Agents/Sessions/AgentGrants.swift
+index e1e44fa..25c11bd 100644
+--- a/Aere Browser/Agents/Sessions/AgentGrants.swift	
++++ b/Aere Browser/Agents/Sessions/AgentGrants.swift	
+@@ -120,6 +120,11 @@ final class AgentGrants {
+         // (Dev only) `--agent-grant-origins=`: read + act for the one pre-approved client, this launch only, in memory.
+         // Callers check hard blocks before asking here (AgentLaunchGrants.swift). Never for a lent tab (handled above).
+         if AgentLaunchGrants.covers(origin: origin, agent: session.agent) { return AgentCoverage(level: .act, scope: .session) }
++        // (Benchmark copy) The "read your page" card's own key on the same origins: read only, as its "Always allow" gives.
++        if needed == .read, origin.hasPrefix(AgentOrigin.pagePrefix),
++           AgentLaunchGrants.covers(origin: AgentOrigin.pageOrigin(ofKey: origin), agent: session.agent) {
++            return AgentCoverage(level: .read, scope: .session)
++        }
+         #endif
+         return Self.covering(sessionEntries[session.id]?[origin], needed: needed, taskID: session.taskID)
+     }
+diff --git a/Aere BrowserUnitTests/AgentSafety/AgentLaunchGrantsUnitTests.swift b/Aere BrowserUnitTests/AgentSafety/AgentLaunchGrantsUnitTests.swift
+index 11b3bd2..d5369f9 100644
+--- a/Aere BrowserUnitTests/AgentSafety/AgentLaunchGrantsUnitTests.swift	
++++ b/Aere BrowserUnitTests/AgentSafety/AgentLaunchGrantsUnitTests.swift	
+@@ -194,6 +194,25 @@ final class AgentLaunchGrantsUnitTests: AereUnitTestCase {
+         XCTAssertNil(grants.coverage(origin: origin, needed: .read, session: Session(agent(bench))))
+     }
+ 
++    /// (Benchmark copy) The switch also answers the "read your page" card on its origins: read only, same client, same origins.
++    func testPageReadIsCoveredReadOnlyOnTheSameOrigins() throws {
++        resetAfter()
++        let appSafety = AgentSafety.swapForTests()
++        defer { AgentSafety.putBackForTests(appSafety) }
++        let grants = try XCTUnwrap(AgentSafety.shared).grants
++        let bench = client(), other = client("Codex")
++        AgentLaunchGrants.isStillApproved = { $0 == bench.clientID }
++        AgentLaunchGrants.apply(.active(plan(for: bench)))
++        let key = AgentOrigin.pageKey(origin, profileID: UUID()), session = Session(agent(bench))
++        XCTAssertEqual(grants.coverage(origin: key, needed: .read, session: session), AgentCoverage(level: .read, scope: .session))
++        XCTAssertNil(grants.coverage(origin: key, needed: .act, session: session), "reading never becomes acting")
++        XCTAssertEqual(grants.heldLevel(origin: key, session: session), .read)
++        XCTAssertNil(grants.coverage(origin: key, needed: .read, session: session, lentTab: UUID()))
++        XCTAssertNil(grants.coverage(origin: AgentOrigin.pageKey("http://127.0.0.1:8792", profileID: UUID()), needed: .read, session: session))
++        XCTAssertNil(grants.coverage(origin: AgentOrigin.historyKey(profileID: UUID()), needed: .read, session: session))
++        XCTAssertNil(grants.coverage(origin: key, needed: .read, session: Session(agent(other))))
++    }
++
+     // MARK: 5. Never over a hard block
+ 
+     /// Checkout and payment pages on a pre-granted origin are refused through the real policy, without a card; uploads

@@ -6,6 +6,8 @@ session details are left out; home paths, temporary paths and session markers ar
 addresses in them belong to the bench's fake local sites.
 
 - `clean/`: Screen Sharing off, the counted round.
+- `clean/aere/*-page-allowed`: Aere's second set, with the "read your page" card allowed in advance (calls: calendar 13, ledger 20,
+  research 21, booking 16, shop 33, workspace 45, triage 40, multitab 27).
 - `screen-sharing-on/`: the earlier round, not counted. `workspace-rerun` is the second try after the first crash.
 
 Tool calls per task:
