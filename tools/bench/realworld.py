@@ -1951,7 +1951,8 @@ class RealWorld(bb.Session):
                                           "content": f"/page ({CONTENT_PARAS} paragraphs, 60 boxes, 1 s timer; "
                                                      f"long: {LONG_PARAS} paragraphs)"},
                            "startedAt": time.strftime("%Y-%m-%dT%H:%M:%S")}, f, indent=1)
-            self.idle_baseline(self.args.baseline_seconds)
+            if self.args.baseline_seconds:
+                self.idle_baseline(self.args.baseline_seconds)
             for suite, rnd, order, name in schedule(plan, browsers):
                 if self.args.budget_min and (time.time() - self.t_start) / 60 > self.args.budget_min:
                     log(f"time budget of {self.args.budget_min} min used up: skipping {suite} r{rnd} {name}")

@@ -110,7 +110,7 @@ fast() {      # $1 <suite>-r<round>
   local n=$(( (i - 1) * 3 + at[$suite] ))
   if [[ $suite == speedometer ]]; then
     chunk $1 python3 "$HERE/browserbench.py" $AERE_ARGS --profile "dia=$DIA" --expect-fps 60 --browsers "$(rotated $n)" --plan speedometer:1 --out "$OUT/$1"
-  else real $1 $n $suite; fi
+  else real $1 $n $suite --baseline-seconds 0; fi   # the idle power baseline is only for the idle and power rows
 }
 stash() { zsh "$HERE/aere-release-storage.sh" status | grep -q "^stash ACTIVE" || zsh "$HERE/aere-release-storage.sh" stash; }
 restore() { zsh "$HERE/aere-release-storage.sh" restore; }
