@@ -84,10 +84,12 @@ struct CommandBarSuggestion: Equatable {
     /// (PR 3) The window profile's projects: a name match offers "Open project", and "project" lists them.
     static var projects: [(id: UUID, name: String, icon: ProjectIcon)] = []
 
-    /// Suggestions for `text`, in this order: matching app commands (M6), open the address (or the visited site the text
-    /// starts), search the web, open tabs, pinned items and favorites, Spaces, the search engine's suggestions, then notes
-    /// and history ranked by frecency (cleaned by `HistorySuggestions`; history the bar already offers as a tab or pinned
-    /// item is dropped). Empty input lists the open tabs.
+    /// Suggestions for `text`, in this order: app commands the text names (M6), open the address (or the visited site the
+    /// text starts), search the web, Ask AI, commands the text only mentions, a question's answers from the user's own tabs
+    /// and History, open tabs, pinned items and favorites, Spaces, the search engine's suggestions, then notes and history
+    /// ranked by frecency (cleaned by `HistorySuggestions`; history the bar already offers as a tab or pinned item is
+    /// dropped). (Owner, 2026-12-21) What was typed as a search is searched first: only a command's name, an address or the
+    /// start of a visited site sits above the search. Empty input lists the open tabs.
     static func suggestions(for text: String, entries: [Entry], spaces: [(id: UUID, name: String)],
                             history: [HistoryHit], searchTemplate: String,
                             commands: [AppCommand] = [], siteSearches: [SiteSearchEngine] = [],
@@ -110,9 +112,9 @@ struct CommandBarSuggestion: Equatable {
             }
         }
         var results: [CommandBarSuggestion] = []
-        // App commands come first when the text starts one of their keywords ("air", "atc", "boo…"), or is one
-        // followed by more words ("air traffic control rules"). (M12d) Only whole words count there: "printables.com"
-        // or "languagetool.org" is an address, not Print or Translate Page (#139).
+        // App commands come first when the text starts one of their names or keywords ("air", "atc", "boo…"). A keyword
+        // followed by more words ("history of rome") is a search: those commands sit under it. (M12d) Only whole words
+        // count there: "printables.com" or "languagetool.org" is an address, not Print or Translate Page (#139).
         let lowered = query.lowercased()
         func startsWith(_ keyword: String) -> Bool {
             guard lowered.hasPrefix(keyword) else { return false }
@@ -128,6 +130,7 @@ struct CommandBarSuggestion: Equatable {
         // plural, then titles the text starts, then keywords it starts, then a keyword + more words; `allCases` order
         // breaks ties.
         let folded = query.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        let mentionRank = 5
         func rank(_ command: AppCommand) -> Int? {
             let title = command.title.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
             if title == folded { return 0 }
@@ -145,7 +148,7 @@ struct CommandBarSuggestion: Equatable {
             }
             if title.hasPrefix(folded) { return 3 }
             if command.keywords.contains(where: { $0.hasPrefix(lowered) }) { return 4 }
-            if command.keywords.contains(where: startsWith) { return 5 }
+            if command.keywords.contains(where: startsWith) { return mentionRank }
             return nil
         }
         let ranked = commands.enumerated().compactMap { index, command in rank(command).map { (command, $0, index) } }
@@ -153,15 +156,18 @@ struct CommandBarSuggestion: Equatable {
         func commandRow(_ command: AppCommand) -> CommandBarSuggestion {
             CommandBarSuggestion(kind: .command, title: command.title, subtitle: "Open", action: .command(command))
         }
+        // (2026-12-21) Only a command the text names, or starts to name, may sit above the search. One it merely mentions
+        // ("canvas login") goes under it.
+        let named = ranked.filter { $0.1 < mentionRank }
         // (2026-12-13) "yt cats": a site-search keyword, a space and words searches that site straight away (no Tab).
         // It goes above the commands the text matches loosely ("w" + words is not Write a Note), but below a command whose
         // exact title or exact alias is the whole text, which still runs.
         if let row = siteSearchRow(for: query, in: siteSearches) {
-            results += ranked.filter { $0.1 <= 1 }.map { commandRow($0.0) }
+            results += named.filter { $0.1 <= 1 }.map { commandRow($0.0) }
             results.append(row)
-            results += ranked.filter { $0.1 > 1 }.map { commandRow($0.0) }
+            results += named.filter { $0.1 > 1 }.map { commandRow($0.0) }
         } else {
-            results += ranked.map { commandRow($0.0) }
+            results += named.map { commandRow($0.0) }
         }
         // (2026-12-12) History is cleaned first (one row per page and per site + title; no "Redirecting…" pages or
         // link wrappers), and text that starts a visited site ("mess", "messenger.com") opens that site, with the
@@ -209,6 +215,9 @@ struct CommandBarSuggestion: Equatable {
             results.append(CommandBarSuggestion(kind: .askAI, title: ask.question, subtitle: "Ask \(ask.providerName)",
                                                 action: .askAI(ask)))
         }
+        results += ranked.filter { $0.1 >= mentionRank }.map { commandRow($0.0) }
+        // (2026-12-21) Leading answers go here, under everything made from the typed text itself.
+        let answersStart = results.count
         let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         func matches(_ title: String, _ url: URL?) -> Bool {
             let haystack = (title + " " + (url?.absoluteString ?? "")).lowercased()
@@ -288,8 +297,10 @@ struct CommandBarSuggestion: Equatable {
                 results.append(row)
             }
         }
-        // (AI extras) Answers about the user's own tabs / History: above everything for a clear question with a confident
-        // answer, else just above the history rows. A row the bar already shows (same tab, same page) is not shown twice.
+        // (AI extras) Answers about the user's own tabs / History: right under the search and Ask rows for a clear question
+        // with a confident answer, else just above the history rows. (Owner, 2026-12-21) Never above the search: "do i need
+        // to pay for …" has a question's shape too, and one shared word with an open tab made Return open that tab. A row
+        // the bar already shows (same tab, same page) is not shown twice.
         if let answers, !answers.rows.isEmpty, siteSearches.allSatisfy({ $0.keyword != lowered }),
            siteSearchRow(for: query, in: siteSearches) == nil {
             let ids = Set(answers.rows.compactMap { row -> UUID? in
@@ -304,7 +315,7 @@ struct CommandBarSuggestion: Equatable {
             let shown: Set<String> = Set(results.compactMap { $0.pageURL.map(Self.key) })
             if answers.leads {
                 results.removeAll { [.tab, .pinned, .favorite, .history].contains($0.kind) && same($0) }
-                results.insert(contentsOf: answers.rows, at: 0)
+                results.insert(contentsOf: answers.rows, at: answersStart)
             } else {
                 let shownIDs = Set(results.compactMap { row -> UUID? in
                     if case .switchTab(let id) = row.action { return id }

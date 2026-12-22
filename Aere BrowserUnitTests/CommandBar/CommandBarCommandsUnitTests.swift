@@ -52,15 +52,16 @@ final class CommandBarCommandsUnitTests: AereUnitTestCase {
         }
     }
 
-    /// "Keyword + more words" still runs the command (deliberate: "air traffic control rules"), but the web search is
-    /// right under it, never pushed off; a prefix, plural or whole keyword still runs its command.
-    func testKeywordPlusWordsKeepsTheSearchRowSecond() {
+    /// (Owner, 2026-12-21) "Keyword + more words" is a search: the web search is first and the command the text only
+    /// mentions is right under it; a prefix, plural or whole keyword still runs its command.
+    func testKeywordPlusWordsSearchesFirstWithTheCommandUnderIt() {
         for (typed, expected) in [("canvas login", AppCommand.newEasel), ("history of rome", .showHistory),
                                   ("air traffic control rules", .airTraffic)] {
             let list = rows(typed)
-            XCTAssertEqual(commandIn(list.first), expected, "\(typed): \(describe(list))")
-            XCTAssertEqual(list.dropFirst().first?.kind, .search, "\(typed): \(describe(list))")
+            XCTAssertEqual(list.first?.kind, .search, "\(typed): \(describe(list))")
+            XCTAssertEqual(commandIn(list.dropFirst().first), expected, "\(typed): \(describe(list))")
         }
+        XCTAssertEqual(commandIn(rows("capture whole").first), .captureWholePage, "The start of a name still runs it")
         XCTAssertEqual(commandIn(rows("canvas").first), .newEasel)
         XCTAssertEqual(commandIn(rows("hist").first), .showHistory, "A prefix still runs it")
         XCTAssertEqual(commandIn(rows("easels").first), .newEasel, "A plural still runs it")
@@ -198,8 +199,45 @@ final class CommandBarCommandsUnitTests: AereUnitTestCase {
         let exact = list("print page", sites: sites)
         XCTAssertEqual(commandIn(exact.first), .printPage, "An exact alias still runs: \(describe(exact))")
         XCTAssertEqual(exact.dropFirst().first?.title, "Search Printables for page", describe(exact))
-        // Without that site keyword, loose "keyword + words" still runs the command (unchanged).
-        XCTAssertEqual(commandIn(list("print cats").first), .printPage)
+        // Without that site keyword, loose "keyword + words" searches the web, with the command under it.
+        let plain = list("print cats")
+        XCTAssertEqual(plain.first?.kind, .search, describe(plain))
+        XCTAssertEqual(commandIn(plain.dropFirst().first), .printPage, describe(plain))
+    }
+
+    /// (Owner, 2026-12-21) The question in the report: "do i need to pay …" has the shape of a question about the user's own
+    /// tabs and shares a word with one, so its answers lead, but the search and the Ask row made from the typed text stay
+    /// above them, whatever else matches. Before, Return switched to the open tab.
+    func testAQuestionIsSearchedFirstAndItsAnswersComeUnderIt() {
+        let question = "do i need to pay for chatgpt to use skydive"
+        let tab = UUID()
+        let page = URL(string: "https://code.test/skydive")!
+        let entry = CommandBarSuggestion.Entry(id: tab, kind: .tab, title: "Control iPhone by voice with Skydive", url: page)
+        let past = URL(string: "https://app.test/ask")!
+        let answers = [CommandBarSuggestion(kind: .tabAnswer, title: entry.title, subtitle: "Open tab · Home",
+                                            action: .switchTab(tab), pageURL: page),
+                       CommandBarSuggestion(kind: .historyAnswer, title: "Ask", subtitle: "History · Thursday 12:49 · app.test",
+                                            action: .open(past), pageURL: past)]
+        let ask = AskAIDestination(providerName: "Fixture AI", url: URL(string: "https://ask.test/")!, question: question,
+                                   needsPaste: true)
+        func list(_ text: String, leads: Bool, ask: AskAIDestination?, web: [String] = []) -> [CommandBarSuggestion] {
+            CommandBarSuggestion.suggestions(for: text, entries: [entry], spaces: [], history: [], searchTemplate: Self.template,
+                                             commands: AppCommand.allCases, askDestination: ask,
+                                             answers: TabsHistoryAnswers(rows: answers, leads: leads), webSuggestions: web)
+        }
+        for leads in [true, false] {
+            let rows = list(question, leads: leads, ask: ask)
+            XCTAssertEqual(rows.map(\.kind), [.search, .askAI, .tabAnswer, .historyAnswer], describe(rows))
+        }
+        XCTAssertEqual(list(question, leads: true, ask: nil).map(\.kind), [.search, .tabAnswer, .historyAnswer])
+        // The search engine's suggestions go under leading answers, and the first row is the typed text's own search.
+        let suggested = list(question, leads: true, ask: ask, web: ["skydive pricing"])
+        XCTAssertEqual(suggested.map(\.kind), [.search, .askAI, .tabAnswer, .historyAnswer, .searchSuggestion], describe(suggested))
+        // A leading answer still replaces the plain row of the same tab, and commands the text mentions sit above the answers.
+        let both = list("history skydive", leads: true, ask: ask)
+        XCTAssertEqual(both.prefix(2).map(\.kind), [.search, .askAI], describe(both))
+        XCTAssertEqual(both.filter { $0.action == .switchTab(tab) }.map(\.kind), [.tabAnswer], describe(both))
+        XCTAssertEqual(both.lastIndex { $0.kind == .command }.map { $0 + 1 }, both.firstIndex { $0.kind == .tabAnswer }, describe(both))
     }
 
     func testIntranetNamesSearchFirstUntilOpenedThenOpenFirst() {
