@@ -75,8 +75,8 @@ These items are gone:
   ⤢ (`aere.threads.expand`: the panel fills the page; ⤡ puts it back beside the chat) and the panel button
   (`aere.threads.panel`, hides it).
 - **The New thread card** (`aere.threads.newThread.card`) opens from +. It has a task field (`.task`, "What should this
-  thread do?"), the agent chip (`.agent`, last used) and Start (`.start`). Return starts, Shift-Return adds a line, and
-  Esc closes the card.
+  thread do?"), the agent chip (`.agent`, last used) and Start (`.start`). Return starts, Shift-Return adds a line (the next
+  number in a list, as in the composer), and Esc closes the card.
   - Start calls `ProjectMCPTools.startThread(…, byCoordinator: nil)`, the same path `start_thread` takes, from the
     person.
 - **Search** (`aere.threads.search`, "Search threads and artifacts", ⌥⌘F).
