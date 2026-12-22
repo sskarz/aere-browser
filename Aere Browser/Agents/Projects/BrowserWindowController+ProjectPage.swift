@@ -97,6 +97,7 @@ extension BrowserWindowController {
         let context = panel.context
         wireProjectMemory(context)
         wireProjectTools(context)
+        wireProjectModels(context)
         context.onAddFolder = { [weak self] in self?.pickProjectFolders { urls in self?.addProjectFolders(urls) } }
         context.onAddFolders = { [weak self] urls in self?.addProjectFolders(urls) }
         context.onRemoveFolder = { [weak self] index in self?.removeProjectFolder(at: index) }
@@ -236,6 +237,7 @@ extension BrowserWindowController {
         let memory = ProjectMemoryTool.items(for: project.id)
         return .init(tools: ProjectKit.tools(in: project.id).map { ProjectContextView.ToolItem($0) }, folders: project.folders,
                      missing: Set(project.folders.map(\.path).filter(ProjectFolderPresence.isMissing)),
+                     models: projectModelRows(for: project),
                      allowed: ProjectCoordinator.allowedKinds(in: project.id).map { .init(kind: $0, name: ProjectCoordinator.kindName($0)) },
                      about: about, coordinator: coordinator, isArchived: project.isArchived,
                      memory: memory, tidy: tidyLine(project.id, memory: memory))

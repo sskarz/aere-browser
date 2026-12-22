@@ -161,6 +161,8 @@ A thread's own chat says "Reported back to the coordinator · 2:31 PM" where it 
   - **A missing folder** says "Can't find this folder" and offers Locate….
   - **No folders**: "No folders. Threads work in a scratch folder of their own." and "+ Add a folder".
   - **Dropping a folder** on the tab adds it.
+- **Models** (`aere.context.models`, 2026-12-22, `ProjectModels.swift`): the coordinator's model and the threads', each a
+  button with a menu. See [Project models](project-models.md).
 - **Allowed without asking** (`aere.context.allowed`): PR 97's rules, one row each (`aere.context.allowed.<rule>`), with
   × to take a rule back. Empty: "Nothing yet. Threads ask before they act."
 - **About** (`aere.context.about`): "Made Dec 13 · N threads", and "Coordinator: X · change it from the chat's agent

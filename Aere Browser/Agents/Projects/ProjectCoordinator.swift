@@ -135,6 +135,8 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
     /// Sessions this chat had before this one (its coordinator's agent was switched, or an agent couldn't reopen its own):
     /// they are deleted with it. Optional: chats saved before this was kept have none.
     var earlierSessions: [Session]?
+    /// (Project models) The model the person picked in this thread's own box; nil: the project's model for threads.
+    var pickedModel: String?
     var updatedAt: Date
     var entries: [Entry] = []
 
@@ -336,9 +338,9 @@ enum ProjectChatStore {
 enum ProjectCoordinator {
     static let allowedKey = "aere.projects.allowedWithoutAsking"
 
-    /// A deleted project's settings: its "without asking" rules.
+    /// A deleted project's settings: its "without asking" rules and its models.
     static func forget(_ projectID: UUID) {
-        for key in [allowedKey] {
+        for key in [allowedKey, ProjectModels.key] {
             guard var all = AereSettings.shared.defaults.dictionary(forKey: key), all[projectID.uuidString] != nil else { continue }
             all[projectID.uuidString] = nil
             AereSettings.shared.defaults.set(all, forKey: key)
@@ -786,6 +788,7 @@ enum ProjectCoordinator {
                                        resolved: old?.resolved ?? false, updatedAt: Date())
         record.resolvedNote = old?.resolvedNote
         record.settledPulls = old?.settledPulls
+        record.pickedModel = chat.pickedModel
         record.origin = chat.isCoordinator ? nil : chat.threadOrigin
         var earlier: [ProjectChatRecord.Session] = []
         let current = record.sessionID.map { ProjectChatRecord.Session(kind: record.kind, id: $0) }
@@ -907,6 +910,7 @@ enum ProjectCoordinator {
         answers = [:]
         pendingSaves = []
         AereSettings.shared.defaults.removeObject(forKey: allowedKey)
+        ProjectModels.resetForTests()
         ProjectMessageGuard.resetForTests()
     }
 }

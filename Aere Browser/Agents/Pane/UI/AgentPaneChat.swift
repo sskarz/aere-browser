@@ -509,6 +509,8 @@ final class AgentPaneChat {
     /// (Agents redesign PR 4) This chat is its project's coordinator (one per project, the same chat from its first
     /// message on): it gets the coordinator's project tools. Set before it starts (the agent reads its tools once).
     var isCoordinator = false
+    /// (Project models) The model the person picked in this project thread's own box (nil: the project's for threads).
+    var pickedModel: String?
     /// The thread was started by the coordinator (shown in the threads panel and the inbox).
     var startedByCoordinator = false
     /// (PR agent commands, review) Who started this thread (a project's thread only; see `ProjectThreadOrigin`).
@@ -2773,7 +2775,9 @@ final class AgentPaneChat {
         if configOptions.isEmpty {
             // (Review) Also until the first list is handled once the chat is ready (its event can come a moment later).
             guard beforeFirstList else { return [] }
-            return AgentPaneOptionsMemory.predicted(for: choice.kind, picks: pendingPicks)
+            var picks = pendingPicks
+            if let ours = projectModel(in: AgentPaneOptionsMemory.last(for: choice.kind)), picks[ours.id] == nil { picks[ours.id] = ours.value }
+            return AgentPaneOptionsMemory.predicted(for: choice.kind, picks: picks)
         }
         return AgentPaneOptionsMemory.applying(pendingPicks, to: configOptions)
     }
@@ -2792,14 +2796,83 @@ final class AgentPaneChat {
         return shown.filter { !$0.isModel && $0.id != permission }
     }
 
-    /// Changes one of the agent's settings; the pick is remembered for this agent's next chats.
+    /// (Project models) The model this chat's project wants it on, when the agent's `options` offer it: the coordinator's,
+    /// or a thread's own pick, else the threads'. Nil outside projects, and when the project has no say.
+    private func projectModel(in options: [AgentChatConfigOption]) -> (id: String, value: String)? {
+        guard let projectSpaceID, model == nil, let option = options.first(where: \.isModel) else { return nil }
+        if !isCoordinator, let pickedModel, AgentPaneOptionsMemory.isValid(pickedModel, for: option) { return (option.id, pickedModel) }
+        return ProjectModels.model(for: isCoordinator ? .coordinator : .thread, choice.kind, in: projectSpaceID, from: option)
+            .map { (option.id, $0) }
+    }
+
+    /// (Project models) A model change waits for the agent: another change is on its way, or it is starting or queued.
+    private var takesProjectModelLater = false
+
+    /// (Project models) The model this chat should be on changed (the project's setting, or this thread's pick): it is
+    /// used from the next message on. Resting, it shows now and is set when the chat wakes. `onRefusal`: the agent said no.
+    func takeProjectModel(onRefusal: (() -> Void)? = nil) {
+        // No say any more (an agent without Automatic): what a new chat with this agent would use.
+        let usual = AgentPaneOptionsMemory.predicted(for: choice.kind).first(where: \.isModel).map { (id: $0.id, value: $0.currentValue) }
+        guard model == nil, let ours = projectModel(in: shownOptions) ?? usual else { return }
+        // Taken once that is over (`setPhase`, or the other change's end), so the newest choice wins.
+        takesProjectModelLater = changingOption != nil || phase == .waiting || (phase == .starting && !beforeFirstList)
+        if !takesProjectModelLater {
+            if beforeFirstList { pendingPicks[ours.id] = nil }  // the box already shows the project's
+            changeOption(ours.id, value: ours.value, keeps: false, onRefusal: onRefusal)
+        }
+        onChange?(.options)
+    }
+
+    /// (Project models) A thread's own pick (nil: back to the project's model for threads), saved with the thread.
+    func setPickedModel(_ value: String?) {
+        guard pickedModel != value else { return }
+        pickedModel = value
+        changedSinceRestored = true
+        ProjectCoordinator.persist(self)
+    }
+
+    /// Changes one of the agent's settings, as the person asked. Model and thinking are remembered for this agent's next
+    /// chats; the permission mode is per chat (new chats start in Settings' default). (Project models) A project chat's
+    /// model is the project's setting (its coordinator's chip) or this thread's own, and never the other chats'.
     func setOption(_ id: String, value: String) {
+        guard let project = projectSpaceID, model == nil, let option = shownOptions.first(where: { $0.id == id }), option.isModel else {
+            return changeOption(id, value: value, keeps: true)
+        }
+        guard AgentPaneOptionsMemory.isValid(value, for: option) else { return }
+        let kind = choice.kind
+        // Kept first, also when it is the model shown already: picked, it stays when a newer one comes out.
+        if isCoordinator {
+            let before = ProjectModels.picked(.coordinator, kind, in: project)
+            ProjectModels.pick(value, for: .coordinator, kind, in: project)
+            takeProjectModel { ProjectModels.putBack(before, insteadOf: value, for: .coordinator, kind, in: project) }
+        } else {
+            let before = pickedModel
+            setPickedModel(value)
+            takeProjectModel { [weak self] in if self?.pickedModel == value { self?.setPickedModel(before) } }
+        }
+    }
+
+    /// `keeps`: remembered for this agent's next chats (never the permission mode, or a project chat's model).
+    private func changeOption(_ id: String, value: String, keeps: Bool, onRefusal: (() -> Void)? = nil) {
+        let (kind, isInProject) = (choice.kind, projectSpaceID != nil)
+        func keep(_ option: AgentChatConfigOption) {
+            guard keeps, option.category != "mode", !(option.isModel && isInProject) else { return }
+            AereSettings.shared.defaults.set(value, forKey: Self.rememberedKey(kind, option.id))
+        }
         // (Instant agent switch) Picked from last time's list while the agent starts: kept, shown, and applied with the
         // remembered picks once the agent lists its settings.
         if beforeFirstList, changingOption == nil,
            let option = shownOptions.first(where: { $0.id == id }), option.currentValue != value,
            AgentPaneOptionsMemory.isValid(value, for: option) {
             pendingPicks[id] = value
+            onChange?(.options)
+            return
+        }
+        // (Project models) Resting: shown now, and set when it wakes. (A pick here used to do nothing.)
+        if phase == .resting, let option = shownOptions.first(where: { $0.id == id }), option.currentValue != value,
+           AgentPaneOptionsMemory.isValid(value, for: option) {
+            pendingPicks[id] = value
+            keep(option)
             onChange?(.options)
             return
         }
@@ -2810,12 +2883,11 @@ final class AgentPaneChat {
         let onItsWay = pendingPicks.removeValue(forKey: id) != nil
         if !onItsWay, configOptions.first(where: { $0.id == id })?.currentValue == value {
             onChange?(.options)
-            if option.category != "mode" { AereSettings.shared.defaults.set(value, forKey: Self.rememberedKey(choice.kind, id)) }
+            keep(option)
             return
         }
         changingOption = id
         onChange?(.options)
-        let kind = choice.kind
         let agentName = choice.displayName
         Task { [weak self] in
             do {
@@ -2824,14 +2896,14 @@ final class AgentPaneChat {
                     self?.configOptions = updated
                     AgentPaneOptionsMemory.remember(updated, for: kind, asDefaults: false)
                 }
-                // Model and thinking picks are kept per agent; the permission mode is per chat (new chats start in
-                // Settings' default).
-                if option.category != "mode" { AereSettings.shared.defaults.set(value, forKey: Self.rememberedKey(kind, id)) }
+                keep(option)
             } catch {
+                onRefusal?()
                 self?.appendEntry(.notice(text: "Couldn't change \(option.name): \(Self.describe(error, agent: agentName))", isProblem: true))
             }
             self?.changingOption = nil
             self?.onChange?(.options)
+            if self?.takesProjectModelLater == true { self?.takeProjectModel() }
         }
     }
 
@@ -2843,7 +2915,10 @@ final class AgentPaneChat {
         // Remembered model/thinking picks and Settings' permission mode (`AgentPaneOptionsMemory.startingPicks`), then
         // (Instant agent switch) whatever was picked in the box before the agent answered.
         var picks = AgentPaneOptionsMemory.startingPicks(for: choice.kind, in: configOptions)
-        for (id, value) in pendingPicks { picks[id] = value }
+        if let ours = projectModel(in: configOptions) { picks[ours.id] = ours.value }
+        for (id, value) in pendingPicks where configOptions.first(where: { $0.id == id }).map({ AgentPaneOptionsMemory.isValid(value, for: $0) }) ?? false {
+            picks[id] = value
+        }
         let wanted = configOptions.compactMap { option -> (String, String)? in
             guard let value = picks[option.id], value != option.currentValue, AgentPaneOptionsMemory.isValid(value, for: option)
             else { return nil }
@@ -2854,6 +2929,8 @@ final class AgentPaneChat {
         guard !wanted.isEmpty else { return }
         let kind = choice.kind
         let modeID = AgentPanePermissionDefault.option(in: configOptions)?.id
+        // (Project models) A project chat's model never becomes the model of the chats outside projects.
+        let projectModelID = projectSpaceID == nil ? nil : configOptions.first(where: \.isModel)?.id
         Task {
             for (id, value) in wanted {
                 // (Review) Replaced by a newer pick meanwhile: that one went (or goes) by itself.
@@ -2863,7 +2940,7 @@ final class AgentPaneChat {
                     AgentPaneOptionsMemory.remember(updated, for: kind, asDefaults: false)
                     // A pick made while it started is kept for this agent's next chats once the agent took it (never
                     // the permission mode, which is per chat).
-                    if id != modeID, updated.first(where: { $0.id == id })?.currentValue == value {
+                    if id != modeID, id != projectModelID, updated.first(where: { $0.id == id })?.currentValue == value {
                         AereSettings.shared.defaults.set(value, forKey: Self.rememberedKey(kind, id))
                     }
                 }
@@ -3095,6 +3172,8 @@ final class AgentPaneChat {
                                                 && model == choice.models.first)
             applyRememberedOptions()
             onChange?(.options)
+            // (Project models) The Context tab's Models rows name models from this list.
+            if projectSpaceID != nil { ProjectSpaces.changed() }
         case .commands(let list):
             commands = list
             startSkillWatch()
@@ -3564,6 +3643,9 @@ final class AgentPaneChat {
         self.phase = phase
         if phase == .ready { scheduleRest() } else { cancelRest() }
         onChange?(.phase)
+        if takesProjectModelLater, phase == .ready || phase == .running {
+            Task { @MainActor [weak self] in if self?.takesProjectModelLater == true { self?.takeProjectModel() } }
+        }
         // (Project Spaces, step 3) A message kept for later goes once the chat is ready (after this change is told).
         // (2026-12-16) The message that woke a chat that had never started goes once it's ready (after a summary's turn,
         // when there is one). `wake` sends its own at once, and this then finds nothing.
@@ -3716,7 +3798,7 @@ final class AgentPaneChat {
             return
         }
         wakeCount += 1
-        let settings = configOptions.map { (id: $0.id, value: $0.currentValue) }
+        let settings = shownOptions.map { (id: $0.id, value: $0.currentValue) }  // with what was picked while it rested
         setStartingNote("picking up where it left off…")
         setPhase(.starting)
         Task { [weak self] in
@@ -3755,7 +3837,10 @@ final class AgentPaneChat {
                 await self.waitForHistory()
                 self.isWaking = false
                 // The chat's own picks (model, mode…) come back too; the agent may start a reopened session on its defaults.
-                for (id, value) in settings {
+                // (Project models) The project's model as it is now: another one picked, or a newer one listed, meanwhile.
+                let ours = self.projectModel(in: self.configOptions)
+                for (id, saved) in settings {
+                    let value = ours.flatMap { $0.id == id ? $0.value : nil } ?? saved
                     guard let now = self.configOptions.first(where: { $0.id == id }), now.currentValue != value,
                           now.isBoolean || now.choices.contains(where: { $0.value == value }) else { continue }
                     if let updated = try? await client.setConfigOption(id, value: value), !updated.isEmpty {
@@ -3765,6 +3850,7 @@ final class AgentPaneChat {
                     guard self.phase == .starting else { return }
                 }
                 if let why = self.exitedWhileStarting { throw AgentChatError.launchFailed(why) }
+                self.pendingPicks = [:]
                 self.setStartingNote(nil)
                 self.setPhase(.ready)
                 self.sendContentAfterWake()

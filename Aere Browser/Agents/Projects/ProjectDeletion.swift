@@ -635,7 +635,7 @@ enum ProjectDeletion {
     }
 
     /// Dictionaries keyed by project id that go with it (PR C adds its shelf keys).
-    static var perProjectKeys: [String] = ["aere.projects.shelfFolded", ProjectSpaces.lastThreadNumberKey]
+    static var perProjectKeys: [String] = ["aere.projects.shelfFolded", ProjectSpaces.lastThreadNumberKey, ProjectModels.key]
 
     // MARK: Threads
 
