@@ -444,6 +444,11 @@ final class AgentPaneView: ScribbleDrawnView {
     let recentList = AgentPaneRecentList(frame: .zero)
     let plan = AgentPanePlanView(frame: .zero)
     private(set) var permissionCard: AgentPanePermissionCard?
+    /// (Question card) The card on screen, when it is the agent's own question.
+    var questionCard: AgentPaneQuestionCard? { permissionCard as? AgentPaneQuestionCard }
+    /// (Question card) The question stands where the message box was. Never over something written there: a box with words
+    /// or files in it stays, under the card, and one that gets some comes back.
+    private(set) var questionTakesBox = false
     private(set) var externalRows: [AgentPaneExternalRow] = []
     private let externalKeys = KeyedItemList(markIdentifier: "aere.agentPane.externalFocusMark")
     let composerCard = AgentPaneComposerView(frame: .zero)
@@ -572,7 +577,19 @@ final class AgentPaneView: ScribbleDrawnView {
     func setPermissionCard(_ card: AgentPanePermissionCard?) {
         permissionCard?.removeFromSuperview()
         permissionCard = card
-        if let card { addSubview(card) }
+        questionTakesBox = questionCard != nil && !composerCard.hasContent
+        if let card {
+            // Under an open menu.
+            if popUpMenu != nil { addSubview(card, positioned: .below, relativeTo: menuShield) } else { addSubview(card) }
+        }
+        needsLayout = true
+    }
+
+    /// The message box comes back when something was put in it under the question.
+    func settleQuestionBox() {
+        guard questionTakesBox, composerCard.hasContent else { return }
+        questionTakesBox = false
+        composerCard.isHidden = false
         needsLayout = true
     }
 
@@ -782,7 +799,9 @@ final class AgentPaneView: ScribbleDrawnView {
         var bottom = bodyBottom
         let canWrite = switch opening { case .history(_, let why): why == nil; case .empty: true; case nil: false }
         let showsComposer = mode == .chat || canWrite
-        composerCard.isHidden = !showsComposer
+        settleQuestionBox()
+        let boxIsTaken = questionTakesBox && !isBox
+        composerCard.isHidden = !showsComposer || boxIsTaken
         let side: CGFloat = onPage ? 0 : 10
         // The part of the page the panel leaves (all of it unless a narrow window's panel lies over it).
         let uncovered = bounds.width - coveredTrailing
@@ -791,7 +810,7 @@ final class AgentPaneView: ScribbleDrawnView {
         let shownMidX = isHero && coveredTrailing > 0 && uncovered >= 280 ? uncovered / 2 : cardRect.midX
         let composerWidth = isHero ? min(shownWidth - 2 * side, Self.projectHeroComposerWidth) : cardRect.width - 2 * side
         let composerX = isHero ? floor(shownMidX - composerWidth / 2) : left + side
-        if showsComposer, !isBox {
+        if showsComposer, !isBox, !boxIsTaken {
             let h = composerCard.height(forWidth: composerWidth)
             composerCard.frame = NSRect(x: composerX, y: bottom - h, width: composerWidth, height: h)
             bottom -= h + 8
@@ -804,8 +823,15 @@ final class AgentPaneView: ScribbleDrawnView {
                                      height: queueHeight)
             bottom -= queueHeight + 6
         }
-        // Permission card above the composer
-        if let card = permissionCard {
+        // Permission card above the composer; a question's as wide as the composer, and in its place when that is empty.
+        if let card = questionCard {
+            let margins = AgentPaneQuestionCard.margins
+            let width = composerWidth + margins.left + margins.right
+            // Never past the top of the pane: its rows scroll then.
+            let h = min(card.height(forWidth: width), max(120, bottom - y) + margins.bottom)
+            card.frame = NSRect(x: composerX - margins.left, y: bottom + margins.bottom - h, width: width, height: h)
+            bottom = card.frame.minY
+        } else if let card = permissionCard {
             let h = card.height(forWidth: inner)
             card.frame = NSRect(x: left + pad, y: bottom - h, width: inner, height: h)
             bottom -= h + 8
@@ -883,7 +909,8 @@ final class AgentPaneView: ScribbleDrawnView {
             }
         }
         if popUpMenu != nil {
-            if composerCard.isHidden { closeMenu() } else { placeMenu() }
+            let isGone = !showsComposer || (composerCard.isHidden && menuAnchor?.isDescendant(of: composerCard) == true)
+            if isGone { closeMenu() } else { placeMenu() }
         }
         needsDisplay = true
     }

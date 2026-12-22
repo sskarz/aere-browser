@@ -1339,9 +1339,17 @@ final class AgentPaneController {
         focusComposer()
     }
 
-    private func browserWindowFocus(_ view: NSView) {
+    private func browserWindowFocus(_ target: NSView) {
         guard let window = browser?.window else { return }
-        window.makeFirstResponder(view)
+        // (Question card) While a question stands in the message box's place, the keyboard goes to it.
+        if let pane = view, target === pane.composer {
+            pane.settleQuestionBox()
+            if pane.questionTakesBox, let card = pane.questionCard {
+                window.makeFirstResponder(card.keyboardTarget)
+                return
+            }
+        }
+        window.makeFirstResponder(target)
     }
 
     /// Ends the chat on screen (idempotent); a new chat shows (or, with other chats, the newest of them).
@@ -1939,24 +1947,72 @@ final class AgentPaneController {
     private func showPermissionCard() {
         guard let pane = view else { return }
         guard let chat, let request = chat.pendingPermission else {
-            pane.setPermissionCard(nil)
+            if !staysForNextQuestion(pane) { replaceCard(with: nil, in: pane) }
             return
         }
         guard pane.permissionCard?.request.id != request.id else { return }
-        let card = AgentPanePermissionCard(request: request, agentName: chat.choice.displayName, cwd: chat.sessionWorkingFolder)
+        let card: AgentPanePermissionCard
+        if let question = request.question {
+            let asked = AgentPaneQuestionCard(request: request, question: question, agentName: chat.choice.displayName,
+                                              logo: AgentBrandLogo.forAgent(chat.choice.kind.rawValue))
+            asked.onMove = { [weak self, weak chat] way in
+                guard let self, let chat, chat === self.chat else { return }
+                chat.moveInQuestions(requestID: request.id, way)
+            }
+            // (Decision cards) Several choices, or the person's own words.
+            asked.onWords = { [weak self, weak chat] words in
+                guard let self, let chat, chat === self.chat else { return }
+                chat.answerQuestion(requestID: request.id, words: words)
+            }
+            card = asked
+        } else {
+            card = AgentPanePermissionCard(request: request, agentName: chat.choice.displayName, cwd: chat.sessionWorkingFolder)
+        }
         // (#1739) The answer names its own question: a card that was replaced never answers the next one.
         let requestID = request.id
         card.onAnswer = { [weak self, weak chat] option in
             guard let self, let chat, chat === self.chat else { return }
             chat.answerPermission(requestID: requestID, optionID: option)
         }
-        // (Decision cards) Several choices, or the person's own words.
-        card.onWords = { [weak self, weak chat] words in
-            guard let self, let chat, chat === self.chat else { return }
-            chat.answerQuestion(requestID: requestID, words: words)
-        }
         nameAsThreadPane(card)
+        replaceCard(with: card, in: pane)
+    }
+
+    /// (Question card) The questions of a form come one after the other: the agent's client sends the next one a moment
+    /// after an answer. The answered card stands still until then, so the message box doesn't flash up in between.
+    private func staysForNextQuestion(_ pane: AgentPaneView) -> Bool {
+        guard let card = pane.questionCard, let form = card.request.form, let chat, chat.isRunning, chat.nextQuestionForm == form else { return false }
+        guard !card.isSettled else { return true }
+        card.isSettled = true
+        Task { @MainActor [weak self, weak pane, weak card] in
+            try? await Task.sleep(for: Self.nextQuestionWait)
+            // (Another card took its place, or the pane shows another chat: nothing to do.)
+            guard let self, let pane, let card, pane.permissionCard === card, self.view === pane else { return }
+            self.replaceCard(with: nil, in: pane)
+        }
+        return true
+    }
+
+    /// Longest an answered card waits for the form's next question.
+    private static let nextQuestionWait: Duration = .seconds(1)
+
+    /// Puts `card` up (or takes the one there away). The keyboard moves with it only when it was in the message box that
+    /// gives way, or on the card that leaves: never from a page.
+    private func replaceCard(with card: AgentPanePermissionCard?, in pane: AgentPaneView) {
+        let old = pane.permissionCard
+        guard old != nil || card != nil else { return }
+        let responder = pane.window?.firstResponder as? NSView
+        let wasInBox = responder?.isDescendant(of: pane.composer) ?? false
+        let wasOnCard = old.flatMap { responder?.isDescendant(of: $0) } ?? false
         pane.setPermissionCard(card)
+        if let asked = card as? AgentPaneQuestionCard {
+            if wasOnCard || (wasInBox && pane.questionTakesBox) { browserWindowFocus(asked.keyboardTarget) }
+            pane.layoutSubtreeIfNeeded()
+            asked.arrive(fromBehind: old.map { $0.request.form != nil && $0.request.form == asked.request.form } ?? false)
+        } else if wasOnCard {
+            pane.layoutSubtreeIfNeeded()  // the message box is back first
+            browserWindowFocus(pane.composer)
+        }
     }
 
     /// The working mark under the last row: what the agent does now and the seconds so far.

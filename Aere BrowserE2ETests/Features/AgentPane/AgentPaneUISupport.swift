@@ -392,8 +392,37 @@ final class FakePaneChatClient: AgentChatClient {
             case .cancelled: return .cancelled
             case .selected(let option): emit(.messageChunk("Answer: \(option)"))
             case .answered(let words): emit(.messageChunk("Answer: \(words.joined(separator: ", "))"))
+            case .back, .keep: break
             }
             return .endTurn
+        }
+        if message.contains("[questions]") {
+            // (Question card) Three questions asked together, as Claude Code's form: one card at a time, ‹ goes back.
+            var asked = [
+                AgentChatQuestion(header: "Channel", text: "Which channel?",
+                                  options: [.init(label: "#releases (Recommended)", detail: "Only release news"), .init(label: "#general")],
+                                  allowsOther: true),
+                AgentChatQuestion(header: "Contents", text: "What goes in it?",
+                                  options: [.init(label: "News"), .init(label: "Download link"), .init(label: "Known issues")], multiSelect: true),
+                AgentChatQuestion(header: "Token", text: "Paste the webhook", options: [], isSecret: true),
+            ]
+            for index in asked.indices { asked[index].position = (index, asked.count) }
+            var run = AgentChatQuestionRun(asked)
+            var step = 0
+            while true {
+                step += 1
+                await pause()
+                emit(.permissionRequest(.asking(run.current, id: "f\(prompts.count).\(step)", form: "form\(prompts.count)")))
+                let answer = await withCheckedContinuation { self.permissionWaiter = $0 }
+                answers.append(answer)
+                switch run.take(answer) {
+                case .ask: continue
+                case .cancelled: return .cancelled
+                case .finished:
+                    emit(.messageChunk("Answers: " + run.answers.map { $0?.joined(separator: "+") ?? "-" }.joined(separator: " | ")))
+                    return .endTurn
+                }
+            }
         }
         if message.contains("[ask]") {
             emit(.permissionRequest(AgentChatPermissionRequest(
@@ -411,6 +440,7 @@ final class FakePaneChatClient: AgentChatClient {
             case .answered(let words):
                 emit(.messageChunk("Answer: \(words.joined(separator: ", "))"))
                 return .endTurn
+            case .back, .keep: return .endTurn
             }
         }
         // Echo, chunked.

@@ -795,12 +795,13 @@ extension AgentPaneE2ETests {
         row.layoutSubtreeIfNeeded()
         let field = try XCTUnwrap(row.otherField, "an own-answer field")
         XCTAssertEqual(field.identifier?.rawValue, "aere.card.\(entry.id).otherField")
-        XCTAssertEqual(field.placeholderString, "Or your own answer…")
+        XCTAssertEqual(field.placeholderAttributedString?.string, AgentQuestionOwnAnswer.otherPlaceholder)
         XCTAssertNotNil(row.button(for: "choice.0"))
         XCTAssertNotNil(row.button(for: "other"), "Send")
         XCTAssertNotNil(row.button(for: "skip"))
-        XCTAssertGreaterThan(field.frame.width, 100)
-        for button in row.buttons { XCTAssertFalse(button.frame.intersects(field.frame), "\(button.title) clear of the field") }
+        let fieldFrame = row.convert(field.bounds, from: field)
+        XCTAssertGreaterThan(fieldFrame.width, 100)
+        for button in row.buttons { XCTAssertFalse(button.frame.intersects(fieldFrame), "\(button.title) clear of the field") }
         // An empty field sends nothing; words answer the thread's question.
         var sent: [String] = []
         row.onWords = { _, words in sent = words }
@@ -858,7 +859,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(thread.send("[question] again", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 8) { controller.agentPaneController.threadPane?.view?.permissionCard?.request.question != nil }
         window.layoutIfNeeded()
-        let paneCard = try XCTUnwrap(controller.agentPaneController.threadPane?.view?.permissionCard)
+        let paneCard = try XCTUnwrap(controller.agentPaneController.threadPane?.view?.questionCard)
         XCTAssertNotNil(driver.findView(identifier: "aere.threadPane.question.choice.0", in: window))
         XCTAssertNotNil(driver.findView(identifier: "aere.threadPane.question.skip", in: window))
         let field = try XCTUnwrap(paneCard.otherField)

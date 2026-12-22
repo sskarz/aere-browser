@@ -64,6 +64,12 @@ nonisolated enum AereTheme {
         static let warningText = Swatch(light: 0xA35400, dark: 0xFFA94D)
         /// Paper dot grid.
         static let dots = Swatch(light: 0xD9D5CB, dark: 0x2E2D2A)
+        /// (Question card) A raised row on a card: its face, edge and the lip under it; a picked row; a red tag's tint.
+        static let row = Swatch(light: 0xFFFFFF, dark: 0x292926)
+        static let rowEdge = Swatch(light: 0xE2DED3, dark: 0x3A3935)
+        static let rowLip = Swatch(light: 0xD3CEC1, dark: 0x121211)
+        static let rowPicked = Swatch(light: 0xF4F1E8, dark: 0x34332F)
+        static let accentTint = Swatch(light: 0xFBECE8, dark: 0x3A2422)
         /// Text on a solid ink face.
         static let onInk = Swatch(light: 0xF7F5EF, dark: 0x141413)
     }

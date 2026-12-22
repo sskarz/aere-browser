@@ -20,10 +20,15 @@ final class AgentPaneCardRow: AgentPaneRowView {
     var onAction: ((AgentPaneCard, String) -> Void)?
     /// (2026-12-14) A question answered in the person's own words (its field and Send).
     var onWords: ((AgentPaneCard, [String]) -> Void)?
-    /// (2026-12-14) A waiting question's field for the person's own answer (`aere.card.<entry id>.otherField`; its Send is `.other`), when it takes one.
-    private(set) var otherField: NSTextField?
+    /// (Question card) A waiting question's row for the person's own answer (its field `aere.card.<entry id>.otherField`,
+    /// its Send `.other`), when it takes one.
+    private var ownAnswer: AgentQuestionOwnAnswer?
+    var otherField: NSTextField? { ownAnswer?.field }
     private let heading = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10.5, weight: .bold), swatch: .inkSecondary, selectable: false)
-    private let body = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5), selectable: true)
+    private let body = AgentPaneRowView.label("", font: AgentPaneCardRow.bodyFont, selectable: true)
+    private static let bodyFont = AereTheme.nsBodyFont(size: 12.5)
+    /// (Question card) A question that waits reads as on its own thread's card.
+    private static let questionFont = AereTheme.nsTitleFont(size: 15, weight: .bold)
     private(set) var buttons: [ScribbleNSButton] = []
     /// A plan's rows: logo, title, task, and its Start button (or "Started t3").
     private var planRows: [(logo: AgentBrandLogoView, title: NSTextField, task: NSTextField)] = []
@@ -65,12 +70,20 @@ final class AgentPaneCardRow: AgentPaneRowView {
         buttons = []
         actions = []
         planRows = []
-        otherField?.removeFromSuperview()
-        otherField = nil
+        ownAnswer?.removeFromSuperview()
+        ownAnswer = nil
+        body.font = Self.bodyFont
         isNeedsYou = false
         var value = ""
         func add(_ title: String, _ action: String, primary: Bool = false) {
             let made = button(title, action, primary: primary)
+            addSubview(made)
+            buttons.append(made)
+            actions.append(action)
+        }
+        func addRow(_ made: ScribbleNSButton, _ action: String) {
+            made.target = self
+            made.action = #selector(pressed(_:))
             addSubview(made)
             buttons.append(made)
             actions.append(action)
@@ -107,32 +120,35 @@ final class AgentPaneCardRow: AgentPaneRowView {
             text += question.header.map { "\($0): " } ?? ""
             text += question.text
             if let position = question.position { text += " (\(position.index + 1) of \(position.count))" }
-            if question.multiSelect { text += "\nPick any of: " + question.options.map(\.label).joined(separator: ", ") }
+            if question.multiSelect { text += "\nPick any of: " + question.options.map(\.shownLabel).joined(separator: ", ") }
+            if answer == nil { body.font = Self.questionFont }
             body.stringValue = text
             let oneChoice = !question.multiSelect && !question.isSecret && !question.options.isEmpty
             // (2026-12-14) The person's own words, here too (the thread's card had the field, this one didn't).
             let ownWords = !question.multiSelect && !question.isSecret && question.allowsOther
             if answer == nil {
                 if oneChoice {
+                    // (Question card) The same rows as on the thread's own card.
                     for (index, option) in question.options.enumerated() {
-                        add(AgentAttentionCaption.singleLine(option.label, limit: 40), "choice.\(index)", primary: index == 0)
-                        buttons.last?.toolTip = option.detail
+                        addRow(AgentQuestionChoiceButton(option, key: .number(index + 1), identifier: "aere.card.\(entry.id).choice.\(index)"),
+                               "choice.\(index)")
                     }
                 }
                 if ownWords {
-                    let field = NSTextField(frame: .zero)
-                    field.placeholderString = question.options.isEmpty ? "Your answer…" : "Or your own answer…"
-                    field.font = AereTheme.nsBodyFont(size: 12.5)
-                    field.identifier = NSUserInterfaceItemIdentifier("aere.card.\(entry.id).otherField")
-                    field.setAccessibilityLabel(field.placeholderString)
-                    field.target = self
-                    field.action = #selector(otherSubmitted(_:))
-                    addSubview(field)
-                    otherField = field
+                    let own = AgentQuestionOwnAnswer(identifier: "aere.card.\(entry.id).otherField", hasChoices: !question.options.isEmpty,
+                                                     isSecret: false)
+                    own.onReturn = { [weak self] in self?.sendOwnWords() }
+                    addSubview(own)
+                    ownAnswer = own
                     add("Send", "other", primary: !oneChoice)
                 }
                 if oneChoice {
-                    add("Skip", "skip")
+                    let skip = AgentQuestionQuietButton(frame: .zero)
+                    skip.title = "Skip"
+                    skip.toolTip = "Don't answer; the agent goes on without it."
+                    ScribbleLabels.identify(skip, "aere.card.\(entry.id).skip", label: "Skip")
+                    skip.refusesFirstResponder = true
+                    addRow(skip, "skip")
                 } else if !ownWords {
                     add("Answer in thread", "view", primary: true)
                 }
@@ -191,8 +207,8 @@ final class AgentPaneCardRow: AgentPaneRowView {
                 add("Don't", "decline")
             }
             value = answer ?? "waiting"
-        case .artifact, .threadStarted, .asked, .forwarded, .report, .ended, .reportedBack:
-            break  // ArtifactCardRow draws the first, ProjectNoteLineRow the rest
+        case .artifact, .answered, .threadStarted, .asked, .forwarded, .report, .ended, .reportedBack:
+            break  // ArtifactCardRow and AgentPaneAnswersRow draw the first two, ProjectNoteLineRow the rest
         }
         ScribbleLabels.identify(self, "aere.card.\(entry.id)", label: heading.stringValue.isEmpty ? body.stringValue : heading.stringValue)
         setAccessibilityValue(value)
@@ -292,12 +308,10 @@ final class AgentPaneCardRow: AgentPaneRowView {
         }
     }
 
-    /// Return in the field sends it.
-    @objc private func otherSubmitted(_ sender: NSTextField) { sendOwnWords() }
-
+    /// Send, or Return in the field.
     private func sendOwnWords() {
         guard let card else { return }
-        let words = otherField?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let words = ownAnswer?.words ?? ""
         guard !words.isEmpty else { return NSSound.beep() }
         onWords?(card, [words])
     }
@@ -353,14 +367,23 @@ final class AgentPaneCardRow: AgentPaneRowView {
             y += max(Self.buttonHeight, 18 + th) + 8
             planButtons += 1
         }
-        if let otherField {
-            if place { otherField.frame = NSRect(x: Self.pad, y: y, width: inner, height: 24) }
-            y += 24 + 8
+        // (Question card) A question's choices, a row each, and the row for the person's own words.
+        let choices = buttons.compactMap { $0 as? AgentQuestionChoiceButton }
+        for choice in choices {
+            let height = choice.height(forWidth: inner)
+            if place { choice.frame = NSRect(x: Self.pad, y: y, width: inner, height: height) }
+            y += height
         }
+        if let ownAnswer {
+            if place { ownAnswer.frame = NSRect(x: Self.pad, y: y, width: inner, height: ownAnswer.preferredHeight) }
+            y += ownAnswer.preferredHeight
+        }
+        if !choices.isEmpty || ownAnswer != nil { y += 2 }
         // The other buttons flow in rows.
+        let placed = planButtons + choices.count
         var x = Self.pad
         var rowTop = y
-        for button in buttons.dropFirst(planButtons) {
+        for button in buttons.dropFirst(placed) {
             let w = button.intrinsicContentSize.width
             if x + w > Self.pad + inner, x > Self.pad {
                 x = Self.pad
@@ -369,7 +392,7 @@ final class AgentPaneCardRow: AgentPaneRowView {
             if place { button.frame = NSRect(x: x, y: rowTop, width: w, height: Self.buttonHeight) }
             x += w + 6
         }
-        if buttons.count > planButtons { y = rowTop + Self.buttonHeight + 4 }
+        if buttons.count > placed { y = rowTop + Self.buttonHeight + 4 }
         return y + 10
     }
 

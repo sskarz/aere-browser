@@ -323,7 +323,7 @@ extension AgentPaneController {
             openThread(thread)
         case .report(let thread, _, _), .ended(let thread, _, _, _):
             openThread(thread)
-        case .catchUp, .reportedBack:
+        case .catchUp, .reportedBack, .answered:
             break
         case .projectServers:
             // (PR MCP servers & skills) The answer goes to the chat that asked, which then starts Claude Code.

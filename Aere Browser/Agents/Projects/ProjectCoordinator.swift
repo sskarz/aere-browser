@@ -68,6 +68,18 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
         /// "Use these servers" / "Don't", asked before the agent starts, as Claude Code asks in Terminal. `answer`:
         /// "used" / "declined" (nil: it still waits).
         case projectServers(folder: String, servers: [ClaudeProjectServer], answer: String?)
+        /// (Question card) In the chat that asked: what the person answered to `agent`'s questions, once all were asked.
+        case answered(agent: String, answers: [Answered])
+    }
+
+    /// One question and its answer, as the "You answered" card shows it.
+    struct Answered: Equatable, Codable, Sendable {
+        var topic: String
+        /// What was picked or typed. Empty and not skipped: an answer that is never shown (a secret, an MCP server's form).
+        var words: [String]
+        var isSkipped: Bool
+
+        var line: String { isSkipped ? "Skipped" : words.isEmpty ? "Answered (not shown)" : words.joined(separator: " · ") }
     }
 
     var id = UUID()
@@ -80,7 +92,7 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
              .permission(let thread, _, _, _, _, _, _),
              .question(let thread, _, _, _, _): thread
         case .report(let thread, _, _), .ended(let thread, _, _, _): thread
-        case .reportedBack, .plan, .catchUp, .artifact, .projectServers: nil
+        case .reportedBack, .plan, .catchUp, .artifact, .projectServers, .answered: nil
         }
     }
 
@@ -667,6 +679,7 @@ enum ProjectCoordinator {
         answers[key] = switch optionKind {
         case "answer": said.map { "Answered: \(AgentAttentionCaption.singleLine($0, limit: 80))" } ?? "Answered"
         case "skipped": "Skipped"
+        case "back": "Went back a question"
         case "allow_once": "Allowed once"
         case "allow_always": "Allowed"
         case "reject_once", "reject_always": "Denied"
