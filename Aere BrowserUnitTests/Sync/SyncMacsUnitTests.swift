@@ -298,7 +298,7 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         rounds()
         let known = await a.store.syncRecords().count
         XCTAssertGreaterThan(known, 1)
-        try await a.relaunch { try $0.execute("PRAGMA user_version = \(AereStore.schemaVersion - 1)") }
+        try await a.relaunch { try $0.execute("PRAGMA user_version = 32") }  // before sync's step, the 33rd
         let after = await a.store.syncRecords().count
         XCTAssertEqual(after, known)
         XCTAssertTrue(a.center.isOn)
