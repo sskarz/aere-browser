@@ -2,7 +2,7 @@
 
 (2026-12-22, part 4 of 5, after [a project's own tools](project-tools.md), [skills](project-skills.md) and [instructions](project-instructions.md). Sanskar's pick: "Add once, for every agent".) Claude Code, Codex and Antigravity each have a marketplace of plugins: tools (MCP servers), skills and more in one folder. Aere shows them as one. A person picks a plugin once, and every agent in that project has what it can use of it. Other projects, and chats of none, never load it.
 
-Not read yet: Antigravity's catalog. A service that needs a sign-in gets a **Sign In** button on the plugin's row ([how](project-sign-in.md)).
+A service that needs a sign-in gets a **Sign In** button on the plugin's row ([how](project-sign-in.md)).
 
 ## For the person
 
@@ -13,7 +13,7 @@ A card opens the plugin's details. Aere fetches its files first, so the card sho
 - what it brings, and what each agent has of it;
 - where its tools are: the web address they connect to, or the program they run on this Mac;
 - whether anything runs by itself in Claude Code's chats, and what (**See what it runs**, all of it, never cut);
-- its keys, each with who gets it. They go to the Keychain.
+- its keys, each with who gets it, in its maker's words where it has some. They go to the Keychain. So does an address of the person's own ("your n8n's address"), which shows while it is typed.
 
 **Add to Project** adds it at once, then checks its tools in the background and says how it went. Its row (**From the marketplace**, above Tools) has **Details…**, **Update…** when its marketplace has another version, **Check Again**, **Turn Off** and **Remove from Project**, with Undo. Nothing updates by itself: a new version may run something new, so the person sees it first.
 
@@ -27,19 +27,20 @@ Aere says a change is for new chats, and for an open one when its agent next sta
 |---|---|
 | Claude Code | `.claude-plugin/marketplace.json` of `anthropics/claude-plugins-official`, and, when Claude Code is installed, `claude plugin list --available --json` (how often each was installed, and the wider directory) |
 | Codex | `plugin/list` of `codex app-server`, when Codex is installed. Its entries are folders on this Mac |
+| Antigravity | its two files, Google's plugins and its partners' (`https://www.gstatic.com/antigravity/plugins/marketplace.json`, `…/plugins-partners/marketplace.json`; 170 plugins on 2026-12-22), with or without Antigravity installed. The ones it bundles (Gmail, Google Docs and the like) share a sign-in and programs only Antigravity has, so they are left out |
 | One the person added | the same file in that repository |
 
 They are read when the marketplace opens, at most once an hour (`ProjectMarketplace`). A list that can't be read is named, and an older one is kept. The same plugin in several marketplaces is one card (`ProjectPluginCatalog.merged`): plugins called the same are one. That goes for the agents' own, chosen lists. In the wider directory and in a marketplace the person added, anyone can use any name, so one from there joins a card only when its files are in the same repository; else it is a card of its own, with its repository in its id. A project's plugin is matched to its card by where its files are from (`ProjectPluginSource.isSamePlace`), never by name, so an update can't come from someone else.
 
 ## What is fetched, and how it is read
 
-`ProjectPluginDownload.fetch` takes the archive of the listed commit from `codeload.github.com` (or copies the folder on this Mac). `ProjectPluginArchive` unpacks only the plugin's folder, with its own reader: no path or link may lead outside, an archive that isn't whole is refused, and there are limits on size and number of files. Nothing in it runs.
+`ProjectPluginDownload.fetch` takes the archive of the listed commit from `codeload.github.com` (or copies the folder on this Mac). A plugin of Antigravity's is a zip of its own on `www.gstatic.com`, and only the very zip whose SHA-256 the list names is taken; another one is an update. `ProjectPluginArchive` unpacks only the plugin's folder, with its own reader (a zip with `SafeZip`, as an extension's): no path or link may lead outside, an archive that isn't whole is refused, and there are limits on size and number of files. Nothing in it runs.
 
 `ProjectPluginContents.read` finds, in Claude Code's, Codex's and Antigravity's ways of writing a plugin: skills, MCP servers, commands, helper agents, scripts that run by themselves (hooks) and language servers. A plugin without a manifest is what its marketplace says it is (`complete`).
 
 What runs without anyone asking is shown before the plugin is added: hooks with their arguments, monitors, mods (`modules` in `hooks.json`), language servers, scripts named above the text of a skill, command or helper agent, and the programs in `bin`. When one of those lists is there and can't be read, the plugin is refused. Each list is written again as Aere understood it, so an agent can't read another meaning in it. This list of kinds is Claude Code's as of 2.1.355 ([its reference](https://code.claude.com/docs/en/plugins/manifest-reference)); a new kind has to be added to `ProjectPluginContents`.
 
-A server becomes a `ProjectToolRecipe`: a command or a web address, with blanks. `${CLAUDE_PLUGIN_ROOT}` and its like are filled with the plugin's folder; `${HOME}` and the like with this Mac's; any other blank is a key the person gives, or its default. A sign-in made for another app (a client id in the file) is never used. A server Aere can't start is left out, and the card says why.
+A server becomes a `ProjectToolRecipe`: a command or a web address, with blanks. `${CLAUDE_PLUGIN_ROOT}` and its like are filled with the plugin's folder; `${HOME}` and the like with this Mac's; any other blank is a key the person gives, or its default. A sign-in made for another app (a client id in the file) is never used. A server Aere can't start is left out, and the card says why: among them those that use Antigravity's own Google sign-in or its own copy of Node. A program that is given one of the plugin's files by its short name (`node dist/server.js`) starts in the plugin's folder. What only Antigravity reads (its rules, and hooks in a `hooks.json` at the top) no agent is given.
 
 ## What each agent has
 
@@ -66,7 +67,7 @@ An update keeps the plugin's keys and its sign-in (while the address stays the s
 
 - Only a person's press adds, updates or removes a plugin. No agent can: no MCP tool or command reaches `ProjectPlugins`.
 - Nothing from a plugin runs before it is added.
-- What is asked of the network: the list of a marketplace and a plugin's archive, from GitHub, with no account and no word of the project.
+- What is asked of the network: the list of a marketplace and a plugin's archive, from GitHub or (Antigravity's) Google, with no account and no word of the project.
 - 20 plugins in a project, 10 servers in a plugin, 80 MB for an archive, 50 MB and 2,000 files for a plugin.
 
 ## Tests

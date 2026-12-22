@@ -48,8 +48,8 @@ nonisolated enum ProjectPluginWords {
     static func places(_ contents: ProjectPluginContents) -> String {
         var hosts: [String] = [], programs: [String] = []
         for server in contents.servers {
-            if let url = server.recipe.url {
-                let host = URL(string: ProjectToolRecipe.filled(url, keys: [:], places: nil))?.host() ?? "a web address"
+            if server.recipe.isWeb {
+                let host = server.recipe.host ?? "the address you give it"
                 if !hosts.contains(host) { hosts.append(host) }
             } else {
                 let program = server.recipe.command ?? ""
@@ -97,11 +97,26 @@ nonisolated enum ProjectPluginWords {
         }.joined(separator: "\n")
     }
 
-    /// Where the key called `name` goes: "Sent to api.githubcopilot.com", "Given to npx".
+    /// What the person is asked for: its maker's word for it, or its name.
+    static func ask(_ name: String, in contents: ProjectPluginContents) -> String {
+        contents.asks[name].flatMap { $0.title.isEmpty ? nil : $0.title } ?? name
+    }
+
+    /// Its maker's words about it, then what Aere knows: "Create one in Settings. Only api.example.com gets it."
+    static func help(_ name: String, in contents: ProjectPluginContents) -> String {
+        [contents.asks[name]?.help ?? "", isAddress(name, in: contents) ? "Its tools are there." : use(of: name, in: contents)].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    /// Whether it is where its server is, and not a key.
+    static func isAddress(_ name: String, in contents: ProjectPluginContents) -> Bool {
+        contents.servers.contains { $0.recipe.addressNames.contains(name) }
+    }
+
+    /// Where the key called `name` goes: "Only api.githubcopilot.com gets it."
     static func use(of name: String, in contents: ProjectPluginContents) -> String {
         let users = contents.servers.filter { $0.recipe.keyNames.contains(name) }.map { server in
-            server.recipe.url.map { URL(string: ProjectToolRecipe.filled($0, keys: [:], places: nil))?.host() ?? "its web address" }
-                ?? ((server.recipe.command ?? "its program") as NSString).lastPathComponent
+            server.recipe.isWeb ? server.recipe.host ?? "the address you give it"
+                : ((server.recipe.command ?? "its program") as NSString).lastPathComponent
         }
         return users.isEmpty ? "" : "Only \(list(Array(Set(users)).sorted())) gets it."
     }

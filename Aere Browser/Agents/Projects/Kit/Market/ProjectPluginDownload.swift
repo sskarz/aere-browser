@@ -4,12 +4,13 @@
 //
 //  (Project marketplace, 2026-12-22) A plugin's files, from where its marketplace says they are, in a folder of their own.
 //
-//  From GitHub over https, as one archive of the very commit the marketplace names (or the newest, where it names none), or
-//  from Codex's own copy of its marketplace on this Mac. Nothing is asked of GitHub but the public archive: no sign-in, no
-//  cookies, and nothing about the person or the project. Nothing in it is run; it is read, shown, and kept only when the
+//  From GitHub over https, as one archive of the very commit the marketplace names (or the newest, where it names none); from
+//  Google, as the very zip Antigravity's marketplace names; or from Codex's own copy of its marketplace on this Mac. Nothing
+//  is asked for but the public archive: no sign-in, no cookies, and nothing about the person or the project. Nothing in it is run; it is read, shown, and kept only when the
 //  person presses Add (`ProjectPlugins`).
 //
 
+import CryptoKit
 import Foundation
 
 nonisolated struct ProjectPluginDownload: Equatable, Sendable {
@@ -21,7 +22,7 @@ nonisolated struct ProjectPluginDownload: Equatable, Sendable {
 
     static let maxArchive = 80 * 1_048_576
 
-    /// (Tests) An archive instead of the one on GitHub.
+    /// (Tests) An archive instead of the one on the web.
     nonisolated(unsafe) static var testArchive: ((URL) throws -> URL)?
 
     static let session: URLSession = {
@@ -39,7 +40,17 @@ nonisolated struct ProjectPluginDownload: Equatable, Sendable {
             try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             let folder = home.appendingPathComponent("plugin", isDirectory: true)
             var source = offer.source
-            if source.repo == nil {
+            if source.archive != nil {
+                let archive = home.appendingPathComponent("archive.zip"), sum = source.ref
+                try await download(source, to: archive)
+                try await AgentToolsFiles.offMain {
+                    let data = try Data(contentsOf: archive)
+                    guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == sum else {
+                        throw AgentToolsFailure("Its files aren’t the ones its marketplace describes. Try again later.")
+                    }
+                    try ProjectPluginArchive.unzip(data, to: folder)
+                }
+            } else if source.repo == nil {
                 let own = URL(fileURLWithPath: source.path, isDirectory: true)
                 try await AgentToolsFiles.offMain { try ProjectSkillCopies.copy(own, to: folder, limits: .plugin) }
             } else {
@@ -84,6 +95,7 @@ nonisolated struct ProjectPluginDownload: Equatable, Sendable {
     func erase() { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
 
     static func address(_ source: ProjectPluginSource) -> URL? {
+        if let archive = source.archive { return URL(string: archive) }
         guard let repo = source.repo else { return nil }
         var parts = URLComponents(string: "https://codeload.github.com")
         parts?.path = "/\(repo)/tar.gz/\(source.ref ?? "HEAD")"

@@ -85,7 +85,7 @@ enum ProjectToolStarter {
         guard missing.isEmpty else { return refuse("Its key \(missing[0]) is missing.") }
         let path = await environment()["PATH"], places: ProjectToolRecipe.Places?
         do { places = try await ProjectPlugins.places(for: tool, in: project) } catch { return refuse(error.localizedDescription) }
-        guard var launch = tool.launch(keys: keys, searchPath: path, places: places) else { return refuse("What it runs can't be read.") }
+        guard var launch = tool.launch(keys: keys, searchPath: path, places: places) else { return refuse(tool.isWeb ? "Its address isn't one Aere can use." : "What it runs can't be read.") }
         do {
             let found = await inTime(deadline) { () -> Result<ProjectToolLaunch?, any Error>? in
                 do { return .success(try await signedIn(launch, tool, in: project, refused: refused)) } catch { return .failure(error) }

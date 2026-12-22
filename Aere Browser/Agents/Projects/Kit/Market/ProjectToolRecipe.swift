@@ -70,6 +70,20 @@ nonisolated struct ProjectToolRecipe: Codable, Equatable, Sendable {
         return names
     }
 
+    /// The blanks in where its address leads (not in its path or what follows): an address of the person's own, not a key.
+    var addressNames: Set<String> {
+        guard let url else { return [] }
+        let start = url.range(of: "://")?.upperBound ?? url.startIndex
+        let end = url[start...].firstIndex { "/?#".contains($0) } ?? url.endIndex
+        return Set(Self.blanks(in: String(url[..<end])).filter { $0.fallback == nil && !$0.isPlace }.map(\.name))
+    }
+
+    /// Whose server it is; nil when the person says that, or for a program.
+    var host: String? {
+        guard let url, addressNames.isEmpty else { return nil }
+        return URL(string: Self.filled(url, keys: [:], places: nil))?.host()
+    }
+
     /// For the person: "npx -y some-server", "https://mcp.example.com/mcp".
     var target: String {
         url ?? ([command ?? ""] + arguments).map(AgentToolsDraft.shellQuoted).joined(separator: " ")

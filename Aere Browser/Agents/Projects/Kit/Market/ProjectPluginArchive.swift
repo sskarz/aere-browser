@@ -2,12 +2,13 @@
 //  ProjectPluginArchive.swift
 //  Aere Browser
 //
-//  (Project marketplace, 2026-12-22) Takes one plugin's folder out of a repository's `.tar.gz`, as GitHub makes them.
+//  (Project marketplace, 2026-12-22) Takes one plugin's folder out of a repository's `.tar.gz`, as GitHub makes them, or
+//  out of a `.zip` of its own, as Antigravity's marketplace has them.
 //
 //  The archive comes from the web, so nothing in it is trusted: only plain files, folders and links that stay inside the
 //  plugin come out, under names that can't lead elsewhere, up to a number of files and bytes; the rest of the repository is
 //  read past and never written. `/usr/bin/gzip` unpacks the stream, the reading of it is here (git isn't used: on a Mac
-//  without Apple's developer tools, asking for it opens an installer).
+//  without Apple's developer tools, asking for it opens an installer). A zip is read by `SafeZip`, as an extension's is.
 //
 
 import Foundation
@@ -77,6 +78,7 @@ nonisolated enum ProjectPluginArchive {
     }
 
     static let tooBig = AgentToolsFailure("It’s too big for a project (more than \(maxFiles) files or \(maxBytes / 1_048_576) MB).")
+    private static let badName = AgentToolsFailure("The plugin has a file with a name Aere can’t use.")
     static let broken = AgentToolsFailure("The download was incomplete. Try again.")
 
     private static func unpack(_ stream: inout Stream, path wanted: String, to target: URL) throws -> String? {
@@ -167,10 +169,41 @@ nonisolated enum ProjectPluginArchive {
         return commit
     }
 
+    /// Unpacks the plugin's own zip into `target`, which must not be there yet. Throws, in a sentence.
+    static func unzip(_ archive: Data, to target: URL) throws {
+        let manager = FileManager.default
+        do {
+            let entries = try SafeZip.centralDirectory(of: archive).filter { entry in
+                let parts = try parts(entry.name)
+                return !parts.contains(".git") && parts.last != ".DS_Store" && parts.first != "__MACOSX"
+            }
+            guard entries.count <= maxFiles, entries.reduce(0, { $0 + $1.uncompressedSize }) <= UInt64(maxBytes) else { throw tooBig }
+            try manager.createDirectory(at: target, withIntermediateDirectories: true)
+            for entry in entries {
+                try Task.checkCancellation()
+                let place = target.appendingPathComponent(entry.name)
+                guard !entry.isDirectory else {
+                    try manager.createDirectory(at: place, withIntermediateDirectories: true)
+                    continue
+                }
+                try manager.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try SafeZip.read(entry, from: archive).write(to: place, options: .withoutOverwriting)
+                try manager.setAttributes([.posixPermissions: entry.isProgram ? 0o700 : 0o600], ofItemAtPath: place.path)
+            }
+        } catch let failure as SafeZip.Failure {
+            switch failure {
+            case .tooLarge: throw tooBig
+            case .unsafeName: throw badName
+            case .symbolicLink, .unsupported: throw AgentToolsFailure("Its files are packed in a way Aere can’t open.")
+            case .notAZip, .damaged: throw broken
+            }
+        }
+    }
+
     /// "a/b/" as its names. Throws for one that could lead elsewhere.
     static func parts(_ path: String) throws -> [String] {
         let parts = path.split(separator: "/").map(String.init).filter { $0 != "." }
-        guard !path.hasPrefix("/"), !parts.contains(".."), !path.contains("\0") else { throw AgentToolsFailure("The plugin has a file with a name Aere can’t use.") }
+        guard !path.hasPrefix("/"), !parts.contains(".."), !path.contains("\0") else { throw badName }
         return parts
     }
 

@@ -8,6 +8,7 @@
 //    Claude Code   its marketplace file on GitHub (so it is there for someone without Claude Code too), then
 //                  `claude plugin list --available --json` for how often each was installed and the wider directory
 //    Codex         `plugin/list` of `codex app-server`, which reads the copy Codex keeps on this Mac
+//    Antigravity   its two marketplace files on Google's server (it has no command for them), with or without Antigravity
 //    others        a repository on GitHub with a marketplace file, added by the person ("Another marketplace…"); kept by name in
 //                  `<storage folder>/Project Kits/marketplaces.json`, for every project
 //
@@ -82,6 +83,7 @@ final class ProjectMarketplace {
                 group.addTask { await self?.read("claude", .claude) { try await Self.file(of: ProjectPluginCatalog.claudeRepo, market: .claude) } }
                 group.addTask { await self?.read("claude-list", .directory) { try await Self.claudeList() } }
                 group.addTask { await self?.read("codex", .codex) { try await Self.codexList() } }
+                group.addTask { await self?.read("antigravity", .antigravity) { try await Self.antigravityList() } }
                 for repo in Self.added { group.addTask { await self?.read("github:" + repo, .repo(repo)) { try await Self.file(of: repo, market: .repo(repo)) } } }
             }
             guard let self else { return }
@@ -127,6 +129,20 @@ final class ProjectMarketplace {
             }
         }
         throw last
+    }
+
+    nonisolated static func antigravityList() async throws -> [ProjectPluginListing] {
+        var list: [ProjectPluginListing] = [], last: Error = ProjectPluginArchive.broken
+        for file in ProjectPluginCatalog.antigravityFiles {
+            guard let url = URL(string: file) else { continue }
+            do {
+                list += ProjectPluginCatalog.antigravityFile(try await ProjectPluginDownload.get(url, limit: 20 * 1_048_576))
+            } catch {
+                last = error
+            }
+        }
+        guard !list.isEmpty else { throw last }
+        return list
     }
 
     /// Nil without Claude Code on this Mac.

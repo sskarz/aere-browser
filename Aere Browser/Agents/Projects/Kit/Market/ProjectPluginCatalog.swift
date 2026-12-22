@@ -52,19 +52,23 @@ nonisolated struct ProjectMarket: RawRepresentable, Codable, Hashable, Sendable 
 
 /// Where a plugin's files are.
 nonisolated struct ProjectPluginSource: Codable, Hashable, Sendable {
-    /// "owner/name" on GitHub; nil: a folder on this Mac (Codex keeps a copy of its marketplace here).
+    /// "owner/name" on GitHub; nil: a zip of its own (`archive`), or a folder on this Mac (Codex keeps a copy of its
+    /// marketplace here).
     var repo: String?
-    /// A commit, or a branch or tag; nil: the newest.
+    /// A commit, or a branch or tag; nil: the newest. Of a zip: its SHA-256.
     var ref: String?
     /// The plugin's folder in the repository ("": all of it), or on this Mac.
     var path = ""
+    /// The address of the plugin's zip in Antigravity's marketplace, with its version at the end ("…/notion.zip?v=0143…").
+    var archive: String?
 
-    /// A commit's whole name: what is there never changes.
-    var isFixed: Bool { ref?.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil }
+    /// A commit's whole name, or a zip's SHA-256: what is there never changes.
+    var isFixed: Bool { ref?.range(of: archive == nil ? "^[0-9a-f]{40}$" : "^[0-9a-f]{64}$", options: .regularExpression) != nil }
 
     /// Whether it is the same plugin's, in whichever version.
     func isSamePlace(as other: ProjectPluginSource) -> Bool {
-        repo?.lowercased() == other.repo?.lowercased()
+        func place(_ archive: String?) -> Substring? { archive?.prefix { $0 != "?" } }
+        return repo?.lowercased() == other.repo?.lowercased() && place(archive) == place(other.archive)
             && path.split(separator: "/").filter { $0 != "." } == other.path.split(separator: "/").filter { $0 != "." }
     }
 
@@ -134,6 +138,33 @@ nonisolated enum ProjectPluginCatalog {
 
     // MARK: What each of them says
 
+    /// Antigravity's two marketplace files: Google's own plugins, and its partners'.
+    static let antigravityFiles = ["plugins", "plugins-partners"].map { antigravityHome + $0 + "/marketplace.json" }
+    private static let antigravityHome = "https://www.gstatic.com/antigravity/"
+
+    /// One of Antigravity's marketplace files. Each plugin in it is a zip on the same server, named with its SHA-256. The ones
+    /// it bundles (Gmail, Google Docs…) share a sign-in and programs that only Antigravity has: they are left out.
+    static func antigravityFile(_ data: Data) -> [ProjectPluginListing] {
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [] }
+        let more = (object["extensions"] as? [String: Any])?["com.google.antigravity"] as? [String: Any]
+        let bundled = Set((more?["bundles"] as? [[String: Any]] ?? []).flatMap { $0["members"] as? [String] ?? [] })
+        return (object["plugins"] as? [[String: Any]] ?? []).compactMap { plugin in
+            guard !bundled.contains(plugin["name"] as? String ?? "") else { return nil }
+            var plugin = plugin
+            // (Few say what kind they are; most have words for it.)
+            let kinds = [plugin["category"], plugin["keywords"]].flatMap { $0 as? [String] ?? words($0).map { [$0] } ?? [] }
+            plugin["category"] = kinds.first { kind($0) != nil }
+            guard let place = plugin["source"] as? [String: Any], place["type"] as? String == "archive", let address = words(place["url"]),
+                  address.hasPrefix(antigravityHome), !address.contains("/..") else { return nil }
+            let source = ProjectPluginSource(ref: words(place["sha256"])?.lowercased(), archive: address)
+            guard source.isFixed else { return nil }
+            var found = listing(plugin, market: .antigravity, at: source)
+            // (Each has a manifest of its own: what is said here is for people.)
+            found?.offers[0].manifest = nil
+            return found
+        }
+    }
+
     /// A marketplace file, as Claude Code and Codex write them (`.claude-plugin/marketplace.json`,
     /// `.agents/plugins/marketplace.json`), of the repository `repo`.
     static func file(_ data: Data, market: ProjectMarket, repo: String) -> [ProjectPluginListing] {
@@ -191,7 +222,11 @@ nonisolated enum ProjectPluginCatalog {
     }
 
     private static func listing(_ plugin: [String: Any], market: ProjectMarket, repo: String?, base: String?) -> ProjectPluginListing? {
-        guard let slug = words(plugin["name"]), let source = source(plugin["source"], repo: repo, base: base) else { return nil }
+        source(plugin["source"], repo: repo, base: base).flatMap { listing(plugin, market: market, at: $0) }
+    }
+
+    private static func listing(_ plugin: [String: Any], market: ProjectMarket, at source: ProjectPluginSource) -> ProjectPluginListing? {
+        guard let slug = words(plugin["name"]) else { return nil }
         let maker = words((plugin["author"] as? [String: Any])?["name"]) ?? words(plugin["author"])
         var manifest: String?
         let kinds: Set<String> = ["skills", "commands", "agents", "hooks", "mcpServers", "lspServers"]
