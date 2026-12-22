@@ -38,6 +38,22 @@ final class TipBookUnitTests: AereUnitTestCase {
         XCTAssertFalse(allows(book, .split, day(40)))
     }
 
+    func testACardNobodyCouldReadIsNoShowing() {
+        var book = TipBook()
+        book.noteMissed(.split)
+        XCTAssertEqual(book, TipBook())
+        book.noteShown(.fold, at: day(0))
+        for _ in 0..<2 {
+            book.noteShown(.split, at: day(0.01))
+            book.noteMissed(.split)
+            XCTAssertTrue(allows(book, .split, day(0.02)))
+            XCTAssertTrue(allows(book, .pin, day(0.02)), "The day has one left")
+        }
+        book.noteShown(.split, at: day(0.03))
+        book.noteMissed(.split)
+        XCTAssertFalse(allows(book, .split, day(0.04)), "It doesn't flash up for ever")
+    }
+
     func testNotNowRestsTwoWeeksAndTheSecondIsForGood() {
         var book = TipBook()
         book.noteRefused(.split, at: day(0))

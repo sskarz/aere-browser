@@ -320,7 +320,10 @@ enum AereMove: String, CaseIterable {
         guard !words.isEmpty else { return [] }
         let found: [(move: AereMove, score: Double, order: Int)] = allCases.enumerated().compactMap { order, move in
             let named = searchWords(move.title + " " + move.otherWords), told = searchWords(move.caption + " " + move.steps.joined(separator: " "))
-            func has(_ list: [String], _ word: String) -> Bool { list.contains { $0.hasPrefix(word) || ($0.count >= 4 && word.hasPrefix($0) && word.count <= $0.count + 3) } }
+            // ("folders" is folder; "sidebar" isn't side.)
+            func has(_ list: [String], _ word: String) -> Bool {
+                list.contains { $0.hasPrefix(word) || ($0.count >= 4 && word.hasPrefix($0) && ["s", "es", "d", "ed", "er", "ing"].contains(String(word.dropFirst($0.count)))) }
+            }
             let strong = words.count { has(named, $0) }, weak = words.count { !has(named, $0) && has(told, $0) }
             guard strong > 0, Double(strong + weak) >= Double(words.count) * 0.6 else { return nil }
             return (move, Double(strong) + Double(weak) * 0.3, order)

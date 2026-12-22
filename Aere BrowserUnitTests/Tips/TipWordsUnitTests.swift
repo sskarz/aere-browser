@@ -16,6 +16,7 @@ final class TipWordsUnitTests: AereUnitTestCase {
             XCTAssertTrue(answers.contains(move), "\(question): \(answers)")
             XCTAssertLessThanOrEqual(answers.count, 3)
         }
+        XCTAssertEqual(AereMove.answers(to: "where is the sidebar").first, .hide, "Not the two pages side by side")
         for question in ["how to boil an egg", "how do i split a bill", "how to tie a tie", "how do i renew my passport", "how to lose weight",
                          "split screen", "screenshot", "how do i", "how are you", ""] {
             XCTAssertEqual(AereMove.answers(to: question), [], question)

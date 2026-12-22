@@ -18,7 +18,7 @@ A card waits for a pause of one second and for a free screen, for 20 s at most. 
 
 **It stays away** in private windows and full screen, while another app is in front, over any other card, notice, search or picker, during a drag or an open menu, while a video plays with sound or in the miniplayer, while a page uses the camera or the microphone or asks something, while an agent waits for an answer, and for an hour after the five quick moves (`isBusyForTips`).
 
-**It stays rare** (`TipBook`): two cards a day in the first week, then one. Each card twice at most. Not Now is two weeks, a second one is for good, three in a row are a quiet month. A move that was ever used is never suggested, and having pins, folders or a split counts as knowing them.
+**It stays rare** (`TipBook`): two cards a day in the first week, then one. Each card twice at most (one that left within 1.5 s wasn't read and doesn't count, twice at most). Not Now is two weeks, a second one is for good, three in a row are a quiet month. A move that was ever used is never suggested, and having pins, folders or a split counts as knowing them.
 
 ## Key tags
 

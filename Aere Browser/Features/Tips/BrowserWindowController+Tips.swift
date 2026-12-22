@@ -34,6 +34,7 @@ final class TipWindowState {
     /// The tab closed last, as ⇧⌘T knows it.
     fileprivate var closedAt: Date?
     fileprivate var timer: Timer?
+    fileprivate var shownSince = Date.distantPast
     fileprivate var leavesAt = Date.distantFuture
     /// The person went on: the card goes then, whatever the pointer rests on.
     fileprivate var goesOnAt = Date.distantFuture
@@ -332,6 +333,7 @@ extension BrowserWindowController {
         tips.shown = offer
         tips.scrolledAway = 0
         tips.goesOnAt = .distantFuture
+        tips.shownSince = Date()
         let voiceOver = NSWorkspace.shared.isVoiceOverEnabled
         tips.leavesAt = Date().addingTimeInterval(voiceOver ? max(45, AereTips.stay) : AereTips.stay)
         AereTips.book.noteShown(offer.tip, at: Date())
@@ -375,8 +377,10 @@ extension BrowserWindowController {
 
     /// The person goes on, or has read it: that is no answer.
     private func leaveTip() {
-        guard tips.shown != nil else { return }
+        guard let offer = tips.shown else { return }
         tips.shown = nil
+        // (It takes half a second to come in.)
+        if Date().timeIntervalSince(tips.shownSince) < 1.5 { AereTips.book.noteMissed(offer.tip) }
         learn.cards?.leave()
     }
 

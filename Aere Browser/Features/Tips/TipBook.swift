@@ -19,6 +19,8 @@ nonisolated struct TipBook: Codable, Equatable, Sendable {
         var shown = 0
         var refused = 0
         var refusedAt: Date?
+        /// How often it left before anyone could read it.
+        var missed = 0
     }
 
     /// A key that could have been pressed instead of a click.
@@ -66,6 +68,15 @@ nonisolated struct TipBook: Codable, Equatable, Sendable {
         start(at: now)
         cards[tip.rawValue, default: Card()].shown += 1
         shownAt = shownAt.filter { abs(now.timeIntervalSince($0)) < 86400 } + [now]
+    }
+
+    /// The person went on before the card could be read: that was no showing. Twice at most, or a card could flash up for ever.
+    mutating func noteMissed(_ tip: AereTip) {
+        guard var card = cards[tip.rawValue], card.shown > 0, card.missed < 2 else { return }
+        card.shown -= 1
+        card.missed += 1
+        cards[tip.rawValue] = card
+        if !shownAt.isEmpty { shownAt.removeLast() }
     }
 
     /// "Not Now": two weeks, the second time for good. Three in a row, whatever they were about: a quiet month.

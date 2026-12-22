@@ -1984,7 +1984,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             + workspace.favorites(for: space.profileID).map { entry($0, .favorite) }
         // Tabs of the other Spaces come after this Space's (they switch Space first). Not for a split pane: a
         // split only holds tabs of one Space.
-        guard commandBar.mode != .splitPane else { return current }
+        // Nor what is on the page already: Return on the tab in front would do nothing.
+        guard commandBar.mode != .splitPane else { return current.filter { [shown = displayedItemIDs] in !shown.contains($0.id) } }
         var others: [CommandBarSuggestion.Entry] = []
         // (Separate profiles) Only Spaces of this profile: another profile's tabs are not suggested here.
         for other in workspace.spaces where other.id != space.id && other.profileID == space.profileID {

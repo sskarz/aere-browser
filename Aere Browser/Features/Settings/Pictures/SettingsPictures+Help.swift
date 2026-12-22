@@ -194,7 +194,7 @@ extension PictureKit {
                     tab(30, 40, 58, chosen: true)
                     tab(30, 58, 58)
                     rule(116, 38, 80, 8)
-                    rules(116, 58, [150, 140, 150])
+                    rules(116, 58, [150, 100, 90])
                 }
                 group(still: .turned(-5), [.init(0, .turned(-5)), .init(50, .turned(-2)), .init(100, .turned(-5))], ease: .sway) { face(160, 104) }
                 for index in 0..<3 {
