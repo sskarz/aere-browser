@@ -12,17 +12,22 @@ nonisolated extension ManagedItems {
         .init(source: .table("meta"), reason: "Aere’s own notes about its data file."),
         .init(source: .table("history_fts"), reason: "The search index of History. A page’s words go with the page."),
         .init(source: .table("notes_fts"), reason: "The search index of notes. A note’s words go with the note."),
+        .init(source: .table("sync_records"), reason: "What this Mac and the person’s iCloud last agreed on. The tabs, Spaces and settings in it have their own entries; Delete… in Settings ▸ Sync clears it."),
+        .init(source: .table("sync_state"), reason: "Whether sync is on, and where it left off. Settings ▸ Sync changes it."),
         .init(source: .table("privacy_report"), reason: "Counts of blocked trackers, kept 30 days. They go with Clear History… and Forget This Site."),
     ]
 
     static let notManagedRows: [NotManaged] = [
         .init(source: .row("SettingsRowView"), reason: "A line of Settings: a setting with its switch, menu or button."),
+        .init(source: .row("ProjectModelsView.Row"), reason: "A setting of the project: the coordinator’s model or the threads’, changed from its button’s menu."),
         .init(source: .row("AgentPaneRowView"), reason: "A part of a chat’s transcript. It goes with the chat."),
         .init(source: .row("AgentPaneUserRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
         .init(source: .row("AgentPaneAgentRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
         .init(source: .row("AgentPaneActivityRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
         .init(source: .row("AgentPaneNoticeRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
         .init(source: .row("AgentPaneCardRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
+        .init(source: .row("AwaySummaryRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
+        .init(source: .row("AgentPaneAnswersRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
         .init(source: .row("ProjectNoteLineRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
         .init(source: .row("AgentPaneRelayRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
         .init(source: .row("AgentPaneMenuRow"), reason: "A choice in one of the agent pane’s own menus."),

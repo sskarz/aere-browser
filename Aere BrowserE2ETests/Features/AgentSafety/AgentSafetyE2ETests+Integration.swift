@@ -238,4 +238,27 @@ extension AgentSafetyE2ETests {
         XCTAssertEqual(safety.presenter.pendingCount, 0)
         XCTAssertNil(tab.state.agentControl)
     }
+
+    /// (2026-12-22) An address that is a file, not a page, answers as soon as Aere knows (it used to wait out the 30 s):
+    /// the download still needs the person's OK and nothing is saved.
+    func testNavigatingToAFileAnswersAtOnceAndStillAsks() async throws {
+        _ = realRig()
+        let session = try await openAgentSession()
+        let tab = try await formTab(session)
+        let before = AereAppController.shared.engine.downloads.items.count
+        let started = Date()
+        do {
+            _ = try await session.navigate(fixtureURL("/safety/file.bin").absoluteString, tab: AgentTabID(tab.id), newTab: false)
+            XCTFail("a file isn't a page")
+        } catch let error as AgentError {
+            XCTAssertEqual(error.code, .pageError)
+            XCTAssertTrue(error.message.contains("is a file (file.bin)"), error.message)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 10, "not the 30 s of a page that never loads")
+        XCTAssertEqual(AereAppController.shared.engine.downloads.items.count, before, "nothing saved without an OK")
+        XCTAssertEqual(tab.state.title, "Agent Form", "the page stays")
+        let card = try await waitForCard()
+        XCTAssertEqual(card.question, .download(origin: originA, fileName: "file.bin"))
+        try await answerCard("aere.agentGrant.deny")
+    }
 }

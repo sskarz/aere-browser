@@ -249,6 +249,7 @@ extension BrowserWindowController {
             return [.action(.init("Remove from Favorites", "aere.menu.removeFromFavorites") { [weak self] in
                 guard let self else { return }
                 self.workspace.removeFromFavorites(id, to: self.currentSpace)
+                self.openAgentTabsFolder(ifHolding: id)
             })]
         }
         let isToday = section == .today
@@ -259,6 +260,7 @@ extension BrowserWindowController {
             entries.append(.action(.init("Unpin Tab", "aere.menu.unpin") { [weak self] in
                 guard let self else { return }
                 self.workspace.unpin(id, to: self.currentSpace)
+                self.openAgentTabsFolder(ifHolding: id)
             }))
         }
         entries.append(.action(.init("Add to Favorites", "aere.menu.addToFavorites") { [weak self] in

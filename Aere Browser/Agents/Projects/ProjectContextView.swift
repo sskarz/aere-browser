@@ -5,11 +5,14 @@
 //  (Agent experience PR A, 2026-12-15) The panel's Context tab (design.md "Context tab"): what the project is made of.
 //  Nothing in it is sent to an agent as a prompt (owner's rule: Aere never injects prompts).
 //
+//    - Tools (`aere.context.tools`, project tools, 2026-12-22): MCP servers of this project only, "+ Add" at the right; a row
+//      per tool (`ProjectToolRowView`: what it is, whether it works, `···` with Edit…, Check Again, Turn Off, Remove).
 //    - Folders (`aere.context.folders`): "Folders" with "+ Add" at the right; a row per folder (`ProjectFolderRowView`:
 //      folder glyph, name, parent path, "Own copy per thread" or "Threads share this folder" (2026-12-18), `···` with Show in
 //      Finder, the own-copy choice and Remove from Project; a missing folder says "Can't find this folder" and offers
 //      Locate…). No folders: "No folders. Threads work in a scratch folder of their own." and "+ Add a folder". A folder
 //      dropped anywhere on the tab is added.
+//    - Models (`aere.context.models`, 2026-12-22): the coordinator's model and the threads' (`ProjectModelsView`).
 //    - Allowed without asking (`aere.context.allowed`): the rules made with "Always allow in this project", each with ×
 //      to take it back at once, with Undo (the logic is PR 97's `ProjectCoordinator`; only its home moved here from a menu item).
 //    - Memory (`aere.context.memory`, project memory part 2, 2026-12-17): the project's shared memory, the index first,
@@ -26,9 +29,13 @@ import Foundation
 
 final class ProjectContextView: FlippedDrawnView {
     struct Model: Equatable {
+        /// (Project tools) The project's own MCP servers.
+        var tools: [ToolItem] = []
         var folders: [AereProject.Folder] = []
         /// Folders that aren't there (paths).
         var missing: Set<String> = []
+        /// (Project models) The coordinator's and the threads' models (none: no agent known yet).
+        var models: [ProjectModelsView.Row] = []
         /// The "without asking" rules: (rule key, its words).
         var allowed: [Allowed] = []
         var about = ""
@@ -68,6 +75,12 @@ final class ProjectContextView: FlippedDrawnView {
         var name: String
     }
 
+    // (Project tools)
+    var onAddTool: (() -> Void)?
+    var onEditTool: ((UUID) -> Void)?
+    var onCheckTool: ((UUID) -> Void)?
+    var onSwitchTool: ((UUID, Bool) -> Void)?
+    var onRemoveTool: ((UUID) -> Void)?
     var onAddFolder: (() -> Void)?
     var onAddFolders: (([URL]) -> Void)?
     var onRemoveFolder: ((Int) -> Void)?
@@ -96,12 +109,19 @@ final class ProjectContextView: FlippedDrawnView {
     private(set) var model = Model()
     private let scroll = NSScrollView()
     private let document = FlippedView()
+    private let toolsSection = FlippedView()
+    private let toolsHeading = ProjectContextView.heading("Tools")
+    let addToolButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.tools.add")
+    private(set) var toolRows: [ProjectToolRowView] = []
+    private let noTools = ScribbleLabels.body("Nothing yet. Add a tool (an MCP server), like Discord or a calendar, that only "
+                                              + "this project’s chats use.", size: 12.5)
     private let foldersSection = FlippedView()
     private let foldersHeading = ProjectContextView.heading("Folders")
     let addFolderButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.addFolder")
     private(set) var folderRows: [ProjectFolderRowView] = []
     private let noFolders = ScribbleLabels.body("No folders. Threads work in a scratch folder of their own.", size: 12.5)
     let addFirstFolderButton = ProjectTextLinkButton(title: "+ Add a folder", identifier: "aere.context.addFirstFolder")
+    let modelsSection = ProjectModelsView(frame: .zero)
     private let allowedSection = FlippedView()
     private let allowedHeading = ProjectContextView.heading("Allowed without asking")
     private(set) var allowedRows: [ProjectAllowedRowView] = []
@@ -131,6 +151,8 @@ final class ProjectContextView: FlippedDrawnView {
         super.init(frame: frameRect)
         ScribbleLabels.identify(self, "aere.context", label: "Context")
         setAccessibilityElement(false)
+        ScribbleLabels.identify(toolsSection, "aere.context.tools", label: "Tools")
+        ScribbleLabels.identify(noTools, "aere.context.tools.empty", label: noTools.stringValue)
         ScribbleLabels.identify(foldersSection, "aere.context.folders", label: "Folders")
         ScribbleLabels.identify(allowedSection, "aere.context.allowed", label: "Allowed without asking")
         ScribbleLabels.identify(aboutSection, "aere.context.about", label: "About")
@@ -138,7 +160,7 @@ final class ProjectContextView: FlippedDrawnView {
         ScribbleLabels.identify(noMemory, "aere.context.memory.empty", label: noMemory.stringValue)
         ScribbleLabels.identify(tidyLabel, "aere.context.memory.tidy", label: "Background tidy")
         tidyLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
-        for section in [foldersSection, allowedSection, memorySection, aboutSection] {
+        for section in [toolsSection, foldersSection, allowedSection, memorySection, aboutSection] {
             section.setAccessibilityElement(true)
             section.setAccessibilityRole(.group)
         }
@@ -146,11 +168,12 @@ final class ProjectContextView: FlippedDrawnView {
         ScribbleLabels.identify(noAllowed, "aere.context.allowed.empty", label: noAllowed.stringValue)
         ScribbleLabels.identify(aboutLabel, "aere.context.about.text", label: "About")
         ScribbleLabels.identify(coordinatorLabel, "aere.context.about.coordinator", label: "Coordinator")
-        for label in [noFolders, noAllowed, noMemory, tidyLabel, aboutLabel, coordinatorLabel] {
+        for label in [noTools, noFolders, noAllowed, noMemory, tidyLabel, aboutLabel, coordinatorLabel] {
             label.lineBreakMode = .byWordWrapping
             label.maximumNumberOfLines = 3
             label.cell?.wraps = true
         }
+        addToolButton.onPress = { [weak self] in self?.onAddTool?() }
         addFolderButton.onPress = { [weak self] in self?.onAddFolder?() }
         addFirstFolderButton.onPress = { [weak self] in self?.onAddFolder?() }
         newNoteButton.onPress = { [weak self] in self?.onNewNote?() }
@@ -170,12 +193,13 @@ final class ProjectContextView: FlippedDrawnView {
         scroll.scrollerStyle = .overlay
         scroll.documentView = document
         addSubview(scroll)
+        [toolsHeading, addToolButton, noTools].forEach(toolsSection.addSubview)
         [foldersHeading, addFolderButton, noFolders, addFirstFolderButton].forEach(foldersSection.addSubview)
         [allowedHeading, noAllowed].forEach(allowedSection.addSubview)
         [aboutHeading, aboutLabel, coordinatorLabel].forEach(aboutSection.addSubview)
         [memoryHeading, newNoteButton, noMemory, tidyLabel, tidyNowButton, undoTidyButton, allowTidyButton, earlierSetsButton,
          tidyOffButton, forgetMemoryButton].forEach(memorySection.addSubview)
-        [foldersSection, allowedSection, memorySection, aboutSection].forEach(document.addSubview)
+        [toolsSection, foldersSection, modelsSection, allowedSection, memorySection, aboutSection].forEach(document.addSubview)
         registerForDraggedTypes([.fileURL])
     }
 
@@ -192,8 +216,13 @@ final class ProjectContextView: FlippedDrawnView {
         self.model = model
         keyed.update {
             showRows(model)
-            return folderRows + allowedRows + memoryRows
+            return toolRows + folderRows + allowedRows + memoryRows
         }
+        noTools.isHidden = !model.tools.isEmpty
+        addToolButton.isHidden = model.isArchived
+        toolsSection.setAccessibilityValue("\(model.tools.count)")
+        modelsSection.apply(model.models, isReadOnly: model.isArchived)
+        modelsSection.isHidden = model.models.isEmpty
         noFolders.isHidden = !model.folders.isEmpty
         addFirstFolderButton.isHidden = !model.folders.isEmpty
         addFolderButton.isHidden = model.folders.isEmpty
@@ -222,6 +251,25 @@ final class ProjectContextView: FlippedDrawnView {
     }
 
     private func showRows(_ model: Model) {
+        // (Project tools) Rows are kept while the same tools are shown, so a redraw doesn't lose the keyboard's place.
+        if toolRows.map(\.itemID) != model.tools.map(\.id.uuidString) {
+            toolRows.forEach { $0.removeFromSuperview() }
+            toolRows = model.tools.enumerated().map { index, item in
+                let row = ProjectToolRowView(item: item, identifier: "aere.context.tools.\(index)")
+                let id = item.id
+                row.onDelete = { [weak self] in self?.onRemoveTool?(id) }
+                row.onCheck = { [weak self] in self?.onCheckTool?(id) }
+                row.onSwitch = { [weak self] isOn in self?.onSwitchTool?(id, isOn) }
+                toolsSection.addSubview(row)
+                return row
+            }
+        }
+        for (row, item) in zip(toolRows, model.tools) {
+            let id = item.id
+            row.isReadOnly = model.isArchived
+            row.onOpen = model.isArchived ? nil : { [weak self] in self?.onEditTool?(id) }
+            row.apply(item)
+        }
         if folderRows.map(\.itemID) != model.folders.map(\.path) {
             folderRows.forEach { $0.removeFromSuperview() }
             folderRows = model.folders.enumerated().map { index, folder in
@@ -268,6 +316,7 @@ final class ProjectContextView: FlippedDrawnView {
 
     /// The empty-folders line (tests).
     var noFoldersLine: String? { noFolders.isHidden ? nil : noFolders.stringValue }
+    var noToolsLine: String? { noTools.isHidden ? nil : noTools.stringValue }
     var noAllowedLine: String? { noAllowed.isHidden ? nil : noAllowed.stringValue }
     var noMemoryLine: String? { noMemory.isHidden ? nil : noMemory.stringValue }
     /// The background tidy's line (tests).
@@ -325,8 +374,26 @@ final class ProjectContextView: FlippedDrawnView {
         let inner = width - 2 * pad
         var y: CGFloat = 18
 
-        // Folders.
+        // Tools.
         var sy: CGFloat = 0
+        toolsHeading.frame = NSRect(x: 0, y: sy + 4, width: inner - 80, height: 16)
+        let addToolWidth = addToolButton.preferredWidth
+        addToolButton.frame = NSRect(x: inner - addToolWidth, y: sy, width: addToolWidth, height: 22)
+        sy += 30
+        if model.tools.isEmpty {
+            noTools.frame = NSRect(x: 0, y: sy, width: inner, height: 50)
+            sy += ceil(noTools.sizeThatFits(NSSize(width: inner, height: 60)).height)
+            noTools.frame.size.height = sy - 30
+        }
+        for row in toolRows {
+            row.frame = NSRect(x: -6, y: sy, width: inner + 12, height: ProjectToolRowView.preferredHeight)
+            sy += ProjectToolRowView.preferredHeight + 2
+        }
+        toolsSection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
+        y += sy + 22
+
+        // Folders.
+        sy = 0
         foldersHeading.frame = NSRect(x: 0, y: sy + 4, width: inner - 80, height: 16)
         let addWidth = addFolderButton.preferredWidth
         addFolderButton.frame = NSRect(x: inner - addWidth, y: sy, width: addWidth, height: 22)
@@ -344,6 +411,12 @@ final class ProjectContextView: FlippedDrawnView {
         }
         foldersSection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
         y += sy + 22
+
+        // Models.
+        if !model.models.isEmpty {
+            modelsSection.frame = NSRect(x: pad, y: y, width: inner, height: modelsSection.preferredHeight)
+            y += modelsSection.preferredHeight + 22
+        }
 
         // Allowed without asking.
         sy = 0
@@ -716,10 +789,13 @@ final class ProjectNewThreadCard: FlippedDrawnView, NSTextFieldDelegate {
         switch selector {
         case #selector(NSResponder.insertNewline(_:)):
             if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
-                textView.insertNewlineIgnoringFieldEditor(nil)
+                textView.insertNewlineContinuingList()
                 return true
             }
             startPressed()
+            return true
+        case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):  // ⌥Return
+            textView.insertNewlineContinuingList()
             return true
         case #selector(NSResponder.cancelOperation(_:)):
             onCancel?()

@@ -28,10 +28,14 @@ nonisolated enum HelperScript {
     The script's aere.* calls are the command-line words and run in order: aere.navigate(url), aere.read(),
     aere.read(ref, {mode: "text"}), aere.find(query), aere.click(ref), aere.type(ref, text, {submit: true}),
     aere.fill({ref: value}), aere.select(ref, values), aere.key(key), aere.scroll("down", {amount: 2}),
+    aere.click(ref, {double: true}), aere.hover(ref), aere.drag(ref, ontoRef, {before: true}),
+    aere.type(ref, text, {append: true}), aere.type(ref, text, {replace: "old words"}), aere.read({mode: "full"}),
     aere.wait("text", "Done", {timeout: 5}), aere.tabs(), aere.screenshot({out: "shot.png"}), aere.console(),
     aere.network(), aere.inspect(ref), aere.run(js), aere.batch(steps), aere.browser(), aere.page(),
     aere.history(words, {limit: 5}), aere.handoff(), aere.close(). Each returns its text ({json: true}: parsed
     JSON) and throws an Error (with .exitCode and .code) when it fails. Any call takes {tab: id}. await is optional.
+    A ref is one from read (b7) or a name: aere.click('button "Edit" in "Order 7"'), aere.fill({"Email": "a@b.c"}).
+    sleep(ms) waits; setTimeout works too.
     print(...) / console.log(...) and the returned value are the script's output (at most 20,000 characters).
     --timeout: seconds before the script is stopped (default 90, at most 600). Time spent waiting on the person
     (an Aere card on screen) doesn't count, up to 600 s more.
@@ -112,7 +116,13 @@ nonisolated enum HelperScript {
         let call: @convention(block) (String, String) -> String = { argv, files in connection.call(argvJSON: argv, filesJSON: files) }
         let emit: @convention(block) (String) -> Void = { text in output.append(text) }
         context.setObject(call, forKeyedSubscript: "__aereCall" as NSString)
+        // (2026-12-22) Waiting, for `sleep` and `setTimeout`: a call blocks like every other one here, and the time limit still
+        // applies (`ScriptDeadline` runs on a thread of its own).
+        let pause: @convention(block) (Double) -> Void = { ms in
+            if ms.isFinite, ms > 0 { Thread.sleep(forTimeInterval: min(ms, maxTimeout * 1000) / 1000) }
+        }
         context.setObject(emit, forKeyedSubscript: "__aerePrint" as NSString)
+        context.setObject(pause, forKeyedSubscript: "__aerePause" as NSString)
         context.evaluateScript(prelude, withSourceURL: URL(string: "aere-prelude.js"))
         if let exception = context.exception {
             return ("Couldn't start the script runner: \(exception.toString() ?? "unknown error").", 1)
@@ -151,7 +161,7 @@ nonisolated enum HelperScript {
     static let prelude = #"""
     (function (global) {
       'use strict';
-      const call = global.__aereCall, emit = global.__aerePrint;
+      const call = global.__aereCall, emit = global.__aerePrint, pause = global.__aerePause;
       const isOptions = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
       const format = (value) => {
         if (typeof value === 'string') return value;
@@ -207,9 +217,32 @@ nonisolated enum HelperScript {
         const options = list.length && isOptions(list[list.length - 1]) ? list.pop() : {};
         return [list.flat(), options];
       };
-      const command = (name) => function () { const [list, options] = split(arguments); return invoke(name, list, options); };
+      // (2026-12-22) Options written as on the command line, read("--mode", "text") or read("--mode text"), count as
+      // options: only the ones below, and never among the caller's own words (find, select, history; type's ref and text).
+      const flagValues = new Set(['--mode', '--amount', '--timeout', '--since', '--out', '--tab', '--replace']);
+      const flagWords = new Set(['--new-tab', '--submit', '--double', '--append', '--before', '--after', '--boxes', '--full', '--json']);
+      const flagged = { navigate: 0, read: 0, click: 0, hover: 0, drag: 0, scroll: 0, wait: 0, screenshot: 0, console: 0, network: 0, type: 2 };
+      const unflag = (list, options, from) => {
+        const rest = list.slice(0, from), found = {};
+        const isFlag = (word) => flagValues.has(word) || flagWords.has(word);
+        const words = list.slice(from).flatMap((item) => {
+          const parts = typeof item === 'string' ? item.trim().split(/\s+/) : [item];
+          return parts.length > 1 && isFlag(parts[0]) ? [parts[0], ...(flagValues.has(parts[0]) ? [parts.slice(1).join(' ')] : parts.slice(1))] : [item];
+        });
+        for (let i = 0; i < words.length; i++) {
+          const match = typeof words[i] === 'string' ? /^(--[a-z-]+)(?:=([^]*))?$/.exec(words[i]) : null;
+          if (!match || !isFlag(match[1])) { rest.push(words[i]); continue; }
+          found[match[1].slice(2)] = match[2] !== undefined ? match[2] : flagValues.has(match[1]) && i + 1 < words.length ? words[++i] : true;
+        }
+        return [rest, Object.assign(found, options)];
+      };
+      const command = (name) => function () {
+        let [list, options] = split(arguments);
+        if (name in flagged) [list, options] = unflag(list, options, flagged[name]);
+        return invoke(name, list, options);
+      };
       const aere = {};
-      for (const name of ['navigate', 'read', 'find', 'click', 'type', 'select', 'key', 'scroll', 'wait', 'tabs',
+      for (const name of ['navigate', 'read', 'find', 'click', 'hover', 'drag', 'type', 'select', 'key', 'scroll', 'wait', 'tabs',
                           'screenshot', 'console', 'network', 'inspect', 'handoff', 'browser', 'page', 'history', 'close']) {
         aere[name] = command(name);
       }
@@ -220,7 +253,25 @@ nonisolated enum HelperScript {
       };
       aere.run = (js, options) => invoke('run', [], options || {}, String(js));
       aere.batch = (steps, options) => invoke('batch', [], options || {}, typeof steps === 'string' ? steps : JSON.stringify(steps));
+      // (2026-12-22) browser_act's own shape, aere.act("click", ["b7"]) or aere.act("select", ["s3", "Red"], {…}): the same call.
+      aere.act = (name, args, options) => {
+        const word = String(name);
+        if (word === 'act' || typeof aere[word] !== 'function') throw new Error('aere has no command "' + word + '".');
+        const list = args === undefined || args === null ? [] : [].concat(args);
+        if (word === 'fill') return aere.fill(list.length === 1 && isOptions(list[0]) ? list[0] : list, options);
+        return options === undefined ? aere[word](...list) : aere[word](...list, options);
+      };
       Object.freeze(aere);
+      // Calls answer at once with text, so a promise's .catch / .finally on one has nothing to do: they hand it back.
+      for (const name of ['catch', 'finally']) {
+        Object.defineProperty(String.prototype, name, { configurable: true, enumerable: false, writable: true,
+          value: function (then) { if (name === 'finally' && typeof then === 'function') then(); return String(this); } });
+      }
+      global.sleep = (ms) => { pause(Number(ms) || 0); };
+      // There is no event loop here: the wait happens now, then the function runs.
+      global.setTimeout = (work, ms, ...args) => { pause(Number(ms) || 0); if (typeof work === 'function') work(...args); return 0; };
+      global.clearTimeout = () => {};
+      global.fetch = () => { throw new Error('fetch isn\'t available: a script reaches the web only through aere.* calls (aere.navigate, then aere.read; that works for a CSV or JSON address too).'); };
       const print = function () { emit(Array.from(arguments).map(format).join(' ')); };
       Object.defineProperty(global, 'aere', { value: aere, enumerable: true });
       global.print = print;

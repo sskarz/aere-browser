@@ -181,8 +181,11 @@ extension BrowserWindowController {
         offer(.init(tip: .capture, isRight: { [weak self] in self?.hasNoPageSelected == false }, act: { [weak self] in _ = self?.perform(.captureRegion) }))
     }
 
-    /// The tabs of Today that are in no folder.
-    private var looseTabs: Int { workspace.todayTree(in: currentSpace).count { $0.depth == 0 && $0.item.kind == .tab } }
+    /// The tabs of Today that are in no folder (nor in "Agent tabs", which Group Tabs leaves alone).
+    private var looseTabs: Int {
+        workspace.todayTree(in: currentSpace).count { $0.depth == 0 && $0.item.kind == .tab }
+            - ProjectSpaces.agentTabs(for: currentSpace, in: self).ids.count
+    }
 
     private func offerSplit(_ id: UUID, _ other: UUID) {
         guard workspace.splitGroups.isEmpty else { return }

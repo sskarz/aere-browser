@@ -34,7 +34,7 @@ class ScribbleNSButton: ScribbleDrawnButton {
     /// of buttons, such as the agent monitor's, uses less).
     var labelInset: CGFloat = 12 { didSet { if labelInset != oldValue { needsDisplay = true } } }
 
-    private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
+    private(set) var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
     private var trackingArea: NSTrackingArea?
 
     override init(frame frameRect: NSRect) {

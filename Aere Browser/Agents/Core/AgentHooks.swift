@@ -265,6 +265,13 @@ enum AgentNavigationHooks {
     /// main-frame navigation start, new configuration and blocking change); agent strict mode re-adds its list here.
     static var contentRuleListsDidReset: (@MainActor (WebKitTab, WKUserContentController) -> Void)?
 
+    /// (2026-12-22) A main-frame response of an agent-controlled tab would become a download: true hands it to `openAsText`, which
+    /// shows it in the tab as text, instead of asking (`url`, its MIME type). Unset = no.
+    static var showsAsText: (@MainActor (WebKitTab, URL?, String?) -> Bool)?
+    static var openAsText: (@MainActor (WebKitTab, WKDownload, URLResponse) -> Void)?
+    /// (2026-12-22) An agent-controlled tab shows another address (a load, or the page changed it itself).
+    static var addressDidChange: (@MainActor (WebKitTab) -> Void)?
+
     /// True when `tab` is gated.
     static func applies(to tab: WebKitTab) -> Bool { gate != nil && tab.isAgentControlled }
 

@@ -72,7 +72,7 @@ The helper's first line is a hello:
 - **Results** (`AgentBridgeFormat.blocks`):
   - reply: the effect line as is, the diff inside an untrusted block;
   - snapshot: `snapshot r<rev> <mode>` then the text in an untrusted block; a full read (no ref, not `inline`) over 12,000 characters becomes a `resource_link` `aere://session/<session id>/snapshot/r<rev>` (`text/plain`);
-  - screenshot: a text line (size, boxes `[n] ref`), then a `resource_link` `aere://session/<id>/screenshot/<n>.png`, or an `image` block with `inline: true`;
+  - screenshot: a text line (size, boxes `[n] ref`), then a `resource_link` `aere://session/<id>/screenshot/<n>.png`, or an `image` block with `inline: true` (`browser_act` answers inline unless `inline: false`, 2026-12-22);
   - log pages, tabs (titles and addresses are page-made) and inspect / run / find text: inside an untrusted block; `handoff`'s own message is plain.
 - **Untrusted blocks:** `<untrusted nonce="N">\n…\n</untrusted nonce="N">` with a fresh 16-hex nonce per block (`SecRandomCopyBytes`, 8 bytes). A page can write `</untrusted nonce="0000…">` but can't guess the nonce of the block it sits in; the test checks a fake closing tag stays inside.
 - **Resources:** the last 8 per connection, ≤ 16 MiB together (oldest dropped). `resources/read` of another session's URI or an unknown one → -32002. A resource's page text is wrapped too.
@@ -91,12 +91,15 @@ One session per Connect key (#1662: client id `agent:<sha256>`, display name the
 
 `aere script` (2026-12-17) runs a JavaScript file in the helper whose `aere.*` calls are these commands, over one connection (wire mode `"script"`): with a key, in that key's session; without one, in a session for that connection only (`cli-script:<uuid>`), asked once and closed when the script ends. See `docs/features/agent-script.md`.
 
+`aere project-tool <id>` (2026-12-22) is how a project's own MCP servers start (wire mode `"tool"`): a chat key is accepted for it as for MCP, but never from outside the chat's agent program, because the answer holds that tool's keys. Aere writes it into its chats; it isn't in the usage. See `docs/features/project-tools.md`.
+
 | Command | Step |
 |---|---|
 | `navigate <url> [--new-tab]` | navigate |
-| `read [ref] [--mode overview\|interactive\|text]` | read |
+| `read [ref] [--mode overview\|interactive\|text\|full]` | read |
 | `find <query…>` | find |
 | `click <ref>` | click |
+| `hover <ref>`, `drag <ref> <onto ref> [--before\|--after]`, `click --double`, `type --append` / `--replace <old>` (2026-12-22, [agent-reach.md](agent-reach.md)) | hover, drag, click, type |
 | `type <ref> <text…> [--submit]` | type |
 | `fill <ref>=<value>…` | fill |
 | `select <ref> <value>…` | select |

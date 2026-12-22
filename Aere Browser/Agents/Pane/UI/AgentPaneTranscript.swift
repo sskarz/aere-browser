@@ -606,7 +606,9 @@ final class AgentPaneExpansionMemory {
     var openSteps: Set<String> = []
     /// (2026-12-17) Long messages of the person's opened with "Show all".
     var openMessages: Set<Int> = []
-    func clear() { activities = [:]; openSteps = []; openMessages = [] }
+    /// (Question card) "You answered" cards the person folded.
+    var foldedAnswers: Set<Int> = []
+    func clear() { activities = [:]; openSteps = []; openMessages = []; foldedAnswers = [] }
 }
 
 /// One step of the trail: a dot on the dashed line (red ring while it runs, a tick when done, a red cross when it
@@ -1366,12 +1368,15 @@ final class AgentPaneTranscriptView: NSScrollView {
     private static func sameKind(_ a: AgentPaneEntry.Kind, _ b: AgentPaneEntry.Kind) -> Bool {
         switch (a, b) {
         case (.user, .user), (.agent, .agent), (.activity, .activity), (.notice, .notice): return true
-        case (.card(let a), .card(let b)): return isArtifact(a) == isArtifact(b)
+        case (.card(let a), .card(let b)): return isArtifact(a) == isArtifact(b) && isAway(a) == isAway(b) && isAnswers(a) == isAnswers(b)
         default: return false
         }
     }
 
     private static func isArtifact(_ card: AgentPaneCard) -> Bool { if case .artifact = card.kind { true } else { false } }
+    private static func isAway(_ card: AgentPaneCard) -> Bool { if case .away = card.kind { true } else { false } }
+
+    private static func isAnswers(_ card: AgentPaneCard) -> Bool { if case .answered = card.kind { true } else { false } }
 
     private func makeRow(_ entry: AgentPaneEntry) -> AgentPaneRowView {
         let row: AgentPaneRowView
@@ -1392,6 +1397,12 @@ final class AgentPaneTranscriptView: NSScrollView {
             let card = ArtifactCardRow(entry: entry)
             card.onAction = { [weak self] value, action in self?.onCardAction?(value, action) }
             row = card
+        case .card(let shown) where Self.isAway(shown):
+            let card = AwaySummaryRow(entry: entry)
+            card.onAction = { [weak self] value, action in self?.onCardAction?(value, action) }
+            row = card
+        case .card(let shown) where Self.isAnswers(shown):
+            row = AgentPaneAnswersRow(entry: entry)
         case .card:
             let card = AgentPaneCardRow(entry: entry)
             card.onAction = { [weak self] value, action in self?.onCardAction?(value, action) }
@@ -1408,6 +1419,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         }
         (row as? AgentPaneActivityRow)?.memory = expansion
         (row as? AgentPaneUserRow)?.memory = expansion
+        (row as? AgentPaneAnswersRow)?.memory = expansion
         if let agent = row as? AgentPaneAgentRow {
             agent.onOpenLink = { [weak self] url in self?.onOpenLink?(url) }
         }
@@ -1494,6 +1506,9 @@ final class AgentPaneTranscriptView: NSScrollView {
         if follow { scrollToBottom() }
     }
 
+    /// (Question card) The "You answered" cards (tests).
+    var answerRows: [AgentPaneAnswersRow] { rows.compactMap { $0 as? AgentPaneAnswersRow } }
+
     /// (2026-12-16) The note lines on show (tests).
     var noteRows: [ProjectNoteLineRow] { rows.compactMap { $0 as? ProjectNoteLineRow }.filter { $0.line != nil } }
 
@@ -1502,6 +1517,9 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     /// (Agent experience PR C) The artifact cards' rows (tests).
     var artifactRows: [ArtifactCardRow] { rows.compactMap { $0 as? ArtifactCardRow } }
+
+    /// The "While you were away" cards' rows (tests).
+    var awayRows: [AwaySummaryRow] { rows.compactMap { $0 as? AwaySummaryRow } }
 
     /// The activity row of entry `id` (tests).
     func activityRow(_ id: Int) -> AgentPaneActivityRow? {

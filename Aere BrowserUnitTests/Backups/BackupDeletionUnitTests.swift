@@ -29,7 +29,7 @@ final class BackupDeletionUnitTests: WindowTabsTestCase {
 
     /// A whole backup, as the list reads it.
     @discardableResult
-    private func makeBackup(daysAgo: Int, hour: Int = 12) throws -> BackupListing {
+    private func makeBackup(daysAgo: Int, hour: Int = 12, keepUntil: Date? = nil) throws -> BackupListing {
         let calendar = Calendar(identifier: .iso8601)
         let day = calendar.date(byAdding: .day, value: -daysAgo, to: calendar.startOfDay(for: Date().addingTimeInterval(-86_400)))!
         let date = day.addingTimeInterval(Double(hour) * 3600), name = BackupFiles.timestampName(date)
@@ -38,7 +38,7 @@ final class BackupDeletionUnitTests: WindowTabsTestCase {
         let data = Data("a database".utf8)
         try data.write(to: url.appendingPathComponent(BackupFiles.databaseName))
         let manifest = BackupManifest(version: 1, appVersion: "1", created: date, schemaVersion: 1, counts: .init(spaces: 1, notes: 0, easels: 0),
-                                      files: [.init(path: BackupFiles.databaseName, size: Int64(data.count), sha256: "")])
+                                      files: [.init(path: BackupFiles.databaseName, size: Int64(data.count), sha256: "")], keepUntil: keepUntil)
         try BackupManifest.encoder().encode(manifest).write(to: url.appendingPathComponent(BackupManifest.fileName))
         return try XCTUnwrap(BackupFiles.listBackups(in: root).first { $0.name == name })
     }
@@ -109,6 +109,18 @@ final class BackupDeletionUnitTests: WindowTabsTestCase {
         XCTAssertTrue(names(in: root).contains(morning.name), "the one deleted doesn't take the day from the one that is left")
         takenOff.removeAll()
         XCTAssertTrue(Set(BackupFiles.rotate(in: root, protected: [])).isSuperset(of: [morning.name, old.name]))
+    }
+
+    /// Bug class (play-test 2026-12-21): the card before the first sync promises that this Mac's Spaces can be had back, and the next
+    /// backup of that day took the promised one's place.
+    func testOneMadeBeforeSyncOutlivesTheNextOnesOfItsDayUntilItsTimeIsUp() throws {
+        let until = Date().addingTimeInterval(3600)
+        let promised = try makeBackup(daysAgo: 0, hour: 8, keepUntil: until)
+        XCTAssertEqual(try XCTUnwrap(promised.manifest?.keepUntil).timeIntervalSince(until), 0, accuracy: 1)
+        let ordinary = try makeBackup(daysAgo: 0, hour: 9), newest = try makeBackup(daysAgo: 0, hour: 20)
+        XCTAssertEqual(BackupFiles.rotate(in: root, protected: [], maxBytes: 1), [ordinary.name], "nor does it go to make room")
+        XCTAssertEqual(names(in: root), [promised.name, newest.name])
+        XCTAssertEqual(BackupFiles.rotate(in: root, protected: [], now: until.addingTimeInterval(1)), [promised.name])
     }
 
     func testOneThatWaitsToBeRestoredIsNotDeleted() async throws {

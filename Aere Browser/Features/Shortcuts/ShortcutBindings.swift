@@ -426,6 +426,18 @@ final class ShortcutBindings {
         changed()
     }
 
+    /// (Sync) The keys as another Mac left them, for the shortcuts in `new` (nil: its own default keys). Keys that can't be bound
+    /// are left out, like in a stored list.
+    func apply(_ new: [BrowserShortcut: [KeyCombo]?]) {
+        let old = overrides
+        for (shortcut, combos) in new {
+            var valid: [KeyCombo] = []
+            for combo in (combos ?? []).prefix(4) where combo.hasRequiredModifier && Self.reserved[combo] == nil && !valid.contains(combo) { valid.append(combo) }
+            if let combos, combos.isEmpty || !valid.isEmpty { store(valid, for: shortcut) } else { overrides[shortcut] = nil }
+        }
+        if overrides != old { changed() }
+    }
+
     /// (Managing things) What one removal or reset changed: every shortcut it touched (a reset can take keys back from others),
     /// before and after. nil in `before` or `after`: its own default keys.
     struct Change {

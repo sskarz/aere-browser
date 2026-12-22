@@ -336,6 +336,11 @@ final class BackupsE2ETests: AereE2ETestCase {
         let again = try await backUp(day(0))
         XCTAssertTrue(BackupFiles.listBackups(in: folder).contains { $0.name == again.name }, "Same day: only the newest of the day stays")
 
+        // (Sync) The one made before the first sync says how long it stays, and a newer one of its day leaves it alone.
+        let promised = try await BackupCenter.shared.performBackup(now: Date(), keepFor: 3600).get()
+        let after = try await backUp()
+        XCTAssertTrue(Set(BackupFiles.listBackups(in: folder).map(\.name)).isSuperset(of: [promised.name, after.name]))
+
         // The size cap drops the oldest first, never the newest, never a protected one.
         let items: [(name: String, date: Date, bytes: Int64)] = (0..<5).map { ("b\($0)", day($0), 100) }
         XCTAssertEqual(BackupFiles.namesToKeep(items, maxBytes: 250), ["b0", "b1"])

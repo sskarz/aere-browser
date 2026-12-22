@@ -90,8 +90,8 @@ public actor ACPClient: AgentChatClient {
     /// Permission requests waiting for the person: our id → (the agent's request id, valid option ids).
     private var permissions: [String: (id: AgentJSON, options: Set<String>)] = [:]
     /// (Decision cards) A form the agent asked (`elicitation/create`), one question on screen at a time: by the waiting
-    /// question's id, the agent's request id, the form's questions and the answers so far.
-    private var questionRuns: [String: (id: AgentJSON, fields: [AgentChatQuestionForms.Field], answers: [[String]?])] = [:]
+    /// question's id, the agent's request id, the form's fields and how far the person is.
+    private var questionRuns: [String: (id: AgentJSON, fields: [AgentChatQuestionForms.Field], form: String, run: AgentChatQuestionRun)] = [:]
     private var toolCalls: [String: AgentChatToolCall] = [:]
     /// (Chat redesign) The session's settings as last reported (ACP config options, or the older models / modes).
     private var configOptions: [AgentChatConfigOption] = []
@@ -222,7 +222,7 @@ public actor ACPClient: AgentChatClient {
     public func newSession(_ options: AgentChatSessionOptions) async throws -> String {
         guard info != nil else { throw AgentChatError.notReady("The agent hasn't started yet.") }
         let cwd = (options.projectFolder ?? launch.workingDirectory)?.path ?? FileManager.default.temporaryDirectory.path
-        var params: [String: Any] = ["cwd": cwd, "mcpServers": [Self.mcpEntry(options.mcpServer)]]
+        var params: [String: Any] = ["cwd": cwd, "mcpServers": options.allServers.map(Self.mcpEntry)]
         Self.addRoots(options, to: &params, info: info)
         if reportsBackgroundWork { params["_meta"] = Self.backgroundFeed }
         let answer = try await sessionCall("session/new", params)
@@ -254,7 +254,7 @@ public actor ACPClient: AgentChatClient {
         if !paths.isEmpty { params["additionalDirectories"] = paths }
     }
 
-    /// Aere's MCP server in ACP's stdio form (`session/new`, `session/load`).
+    /// An MCP server (Aere's own, or one of the project's) in ACP's stdio form (`session/new`, `session/load`).
     private nonisolated static func mcpEntry(_ server: AgentChatMCPServer) -> [String: Any] {
         [
             "name": server.name, "command": server.command, "args": server.arguments,
@@ -308,7 +308,7 @@ public actor ACPClient: AgentChatClient {
         guard !id.isEmpty else { throw AgentChatError.protocolError("No session to load.") }
         let folder = AgentChatResumeFolder.resolve(cwd, fallback: options.projectFolder ?? launch.workingDirectory)
         let path = folder?.path ?? FileManager.default.temporaryDirectory.path
-        var params: [String: Any] = ["sessionId": id, "cwd": path, "mcpServers": [Self.mcpEntry(options.mcpServer)]]
+        var params: [String: Any] = ["sessionId": id, "cwd": path, "mcpServers": options.allServers.map(Self.mcpEntry)]
         Self.addRoots(options, to: &params, info: info)
         if reportsBackgroundWork { params["_meta"] = Self.backgroundFeed }
         // The agent replays the history as `session/update`s for this id before it answers: take them.
@@ -584,17 +584,11 @@ public actor ACPClient: AgentChatClient {
     }
 
     public func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {
-        if var run = questionRuns.removeValue(forKey: requestID) {
-            guard answer != .cancelled, run.answers.count < run.fields.count else {
-                channel.reply(to: run.id, result: AgentChatQuestionForms.elicitationResult(run.fields, answers: run.answers, cancelled: true))
-                return
-            }
-            run.answers.append(run.fields[run.answers.count].question.labels(for: answer))
-            if run.answers.count < run.fields.count {
-                askNext(run)
-            } else {
-                channel.reply(to: run.id, result: AgentChatQuestionForms.elicitationResult(run.fields, answers: run.answers, cancelled: false))
-            }
+        if var asked = questionRuns.removeValue(forKey: requestID) {
+            let step = asked.run.take(answer)
+            guard step != .ask else { return askNext(asked) }
+            channel.reply(to: asked.id, result: AgentChatQuestionForms.elicitationResult(asked.fields, answers: asked.run.answers,
+                                                                                         cancelled: step == .cancelled))
             return
         }
         guard let waiting = permissions.removeValue(forKey: requestID) else { return }
@@ -739,7 +733,7 @@ public actor ACPClient: AgentChatClient {
             guard permissions.count + questionRuns.count < Self.maxPendingPermissions else {
                 return channel.reply(to: id, result: ["action": "cancel"])
             }
-            askNext((id, fields, []))
+            askNext((id, fields, "form-\(nextPermission)", AgentChatQuestionRun(fields.map(\.question))))
         case "fs/read_text_file":
             guard let sandbox else { return channel.replyError(to: id, code: -32601, message: "File access isn't enabled for this chat.") }
             guard let path = params["path"] as? String else { return channel.replyError(to: id, code: -32602, message: "path is required.") }
@@ -769,17 +763,17 @@ public actor ACPClient: AgentChatClient {
         }
     }
 
-    /// (Decision cards) The form's next question as a card.
-    private func askNext(_ run: (id: AgentJSON, fields: [AgentChatQuestionForms.Field], answers: [[String]?])) {
+    /// (Decision cards) The form's question as a card.
+    private func askNext(_ asked: (id: AgentJSON, fields: [AgentChatQuestionForms.Field], form: String, run: AgentChatQuestionRun)) {
         let key = "q-\(nextPermission)"
         nextPermission += 1
-        questionRuns[key] = run
-        continuation.yield(.permissionRequest(.asking(run.fields[run.answers.count].question, id: key)))
+        questionRuns[key] = asked
+        continuation.yield(.permissionRequest(.asking(asked.run.current, id: key, form: asked.form)))
     }
 
     private func cancelQuestions() {
-        for (_, run) in questionRuns {
-            channel.reply(to: run.id, result: AgentChatQuestionForms.elicitationResult(run.fields, answers: run.answers, cancelled: true))
+        for (_, asked) in questionRuns {
+            channel.reply(to: asked.id, result: AgentChatQuestionForms.elicitationResult(asked.fields, answers: asked.run.answers, cancelled: true))
         }
         questionRuns.removeAll()
     }

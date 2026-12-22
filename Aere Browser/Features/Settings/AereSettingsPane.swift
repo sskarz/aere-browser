@@ -318,12 +318,17 @@ final class AereSettingsPaneView: SettingsFormView {
         ])]
     }
 
+    static let passkeysNote = "Not supported in Aere yet, and neither are security keys. A browser needs Apple’s approval for them, and Aere has "
+        + "asked for it. Until then, sign in with your password or another way the site offers."
+
     private var passwordsRows: [Section] {
         [("Passwords", [
             button("passwordsButton", "Saved passwords", "Open…") { Self.open { $0.showPasswords() } },
             button("neverSavedButton", "Sites that never save", "Show…") { Self.open { $0.showPasswords(atNeverSaved: true) } },
             onOff("passwordsCheckCompromisedToggle", "Check saved passwords against known data breaches", { Self.settings.passwordsCheckCompromised },
                   { Self.settings.passwordsCheckCompromised = $0 }),
+            // (2026-12-22, Sanskar's ask) Goes when Apple grants `com.apple.developer.web-browser.public-key-credential` (docs/roadmap.md).
+            SettingsRowSpec(label: "Passkeys", control: .none(identifier: "aere.settings.passkeys"), notes: [note("passkeysNote", Self.passkeysNote)]),
         ]),
         ("Addresses", [
             onOff("addressesToggle", "Offer to save and fill addresses", { Self.settings.offersAddresses }, { Self.settings.setOffersAddresses($0) }),

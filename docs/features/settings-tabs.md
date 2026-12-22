@@ -16,12 +16,13 @@ The Settings window (⌘,) since 2026-12-21: one window size, a sidebar with twe
 |---|---|---|
 | | About & Updates (`about`) | Version, Check for Updates, check and install updates automatically, offer to report problems, Report a Bug |
 | Browser | General (`general`) | Default browser, import, profiles, welcome tour, daily backup and backups, Handoff, Spotlight |
+| | Sync (`sync`) | Only in a copy of Aere that can sync: [sync](sync-design.md). The switch, what syncs, the person's Macs, deleting the copy in iCloud |
 | | Appearance (`appearance`) | Sidebar on the right, sidebar width, New Easel button, reduce motion, smoother scrolling |
 | | Tabs & Spaces (`tabs`) | Archive Today tabs after, put unused tabs to sleep, Reading List, Flight Paths |
 | | Search (`search`) | Search with, suggestions, Ask AI with, search keywords |
 | | Shortcuts (`shortcuts`) | Every shortcut |
 | Web | Privacy & Security (`privacy`) | Ads and trackers, filter lists, cookie banners, tracking in links, HTTPS, locking private windows |
-| | Passwords & Addresses (`passwords`) | Saved passwords, sites that never save, known data breaches, offer to save and fill addresses, saved addresses |
+| | Passwords & Addresses (`passwords`) | Saved passwords, sites that never save, known data breaches, a note that passkeys don't work yet (2026-12-22; it goes when Apple grants the entitlement, `docs/roadmap.md`), offer to save and fill addresses, saved addresses |
 | | Media & Downloads (`media`) | Floating video, auto-play, ask where to save |
 | | Websites & Extensions (`websites`) | Notification requests, always-translated languages, developer bar, all websites (its own page, `websiteList`), extensions, web apps |
 | Smart help | On-Device AI (`ai`) | The master switch and each feature |

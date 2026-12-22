@@ -131,6 +131,7 @@ extension AgentPaneController {
         // Set before it starts (its start runs after this turn of the main actor).
         chat.projectKey = record.key
         chat.projectThreadNumber = record.number
+        chat.pickedModel = record.pickedModel
         showSaved(record.entries, in: chat)
         if !record.entries.isEmpty {
             chat.summaryIfFresh = ProjectCoordinator.summary(of: record.entries, project: project.name, role: record.role)
@@ -323,7 +324,13 @@ extension AgentPaneController {
             openThread(thread)
         case .report(let thread, _, _), .ended(let thread, _, _, _):
             openThread(thread)
-        case .catchUp, .reportedBack:
+        case .away:
+            if action == AwaySummaryRow.moreAction {
+                browser?.showThreadsList()
+            } else if action.hasPrefix(AwaySummaryRow.threadAction) {
+                openThread(UUID(uuidString: String(action.dropFirst(AwaySummaryRow.threadAction.count))))
+            }
+        case .catchUp, .reportedBack, .answered:
             break
         case .projectServers:
             // (PR MCP servers & skills) The answer goes to the chat that asked, which then starts Claude Code.

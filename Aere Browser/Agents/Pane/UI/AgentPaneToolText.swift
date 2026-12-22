@@ -132,6 +132,8 @@ enum AgentPaneToolText {
            let summary = call.summary.map({ AgentAttentionCaption.singleLine($0, limit: 160) }), !summary.isEmpty {
             return described(summary)
         }
+        // (Project tools) "Used Discord: send message".
+        if let words = ProjectToolNames.words(for: call) { return Phrase(verb: verb("use"), rest: words) }
         let fullTitle = AgentAttentionCaption.singleLine(call.title, limit: 300)
         let title = placeholderTitles.contains(fullTitle.lowercased()) ? "" : fullTitle
         // The input is parsed only for the kinds that read it (it can be 4 KB of JSON).

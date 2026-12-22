@@ -318,12 +318,12 @@ extension AgentSafetyE2ETests {
 
     func testHardBlockedAddressesAndPagesNeverGetACard() async throws {
         let session = try startSafety()
-        for text in ["/checkout", "/payment", "/settings/security", "/oauth/authorize"] {
+        for text in ["/billing", "/payments", "/settings/security", "/oauth/authorize"] {
             await expectAgentError(.blocked) { _ = try await safety.authorizeNavigation(to: urlA(text), in: nil, session: session) }
         }
         await expectAgentError(.blocked) { _ = try await safety.authorizeNavigation(to: URL(string: "file:///etc/hosts")!, in: nil, session: session) }
         await expectAgentError(.blocked) { _ = try await safety.authorizeNavigation(to: URL(string: "data:text/html,hi")!, in: nil, session: session) }
-        await expectAgentError(.blocked) { _ = try await safety.authorizeNavigation(to: URL(string: "https://checkout.stripe.com/x")!, in: nil, session: session) }
+        await expectAgentError(.blocked) { _ = try await safety.authorizeNavigation(to: URL(string: "https://pay.google.com/checkout")!, in: nil, session: session) }
         let blank = try await safety.authorizeNavigation(to: URL(string: "about:blank")!, in: nil, session: session)
         XCTAssertEqual(blank, .notNeeded)
         XCTAssertEqual(safety.presenter.shownCount, 0)
@@ -331,7 +331,7 @@ extension AgentSafetyE2ETests {
         // A hard-blocked page already on screen (the user opened it): every tool refuses, grants or not.
         registerSafetyRoutes()
         preGrant(originA, .act, session: session)
-        let rig = try await makeRig(urlA("/checkout"), session: session)
+        let rig = try await makeRig(urlA("/billing"), session: session)
         for tool in [AgentTool.read, .click, .screenshot, .find] {
             await expectAgentError(.blocked, containing: "pay") { _ = try await safety.authorize(step(tool, ref: "b1"), on: rig.tab, session: session) }
         }

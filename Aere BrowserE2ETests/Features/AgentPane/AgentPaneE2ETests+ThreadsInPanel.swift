@@ -321,7 +321,8 @@ extension AgentPaneE2ETests {
         controller.focusSelectedContent()
         XCTAssertTrue(window.firstResponder === panes.view?.composer)
 
-        // The coordinator waits for an answer while the list fills the page.
+        // The coordinator waits for an answer while the list fills the page. (Words in its box: the question leaves it there.)
+        panes.view?.composer.string = "half a thought"
         XCTAssertTrue(coordinator.send("[question] which?", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 5) { coordinator.pendingPermission != nil && panes.view?.permissionCard != nil }
         XCTAssertNotNil(panes.view?.permissionCard)

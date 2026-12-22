@@ -43,7 +43,7 @@ harness runs; it only organizes chats.
   a project made before this change (no entry) shows Tabs, so an update never hides anyone's tabs. Outside a project
   ⌘J isn't taken: the key goes on to the page or the text field.
 - **Agents side**: the project section (threads, Lead, inbox) and no tab lists.
-- **Tabs side**: the person's own tabs. Tabs agents opened sit in one virtual **"Agent tabs"** folder ("3 tabs"), collapsed unless an agent tab is selected. Opening an own tab (new tab, ⌘1-9, next/previous, Command Bar
+- **Tabs side**: the person's own tabs. Tabs agents opened sit in one virtual **"Agent tabs"** folder ("3 tabs"), collapsed unless an agent tab is selected. (2026-12-22) Every tab an agent opened is listed once: in this folder, also when it uses the person's own sign-ins, or where the person put it (Pinned, Favorites, a folder of theirs). Opening an own tab (new tab, ⌘1-9, next/previous, Command Bar
   jump) flips to Tabs.
 - **A thread fills the window** on the Agents side (`ProjectDeskView`, `aere.project.desk`): the chat in the middle
   and a **"Pages it opened"** column on the right. This reuses chat-as-tab without saving that placement; leaving the Agents
