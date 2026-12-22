@@ -51,7 +51,16 @@ final class ArtifactListsUnitTests: AereUnitTestCase {
         XCTAssertEqual(ProjectThreadsRowView.chips(of: row), [])
         row.artifacts = 2
         XCTAssertEqual(ProjectThreadsRowView.chips(of: row), [.artifacts(2)])
-        XCTAssertEqual(ProjectThreadsRowView.Chip.artifacts(2).label, "2")
+        XCTAssertEqual(ProjectThreadsRowView.Chip.artifacts(2).label, "2 artifacts")
+        XCTAssertEqual(ProjectThreadsRowView.Chip.artifacts(1).label, "1 artifact")
+
+        // (Roomier project page) Pictures that show every artifact stand in for the count.
+        let bare = ProjectThreadsRowView.height(for: row, width: 420)
+        row.pictures = [.init(id: UUID(), title: "Plan"), .init(id: UUID(), title: "Map")]
+        XCTAssertEqual(ProjectThreadsRowView.chips(of: row), row.pictures.map { .picture($0) })
+        XCTAssertGreaterThan(ProjectThreadsRowView.height(for: row, width: 420), bare + 40, "the pictures have their room")
+        row.artifacts = 5
+        XCTAssertEqual(ProjectThreadsRowView.chips(of: row).first, .artifacts(5), "more than the pictures show: the count too")
     }
 
     func testOnlyAnAgentsChangesCountAsNewOrUpdated() {

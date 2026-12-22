@@ -3,7 +3,7 @@ import AereAgentKit
 import AppKit
 import XCTest
 
-/// (Agent experience PR A) A project's page: the 52 pt header and its path inside a thread, the right panel (Threads |
+/// (Agent experience PR A) A project's page: the 56 pt header and its path inside a thread, the right panel (Threads |
 /// Context, +, search, groups, its width and ⌥⌘P / ⌥⌘F), the New thread card, the Context tab, the empty page, a narrow
 /// window and an archived project. design.md "The project page", mockups 01–09 and 16.
 extension AgentPaneE2ETests {
@@ -59,9 +59,9 @@ extension AgentPaneE2ETests {
         let desk = controller.projectDesk
         let header = desk.header
 
-        // One 52 pt header: stamp, name ⌄ (the project menu). No second title row, and no ×: the sidebar and ⌘W leave. The
+        // One 56 pt header: stamp, name ⌄ (the project menu). No second title row, and no ×: the sidebar and ⌘W leave. The
         // panel button is in the panel's own band while it shows.
-        XCTAssertEqual(header.frame.height, 52)
+        XCTAssertEqual(header.frame.height, 56)
         XCTAssertEqual(header.nameButton.title, "Aere Docs")
         for id in ["aere.project.header.menu", "aere.threads.panel", "aere.threads.expand", "aere.threads.newThread"] {
             XCTAssertNotNil(driver.findView(identifier: id, in: window), id)
@@ -86,9 +86,9 @@ extension AgentPaneE2ETests {
         XCTAssertNil(add.row("aere.agentPane.add.folder"))
         pane.closeMenu()
 
-        // The panel: 440 pt, Threads | Context, +, search, and the empty line.
+        // The panel: 488 pt where the page has room for it (420 else), Threads | Context, +, search, and the empty line.
         let panel = desk.threadsPanel
-        XCTAssertEqual(panel.frame.width, 440, accuracy: 1)
+        XCTAssertEqual(panel.frame.width, desk.bounds.width >= ProjectDeskView.roomyWidth ? 488 : 420, accuracy: 1)
         XCTAssertTrue(panel.threadsTab.isSelected)
         XCTAssertEqual(panel.search.placeholderAttributedString?.string ?? panel.search.placeholderString, "Search threads and artifacts")
         XCTAssertEqual(panel.search.identifier?.rawValue, "aere.threads.search")
@@ -165,7 +165,7 @@ extension AgentPaneE2ETests {
         window.layoutIfNeeded()
         XCTAssertEqual(panel.shownRows.count, 1)
         XCTAssertEqual(panel.rows.first?.accessibilityIdentifier(), "aere.threads.row.0")
-        XCTAssertTrue([.working, .idle].contains(panel.shownRows.first?.group), "Working while it runs (the test agent answers at once)")
+        XCTAssertTrue([.working, .review, .idle].contains(panel.shownRows.first?.group), "Working while it runs (the test agent answers at once)")
         _ = rig
 
         // Search: every word, any field, a flat list with the match underlined; no match says so with Clear.
@@ -186,7 +186,7 @@ extension AgentPaneE2ETests {
         panel.setQuery("faq")
         XCTAssertTrue(panel.control(panel.search, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
         _ = await waitUntil(timeout: 2) { panel.showsThread }
-        XCTAssertTrue(panel.threadBar.titleLabel.stringValue.hasPrefix("t1 · "), panel.threadBar.titleLabel.stringValue)
+        XCTAssertEqual(panel.threadBar.titleLabel.stringValue, "Write the FAQ")
         XCTAssertTrue(controller.projectPageEscape())
         _ = await waitUntil(timeout: 2) { !panel.showsThread }
         XCTAssertFalse(panel.showsThread)
@@ -244,6 +244,9 @@ extension AgentPaneE2ETests {
         panel.apply(ProjectThreadsModel(rows: rows))
         window.layoutIfNeeded()
         XCTAssertLessThan(Date().timeIntervalSince(start), 2, "500 rows apply quickly (a generous bound: shared machine)")
+        XCTAssertEqual(panel.shownRows.count, 167 + ProjectThreadsPanel.shortCount, "a long quiet group is short at first")
+        panel.showAll(.idle)
+        window.layoutIfNeeded()
         XCTAssertEqual(panel.shownRows.count, 500)
         XCTAssertEqual(panel.headings[.working]?.accessibilityValue() as? String, "167")
         XCTAssertEqual(panel.headings[.idle]?.accessibilityValue() as? String, "333")

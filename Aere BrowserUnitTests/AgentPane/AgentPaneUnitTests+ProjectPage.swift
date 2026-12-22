@@ -174,6 +174,89 @@ extension AgentPaneUnitTests {
                        [157, 158], "\"PR 157\" without a # counts too")
     }
 
+    // MARK: The roomier threads panel (2026-12-22)
+
+    private func threadsPanel(_ rows: [ProjectThreadsModel.Row]) -> ProjectThreadsPanel {
+        let panel = ProjectThreadsPanel(frame: NSRect(x: 0, y: 0, width: ProjectThreadsPanel.snugWidth, height: 900))
+        panel.apply(ProjectThreadsModel(rows: rows))
+        panel.layoutSubtreeIfNeeded()
+        return panel
+    }
+
+    func testGroupsAreInTheOrderThePersonActsOnThem() {
+        XCTAssertEqual(ProjectThreadsModel.Group.allCases, [.needsYou, .review, .working, .idle, .resolved])
+        XCTAssertEqual(ProjectThreadsModel.Group.review.name, "Ready for review")
+        let panel = threadsPanel([row(1, "Old", group: .resolved), row(2, "Quiet", group: .idle), row(3, "Done", group: .review), row(4, "Busy")])
+        XCTAssertEqual(panel.shownRows.compactMap(\.threadID), ["t3", "t4", "t2"], "Resolved starts folded")
+        XCTAssertTrue(panel.isFolded(.resolved))
+    }
+
+    func testAThreadIsReadyForReviewWhileItIsNewOrItsPullRequestIsOpen() {
+        XCTAssertTrue(ProjectThreadsModel.waitsForReview(isUnread: true, pulls: []))
+        XCTAssertFalse(ProjectThreadsModel.waitsForReview(isUnread: false, pulls: []))
+        XCTAssertFalse(ProjectThreadsModel.waitsForReview(isUnread: false, pulls: [.init(number: 4, url: nil)]),
+                       "a number nothing is known about is not an open pull request")
+    }
+
+    func testResolvedOpensByItselfWhenItIsAllThereIs() {
+        let panel = threadsPanel([row(1, "One", group: .resolved), row(2, "Two", group: .resolved)])
+        XCTAssertEqual(panel.shownRows.count, 2, "never an empty sheet over a folded heading")
+        panel.toggle(.resolved)
+        XCTAssertEqual(panel.shownRows.count, 0, "the person folded it")
+        panel.apply(ProjectThreadsModel(rows: panel.model.rows))
+        XCTAssertEqual(panel.shownRows.count, 0, "and it stays folded")
+        panel.toggle(.resolved)
+        XCTAssertEqual(panel.shownRows.count, 2)
+    }
+
+    func testALongQuietGroupListsSixUntilShowMore() throws {
+        let short = ProjectThreadsPanel.shortCount
+        let quiet = (1...20).map { row($0, "Quiet \($0)", group: .idle, since: Date(timeIntervalSince1970: TimeInterval(1_000 - $0))) }
+        let busy = (21...30).map { row($0, "Busy \($0)") }
+        let panel = threadsPanel(quiet + busy)
+        XCTAssertEqual(panel.shownRows.filter { $0.group == .working }.count, 10, "what works now is always listed whole")
+        XCTAssertEqual(panel.shownRows.filter { $0.group == .idle }.count, short)
+        XCTAssertEqual(panel.items.last, .more(.idle, hidden: 20 - short))
+        XCTAssertEqual(panel.headings[.idle]?.accessibilityValue() as? String, "20", "the heading counts them all")
+        let more = try XCTUnwrap(panel.table.view(atColumn: 0, row: panel.items.count - 1, makeIfNecessary: true) as? ProjectThreadsMoreView)
+        XCTAssertTrue(more.accessibilityPerformPress())
+        XCTAssertEqual(panel.shownRows.count, 30)
+
+        XCTAssertEqual(threadsPanel(Array(quiet.prefix(short + 1))).shownRows.count, short + 1, "\"Show more\" never stands for one thread")
+    }
+
+    func testTheFilterNarrowsTheListAndItsMenuSaysWhichIsOn() throws {
+        var new = row(1, "New", group: .review)
+        new.isUnread = true
+        let shipped = row(2, "Shipped", agent: "Claude Code", prs: [12], group: .idle)
+        var drawn = row(3, "Drawn", group: .resolved)
+        drawn.artifacts = 2
+        let panel = threadsPanel([new, shipped, drawn])
+        func ids(_ filter: ProjectThreadsModel.Filter) -> [String] { panel.setFilter(filter); return panel.shownRows.compactMap(\.threadID) }
+        XCTAssertEqual(ids(.unread), ["t1"])
+        XCTAssertEqual(ids(.withPullRequest), ["t2"])
+        XCTAssertEqual(ids(.withArtifact), ["t3"], "a filter looks through Resolved too")
+        XCTAssertEqual(ids(.agent(.claude)), [], "none of them is Claude's kind here")
+        XCTAssertEqual(panel.items, [.noFiltered])
+        XCTAssertEqual(panel.filterMenu().items.filter { $0.state == .on }.count, 0, "an agent without threads isn't in the menu")
+        XCTAssertEqual(ids(.everything), ["t1", "t2"])
+        XCTAssertEqual(panel.filterMenu().items.filter { $0.state == .on }.map(\.title), ["Everything"])
+        // A search inside a filter finds only what both keep.
+        panel.setFilter(.withPullRequest)
+        panel.setQuery("new")
+        XCTAssertEqual(panel.shownRows.count, 0)
+        panel.setQuery("ship")
+        XCTAssertEqual(panel.shownRows.compactMap(\.threadID), ["t2"])
+    }
+
+    func testARowShowsItsNameAndItsIdOnlyWhenLookedFor() {
+        let thread = row(3, "Fix export")
+        XCTAssertEqual(ProjectThreadsRowView.shownTitle(of: thread, query: ""), "Fix export")
+        XCTAssertEqual(ProjectThreadsRowView.shownTitle(of: thread, query: "export"), "Fix export")
+        XCTAssertEqual(ProjectThreadsRowView.shownTitle(of: thread, query: "T3"), "t3 · Fix export")
+        XCTAssertEqual(thread.title, "t3 · Fix export", "VoiceOver, the tooltip and a drag keep it")
+    }
+
     func testTheOldCoordinatorModeSettingsAreRemovedOnce() throws {
         let suite = "aere.unit.migrationV32.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

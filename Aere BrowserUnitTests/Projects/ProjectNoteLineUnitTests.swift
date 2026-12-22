@@ -115,6 +115,100 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         XCTAssertTrue(transcript.noteRows[1].links[0].toolTip?.contains("A long report") ?? false)
     }
 
+    // MARK: On a project's page (2026-12-22, roomier project page)
+
+    private func page(_ entries: [AgentPaneEntry], width: CGFloat = 1_200, kind: AgentPaneStyle.Kind = .page) -> AgentPaneTranscriptView {
+        let transcript = AgentPaneTranscriptView(frame: NSRect(x: 0, y: 0, width: width, height: 900))
+        transcript.style = AgentPaneStyle(kind: kind, tint: .blue)
+        transcript.reload(entries)
+        transcript.layoutSubtreeIfNeeded()
+        return transcript
+    }
+    private func worked(_ steps: Int) -> AgentPaneEntry {
+        let tools = (0..<steps).map { AgentChatToolCall(id: "call\($0)", title: "Read file \($0)", kind: "read", status: .completed) }
+        return entry(.activity(AgentPaneActivity(tools: tools, isRunning: false)))
+    }
+
+    func testAPageSetsExchangesApartAndKeepsAnAnswersLineCloseToIt() {
+        let rows = page([person("Go"), worked(2), said("Good."), person("Next"), entry(.notice(text: "Stopped.", isProblem: false))]).rows
+        func gap(_ index: Int) -> CGFloat { rows[index].frame.minY - rows[index - 1].frame.maxY }
+        XCTAssertEqual(rows[0].frame.minY, 36)
+        XCTAssertEqual(gap(1), 36, "from the person's message to the answer")
+        XCTAssertEqual(gap(2), 8, "the answer's grey line is part of it")
+        XCTAssertEqual(gap(3), 36, "and to the next exchange")
+        XCTAssertEqual(gap(4), 8, "\"Stopped.\" stands under the message it stopped")
+        XCTAssertEqual((rows[4] as? AgentPaneNoticeRow)?.isUnderMessage, true)
+        let inPanel = page([person("Go"), said("Good.")], width: 440, kind: .panel).rows
+        XCTAssertEqual(inPanel[1].frame.minY - inPanel[0].frame.maxY, 30)
+    }
+
+    func testStepsNextToANoteOpenFromItsLine() throws {
+        let transcript = page([person("Go"), worked(2), reported("t1"), worked(1), said("Good.")])
+        let note = try XCTUnwrap(transcript.noteRows.first), rows = transcript.rows
+        XCTAssertEqual(note.steps.map(\.entry.id), [rows[1].entry.id, rows[3].entry.id])
+        XCTAssertFalse(note.stepsButton.isHidden)
+        XCTAssertEqual(note.stepsButton.accessibilityLabel(), "3 steps")
+        XCTAssertEqual(note.stepsButton.accessibilityIdentifier(), "aere.agentPane.activity.\(rows[1].entry.id)")
+        XCTAssertEqual(rows[1].frame.height, 0, "folded steps take no room")
+        XCTAssertEqual(rows[4].frame.minY - note.frame.maxY, 8, "one grey line over the answer")
+
+        note.stepsButton.performClick(nil)
+        transcript.layoutSubtreeIfNeeded()
+        XCTAssertEqual(note.stepsButton.accessibilityValue() as? String, "expanded")
+        XCTAssertGreaterThan(rows[1].frame.height, 20)
+        XCTAssertGreaterThanOrEqual(rows[1].frame.minY, note.frame.maxY, "they open under the line, also those from before it")
+        XCTAssertGreaterThanOrEqual(rows[3].frame.minY, rows[1].frame.maxY)
+        XCTAssertGreaterThan(rows[4].frame.minY, rows[3].frame.maxY)
+        note.stepsButton.performClick(nil)
+        XCTAssertEqual(rows[1].frame.height, 0)
+
+        // Without a note the steps keep a line of their own.
+        let alone = try XCTUnwrap(page([person("Go"), worked(2), said("Good.")]).rows[1] as? AgentPaneActivityRow)
+        XCTAssertFalse(alone.isPartOfNote)
+        XCTAssertEqual(alone.frame.height, AgentPaneActivityRow.headerHeight)
+    }
+
+    func testAnswersAreNoWiderThanReadsWell() {
+        let long = String(repeating: "word ", count: 400)
+        let rows = page([person("Go"), said(long)], width: 1_400).rows
+        XCTAssertGreaterThan(rows[1].frame.width, 1_000, "the row is the column")
+        XCTAssertLessThanOrEqual(rows[1].subviews.map(\.frame.width).max() ?? 0, 760)
+        XCTAssertEqual(AgentPaneStyle.compact.bodySize, 13.5, "beside a page the chat stays small")
+        XCTAssertEqual(AgentPaneStyle.compact.gap(from: .person, to: .answer), AgentPaneTranscriptView.rowGap)
+    }
+
+    func testAPageNamesThreadsWithoutTheirIds() {
+        func quiet(_ entries: [AgentPaneEntry]) -> [String] {
+            (ProjectNoteLine.lines(entries)[0]?.quietPieces ?? []).map { piece in
+                switch piece {
+                case .text(let words): words
+                case .thread(let thread, _): thread.plainName
+                }
+            }
+        }
+        XCTAssertEqual(quiet([started("t1"), started("t2")]), ["Started ", "Title t1", " and ", "Title t2"])
+        XCTAssertEqual(quiet([reported("t3")]), ["Title t3"], "the arrow says it came from there")
+        XCTAssertEqual(quiet([asked("t3", "Check the footer")]), ["Asked ", "Title t3", ": Check the footer"])
+        let row = page([reported("t3")]).noteRows.first
+        XCTAssertEqual(row?.accessibilityValue() as? String, "t3 · Title t3 reported back", "VoiceOver still has the whole line")
+    }
+
+    func testAChatThatMovesToThePageIsDrawnAnewInPlace() {
+        let transcript = AgentPaneTranscriptView(frame: NSRect(x: 0, y: 0, width: 900, height: 900))
+        transcript.reload([person("Go"), worked(1), reported("t1"), said("Good.")])
+        let rows = transcript.rows
+        XCTAssertEqual(rows[1].frame.height, AgentPaneActivityRow.headerHeight)
+        transcript.style = AgentPaneStyle(kind: .page, tint: nil)
+        transcript.layoutSubtreeIfNeeded()
+        XCTAssertTrue(zip(rows, transcript.rows).allSatisfy { $0 === $1 }, "the same rows")
+        XCTAssertEqual(rows[1].frame.height, 0)
+        transcript.style = .compact
+        transcript.layoutSubtreeIfNeeded()
+        XCTAssertEqual(rows[1].frame.height, AgentPaneActivityRow.headerHeight)
+        XCTAssertEqual(rows[2].frame.minY, rows[1].frame.maxY + AgentPaneTranscriptView.rowGap)
+        XCTAssertTrue(transcript.noteRows.first?.stepsButton.isHidden ?? false)
+    }
+
     func testAThreadSaysWhenItReported() {
         let date = Date(timeIntervalSince1970: 1_797_460_000)
         let lines = ProjectNoteLine.lines([steps(), card(.reportedBack(at: date)), said("Done.")])
