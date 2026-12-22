@@ -234,6 +234,9 @@ final class LearnPageView: FlippedDrawnView, NSTextFieldDelegate {
         detail?.frame = area
         layoutCards(width: area.width, side: side)
         drawPicturesInSight()
+        // What moved away from a still pointer hears of no exit.
+        cards.values.forEach { $0.checkPointer() }
+        groupButtons.forEach { $0.checkPointer() }
         needsDisplay = true
     }
 
@@ -283,6 +286,13 @@ final class LearnPageView: FlippedDrawnView, NSTextFieldDelegate {
     }
 }
 
+private extension NSView {
+    var isUnderPointer: Bool {
+        guard let window else { return false }
+        return visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+    }
+}
+
 // MARK: - The list at the left
 
 final class LearnGroupButton: ScribbleDrawnButton {
@@ -327,6 +337,9 @@ final class LearnGroupButton: ScribbleDrawnButton {
 
     override func mouseEntered(with event: NSEvent) { isHovering = true }
     override func mouseExited(with event: NSEvent) { isHovering = false }
+
+    /// The pointer may not be over it any more.
+    func checkPointer() { if isHovering, !isUnderPointer { isHovering = false } }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
@@ -394,7 +407,7 @@ final class LearnMoveCard: ScribbleDrawnButton {
     private var area: NSTrackingArea?
     private var isHovering = false { didSet { if isHovering != oldValue { wake() } } }
     /// The pointer or the keyboard is on it: it lifts a little and its picture moves.
-    private var isLifted: Bool { isHovering || showsKeyboardFocus }
+    var isLifted: Bool { isHovering || showsKeyboardFocus }
 
     init(_ move: AereMove) {
         self.move = move
@@ -447,8 +460,11 @@ final class LearnMoveCard: ScribbleDrawnButton {
         addTrackingArea(new)
         area = new
         // A card that scrolled away from the pointer hears of no exit.
-        if isHovering, let window, !visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) { isHovering = false }
+        checkPointer()
     }
+
+    /// The pointer may not be over it any more.
+    func checkPointer() { if isHovering, !isUnderPointer { isHovering = false } }
 
     override func mouseEntered(with event: NSEvent) { isHovering = true }
     override func mouseExited(with event: NSEvent) { isHovering = false }

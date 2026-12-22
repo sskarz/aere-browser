@@ -151,12 +151,14 @@ extension BrowserWindowController {
         return workspace.visibleTabItems(in: currentSpace).first { !shown.contains($0.id) && $0.section != .favorite }?.id
     }
 
-    /// A tab going from its row to the right half of the page; nothing while one really is dragged.
+    /// A tab going from its row to the far side of the page, where a drop splits it (its middle takes none); nothing while
+    /// one really is dragged.
     func splitGlide(of id: UUID?) -> CueGlide? {
         guard let id, rootView.sidebar.dragState == nil, currentSplitGroup == nil, let row = rootView.sidebar.row(for: id),
               let from = learnRect(row) else { return nil }
         let page = rootView.container.convert(rootView.container.cardRect, to: rootView)
-        return CueGlide(title: workspace.items[id]?.displayTitle ?? "", from: from, to: NSPoint(x: page.minX + page.width * 0.72, y: page.midY))
+        let to = NSPoint(x: page.minX + page.width * (rootView.isSidebarOnRight ? 0.14 : 0.86), y: page.midY)
+        return CueGlide(title: workspace.items[id]?.displayTitle ?? "", from: from, to: to)
     }
 
     // MARK: Show me
@@ -247,8 +249,9 @@ extension BrowserWindowController {
 
     // MARK: Where to find it later
 
-    /// "Learn Aere is always in Help", after the five moves.
+    /// "Learn Aere is always in Help", after the five moves; not to someone who is looking at it.
     func showLearnReminder() {
+        guard !isShowingLearn else { return }
         let toast = UndoToastView(identifier: "aere.learnReminder", label: "Learn Aere", undoIdentifier: "aere.learnReminder.open", seedName: "learnReminder")
         toast.undoTitle = "Open"
         toast.playsUndoFlourish = false

@@ -113,6 +113,41 @@ final class LearnE2ETests: AereE2ETestCase {
         XCTAssertFalse(browser.cueCards.isShowing)
     }
 
+    /// Its mark draws itself all the time it can be seen, and under Learn Aere it can't.
+    func testTheStartPageRestsUnderLearnAere() async throws {
+        let browser = try browser, window = try mainWindow(of: browser)
+        func ticking(_ view: NSView) -> Int {
+            (((view as? AereBrowserMarkView)?.hasDisplayLink ?? false) ? 1 : 0) + view.subviews.map(ticking).reduce(0, +)
+        }
+        let card = browser.rootView.container
+        window.layoutIfNeeded()
+        let drawn = await waitUntil { ticking(card) > 0 }
+        XCTAssertTrue(drawn, "The start page's mark is alive")
+        browser.showLearn()
+        let rests = await waitUntil { ticking(card) == 0 }
+        XCTAssertTrue(rests, "Nothing ticks under the page")
+        browser.leaveLearn(closing: true)
+        let back = await waitUntil { ticking(card) > 0 }
+        XCTAssertTrue(back, "The start page is back")
+    }
+
+    /// The cards move under a pointer that stays where it is: the one it was on comes down.
+    func testACardThatMovesAwayFromThePointerComesDown() async throws {
+        let browser = try browser, window = try mainWindow(of: browser)
+        browser.showLearn()
+        window.layoutIfNeeded()
+        let page = browser.learnPage
+        let card = try XCTUnwrap(driver.findView(identifier: "aere.learn.card.hide", in: window) as? LearnMoveCard)
+        let event = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,
+                                                         windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
+        card.mouseEntered(with: event)
+        XCTAssertTrue(card.isLifted)
+        driver.typeText("sidebar", into: page.searchField)
+        window.layoutIfNeeded()
+        XCTAssertFalse(card.isHidden)
+        XCTAssertFalse(card.isLifted)
+    }
+
     func testAPrivateWindowTellsNothingAndOpensLearnElsewhere() async throws {
         let browser = try browser, incognito = app.openIncognitoWindow()
         defer { incognito.window?.close() }
@@ -171,8 +206,14 @@ final class LearnE2ETests: AereE2ETestCase {
         await reached(.split)
 
         let flights = try XCTUnwrap(practice.workspace.items.values.first { PracticePage.page(at: $0.tab?.state.url ?? $0.url) == .flights })
-        XCTAssertNotNil(practice.splitGlide(of: flights.id), "The tab is shown gliding to the page")
+        let glide = try XCTUnwrap(practice.splitGlide(of: flights.id), "The tab is shown gliding to the page")
+        let drop = practice.rootView.container.splitDropTarget(atWindowPoint: practice.rootView.convert(glide.to, to: nil))
+        XCTAssertEqual(drop?.edge, .right, "Let go where it glides to, it splits the page")
+        let paper = layer.paperFrame
         XCTAssertTrue(practice.addToSplit(flights.id))
+        layer.follow()
+        XCTAssertTrue(layer.isCelebrating)
+        XCTAssertEqual(layer.paperFrame, paper, "The card stays put for its stamp, not off to the next tab")
         if walk.steps.contains(.sort) {
             await reached(.sort)
             XCTAssertNil(practice.currentSplitGroup)
@@ -268,5 +309,6 @@ final class LearnE2ETests: AereE2ETestCase {
         XCTAssertTrue(ended)
         XCTAssertEqual(PracticePage.profiles, [])
         XCTAssertNil(second.learn.walk)
+        XCTAssertNil(driver.findView(identifier: "aere.learnReminder", in: home), "They are looking at it already")
     }
 }

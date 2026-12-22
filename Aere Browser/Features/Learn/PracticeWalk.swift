@@ -36,7 +36,7 @@ final class PracticeWalk {
                                button: "Start Browsing", other: "See Them All")
             }
             let text = switch self {
-            case .split: "Drag this tab onto the page. Both stay open."
+            case .split: "Drag this tab to the side of the page. Both stay open."
             case .sort: "One press puts loose tabs into named folders. Undo is always there."
             case .shot: "Press these, then point at any part of the page and click."
             case .hide: "Tuck the sidebar away. Press again, or touch the edge, to get it back."

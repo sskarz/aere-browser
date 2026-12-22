@@ -586,6 +586,14 @@ final class CueCardLayer: NSView {
         let new = target()
         guard new != shownTarget else { return }
         shownTarget = new
+        guard new != nil, !isCelebrating else {
+            // Out of sight, or done: the card stays where it is, and its line lets go of what isn't there any more.
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            line.path = CueInk.path(target: nil, card: paperFrame)
+            CATransaction.commit()
+            return
+        }
         place()
     }
 

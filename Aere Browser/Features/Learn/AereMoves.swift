@@ -146,8 +146,8 @@ enum AereMove: String, CaseIterable {
             ("One bar searches, opens sites and finds the tabs you have open.",
              ["Press \(keys).", "Type a site, a search or an open tab.", "Press Return."])
         case .split:
-            ("Drag a tab onto the page and both stay open.",
-             ["Drag a tab from the sidebar onto the page.", "Drop it where you want it.", "Up to four pages fit at once."])
+            ("Drag a tab to the side of the page and both stay open.",
+             ["Drag a tab from the sidebar to one side of the page.", "Drop it where you want it.", "Up to four pages fit at once."])
         case .capture:
             ("Point at something on the page and click. It snaps to the edges.",
              ["Press \(keys).", "Point at a part of the page and click.", "Save it, or put it in a Sketchbook."])
