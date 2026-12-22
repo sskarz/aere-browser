@@ -19,7 +19,7 @@ Each carries a short "Modified by Aere Browser" comment at its top.
 | File | Why |
 | --- | --- |
 | `harness/scheduler.py` | All `kind: aere` contenders share one lane group capped at one lane, as Aside's already did (`SINGLE_LANE_KINDS`): one bench copy of Aere runs at a time, because every copy keeps its data and agent socket in one folder per bundle id. |
-| `harness/runner.py` | Plans can name `kind: aere` contenders: dispatch to `aere_side.run`, a preflight that stops a plan (or notes it in `--dry-run`) when the bench Aere is missing or can't run unattended, their overrides (`aere_overrides`, the app from the contender's `app` or the plan's `aere_app`), rate-limit detection for the `aere` side, its scratch folder in the cleanup roots, and quitting its instance when a plan ends. |
+| `harness/runner.py` | Plans can name `kind: aere` contenders: dispatch to `aere_side.run`, a preflight that stops a plan (or notes it in `--dry-run`) when the bench Aere is missing or can't run unattended, their overrides (`aere_overrides`, the app from the contender's `app` or the plan's `aere_app`), rate-limit detection for the `aere` side, its scratch folder in the cleanup roots, and quitting its instance when a plan ends. Aside runs start our `tools/agent-bench/aside_driver.py`; a `.py` driver is started with Python instead of node. |
 | `harness/bench.py` | `run --side aere` for one run, and `stop` also quits the bench Aere. |
 
 ## Files we added

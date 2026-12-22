@@ -181,17 +181,12 @@ give each instance its own folder and socket, but it also switches the app into 
    copy. Aere asks the person for every agent download (no scope) and only lets an agent upload from folders the person
    granted in the UI for that session. Unattended, the task fails at that step; results report `workspace` as **blocked by design** (decided 2026-12-18). Downloads and uploads
    keep asking the person; no switch lifts that.
-4. **Aside driver.** Ardia's runner drives Aside through `aside_run.mjs`, which is not public. We need our own driver
-   that keeps the same contract so `runner.run_aside` / `normalize_aside` work unchanged:
-   `node <driver> <run_id> --task <id> --registry <resolved tasks.json> --out <dir> --model <name> --visibility covered
-   [--effort <level>]` writes `<dir>/aside-<run_id>.json` with `status` (`ok` / `timeout` / `error` /
-   `memory_contaminated`), `started_at`, `sent_at`, `duration_s`, `final_message`, `steps`, `tokens.totalTokens` (+ the
-   rest), `model_used`, `effort_used`, `check` (the task's `/api/check` after the run), `time_to_correct_s`; and
-   `node <driver> --restore-memory` puts Aside's agent memory back after a plan. What it has to do: start the installed,
-   signed-in Aside with `start_url` as the only tab, open its agent, pick the model and effort, send the prompt, wait for
-   the agent to finish or the deadline, record timings and the token count Aside reports, then read the checker. It
-   depends on Aside's UI (accessibility tree or a debugging port), so it isn't small: not written yet. Until then leave
-   `aside-opus` out of the plans you run.
+4. **Aside driver: written, not yet run against Aside.** `aside_driver.py` (no node needed) sends the task through Aside's
+   own command line, `aside exec --json`, on the owner's signed-in Aside. Aside then uses its default model, so this
+   compares whole products, not browsers on one model. The command line reports no steps or tokens; both stay blank. A
+   confirmation request is never answered: the run becomes a harness error and later runs stop. Aside's memory is not
+   isolated between tasks. Run `smoke-aside` before `small-aside`. Offline tests: `python3 test_aside_driver.py`.
+   `small-aere`, `small-ardia` and `small-aside` are `round-small` one contender at a time, to run in that order.
 5. **The person's tab vs the agent's tab.** Ardia's agent drives the prepared `start_url` tab itself. An Aere agent never
    drives the person's tabs: it can read the front tab's address with the `browser` tool and opens its own tab in the
    hidden Agent profile. So the prompt's "open in this tab" costs an Aere agent one extra call, and its first visit to

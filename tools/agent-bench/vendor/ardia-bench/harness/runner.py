@@ -1,6 +1,7 @@
 # Modified by Aere Browser (tools/agent-bench, 2026-12-18): runs `kind: aere` contenders through aere_side.py
 # (dispatch, overrides, a preflight before a plan starts, rate-limit detection, scratch cleanup, stopping its
-# instance). See ../ATTRIBUTION.md.
+# instance). 2026-12-22: Aside runs start tools/agent-bench/aside_driver.py, and a .py driver needs no node.
+# See ../ATTRIBUTION.md.
 import datetime
 import json
 import os
@@ -9,6 +10,7 @@ import shutil
 import socket
 import statistics
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -31,7 +33,8 @@ from procs import kill_agents, read_json, sh, write_json
 from scheduler import LANE_PORT_STRIDE, Scheduler
 
 
-ASIDE_DRIVER_CANDIDATES = (Path.home() / "ardia-scratch/bench-others/aside-driver/aside_run.mjs",
+ASIDE_DRIVER_CANDIDATES = (Path(__file__).resolve().parents[3] / "aside_driver.py",
+                           Path.home() / "ardia-scratch/bench-others/aside-driver/aside_run.mjs",
                            Path.home() / "ardia-scratch/aside-bench/bin/aside_run.mjs")
 ASIDE_GRACE_S = 180
 HOST = socket.gethostname().split(".")[0]
@@ -105,6 +108,10 @@ def aside_driver():
     return found
 
 
+def aside_command(driver):
+    return [sys.executable, "-I", str(driver)] if driver.suffix == ".py" else [opencode_side.node_bin(), str(driver)]
+
+
 def route_keys(plan, contender):
     return {k: contender.get(k, plan.get(k)) for k in ardia_side.CLAUDE_ROUTE_KEYS}
 
@@ -114,7 +121,7 @@ def run_aside(item, results_dir, on_start=None):
     servers.start(task)
     raw_dir = Path(results_dir) / "aside-raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
-    cmd = [opencode_side.node_bin(), str(aside_driver()), item["run_id"], "--task", item["task"],
+    cmd = [*aside_command(aside_driver()), item["run_id"], "--task", item["task"],
            "--registry", str(registry.write_resolved(raw_dir / f"{item['run_id']}.registry.json")),
            "--out", str(raw_dir), "--model", c.get("model", "GPT-6 Astra"),
            "--visibility", c.get("visibility", "covered")]
@@ -137,7 +144,7 @@ def run_aside(item, results_dir, on_start=None):
 
 def restore_aside_memory():
     try:
-        r = subprocess.run([opencode_side.node_bin(), str(aside_driver()), "--restore-memory"], capture_output=True, text=True, timeout=180)
+        r = subprocess.run([*aside_command(aside_driver()), "--restore-memory"], capture_output=True, text=True, timeout=180)
         ardia_side.log(f"aside --restore-memory exited {r.returncode}")
     except Exception as e:
         ardia_side.log(f"aside --restore-memory failed: {e}")
