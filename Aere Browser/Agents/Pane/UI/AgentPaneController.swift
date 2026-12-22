@@ -2476,7 +2476,10 @@ final class AgentPaneController {
             items.append(AgentPaneMenuItem(kind: .choice, id: id, title: choice.name, detail: choice.description,
                                            isOn: choice.value == option.currentValue, isEnabled: chat?.changingOption == nil))
         }
-        items.append(.note("Your pick is kept for \(chat?.choice.displayName ?? "this agent")'s next chats."))
+        // (Project models) In a project the pick is the project's coordinator's, or this one thread's.
+        items.append(.note(chat?.projectSpaceID == nil ? "Your pick is kept for \(chat?.choice.displayName ?? "this agent")'s next chats."
+                           : chat?.isCoordinator == true ? "Your pick is kept for this project's coordinator (Context ▸ Models)."
+                           : "Only for this thread. The project's threads: Context ▸ Models."))
         return items
     }
 
@@ -2788,6 +2791,7 @@ final class AgentPaneController {
             return
         }
         endSetAside(failed)
+        next.pickedModel = failed.pickedModel
         next.carryPicks(picks)
         if let files { next.attachments.adopt(files) }
         if !words.isEmpty || !next.attachments.pending.isEmpty {

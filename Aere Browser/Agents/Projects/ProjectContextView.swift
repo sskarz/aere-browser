@@ -10,6 +10,7 @@
 //      Finder, the own-copy choice and Remove from Project; a missing folder says "Can't find this folder" and offers
 //      Locate…). No folders: "No folders. Threads work in a scratch folder of their own." and "+ Add a folder". A folder
 //      dropped anywhere on the tab is added.
+//    - Models (`aere.context.models`, 2026-12-22): the coordinator's model and the threads' (`ProjectModelsView`).
 //    - Allowed without asking (`aere.context.allowed`): the rules made with "Always allow in this project", each with ×
 //      to take it back at once, with Undo (the logic is PR 97's `ProjectCoordinator`; only its home moved here from a menu item).
 //    - Memory (`aere.context.memory`, project memory part 2, 2026-12-17): the project's shared memory, the index first,
@@ -29,6 +30,8 @@ final class ProjectContextView: FlippedDrawnView {
         var folders: [AereProject.Folder] = []
         /// Folders that aren't there (paths).
         var missing: Set<String> = []
+        /// (Project models) The coordinator's and the threads' models (none: no agent known yet).
+        var models: [ProjectModelsView.Row] = []
         /// The "without asking" rules: (rule key, its words).
         var allowed: [Allowed] = []
         var about = ""
@@ -102,6 +105,7 @@ final class ProjectContextView: FlippedDrawnView {
     private(set) var folderRows: [ProjectFolderRowView] = []
     private let noFolders = ScribbleLabels.body("No folders. Threads work in a scratch folder of their own.", size: 12.5)
     let addFirstFolderButton = ProjectTextLinkButton(title: "+ Add a folder", identifier: "aere.context.addFirstFolder")
+    let modelsSection = ProjectModelsView(frame: .zero)
     private let allowedSection = FlippedView()
     private let allowedHeading = ProjectContextView.heading("Allowed without asking")
     private(set) var allowedRows: [ProjectAllowedRowView] = []
@@ -175,7 +179,7 @@ final class ProjectContextView: FlippedDrawnView {
         [aboutHeading, aboutLabel, coordinatorLabel].forEach(aboutSection.addSubview)
         [memoryHeading, newNoteButton, noMemory, tidyLabel, tidyNowButton, undoTidyButton, allowTidyButton, earlierSetsButton,
          tidyOffButton, forgetMemoryButton].forEach(memorySection.addSubview)
-        [foldersSection, allowedSection, memorySection, aboutSection].forEach(document.addSubview)
+        [foldersSection, modelsSection, allowedSection, memorySection, aboutSection].forEach(document.addSubview)
         registerForDraggedTypes([.fileURL])
     }
 
@@ -194,6 +198,8 @@ final class ProjectContextView: FlippedDrawnView {
             showRows(model)
             return folderRows + allowedRows + memoryRows
         }
+        modelsSection.apply(model.models, isReadOnly: model.isArchived)
+        modelsSection.isHidden = model.models.isEmpty
         noFolders.isHidden = !model.folders.isEmpty
         addFirstFolderButton.isHidden = !model.folders.isEmpty
         addFolderButton.isHidden = model.folders.isEmpty
@@ -344,6 +350,12 @@ final class ProjectContextView: FlippedDrawnView {
         }
         foldersSection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
         y += sy + 22
+
+        // Models.
+        if !model.models.isEmpty {
+            modelsSection.frame = NSRect(x: pad, y: y, width: inner, height: modelsSection.preferredHeight)
+            y += modelsSection.preferredHeight + 22
+        }
 
         // Allowed without asking.
         sy = 0

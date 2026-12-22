@@ -131,6 +131,7 @@ extension AgentPaneController {
         // Set before it starts (its start runs after this turn of the main actor).
         chat.projectKey = record.key
         chat.projectThreadNumber = record.number
+        chat.pickedModel = record.pickedModel
         showSaved(record.entries, in: chat)
         if !record.entries.isEmpty {
             chat.summaryIfFresh = ProjectCoordinator.summary(of: record.entries, project: project.name, role: record.role)
