@@ -158,7 +158,7 @@ extension AgentSafety {
         if isCheckout {
             authorization = try await ensure(origin: pageOrigin!, needed: needed, tab: tab, session: session, tool: step.tool, lentTab: lent,
                                              checkout: .onPage)
-        } else if let covered, covered.origin == pageOrigin, covered.level.covers(needed) {
+        } else if let covered, covered.origin == pageOrigin, covered.level?.covers(needed) == true {
             authorization = covered
         } else {
             authorization = try await ensure(origin: pageOrigin!, needed: needed, tab: tab, session: session, tool: step.tool, lentTab: lent)
