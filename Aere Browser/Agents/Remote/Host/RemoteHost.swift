@@ -11,7 +11,8 @@
 //
 
 import AereAgentKit
-import Foundation
+import AppKit
+import Darwin
 
 /// A device the person allowed. `id`: its public key.
 nonisolated struct RemoteAllowedDevice: Codable, Equatable, Identifiable, Sendable {
@@ -19,6 +20,8 @@ nonisolated struct RemoteAllowedDevice: Codable, Equatable, Identifiable, Sendab
     var name: String
     var allowedAt: Date
     var lastSeen: Date?
+    /// `RemoteIdentity.voucher(for:)`. Without a right one the device is asked about again.
+    var voucher: String?
 }
 
 @MainActor
@@ -50,6 +53,11 @@ final class RemoteHost {
     private var quietUntil = Date.distantPast
     /// Presses done, by device: one sent again after the connection dropped is done once.
     var presses: [String: RemotePresses] = [:]
+    /// One request at a time for each device, in the order they came, also when it connects again meanwhile: a press sent
+    /// again waits for the first to be done.
+    var work: [String: Task<Void, Never>] = [:]
+    /// Devices that came in with a setup link: each may still say its lasting key after the link ran out.
+    var mayRegister: Set<String> = []
     private var observers: [NSObjectProtocol] = []
 
     private init() {}
@@ -86,6 +94,7 @@ final class RemoteHost {
     func remove(_ device: String) {
         for connection in connections where connection.device == device { connection.end(.removed) }
         presses[device] = nil
+        mayRegister.remove(device)
         setDevices(devices.filter { $0.id != device })
         RemoteSetupHost.shared.forget(device: device)
     }
@@ -119,13 +128,15 @@ final class RemoteHost {
                                              agentPIDs: ProjectSpaces.allChats.map(\.agentProcessIdentifier)) != nil
     }
 
-    /// `aere devices allow` is for a person at a terminal who logged in over SSH, as the one who set this up can. Not for a
-    /// chat's agent, nor for a program on this Mac: the card on its screen is the only way for those.
+    /// `aere devices allow` is for a person at a terminal who logged in over SSH from another machine, as the one who set this
+    /// up can. Not for a chat's agent, nor for a program on this Mac, which could log in to it with `ssh localhost`: the card
+    /// on its screen is the only way for those. A login whose other end can't be read doesn't count either.
     static func mayAnswerInTerminal(_ caller: AgentBridgeCaller?) -> Bool {
         guard let caller, !isUnderAChat(caller) else { return false }
-        return AgentSessionCallers.chain(from: caller.parentPID).contains { pid in
+        let logins = AgentSessionCallers.chain(from: caller.parentPID).filter { pid in
             ["sshd", "sshd-session"].contains(AgentBridgeCaller.executableName(pid) ?? "")
         }
+        return RemoteLoginOrigin.isElsewhere(logins.flatMap(RemoteLoginOrigin.connections))
     }
 
     func closed(_ connection: RemoteHostConnection) {
@@ -142,9 +153,10 @@ final class RemoteHost {
     func proved(_ connection: RemoteHostConnection, device: String, name: String, code: String) {
         guard isSharing else { return connection.refuse(.sharingOff) }
         var list = devices
-        if let index = list.firstIndex(where: { $0.id == device }) {
+        if let index = list.firstIndex(where: { $0.id == device }), connection.identity?.vouched(for: device, list[index].voucher) == true {
             list[index].lastSeen = Date()
             list[index].name = name
+            if RemoteSetupHost.shared.hasOpenLink { mayRegister.insert(device) }
             connection.welcome(device)
             return setDevices(list)
         }
@@ -177,7 +189,9 @@ final class RemoteHost {
         }
         refusals = 0
         var list = devices.filter { $0.id != asking.device }
-        list.append(RemoteAllowedDevice(id: asking.device, name: asking.name, allowedAt: Date(), lastSeen: Date()))
+        list.append(RemoteAllowedDevice(id: asking.device, name: asking.name, allowedAt: Date(), lastSeen: Date(),
+                                        voucher: asking.connection.identity?.voucher(for: asking.device)))
+        if asking.usedSetupLink { mayRegister.insert(asking.device) }
         asking.connection.welcome(asking.device)
         setDevices(list)
         return nil
@@ -194,12 +208,27 @@ final class RemoteHost {
 
     // MARK: The card
 
+    /// A window opened or closed: the question shows in one of those that are left.
+    func windowsChanged() {
+        guard asking != nil else { return }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                if let card = self.shownCard, !AereAppController.shared.browserControllers.contains(where: { Self.canShow($0) && $0.window === card.window }) {
+                    card.onAnswer = nil
+                    card.removeFromSuperview()
+                    self.shownCard = nil
+                }
+                self.showCard()
+            }
+        }
+    }
+
     private func showCard() {
         guard let asking, shownCard == nil else { return }
         let app = AereAppController.shared
         // Without a window the question waits in Settings and for `aere devices allow`; a window isn't opened for it.
-        let browser = [app.currentBrowser].compactMap { $0 }.first { !$0.isIncognito && $0.window != nil }
-            ?? app.browserControllers.first { !$0.isIncognito && $0.window != nil }
+        let browser = [app.currentBrowser].compactMap { $0 }.first { Self.canShow($0) }
+            ?? app.browserControllers.first { Self.canShow($0) }
         guard let browser else { return }
         let card = RemoteAllowCardView(name: asking.name, code: asking.code)
         card.onAnswer = { [weak self] allow in self?.answer(allow: allow, code: asking.code) }
@@ -208,6 +237,10 @@ final class RemoteHost {
         card.needsLayout = true
         card.layoutSubtreeIfNeeded()
         shownCard = card
+    }
+
+    private static func canShow(_ browser: BrowserWindowController) -> Bool {
+        !browser.isIncognito && !browser.isClosingWindow && browser.window != nil
     }
 
     // MARK: Changes of this Mac's chats and projects
@@ -276,6 +309,8 @@ final class RemoteHost {
         for connection in connections { connection.end(.quitting) }
         connections = []
         presses = [:]
+        work = [:]
+        mayRegister = []
         refusals = 0
         quietUntil = .distantPast
         observers.forEach(NotificationCenter.default.removeObserver)

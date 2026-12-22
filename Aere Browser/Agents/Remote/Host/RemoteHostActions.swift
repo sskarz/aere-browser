@@ -9,7 +9,7 @@
 //
 
 import AereAgentKit
-import Foundation
+import AppKit
 
 @MainActor
 enum RemoteHostActions {

@@ -29,6 +29,7 @@ extension BrowserWindowController {
 
     func installRemoteProjects() {
         guard !isIncognito else { return }
+        RemoteHost.shared.windowsChanged()
         let section = rootView.sidebar.projectSection
         section.onOpenRemoteProject = { [weak self] machine, project in self?.openRemoteProject(project, on: machine) }
         section.onMachine = { [weak self] machine in self?.machinePressed(machine) }
@@ -94,6 +95,7 @@ extension BrowserWindowController {
 
     /// The window is closing.
     func endRemoteProjects() {
+        RemoteHost.shared.windowsChanged()
         remote.observer.map(NotificationCenter.default.removeObserver)
         remote.observer = nil
         remote.open = nil

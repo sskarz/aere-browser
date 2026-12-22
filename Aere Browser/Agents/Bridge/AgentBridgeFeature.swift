@@ -12,6 +12,7 @@
 //  cards.
 //
 
+import AereAgentKit
 import Foundation
 import OSLog
 

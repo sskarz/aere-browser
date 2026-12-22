@@ -23,13 +23,13 @@ final class RemoteHostConnection {
     private let sendLine: (Data) -> Void
     private let close: () -> Void
     private var handshake: RemoteHostHandshake?
+    /// This Mac's key, once it was read from the Keychain.
+    private(set) var identity: RemoteIdentity?
     private var early: [Data] = []
     private var isWaiting = false
     private var isEnded = false
     private var number = 0
     private var lastProjects: RemoteProjects?
-    /// One request at a time, in the order they came.
-    private var work: Task<Void, Never>?
 
     init(host: RemoteHost, send: @escaping (Data) -> Void, close: @escaping () -> Void) {
         self.host = host
@@ -39,6 +39,7 @@ final class RemoteHostConnection {
             let identity = await RemoteMac.identity()
             guard let self, !self.isEnded else { return }
             guard let identity else { return self.refuse(.tryLater) }
+            self.identity = identity
             self.handshake = RemoteHostHandshake(identity: identity, name: RemoteMac.name)
             let lines = self.early
             self.early = []
@@ -83,14 +84,18 @@ final class RemoteHostConnection {
             watched[key] = .some(chat)
             send(chat.map { .chat($0) } ?? .gone(chat: key))
         case .unwatch(let key): watched[key] = nil
-        case .send, .stop, .answer, .card, .move, .register:
+        case .stop:
+            // Not behind a message that is still waking an agent.
+            guard let id = request.pressID, let device else { return }
+            Task { @MainActor [weak self] in self?.send(.done(id: id, problem: await RemoteHostActions.perform(request, device: device))) }
+        case .send, .answer, .card, .move, .register:
             guard let id = request.pressID, id.count <= 100, let device, let host else { return }
             // Outer nil: not done yet.
             if let done = host.presses[device]?.answer(to: id) { return send(.done(id: id, problem: done)) }
-            let earlier = work
-            work = Task { @MainActor [weak self] in
+            let earlier = host.work[device]
+            host.work[device] = Task { @MainActor [weak self] in
                 await earlier?.value
-                guard let host = self?.host, host.isStillAllowed(device) else { return }
+                guard host.isStillAllowed(device) else { return }
                 // Sent twice while the first was still on its way.
                 if let done = host.presses[device]?.answer(to: id) { self?.send(.done(id: id, problem: done)); return }
                 let problem = await RemoteHostActions.perform(request, device: device)

@@ -8,6 +8,7 @@
 //
 
 import AppKit
+import SwiftUI
 
 final class RemoteAllowCardView: ScribbleDrawnView {
     static let cardWidth: CGFloat = 420

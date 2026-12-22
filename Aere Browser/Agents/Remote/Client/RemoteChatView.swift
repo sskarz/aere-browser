@@ -194,7 +194,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         composerCard.isTurnRunning = isRunning
         composerCard.offersSendWhileRunning = isRunning && !composerCard.textView.string.isEmpty
         emptyLabel.isHidden = place == nil || shown != nil || !sending.isEmpty
-        emptyLabel.stringValue = isGone ? closed ?? "" : place?.chat == nil ? "Write the first message. This project\u{2019}s coordinator starts on \(name) and works there."
+        emptyLabel.stringValue = isGone ? closed ?? "" : place?.chat == nil && isOn ? "Write the first message. This project\u{2019}s coordinator starts on \(name) and works there."
             : isOn ? "Loading\u{2026}" : "\(name) isn\u{2019}t reachable, so this chat can\u{2019}t be shown."
         let waiting = (state?.waiting ?? []).map { "Waits: \($0)" } + sending.map { "Sending: \($0.text)" }
         waitingLabel.stringValue = waiting.map { AgentAttentionCaption.singleLine($0, limit: 200) }.joined(separator: "\n")

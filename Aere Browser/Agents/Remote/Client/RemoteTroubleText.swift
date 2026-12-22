@@ -29,16 +29,18 @@ struct RemoteTroubleText: Equatable {
     var detail: String
     var help: Help
 
-    /// `usesOwnKey`: that Mac was set up with a link, so the person has no SSH of their own to look at.
-    init(_ trouble: RemoteTrouble, name: String, usesOwnKey: Bool) {
+    /// `usesOwnKey`: that Mac was set up with a link, so the person has no SSH of their own to look at. `isInGuide`: a first
+    /// connection isn't tried again by itself.
+    init(_ trouble: RemoteTrouble, name: String, usesOwnKey: Bool, isInGuide: Bool = false) {
         help = .tryAgain
+        let goesOn = isInGuide ? "" : " Aere keeps trying."
         switch trouble {
         case .unreachable, .lost:
             title = "\(name) isn\u{2019}t reachable"
-            detail = "It may be asleep, off, or on another network. Aere keeps trying."
+            detail = "It may be asleep, off, or on another network." + goesOn
         case .unknownName:
             title = "No Mac answers to that name"
-            detail = usesOwnKey ? "It may be asleep, or on another network. Aere keeps trying." : "Check how it is written. It is what you would type after \u{201C}ssh\u{201D} in Terminal."
+            detail = usesOwnKey ? "It may be asleep, or on another network." + goesOn : "Check how it is written. It is what you would type after \u{201C}ssh\u{201D} in Terminal."
         case .remoteLoginOff:
             title = "Remote Login is off on \(name)"
             detail = "Turn it on there: System Settings, General, Sharing, Remote Login."

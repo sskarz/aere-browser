@@ -238,6 +238,8 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
         letLinkGo()
         homeOnly = nil
         isAdded = false
+        sentKey = nil
+        spareKey = nil
         let link = RemoteMachineLink(machine: machine)
         link.setupKey = setupKey
         self.link = link
@@ -251,6 +253,12 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
         switch link.state {
         case .off: break
         case .connecting, .waiting: if page == .connect { showConnect() } else { open(.connect) }
+        case .trouble(.keyRefused) where spareKey != nil:
+            // That Mac never got the lasting key: the link's own still works.
+            link.setupKey = spareKey
+            sentKey = nil
+            spareKey = nil
+            DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { if self?.link === link { link.connect() } } }
         case .trouble(let trouble): open(.trouble(trouble))
         case .on: Task { await self.keep(link) }
         }
@@ -275,19 +283,27 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
     }
 
     private var isKeeping = false
+    /// The lasting key that was sent, until that Mac said it has it; and the link's key meanwhile.
+    private var sentKey: RemoteSSHKey?
+    private var spareKey: RemoteSSHKey?
 
     /// It let this Mac in: with a setup link it now learns this Mac's lasting key; then it is in the list.
     private func keep(_ link: RemoteMachineLink) async {
         guard !isKeeping, !isAdded else { return }
         isKeeping = true
         defer { isKeeping = false }
-        if link.setupKey != nil {
+        if let sentKey, link.setupKey?.publicLine == sentKey.publicLine {
+            // It got in with the lasting key: that Mac had written it down before the connection dropped.
+            unregisteredKey = nil
+            link.setupKey = nil
+        } else if link.setupKey != nil {
             let key = RemoteSSHKey()
             unregisteredKey = link.id
             guard await RemoteMac.keys.save(key.secret, as: RemoteKeyName.ssh(link.id)) else {
                 return give(up: link, .other("Aere couldn\u{2019}t write to your keychain. Unlock it and try again."))
             }
             guard self.link === link, link.isOn else { return }
+            sentKey = key
             let problem: String? = await withCheckedContinuation { continuation in
                 link.press({ .register(id: $0, key: key.publicLine) }, done: { continuation.resume(returning: $0) })
             }
@@ -329,7 +345,7 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
                              buttons: [button("Ask Again", "again", #selector(againPressed))])
         }
         let usesLink = link?.machine.ownKey != nil || way != .ssh
-        let words = RemoteTroubleText(trouble, name: name, usesOwnKey: usesLink)
+        let words = RemoteTroubleText(trouble, name: name, usesOwnKey: usesLink, isInGuide: true)
         var buttons = [button("Start Over", "other", #selector(startOverPressed), primary: false)]
         switch words.help {
         case .open: buttons.append(button(words.help.title, "page", #selector(pagePressed)))
@@ -341,6 +357,11 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
 
     @objc private func againPressed() {
         guard let link else { return open(.ask) }
+        // The connection dropped after that Mac was told the lasting key: it may have thrown the link's away already.
+        if let sentKey, spareKey == nil, link.setupKey?.publicLine != sentKey.publicLine {
+            spareKey = link.setupKey
+            link.setupKey = sentKey
+        }
         open(.connect)
         link.connect()
     }

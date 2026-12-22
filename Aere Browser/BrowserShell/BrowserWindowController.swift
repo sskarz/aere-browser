@@ -1041,7 +1041,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (Ink Nudge) A back / forward swipe in progress ends without going anywhere.
         if historySwipe.abort() { return true }
         // (M18 Phase 5) A running Agent-pane turn stops when the pane has the focus or asks a permission question.
-        if hasAgentPaneController, agentPaneController.escapePressed() { return true }
+        // (2026-12-22) Not one that is out of sight behind another Mac's project.
+        if hasAgentPaneController, !isShowingRemoteProject, agentPaneController.escapePressed() { return true }
         // (M16d) A link preview card closes first.
         if linkPreviews.dismissOnEscape() { return true }
         if askCopyCardTakesEscape, dismissAskCopyCard() { return true }

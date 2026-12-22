@@ -6,16 +6,17 @@
 //  in; this decides which devices may use Aere's agents there, one by one, so that one can be removed without touching the
 //  person's SSH keys, and so that a program on the host that connects by itself still needs the person's Allow.
 //
-//    device → host   hello       its public key, its name, random bytes
+//    device → host   hello       its public key, its name, a hash of its random bytes
 //    host → device   challenge   the host's public key, its name, random bytes, signed
-//    device → host   prove       the same, signed by the device
+//    device → host   prove       the same, signed by the device, and now the random bytes themselves
 //    host → device   welcome     a device it allowed before
 //                    waiting     a new one: both Macs show the same six digits until the person answers there
 //                    refused     with the reason
 //
 //  Both signatures and the six digits are made from everything said before them (`digest`), so a message changed on the way
-//  gives other digits. The host picks its random bytes after it has the device's, so a device can't try keys until the
-//  digits match someone else's; and the host asks about one device at a time.
+//  gives other digits. Each side fixes its random bytes before it knows the other's: the device by the hash, the host by
+//  answering it. So someone in between, who meets each Mac separately, can't try bytes until both show the same digits: they
+//  have one chance in a million each time the person is asked, and the host asks about one device at a time.
 //
 
 #if canImport(CryptoKit)
@@ -26,9 +27,10 @@ import CryptoKit
 import Foundation
 
 nonisolated public enum RemoteGreeting: Codable, Equatable, Sendable {
-    case hello(version: Int, oldest: Int, device: String, name: String, nonce: String)
+    /// `sealed`: the hash of the bytes that `prove` shows.
+    case hello(version: Int, oldest: Int, device: String, name: String, sealed: String)
     case challenge(version: Int, host: String, name: String, nonce: String, signature: String)
-    case prove(signature: String)
+    case prove(signature: String, nonce: String)
     case waiting(code: String)
     /// `app`: the host's Aere version, for "needs a newer Aere".
     case welcome(app: String)
@@ -88,6 +90,13 @@ nonisolated public struct RemoteIdentity: Sendable {
         id = key.publicKey.rawRepresentation.base64EncodedString()
     }
 
+    /// This Mac's word that the person allowed `device` here. A list of devices alone is a setting any program of this user
+    /// can write; this needs the key in the Keychain.
+    public func voucher(for device: String) -> String { sign(Data("aere-allowed \(device)".utf8)) }
+    public func vouched(for device: String, _ voucher: String?) -> Bool {
+        voucher.map { Self.isSigned(Data("aere-allowed \(device)".utf8), by: id, $0) } ?? false
+    }
+
     /// For the Keychain only.
     public var secret: Data { key.rawRepresentation }
 
@@ -104,9 +113,9 @@ nonisolated public struct RemoteIdentity: Sendable {
 nonisolated struct RemoteTranscriptDigest {
     private let bytes: Data
 
-    init(version: Int, device: String, deviceName: String, deviceNonce: String, host: String, hostName: String, hostNonce: String) {
+    init(version: Int, device: String, deviceName: String, deviceSealed: String, host: String, hostName: String, hostNonce: String) {
         var hash = SHA256()
-        for part in ["aere-attach", String(version), device, deviceName, deviceNonce, host, hostName, hostNonce] {
+        for part in ["aere-attach", String(version), device, deviceName, deviceSealed, host, hostName, hostNonce] {
             // Its length first: "ab" + "c" is not "a" + "bc".
             var length = UInt32(part.utf8.count).bigEndian
             withUnsafeBytes(of: &length) { hash.update(bufferPointer: $0) }
@@ -118,9 +127,9 @@ nonisolated struct RemoteTranscriptDigest {
     func signed(by side: Side) -> Data { Data("aere-attach \(side.rawValue) ".utf8) + bytes }
     enum Side: String { case host, device }
 
-    /// "482 913".
-    var code: String {
-        let hash = SHA256.hash(data: Data("aere-attach code ".utf8) + bytes)
+    /// "482 913". `deviceNonce`: the bytes under `deviceSealed`.
+    func code(deviceNonce: String) -> String {
+        let hash = SHA256.hash(data: Data("aere-attach code ".utf8) + bytes + Data(deviceNonce.utf8))
         let number = hash.prefix(8).reduce(UInt64(0)) { $0 << 8 | UInt64($1) } % 1_000_000
         let digits = String(number)
         let six = String(repeating: "0", count: 6 - digits.count) + digits
@@ -131,6 +140,7 @@ nonisolated struct RemoteTranscriptDigest {
 nonisolated enum RemoteNonce {
     static let bytes = 32
     static func make() -> String { Data((0..<bytes).map { _ in UInt8.random(in: .min ... .max) }).base64EncodedString() }
+    static func sealed(_ nonce: String) -> String { Data(SHA256.hash(data: Data("aere-attach nonce ".utf8) + Data(nonce.utf8))).base64EncodedString() }
     static func isOne(_ text: String) -> Bool { Data(base64Encoded: text)?.count == bytes }
 }
 
@@ -161,7 +171,7 @@ nonisolated public struct RemoteDeviceHandshake: Sendable {
     }
 
     public var hello: RemoteGreeting {
-        .hello(version: RemoteWire.version, oldest: RemoteWire.oldestVersion, device: identity.id, name: name, nonce: nonce)
+        .hello(version: RemoteWire.version, oldest: RemoteWire.oldestVersion, device: identity.id, name: name, sealed: RemoteNonce.sealed(nonce))
     }
 
     public mutating func receive(_ greeting: RemoteGreeting) -> Step {
@@ -172,13 +182,13 @@ nonisolated public struct RemoteDeviceHandshake: Sendable {
             guard host == nil, RemoteNonce.isOne(hostNonce) else { return .refused(.wrongProof) }
             guard version >= RemoteWire.oldestVersion else { return .refused(.hostIsOlder) }
             guard version <= RemoteWire.version else { return .refused(.deviceIsOlder) }
-            let digest = RemoteTranscriptDigest(version: version, device: identity.id, deviceName: name, deviceNonce: nonce,
+            let digest = RemoteTranscriptDigest(version: version, device: identity.id, deviceName: name, deviceSealed: RemoteNonce.sealed(nonce),
                                                 host: id, hostName: hostName, hostNonce: hostNonce)
             guard RemoteIdentity.isSigned(digest.signed(by: .host), by: id, signature) else { return .refused(.wrongProof) }
             if let knownHost, knownHost != id { return .otherHost(name: RemoteNames.cleaned(hostName)) }
             host = (id, RemoteNames.cleaned(hostName))
-            code = digest.code
-            return .send(.prove(signature: identity.sign(digest.signed(by: .device))))
+            code = digest.code(deviceNonce: nonce)
+            return .send(.prove(signature: identity.sign(digest.signed(by: .device)), nonce: nonce))
         case .waiting:
             // Its own digits, never the ones sent: they only match if both sides heard the same.
             guard let code else { return .refused(.wrongProof) }
@@ -204,7 +214,7 @@ nonisolated public struct RemoteHostHandshake: Sendable {
     private let identity: RemoteIdentity
     private let name: String
     private let nonce = RemoteNonce.make()
-    private var device: (id: String, name: String, digest: RemoteTranscriptDigest)?
+    private var device: (id: String, name: String, sealed: String, digest: RemoteTranscriptDigest)?
     private var isDone = false
 
     public init(identity: RemoteIdentity, name: String) {
@@ -214,23 +224,24 @@ nonisolated public struct RemoteHostHandshake: Sendable {
 
     public mutating func receive(_ greeting: RemoteGreeting) -> Step {
         switch greeting {
-        case .hello(let version, let oldest, let id, let deviceName, let deviceNonce) where device == nil:
+        case .hello(let version, let oldest, let id, let deviceName, let sealed) where device == nil:
             guard version >= RemoteWire.oldestVersion else { return .refuse(.deviceIsOlder) }
             guard oldest <= RemoteWire.version else { return .refuse(.hostIsOlder) }
-            guard Data(base64Encoded: id)?.count == 32, RemoteNonce.isOne(deviceNonce), deviceName == RemoteNames.cleaned(deviceName)
+            guard Data(base64Encoded: id)?.count == 32, RemoteNonce.isOne(sealed), deviceName == RemoteNames.cleaned(deviceName)
             else { return .refuse(.wrongProof) }
             let spoken = min(version, RemoteWire.version)
-            let digest = RemoteTranscriptDigest(version: spoken, device: id, deviceName: deviceName, deviceNonce: deviceNonce,
+            let digest = RemoteTranscriptDigest(version: spoken, device: id, deviceName: deviceName, deviceSealed: sealed,
                                                 host: identity.id, hostName: name, hostNonce: nonce)
-            device = (id, deviceName, digest)
+            device = (id, deviceName, sealed, digest)
             return .send(.challenge(version: spoken, host: identity.id, name: name, nonce: nonce,
                                     signature: identity.sign(digest.signed(by: .host))))
-        case .prove(let signature) where !isDone:
-            guard let device, RemoteIdentity.isSigned(device.digest.signed(by: .device), by: device.id, signature) else {
+        case .prove(let signature, let shown) where !isDone:
+            guard let device, RemoteNonce.isOne(shown), RemoteNonce.sealed(shown) == device.sealed,
+                  RemoteIdentity.isSigned(device.digest.signed(by: .device), by: device.id, signature) else {
                 return .refuse(.wrongProof)
             }
             isDone = true
-            return .proved(device: device.id, name: device.name, code: device.digest.code)
+            return .proved(device: device.id, name: device.name, code: device.digest.code(deviceNonce: shown))
         default:
             return .refuse(.wrongProof)
         }

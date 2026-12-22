@@ -83,8 +83,10 @@ final class RemoteSettingsView: SettingsFormView {
 
     isolated deinit { observers.forEach(NotificationCenter.default.removeObserver) }
 
+    private static var askedAt: TimeInterval = 0
     private static func answer(_ allow: Bool) {
-        guard let code = RemoteHost.shared.asking?.code else { return }
+        // The row came up by itself and moved the others down: a press meant for one of those doesn't count.
+        guard let code = RemoteHost.shared.asking?.code, ProcessInfo.processInfo.systemUptime - askedAt >= RemoteAllowCardView.answerGuardDelay else { return }
         RemoteHost.shared.answer(allow: allow, code: code)
     }
 
@@ -93,6 +95,7 @@ final class RemoteSettingsView: SettingsFormView {
     override func refresh() {
         rowSet.refresh()
         let asking = RemoteHost.shared.asking
+        if askingRow.isHidden, asking != nil { Self.askedAt = ProcessInfo.processInfo.systemUptime }
         askingRow.isHidden = asking == nil
         askingGroup.isHidden = asking == nil
         if let asking { askingRow.label.stringValue = "Let \u{201C}\(asking.name)\u{201D} open this Mac\u{2019}s projects?" }

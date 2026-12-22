@@ -16,7 +16,10 @@ import SystemConfiguration
 final class RemoteSetupHost {
     static let shared = RemoteSetupHost()
     static let linkOpenKey = "aere.machines.setupLinkOpen"
+    static let leftoversKey = "aere.machines.keysToRemove"
     private(set) var link: RemoteSetupLink?
+    /// The device that used the last link.
+    private(set) var registered: String?
     private var expiry: DispatchWorkItem?
     /// (Tests) Instead of the person's home folder and this Mac's SSH host key.
     static var homeOverride: URL?
@@ -50,6 +53,7 @@ final class RemoteSetupHost {
         let made = RemoteSetupLink(name: RemoteMac.name, host: identity.id, user: NSUserName(), addresses: Self.localAddresses() + tailscale,
                                    hostKey: hostKey, secret: key.secret, expires: expires)
         link = made
+        registered = nil
         AereSettings.shared.defaults.set(true, forKey: Self.linkOpenKey)
         expiry?.cancel()
         let work = DispatchWorkItem { MainActor.assumeIsolated { RemoteSetupHost.shared.withdrawLink() } }
@@ -72,11 +76,12 @@ final class RemoteSetupHost {
     /// Aere quit or crashed while a link was open: its key ran out or soon will, and its line goes now.
     func cleanUpAtLaunch() {
         if link == nil { withdrawLink() }
+        for device in leftovers { forget(device: device) }
     }
 
     /// The device that came in with the link, after the person allowed it, says which key it will use from now on.
     func register(_ key: String, device: String) -> String? {
-        guard hasOpenLink else { return "The setup link ran out. Make a new one on that Mac." }
+        guard hasOpenLink || RemoteHost.shared.mayRegister.contains(device) else { return "The setup link ran out. Make a new one on that Mac." }
         guard let helper = Self.helperPath(), let line = RemoteAuthorizedKeys.line(key: key, helperPath: helper, device: device) else {
             return "That Mac couldn't remember this one."
         }
@@ -85,13 +90,25 @@ final class RemoteSetupHost {
         }
         guard isWritten else { return "That Mac couldn't remember this one." }
         // It worked once: that was it.
+        registered = device
+        RemoteHost.shared.mayRegister.remove(device)
+        leftovers.removeAll { $0 == device }
         withdrawLink()
+        RemoteHost.shared.changed()
         return nil
     }
 
+    /// Its key stops working. If the file can't be changed now, it is tried again when Aere opens; until then the key only gets
+    /// as far as the Allow question.
     func forget(device: String) {
+        leftovers.removeAll { $0 == device }
         guard FileManager.default.fileExists(atPath: Self.file.path) else { return }
-        _ = Self.edit { RemoteAuthorizedKeys.removing(device: device, from: $0) }
+        if !Self.edit({ RemoteAuthorizedKeys.removing(device: device, from: $0) }) { leftovers.append(device) }
+    }
+
+    private var leftovers: [String] {
+        get { AereSettings.shared.defaults.stringArray(forKey: Self.leftoversKey) ?? [] }
+        set { newValue.isEmpty ? AereSettings.shared.defaults.removeObject(forKey: Self.leftoversKey) : AereSettings.shared.defaults.set(newValue, forKey: Self.leftoversKey) }
     }
 
     // MARK: This Mac
@@ -180,6 +197,8 @@ final class RemoteSetupHost {
 
     func resetForTests() {
         withdrawLink()
+        registered = nil
+        leftovers = []
         Self.homeOverride = nil
         Self.hostKeyOverride = nil
     }

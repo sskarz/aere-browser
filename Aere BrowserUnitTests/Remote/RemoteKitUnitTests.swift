@@ -185,6 +185,11 @@ final class RemoteTranscriptUnitTests: XCTestCase {
         tool.detail = String(repeating: "x", count: 50_000)
         one.state.ask = RemoteAsk(id: "q", tool: tool, options: [])
         XCTAssertEqual(one.fitted().state.ask?.tool.detail?.count, 50_000)
+        // So long that the other Mac couldn't take the line: nothing half shown can be allowed.
+        one.state.ask?.options = [.init(id: "allow", name: "Allow", kind: "allow_once")]
+        one.state.ask?.tool.detail = String(repeating: "x", count: RemoteWire.maxAskBytes + 1)
+        XCTAssertEqual(one.fitted().state.ask?.options, [])
+        XCTAssertLessThan(one.fitted().state.ask?.tool.detail?.count ?? .max, 100)
     }
 }
 
@@ -206,7 +211,7 @@ final class RemoteHandshakeUnitTests: XCTestCase {
         guard case .proved(let id, let name, let code)? = met.proved else { return XCTFail("not proved") }
         XCTAssertEqual(id, mac.id)
         XCTAssertEqual(name, "MacBook")
-        XCTAssertNotNil(code.wholeMatch(of: /\d{3} \d{3}/), code)
+        XCTAssertNotNil(code.wholeMatch(of: #/\d{3} \d{3}/#), code)
         // Its own digits, whatever was sent.
         XCTAssertEqual(met.device.receive(.waiting(code: "000 000")), .showCode(code))
         XCTAssertEqual(met.device.receive(.welcome(app: "1.0")), .welcome(host: mini.id, hostName: "Mac mini", app: "1.0"))
@@ -220,10 +225,31 @@ final class RemoteHandshakeUnitTests: XCTestCase {
             if case .proved? = met.proved { return false }
             return true
         }
-        XCTAssertTrue(changed { if case .hello(let v, let o, let d, _, let n) = $0 { .hello(version: v, oldest: o, device: d, name: "Other", nonce: n) } else { $0 } })
+        XCTAssertTrue(changed { if case .hello(let v, let o, let d, _, let n) = $0 { .hello(version: v, oldest: o, device: d, name: "Other", sealed: n) } else { $0 } })
         XCTAssertTrue(changed { if case .challenge(let v, let h, _, let n, let s) = $0 { .challenge(version: v, host: h, name: "Fake", nonce: n, signature: s) } else { $0 } })
-        XCTAssertTrue(changed { if case .prove = $0 { .prove(signature: Data(count: 64).base64EncodedString()) } else { $0 } })
+        XCTAssertTrue(changed { if case .prove(_, let n) = $0 { .prove(signature: Data(count: 64).base64EncodedString(), nonce: n) } else { $0 } })
+        // Other bytes than those promised at the start.
+        let other = Data(repeating: 9, count: 32).base64EncodedString()
+        XCTAssertTrue(changed { if case .prove(let s, _) = $0 { .prove(signature: s, nonce: other) } else { $0 } })
         XCTAssertFalse(changed { $0 })
+    }
+
+    /// Someone in between, who talks to each Mac as the other, sees the device's bytes only after answering with their own.
+    func testTheDevicesBytesStayHiddenUntilTheHostAnswered() throws {
+        var device = RemoteDeviceHandshake(identity: mac, name: "MacBook", knownHost: nil)
+        var host = RemoteHostHandshake(identity: mini, name: "Mac mini")
+        guard case .hello(_, _, _, _, let sealed) = device.hello, case .send(let challenge) = host.receive(device.hello),
+              case .send(.prove(_, let nonce)) = device.receive(challenge) else { return XCTFail("no handshake") }
+        XCTAssertNotEqual(sealed, nonce)
+        XCTAssertEqual(sealed, RemoteNonce.sealed(nonce))
+    }
+
+    func testOnlyThisMacsOwnKeyVouchesForADevice() {
+        let voucher = mini.voucher(for: mac.id)
+        XCTAssertTrue(mini.vouched(for: mac.id, voucher))
+        XCTAssertFalse(mini.vouched(for: RemoteIdentity().id, voucher), "for that device alone")
+        XCTAssertFalse(mini.vouched(for: mac.id, mac.voucher(for: mac.id)), "a device can't vouch for itself")
+        XCTAssertFalse(mini.vouched(for: mac.id, nil))
     }
 
     func testAnotherMacUnderTheSameNameIsNoticedBeforeAnythingIsProved() {
@@ -237,20 +263,20 @@ final class RemoteHandshakeUnitTests: XCTestCase {
         XCTAssertEqual(device.receive(.waiting(code: "123 456")), .refused(.wrongProof))
         XCTAssertEqual(device.receive(.refused(.sharingOff)), .refused(.sharingOff))
         var host = RemoteHostHandshake(identity: mini, name: "Mac mini")
-        XCTAssertEqual(host.receive(.prove(signature: "")), .refuse(.wrongProof))
+        XCTAssertEqual(host.receive(.prove(signature: "", nonce: "")), .refuse(.wrongProof))
         _ = host.receive(device.hello)
         XCTAssertEqual(host.receive(device.hello), .refuse(.wrongProof), "one hello each")
         // The proof counts once.
         var met = greet()
-        XCTAssertEqual(met.host.receive(.prove(signature: "x")), .refuse(.wrongProof))
+        XCTAssertEqual(met.host.receive(.prove(signature: "x", nonce: "")), .refuse(.wrongProof))
     }
 
     func testVersionsWithNothingInCommonSayWhichIsOlder() {
         var host = RemoteHostHandshake(identity: mini, name: "Mac mini")
         let nonce = Data(count: 32).base64EncodedString()
-        XCTAssertEqual(host.receive(.hello(version: 0, oldest: 0, device: mac.id, name: "M", nonce: nonce)), .refuse(.deviceIsOlder))
-        XCTAssertEqual(host.receive(.hello(version: 99, oldest: 98, device: mac.id, name: "M", nonce: nonce)), .refuse(.hostIsOlder))
-        guard case .send(.challenge(let version, _, _, _, _)) = host.receive(.hello(version: 99, oldest: 1, device: mac.id, name: "M", nonce: nonce))
+        XCTAssertEqual(host.receive(.hello(version: 0, oldest: 0, device: mac.id, name: "M", sealed: nonce)), .refuse(.deviceIsOlder))
+        XCTAssertEqual(host.receive(.hello(version: 99, oldest: 98, device: mac.id, name: "M", sealed: nonce)), .refuse(.hostIsOlder))
+        guard case .send(.challenge(let version, _, _, _, _)) = host.receive(.hello(version: 99, oldest: 1, device: mac.id, name: "M", sealed: nonce))
         else { return XCTFail("a newer one that still speaks this is fine") }
         XCTAssertEqual(version, RemoteWire.version)
     }

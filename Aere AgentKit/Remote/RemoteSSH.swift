@@ -83,6 +83,8 @@ nonisolated public enum RemoteSSH {
         "ServerAliveInterval=15", "ServerAliveCountMax=3",
         // The person's config may open tunnels or run something for this host: not from here.
         "ClearAllForwardings=yes", "ForwardAgent=no", "ForwardX11=no", "PermitLocalCommand=no", "RemoteCommand=none",
+        // A connection the person already shares is used, but none is left behind for sharing: that one would keep our pipe open.
+        "ControlMaster=no",
     ]
 
     /// `helperPath`: that machine's `aere`, when it isn't in one of the usual places (a Dev build). Nil: a path that can't be

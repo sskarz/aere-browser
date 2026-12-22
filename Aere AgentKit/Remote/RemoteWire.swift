@@ -31,6 +31,8 @@ nonisolated public enum RemoteWire {
     public static let maxEntries = 200
     public static let maxToolCharacters = 4_000
     public static let maxTextCharacters = 60_000
+    /// Above this what an agent asks isn't sent whole, so it can't be answered from the other Mac.
+    public static let maxAskBytes = 1_000_000
     /// What the person may send in one message.
     public static let maxMessageCharacters = 100_000
 

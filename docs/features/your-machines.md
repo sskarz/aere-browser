@@ -56,18 +56,22 @@ made.
 
 - **No open port.** `aere attach` (`HelperAttach`) passes lines between SSH and the running Aere's own socket.
 - **Two locks.** SSH lets the Mac in; then Aere there wants this Mac's own key (`RemoteIdentity`, Ed25519), allowed once by the
-  person. The handshake (`RemoteHandshake`) binds both keys and gives the six digits.
+  person. The handshake (`RemoteHandshake`) binds both keys and gives the six digits. Each side fixes its random part before it
+  sees the other's, so someone in between can't try until both numbers match. The list of allowed devices is signed with this
+  Mac's key: an entry written into the settings by another program is asked about like a new device.
 - **Agents can't use it.** `attach` from a program under one of Aere's chats is refused, and `aere devices allow` works only in a
-  Terminal that came in over SSH.
+  Terminal that came in over SSH from another machine (`RemoteLoginOrigin` reads the other end from `sshd`'s own connection).
+  A login over Tailscale SSH has no `sshd`, so it can't answer there: use the card, Settings, or ordinary SSH.
 - **Messages** are JSON lines with numbers (`RemoteWire`). A chat is sent whole, then as changes (`RemoteTranscript`). A press
   carries an id: sent again after a broken line, it is done once.
 - **What a device may do** (`RemoteHostActions`): write to a project's chats, stop a turn, answer questions, press Aere's cards. The
   same rules as at home apply. It can't see chats outside projects, change settings, or read files except what a chat shows.
 - **Reconnecting** (`RemoteMachineLink`): by itself after a drop and after sleep, waiting 2 s, 4 s, … up to 5 minutes. Not after a
-  No, a removal or a changed host key.
+  No or a removal. A changed host key is tried again only for a Mac that was open before: on another network a stranger may have
+  its address. SSH refuses it each time until the right Mac answers.
 - With an empty list and sharing off, nothing runs.
 
-Limits: one message is at most 100,000 characters; pictures and files can't be sent yet; a chat outside a
+Limits: one message is at most 100,000 characters; a permission question over 1 MB is answered on its own Mac; pictures and files can't be sent yet; a chat outside a
 project can't be opened from afar; a laptop still sleeps when its lid is closed.
 
 ## Code
@@ -80,5 +84,5 @@ project can't be opened from afar; a laptop still sleeps when its lid is closed.
 | The Mac that opens | `Aere Browser/Agents/Remote/Client/` |
 | Guide and Settings page | `Aere Browser/Agents/Remote/Setup/` |
 
-Tests: `RemoteKitUnitTests`, `RemoteSetupUnitTests`, `AgentPaneE2ETests+YourMachines` (one app plays both Macs, without `ssh`). By hand:
+Tests: `RemoteKitUnitTests`, `RemoteSetupUnitTests`, `RemoteHostUnitTests`, `AgentPaneE2ETests+YourMachines` (one app plays both Macs, without `ssh`). By hand:
 two Macs, or one Mac over `ssh localhost` with two Dev copies.

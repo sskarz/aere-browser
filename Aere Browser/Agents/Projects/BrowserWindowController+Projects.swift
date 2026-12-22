@@ -324,6 +324,8 @@ extension BrowserWindowController {
             rootView.pageNotice.show("Agents are switched off. Turn them on in Settings ▸ AI Agents.", kind: .problem)
             return
         }
+        // (2026-12-22) It starts on this Mac, so this Mac's page is what is seen.
+        leaveRemoteProject()
         let pane = agentPaneController
         let project = projectInFront
         if let project, project.isArchived {

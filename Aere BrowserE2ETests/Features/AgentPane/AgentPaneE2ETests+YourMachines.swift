@@ -134,7 +134,8 @@ extension AgentPaneE2ETests {
 
         // A message goes there once, and its answer comes back.
         let page = controller.remotePage
-        driver.typeText("Add a page about ferns", into: page.coordinator.composerCard.textView)
+        window.makeFirstResponder(page.coordinator.composerCard.textView)
+        driver.typeKeys("Add a page about ferns", in: window)
         page.coordinator.composerCard.sendButton.performClick(nil)
         _ = await waitUntil(timeout: 8) { self.transcript(link, key).contains("You said: Add a page about ferns") }
         XCTAssertTrue(transcript(link, key).contains("You said: Add a page about ferns"))
@@ -183,7 +184,9 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { answers.count == 1 }
         XCTAssertEqual(answers, [nil], "it says that it arrived")
         XCTAssertNil(RemoteHost.shared.asking, "a device that was allowed isn't asked about again")
-        try await Task.sleep(for: .milliseconds(300))
+        // One more press, answered after it: had the first been done twice, the second time would be over by now.
+        link.press({ .send(id: $0, project: space, chat: coordinator.projectKey, text: "And then this") }) { answers.append($0) }
+        _ = await waitUntil(timeout: 5) { answers.count == 2 && coordinator.entries.contains { String(describing: $0).contains("You said: And then this") } }
         XCTAssertEqual(coordinator.entries.filter { String(describing: $0).contains("You said: Only once") }.count, 1)
     }
 
@@ -206,6 +209,35 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { link.state == .trouble(.denied) }
         XCTAssertEqual(link.state, .trouble(.denied))
         XCTAssertEqual(RemoteHost.shared.devices, [])
+    }
+
+    /// The list of devices is a setting, which any program of this user can write.
+    func testADeviceWrittenIntoTheListByHandIsAskedAbout() async throws {
+        _ = try await machinesRig()
+        let (_, link) = try await addMachine()
+        var devices = RemoteHost.shared.devices
+        devices[0].voucher = nil
+        AereSettings.shared.defaults.set(try JSONEncoder().encode(devices), forKey: RemoteHost.devicesKey)
+        link.close()
+        link.connect()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+        XCTAssertNotNil(RemoteHost.shared.asking)
+        XCTAssertFalse(link.isOn)
+    }
+
+    func testAChatOfThisMacComesInFrontOfTheOtherMacsProject() async throws {
+        let (_, controller, _, space, coordinator, _) = try await machinesRig()
+        let (machine, _) = try await addMachine()
+        controller.openRemoteProject(space, on: machine.id)
+        XCTAssertTrue(controller.isShowingRemoteProject)
+        controller.agentPaneController.show(coordinator)
+        XCTAssertFalse(controller.isShowingRemoteProject, "what was asked for never opens out of sight")
+        XCTAssertTrue(controller.isShowingAgentChat)
+        // ⇧⌘A puts it away with its side, as it does with this Mac's own page.
+        controller.openRemoteProject(space, on: machine.id)
+        controller.agentPaneController.toggle()
+        XCTAssertEqual(controller.projectSide, .tabs)
+        XCTAssertFalse(controller.isShowingRemoteProject)
     }
 
     func testNothingComesInWithSharingOff() async throws {
@@ -313,6 +345,39 @@ extension AgentPaneE2ETests {
         XCTAssertNil(RemoteHost.shared.asking, "the question there goes with it")
         XCTAssertEqual(RemoteMachines.shared.list, [])
         XCTAssertEqual(RemoteHost.shared.devices, [])
+    }
+
+    /// Closed before the link was copied: this Mac is as it was before.
+    func testLeavingTheGuideOnTheOtherMacSharesNothing() async throws {
+        let (_, _, window, _, _, _) = try await machinesRig()
+        RemoteHost.shared.setSharing(false)
+        RemoteChecks.override = RemoteChecks(login: .on, staysAwake: true, agent: "Claude Code", tailscale: .missing)
+        RemoteShareGuide.show(in: window)
+        _ = await waitUntil(timeout: 6) { RemoteSetupHost.shared.hasOpenLink && RemoteHost.shared.isSharing }
+        XCTAssertTrue(authorizedKeys.contains("expiry-time"))
+        RemoteShareGuide.shown?.view.onClose?()
+        XCTAssertNil(RemoteShareGuide.shown)
+        XCTAssertFalse(RemoteHost.shared.isSharing)
+        XCTAssertFalse(RemoteSetupHost.shared.hasOpenLink)
+        XCTAssertEqual(authorizedKeys, "")
+    }
+
+    /// It asked in time, and the person pressed Allow after the link's ten minutes.
+    func testAllowPressedAfterTheLinkRanOutStillFinishes() async throws {
+        let (_, _, window, _, _, _) = try await machinesRig()
+        guard case .success(let link) = await RemoteSetupHost.shared.makeLink(tailscale: []) else { return XCTFail("no link") }
+        RemoteJoinGuide.show(in: window)
+        let guide = try XCTUnwrap(RemoteJoinGuide.shown)
+        guide.pick(.home)
+        guide.take(link.text)
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+        let asking = try XCTUnwrap(RemoteHost.shared.asking)
+        RemoteSetupHost.shared.withdrawLink()
+        RemoteHost.shared.answer(allow: true, code: asking.code)
+        _ = await waitUntil(timeout: 5) { guide.page == .done }
+        XCTAssertEqual(guide.page, .done)
+        XCTAssertTrue(authorizedKeys.contains(" aere-device-"))
+        XCTAssertEqual(RemoteSetupHost.shared.registered, asking.device)
     }
 
     func testYourMachinesInSettings() async throws {

@@ -148,6 +148,13 @@ extension RemoteChatState {
         state.waiting = waiting.prefix(20).map { RemoteWire.clipped($0, to: RemoteWire.maxToolCharacters) }
         // What is asked is never cut: a permission is answered on what it shows. Its long output isn't part of the question.
         state.ask?.tool.output = ask?.tool.output.map { RemoteWire.clipped($0, to: RemoteWire.maxToolCharacters) }
+        // Too long to send whole: then it can only be answered where all of it can be read.
+        if let ask = state.ask, ask.tool.roughBytes > RemoteWire.maxAskBytes {
+            state.ask?.tool.title = RemoteWire.clipped(ask.tool.title, to: 1_000)
+            state.ask?.tool.changes = nil
+            state.ask?.tool.detail = "This is too long to show here. Read and answer it on that Mac."
+            state.ask?.options = []
+        }
         return state
     }
 }

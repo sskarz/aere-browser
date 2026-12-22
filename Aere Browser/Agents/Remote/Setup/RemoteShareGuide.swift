@@ -79,7 +79,7 @@ final class RemoteShareGuide: NSObject {
         observer.map(NotificationCenter.default.removeObserver)
         Self.current = nil
         // Left before the link was copied: this Mac is as it was.
-        if page == .checks, hadLink, !isCopied {
+        if page == .checks, madeLink != nil, !isCopied {
             RemoteSetupHost.shared.withdrawLink()
             if !wasSharing { RemoteHost.shared.setSharing(false) }
         }
@@ -133,7 +133,8 @@ final class RemoteShareGuide: NSObject {
         view.show(parts, close: isCopied ? "Close" : "Cancel")
     }
     private var hadLink = false
-    private var linkMadeAt = Date.distantFuture
+    /// The last one this guide made.
+    private var madeLink: RemoteSetupLink?
     private var wasSharing = false
 
     /// All of it is there: the link is made by itself, once. After it ran out the person asks for the next.
@@ -144,12 +145,17 @@ final class RemoteShareGuide: NSObject {
         guard !hadLink || (RemoteSetupHost.shared.hasOpenLink && names != linkNames) else { return }
         isMaking = true
         defer { isMaking = false }
-        // A link is of no use while other devices may not come in: pressing Set Up This Mac was asking for that.
-        RemoteHost.shared.setSharing(true)
         switch await RemoteSetupHost.shared.makeLink(tailscale: names) {
-        case .success:
+        case .success(let link):
+            guard Self.current === self else {
+                // Closed meanwhile: nobody saw it.
+                if RemoteSetupHost.shared.link == link { RemoteSetupHost.shared.withdrawLink() }
+                return
+            }
+            // A link is of no use while other devices may not come in: pressing Set Up This Mac was asking for that.
+            RemoteHost.shared.setSharing(true)
             hadLink = true
-            linkMadeAt = Date()
+            madeLink = link
             linkNames = names
             isCopied = false
             problem = nil
@@ -212,7 +218,7 @@ final class RemoteShareGuide: NSObject {
         }
         // One that was allowed before comes in without a question; the link is gone then.
         if let new = RemoteHost.shared.devices.first(where: {
-            !before.contains($0.id) || (($0.lastSeen ?? .distantPast) > linkMadeAt && !RemoteSetupHost.shared.hasOpenLink)
+            !before.contains($0.id) || (madeLink != nil && RemoteSetupHost.shared.registered == $0.id)
         }) {
             guard page != .done(name: new.name) else { return }
             page = .done(name: new.name)

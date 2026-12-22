@@ -5,6 +5,7 @@
 //  Created by Sanskar Thapa on 12/2/26.
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 import Observation

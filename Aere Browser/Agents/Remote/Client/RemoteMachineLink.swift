@@ -60,6 +60,8 @@ final class RemoteMachineLink {
     /// Addresses of a Mac set up with a link that are still to be tried.
     private var addresses: [String] = []
     private var firstTrouble: RemoteTrouble?
+    /// One of its addresses couldn't be reached at all, so another machine that answered at a second one says nothing about it.
+    private var isElsewhere = false
     private var expected = 1
     /// The key from a setup link, until this Mac's own is registered (the guide).
     var setupKey: RemoteSSHKey?
@@ -99,6 +101,7 @@ final class RemoteMachineLink {
         retry = nil
         machine = RemoteMachines.shared.machine(id) ?? machine
         firstTrouble = nil
+        isElsewhere = false
         addresses = []
         hasAnswered = false
         generation += 1
@@ -201,6 +204,10 @@ final class RemoteMachineLink {
         case .welcome(let host, let hostName, _):
             attempt = 0
             staleSince = nil
+            // What the addresses before this one said is over.
+            firstTrouble = nil
+            isElsewhere = false
+            addresses = []
             machine.host = host
             if machine.isRenamed != true { machine.name = hostName }
             RemoteMachines.shared.update(id) { $0.host = host; if $0.isRenamed != true { $0.name = hostName }; $0.lastSeen = Date() }
@@ -226,8 +233,8 @@ final class RemoteMachineLink {
     private func settle(_ why: RemoteTrouble) {
         if projects != nil, staleSince == nil { staleSince = Date() }
         state = .trouble(why)
-        if !why.triesAgain { finishPresses(Self.unsureProblem) }
-        guard why.triesAgain, setupKey == nil, RemoteMachines.shared.machine(id) != nil else { return }
+        guard triesAgain(why) else { return finishPresses(Self.unsureProblem) }
+        guard setupKey == nil, RemoteMachines.shared.machine(id) != nil else { return }
         // 2, 4, 8 … seconds, then every five minutes.
         attempt += 1
         let wait = min(300, pow(2, Double(min(attempt, 9))))
@@ -235,6 +242,17 @@ final class RemoteMachineLink {
         retry = work
         DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: work)
         dropOldPresses()
+    }
+
+    /// A Mac that was open before may be fine again by itself after most things: this one is on another network, where a
+    /// stranger has its address, or that Aere was just closing.
+    private func triesAgain(_ why: RemoteTrouble) -> Bool {
+        if why.triesAgain { return true }
+        guard setupKey == nil, RemoteMachines.shared.machine(id)?.lastSeen != nil else { return false }
+        return switch why {
+        case .hostKeyChanged, .other, .tryLater, .remoteLoginOff: true
+        default: false
+        }
     }
 
     private func letGo() {
@@ -258,12 +276,20 @@ final class RemoteMachineLink {
         if case .waiting = state { return stop(.lost) }
         if !isOn, !addresses.isEmpty {
             // Another of its addresses may be the right one. What the first said is the best reason if none is.
-            firstTrouble = firstTrouble ?? trouble
+            note(trouble)
             pipe = nil
             guard !hasAnswered else { return stop(trouble) }
             return tryNextAddress(current)
         }
-        stop(firstTrouble ?? trouble)
+        // The connection that was on, or the only address there is.
+        guard !isOn, firstTrouble != nil else { return stop(trouble) }
+        note(trouble)
+        stop(isElsewhere ? .unreachable : firstTrouble ?? trouble)
+    }
+
+    private func note(_ trouble: RemoteTrouble) {
+        firstTrouble = firstTrouble ?? trouble
+        if [.unreachable, .unknownName].contains(trouble), RemoteMachines.shared.machine(id)?.lastSeen != nil { isElsewhere = true }
     }
 
     /// Nothing came for `seconds` before the handshake was done.
@@ -303,7 +329,7 @@ final class RemoteMachineLink {
 
     /// The Mac woke up: the old connection is most likely dead.
     func wake() {
-        if case .trouble(let why) = state, !why.triesAgain { return }
+        if case .trouble(let why) = state, !triesAgain(why) { return }
         if isOn { return }
         attempt = 0
         if pipe != nil { letGo() }
