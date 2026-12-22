@@ -8,8 +8,17 @@
 import AppKit
 
 extension AereSettingsTabsView {
-    /// The sidebar, top to bottom.
-    static let pages: [Page] = [
+    /// The sidebar, top to bottom. Sync is only there in a copy of Aere that can sync.
+    static var pages: [Page] { SyncCenter.shared == nil ? everyMacPages : pagesWithSync }
+
+    private static let pagesWithSync: [Page] = {
+        var pages = everyMacPages
+        let sync = Page(id: "sync", title: "Sync", group: .browser, icon: .sync) { SyncSettingsView(frame: .zero) }
+        pages.insert(sync, at: pages.firstIndex { $0.id == "appearance" } ?? pages.endIndex)
+        return pages
+    }()
+
+    private static let everyMacPages: [Page] = [
         pane(.about, .about, nil),
         pane(.general, .browser, .gear),
         pane(.appearance, .browser, .window),

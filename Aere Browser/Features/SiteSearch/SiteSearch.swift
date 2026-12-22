@@ -228,6 +228,19 @@ final class SiteSearchSettings {
         return true
     }
 
+    /// (Sync) The keywords as another Mac left them. One that isn't valid here, or whose keyword is taken by one before it, is
+    /// left out.
+    func replaceAll(_ new: [SiteSearchEngine]) {
+        var clean: [SiteSearchEngine] = []
+        for engine in new.prefix(SiteSearchEngine.maxCount) where !clean.contains(where: { $0.id == engine.id }) {
+            if case .success(let valid) = SiteSearchEngine.validated(keyword: engine.keyword, name: engine.name, template: engine.template,
+                                                                     existing: clean, replacing: engine.id) { clean.append(valid) }
+        }
+        guard clean != engines else { return }
+        engines = clean
+        changed()
+    }
+
     private func changed() {
         if engines == SiteSearchEngine.defaults {
             defaults.removeObject(forKey: Self.storageKey)

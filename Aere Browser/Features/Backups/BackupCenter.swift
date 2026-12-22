@@ -204,7 +204,7 @@ final class BackupCenter {
 
     /// Back Up Now. One at a time (a second press while one runs is refused, not queued); `now` is injected by tests.
     @discardableResult
-    func performBackup(now: Date = Date()) async -> Result<BackupListing, BackupError> {
+    func performBackup(now: Date = Date(), keepFor seconds: TimeInterval? = nil) async -> Result<BackupListing, BackupError> {
         guard !isRunning else { return .failure(.alreadyRunning) }
         guard let store = AereAppController.shared.store else { return .failure(.storeUnavailable) }
         let options = resolvedOptions()
@@ -244,7 +244,8 @@ final class BackupCenter {
         let finished: Result<BackupListing, BackupError> = await Task.detached {
             do {
                 let listing = try BackupFiles.finishBackup(partial: folders.partial, final: folders.final, storageRoot: storageRoot,
-                                                           settingsPlist: settings, snapshot: info, appVersion: appVersion, now: now)
+                                                           settingsPlist: settings, snapshot: info, appVersion: appVersion, now: now,
+                                                           keepUntil: seconds.map { now.addingTimeInterval($0) })
                 var protected: Set<String> = [listing.name]
                 if let pending = Self.pendingRestoreName(in: options.backupsRoot) { protected.insert(pending) }
                 BackupFiles.rotate(in: options.backupsRoot, protected: protected, takenOff: takenOffNames, maxBytes: options.maxBytes, now: now)
@@ -339,13 +340,18 @@ final class BackupCenter {
                                 message: (BackupError.notFound(pending.backup).errorDescription ?? "") + " Nothing was changed."))
             return
         }
+        // (Sync) iCloud must not undo the restore, also when Aere ends in the middle of it.
+        AereSettings.shared.defaults.set(true, forKey: SyncCenter.restoredKey)
         do {
             let outcome = try BackupFiles.restore(backup: folder, storageRoot: storageRoot, backupsRoot: options.backupsRoot, now: Date())
             applySettings(from: folder, replacedFolder: outcome.replacedFolder, manifest: outcome.manifest)
+            // (Again: the settings started over.)
+            AereSettings.shared.defaults.set(true, forKey: SyncCenter.restoredKey)
             let when = outcome.manifest.created.formatted(date: .abbreviated, time: .shortened)
             center.queue(Notice(title: "Backup restored",
                                 message: "Aere is showing your data from \(when). What you had before is kept in “\(outcome.replacedFolder.lastPathComponent)” next to your backups."))
         } catch {
+            AereSettings.shared.defaults.removeObject(forKey: SyncCenter.restoredKey)
             let why = (error as? BackupError)?.errorDescription ?? error.localizedDescription
             center.queue(Notice(title: "Backup not restored", message: why + (why.contains("not changed") ? "" : " Your current data was not changed.")))
         }

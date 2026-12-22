@@ -86,7 +86,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [shell](features/shell-2026-12-10.md) ·
 [privacy](features/privacy-2026-12-10.md) ·
 [system](features/system-2026-12-10.md) ·
-[sync design (not built)](features/sync-design.md) ·
+[sync between Macs](features/sync-design.md) ·
 [security: pop-ups, Privacy Report, password checks, CSV import](features/security-2026-12-10.md) ·
 [Report Bug (crash reports to GitHub issues)](features/bug-reports.md) ·
 [reading: Listen to Page, Reading List, Highlights](features/reading-2026-12-10.md) ·

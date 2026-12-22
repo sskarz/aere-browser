@@ -202,6 +202,7 @@ final class AirTrafficControl {
         guard on != routesInAppLinks else { return }
         routesInAppLinks = on
         store?.setMeta(Self.inAppLinksKey, on ? "1" : nil)
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 
     @discardableResult
@@ -267,6 +268,7 @@ final class AirTrafficControl {
         guard fallbackSpaceID != spaceID else { return }
         fallbackSpaceID = spaceID
         store?.setMeta(Self.fallbackKey, spaceID?.uuidString)
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 
     /// A Space went away: a fallback pointing at it reverts to Little Arc. Rules keep their (dead) target so
@@ -275,9 +277,28 @@ final class AirTrafficControl {
         if fallbackSpaceID == id { setFallback(spaceID: nil) }
     }
 
+    /// (Sync) The rules as another Mac left them, in order. One whose pattern isn't valid here is left out.
+    func replaceRules(_ new: [ATCRuleRecord]) {
+        let valid = new.compactMap { rule in
+            // One that is here already stays, whatever the check says today.
+            rules.contains(rule) ? rule : (try? Self.validated(rule.pattern, kind: rule.kind)).map { pattern in
+                var rule = rule
+                rule.pattern = pattern
+                return rule
+            }
+        }
+        guard valid != rules else { return }
+        rules = valid
+        save()
+    }
+
+    /// Posted after the rules, the fallback or the switch changed.
+    nonisolated static let didChangeNotification = Notification.Name("AereFlightPathsDidChange")
+
     private func save() {
         for index in rules.indices { rules[index].sortOrder = index }
         store?.saveATCRules(rules)
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 }
 
