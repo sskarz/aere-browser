@@ -78,6 +78,8 @@ struct CommandBarSuggestion: Equatable {
     }
 
     static let maxRows = 9
+    /// How many pages found by meaning the bar asks for: more than the 3 it shows, as most are dropped (`sharesSubject`).
+    static let meaningFetchLimit = 30
     /// (Project Spaces, step 2) The window's Space is a project ("New thread" instead of "New chat"). Set by the bar
     /// before it asks for rows.
     static var agentThreadsInProject = false
@@ -284,9 +286,11 @@ struct CommandBarSuggestion: Equatable {
                                                 pageURL: hit.url))
         }
         // (M16d) Up to 3 pages found by meaning, under the text matches (only when text matching found fewer than 3).
+        // (2026-12-21) Only pages that also share a word of the subject: by the score alone, "do i need to pay for …" listed
+        // old searches about something else.
         if pages.count < 3 {
-            for hit in meaning.prefix(3) where !offered.contains(HistorySuggestions.pageKey(hit.url))
-                && !HistorySuggestions.isPassThrough(hit) {
+            let related = meaning.filter { !HistorySuggestions.isPassThrough($0) && MeaningMatch.sharesSubject(query, title: $0.title) }
+            for hit in related.prefix(3) where !offered.contains(HistorySuggestions.pageKey(hit.url)) {
                 guard results.count < maxRows + maxWebSuggestionRows else { break }
                 offered.insert(HistorySuggestions.pageKey(hit.url))
                 let title = hit.title.isEmpty ? (hit.url.host() ?? hit.url.absoluteString) : hit.title

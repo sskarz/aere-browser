@@ -184,6 +184,32 @@ final class CommandBarHistoryUnitTests: AereUnitTestCase {
         XCTAssertEqual(noWeb.filter { $0.kind == .history }.count, CommandBarSuggestion.maxRows - 1)
     }
 
+    /// (2026-12-21) The report's list: old searches and a sign-in page "by meaning" under a question about something else.
+    /// Only pages that share a word of the subject are offered.
+    func testPagesFoundByMeaningMustShareAWordOfTheSubject() {
+        let question = "do i need to pay for chatgpt to use skydive"
+        let found = [
+            hit("https://www.google.com/search?q=1", "what does it mean to flummox someone - Google Search", frecency: 9),
+            hit("https://www.google.com/search?q=2", "how much have i spent on league of legends - Google Search", frecency: 8),
+            hit("https://iforgot.apple.com/", "iforgot.apple.com", frecency: 7),
+            hit("https://code.test/skydive", "Control iPhone by voice with Skydive", frecency: 6),
+            hit("https://plans.test/", "ChatGPT plans and pricing", frecency: 5),
+        ]
+        let list = CommandBarSuggestion.suggestions(for: question, entries: [], spaces: [], history: [],
+                                                    searchTemplate: Self.template, meaning: found)
+        XCTAssertEqual(list.map(\.title), [question, "Control iPhone by voice with Skydive", "ChatGPT plans and pricing"], describe(list))
+        XCTAssertEqual(list.map(\.isMeaningMatch), [false, true, true])
+        for (text, title, shares) in [
+            ("flight booking", "Hotel booking confirmation", true), ("cheap flights", "Flight to Lisbon", true),
+            ("how much does it cost", "how much have i spent - Google Search", false),
+            ("delete google account", "cookie dough - Google Search", false),
+            ("google account", "Google Account help", true), ("search the web", "webkit search", false),
+            ("", "Anything", false), ("what is it", "What is it", false),
+        ] {
+            XCTAssertEqual(MeaningMatch.sharesSubject(text, title: title), shares, "\(text) / \(title)")
+        }
+    }
+
     func testAnOpenTabHidesTheSamePageInHistoryWhateverItsScheme() {
         let tab = CommandBarSuggestion.Entry(id: UUID(), kind: .tab, title: "Docs", url: URL(string: "https://www.example.com/docs"))
         let list = rows("docs", history: [hit("http://example.com/docs/", "Docs", frecency: 5)], entries: [tab])

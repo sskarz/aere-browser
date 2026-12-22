@@ -34,7 +34,7 @@ nonisolated enum AnswerQuestion {
 
     private static let questionStarts = ["which", "what", "whats", "what's", "where", "where's", "wheres", "when", "find", "locate", "show me",
                                          "did i", "do i", "have i", "was the", "was that", "is there"]
-    private static let stopWords: Set<String> = [
+    static let stopWords: Set<String> = [
         "which", "what", "whats", "what's", "where", "where's", "wheres", "when", "who", "whose", "why", "how", "is", "are", "was", "were",
         "did", "do", "does", "have", "has", "had", "i", "me", "my", "we", "our", "the", "a", "an", "of", "in", "on", "at", "to",
         "from", "for", "with", "and", "or", "that", "this", "these", "those", "it", "its", "tab", "tabs", "page", "pages", "site",
@@ -226,7 +226,10 @@ final class TabsHistoryAnswerEngine {
                 let scored = await index.searchScored(profileID: profile, text: parsed.content, limit: 30)
                     .filter { !tabURLs.contains(CommandBarSuggestion.key($0.hit.url)) }
                 let best = scored.map(\.score).max() ?? 0
+                // (2026-12-21) A time phrase already narrows the pages; without one, a page found only by meaning must also
+                // share a word of the subject ("do i need to pay for …" listed an unrelated page named "Ask").
                 found = text + scored.filter { $0.score >= best - Self.scoreWindow }.map(\.hit)
+                    .filter { windowed || MeaningMatch.sharesSubject(parsed.content, title: $0.title) }
             }
             var seen = Set<String>()
             for hit in found {

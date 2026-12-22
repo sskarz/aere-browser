@@ -739,7 +739,7 @@ final class LinksAIE2ETests: AereE2ETestCase {
             _ = tab
             let storeRef = try store
             _ = await waitUntilAsync { await storeRef.historyCount() >= 4 }
-            let rows = try await commandBarRows(for: "cycling routes", window: window, waitFor: "history")
+            let rows = try await commandBarRows(for: "cycling lisbon", window: window, waitFor: "history")
             let kinds = rows.map(\.kind)
             XCTAssertTrue(rows.contains { $0.title == "Bike paths in Lisbon" }, "\(rows)")
             let meaning = try XCTUnwrap(rows.firstIndex { $0.title == "Bike paths in Lisbon" })
@@ -751,6 +751,9 @@ final class LinksAIE2ETests: AereE2ETestCase {
             XCTAssertEqual(marked?.isMeaningMatch, true)
             XCTAssertTrue(marked?.subtitle.contains("by meaning") ?? false)
             XCTAssertLessThanOrEqual(suggestions.filter(\.isMeaningMatch).count, 3)
+            // (2026-12-21) Found by meaning alone, with no word in common: only the History card offers it.
+            let alone = try await commandBarRows(for: "cycling routes", window: window)
+            XCTAssertFalse(alone.contains { $0.title == "Bike paths in Lisbon" }, "\(alone)")
         }
         try await scenario("HistoryIndexSmokeE2ETests.testHistoryCardByMeaningToggleAndMissingAssetsNotice") {
             resetLinksAI()

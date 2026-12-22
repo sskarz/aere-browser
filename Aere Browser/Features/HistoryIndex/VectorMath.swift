@@ -123,4 +123,27 @@ nonisolated enum MeaningMatch {
             return word
         })
     }
+
+    /// (2026-12-21) Words that say nothing about a search's subject, on top of `AnswerQuestion.stopWords`.
+    private static let fillerWords: Set<String> = [
+        "can", "could", "should", "would", "will", "need", "want", "get", "make", "use", "using", "much", "many", "more", "most",
+        "best", "good", "way", "you", "your", "not", "does", "doesn't", "don't", "can't", "isn't", "i'm", "if", "than", "then",
+        "but", "so", "be", "been", "being", "by", "as", "into", "too", "very", "just", "like", "mean", "means", "someone",
+        "anyone", "something", "without", "between", "before", "after", "take", "long", "new", "free", "am", "they", "them",
+    ]
+
+    /// (2026-12-21) Whether `text` and a page's title have a word of the subject in common. The Command Bar needs it for a
+    /// History page found by meaning that nobody asked for: on the real embedder a similar score says little (32 everyday
+    /// searches over 30 pages gave 9 right rows and 75 wrong ones, wrong pairs up to 0.889, right ones from 0.79, and no
+    /// cut-off tells them apart). The History card's "By meaning" search, which the user turns on, keeps every match.
+    static func sharesSubject(_ text: String, title: String) -> Bool {
+        let subject = text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" }).map(String.init)
+            .filter { !fillerWords.contains($0) && !AnswerQuestion.stopWords.contains($0) }.joined(separator: " ")
+        var name = title
+        // "flights to rome - Google Search": the engine's name is not what that page was about.
+        if let dash = title.range(of: " - ", options: .backwards), title.lowercased().hasSuffix(" search") {
+            name = String(title[..<dash.lowerBound])
+        }
+        return !words(subject).isDisjoint(with: words(name))
+    }
 }
