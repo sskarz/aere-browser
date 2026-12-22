@@ -298,6 +298,8 @@ enum ProjectMCPTools {
             }
             ProjectSpaces.addReport(from: chat, text: message)
             if !isDone { await ProjectThreadSafety.recheckHeldWork(of: chat) }
+            // (Thread safety PR 2) Whether its branch merges, read only, without holding up its answer.
+            Task { await ProjectThreadMerge.recheck(chat, andOthers: true) }
             if isDone {
                 // (2026-12-18, thread safety) Done means committed: a copy with uncommitted changes is asked to commit first, once.
                 if let refusal = await ProjectThreadSafety.doneRefusal(for: chat) { return text(refusal) }
@@ -341,6 +343,11 @@ enum ProjectMCPTools {
             line += " · \(status.line)"
             if let place = place(of: chat) { line += " · works in \(place)" + ProjectThreadSafety.sharedSuffix(of: chat, in: space, forCoordinator: forCoordinator) }
             if ProjectThreadSafety.heldWork(of: chat.projectKey) != nil { line += " · \(ProjectThreadSafety.uncommittedLine.lowercased())" }
+            // (Thread safety PR 2) What it changed, what Aere noticed, and whether its branch merges.
+            let changed = ProjectThreadEdits.changedFiles(of: chat)
+            if !changed.isEmpty { line += " · changed \(changed.joined(separator: ", "))" }
+            for alert in ProjectThreadEdits.alerts(of: chat.projectKey) { line += " · \(alert)" }
+            if let check = ProjectThreadMerge.check(of: chat.projectKey) { line += " · \(check.line)" }
             // (PR agent commands) Who made it, either way: a thread the person started isn't one the coordinator forgot.
             line += " · " + chat.threadOrigin.listLabel
             if let report = reports.last(where: { $0.chatKey == chat.projectKey }) {
