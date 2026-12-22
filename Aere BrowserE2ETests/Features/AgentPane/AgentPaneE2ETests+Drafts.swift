@@ -90,6 +90,30 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(try paneView(controller).composerCard.fileChips.count, 1)
     }
 
+    /// (2026-12-22, seen while testing PR 242) Beside a page, a chat that was talked in: the pane hidden and shown again, with
+    /// its × and with the shortcut.
+    func testHidingAndShowingThePaneKeepsUnsentWords() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let panes = controller.agentPaneController
+        try await paneSend("Hello", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let chat = try XCTUnwrap(panes.chat)
+        try write("half a message", controller, window)
+        paneClick(try paneFind("aere.agentPane.close", in: window), in: window)
+        _ = await waitUntil(timeout: 3) { !controller.isAgentPaneOpen }
+        XCTAssertNil(panes.view, "the box went")
+        XCTAssertTrue(panePressShortcut(in: window))
+        XCTAssertTrue(panes.chat === chat)
+        XCTAssertEqual(box(controller), "half a message", "after the ×")
+        XCTAssertTrue(panePressShortcut(in: window))
+        _ = await waitUntil(timeout: 3) { !controller.isAgentPaneOpen }
+        XCTAssertTrue(panePressShortcut(in: window))
+        XCTAssertTrue(panes.chat === chat)
+        XCTAssertEqual(box(controller), "half a message", "after the shortcut")
+    }
+
     /// Words typed for one chat never show in another's box, by ⌘Z either.
     func testEachChatHasItsOwnUnsentWords() async throws {
         _ = paneRig()
