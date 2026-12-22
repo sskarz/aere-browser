@@ -886,7 +886,7 @@ extension PerfAndDeadCodeE2ETests {
             view.subviews.flatMap { ($0 as? NSTextField).map { [$0] } ?? [] } + view.subviews.flatMap(fields(in:))
         }
         let all = fields(in: pane)
-        let expected = ["Show the sidebar on the right", "Show New Sketchbook button in the sidebar", "Check for updates automatically",
+        let expected = ["Position", "Show New Sketchbook button in the sidebar", "Check for updates automatically",
                         "Block ads and trackers in every Space", "Always reduce motion", "Ask where to save each download",
                         "Use extra ad and tracker lists", "Allow websites to ask to send notifications",
                         "Offer to save and fill addresses", "Keep a playing video in a floating window when you switch tabs",
