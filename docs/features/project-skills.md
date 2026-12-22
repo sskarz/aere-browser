@@ -27,18 +27,20 @@ Nothing is written to an agent's settings or skills folders, or to the project's
 
 Checked with Claude Code's adapter 0.119.2, Codex 0.179.0, OpenCode 2.6.1 and Antigravity 1.5.32.
 
-**Copilot** isn't given any (not tried). A chat with it says so once, as does one with an agent too old to take them. Codex through the `codex-acp` adapter isn't told either, nor is OpenCode when the person's own `OPENCODE_CONFIG_CONTENT` isn't plain JSON; those two say nothing.
+Not given any, and the chat says so once (`projectSkillsProblem`): **Copilot** (not tried), Codex through the `codex-acp` adapter, an agent too old to take them, and OpenCode before version 2, which has `skills` in another shape and doesn't start with a setting it can't read. OpenCode gets none, and says nothing, when the person's own `OPENCODE_CONFIG_CONTENT` isn't plain JSON or has a `skills` that isn't a list.
 
 ### The copy
 
-`~/.aere/skills/<project>/<fingerprint>-<layout>/` (`~/.aere-dev` for Dev builds). An agent never gets the path of the project's own files, so it can't change what the project's other chats are taught.
+`~/.aere/skills/<project>/<fingerprint>-<layout>/` (`~/.aere-dev` for Dev builds). An agent isn't given the project's own files, only this.
 
 - It is read-only, and named after its contents. Chats with the same skills share one, and a reopened chat finds the path its saved context names.
-- It is compared with its name before every use. One that an agent changed, or put something beside (Claude Code would read settings there), is made again.
+- It is compared with its name each time a chat starts, so none starts with a changed one: a copy that an agent changed, or put something beside (Claude Code would read settings there), is made again.
 - It isn't in Application Support, because skills run their scripts by path and not all of them can take the space in that name.
 - A copy that no chat started with for 7 days goes at launch, and is made again when it is needed. Deleting the project deletes them all.
 
-A skill that can't be copied never stops a chat: it says why and goes on without them.
+A skill that can't be copied (someone put 1,000 files in its folder, say) never stops a chat, nor the other skills: it is left out, and its row and the chat say why.
+
+What this doesn't do: being read-only stops a slip, not an agent that sets out to change the copy with the person's permission to run any command. Until the next chat starts, chats that share the copy would read what it wrote.
 
 ## Where things are
 

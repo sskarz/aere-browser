@@ -94,6 +94,29 @@ extension AgentPaneUnitTests {
         await client.close()
     }
 
+    /// (Project skills, 2026-12-22) An agent that can't take a project's own skills isn't given them: OpenCode 1 wouldn't start.
+    func testOnlyAgentsThatCanTakeAProjectsSkillsAreGivenThem() {
+        func problem(_ kind: AgentPaneAgentKind, _ name: String, _ version: String?) -> String? {
+            let program = AgentDetectedProgram(name: name, path: "/x/\(name)", version: version, versionTimedOut: false)
+            return AgentPaneLauncher.projectSkillsProblem(kind, AgentDetection(programs: [program], loginPath: nil, shellProblem: nil))
+        }
+        for version in ["2.6.1", "2.0.0", "opencode 3.1"] { XCTAssertNil(problem(.opencode, "opencode", version), version) }
+        for version in ["1.19.4", nil, "?"] {
+            XCTAssertEqual(problem(.opencode, "opencode", version), "The project's skills need OpenCode 2 or newer.", version ?? "unknown")
+        }
+        XCTAssertNil(AgentPaneLauncher.projectSkillsProblem(.opencode, AgentDetection(programs: [], loginPath: nil, shellProblem: nil)), "Aere's copy")
+        XCTAssertNil(problem(.codex, "codex", "0.179.0"))
+        XCTAssertNotNil(problem(.codex, "codex-acp", nil))
+        XCTAssertNil(problem(.claude, "claude-agent-acp", nil))
+        XCTAssertNotNil(problem(.copilot, "copilot", nil))
+
+        // Beside what the variable held; the rest of the environment as it was.
+        let folder = URL(fileURLWithPath: "/tmp/kit/skills"), name = "OPENCODE_CONFIG_CONTENT"
+        XCTAssertEqual(AgentPaneLauncher.adding(skills: folder, to: ["PATH": "/bin", name: #"{"model":"a/b"}"#]),
+                       ["PATH": "/bin", name: #"{"model":"a/b","skills":["/tmp/kit/skills"]}"#])
+        XCTAssertEqual(AgentPaneLauncher.adding(skills: folder, to: [name: "{ // mine"]), [name: "{ // mine"])
+    }
+
     func testQAClosedClientsAreNotKeptAliveByTheLauncher() async throws {
         let scratch = try makeScratch()
         let launch = try fakeLaunch(scratch: scratch)

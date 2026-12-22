@@ -413,7 +413,6 @@ final class AgentPaneChat {
         watchedSkills = next
         onChange?(.options)
     }
-    private var saidAboutSkills = false
     /// (PR 2) Watches the agent's skill folders while it runs (`AgentPaneSkillWatch`).
     private(set) var skillWatch: AgentPaneSkillWatch?
     /// Tests: no watch (a chat's folder is the test's own).
@@ -3278,6 +3277,7 @@ final class AgentPaneChat {
         case .failed(let message):
             appendEntry(.notice(text: AgentAttentionCaption.singleLine(message, limit: 300), isProblem: true))
         case .notice(let message):
+            if CodexAppServerClient.skillsNotices.contains(message), hasSaid(message) { break }
             appendEntry(.notice(text: AgentAttentionCaption.singleLine(message, limit: 300), isProblem: false))
         case .forkedSession(let id):
             // Opened once this turn ends (`handOverFork`).
@@ -3959,14 +3959,18 @@ final class AgentPaneChat {
     /// outside a project, and when the project has none on. What goes wrong is said once and never stops the chat.
     private func projectSkills() async -> ProjectSkillCopy? {
         guard let project = projectSpaceID, ProjectSkills.hasSkills(in: project) else { return nil }
-        guard ProjectSkillCopies.Layout(choice.kind) != nil else {
-            sayAboutSkills("\(choice.displayName) can't load a project's own skills yet. This chat goes on without them.")
+        if let problem = AgentPaneServices.launcher?.projectSkillsProblem(choice.kind) {
+            sayAboutSkills("\(problem) This chat goes on without them.")
             return nil
         }
         do {
-            return try await ProjectSkills.copy(for: choice.kind, in: project)
+            let copy = try await ProjectSkills.copy(for: choice.kind, in: project)
+            for skill in ProjectSkills.skills(in: project) where skill.isLeftOut {
+                sayAboutSkills("The skill \(skill.name) was left out: \(skill.problem ?? "")")
+            }
+            return copy
         } catch {
-            sayAboutSkills("The project's skills couldn't be made ready: \(error.localizedDescription) This chat goes on without them.")
+            sayAboutSkills("The project's skills couldn't be made ready: \(error.localizedDescription)")
             return nil
         }
     }
@@ -3981,10 +3985,13 @@ final class AgentPaneChat {
         }
     }
 
-    /// Once in a chat, however often its agent starts again.
+    private func hasSaid(_ text: String) -> Bool {
+        entries.contains { if case .notice(text, _) = $0.kind { true } else { false } }
+    }
+
+    /// Once in a chat, however often its agent starts again (its saved lines count too).
     private func sayAboutSkills(_ text: String) {
-        guard phase == .starting, !saidAboutSkills else { return }
-        saidAboutSkills = true
+        guard phase == .starting, !hasSaid(text) else { return }
         appendEntry(.notice(text: text, isProblem: true))
     }
 

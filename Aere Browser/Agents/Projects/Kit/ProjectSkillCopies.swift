@@ -14,7 +14,7 @@
 //    OpenCode      the same folder in its inline config (`AgentOpenCodeEnvironment.addingSkills`)
 //
 //  The copy is named after its contents, so chats with the same skills share one, a reopened chat finds the same path (the
-//  agent's saved context names it), and one that was changed by an agent is noticed and made again. Not in the storage
+//  agent's saved context names it), and one an agent changed is noticed and made again before the next chat starts with it. Not in the storage
 //  folder ("Application Support" has a space in it): skills run their scripts by path, and not all of them quote it.
 //
 
@@ -97,15 +97,13 @@ nonisolated enum ProjectSkillCopies {
         return entries.sorted { $0.path < $1.path }
     }
 
-    /// Whether a link at `path` (in the skill) to `destination` ends inside the skill.
+    /// Whether a link at `path` (in the skill) to `destination` ends inside the skill. Up first, then only down: a ".." after
+    /// a name could go up from wherever another link leads.
     private static func stays(_ destination: String, from path: String) -> Bool {
         guard !destination.hasPrefix("/") else { return false }
-        var depth = path.split(separator: "/").count - 1
-        for part in destination.split(separator: "/") where part != "." {
-            depth += part == ".." ? -1 : 1
-            if depth < 0 { return false }
-        }
-        return true
+        let parts = destination.split(separator: "/").filter { $0 != "." }
+        let ups = parts.prefix { $0 == ".." }.count
+        return ups < path.split(separator: "/").count && !parts.dropFirst(ups).contains("..")
     }
 
     /// Copies a skill's files. `target` must not be there yet.
@@ -153,8 +151,22 @@ nonisolated enum ProjectSkillCopies {
 
     // MARK: The copy
 
-    /// The copy of the skills `names` of `master` for `layout`, made when it isn't there (or isn't as it was made).
-    static func make(_ names: [String], from master: URL, layout: Layout, in home: URL) throws -> ProjectSkillCopy {
+    /// One at a time: chats that start together would take each other's copy away while they make it.
+    private static let lock = NSLock()
+
+    /// The copy of the skills `names` of `master` for `layout`, made when it isn't there (or isn't as it was made). A skill
+    /// that can't be copied (the person may have put anything in its folder since) is left out, with the reason.
+    static func make(_ names: [String], from master: URL, layout: Layout, in home: URL) throws -> (copy: ProjectSkillCopy?, leftOut: [String: String]) {
+        var leftOut: [String: String] = [:]
+        let good = names.filter { name in
+            do { _ = try entries(of: master.appendingPathComponent(name, isDirectory: true)) } catch { leftOut[name] = error.localizedDescription }
+            return leftOut[name] == nil
+        }
+        guard !good.isEmpty else { return (nil, leftOut) }
+        return (try lock.withLock { try makeAlone(good, from: master, layout: layout, in: home) }, leftOut)
+    }
+
+    private static func makeAlone(_ names: [String], from master: URL, layout: Layout, in home: URL) throws -> ProjectSkillCopy {
         let manager = FileManager.default
         func place(_ fingerprint: String) -> ProjectSkillCopy {
             let root = home.appendingPathComponent("\(fingerprint)-\(layout.rawValue)", isDirectory: true)
@@ -162,6 +174,7 @@ nonisolated enum ProjectSkillCopies {
         }
         let wanted = place(try fingerprint(of: names, in: master))
         if isWhole(wanted, layout) {
+            protect(wanted.root, isReadOnly: true)
             try? manager.setAttributes([.modificationDate: Date()], ofItemAtPath: wanted.root.path)
             return wanted
         }
@@ -176,8 +189,7 @@ nonisolated enum ProjectSkillCopies {
         let made = place(try fingerprint(of: names, in: skills(in: making, layout)))
         if !isWhole(made, layout) {
             erase(made.root)
-            // (Another chat that started at the same moment may have put its own there since: the same files.)
-            do { try manager.moveItem(at: making, to: made.root) } catch { guard isWhole(made, layout) else { throw error } }
+            try manager.moveItem(at: making, to: made.root)
         }
         protect(made.root, isReadOnly: true)
         return made
@@ -226,18 +238,24 @@ nonisolated enum ProjectSkillCopies {
         try? FileManager.default.removeItem(at: root)
     }
 
+    /// The project was deleted.
+    static func forget(_ home: URL) { lock.withLock { erase(home) } }
+
     /// At launch: copies no chat has started with for a while, and ones left half made.
     static func tidy(_ base: URL, now: Date = Date()) {
         let manager = FileManager.default
-        func inside(_ folder: URL) -> [URL] {
-            (try? manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        }
-        for home in inside(base) where UUID(uuidString: home.lastPathComponent) != nil {
-            for copy in inside(home) {
-                let used = (try? copy.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? now
-                if now.timeIntervalSince(used) > keptFor { erase(copy) }
+        func inside(_ folder: URL) -> [String] { (try? manager.contentsOfDirectory(atPath: folder.path)) ?? [] }
+        for project in inside(base) where UUID(uuidString: project) != nil {
+            let home = base.appendingPathComponent(project, isDirectory: true)
+            for name in inside(home) {
+                let copy = home.appendingPathComponent(name, isDirectory: true)
+                lock.withLock {
+                    // (Read under the lock: a chat may have taken it into use just now.)
+                    let used = (try? manager.attributesOfItem(atPath: copy.path))?[.modificationDate] as? Date ?? now
+                    if now.timeIntervalSince(used) > keptFor { erase(copy) }
+                }
             }
-            if inside(home).isEmpty { try? manager.removeItem(at: home) }
+            lock.withLock { if inside(home).isEmpty { try? manager.removeItem(at: home) } }
         }
     }
 }

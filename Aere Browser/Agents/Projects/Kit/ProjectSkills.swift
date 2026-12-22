@@ -23,6 +23,8 @@ nonisolated struct ProjectOwnSkill: Equatable, Identifiable, Sendable {
     var isOn = true
     /// Why agents can't use it (its files were changed since it was added).
     var problem: String?
+    /// The last chat that started couldn't be given it (`problem` says why); the next one tries again.
+    var isLeftOut = false
     /// The agents that have one of that name among their own skills too, and so load it in every chat of theirs.
     var alsoLoadedBy: [String] = []
 }
@@ -33,6 +35,8 @@ enum ProjectSkills {
 
     private struct File: Codable { var off: [String] = [] }
 
+    /// Skills the last copy had to leave out, and why.
+    private static var leftOut: [UUID: [String: String]] = [:]
     private static var shown: [UUID: (stamp: [String], skills: [ProjectOwnSkill])] = [:]
 
     static func folder(for project: UUID) -> URL {
@@ -67,8 +71,19 @@ enum ProjectSkills {
         }
     }
 
-    /// By name. The files are read again only when a SKILL.md changed.
+    /// By name.
     static func skills(in project: UUID) -> [ProjectOwnSkill] {
+        read(in: project).map { skill in
+            guard skill.problem == nil, skill.isOn, let why = leftOut[project]?[skill.id] else { return skill }
+            var skill = skill
+            skill.problem = why
+            skill.isLeftOut = true
+            return skill
+        }
+    }
+
+    /// As their SKILL.md files say; read again only when one changed.
+    private static func read(in project: UUID) -> [ProjectOwnSkill] {
         let manager = FileManager.default, root = folder(for: project)
         let names = ((try? manager.contentsOfDirectory(atPath: root.path)) ?? []).filter { !$0.hasPrefix(".") }
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
@@ -88,7 +103,8 @@ enum ProjectSkills {
         let skills = zip(names, elsewhere).map { name, agents in
             let words = AgentToolsSkills.frontMatter(skillFile(name))
             return ProjectOwnSkill(id: name, name: words.name ?? name, summary: words.description ?? "", isOn: !off.contains(name),
-                                   problem: problem(of: words, called: name, file: skillFile(name)),
+                                   problem: problem(of: words, called: name, file: skillFile(name))
+                                       .map { $0.isMissing ? "Its SKILL.md is gone." : $0.text },
                                    alsoLoadedBy: agents)
         }
         shown[project] = (stamp, skills)
@@ -96,8 +112,12 @@ enum ProjectSkills {
     }
 
     private static func agentsOwnFolders() -> [(agent: String, folders: [URL])] {
-        AgentToolsServices.kinds.map { kind in
-            (AereAgent(kind: kind).displayName, AgentToolsSkills.folders(kind, home: AgentToolsServices.home, project: nil).map(\.0))
+        // Where CLAUDE_CONFIG_DIR has moved Claude Code's (known once Aere has looked for the agents).
+        let moved = AgentToolsServices.testHome == nil ? AgentWorktrees.loginEnvironment?["CLAUDE_CONFIG_DIR"] : nil
+        let claudeDir = moved.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true) }
+        return AgentToolsServices.kinds.map { kind in
+            (AereAgent(kind: kind).displayName,
+             AgentToolsSkills.folders(kind, home: AgentToolsServices.home, project: nil, claudeDir: claudeDir).map(\.0))
         }
     }
 
@@ -108,16 +128,16 @@ enum ProjectSkills {
     /// Whether a chat of the project has any to load.
     static func hasSkills(in project: UUID) -> Bool { !usable(in: project).isEmpty }
 
-    private static func usable(in project: UUID) -> [String] { skills(in: project).filter { $0.isOn && $0.problem == nil }.map(\.id) }
+    private static func usable(in project: UUID) -> [String] { read(in: project).filter { $0.isOn && $0.problem == nil }.map(\.id) }
 
     /// Agents choose a skill by its name and its description: one without either is never used, or isn't loaded at all.
-    private nonisolated static func problem(of words: (name: String?, description: String?), called name: String, file: URL) -> String? {
+    private nonisolated static func problem(of words: (name: String?, description: String?), called name: String, file: URL) -> (text: String, isMissing: Bool)? {
         guard FileManager.default.fileExists(atPath: file.path) else {
-            return "\(name) has no SKILL.md. Pick the folder that has one."
+            return ("\(name) has no SKILL.md. Pick the folder that has one.", true)
         }
         if words.name == nil || words.description == nil {
             let missing = words.name != nil ? "a description" : words.description != nil ? "a name" : "a name and a description"
-            return "Its SKILL.md needs \(missing) at the top."
+            return ("Its SKILL.md needs \(missing) at the top.", false)
         }
         return nil
     }
@@ -135,7 +155,7 @@ enum ProjectSkills {
         let source = picked.resolvingSymlinksInPath(), root = folder(for: project)
         let words = AgentToolsSkills.frontMatter(source.appendingPathComponent("SKILL.md"))
         if let problem = problem(of: words, called: picked.lastPathComponent, file: source.appendingPathComponent("SKILL.md")) {
-            throw AgentToolsFailure(problem)
+            throw AgentToolsFailure(problem.text)
         }
         let name = words.name ?? picked.lastPathComponent, id = folderName(name)
         if id == "aere" || id.hasPrefix("aere-") {
@@ -147,6 +167,7 @@ enum ProjectSkills {
         guard now.count < maxSkills else { throw AgentToolsFailure("A project can have \(maxSkills) skills of its own.") }
         try FileManager.default.createDirectory(at: ProjectKit.folder(for: project), withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
+        leftOut[project]?[id] = nil
         let making = root.appendingPathComponent(".adding-\(UUID().uuidString)", isDirectory: true)
         try await Task.detached(priority: .userInitiated) {
             do { try ProjectSkillCopies.copy(source, to: making) } catch {
@@ -218,16 +239,22 @@ enum ProjectSkills {
         let names = usable(in: project)
         guard !names.isEmpty, let layout = ProjectSkillCopies.Layout(kind) else { return nil }
         let master = folder(for: project), home = copies.appendingPathComponent(project.uuidString, isDirectory: true)
-        return try await Task.detached(priority: .userInitiated) {
+        let made = try await Task.detached(priority: .userInitiated) {
             try ProjectSkillCopies.make(names, from: master, layout: layout, in: home)
         }.value
+        if made.leftOut != leftOut[project] ?? [:] {
+            leftOut[project] = made.leftOut
+            ProjectSpaces.changed()
+        }
+        return made.copy
     }
 
     /// The project was deleted (`ProjectKit.forget` takes its own files).
     static func forgetCopies(of project: UUID) {
         shown[project] = nil
+        leftOut[project] = nil
         let home = copies.appendingPathComponent(project.uuidString, isDirectory: true)
-        Task.detached(priority: .utility) { ProjectSkillCopies.erase(home) }
+        Task.detached(priority: .utility) { ProjectSkillCopies.forget(home) }
     }
 
     /// At launch.
@@ -238,6 +265,7 @@ enum ProjectSkills {
 
     static func resetForTests() {
         shown = [:]
+        leftOut = [:]
         trash = moveToTrash
     }
 }

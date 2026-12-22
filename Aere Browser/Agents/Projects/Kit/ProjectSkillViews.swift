@@ -28,7 +28,7 @@ final class ProjectSkillRowView: ProjectKitItemView {
         // Adding it here doesn't take it out of an agent's own skills, and then it isn't this project's only.
         let others = skill.alsoLoadedBy
         if !others.isEmpty {
-            return "\(others.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) \(others.count == 1 ? "has" : "have") it in every chat anyway"
+            return (skill.isOn ? "" : "Off · ") + "\(others.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) \(others.count == 1 ? "has" : "have") it in every chat anyway"
         }
         return skill.isOn ? "This project only" : "Off · chats don’t load it"
     }
@@ -104,10 +104,11 @@ extension BrowserWindowController {
             }
             guard let self else { return }
             if added.isEmpty { self.refreshProjectDesk() } else { self.projectKitChanged(in: project, says: false) }
-            if let failure { return self.rootView.pageNotice.show(failure, kind: .problem) }
             let names = added.count == 1 ? added[0].name : "\(added.count) skills"
-            self.rootView.pageNotice.show("Added \(names) to this project.", kind: .saved)
-            self.sayWhenKitApplies(in: project)
+            if let failure {
+                return self.rootView.pageNotice.show(added.isEmpty ? failure : "Added \(names). \(failure)", kind: .problem)
+            }
+            if !self.sayWhenKitApplies(in: project) { self.rootView.pageNotice.show("Added \(names) to this project.", kind: .saved) }
         }
     }
 
@@ -133,7 +134,9 @@ extension BrowserWindowController {
         }
         projectKitChanged(in: project, says: false)  // (the Undo note stands there)
         ItemUndoToast.show("Moved \(removed.skill.name) to the Trash", in: window,
-                           failure: AereProjects.project(project) == nil ? "The project is gone" : "It isn’t in the Trash any more") { [weak self] in
+                           failure: AereProjects.project(project) == nil ? "The project is gone"
+                               : ProjectSkills.skills(in: project).contains { $0.id == id } ? "The project has another skill called \(removed.skill.name) now"
+                               : "It isn’t in the Trash any more") { [weak self] in
             guard ProjectSkills.putBack(removed, in: project) else { return false }
             self?.projectKitChanged(in: project, says: false)
             return true

@@ -85,6 +85,8 @@ protocol AgentPaneLaunching: AnyObject {
     /// its environment. A default leaves them out.
     func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?,
                     skillsFolder: URL?) throws -> any AgentChatClient
+    /// (Project skills) Why `kind`, as it is on this Mac, can't be given a project's own skills, in a sentence (nil: it can).
+    func projectSkillsProblem(_ kind: AgentPaneAgentKind) -> String?
     /// Aere's MCP server entry for a chat whose session is `sessionID`: the embedded `aere` helper with that chat's
     /// key (`AgentPaneSessionKeying.issueKey`) in `AERE_CLIENT_TOKEN`.
     func mcpServer(for sessionID: AgentSessionID) throws -> AgentChatMCPServer
@@ -99,6 +101,9 @@ extension AgentPaneLaunching {
     func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?,
                     skillsFolder: URL?) throws -> any AgentChatClient {
         try makeClient(for: kind, model: model, projectFolder: projectFolder, profileID: profileID)
+    }
+    func projectSkillsProblem(_ kind: AgentPaneAgentKind) -> String? {
+        kind == .copilot ? "\(AereAgent(kind: kind).displayName) can't load a project's own skills yet." : nil
     }
 
     func setUp(_ kind: AgentPaneAgentKind, progress: @escaping @MainActor (String) -> Void) async throws {

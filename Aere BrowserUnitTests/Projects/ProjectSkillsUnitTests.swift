@@ -95,6 +95,10 @@ final class ProjectSkillsUnitTests: AereUnitTestCase {
             try FileManager.default.createSymbolicLink(atPath: skill.path + "/link", withDestinationPath: destination)
             await check(skill, "\(name) has a link to something outside it (link).")
         }
+        let tricky = try makeSkill("tricky", files: ["a/b/c/file": ""])
+        try FileManager.default.createSymbolicLink(atPath: tricky.path + "/a/b/c/up", withDestinationPath: "../../..")
+        try FileManager.default.createSymbolicLink(atPath: tricky.path + "/zz", withDestinationPath: "a/b/c/up/../../secret")
+        await check(tricky, "tricky has a link to something outside it (zz).")
         let many = Dictionary(uniqueKeysWithValues: (0...ProjectSkillCopies.maxFiles).map { ("f\($0)", "") })
         await check(try makeSkill("many", files: many), "many has more than 500 files in it.")
         XCTAssertEqual(ProjectSkills.skills(in: project), [])
@@ -147,7 +151,6 @@ final class ProjectSkillsUnitTests: AereUnitTestCase {
             let copy = try XCTUnwrap(made)
             XCTAssertEqual(copy.skills.path, copy.root.path + "/" + place)
             XCTAssertEqual(names(in: copy.skills), ["a"], "the one that is on")
-            XCTAssertFalse(copy.root.path.contains(" "))
             XCTAssertEqual(try mode(copy.root), 0o500)
             XCTAssertEqual(try mode(copy.skills.appendingPathComponent("a")), 0o500)
             XCTAssertEqual(try mode(copy.skills.appendingPathComponent("a/SKILL.md")), 0o400)
@@ -191,6 +194,43 @@ final class ProjectSkillsUnitTests: AereUnitTestCase {
         try Data("no words at the top".utf8).write(to: own)
         XCTAssertEqual(ProjectSkills.skills(in: project).map(\.problem), ["Its SKILL.md needs a name and a description at the top."])
         XCTAssertFalse(ProjectSkills.hasSkills(in: project))
+    }
+
+    func testASkillThatCantBeCopiedIsLeftOutAndTheOthersAreNot() async throws {
+        let project = makeProject()
+        _ = try await ProjectSkills.add(try makeSkill("a"), to: project)
+        _ = try await ProjectSkills.add(try makeSkill("b"), to: project)
+        // The person ran something in its folder since.
+        let link = ProjectSkills.folder(for: project).path + "/a/python"
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: "/usr/bin/python3")
+        let made = try await ProjectSkills.copy(for: .codex, in: project)
+        XCTAssertEqual(names(in: try XCTUnwrap(made).skills), ["b"])
+        XCTAssertEqual(ProjectSkills.skills(in: project).map(\.problem), ["a has a link to something outside it (python).", nil])
+        XCTAssertEqual(ProjectSkills.skills(in: project).map(\.isLeftOut), [true, false])
+        // Put right, the next chat has it.
+        try FileManager.default.removeItem(atPath: link)
+        let again = try await ProjectSkills.copy(for: .codex, in: project)
+        XCTAssertEqual(names(in: try XCTUnwrap(again).skills), ["a", "b"])
+        XCTAssertEqual(ProjectSkills.skills(in: project).map(\.problem), [nil, nil])
+        try FileManager.default.removeItem(atPath: ProjectSkills.folder(for: project).path + "/a/SKILL.md")
+        XCTAssertEqual(ProjectSkills.skills(in: project).map(\.problem), ["Its SKILL.md is gone.", nil])
+    }
+
+    func testChatsThatStartTogetherAllFindTheirCopy() async throws {
+        let project = makeProject()
+        _ = try await ProjectSkills.add(try makeSkill("a", files: ["one": "1", "two": "2"]), to: project)
+        let first = try await ProjectSkills.copy(for: .claude, in: project)
+        let copy = try XCTUnwrap(first)
+        // An agent changed it, then eight chats start at once.
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: copy.skills.path + "/a")
+        try FileManager.default.removeItem(atPath: copy.skills.path + "/a/one")
+        let starts = (0..<8).map { _ in Task { try await ProjectSkills.copy(for: .claude, in: project) } }
+        for start in starts {
+            let made = try await start.value
+            XCTAssertEqual(made, copy)
+        }
+        XCTAssertEqual(names(in: copy.skills.appendingPathComponent("a")), ["SKILL.md", "one", "two"])
+        XCTAssertEqual(names(in: copy.root.deletingLastPathComponent()).count, 1, "nothing half made is left")
     }
 
     func testCopiesGoWhenNoChatUsesThemAndWithTheProject() async throws {

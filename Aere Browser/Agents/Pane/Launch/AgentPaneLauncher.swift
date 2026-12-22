@@ -411,6 +411,30 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         })
     }
 
+    func projectSkillsProblem(_ kind: AgentPaneAgentKind) -> String? {
+        if AgentPaneServices.testLaunchOverride?(kind) != nil { return nil }
+        return detection.flatMap { Self.projectSkillsProblem(kind, $0) }
+    }
+
+    static func projectSkillsProblem(_ kind: AgentPaneAgentKind, _ detection: AgentDetection) -> String? {
+        let name = AereAgent(kind: kind).displayName
+        switch kind {
+        case .claude, .antigravity:
+            return nil
+        case .codex:
+            // The adapter has no call for more skills folders.
+            return detection.program("codex-acp")?.isFound == true ? "\(name) can't load the project's skills through codex-acp." : nil
+        case .opencode:
+            // OpenCode 1 has `skills` in another shape, and doesn't start at all with a setting it can't read. (The person's
+            // own runs before Aere's copy, which is newer.)
+            guard let own = detection.program(AgentOpenCodeRuntime.programName), own.isFound else { return nil }
+            let version = own.version.map { String($0.drop { !$0.isNumber }) }
+            return AgentAntigravityRuntime.isOlder(version, than: "2.0.0") == false ? nil : "The project's skills need OpenCode 2 or newer."
+        case .copilot:
+            return "\(name) can't load a project's own skills yet."
+        }
+    }
+
     /// (Project skills, 2026-12-22) OpenCode's environment with the folder of the project's own skills. As it was when the
     /// person's own inline config can't be read.
     nonisolated static func adding(skills folder: URL, to environment: [String: String]) -> [String: String] {

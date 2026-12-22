@@ -268,6 +268,12 @@ public actor CodexAppServerClient: AgentChatClient {
         return id
     }
 
+    /// What a chat says when Codex didn't take them (it says each once).
+    public nonisolated static let skillsNotices = [
+        "This version of Codex can't load the project's skills. Update Codex to use them here.",
+        "Codex didn't take the project's skills this time. This chat goes on without them.",
+    ]
+
     /// (Project skills, 2026-12-22) The project's own skills, beside the ones Codex finds by itself. It holds for this
     /// app-server only, which runs this one chat; nothing is written to the person's Codex settings. An older Codex that
     /// doesn't know the call goes on without them.
@@ -277,7 +283,10 @@ public actor CodexAppServerClient: AgentChatClient {
             _ = try await call("skills/extraRoots/set", ["extraRoots": [folder.path]], timeout: Self.requestTimeout)
         } catch {
             guard !closed else { return }
-            continuation.yield(.notice("This version of Codex can't load the project's skills. Update Codex to use them here."))
+            // Unknown to an older one ("Method not found", or "unknown variant" when it reads the call as one of its own).
+            let answer = error as? AgentRPCError
+            let isUnknown = answer.map { $0.code == -32601 || $0.message.contains("unknown variant") } ?? false
+            continuation.yield(.notice(isUnknown ? Self.skillsNotices[0] : Self.skillsNotices[1]))
         }
     }
 

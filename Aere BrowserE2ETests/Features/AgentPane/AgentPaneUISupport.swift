@@ -627,6 +627,8 @@ final class FakePaneLauncher: AgentPaneLaunching {
     /// (Nightly security review) The profile each client was made for (its saved keys come only from there).
     private(set) var profiles: [UUID?] = []
 
+    /// (Project skills) Whether the agents take extra roots.
+    var takesExtraRoots = true
     /// (Project skills) The folder of the project's own skills each client was made with, when it was made with any.
     private(set) var skillsFolders: [URL?] = []
 
@@ -644,6 +646,7 @@ final class FakePaneLauncher: AgentPaneLaunching {
         client.holdsStart = holdsStart
         if signedOut.contains(kind) { client.startError = .notSignedIn("Not logged in. Run /login.") }
         if let error = startErrorsByKind[kind] { client.startError = error }
+        client.acceptsAdditionalDirectories = takesExtraRoots
         client.exitsAfterNewSession = exitsAfterNewSessionByKind.contains(kind)
         client.listsOptionsOnLoad = listsOptionsOnLoad
         client.silentCommands = silentCommands

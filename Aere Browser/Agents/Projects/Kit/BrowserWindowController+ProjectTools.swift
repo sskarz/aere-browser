@@ -34,12 +34,15 @@ extension BrowserWindowController {
     }
 
     /// Open chats read the project's tools and skills when their agent starts.
-    func sayWhenKitApplies(in project: UUID) {
+    /// False (and nothing said) when the project has none open.
+    @discardableResult
+    func sayWhenKitApplies(in project: UUID) -> Bool {
         let hasOpenChat = ProjectSpaces.allChats.contains { chat in
             chat.projectSpaceID == project && ![.closed, .resting].contains(chat.phase) && chat.agentProcessIdentifier != nil
         }
-        guard hasOpenChat else { return }
+        guard hasOpenChat else { return false }
         rootView.pageNotice.show("New chats use this now. Open chats do when their agent next starts.", kind: .info)
+        return true
     }
 
     /// The card for tool `id`, or (nil) a new one.

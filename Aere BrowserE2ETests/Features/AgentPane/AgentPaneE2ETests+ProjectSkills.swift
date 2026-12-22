@@ -57,6 +57,29 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(coordinator.entries.contains { if case .notice = $0.kind { true } else { false } })
     }
 
+    /// A chat that wakes has the skills as they are then; an agent too old for them says so once.
+    func testAChatThatWakesHasTheProjectsSkillsAsTheyAreThen() async throws {
+        let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
+        rig.launcher.takesExtraRoots = false
+        let (controller, _, space, base) = try skillsProject("Community")
+        _ = try await ProjectSkills.add(try makeSkill("release-post", in: base), to: space.id)
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Hello")
+        let tooOld = "This version of \(coordinator.choice.displayName) can't load the project's skills. Update it to use them here."
+        func said() -> Int { coordinator.entries.filter { if case .notice(tooOld, _) = $0.kind { true } else { false } }.count }
+        XCTAssertEqual(said(), 1)
+
+        _ = try await ProjectSkills.add(try makeSkill("welcome", in: base), to: space.id)
+        let before = rig.launcher.clients.count
+        XCTAssertTrue(coordinator.rest())
+        coordinator.wake()
+        let awake = await waitUntil(timeout: 5) { rig.launcher.clients.count == before + 1 && coordinator.phase == .ready }
+        XCTAssertTrue(awake, "\(coordinator.phase)")
+        let skills = try XCTUnwrap(rig.launcher.clients.last?.sessionOptions?.skillsFolder)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: skills.path).sorted(), ["release-post", "welcome"])
+        XCTAssertEqual(said(), 1, "once in a chat")
+    }
+
     func testAChatOutsideTheProjectNeverHearsOfItsSkills() async throws {
         let rig = paneRig()
         let (controller, window) = try paneWindow()
