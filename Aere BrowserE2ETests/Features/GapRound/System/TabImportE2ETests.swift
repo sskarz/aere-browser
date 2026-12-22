@@ -191,6 +191,27 @@ final class TabImportE2ETests: AereE2ETestCase {
         }
     }
 
+    /// (Real-browser import check 2026-12-21) Eight imports in one sitting: from the fourth, the earlier summaries ran over
+    /// the privacy note and then off the window. The result area now stops above the note; the oldest rows drop off.
+    func testManyImportSummariesStayAboveThePrivacyNote() throws {
+        let panel = OnboardingImportPanel(frame: NSRect(x: 0, y: 0, width: 720, height: 520))
+        panel.setBrowsers([], icons: [:])
+        panel.status.state = .done("Imported 16 bookmarks and 22 history entries from Chrome. Left in Chrome: 1 bookmark "
+                                   + "that isn't a web page.")
+        panel.status.earlier = (1...10).map {
+            "Imported \($0) bookmarks and 22 history entries from Browser \($0). Already here: 14 history entries. "
+                + "Left in Browser \($0): 1 bookmark that isn't a web page."
+        }
+        panel.needsLayout = true
+        panel.layoutSubtreeIfNeeded()
+        let note = try XCTUnwrap(panel.subviews.first { $0.identifier?.rawValue == "aere.onboarding.privacyNote" })
+        let status = panel.status
+        XCTAssertGreaterThan(status.textLayout(width: status.bounds.width).height, status.bounds.height,
+                             "the test shows more rows than fit")
+        XCTAssertLessThanOrEqual(status.frame.maxY, note.frame.minY, "the summaries run into the privacy note")
+        XCTAssertLessThanOrEqual(note.frame.maxY, panel.bounds.height + 0.5)
+    }
+
     /// (Real-browser import check 2026-12-21) Chromium 162 no longer writes `Bookmarks`, only `EncryptedBookmarks2`
     /// (Chrome 159 writes both): the bookmarks can't be read, and the summary says so. The history still comes over.
     func testEncryptedBookmarksAreSaid() throws {
