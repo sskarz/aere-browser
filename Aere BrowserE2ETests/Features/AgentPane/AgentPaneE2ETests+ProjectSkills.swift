@@ -49,7 +49,7 @@ extension AgentPaneE2ETests {
         let coordinator = try await paneCoordinator(controller, space.id)
         let options = try XCTUnwrap(rig.launcher.clients.last?.sessionOptions)
         let skills = try XCTUnwrap(options.skillsFolder)
-        XCTAssertEqual(rig.launcher.skillsFolders.last ?? nil, skills, "the launcher is told before the agent starts (OpenCode)")
+        XCTAssertEqual(rig.launcher.kits.last?.skills?.skills, skills, "the launcher is told before the agent starts (OpenCode)")
         XCTAssertTrue(FileManager.default.fileExists(atPath: skills.appendingPathComponent("release-post/SKILL.md").path))
         XCTAssertFalse(skills.path.hasPrefix(ProjectSkills.folder(for: space.id).path), "a copy, never the project's own files")
         XCTAssertEqual(coordinator.choice.kind, .claude)
@@ -95,7 +95,7 @@ extension AgentPaneE2ETests {
         let client = try await paneOpenChat(rig, in: controller, window: window)
         XCTAssertNil(client.sessionOptions?.skillsFolder)
         XCTAssertEqual(client.sessionOptions?.additionalDirectories, [])
-        XCTAssertEqual(rig.launcher.skillsFolders.compactMap { $0 }, [])
+        XCTAssertEqual(rig.launcher.kits.allSatisfy { $0 == ProjectChatKit() }, true)
     }
 
     func testThePersonAddsOpensTurnsOffAndRemovesASkillInTheContextTab() async throws {

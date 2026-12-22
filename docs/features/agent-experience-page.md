@@ -153,8 +153,10 @@ A thread's own chat says "Reported back to the coordinator · 2:31 PM" where it 
 
 ### Context tab (`ProjectContextView.swift`)
 
-- **Tools** (`aere.context.tools`, "+ Add" `aere.context.tools.add`, 2026-12-22): MCP servers only this project's chats load
-  (`docs/features/project-tools.md`).
+- **Instructions** (`aere.context.instructions`, "Edit" `aere.context.instructions.edit`, 2026-12-22): what the person wrote for
+  every chat of the project, sent to its agents word for word (`docs/features/project-instructions.md`).
+- **Tools** (`aere.context.tools`, "+ Add" `aere.context.tools.add`, 2026-12-22): MCP servers only this project's chats load, and
+  a switch for each one the agents have everywhere (`aere.context.shared`; `docs/features/project-tools.md`).
 - **Skills** (`aere.context.skills`, "+ Add" `aere.context.skills.add`, 2026-12-22): skills only this project's chats load, a
   row each (`aere.context.skills.N`; `docs/features/project-skills.md`).
 - **Folders** (`aere.context.folders`, "+ Add" `aere.context.addFolder`): one row per folder (`aere.context.folder.N`)
@@ -170,7 +172,7 @@ A thread's own chat says "Reported back to the coordinator · 2:31 PM" where it 
 - **About** (`aere.context.about`): "Made Dec 13 · N threads", and "Coordinator: X · change it from the chat's agent
   chip". Artifact counts and sizes come with PR C.
 
-There is no instructions field: Aere doesn't add prompts.
+Aere adds no prompts of its own: the instructions are the person's words, unchanged.
 
 ### Empty project, narrow window, archived project
 

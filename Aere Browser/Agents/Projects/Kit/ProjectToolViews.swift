@@ -24,12 +24,15 @@ extension ProjectContextView {
         var isOn = true
         var hasProblem = false
         var isWeb = false
+        /// The agents it can go back to (empty: it was made here).
+        var origin: [AgentPaneAgentKind] = []
 
         init(_ tool: ProjectTool) {
             id = tool.id
             name = tool.name
             isOn = tool.isOn
             isWeb = tool.isWeb
+            origin = tool.origin?.agents ?? []
             hasProblem = tool.isOn && tool.problem != nil
             if !tool.isOn {
                 line = "Off · chats don’t load it"
@@ -56,6 +59,7 @@ final class ProjectToolRowView: ProjectKitItemView {
     private(set) var item: ProjectContextView.ToolItem
     var onCheck: (() -> Void)?
     var onSwitch: ((Bool) -> Void)?
+    var onMoveBack: (() -> Void)?
 
     init(item: ProjectContextView.ToolItem, identifier: String) {
         self.item = item
@@ -78,6 +82,9 @@ final class ProjectToolRowView: ProjectKitItemView {
         let isOn = item.isOn
         menu.own = [.action(.init("Check Again", "\(baseID).check", isEnabled: isOn) { [weak self] in self?.onCheck?() }),
                     .action(.init(isOn ? "Turn Off" : "Turn On", "\(baseID).switch") { [weak self] in self?.onSwitch?(!isOn) })]
+        if !item.origin.isEmpty {
+            menu.own.append(.action(.init("Move Back to \(ProjectSharedTools.names(item.origin))", "\(baseID).moveBack") { [weak self] in self?.onMoveBack?() }))
+        }
         return menu
     }
 }

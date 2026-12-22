@@ -254,14 +254,25 @@ final class ProjectSkillsUnitTests: AereUnitTestCase {
         XCTAssertEqual(ProjectSkills.skills(in: project), [])
     }
 
-    func testOpenCodesFolderJoinsWhatItsVariableHolds() throws {
+    func testWhatOpenCodeIsGivenJoinsWhatItsVariableHolds() throws {
         let folder = URL(fileURLWithPath: "/tmp/kit/skills")
-        func adding(_ config: String?) -> String? { AgentOpenCodeEnvironment.addingSkills(folder, to: config) }
+        func adding(_ config: String?) -> String? { AgentOpenCodeEnvironment.adding(skills: folder, instructions: nil, hiding: [], to: config) }
         XCTAssertEqual(adding(nil), #"{"skills":["/tmp/kit/skills"]}"#)
         XCTAssertEqual(adding(" "), #"{"skills":["/tmp/kit/skills"]}"#)
         XCTAssertEqual(adding(#"{"model":"x/y","skills":["/own"]}"#), #"{"model":"x/y","skills":["/own","/tmp/kit/skills"]}"#)
         XCTAssertNil(adding("{ // mine\n}"), "the person's own stays as it is")
         XCTAssertNil(adding(#"{"skills":{"paths":[]}}"#))
+
+        // The project's instructions, and the servers of the person's own that it goes without.
+        let words = URL(fileURLWithPath: "/tmp/kit/instructions.md")
+        func other(_ config: String?, hiding: [String] = []) -> String? {
+            AgentOpenCodeEnvironment.adding(skills: nil, instructions: hiding.isEmpty ? words : nil, hiding: hiding, to: config)
+        }
+        XCTAssertEqual(other(#"{"instructions":["own.md"]}"#), #"{"instructions":["own.md","/tmp/kit/instructions.md"]}"#)
+        XCTAssertNil(other(#"{"instructions":"own.md"}"#))
+        XCTAssertEqual(other(#"{"mcp":{"timeout":5,"servers":{"notes":{"type":"local"}}}}"#, hiding: ["GitHub"]),
+                       #"{"mcp":{"servers":{"GitHub":{"command":["true"],"disabled":true,"type":"local"},"notes":{"type":"local"}},"timeout":5}}"#)
+        XCTAssertNil(other(#"{"mcp":[]}"#, hiding: ["GitHub"]))
     }
 
     func testASkillAmongAnAgentsOwnIsStillLoadedEverywhere() async throws {

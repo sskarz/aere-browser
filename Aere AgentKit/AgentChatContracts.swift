@@ -103,6 +103,15 @@ nonisolated public struct AgentChatSessionOptions: Sendable, Equatable {
     /// have it in `additionalDirectories`, OpenCode in its environment.
     public var skillsFolder: URL?
 
+    /// (Project instructions, 2026-12-22, Sanskar's pick "Build all three") What the person wrote for every chat of this
+    /// project, sent word for word through the agent's own way of adding to its instructions; Aere adds nothing to it. The
+    /// person's exception to "no injected prompts": only words they typed in the project's Context tab. Nil outside a project.
+    /// (OpenCode reads them from a file named in its environment.)
+    public var projectInstructions: String?
+    /// (Project tools) MCP servers from the agent's own settings, by name, that the person turned off in this project. Only
+    /// this session is told; the agent's settings stay as they are.
+    public var hiddenServers: [String] = []
+
     /// Aere's own server first, then the project's.
     public var allServers: [AgentChatMCPServer] { [mcpServer] + projectServers }
 
@@ -133,6 +142,9 @@ nonisolated public struct AgentChatAgentInfo: Sendable, Equatable {
     /// (2026-12-16) The agent deletes one of its own sessions from its history (ACP `sessionCapabilities.delete`, an
     /// object when supported, stable since June 2026; codex `thread/delete`).
     public var canDeleteSessions = false
+    /// (Project instructions, 2026-12-22) The agent takes words to add to its own instructions when a session starts (ACP
+    /// `sessionCapabilities.systemPrompt`, Antigravity's `_meta.antigravity.systemPrompt`, codex `developerInstructions`).
+    public var acceptsInstructions = false
     /// (2026-12-17, queueing) How the agent takes a message into a turn that runs (steering), if it can.
     public var steering: AgentChatSteering = .none
 

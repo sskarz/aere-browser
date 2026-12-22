@@ -272,6 +272,49 @@ extension AgentPaneUnitTests {
         await other.close()
     }
 
+    /// (Project instructions, 2026-12-22) What the person wrote for the project goes word for word the way the agent takes it,
+    /// when it starts and when it wakes; the servers that are off in the project go to Claude Code only, for this session.
+    func testACPAgentsAreGivenAProjectsInstructionsTheirOwnWay() async throws {
+        let scratch = try makeScratch()
+        let words = "Answer in  English.\n\nNo emoji.\n"
+        var session = ""
+        func extras(_ flags: [String], resume: Bool = false) async throws -> [String: Any] {
+            let client = ACPClient(launch: try fakeLaunch(["--sessions", scratch.path("sessions.json")] + flags, scratch: scratch))
+            let log = AgentChatLog(client)
+            let info = try await client.start()
+            XCTAssertEqual(info.acceptsInstructions, flags.contains("--takes-instructions"))
+            var options = AgentChatSessionOptions(mcpServer: AgentChatMCPServer(command: "/usr/bin/true", environment: [:]), projectFolder: scratch.folder)
+            options.projectInstructions = words
+            options.hiddenServers = ["GitHub"]
+            if resume { _ = try await client.loadSession(session, cwd: scratch.folder.path, options: options) } else { session = try await client.newSession(options) }
+            try await ask(client, "extras")
+            let seen = await waitUntil { log.text.contains("extras: ") }
+            XCTAssertTrue(seen, log.text)
+            let json = try XCTUnwrap(log.text.components(separatedBy: "extras: ").last)
+            await client.close()
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        }
+
+        for resume in [false, true] {
+            let claude = try await extras(["--claude-background", "--takes-instructions", "acp"], resume: resume)
+            let prompt = try XCTUnwrap(claude["systemPrompt"] as? [String: Any])
+            XCTAssertEqual(prompt["mode"] as? String, "append", "beside the agent's own, never instead")
+            XCTAssertEqual((prompt["content"] as? [[String: Any]])?.map { $0["text"] as? String }, [words])
+            let meta = (claude["meta"] as? [String: Any])?["claudeCode"] as? [String: Any]
+            let settings = (meta?["options"] as? [String: Any])?["settings"] as? [String: Any]
+            XCTAssertEqual(settings?["deniedMcpServers"] as? [[String: String]], [["serverName": "GitHub"]])
+            XCTAssertEqual((meta?["emitRawSDKMessages"] as? [Any])?.count, 2, "and what it told Aere before")
+        }
+
+        let antigravity = try await extras(["--takes-instructions", "antigravity"])
+        XCTAssertEqual(antigravity["systemPrompt"] as? NSNull, NSNull())
+        XCTAssertEqual(antigravity["meta"] as? NSDictionary, ["antigravity": ["systemPrompt": ["append": words]]])
+
+        let neither = try await extras([])
+        XCTAssertEqual(neither["systemPrompt"] as? NSNull, NSNull(), "an agent that doesn't say it takes them isn't sent any")
+        XCTAssertEqual(neither["meta"] as? NSNull, NSNull())
+    }
+
     func testACPNotSignedInIsMapped() async throws {
         let scratch = try makeScratch()
         // The agent wants a sign-in method and there is no key: session/new says auth_required.

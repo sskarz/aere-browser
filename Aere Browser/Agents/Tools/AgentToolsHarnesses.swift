@@ -103,11 +103,21 @@ nonisolated struct ClaudeToolsHarness: AgentToolsHarness {
     func addCommand(_ draft: AgentToolsDraft, project: URL?) -> AgentToolsCommand {
         var words = ["mcp", "add", "--scope", Self.scopeWord(draft.scope)]
         if draft.isURL {
-            words += ["--transport", "http", draft.trimmedName, draft.trimmedTarget]
+            words += ["--transport", "http", draft.trimmedName, draft.trimmedTarget] + draft.keyWords("--header", ": ")
         } else {
-            words += [draft.trimmedName, "--"] + draft.words
+            words += [draft.trimmedName] + draft.keyWords("-e", "=") + ["--"] + draft.words
         }
         return AgentToolsCommand(arguments: words, folder: draft.scope == .everywhere ? nil : project)
+    }
+
+    func ownServers() async throws -> [AgentToolsOwnServer] {
+        let file = configFile
+        return await AgentToolsFiles.offMain {
+            let entries = AgentToolsFiles.jsonObject(at: file)?["mcpServers"] as? [String: Any] ?? [:]
+            return AgentToolsOwnServers.servers(entries, AgentToolsOwnServers.claude) {
+                AgentToolsServer(name: $0, target: "", isRemote: false, scope: .everywhere)
+            }
+        }
     }
 
     func add(_ draft: AgentToolsDraft, project: URL?) async throws {
@@ -241,8 +251,19 @@ nonisolated struct CodexToolsHarness: AgentToolsHarness {
 
     func addCommand(_ draft: AgentToolsDraft, project: URL?) -> AgentToolsCommand {
         let words = draft.isURL ? ["mcp", "add", draft.trimmedName, "--url", draft.trimmedTarget]
-                                : ["mcp", "add", draft.trimmedName, "--"] + draft.words
+                                : ["mcp", "add", draft.trimmedName] + draft.keyWords("--env", "=") + ["--"] + draft.words
         return AgentToolsCommand(arguments: words, folder: nil)
+    }
+
+    func ownServers() async throws -> [AgentToolsOwnServer] {
+        let result = await run(program, ["mcp", "list", "--json"], program.workFolder, AgentToolsCLI.listTimeout)
+        guard result.succeeded else { throw AgentToolsFailure("Codex couldn't list its servers: \(result.reason).") }
+        let folder = program.environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? program.home.appendingPathComponent(".codex", isDirectory: true)
+        let settings = await AgentToolsFiles.offMain {
+            (try? String(contentsOf: folder.appendingPathComponent("config.toml"), encoding: .utf8)).flatMap(AgentToolsOwnServers.codexSettings)
+        }
+        return AgentToolsOwnServers.codex(result.output, settings: settings)
     }
 
     func add(_ draft: AgentToolsDraft, project: URL?) async throws {
@@ -313,9 +334,20 @@ nonisolated struct AntigravityToolsHarness: AgentToolsHarness {
     }
 
     func addCommand(_ draft: AgentToolsDraft, project: URL?) -> AgentToolsCommand {
-        let words = draft.isURL ? ["mcp", "add", draft.trimmedName, draft.trimmedTarget]
-                                : ["mcp", "add", draft.trimmedName, "--"] + draft.words
+        // (Its flags go before the name.)
+        let words = draft.isURL ? ["mcp", "add"] + draft.keyWords("--header", ": ") + [draft.trimmedName, draft.trimmedTarget]
+                                : ["mcp", "add"] + draft.keyWords("--env", "=") + [draft.trimmedName, "--"] + draft.words
         return AgentToolsCommand(arguments: words, folder: nil)
+    }
+
+    func ownServers() async throws -> [AgentToolsOwnServer] {
+        let file = program.home.appendingPathComponent(".gemini/config/mcp_config.json")
+        return await AgentToolsFiles.offMain {
+            let entries = AgentToolsFiles.jsonObject(at: file)?["mcpServers"] as? [String: Any] ?? [:]
+            return AgentToolsOwnServers.servers(entries, AgentToolsOwnServers.antigravity) {
+                AgentToolsServer(name: $0, target: "", isRemote: false, scope: .everywhere)
+            }
+        }
     }
 
     func add(_ draft: AgentToolsDraft, project: URL?) async throws {
@@ -401,7 +433,8 @@ nonisolated struct OpenCodeToolsHarness: AgentToolsHarness {
             let url = entry["url"] as? String
             let command: [String] = (entry["command"] as? [String]) ?? (entry["command"] as? String).map { [$0] + ((entry["args"] as? [String]) ?? []) } ?? []
             let target = url ?? command.map(AgentToolsDraft.shellQuoted).joined(separator: " ")
-            let off = (entry["enabled"] as? Bool) == false
+            // (`enabled: false` before OpenCode 2, `disabled: true` since.)
+            let off = AgentToolsOwnServers.isOff(entry)
             var server = AgentToolsServer(name: name, target: target, isRemote: url != nil, scope: scope, status: off ? .disabled : .unknown)
             server.sourcePath = path
             return server
@@ -426,11 +459,29 @@ nonisolated struct OpenCodeToolsHarness: AgentToolsHarness {
         var words = ["mcp", "add"]
         if draft.scope == .everywhere { words.append("--global") }
         if draft.isURL {
-            words += ["--url", draft.trimmedTarget, draft.trimmedName]
+            words += ["--url", draft.trimmedTarget] + draft.keyWords("--header", "=") + [draft.trimmedName]
         } else {
-            words += [draft.trimmedName, "--"] + draft.words
+            words += [draft.trimmedName] + draft.keyWords("--env", "=") + ["--"] + draft.words
         }
         return AgentToolsCommand(arguments: words, folder: draft.scope == .everywhere ? nil : project)
+    }
+
+    func ownServers() async throws -> [AgentToolsOwnServer] {
+        let files = files(for: .everywhere, project: nil)
+        return await AgentToolsFiles.offMain {
+            var found: [AgentToolsOwnServer] = []
+            for file in files {
+                guard let object = AgentToolsFiles.jsonObject(at: file) else { continue }
+                for var server in Self.servers(in: object, scope: .everywhere) where !found.contains(where: { $0.name == server.name }) {
+                    server.sourceFile = file
+                    var entry: Any? = object
+                    for key in server.sourcePath ?? [] { entry = (entry as? [String: Any])?[key] }
+                    guard let entry = entry as? [String: Any] else { continue }
+                    found.append(AgentToolsOwnServers.read(entry, server, AgentToolsOwnServers.openCode))
+                }
+            }
+            return found.sorted { $0.name < $1.name }
+        }
     }
 
     func add(_ draft: AgentToolsDraft, project: URL?) async throws {

@@ -115,6 +115,9 @@ nonisolated struct AgentToolsDraft: Sendable, Equatable {
     /// What they typed: a command line, or an http(s) address.
     var commandOrURL: String
     var scope: AgentToolsScope
+    /// (Project tools, part 3) Its environment variables, or headers for an address: only when a project's tool goes back to
+    /// an agent's own settings. They are on that agent's command line while it saves them, as when typed in Terminal.
+    var keys: [String: String] = [:]
 
     var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     var trimmedTarget: String { commandOrURL.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -125,6 +128,11 @@ nonisolated struct AgentToolsDraft: Sendable, Equatable {
 
     /// The command and its arguments, split as a shell would (quotes and backslashes; nothing is expanded).
     var words: [String] { AgentToolsDraft.split(trimmedTarget) }
+
+    /// `keys` as an agent's command takes them: `flag`, then the name and the value.
+    func keyWords(_ flag: String, _ between: String) -> [String] {
+        keys.sorted { $0.key < $1.key }.flatMap { [flag, $0.key + between + $0.value] }
+    }
 
     /// What is wrong with it, in one sentence (nil: it can be added).
     func problem(existing: [AgentToolsServer]) -> String? {
@@ -195,6 +203,9 @@ nonisolated protocol AgentToolsHarness: Sendable {
     func addScopes(project: URL?) -> [AgentToolsScope]
     /// Every server the agent has here.
     func servers(project: URL?) async throws -> [AgentToolsServer]
+    /// (Project tools, part 3) The servers in the agent's own user-wide settings, with what they need to run
+    /// elsewhere (`AgentToolsOwnServers`). Starts none of them.
+    func ownServers() async throws -> [AgentToolsOwnServer]
     /// The agent's own command that adds `draft` (shown before adding, as the terminal would run it).
     func addCommand(_ draft: AgentToolsDraft, project: URL?) -> AgentToolsCommand
     func add(_ draft: AgentToolsDraft, project: URL?) async throws

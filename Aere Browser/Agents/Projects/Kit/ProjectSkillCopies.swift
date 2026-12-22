@@ -195,6 +195,25 @@ nonisolated enum ProjectSkillCopies {
         return made
     }
 
+    /// (Project instructions) `text` in a read-only file of its own beside the copies, for an agent that reads the project's
+    /// instructions from a file (OpenCode). Named after what is in it, as they are.
+    static func file(of text: String, in home: URL) throws -> URL {
+        try lock.withLock {
+            let manager = FileManager.default, data = Data(text.utf8)
+            let name = SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()
+            let root = home.appendingPathComponent("\(name)-instructions", isDirectory: true)
+            let file = root.appendingPathComponent("instructions.md")
+            if (try? Data(contentsOf: file)) != data {
+                erase(root)
+                try manager.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                try data.write(to: file)
+            }
+            try? manager.setAttributes([.modificationDate: Date()], ofItemAtPath: root.path)
+            protect(root, isReadOnly: true)
+            return file
+        }
+    }
+
     private static func skills(in root: URL, _ layout: Layout) -> URL {
         root.appendingPathComponent(layout.folder, isDirectory: true).appendingPathComponent("skills", isDirectory: true)
     }

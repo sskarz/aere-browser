@@ -1,6 +1,6 @@
 # A project's own skills
 
-(2026-12-22, part 2 of 3, after [a project's own tools](project-tools.md).) A project can have skills of its own: folders with a SKILL.md that teach agents a task, like writing a release post the usual way. Only that project's chats load them, whichever agent runs the chat. Chats of other projects, and of none, are never told about them.
+(2026-12-22, part 2 of 3, after [a project's own tools](project-tools.md); part 3 is [its instructions](project-instructions.md).) A project can have skills of its own: folders with a SKILL.md that teach agents a task, like writing a release post the usual way. Only that project's chats load them, whichever agent runs the chat. Chats of other projects, and of none, are never told about them.
 
 ## For the person
 
@@ -23,11 +23,11 @@ Nothing is written to an agent's settings or skills folders, or to the project's
 | Claude Code | `<copy>/.claude/skills/<skill>` | `<copy>` in ACP `additionalDirectories` |
 | Antigravity | `<copy>/.agents/skills/<skill>` | `<copy>` in ACP `additionalDirectories` |
 | Codex | `<copy>/.agents/skills/<skill>` | `skills/extraRoots/set` with the skills folder, before `thread/start` or `thread/resume`. It counts for that app-server only, which runs one chat |
-| OpenCode | `<copy>/.agents/skills/<skill>` | the skills folder in `OPENCODE_CONFIG_CONTENT`'s `skills`, added to whatever the variable holds (`AgentOpenCodeEnvironment.addingSkills`). OpenCode adds it to the folders in the person's own files |
+| OpenCode | `<copy>/.agents/skills/<skill>` | the skills folder in `OPENCODE_CONFIG_CONTENT`'s `skills`, added to whatever the variable holds (`AgentOpenCodeEnvironment.adding`). OpenCode adds it to the folders in the person's own files |
 
 Checked with Claude Code's adapter 0.119.2, Codex 0.179.0, OpenCode 2.6.1 and Antigravity 1.5.32.
 
-Not given any, and the chat says so once (`projectSkillsProblem`): **Copilot** (not tried), Codex through the `codex-acp` adapter, an agent too old to take them, and OpenCode before version 2, which has `skills` in another shape and doesn't start with a setting it can't read. OpenCode gets none, and says nothing, when the person's own `OPENCODE_CONFIG_CONTENT` isn't plain JSON or has a `skills` that isn't a list.
+Not given any, and the chat says so once (`projectKitProblem`): **Copilot** (not tried), Codex through the `codex-acp` adapter, an agent too old to take them, and OpenCode before version 2, which has `skills` in another shape and doesn't start with a setting it can't read. OpenCode gets none, and says nothing, when the person's own `OPENCODE_CONFIG_CONTENT` isn't plain JSON or has a `skills` that isn't a list.
 
 ### The copy
 

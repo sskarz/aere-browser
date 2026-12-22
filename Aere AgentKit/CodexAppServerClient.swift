@@ -235,6 +235,7 @@ public actor CodexAppServerClient: AgentChatClient {
         info.canDeleteSessions = true
         // (2026-12-17, queueing) `turn/steer` is part of the stable v2 API.
         info.steering = .codexTurnSteer
+        info.acceptsInstructions = true
         return info
     }
 
@@ -242,13 +243,12 @@ public actor CodexAppServerClient: AgentChatClient {
         // (2026-12-11, owner rule) Aere adds its MCP server and the folder: no approval policy, sandbox or ephemeral flag,
         // so Codex runs the way the person's own Codex config says (Aere provides the UI, not the rules). The one
         // owner-approved exception (2026-12-17): a Codex project chat's short fixed role note (`roleNote`, from
-        // `ProjectMCPTools.roleNote`), sent as developer instructions ahead of the person's own (`developerInstructions`).
+        // `ProjectMCPTools.roleNote`), sent as developer instructions ahead of the person's own (`addKit`). And (2026-12-22)
+        // what the person wrote for the chat's project, word for word.
         var params = Self.threadParams(options)
         let folder = options.projectFolder ?? launch.workingDirectory
         if let folder { params["cwd"] = folder.path }
-        if let note = options.roleNote, let instructions = await developerInstructions(adding: note, cwd: folder?.path) {
-            params["developerInstructions"] = instructions
-        }
+        await addKit(options, to: &params)
         await addSkills(options.skillsFolder)
         let answer: AgentJSON?
         do {
@@ -269,9 +269,11 @@ public actor CodexAppServerClient: AgentChatClient {
     }
 
     /// What a chat says when Codex didn't take them (it says each once).
-    public nonisolated static let skillsNotices = [
+    public nonisolated static let kitNotices = [
         "This version of Codex can't load the project's skills. Update Codex to use them here.",
         "Codex didn't take the project's skills this time. This chat goes on without them.",
+        "Aere couldn't read Codex's settings this time, so this chat goes on without the project's instructions.",
+        "Aere couldn't read Codex's settings this time, so the tools you turned off in this project are on in this chat.",
     ]
 
     /// (Project skills, 2026-12-22) The project's own skills, beside the ones Codex finds by itself. It holds for this
@@ -286,7 +288,7 @@ public actor CodexAppServerClient: AgentChatClient {
             // Unknown to an older one ("Method not found", or "unknown variant" when it reads the call as one of its own).
             let answer = error as? AgentRPCError
             let isUnknown = answer.map { $0.code == -32601 || $0.message.contains("unknown variant") } ?? false
-            continuation.yield(.notice(isUnknown ? Self.skillsNotices[0] : Self.skillsNotices[1]))
+            continuation.yield(.notice(isUnknown ? Self.kitNotices[0] : Self.kitNotices[1]))
         }
     }
 
@@ -302,21 +304,37 @@ public actor CodexAppServerClient: AgentChatClient {
         return params
     }
 
-    /// (2026-12-17, Sanskar's pick: Codex project chats only) A thread's `developerInstructions` replace the person's own
-    /// `developer_instructions` from config.toml, so Aere's role note goes first and theirs follows, word for word, as
-    /// `config/read` gives it for the folder. When the config can't be read the note isn't sent (nil): the person's own
-    /// instructions are never dropped for it. Probed: Codex 0.178 delegated 0/21 with the role in Aere's MCP notes only
-    /// (it shows them cut off inside a tool namespace and doesn't act on them), 3/3 with this note.
-    private func developerInstructions(adding note: String, cwd: String?) async -> String? {
-        var params: [String: Any] = [:]
-        if let cwd { params["cwd"] = cwd }
-        guard let answer = try? await call("config/read", params, timeout: Self.requestTimeout),
+    /// Aere's role note, the project's own instructions and the servers this project goes without. All of them need the
+    /// person's own settings, read once for the folder (`config/read`):
+    ///
+    /// - (2026-12-17, Sanskar's pick: Codex project chats only) A thread's `developerInstructions` replace the person's own
+    ///   `developer_instructions` from config.toml, so Aere's role note goes first and theirs last, word for word. Probed:
+    ///   Codex 0.178 delegated 0/21 with the role in Aere's MCP notes only (it shows them cut off inside a tool namespace and
+    ///   doesn't act on them), 3/3 with this note.
+    /// - (2026-12-22, Sanskar's pick "Build all three") Between them, word for word, what the person wrote for the project.
+    /// - Only a server the settings name can be turned off for the thread: Codex refuses the whole thread for any other.
+    ///
+    /// When the settings can't be read nothing is sent: the person's own instructions are never dropped for it.
+    private func addKit(_ options: AgentChatSessionOptions, to params: inout [String: Any]) async {
+        let project = options.projectInstructions.flatMap { $0.isEmpty ? nil : $0 }
+        guard options.roleNote != nil || project != nil || !options.hiddenServers.isEmpty else { return }
+        guard let answer = try? await call("config/read", params["cwd"].map { ["cwd": $0] } ?? [:], timeout: Self.requestTimeout),
               let config = answer.object?["config"] as? [String: Any] else {
-            return nil
+            guard !closed else { return }
+            if project != nil { continuation.yield(.notice(Self.kitNotices[2])) }
+            if !options.hiddenServers.isEmpty { continuation.yield(.notice(Self.kitNotices[3])) }
+            return
         }
-        let own = (config["developer_instructions"] ?? config["developerInstructions"]) as? String
-        guard let own, !own.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return note }
-        return note + "\n\n" + own
+        let own = ((config["developer_instructions"] ?? config["developerInstructions"]) as? String)
+            .flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        let words = [options.roleNote, project].compactMap { $0 }
+        if !words.isEmpty { params["developerInstructions"] = (words + [own].compactMap { $0 }).joined(separator: "\n\n") }
+        let known = (config["mcp_servers"] ?? config["mcpServers"]) as? [String: Any] ?? [:]
+        let hidden = options.hiddenServers.filter { known[$0] != nil }
+        guard !hidden.isEmpty, var settings = params["config"] as? [String: Any], var servers = settings["mcp_servers"] as? [String: Any] else { return }
+        for name in hidden where servers[name] == nil { servers[name] = ["enabled": false] }
+        settings["mcp_servers"] = servers
+        params["config"] = settings
     }
 
     // MARK: Session history
@@ -374,14 +392,9 @@ public actor CodexAppServerClient: AgentChatClient {
         params["threadId"] = id
         let folder = AgentChatResumeFolder.resolve(cwd, fallback: options.projectFolder ?? launch.workingDirectory)
         if let folder { params["cwd"] = folder.path }
-        if let note = options.roleNote, let instructions = await developerInstructions(adding: note, cwd: folder?.path) {
-            params["developerInstructions"] = instructions
-            // The config read was a wait: check again that nothing closed or took this chat meanwhile.
-            guard !closed else { throw AgentChatError.notReady("The agent hasn't started yet.") }
-            guard threadID == nil else { throw AgentChatError.protocolError("This chat already has a thread.") }
-        }
+        await addKit(options, to: &params)
         await addSkills(options.skillsFolder)
-        // (That was a wait too.)
+        // Those were waits: check again that nothing closed or took this chat meanwhile.
         guard !closed else { throw AgentChatError.notReady("The agent hasn't started yet.") }
         guard threadID == nil else { throw AgentChatError.protocolError("This chat already has a thread.") }
         // Notifications for the thread (an unfinished item's `item/started`) may come before the answer.

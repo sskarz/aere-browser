@@ -12,7 +12,7 @@ import Foundation
 
 extension BrowserWindowController {
     func wireProjectTools(_ context: ProjectContextView) {
-        context.onAddTool = { [weak self] in self?.editProjectTool(nil) }
+        context.onAddTool = { [weak self] in self?.addProjectTool() }
         context.onEditTool = { [weak self] id in self?.editProjectTool(id) }
         context.onCheckTool = { [weak self] id in self?.checkProjectTool(id) }
         context.onSwitchTool = { [weak self] id, isOn in
@@ -55,8 +55,10 @@ extension BrowserWindowController {
         // The tool as the card has it (a new one keeps one id through its checks).
         let toolID = tool?.id ?? UUID()
         func made(_ draft: ProjectToolDraft) -> ProjectTool {
-            ProjectTool(id: toolID, name: draft.trimmedName, target: draft.trimmedTarget, keyNames: draft.filledKeys.map(\.name),
-                        isOn: tool?.isOn ?? true)
+            var made = ProjectTool(id: toolID, name: draft.trimmedName, target: draft.trimmedTarget, keyNames: draft.filledKeys.map(\.name),
+                                   isOn: tool?.isOn ?? true)
+            made.origin = tool?.origin
+            return made
         }
         func typedKeys(_ draft: ProjectToolDraft) -> [String: String] {
             Dictionary(draft.filledKeys.compactMap { key in key.value.map { (key.name, $0) } }, uniquingKeysWith: { _, last in last })

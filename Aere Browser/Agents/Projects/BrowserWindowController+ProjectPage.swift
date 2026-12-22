@@ -99,6 +99,8 @@ extension BrowserWindowController {
         wireProjectTools(context)
         wireProjectModels(context)
         wireProjectSkills(context)
+        wireProjectInstructions(context)
+        wireProjectSharedTools(context)
         context.onAddFolder = { [weak self] in self?.pickProjectFolders { urls in self?.addProjectFolders(urls) } }
         context.onAddFolders = { [weak self] urls in self?.addProjectFolders(urls) }
         context.onRemoveFolder = { [weak self] index in self?.removeProjectFolder(at: index) }
@@ -236,7 +238,9 @@ extension BrowserWindowController {
         let coordinator = agent.map { "Coordinator: \($0) · change it from the chat's agent chip" }
             ?? "Coordinator: the agent you pick in the chat's agent chip"
         let memory = ProjectMemoryTool.items(for: project.id)
-        return .init(tools: ProjectKit.tools(in: project.id).map { ProjectContextView.ToolItem($0) },
+        return .init(project: project.id, instructions: ProjectInstructions.text(in: project.id),
+                     tools: ProjectKit.tools(in: project.id).map { ProjectContextView.ToolItem($0) },
+                     sharedOff: ProjectSharedTools.off(in: project.id),
                      skills: ProjectSkills.skills(in: project.id), folders: project.folders,
                      missing: Set(project.folders.map(\.path).filter(ProjectFolderPresence.isMissing)),
                      models: projectModelRows(for: project),

@@ -81,12 +81,13 @@ protocol AgentPaneLaunching: AnyObject {
     /// `profileID` is the chat's own profile: saved keys are read from it only (none when it's nil), never from the
     /// front window's.
     func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?) throws -> any AgentChatClient
-    /// (Project skills) The same for a chat with skills of its project's own, in `skillsFolder`: OpenCode is told of them in
-    /// its environment. A default leaves them out.
+    /// (Project skills and instructions) The same for a chat of a project with a kit of its own: OpenCode is told of it in
+    /// its environment. A default leaves it out.
     func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?,
-                    skillsFolder: URL?) throws -> any AgentChatClient
-    /// (Project skills) Why `kind`, as it is on this Mac, can't be given a project's own skills, in a sentence (nil: it can).
-    func projectSkillsProblem(_ kind: AgentPaneAgentKind) -> String?
+                    kit: ProjectChatKit) throws -> any AgentChatClient
+    /// (Project skills and instructions) Why `kind`, as it is on this Mac, can't be given a project's own skills and
+    /// instructions, in a sentence (nil: it can).
+    func projectKitProblem(_ kind: AgentPaneAgentKind) -> String?
     /// Aere's MCP server entry for a chat whose session is `sessionID`: the embedded `aere` helper with that chat's
     /// key (`AgentPaneSessionKeying.issueKey`) in `AERE_CLIENT_TOKEN`.
     func mcpServer(for sessionID: AgentSessionID) throws -> AgentChatMCPServer
@@ -99,11 +100,11 @@ protocol AgentPaneLaunching: AnyObject {
 
 extension AgentPaneLaunching {
     func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?,
-                    skillsFolder: URL?) throws -> any AgentChatClient {
+                    kit: ProjectChatKit) throws -> any AgentChatClient {
         try makeClient(for: kind, model: model, projectFolder: projectFolder, profileID: profileID)
     }
-    func projectSkillsProblem(_ kind: AgentPaneAgentKind) -> String? {
-        kind == .copilot ? "\(AereAgent(kind: kind).displayName) can't load a project's own skills yet." : nil
+    func projectKitProblem(_ kind: AgentPaneAgentKind) -> String? {
+        kind == .copilot ? "\(AereAgent(kind: kind).displayName) can't load a project's own skills and instructions yet." : nil
     }
 
     func setUp(_ kind: AgentPaneAgentKind, progress: @escaping @MainActor (String) -> Void) async throws {

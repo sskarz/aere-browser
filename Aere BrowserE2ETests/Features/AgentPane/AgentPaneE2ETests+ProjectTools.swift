@@ -31,6 +31,9 @@ extension AgentPaneE2ETests {
             MainActor.assumeIsolated { ProjectSpaces.resetForTests() }
             try? FileManager.default.removeItem(at: kits)
         }
+        // (Never this Mac's own agents.)
+        AgentToolsServices.testHarness = { _ in nil }
+        addTeardownBlock { MainActor.assumeIsolated { AgentToolsServices.testHarness = nil } }
         paneUseProjectChatFolder()
         let (controller, window) = try paneWindow()
         let space = controller.currentSpace
@@ -219,6 +222,8 @@ extension AgentPaneE2ETests {
 
         // + Add: what is missing is said in the card; a tool that doesn't work isn't added by the first press.
         press("aere.context.tools.add", in: window)
+        XCTAssertTrue(controller.rootView.overlay?.card is ProjectAddToolCard, "a new one, or one of the agents' own")
+        press("aere.addToolCard.new", in: window)
         let card = try XCTUnwrap(controller.rootView.overlay?.card as? ProjectToolCard)
         press("aere.toolCard.save", in: window)
         XCTAssertEqual(card.status, .problem("Give it a name."))

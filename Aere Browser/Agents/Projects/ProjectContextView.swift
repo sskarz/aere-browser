@@ -3,10 +3,14 @@
 //  Aere Browser
 //
 //  (Agent experience PR A, 2026-12-15) The panel's Context tab (design.md "Context tab"): what the project is made of.
-//  Nothing in it is sent to an agent as a prompt (owner's rule: Aere never injects prompts).
+//  Aere writes no prompt of its own into any of it (owner's rule). The Instructions are the person's own words, sent to the
+//  project's agents unchanged (Sanskar's pick, 2026-12-22: the one exception).
 //
+//    - Instructions (`aere.context.instructions`, project instructions, 2026-12-22): what the person wrote for every chat of
+//      the project, "Edit" at the right (`ProjectInstructionsRowView`, `ProjectInstructionsCard`).
 //    - Tools (`aere.context.tools`, project tools, 2026-12-22): MCP servers of this project only, "+ Add" at the right; a row
-//      per tool (`ProjectToolRowView`: what it is, whether it works, `···` with Edit…, Check Again, Turn Off, Remove).
+//      per tool (`ProjectToolRowView`: what it is, whether it works, `···` with Edit…, Check Again, Turn Off, Remove). Under them "From
+//      your agents' own settings" opens a switch for each server the agents have everywhere (`ProjectSharedToolsBox`).
 //    - Skills (`aere.context.skills`, project skills, 2026-12-22): the same for the project's own skills (`ProjectSkillRowView`:
 //      Open, Show in Finder, Turn Off, Remove).
 //    - Folders (`aere.context.folders`): "Folders" with "+ Add" at the right; a row per folder (`ProjectFolderRowView`:
@@ -31,8 +35,13 @@ import Foundation
 
 final class ProjectContextView: FlippedDrawnView {
     struct Model: Equatable {
+        var project: UUID?
+        /// (Project instructions) "" when there are none.
+        var instructions = ""
         /// (Project tools) The project's own MCP servers.
         var tools: [ToolItem] = []
+        /// (Project tools, part 3) The agents' own servers that are off here: their names, by agent.
+        var sharedOff: [String: [String]] = [:]
         /// (Project skills)
         var skills: [ProjectOwnSkill] = []
         var folders: [AereProject.Folder] = []
@@ -79,7 +88,11 @@ final class ProjectContextView: FlippedDrawnView {
         var name: String
     }
 
+    // (Project instructions)
+    var onEditInstructions: (() -> Void)?
+    var onDeleteInstructions: (() -> Void)?
     // (Project tools)
+    var onMoveBackTool: ((UUID) -> Void)?
     var onAddTool: (() -> Void)?
     var onEditTool: ((UUID) -> Void)?
     var onCheckTool: ((UUID) -> Void)?
@@ -119,12 +132,20 @@ final class ProjectContextView: FlippedDrawnView {
     private(set) var model = Model()
     private let scroll = NSScrollView()
     private let document = FlippedView()
+    private let instructionsSection = FlippedView()
+    private let instructionsHeading = ProjectContextView.heading("Instructions")
+    let editInstructionsButton = ProjectTextLinkButton(title: "Edit", identifier: "aere.context.instructions.edit")
+    let instructionsRow = ProjectInstructionsRowView()
+    private let noInstructions = ScribbleLabels.body("Nothing yet. Write what every chat in this project should know, and each "
+                                                     + "agent gets it word for word.", size: 12.5)
+    let writeInstructionsButton = ProjectTextLinkButton(title: "Write instructions", identifier: "aere.context.instructions.write")
     private let toolsSection = FlippedView()
     private let toolsHeading = ProjectContextView.heading("Tools")
     let addToolButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.tools.add")
     private(set) var toolRows: [ProjectToolRowView] = []
     private let noTools = ScribbleLabels.body("Nothing yet. Add a tool (an MCP server), like Discord or a calendar, that only "
                                               + "this project’s chats use.", size: 12.5)
+    let sharedTools = ProjectSharedToolsBox()
     private let skillsSection = FlippedView()
     private let skillsHeading = ProjectContextView.heading("Skills")
     let addSkillButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.skills.add")
@@ -167,6 +188,8 @@ final class ProjectContextView: FlippedDrawnView {
         super.init(frame: frameRect)
         ScribbleLabels.identify(self, "aere.context", label: "Context")
         setAccessibilityElement(false)
+        ScribbleLabels.identify(instructionsSection, "aere.context.instructions", label: "Instructions")
+        ScribbleLabels.identify(noInstructions, "aere.context.instructions.empty", label: noInstructions.stringValue)
         ScribbleLabels.identify(toolsSection, "aere.context.tools", label: "Tools")
         ScribbleLabels.identify(noTools, "aere.context.tools.empty", label: noTools.stringValue)
         ScribbleLabels.identify(skillsSection, "aere.context.skills", label: "Skills")
@@ -178,7 +201,7 @@ final class ProjectContextView: FlippedDrawnView {
         ScribbleLabels.identify(noMemory, "aere.context.memory.empty", label: noMemory.stringValue)
         ScribbleLabels.identify(tidyLabel, "aere.context.memory.tidy", label: "Background tidy")
         tidyLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
-        for section in [toolsSection, skillsSection, foldersSection, allowedSection, memorySection, aboutSection] {
+        for section in [instructionsSection, toolsSection, skillsSection, foldersSection, allowedSection, memorySection, aboutSection] {
             section.setAccessibilityElement(true)
             section.setAccessibilityRole(.group)
         }
@@ -186,11 +209,14 @@ final class ProjectContextView: FlippedDrawnView {
         ScribbleLabels.identify(noAllowed, "aere.context.allowed.empty", label: noAllowed.stringValue)
         ScribbleLabels.identify(aboutLabel, "aere.context.about.text", label: "About")
         ScribbleLabels.identify(coordinatorLabel, "aere.context.about.coordinator", label: "Coordinator")
-        for label in [noTools, noSkills, noFolders, noAllowed, noMemory, tidyLabel, aboutLabel, coordinatorLabel] {
+        for label in [noInstructions, noTools, noSkills, noFolders, noAllowed, noMemory, tidyLabel, aboutLabel, coordinatorLabel] {
             label.lineBreakMode = .byWordWrapping
             label.maximumNumberOfLines = 3
             label.cell?.wraps = true
         }
+        for button in [editInstructionsButton, writeInstructionsButton] { button.onPress = { [weak self] in self?.onEditInstructions?() } }
+        instructionsRow.onDelete = { [weak self] in self?.onDeleteInstructions?() }
+        sharedTools.onResize = { [weak self] in self?.needsLayout = true }
         addToolButton.onPress = { [weak self] in self?.onAddTool?() }
         addSkillButton.onPress = { [weak self] in self?.onAddSkill?() }
         addFolderButton.onPress = { [weak self] in self?.onAddFolder?() }
@@ -212,14 +238,15 @@ final class ProjectContextView: FlippedDrawnView {
         scroll.scrollerStyle = .overlay
         scroll.documentView = document
         addSubview(scroll)
-        [toolsHeading, addToolButton, noTools].forEach(toolsSection.addSubview)
+        [instructionsHeading, editInstructionsButton, instructionsRow, noInstructions, writeInstructionsButton].forEach(instructionsSection.addSubview)
+        [toolsHeading, addToolButton, noTools, sharedTools].forEach(toolsSection.addSubview)
         [skillsHeading, addSkillButton, noSkills].forEach(skillsSection.addSubview)
         [foldersHeading, addFolderButton, noFolders, addFirstFolderButton].forEach(foldersSection.addSubview)
         [allowedHeading, noAllowed].forEach(allowedSection.addSubview)
         [aboutHeading, aboutLabel, coordinatorLabel].forEach(aboutSection.addSubview)
         [memoryHeading, newNoteButton, noMemory, tidyLabel, tidyNowButton, undoTidyButton, allowTidyButton, earlierSetsButton,
          tidyOffButton, forgetMemoryButton].forEach(memorySection.addSubview)
-        [toolsSection, skillsSection, foldersSection, modelsSection, allowedSection, memorySection, aboutSection].forEach(document.addSubview)
+        [instructionsSection, toolsSection, skillsSection, foldersSection, modelsSection, allowedSection, memorySection, aboutSection].forEach(document.addSubview)
         registerForDraggedTypes([.fileURL])
     }
 
@@ -236,8 +263,16 @@ final class ProjectContextView: FlippedDrawnView {
         self.model = model
         keyed.update {
             showRows(model)
-            return toolRows + skillRows + folderRows + allowedRows + memoryRows
+            return (model.instructions.isEmpty ? [] : [instructionsRow]) + toolRows + skillRows + folderRows + allowedRows + memoryRows
         }
+        let hasInstructions = !model.instructions.isEmpty
+        instructionsRow.isHidden = !hasInstructions
+        editInstructionsButton.isHidden = !hasInstructions || model.isArchived
+        noInstructions.isHidden = hasInstructions
+        writeInstructionsButton.isHidden = hasInstructions || model.isArchived
+        instructionsSection.setAccessibilityValue(model.instructions)
+        sharedTools.isHidden = model.isArchived
+        sharedTools.apply(project: model.project, off: model.sharedOff)
         noTools.isHidden = !model.tools.isEmpty
         addToolButton.isHidden = model.isArchived
         toolsSection.setAccessibilityValue("\(model.tools.count)")
@@ -274,6 +309,8 @@ final class ProjectContextView: FlippedDrawnView {
     }
 
     private func showRows(_ model: Model) {
+        instructionsRow.show(model.instructions)
+        instructionsRow.onOpen = model.isArchived ? nil : { [weak self] in self?.onEditInstructions?() }
         // (Project tools) Rows are kept while the same tools are shown, so a redraw doesn't lose the keyboard's place.
         if toolRows.map(\.itemID) != model.tools.map(\.id.uuidString) {
             toolRows.forEach { $0.removeFromSuperview() }
@@ -283,6 +320,7 @@ final class ProjectContextView: FlippedDrawnView {
                 row.onDelete = { [weak self] in self?.onRemoveTool?(id) }
                 row.onCheck = { [weak self] in self?.onCheckTool?(id) }
                 row.onSwitch = { [weak self] isOn in self?.onSwitchTool?(id, isOn) }
+                row.onMoveBack = { [weak self] in self?.onMoveBackTool?(id) }
                 toolsSection.addSubview(row)
                 return row
             }
@@ -357,6 +395,7 @@ final class ProjectContextView: FlippedDrawnView {
 
     /// The empty-folders line (tests).
     var noFoldersLine: String? { noFolders.isHidden ? nil : noFolders.stringValue }
+    var noInstructionsLine: String? { noInstructions.isHidden ? nil : noInstructions.stringValue }
     var noToolsLine: String? { noTools.isHidden ? nil : noTools.stringValue }
     var noSkillsLine: String? { noSkills.isHidden ? nil : noSkills.stringValue }
     var noAllowedLine: String? { noAllowed.isHidden ? nil : noAllowed.stringValue }
@@ -434,8 +473,33 @@ final class ProjectContextView: FlippedDrawnView {
         let inner = width - 2 * pad
         var y: CGFloat = 18
 
+        // Instructions.
+        var sy: CGFloat = 30
+        instructionsHeading.frame = NSRect(x: 0, y: 4, width: inner - 80, height: 16)
+        editInstructionsButton.frame = NSRect(x: inner - editInstructionsButton.preferredWidth, y: 0, width: editInstructionsButton.preferredWidth, height: 22)
+        if model.instructions.isEmpty {
+            let height = ceil(noInstructions.sizeThatFits(NSSize(width: inner, height: 60)).height)
+            noInstructions.frame = NSRect(x: 0, y: sy, width: inner, height: height)
+            sy += height
+            if !writeInstructionsButton.isHidden {
+                writeInstructionsButton.frame = NSRect(x: 0, y: sy + 4, width: writeInstructionsButton.preferredWidth, height: 22)
+                sy += 26
+            }
+        } else {
+            let height = instructionsRow.height(width: inner)
+            instructionsRow.frame = NSRect(x: 0, y: sy, width: inner, height: height)
+            sy += height
+        }
+        instructionsSection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
+        y += sy + 22
+
         // Tools.
-        var sy = layOutKit(toolsHeading, addToolButton, empty: noTools, rows: toolRows, width: inner)
+        sy = layOutKit(toolsHeading, addToolButton, empty: noTools, rows: toolRows, width: inner)
+        if !sharedTools.isHidden {
+            let height = sharedTools.height(width: inner)
+            sharedTools.frame = NSRect(x: 0, y: sy + 6, width: inner, height: height)
+            sy += 6 + height
+        }
         toolsSection.frame = NSRect(x: pad, y: y, width: inner, height: sy)
         y += sy + 22
 

@@ -72,6 +72,9 @@ public actor ACPClient: AgentChatClient {
     private var listedCommands = Set<String>()
     /// (2026-12-15) The agent can say what it left running in the background (`backgroundFeed`), and what it said last.
     private var reportsBackgroundWork = false
+    /// (Project instructions, 2026-12-22) How the agent takes words to add to its own instructions, if it does.
+    private enum InstructionsWay { case systemPrompt, antigravity }
+    private var instructionsWay: InstructionsWay?
     private var backgroundTasks = 0
     private var agentInTurn = false
     /// (Inkwell) What the agent reported about usage, and whether it answers `quota/status` / `auth/status`.
@@ -180,6 +183,12 @@ public actor ACPClient: AgentChatClient {
         } else if Self.steersWithAPrompt(agentName: agent?["name"] as? String ?? agent?["title"] as? String) {
             agentInfo.steering = .promptDuringTurn
         }
+        if sessionCapabilities?["systemPrompt"] is [String: Any] {
+            instructionsWay = .systemPrompt
+        } else if (((agentCapabilities?["_meta"] as? [String: Any])?["antigravity"] as? [String: Any])?["systemPrompt"] as? [String: Any])?["append"] as? Bool == true {
+            instructionsWay = .antigravity
+        }
+        agentInfo.acceptsInstructions = instructionsWay != nil
         info = agentInfo
         reportsBackgroundWork = (agent?["name"] as? String)?.hasSuffix("claude-agent-acp") == true
         // (Inkwell) `quota: {}` / `auth: {status: {}}` (ACP RFDs "Quotas and Limits", "auth/status"): asked once a session
@@ -195,11 +204,31 @@ public actor ACPClient: AgentChatClient {
     /// the prompt ends. Claude Code's adapter passes on chosen messages of Claude Code itself, as `_claude/sdkMessage`
     /// notifications; these two say what still runs and when Claude Code is in a turn. They go to Aere only: nothing is
     /// added to what the agent reads.
-    private nonisolated static var backgroundFeed: [String: Any] {
-        ["claudeCode": ["emitRawSDKMessages": [
-            ["type": "system", "subtype": "background_tasks_changed"],
-            ["type": "system", "subtype": "session_state_changed"],
-        ]]]
+    private nonisolated static var backgroundFeed: [[String: Any]] {
+        [["type": "system", "subtype": "background_tasks_changed"], ["type": "system", "subtype": "session_state_changed"]]
+    }
+
+    /// What `session/new` and `session/load` carry beside the folder and the servers: Claude Code's background feed, and
+    /// (2026-12-22) the project's own instructions and the servers it goes without, each only for an agent that has a way to
+    /// take them.
+    private func addExtras(_ options: AgentChatSessionOptions, to params: inout [String: Any]) {
+        var meta: [String: Any] = [:]
+        if reportsBackgroundWork {
+            var claude: [String: Any] = ["emitRawSDKMessages": Self.backgroundFeed]
+            if !options.hiddenServers.isEmpty {
+                // For this session only, on top of the person's own settings.
+                claude["options"] = ["settings": ["deniedMcpServers": options.hiddenServers.map { ["serverName": $0] }]]
+            }
+            meta["claudeCode"] = claude
+        }
+        if let words = options.projectInstructions, !words.isEmpty {
+            switch instructionsWay {
+            case .systemPrompt?: params["systemPrompt"] = ["mode": "append", "content": [["type": "text", "text": words]]] as [String: Any]
+            case .antigravity?: meta["antigravity"] = ["systemPrompt": ["append": words]]
+            case nil: break
+            }
+        }
+        if !meta.isEmpty { params["_meta"] = meta }
     }
 
     private func claudeMessage(_ params: [String: Any]) {
@@ -224,7 +253,7 @@ public actor ACPClient: AgentChatClient {
         let cwd = (options.projectFolder ?? launch.workingDirectory)?.path ?? FileManager.default.temporaryDirectory.path
         var params: [String: Any] = ["cwd": cwd, "mcpServers": options.allServers.map(Self.mcpEntry)]
         Self.addRoots(options, to: &params, info: info)
-        if reportsBackgroundWork { params["_meta"] = Self.backgroundFeed }
+        addExtras(options, to: &params)
         let answer = try await sessionCall("session/new", params)
         guard let id = answer?.object?["sessionId"] as? String, !id.isEmpty else {
             throw AgentChatError.protocolError("The agent didn't return a session id.")
@@ -310,7 +339,7 @@ public actor ACPClient: AgentChatClient {
         let path = folder?.path ?? FileManager.default.temporaryDirectory.path
         var params: [String: Any] = ["sessionId": id, "cwd": path, "mcpServers": options.allServers.map(Self.mcpEntry)]
         Self.addRoots(options, to: &params, info: info)
-        if reportsBackgroundWork { params["_meta"] = Self.backgroundFeed }
+        addExtras(options, to: &params)
         // The agent replays the history as `session/update`s for this id before it answers: take them.
         sessionID = id
         let answer: AgentJSON?

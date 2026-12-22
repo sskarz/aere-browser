@@ -34,6 +34,14 @@ nonisolated struct ProjectTool: Codable, Equatable, Identifiable, Sendable {
     /// The next start that gets as far as the program or the address shows that `problem` is over (its key was missing, say).
     /// Not for what only Check can see: a program that starts and then gives up.
     var startsClearProblem: Bool?
+    /// (Part 3) The agents it was moved here from, to move it back; nil: it was made here.
+    var origin: Origin?
+
+    struct Origin: Codable, Equatable, Sendable {
+        /// What it is called in their settings.
+        var name: String
+        var agents: [AgentPaneAgentKind]
+    }
 
     var isWeb: Bool { AgentToolsDraft(name: "", commandOrURL: target, scope: .project).isURL }
 
@@ -248,6 +256,8 @@ enum ProjectKit {
     }
 
     static func setOn(_ isOn: Bool, _ id: UUID, in project: UUID) { edit(id, in: project) { $0.isOn = isOn } }
+
+    static func setOrigin(_ origin: ProjectTool.Origin, of id: UUID, in project: UUID) { edit(id, in: project) { $0.origin = origin } }
 
     /// What a check, or a chat that started it, found.
     static func note(count: Int?, problem: String?, startsClearIt: Bool = false, of id: UUID, in project: UUID) {
