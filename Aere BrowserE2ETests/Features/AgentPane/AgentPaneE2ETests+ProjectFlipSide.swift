@@ -353,15 +353,15 @@ extension AgentPaneE2ETests {
         expectNoGaps()
 
         // Unpinned from its menu while the folder is closed and another tab is in front: the folder opens, as after a drag.
+        controller.workspace.pin(first.id)
         controller.selectTab(id: second.id)
         controller.agentTabsFolderExpanded = false
         controller.reloadSidebar()
-        let pinnedRow = try XCTUnwrap(driver.findView(identifier: "aere.tabRow.\(first.id.uuidString)", in: window))
+        window.layoutIfNeeded()
+        let pinnedRow = try XCTUnwrap(sidebar.row(for: first.id))
         try press("aere.menu.unpin", in: try rightClickMenu(on: pinnedRow))
         XCTAssertTrue(controller.agentTabsFolderExpanded)
         XCTAssertEqual(places(first.id), [1])
-        controller.workspace.pin(first.id)
-        window.layoutIfNeeded()
 
         // The session ends: the tab on the person's data stays open, now a tab of Today.
         AgentSessionManager.shared.closeSession(try XCTUnwrap(chat.openSessionID))
