@@ -320,7 +320,7 @@ final class AgentMCPServer {
     /// `browser_act`'s help: the command line's commands, as browser_act arguments.
     static let actHelp = """
     browser_act {"command": "<command>", "args": [...], "tab": "<id>"?}. Commands and their args:
-      navigate <url> [--new-tab] (returns the page) · read [ref] [--mode overview|interactive|text|full] · find <words…>
+      navigate <url> [--new-tab] (returns the page, or a text file such as a CSV) · read [ref] [--mode overview|interactive|text|full] · find <words…>
       click <ref> [--double] · hover <ref> · drag <ref> <onto ref> [--before|--after] · key <key>
       type <ref> <text> [--submit] [--append | --replace "old words"] · fill <ref>=<value>… · select <ref> <value>…
       scroll <up|down|left|right> [ref] [--amount N] · wait <navigation|quiet|text|ref|time> [value] [--timeout S]

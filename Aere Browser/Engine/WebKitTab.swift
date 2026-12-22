@@ -1846,6 +1846,11 @@ extension WebKitTab: WKNavigationDelegate {
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         // (M18) In an agent-controlled tab a response that would become a download asks the gate (downloads ask).
         if AgentNavigationHooks.applies(to: self), Self.becomesDownload(navigationResponse) {
+            // (2026-12-22) A text file the agent opened on a site it may read (a CSV export) is shown, not saved.
+            if navigationResponse.isForMainFrame, navigationResponse.canShowMIMEType,
+               AgentNavigationHooks.showsAsText?(self, navigationResponse.response.url, navigationResponse.response.mimeType) == true {
+                return decideNavigationResponsePolicy(navigationResponse, showing: true, decisionHandler)
+            }
             let request = AgentNavigationRequest(kind: .download, url: navigationResponse.response.url,
                                                  pageURL: state.currentItemURL ?? webView.url,
                                                  isMainFrame: navigationResponse.isForMainFrame, sourceFrame: nil,
@@ -1917,7 +1922,8 @@ extension WebKitTab: WKNavigationDelegate {
         }
     }
 
-    private func decideNavigationResponsePolicy(_ navigationResponse: WKNavigationResponse,
+    /// `showing`: shown in the tab although it says it is an attachment.
+    private func decideNavigationResponsePolicy(_ navigationResponse: WKNavigationResponse, showing: Bool = false,
                                                 _ decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         // (Pages 2026-12-13) A "Remember in Passwords" sign-in is saved once the site answers its load below 400.
         // (Bundle fixes 2026-12-13) Before the download return: a download's 403 drops the save too.
@@ -1931,7 +1937,7 @@ extension WebKitTab: WKNavigationDelegate {
             // (Privacy) An upgraded https load got its answer (no fallback timer any more).
             privacyNavigation.didReceiveResponse(navigationResponse.response.url)
         }
-        decisionHandler(Self.becomesDownload(navigationResponse) ? .download : .allow)
+        decisionHandler(!showing && Self.becomesDownload(navigationResponse) ? .download : .allow)
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {

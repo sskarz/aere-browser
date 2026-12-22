@@ -6114,3 +6114,11 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `AgentSnapshotScript.swift` (`locateOnce`, `homeFor`, `hasWords`); `AgentSession.naming`, `AgentLateStepCheck`, `AgentNamingFailure`; `AgentDriver.lateNamed`.
 - **Fix / Mitigation:** Whole names only, a row or section of its own, else an error that lists what is close. The page is authorized before it is searched, and a step named late is checked again when it runs. Lesson: whatever turns words into a thing to press must rather fail than pick; and a check made before a list of steps runs covers only what existed then.
 - **Verification:** `AgentDriverE2ETests.testANameNeverTakesSomethingElse`, `AgentBridgeE2ETests.testABatchCantNameItsWayIntoACheckout`.
+
+### 2337. Shopify and Amazon checkouts weren't blocked for agents (2026-12-22)
+- **Area:** Agents, hard-blocked pages (found while making checkouts ask)
+- **Symptom:** "Agents never open a checkout" didn't hold on Shopify shops (`/checkouts/cn/…`) and Amazon (`/gp/buy/…`): with the shop allowed, an agent could go through them.
+- **Root Cause:** The rule was the path segment `/checkout`, matched whole, and nobody had listed how large shops spell theirs.
+- **Files / Symbols:** `AgentHardBlocks.rules`, `isCheckout`.
+- **Fix / Mitigation:** Both are rules now and, like every checkout, ask the person for each order. Lesson: test a protection with the addresses of the biggest real sites, not only with made-up ones.
+- **Verification:** `AgentSafetyUnitTests.testHardBlockedAddresses`, `testCheckoutsAreToldFromOtherPaymentPages`.

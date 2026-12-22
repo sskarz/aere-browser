@@ -660,6 +660,8 @@ final class AgentDriver: AgentDriving {
                 try ensureGranted(resolved.frame, ref: ref, tab: tab, state: state)
                 let text = try await callAgent("""
                     const el = __aereAgent.element(args.ref);
+                    const file = __aereAgent.fileText(args.ref);
+                    if (file !== null) return file;
                     return el ? __aereAgent.internal.normalizeWhiteSpace(el.innerText || el.textContent || '').slice(0, 200000) : null;
                     """, in: tab, frame: resolved.frame, arguments: ["ref": resolved.localRef]) as? String
                 body = text ?? ""
@@ -705,6 +707,8 @@ final class AgentDriver: AgentDriving {
     private(set) var lastReadMilliseconds: Double = 0
 
     private func pageText(_ tab: WebKitTab) async throws -> String {
+        // (2026-12-22) A text file (a CSV export, say) line by line, not as an article.
+        if let file = try? await callAgent("return __aereAgent.fileText();", in: tab, frame: .main) as? String { return file }
         guard let text = await tab.extractAIPageText() else { return "(no readable text)" }
         return text.text + (text.wasCapped ? "\n(text cut at \(AIPageTextExtraction.maxCharacters) characters)" : "")
     }

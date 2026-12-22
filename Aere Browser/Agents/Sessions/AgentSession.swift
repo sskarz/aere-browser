@@ -548,6 +548,9 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             let gateMark = gate.begin()
             defer { gate.end(gateMark) }
             let serial = existing?.documentSerial ?? 0  // a new tab has shown nothing yet
+            let safety = checker as? AgentSafety
+            safety?.beginOpening(id)
+            defer { safety?.endOpening(id) }
             let loading: WebKitTab
             if let existing {
                 loading = existing
@@ -936,11 +939,17 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             // (Integration) The origins any step's authorization covered, like a single call's `read`.
             var allowed = checker.readableOrigins(on: target, session: self, including: nil)
             for authorization in authorizations { if let origin = authorization?.origin { allowed.insert(origin) } }
-            let batchAllowed = allowed, named = steps, late = waiting
+            let batchAllowed = allowed, named = steps, late = waiting, given = authorizations
             // The page may be another one by then (a shop's checkout, by a click): the same checks as for a call of its own,
-            // before the page is searched and again with the element that was found.
+            // before the page is searched and again with the element that was found. A step whose elements were known all along
+            // is checked again when an earlier step brought the tab to a page agents need more than the site's grant for.
             let checkLate: AgentLateStepCheck = { [weak self] index, step in
-                guard let self, let covered = late[index] else { return }
+                guard let self else { return }
+                let page = target.state.currentItemURL ?? target.webView?.url
+                let isOrdinary = page.flatMap { AgentHardBlocks.reason(for: $0) } == nil
+                if isOrdinary { (checker as? AgentSafety)?.leftCheckout(target) }
+                guard late[index] != nil || !isOrdinary else { return }
+                let covered = late[index] ?? given[index]
                 try self.ensureNotPaused(target)
                 _ = try await checker.authorize(step.withoutNames, on: target, session: self, covered: covered)
             }

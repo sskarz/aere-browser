@@ -26,13 +26,14 @@ extension AgentDriver {
         }
     }
 
-    /// A batch step with what it still names looked up now, in the page's own frame. `check` (the session's safety) answers
-    /// for the page before it is searched, and for the elements before anything is done with them.
+    /// A batch step just before it runs, with what it still names looked up now, in the page's own frame. `check` (the
+    /// session's safety) answers for the page every step finds, before it is searched, and for elements that were looked up.
     func lateNamed(_ step: AgentStep, index: Int, ctx: AgentActionContext, check: AgentLateStepCheck?) async throws -> AgentStep {
-        guard step.withoutNames != step else { return step }
         // Typing while the page's own dialog is up answers the dialog, whatever the ref says.
         if step.tool == .type, blockingPrompt(ctx.tab) != nil { return step }
         try await check?(index, step)
+        try ctx.ensureStillDriving("batch.check")  // (a card may have been up)
+        guard step.withoutNames != step else { return step }
         func real(_ ref: AgentRef, field: Bool) async throws -> AgentRef {
             guard !Self.isRef(ref) else { return ref }
             return try await namedNow(ref.rawValue, field: field, tab: ctx.tab, state: ctx.state,

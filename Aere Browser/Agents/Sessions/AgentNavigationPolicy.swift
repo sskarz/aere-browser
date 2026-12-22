@@ -7,6 +7,7 @@
 //  redirects, pop-ups, forms, downloads, frames). Both ask the same questions of the same grants.
 //
 //  Gate rules (docs/features/m18-agent-safety.md "Enforcement"):
+//    a shop's checkout (main frame)   : the person's OK for this order, else ask the user (AgentSafety+Checkout.swift)
 //    main frame navigation / GET form : hard blocks, then read on the destination, else ask the user (card)
 //    redirect                         : hard blocks, then read on the destination, else DENY (no card)
 //    pop-up / new tab                 : hard blocks, then read on the destination, else DENY; the child joins the session
@@ -14,7 +15,8 @@
 //                                       page has act); read-only destinations ask for act, others are denied
 //    subframe navigation              : allowed unless hard-blocked (actions inside frames are checked by origin later)
 //    external scheme                  : always denied
-//    download                         : always asks (download card)
+//    download                         : always asks (download card); a text file the agent itself opened is shown instead
+//                                       (`showsAsText`)
 //
 //  (Lend a tab, review 2) A tab the person lent while they use it themselves (the agent paused there: they clicked or
 //  typed in the page, or pressed Stop) is let through like any tab of theirs, with no card and no grant: their own
@@ -32,11 +34,12 @@ extension AgentSafety {
         if tab?.profile.isIncognito == true {
             throw Self.blocked("Agents never work in private windows.")
         }
-        if let reason = AgentHardBlocks.reason(for: url) { throw Self.blocked(reason) }
+        let isCheckout = AgentHardBlocks.isCheckout(url)
+        if !isCheckout, let reason = AgentHardBlocks.reason(for: url) { throw Self.blocked(reason) }
         guard let origin = AgentOrigin.string(of: url) else { return .notNeeded }  // about:blank
         if let tab { strict.attach(tab, session: session.id) }
-        return try await ensure(origin: origin, needed: .read, tab: tab, session: session, tool: .navigate, leasing: true,
-                                lentTab: lentKey(tab))
+        return try await ensure(origin: origin, needed: .read, tab: tab, session: session, tool: .navigate, leasing: !isCheckout,
+                                lentTab: lentKey(tab), checkout: isCheckout ? .opening : nil)
     }
 
     func authorize(_ step: AgentStep, on tab: WebKitTab, session: any AgentSessionContext) async throws -> AgentAuthorization {
@@ -73,7 +76,13 @@ extension AgentSafety {
 
         // The page on screen.
         let page = pageURL(of: tab)
-        if let page, let reason = AgentHardBlocks.reason(for: page) { throw Self.blocked(reason) }
+        // (2026-12-22) A shop's checkout: the person's OK for this order, asked for below, whatever the site's grant.
+        let isCheckout = page.map(AgentHardBlocks.isCheckout) ?? false
+        if !isCheckout, let page, let reason = AgentHardBlocks.reason(for: page) { throw Self.blocked(reason) }
+        if !isCheckout { leftCheckout(tab) }
+        if isCheckout, step.tool == .run {
+            throw Self.blocked("run is never allowed on a checkout.", next: "Use click, type or fill instead.")
+        }
         let pageOrigin = page.flatMap { AgentOrigin.string(of: $0) }
         if pageOrigin == nil {
             if needed == .act { throw Self.blocked("There is no page to act on yet.", next: "Navigate to a page first.") }
@@ -123,7 +132,8 @@ extension AgentSafety {
                     throw Self.blocked("That element is in a frame with no readable origin (sandboxed or opaque).",
                                        next: "Pick an element in the main page.")
                 }
-                if let url = URL(string: frame), let reason = AgentHardBlocks.reason(for: url) { throw Self.blocked(reason) }
+                if let url = URL(string: frame), let reason = AgentHardBlocks.reason(for: url),
+                   !(isCheckout && AgentHardBlocks.isCheckout(url)) { throw Self.blocked(reason) }  // (a payment frame of an allowed checkout)
                 frameOrigins[tab.id, default: [:]][ref] = frame
                 if frame != pageOrigin { frameChecks[frame] = needed }
                 // (Security audit 2026-12-12) Watch mode follows the element's site too: a framed banking / health /
@@ -142,7 +152,10 @@ extension AgentSafety {
 
         // Grants: the page's origin, then each frame's.
         var authorization: AgentAuthorization
-        if let covered, covered.origin == pageOrigin, covered.level.covers(needed) {
+        if isCheckout {
+            authorization = try await ensure(origin: pageOrigin!, needed: needed, tab: tab, session: session, tool: step.tool, lentTab: lent,
+                                             checkout: .onPage)
+        } else if let covered, covered.origin == pageOrigin, covered.level.covers(needed) {
             authorization = covered
         } else {
             authorization = try await ensure(origin: pageOrigin!, needed: needed, tab: tab, session: session, tool: step.tool, lentTab: lent)
@@ -230,13 +243,23 @@ extension AgentSafety {
         if request.kind == .externalScheme { return deny("opening other apps is never allowed") }
         let lent = lentKey(tab)  // (Lend a tab) a tab the person lent: only its own grants count
         guard let url = request.url else { return deny("no address") }
-        if let reason = AgentHardBlocks.reason(for: url, isSubframe: !request.isMainFrame) { return deny(reason) }
+        let isCheckout = AgentHardBlocks.isCheckout(url)
+        if !isCheckout, let reason = AgentHardBlocks.reason(for: url, isSubframe: !request.isMainFrame) { return deny(reason) }
+        // (2026-12-22) The tab leaves its checkout: the person's OK for that order is over.
+        if !isCheckout, request.isMainFrame, [.navigation, .formSubmission, .redirect].contains(request.kind) { checkoutPasses[tab.id] = nil }
 
         // Subframes: loading is fine (their actions are checked by frame origin), GET and POST alike for GET; a POST needs act.
         let post = isPost(request)
         guard let origin = AgentOrigin.string(of: url) else {
             // about:blank / about:srcdoc: inert.
             return request.kind == .popup ? deny("a pop-up with no address isn't allowed") : allow(nil)
+        }
+        if isCheckout, let decision = decideCheckout(tab, request, origin: origin, post: post, session: session) {
+            switch decision {
+            case .allow: return allow(.once, note: "allowed:checkout the user allowed")
+            case .ask(let reason): return .askUser(reason: reason)
+            case .deny(let reason): return deny(reason)
+            }
         }
         if post {
             if let cover = grants.coverage(origin: origin, needed: .act, session: session, lentTab: lent) {
@@ -362,18 +385,21 @@ extension AgentSafety {
             return completion(false)
         }
         let post = isPost(request)
+        let isCheckout = request.kind != .download && AgentHardBlocks.isCheckout(url)
         let question: AgentGrantQuestion
         if request.kind == .download {
             // (Security audit 2026-12-12) Page-chosen: one line with no bidi / control characters, so "invoice<U+202E>fdp.exe"
             // can't read as "invoiceexe.pdf" on the card.
             let name = AgentUntrustedText.line(url.lastPathComponent, limit: 80)
             question = .download(origin: origin, fileName: name.isEmpty ? "a file" : name)
+        } else if isCheckout {
+            question = .checkout(origin: origin)
         } else if post {
             question = .act(origin: origin)
         } else {
             question = .open(origin: origin)
         }
-        let needed: AgentGrantLevel = post ? .act : .read
+        let needed: AgentGrantLevel = post && !isCheckout ? .act : .read
         // (2026-12-18, card waits) Only a question about the tab's own page holds the agent's call (an action waits for it).
         let holdsCall = request.isMainFrame && [.navigation, .redirect, .formSubmission].contains(request.kind)
         let lent = lentKey(tab)  // (Lend a tab) answered for that lent tab only, and never "Always"
@@ -393,6 +419,9 @@ extension AgentSafety {
                     // (Lend a tab, review 2) Answered while the person uses their lent tab themselves (or after it went
                     // back): their own browsing, which grants the agent nothing. (Review 3) Nor while it is paused for
                     // any other reason (the agent's own handoff, a pop-up opened while paused): it lets this load go on.
+                    note.scope = .once
+                } else if isCheckout {
+                    self.grantCheckout(origin, tab: tab, session: session.id)
                     note.scope = .once
                 } else {
                     note.scope = self.record(answer, origin: origin, session: session, lentTab: lent) ?? scope

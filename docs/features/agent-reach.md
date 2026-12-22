@@ -30,12 +30,22 @@ Where a ref goes, what the element is called works too: `Save`, `button "Save"`,
 - `browser_act navigate` answers with the page, unless reading it would take a second question to the person. A call before there is a tab answers `noSuchTab` with what the person has open.
 - An action that changed most of a small page (up to 8,000 characters) answers with the whole page instead of no change list.
 - `browser_act screenshot` puts the picture in the answer (`inline: false` for the link).
-- Opening an address that is a file answers at once and says whether the download needs the person's OK (it ran out a 30 s wait). The download question itself is as before.
+- Opening an address that is a file answers at once and says whether the download needs the person's OK (it ran out a 30 s wait). The download question itself is as before, except for text files (below).
 - `aere script` takes the shapes agents write: `read("--mode", "text")`, `aere.act("click", ["b7"])`, `sleep(ms)`, `setTimeout`, `.catch` on an answer. `fetch` stays unavailable and says what to use.
+
+## Text files on allowed sites
+
+(Sanskar's call, 2026-12-22.) `navigate` to a CSV, TSV, plain text, Markdown or JSON address the site sends as a download shows it in the tab as text, when the session may read that site (`AgentSafety.showsAsText`, asked by `WebKitTab`'s response policy). Nothing is saved and no card comes up. Everything else is a download as before and asks: files a page starts itself (the reply names the address to open instead), other file types, and HTML, XML or SVG sent as a file, which would run as one of the site's pages.
+
+A text file is read line by line: the first 100 lines (6,000 characters), then `401 lines, showing 100 (more: x1)`; `read x1` or `--mode text` gives all of it (up to 200,000 characters), and `find` searches its lines (`filePre` in `AgentSnapshotScript.swift`).
+
+## Checkouts
+
+(Sanskar's call, 2026-12-22.) A shop's checkout asks the person for every order; see `m18-agent-safety.md` "Checkouts".
 
 ## Tests
 
-`AgentDriverE2ETests+Reach`, `AgentSafetyE2ETests.testNavigatingToAFileAnswersAtOnceAndStillAsks`, `AgentBridgeE2ETests.testBrowserActNeedsFewerCalls`, `testScriptsTakeTheShapesAgentsWrite`, `AgentBridgeUnitTests+Commands`, `ContextBudgetUnitTests` (the two listed tools and the instructions stay under 650 tokens).
+`AgentDriverE2ETests+Reach`, `AgentSafetyE2ETests.testNavigatingToAFileAnswersAtOnceAndStillAsks`, `testATextFileIsReadWithoutADownload`, `testEveryCheckoutAsksAndTheAnswerEndsWithIt`, `testACheckoutIsAskedAboutAgainAndRefused`, `AgentBridgeE2ETests.testNavigateReadsACSVExport`, `testABatchCantNameItsWayIntoACheckout`, `AgentBridgeE2ETests.testBrowserActNeedsFewerCalls`, `testScriptsTakeTheShapesAgentsWrite`, `AgentBridgeUnitTests+Commands`, `ContextBudgetUnitTests` (the two listed tools and the instructions stay under 650 tokens).
 
 ## Limits
 

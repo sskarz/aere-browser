@@ -142,8 +142,12 @@ extension AgentDriver {
             var line: String?
             switch (event.kind, event.outcome) {
             case (.download, .allowed): line = "download of \(name) started"; sawDownloadEvent = true
-            case (.download, .asked): line = "download of \(name) needs the user's OK (nothing saved yet)"; sawDownloadEvent = true
-            case (.download, .denied): line = "download of \(name) was refused (nothing saved)"; sawDownloadEvent = true
+            case (.download, .asked):
+                line = "download of \(name) needs the user's OK (nothing saved yet)" + Self.readInstead(event.url)
+                sawDownloadEvent = true
+            case (.download, .denied):
+                line = "download of \(name) was refused (nothing saved)" + Self.readInstead(event.url)
+                sawDownloadEvent = true
             case (.popup, .denied): line = "a pop-up to \(Self.shortURL(event.url)) was blocked"
             case (.popup, .asked): line = "a pop-up to \(Self.shortURL(event.url)) needs the user's OK"
             case (_, .denied): line = "\(event.kind.rawValue) to \(Self.shortURL(event.url)) was blocked"
@@ -157,6 +161,13 @@ extension AgentDriver {
         }
         for note in ctx.notes { text += " → \(note)" }
         return text
+    }
+
+    /// (2026-12-22) A text file can be read without the download: navigate shows it (`AgentSafety.showsAsText`).
+    nonisolated static func readInstead(_ url: URL?) -> String {
+        guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              ["csv", "tsv", "txt", "json", "md", "log"].contains(url.pathExtension.lowercased()) else { return "" }
+        return "; to only read it, navigate to \(AgentUntrustedText.line(url.absoluteString, limit: 300))"
     }
 
     /// (2026-12-18, card waits) The most an action waits for the person's answer to its cards, seconds: under the 60 s

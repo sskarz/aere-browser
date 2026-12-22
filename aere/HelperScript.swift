@@ -271,7 +271,7 @@ nonisolated enum HelperScript {
       // There is no event loop here: the wait happens now, then the function runs.
       global.setTimeout = (work, ms, ...args) => { pause(Number(ms) || 0); if (typeof work === 'function') work(...args); return 0; };
       global.clearTimeout = () => {};
-      global.fetch = () => { throw new Error('fetch isn\'t available: a script reaches the web only through aere.* calls (aere.navigate, then aere.read).'); };
+      global.fetch = () => { throw new Error('fetch isn\'t available: a script reaches the web only through aere.* calls (aere.navigate, then aere.read; that works for a CSV or JSON address too).'); };
       const print = function () { emit(Array.from(arguments).map(format).join(' ')); };
       Object.defineProperty(global, 'aere', { value: aere, enumerable: true });
       global.print = print;

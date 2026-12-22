@@ -17,7 +17,7 @@ import Foundation
 
 // MARK: - Driver (Agents/Driver, slot 1)
 
-/// The safety checks for a batch step (its index) whose element was only found when it ran.
+/// The safety checks for a batch step (its index) when its turn comes: for the page it finds, and for elements only found then.
 typealias AgentLateStepCheck = @MainActor (Int, AgentStep) async throws -> Void
 
 /// Policy-free perception and actions on one tab. Tabs are addressed by `AgentTabID`; refs are only valid for the
@@ -59,7 +59,7 @@ protocol AgentDriving: AnyObject {
     /// Runs `steps` in order, stops at the first failure, returns one diff at the end. `allowedFrameOrigins` as for
     /// `read`: read / find steps and the final diff leave ungranted frames' text out.
     func batch(_ tab: AgentTabID, steps: [AgentStep], allowedFrameOrigins: Set<String>?) async throws -> AgentActionReply
-    /// (2026-12-22) The same; `checkLate` is asked about each step that names something an earlier step brings up, before the
+    /// (2026-12-22) The same; `checkLate` is asked about each step when its turn comes (names an earlier step brings up are still names), before the
     /// page is searched for it and again with the ref that was found. What it throws ends the batch there.
     func batch(_ tab: AgentTabID, steps: [AgentStep], allowedFrameOrigins: Set<String>?, checkLate: @escaping AgentLateStepCheck)
         async throws -> AgentActionReply

@@ -27,6 +27,36 @@ extension AgentSafetyUnitTests {
         XCTAssertFalse(AgentGrantLevel.read.covers(.act))
     }
 
+    /// (2026-12-22) What the person may allow order by order: a shop's checkout, and nothing another rule has too.
+    func testCheckoutsAreToldFromOtherPaymentPages() {
+        for text in ["https://shop.example/checkout", "https://shop.example/en/checkout/shipping", "https://shop.example/checkout/billing",
+                     "https://shop.example/checkouts/cn/abc", "https://shop.example/payment", "https://checkout.stripe.com/c/pay/abc",
+                     "https://shop.example/checkout;jsessionid=1", "http://127.0.0.1:9/cart/checkout"] {
+            XCTAssertTrue(AgentHardBlocks.isCheckout(URL(string: text)!), text)
+        }
+        for text in ["https://shop.example/cart", "https://shop.example/billing", "https://shop.example/account/payments",
+                     "https://pay.google.com/checkout", "https://www.paypal.com/checkoutnow?token=1", "https://www.chase.com/checkout",
+                     "https://shop.example/checkout/oauth/authorize", "https://shop.example/checkout/settings/security",
+                     "https://appleid.apple.com/checkout", "file:///checkout", "https://shop.example/checkout-guide"] {
+            XCTAssertFalse(AgentHardBlocks.isCheckout(URL(string: text)!), text)
+        }
+        XCTAssertFalse(AgentSafety.isPlainText("text/html") || AgentSafety.isPlainText("image/svg+xml") || AgentSafety.isPlainText("text/xml")
+            || AgentSafety.isPlainText("application/xhtml+xml") || AgentSafety.isPlainText(nil))
+        XCTAssertTrue(AgentSafety.isPlainText("text/csv") && AgentSafety.isPlainText("application/json"))
+    }
+
+    /// An Allow lasts for its checkout, not for one that never opened.
+    func testACheckoutPassRunsOut() {
+        let now = Date()
+        var pass = AgentCheckoutPass(session: AgentSessionID(rawValue: "s"), origin: "https://shop.example", allowedAt: now,
+                                     openBy: now.addingTimeInterval(60))
+        XCTAssertTrue(pass.opensCheckout(now: now.addingTimeInterval(59)))
+        XCTAssertFalse(pass.opensCheckout(now: now.addingTimeInterval(61)))
+        pass.entered = true
+        XCTAssertTrue(pass.opensCheckout(now: now.addingTimeInterval(600)))
+        XCTAssertFalse(pass.isValid(now: now.addingTimeInterval(16 * 60)))
+    }
+
     func testHardBlockedAddresses() {
         let blocked = [
             "file:///etc/passwd", "about:config", "about:srcdoc", "data:text/html,hi", "javascript:alert(1)", "blob:http://a.example/1",
@@ -44,7 +74,7 @@ extension AgentSafetyUnitTests {
             "https://appleid.apple.com/account",
             "https://chromewebstore.google.com/detail/x", "https://chrome.google.com/webstore/detail/x",
             "https://addons.mozilla.org/en-US/firefox/", "https://microsoftedge.microsoft.com/addons/detail/x",
-            "http://127.0.0.1:9/checkout",
+            "http://127.0.0.1:9/checkout", "https://shop.example/checkouts/cn/abc", "https://www.amazon.com/gp/buy/spc/handlers/display.html",
         ]
         for text in blocked {
             let url = URL(string: text)!

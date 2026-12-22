@@ -1113,11 +1113,54 @@ function renderRoot(root, ctx, topFold) {
   return lines;
 }
 
+// (2026-12-22) A text file shown as a page (a CSV export, a log, JSON): WebKit puts it in one <pre>. Its lines are kept: folded
+// into one line, as a page's text is, a table of a thousand rows couldn't be read.
+const FILE_LINES = 100, FILE_CHARS = 6000, FILE_CAP = 200000;
+function filePre() {
+  if (/html|xml/i.test(document.contentType || 'html')) return null;
+  const body = D.body(document);
+  const pre = body && body.children.length === 1 ? body.children[0] : null;
+  return pre && pre.nodeName === 'PRE' ? pre : null;
+}
+function fileLines(pre, cap) {
+  const all = String(pre.textContent || '');
+  const lines = all.slice(0, cap).replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n').map(cleanLine);
+  if (all.length > cap) lines.push('(text cut at ' + cap + ' characters)');
+  return lines;
+}
+// The whole file (null: this document isn't one, or `ref` is something else).
+function fileText(ref) {
+  const pre = filePre();
+  if (!pre || (ref && elementFor(String(ref)) !== pre)) return null;
+  return fileLines(pre, FILE_CAP).join('\n');
+}
+function fileStart(pre, ctx) {
+  if (ctx.mode === 'interactive') return '';
+  const lines = fileLines(pre, FILE_CAP);
+  if (!ctx.cut) return lines.join('\n');
+  const shown = [];
+  let size = 0;
+  while (shown.length < lines.length && shown.length < FILE_LINES && size + lines[shown.length].length <= FILE_CHARS) {
+    size += lines[shown.length].length + 1;
+    shown.push(lines[shown.length]);
+  }
+  const more = ctx.prefix + moreRef(pre);
+  if (!shown.length && lines.length) return lines[0].slice(0, FILE_CHARS) + '… (more: ' + more + ')';
+  if (shown.length < lines.length) shown.push('… ' + lines.length + ' lines, showing ' + shown.length + ' (more: ' + more + ')');
+  return shown.join('\n');
+}
+
 function snapshot(options) {
   options = options || {};
   bump(options.floor);
   const ctx = makeContext(options);
   const doc = document;
+  const file = filePre();
+  if (file && !options.ref) {
+    const text = fileStart(file, ctx);
+    if (text !== lastFrameText) { frameRevision++; lastFrameText = text; }
+    return { text, revision: frameRevision, counter, path: ctx.path, frames: [], modal: false };
+  }
   let lines;
   let header = '';
   if (options.ref) {
@@ -1125,6 +1168,7 @@ function snapshot(options) {
     const el = elementFor(ref);
     if (!el) return { stale: true, nearest: nearest(ref), counter };
     if (ref[0] === 'x') {
+      if (el === file) return { text: fileText(ref), counter, path: ctx.path, frames: [] };
       return { text: cleanLine(normalizeWhiteSpace(el.innerText || el.textContent || '').slice(0, 20000)), counter, path: ctx.path, frames: [] };
     }
     lines = renderRoot(el, ctx, false);
@@ -1160,7 +1204,8 @@ function find(query, options) {
   }
   const ctx = makeContext({ mode: 'overview', refPrefix: options.refPrefix, fold: false, cut: false });
   const root = D.body(document) || D.documentElement(document);
-  const lines = root ? renderRoot(root, ctx, false) : [];
+  const file = filePre();
+  const lines = file ? fileLines(file, FILE_CAP).map(s => ({ d: 0, s, el: file, text: true })) : root ? renderRoot(root, ctx, false) : [];
   const hits = [];
   let total = 0;
   for (const line of lines) {
@@ -1660,6 +1705,7 @@ const api = Object.freeze({
   snapshot,
   find,
   locate,
+  fileText,
   awaitContent,
   // The action scripts look their targets up here: the last one is remembered (weakly) so a fold keeps showing it.
   element: (ref) => { const el = elementFor(ref); if (el) lastTouched = new WeakRef(el); return el; },
