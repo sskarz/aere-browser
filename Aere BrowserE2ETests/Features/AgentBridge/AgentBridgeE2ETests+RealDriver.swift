@@ -383,7 +383,11 @@ extension AgentBridgeE2ETests {
         }
         let refused = try await order("aere.agentGrant.deny")
         XCTAssertTrue(refused.contains("batch step 2 of 2") && refused.contains("didn't allow this checkout"), refused)
-        XCTAssertFalse(refused.contains("button \"Place order\""), "nothing of the page they didn't allow: \(refused)")
+        // The reply names the step in the agent's own words; that is all it may say of the button.
+        let ownWords = "(click button \"Place order\")"
+        XCTAssertTrue(refused.contains(ownWords), refused)
+        XCTAssertFalse(refused.replacingOccurrences(of: ownWords, with: "").contains("Place order"),
+                       "nothing of the page they didn't allow: \(refused)")
         let ordered = try await pageValue(tab, "window.ordered") as? Int
         XCTAssertEqual(ordered, 0, "nothing was ordered: \(refused)")
         // Nor does a wrong name there tell what the page has.

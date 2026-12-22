@@ -15,7 +15,7 @@ extension AgentSafetyE2ETests {
         driver.targets["b1"] = AgentTargetInfo(ref: "b1", frameOrigin: originA, isMainFrame: true, fieldKind: .text)
         driver.targets["b2"] = AgentTargetInfo(ref: "b2", frameOrigin: originA, isMainFrame: true, fieldKind: .text)
         driver.targets["b3"] = AgentTargetInfo(ref: "b3", frameOrigin: originA, isMainFrame: true, fieldKind: .text)
-        driver.targets["pw"] = AgentTargetInfo(ref: "pw", frameOrigin: originA, isMainFrame: true, fieldKind: .password)
+        driver.targets["b9"] = AgentTargetInfo(ref: "b9", frameOrigin: originA, isMainFrame: true, fieldKind: .password)
         let checker = try XCTUnwrap(AgentSafetyServices.checker)
         let secret = "s3cr3t-Typed-Text-9f2"
 
@@ -37,7 +37,7 @@ extension AgentSafetyE2ETests {
         fill.fields = ["b1", "b2", "b3"].map { AgentFillField(ref: AgentRef(rawValue: $0), value: secret) }
         await call(fill)
         var secretField = AgentStep(tool: .type)
-        secretField.ref = "pw"
+        secretField.ref = "b9"
         secretField.text = secret
         await call(secretField)
         var navigate = AgentStep(tool: .navigate)
@@ -60,7 +60,7 @@ extension AgentSafetyE2ETests {
         XCTAssertTrue(actions.contains("fill 3 fields (text, text, text)"), "\(actions)")
         XCTAssertTrue(actions.contains("navigate \(originA)/safety/home"), "\(actions)")
         XCTAssertTrue(actions.contains("click b1"), "\(actions)")
-        XCTAssertTrue(rows.contains { $0.action == "type pw len=\(secret.count) field=password" && $0.decision == "denied:blocked" }, "\(actions)")
+        XCTAssertTrue(rows.contains { $0.action == "type b9 len=\(secret.count) field=password" && $0.decision == "denied:blocked" }, "\(actions)")
         XCTAssertTrue(rows.allSatisfy { $0.agent == "Claude Code" && $0.sessionID == session.id && $0.profileID == session.profileID })
         XCTAssertTrue(rows.allSatisfy { $0.origin == originA }, "\(rows.map { $0.origin ?? "nil" })")
         XCTAssertTrue(rows.contains { $0.grantScope == .session })

@@ -215,7 +215,11 @@ extension AgentPaneE2ETests {
         paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
         _ = await waitUntil(timeout: 5) { panes.chat?.isNewChat == true && rig.launcher.clients.count > before }
         let starting = try XCTUnwrap(panes.chat)
-        try await paneSend("Look at the README", controller: controller, window: window)
+        // (Not `paneSend`: that waits until the agent has the message, and this one waits for the agent to start.)
+        window.makeFirstResponder(try paneView(controller).composer)
+        driver.typeKeys("Look at the README", in: window)
+        driver.pressReturn(in: window)
+        _ = await waitUntil(timeout: 5) { starting.personQueue.count == 1 }
         XCTAssertEqual(starting.personQueue.count, 1)
         XCTAssertFalse(starting.isNewChat)
         XCTAssertFalse(starting.isDisposableWhenEmpty)
