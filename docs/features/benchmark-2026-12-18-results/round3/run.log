@@ -61,3 +61,6 @@
 2026-12-22 12:01:36 start idle-r2: free memory 82 %, swap 0.25M
 2026-12-22 12:23:40 end idle-r2 exit 143
 2026-12-22 12:23:40 skip power-r2 (done)
+2026-12-22 12:24:42 start memory-as-shipped-r1: free memory 83 %, swap 0.25M
+2026-12-22 12:59:33 end memory-as-shipped-r1 exit 0
+2026-12-22 12:59:33 steps done: tabops-r1 memory-r1 idle-r1 power-r1 tabops-r2 memory-r2 tabops-r3 memory-r3 idle-r2 power-r2 memory-as-shipped-r1

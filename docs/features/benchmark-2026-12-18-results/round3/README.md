@@ -53,6 +53,15 @@ Started again from the beginning because Screen Sharing had been connected durin
   (5e09dfb) with PR 211 (e9445bc) merged, whose switch allows the task's own site in advance; Ardia is a copy of 0.2.52.
   Both are driven by Claude Code with the same model and effort. Aside (2.0.2651.161) runs its own agent and default
   model, so that column compares whole products. One try per task.
+- Rounds counted: launch, tabs, memory and Speedometer 3 each; idle and power 1 each. Round 2 of idle and power was
+  skipped on 22 Dec to free the Mac, so treat small differences in those rows as noise.
+- Idle round 2 was stopped after Zen and Helium (both valid, not in the tables). Zen used 15 % CPU with one tab two minutes after loading,
+  against 16 % in round 1, so that is repeatable; with 20 tabs it stays under 1 %. The cause is not known.
+- Speedometer, Aside: 2 valid runs of 3. Its third froze at test 8 of 580 and was not repeated.
+- Power, Safari: the first run stopped when Universal Control (another Mac's pointer) came to the front. Run again at 13:01 (VALID);
+  that run is the one counted. Universal Control was logged from 09:45 on and did not come to the front again during a test.
+- Tabs, Zen's new window: only 1 of 5 tries per round had a valid recording clock, so do not rank Zen on it.
+- `as-shipped.md`: memory once more with every browser's own tab sleeping, one round. Not the matched rows.
 - Tabs, round 1: tab switch and new window are missing for Firefox, Zen and Dia, and Aere's new window has no clock check.
   Firefox and Zen ignored a key sent right after the switch before it; Dia's ⌘1–⌘4 open its built-in favourites (⌘5 and up
   are used now). Fixed before round 2.

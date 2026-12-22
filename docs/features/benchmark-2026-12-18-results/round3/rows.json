@@ -1,5 +1,5 @@
 {
- "written": "2026-12-22T12:23:53",
+ "written": "2026-12-22T13:11:26",
  "browsers": [
   "aere",
   "safari",
@@ -1126,6 +1126,12 @@
      "max": 64,
      "n": 1
     },
+    "safari": {
+     "median": -94,
+     "min": -94,
+     "max": -94,
+     "n": 1
+    },
     "chrome": {
      "median": 82,
      "min": 82,
@@ -1180,6 +1186,12 @@
      "median": 55,
      "min": 55,
      "max": 55,
+     "n": 1
+    },
+    "safari": {
+     "median": -70,
+     "min": -70,
+     "max": -70,
      "n": 1
     },
     "chrome": {
@@ -1238,6 +1250,12 @@
      "max": 789,
      "n": 1
     },
+    "safari": {
+     "median": 455,
+     "min": 455,
+     "max": 455,
+     "n": 1
+    },
     "chrome": {
      "median": 501,
      "min": 501,
@@ -1292,6 +1310,12 @@
      "median": 1739,
      "min": 1739,
      "max": 1739,
+     "n": 1
+    },
+    "safari": {
+     "median": 1151,
+     "min": 1151,
+     "max": 1151,
      "n": 1
     },
     "chrome": {
@@ -1350,6 +1374,12 @@
      "max": 1.6,
      "n": 1
     },
+    "safari": {
+     "median": 1.5,
+     "min": 1.5,
+     "max": 1.5,
+     "n": 1
+    },
     "chrome": {
      "median": 9.5,
      "min": 9.5,
@@ -1404,6 +1434,12 @@
      "median": 0.3,
      "min": 0.3,
      "max": 0.3,
+     "n": 1
+    },
+    "safari": {
+     "median": 0.7,
+     "min": 0.7,
+     "max": 0.7,
      "n": 1
     },
     "chrome": {
@@ -1462,6 +1498,12 @@
      "max": 19.1,
      "n": 1
     },
+    "safari": {
+     "median": 18.1,
+     "min": 18.1,
+     "max": 18.1,
+     "n": 1
+    },
     "chrome": {
      "median": 16.5,
      "min": 16.5,
@@ -1516,6 +1558,12 @@
      "median": 17.5,
      "min": 17.5,
      "max": 17.5,
+     "n": 1
+    },
+    "safari": {
+     "median": 79.6,
+     "min": 79.6,
+     "max": 79.6,
      "n": 1
     },
     "chrome": {
