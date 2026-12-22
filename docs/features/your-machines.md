@@ -62,7 +62,9 @@ made.
 - **Agents can't use it.** `attach` from a program under one of Aere's chats is refused, and `aere devices allow` works only in a
   Terminal that came in over SSH from another machine (`RemoteLoginOrigin` reads the other end from `sshd`'s own connection).
   A login over Tailscale SSH has no `sshd`, so it can't answer there: use the card, Settings, or ordinary SSH.
-- **Messages** are JSON lines with numbers (`RemoteWire`). A chat is sent whole, then as changes (`RemoteTranscript`). A press
+- **Messages** are JSON lines with numbers (`RemoteWire`). A chat is sent whole, then as numbered
+  changes, the same ones to every device that shows it (`RemoteTranscript`, `RemoteStream`). A device that lost its connection
+  says how far it was and gets only what it missed; after ten minutes, or a lot of text, it gets the whole chat. A press
   carries an id: sent again after a broken line, it is done once.
 - **What a device may do** (`RemoteHostActions`): write to a project's chats, stop a turn, answer questions, press Aere's cards. The
   same rules as at home apply. It can't see chats outside projects, change settings, or read files except what a chat shows.

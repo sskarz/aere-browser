@@ -18,11 +18,13 @@ extension AgentPaneE2ETests {
         /// What the host says is lost from now on, as when the line drops before it is noticed.
         var dropsAnswers = false
         private(set) var sent: [Data] = []
+        private(set) var heard: [RemoteEvent] = []
 
         func start() {
             connection = RemoteHost.shared.open(caller: nil, send: { [weak self] line in
                 DispatchQueue.main.async { MainActor.assumeIsolated {
                     guard let self, !self.isOver, !self.dropsAnswers else { return }
+                    if let event = RemoteWire.read(RemoteNumbered.self, from: line)?.event { self.heard.append(event) }
                     self.onLine?(line)
                 } }
             }, close: { [weak self] in
@@ -188,6 +190,54 @@ extension AgentPaneE2ETests {
         link.press({ .send(id: $0, project: space, chat: coordinator.projectKey, text: "And then this") }) { answers.append($0) }
         _ = await waitUntil(timeout: 5) { answers.count == 2 && coordinator.entries.contains { String(describing: $0).contains("You said: And then this") } }
         XCTAssertEqual(coordinator.entries.filter { String(describing: $0).contains("You said: Only once") }.count, 1)
+    }
+
+    /// The laptop was closed while the agent worked: it gets what it missed, not the whole chat again.
+    func testADeviceThatWasAwayCatchesUp() async throws {
+        let (_, controller, _, space, coordinator, pipes) = try await machinesRig()
+        let (machine, link) = try await addMachine()
+        controller.openRemoteProject(space, on: machine.id)
+        let key = coordinator.projectKey
+        _ = await waitUntil(timeout: 5) { link.chats[key] != nil }
+        try XCTUnwrap(pipes.all.last).end(255, "Connection closed by 10.0.0.4 port 22")
+        XCTAssertTrue(coordinator.send("While you were away", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { coordinator.entries.contains { String(describing: $0).contains("You said: While you were away") } }
+        XCTAssertFalse(transcript(link, key).contains("While you were away"))
+        link.connect()
+        _ = await waitUntil(timeout: 5) { self.transcript(link, key).contains("You said: While you were away") }
+        XCTAssertTrue(transcript(link, key).contains("You said: While you were away"))
+        let heard = try XCTUnwrap(pipes.all.last).heard
+        XCTAssertFalse(heard.contains { if case .chat = $0 { true } else { false } }, "the whole chat isn't sent again")
+        XCTAssertTrue(heard.contains { if case .changed = $0 { true } else { false } })
+    }
+
+    /// The same project on two devices: both show the same, and a question is answered once.
+    func testTwoDevicesShowTheSameChat() async throws {
+        let (_, _, _, _, coordinator, _) = try await machinesRig()
+        let (_, laptop) = try await addMachine()
+        let second = RemoteMachine(name: "mini, again", address: "mini2")
+        RemoteMachines.shared.add(second, link: nil)
+        let phone = try XCTUnwrap(RemoteMachines.shared.link(second.id))
+        _ = await waitUntil(timeout: 5) { phone.isOn }
+        let key = coordinator.projectKey
+        laptop.watch(key)
+        phone.watch(key)
+        XCTAssertTrue(coordinator.send("[ask]", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { laptop.chats[key]?.state.ask != nil && phone.chats[key]?.state.ask != nil }
+        let ask = try XCTUnwrap(phone.chats[key]?.state.ask)
+        XCTAssertEqual(laptop.chats[key], phone.chats[key])
+        var answers: [String?] = []
+        phone.press({ .answer(id: $0, chat: key, request: ask.id, option: "allow", words: nil) }) { answers.append($0) }
+        _ = await waitUntil(timeout: 5) { answers.count == 1 && laptop.chats[key]?.state.ask == nil }
+        XCTAssertEqual(answers, [nil])
+        XCTAssertNil(laptop.chats[key]?.state.ask, "it is gone from the other one too")
+        laptop.press({ .answer(id: $0, chat: key, request: ask.id, option: "allow", words: nil) }) { answers.append($0) }
+        _ = await waitUntil(timeout: 5) { answers.count == 2 }
+        XCTAssertNotNil(answers.last ?? nil, "it says that this was answered already")
+        _ = await waitUntil(timeout: 5) { coordinator.entries.contains { String(describing: $0).contains("Answer: allow") } && laptop.chats[key] == phone.chats[key] }
+        XCTAssertEqual(laptop.chats[key], phone.chats[key])
+        laptop.unwatch(key)
+        phone.unwatch(key)
     }
 
     func testARemovedDeviceIsOutAtOnce() async throws {

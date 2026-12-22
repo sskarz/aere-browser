@@ -14,8 +14,8 @@ import Foundation
 final class RemoteHostConnection {
     /// The device's public key, once it was let in.
     private(set) var device: String?
-    /// What was last sent of each chat on the device's screen; nil: it was gone.
-    private(set) var watched: [UUID: RemoteChat?] = [:]
+    /// The chats on the device's screen.
+    private(set) var watched: Set<UUID> = []
     /// The chats a device may look at together (a window shows two).
     static let maxWatched = 8
 
@@ -77,13 +77,14 @@ final class RemoteHostConnection {
     private func take(_ request: RemoteRequest) {
         switch request {
         case .ping: send(.pong)
-        case .watch(let key):
-            guard watched[key] != nil || watched.count < Self.maxWatched else { return }
+        case .watch(let key, let have):
+            guard watched.contains(key) || watched.count < Self.maxWatched else { return }
             // Also when it is watched already: the device missed something and wants all of it.
-            let chat = RemoteHostChats.chat(key)
-            watched[key] = .some(chat)
-            send(chat.map { .chat($0) } ?? .gone(chat: key))
-        case .unwatch(let key): watched[key] = nil
+            watched.remove(key)
+            host?.watch(key, from: have, on: self)
+        case .unwatch(let key):
+            watched.remove(key)
+            host?.followStreams()
         case .stop:
             // Not behind a message that is still waking an agent.
             guard let id = request.pressID, let device else { return }
@@ -142,36 +143,19 @@ final class RemoteHostConnection {
         host?.closed(self)
     }
 
-    private func send(_ event: RemoteEvent) {
+    func send(_ event: RemoteEvent) {
         guard !isEnded, device != nil else { return }
         number += 1
         sendLine(RemoteWire.line(RemoteNumbered(n: number, event: event)))
     }
 
-    func watches(_ key: UUID) -> Bool { watched[key] != nil }
+    func watches(_ key: UUID) -> Bool { watched.contains(key) }
+    func startWatching(_ key: UUID) { watched.insert(key) }
 
     func show(_ projects: RemoteProjects) {
         guard projects != lastProjects else { return }
         lastProjects = projects
         send(.projects(projects))
-    }
-
-    func show(_ chat: RemoteChat?, key: UUID) {
-        guard let last = watched[key] else { return }
-        guard var chat else {
-            if last != nil { send(.gone(chat: key)) }
-            watched[key] = .some(nil)
-            return
-        }
-        guard var last, last.project == chat.project else {
-            watched[key] = chat
-            return send(.chat(chat))
-        }
-        // The turn's clock runs there by itself: only a new turn, or its end, is news.
-        if chat.state.turn == last.state.turn { chat.state.turnSeconds = last.state.turnSeconds }
-        guard let change = last.change(to: chat), last.apply(change) else { return }
-        watched[key] = last
-        send(.changed(change))
     }
 }
 

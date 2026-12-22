@@ -14,7 +14,7 @@ final class RemoteWireUnitTests: XCTestCase {
     func testLinesComeBackAsTheyWere() throws {
         let chat = UUID(), project = UUID()
         let requests: [RemoteRequest] = [
-            .watch(chat: chat), .unwatch(chat: chat), .send(id: "1", project: project, chat: nil, text: "Hi\nthere / \"you\""),
+            .watch(chat: chat, have: nil), .watch(chat: chat, have: RemoteMark(stream: "s", revision: 4)), .unwatch(chat: chat), .send(id: "1", project: project, chat: nil, text: "Hi\nthere / \"you\""),
             .stop(id: "2", chat: chat), .answer(id: "3", chat: chat, request: "r", option: nil, words: ["a", "b"]),
             .card(id: "4", chat: chat, card: UUID(), action: "start.0", words: nil), .ping,
         ]
@@ -190,6 +190,51 @@ final class RemoteTranscriptUnitTests: XCTestCase {
         one.state.ask?.tool.detail = String(repeating: "x", count: RemoteWire.maxAskBytes + 1)
         XCTAssertEqual(one.fitted().state.ask?.options, [])
         XCTAssertLessThan(one.fitted().state.ask?.tool.detail?.count ?? .max, 100)
+    }
+}
+
+/// Bug class: a device that was away shows an old chat as if it were the present, or two devices show different ones.
+final class RemoteStreamUnitTests: XCTestCase {
+    private func chat(_ texts: [String], turn: Int? = nil, seconds: Double? = nil) -> RemoteChat {
+        var state = RemoteChatState(title: "T", agent: "claude", agentName: "Claude Code")
+        state.turn = turn
+        state.turnSeconds = seconds
+        return RemoteChat(id: Self.id, project: Self.id, revision: 1, state: state,
+                          entries: texts.enumerated().map { RemoteEntry(id: $0.offset, kind: "assistant", text: $0.element) })
+    }
+    private static let id = UUID()
+
+    func testADeviceThatWasAwayGetsOnlyWhatItMissed() throws {
+        var stream = RemoteStream(chat(["Hello"]))
+        var laptop = stream.chat, phone = stream.chat
+        for text in ["Hello there", "Hello there, how are you?"] {
+            let change = try XCTUnwrap(stream.update(to: chat([text])))
+            XCTAssertTrue(laptop.apply(change))
+        }
+        XCTAssertEqual(laptop, stream.chat)
+        // The phone lost its connection before both.
+        let missed = try XCTUnwrap(stream.missed(since: phone.mark))
+        XCTAssertEqual(missed.count, 2)
+        for change in missed { XCTAssertTrue(phone.apply(change)) }
+        XCTAssertEqual(phone, laptop, "both show the same")
+        XCTAssertEqual(stream.missed(since: phone.mark), [], "nothing missed, nothing sent")
+        XCTAssertNil(stream.update(to: chat(["Hello there, how are you?"])))
+    }
+
+    func testAnUnknownPastMeansTheWholeChat() throws {
+        var stream = RemoteStream(chat(["0"]), maxBytes: 1_000)
+        let start = stream.chat.mark
+        XCTAssertNil(RemoteStream(chat(["0"])).missed(since: start), "Aere was opened again there: other numbers")
+        XCTAssertNil(stream.missed(since: RemoteMark(stream: start.stream, revision: 9)), "never said")
+        for n in 1...30 { XCTAssertNotNil(stream.update(to: chat([String(repeating: "\(n % 10)", count: 200)]))) }
+        XCTAssertNil(stream.missed(since: start), "too long ago to be kept")
+        XCTAssertEqual(stream.missed(since: RemoteMark(stream: start.stream, revision: stream.chat.revision - 1))?.count, 1)
+    }
+
+    func testARunningClockIsNoNews() {
+        var stream = RemoteStream(chat(["a"], turn: 5, seconds: 1))
+        XCTAssertNil(stream.update(to: chat(["a"], turn: 5, seconds: 9)))
+        XCTAssertNotNil(stream.update(to: chat(["a"], turn: 6, seconds: 0)))
     }
 }
 

@@ -141,6 +141,7 @@ final class RemoteHost {
 
     func closed(_ connection: RemoteHostConnection) {
         connections.removeAll { $0 === connection }
+        followStreams()
         if asking?.connection === connection { settle() }
         if connection.device != nil { changed() }
     }
@@ -260,14 +261,63 @@ final class RemoteHost {
     private var flushScheduled = false
     private var listScheduled = false
 
+    /// The chats devices look at, and those they looked at a moment ago: one that lost its connection asks for what it missed.
+    private var streams: [UUID: RemoteStream] = [:]
+    /// Since when nobody looks at a chat of `streams`.
+    private var unwatchedSince: [UUID: Date] = [:]
+    /// How long what was said is kept for a device that lost its connection.
+    static let streamLifetime: TimeInterval = 600
+
     private func flush() {
         flushScheduled = false
         let keys = dirty
         dirty = []
-        for key in keys {
-            // Made once for every Mac that watches it.
-            let chat = RemoteHostChats.chat(key)
-            for connection in connections where connection.watches(key) { connection.show(chat, key: key) }
+        for key in keys { refresh(key) }
+    }
+
+    /// Looks at the chat as it is now and tells every device on it what changed.
+    private func refresh(_ key: UUID) {
+        let watching = connections.filter { $0.watches(key) }
+        let had = streams[key]?.chat
+        guard let chat = RemoteHostChats.chat(key) else {
+            streams[key] = nil
+            guard had != nil else { return }
+            return watching.forEach { $0.send(.gone(chat: key)) }
+        }
+        guard had?.project == chat.project, var stream = streams[key] else {
+            let stream = RemoteStream(chat)
+            streams[key] = stream
+            return watching.forEach { $0.send(.chat(stream.chat)) }
+        }
+        guard let change = stream.update(to: chat) else { return }
+        streams[key] = stream
+        watching.forEach { $0.send(.changed(change)) }
+    }
+
+    /// `connection` looks at `key` from now on. `mark`: what it has of it already.
+    func watch(_ key: UUID, from mark: RemoteMark?, on connection: RemoteHostConnection) {
+        unwatchedSince[key] = nil
+        // First everyone is brought up to now; `connection` isn't among them yet.
+        refresh(key)
+        connection.startWatching(key)
+        guard let stream = streams[key] else { return connection.send(.gone(chat: key)) }
+        guard let missed = mark.flatMap({ stream.missed(since: $0) }) else { return connection.send(.chat(stream.chat)) }
+        missed.forEach { connection.send(.changed($0)) }
+    }
+
+    /// Lets go of what nobody looks at any more, after a while.
+    func followStreams() {
+        let now = Date()
+        for key in streams.keys where !connections.contains(where: { $0.watches(key) }) {
+            guard let since = unwatchedSince[key] else {
+                unwatchedSince[key] = now
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.streamLifetime + 1) { MainActor.assumeIsolated { self.followStreams() } }
+                continue
+            }
+            if now.timeIntervalSince(since) >= Self.streamLifetime {
+                streams[key] = nil
+                unwatchedSince[key] = nil
+            }
         }
     }
 
@@ -283,7 +333,7 @@ final class RemoteHost {
                 for connection in open {
                     connection.show(projects)
                     // A chat that woke, went to sleep or was deleted is found here.
-                    self.dirty.formUnion(connection.watched.keys)
+                    self.dirty.formUnion(connection.watched)
                 }
                 self.flush()
             }
@@ -316,6 +366,8 @@ final class RemoteHost {
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         dirty = []
+        streams = [:]
+        unwatchedSince = [:]
         Self.answerTimeout = 300
         Self.coolDown = 10
         for key in [Self.sharingKey, Self.devicesKey] { defaults.removeObject(forKey: key) }

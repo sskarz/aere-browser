@@ -69,8 +69,9 @@ nonisolated public enum RemoteWire {
 /// `id`: made by the client, one per press. The host answers it once (`RemoteEvent.done`) and acts once, also when the
 /// client sends it again because the connection dropped before the answer came.
 nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
-    /// Show this chat from now on: the host sends all of it, then its changes.
-    case watch(chat: UUID)
+    /// Show this chat from now on: the host sends all of it, then its changes. `have`: how far this device is with it already;
+    /// if the host still knows what came after that, only that is sent.
+    case watch(chat: UUID, have: RemoteMark?)
     case unwatch(chat: UUID)
     /// `chat` nil: the project's coordinator, started if the project has none yet.
     case send(id: String, project: UUID, chat: UUID?, text: String)
@@ -245,6 +246,8 @@ nonisolated public struct RemoteChatState: Codable, Equatable, Sendable {
 nonisolated public struct RemoteChat: Codable, Equatable, Sendable {
     public var id: UUID
     public var project: UUID
+    /// Which run of revisions `revision` belongs to (`RemoteStream`).
+    public var stream = ""
     public var revision: Int
     public var state: RemoteChatState
     public var entries: [RemoteEntry]

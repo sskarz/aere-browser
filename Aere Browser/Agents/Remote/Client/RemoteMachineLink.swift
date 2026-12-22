@@ -212,7 +212,8 @@ final class RemoteMachineLink {
             if machine.isRenamed != true { machine.name = hostName }
             RemoteMachines.shared.update(id) { $0.host = host; if $0.isRenamed != true { $0.name = hostName }; $0.lastSeen = Date() }
             state = .on
-            for key in watching.keys { pipe?.send(RemoteWire.line(RemoteRequest.watch(chat: key))) }
+            // Only what was missed, if that Mac still knows it.
+            for key in watching.keys { pipe?.send(RemoteWire.line(RemoteRequest.watch(chat: key, have: chats[key]?.mark))) }
             sendWaitingPresses()
             beat(current)
         }
@@ -358,7 +359,7 @@ final class RemoteMachineLink {
         lastHeard = Date()
         guard let numbered = RemoteWire.read(RemoteNumbered.self, from: line) else { return }
         // Over one connection none can go missing; if one did, everything on screen is asked for again.
-        if numbered.n != expected { for key in watching.keys { ask(.watch(chat: key)) } }
+        if numbered.n != expected { for key in watching.keys { ask(.watch(chat: key, have: nil)) } }
         expected = numbered.n + 1
         guard let event = numbered.event else { return }
         switch event {
@@ -375,7 +376,7 @@ final class RemoteMachineLink {
             noteChat(chat.id, change: nil)
         case .changed(let change):
             guard watching[change.chat] != nil else { return }
-            guard var chat = chats[change.chat], chat.apply(change) else { return ask(.watch(chat: change.chat)) }
+            guard var chat = chats[change.chat], chat.apply(change) else { return ask(.watch(chat: change.chat, have: nil)) }
             chats[change.chat] = chat
             noteChat(change.chat, change: change)
         case .gone(let key):
@@ -402,7 +403,7 @@ final class RemoteMachineLink {
     /// Every `watch` has its `unwatch`: two windows may show the same chat.
     func watch(_ chat: UUID) {
         watching[chat, default: 0] += 1
-        if watching[chat] == 1 { ask(.watch(chat: chat)) }
+        if watching[chat] == 1 { ask(.watch(chat: chat, have: nil)) }
     }
 
     func unwatch(_ chat: UUID) {
