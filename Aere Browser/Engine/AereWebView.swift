@@ -91,6 +91,12 @@ final class AereWebView: WKWebView {
         if newWindow == nil { tab?.webViewDidLoseFocus() }
     }
 
+    /// (#2343) Out of every view: a window that shows this tab without its page can have it back.
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if superview == nil, let tab { AereAppController.shared.pageMayBeFree(tab) }
+    }
+
     // MARK: Banner inside the page (2026-12-10 round 2)
 
     /// A banner drawn over the page inside the web view itself (the "Pop-up blocked" notice), so it moves with the page

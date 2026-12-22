@@ -35,6 +35,110 @@ final class WindowsE2ETests: AereE2ETestCase {
         try await freshScenario("AdversarialM15a.testACrossProfileDragShowsTheReloadBanner") { try await self.adversarialM15a_aCrossProfileDragShowsTheReloadBanner() }
     }
 
+    /// Two windows with the same tab selected: the page is in one of them, and goes back to the other when that one closes or
+    /// shows something else. Guards lesson #2343.
+    func testAPageAnotherWindowTookComesBackWhenThatWindowLetsGo() async throws {
+        try await freshScenario("the second window closes (#2343)", first: true) { try await self.sharedPage_comesBackWhenTheSecondWindowCloses() }
+        try await freshScenario("the second window shows another tab (#2343)") { try await self.sharedPage_comesBackWhenTheSecondWindowShowsAnotherTab() }
+        try await freshScenario("a Split View in both windows (#2343)") { try await self.sharedPage_bothPanesOfASplitComeBack() }
+        try await freshScenario("a page in the miniplayer waits (#2343)") { try await self.sharedPage_waitsForTheMiniplayer() }
+    }
+
+    // MARK: - The same tab in two windows (#2343)
+
+    func isInCard(_ web: WKWebView, _ browser: BrowserWindowController) -> Bool {
+        web.window === browser.window && web.isDescendant(of: browser.rootView.container) && !web.isHiddenOrHasHiddenAncestor
+    }
+
+    func sharedPage_comesBackWhenTheSecondWindowCloses() async throws {
+        let first = try browser
+        _ = try await openTabAndWait(fixtureURL("/page-a"))
+        let tab = try await openTabAndWait(fixtureURL("/split/pane-x"))
+        try await setInputValue("#pane-input", "typed", in: tab)
+        let web = try webView(of: tab)
+        let token = try await loadToken(of: tab)
+        XCTAssertTrue(isInCard(web, first))
+        XCTAssertTrue(try XCTUnwrap(first.window).makeFirstResponder(web))
+
+        // The owner's steps: ⌘N, ⌘T and a page, ⌘W, then the window is closed.
+        let second = try XCTUnwrap(app.openBrowserWindow())
+        XCTAssertEqual(second.selectedItemID, tab.id)
+        XCTAssertTrue(isInCard(web, second), "the new window opens on the Space's selected tab and takes its page")
+        let other = second.openTab(url: fixtureURL("/page-b"))
+        _ = await waitForLoad(of: other)
+        second.closeTab(id: other.id)
+        XCTAssertEqual(second.selectedItemID, tab.id)
+        let taken = await waitUntil { self.isInCard(web, second) }
+        XCTAssertTrue(taken, "back on the shared tab, the second window has its page")
+        second.window?.close()
+
+        let back = await waitUntil { self.isInCard(web, first) }
+        XCTAssertTrue(back, "the first window has its page again, with no tab switch")
+        XCTAssertEqual(first.selectedItemID, tab.id)
+        XCTAssertEqual(web.frame, web.superview?.bounds)
+        XCTAssertTrue(first.window?.firstResponder === web, "and the keyboard")
+        XCTAssertTrue(try webView(of: tab) === web)
+        let tokenAfter = try await loadToken(of: tab)
+        XCTAssertEqual(tokenAfter, token, "not reloaded")
+        let typed = try await inputValue("#pane-input", in: tab)
+        XCTAssertEqual(typed, "typed")
+    }
+
+    func sharedPage_comesBackWhenTheSecondWindowShowsAnotherTab() async throws {
+        let first = try browser
+        let a = try await openTabAndWait(fixtureURL("/page-a"))
+        let tab = try await openTabAndWait(fixtureURL("/page-b"))
+        let web = try webView(of: tab)
+        let second = try XCTUnwrap(app.openBrowserWindow())
+        XCTAssertTrue(isInCard(web, second))
+        second.selectTab(id: a.id)
+        let back = await waitUntil { self.isInCard(web, first) }
+        XCTAssertTrue(back, "the first window has its page while the second one is still open")
+        let webA = try webView(of: a)
+        XCTAssertTrue(isInCard(webA, second))
+        // The second window takes it again when it is chosen there, and only one window has it.
+        second.selectTab(id: tab.id)
+        let taken = await waitUntil { self.isInCard(web, second) }
+        XCTAssertTrue(taken)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(isInCard(web, second), "the first window doesn't take it from a window that shows it")
+    }
+
+    func sharedPage_bothPanesOfASplitComeBack() async throws {
+        let first = try browser
+        let a = try await openTabAndWait(fixtureURL("/page-a"))
+        let b = try await openTabAndWait(fixtureURL("/page-b"))
+        _ = try workspace.addToSplit(b.id, joining: a.id, in: first.currentSpace)
+        first.selectTab(id: b.id)
+        let webs = [try webView(of: a), try webView(of: b)]
+        XCTAssertTrue(first.rootView.container.isShowingSplit)
+        let second = try XCTUnwrap(app.openBrowserWindow())
+        let taken = await waitUntil { webs.allSatisfy { self.isInCard($0, second) } }
+        XCTAssertTrue(taken)
+        second.window?.close()
+        let back = await waitUntil { webs.allSatisfy { self.isInCard($0, first) } }
+        XCTAssertTrue(back, "both panes have their pages again")
+    }
+
+    func sharedPage_waitsForTheMiniplayer() async throws {
+        let first = try browser
+        let a = try await openTabAndWait(fixtureURL("/page-a"))
+        let opened = try await openTabAndWait(fixtureURL("/page-b"))
+        let tab = try XCTUnwrap(opened as? WebKitTab)
+        let web = try webView(of: tab)
+        let second = try XCTUnwrap(app.openBrowserWindow())
+        XCTAssertTrue(isInCard(web, second))
+        tab.isHostedInMiniplayer = true
+        second.selectTab(id: a.id)
+        let free = await waitUntil { web.superview == nil }
+        XCTAssertTrue(free)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNil(web.superview, "the miniplayer has the page's video: it isn't taken")
+        tab.isHostedInMiniplayer = false
+        let back = await waitUntil { self.isInCard(web, first) }
+        XCTAssertTrue(back, "it comes back when the miniplayer lets go")
+    }
+
     // MARK: - From WindowRestoreSmokeE2ETests
     // M9 / F9.3: multi-window restore. Every open browser window comes back after a relaunch with its Space, frame,
     // selected tab, Split View and sidebar state; incognito windows never do. Closing windows follows Safari: a

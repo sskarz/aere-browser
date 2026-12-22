@@ -198,7 +198,10 @@ final class WebKitTab: NSObject, BrowserTabHandle {
                                           "webkit-extension"]
 
     /// True while this tab's live `WKWebView` is reparented into a floating miniplayer panel (never hibernate).
-    var isHostedInMiniplayer = false
+    var isHostedInMiniplayer = false {
+        // (#2343) Its web view may have been in no view all along (the video alone was in the panel).
+        didSet { if oldValue, !isHostedInMiniplayer { AereAppController.shared.pageMayBeFree(self) } }
+    }
     /// Extension base origin (`webkit-extension://<uuid>`) bound to the current `webView`, or nil for normal tabs.
     private var boundExtensionOrigin: String?
     /// (Privacy 2026-12-10) The one main-frame rewrite per navigation (tracking parameters, `$removeparam`, HTTPS-First).
