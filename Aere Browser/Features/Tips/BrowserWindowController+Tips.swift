@@ -29,8 +29,14 @@ final class TipWindowState {
     fileprivate var expected: (offer: Offer, until: Date)?
     fileprivate var lastInput = Date.distantPast
     fileprivate var scrolledAway: CGFloat = 0
+    fileprivate var wheeledAt = Date.distantPast
+    fileprivate var selected: UUID?
+    /// The tab closed last, as ⇧⌘T knows it.
+    fileprivate var closedAt: Date?
     fileprivate var timer: Timer?
     fileprivate var leavesAt = Date.distantFuture
+    /// The person went on: the card goes then, whatever the pointer rests on.
+    fileprivate var goesOnAt = Date.distantFuture
     fileprivate var observers: [NSObjectProtocol] = []
     /// Sites asked about today, so History is read once a day for each.
     fileprivate var askedSites: Set<String> = []
@@ -50,6 +56,8 @@ extension BrowserWindowController {
         guard let window = window as? BrowserWindow else { return }
         window.inputObserver = { [weak self] event in self?.tipInput(event) }
         window.keyObserver = { [weak self] shortcut in self?.noteKeyPress(shortcut) }
+        if AereTips.mode() == .on { MacScreenshots.shared.start() }
+        windowTabs.didClearPages = { [weak self] in self?.forgetTipMoments() }
         commandBar.willDismiss = { [weak self] text in self?.tipTyped(text) }
         let clip = rootView.sidebar.scrollView.contentView
         clip.postsBoundsChangedNotifications = true
@@ -65,7 +73,7 @@ extension BrowserWindowController {
                 }
             },
             NotificationCenter.default.addObserver(forName: AereSettings.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { if AereTips.mode() != .on { self?.dropTips() } }
+                MainActor.assumeIsolated { if AereTips.mode() == .on { MacScreenshots.shared.start() } else { self?.dropTips() } }
             },
         ]
         giveHoverTips()
@@ -82,7 +90,7 @@ extension BrowserWindowController {
     }
 
     /// Nothing waits any more, and a card that shows goes.
-    private func dropTips() {
+    func dropTips() {
         let wasShown = tips.shown != nil
         (tips.waiting, tips.shown, tips.expected) = (nil, nil, nil)
         stopTipTimer()
@@ -92,6 +100,9 @@ extension BrowserWindowController {
     /// Another card takes the place of a tip that shows.
     func yieldTip() { (tips.waiting, tips.shown, tips.expected) = (nil, nil, nil) }
 
+    /// History was cleared: what was noticed of its pages goes too.
+    func forgetTipMoments() { (tips.moments, tips.askedSites, tips.closedAt) = (TipMoments(), [], nil) }
+
     /// Whether anything is noticed here at all.
     private var watchesForTips: Bool { !isIncognito && AereTips.mode() == .on }
 
@@ -99,17 +110,20 @@ extension BrowserWindowController {
 
     /// The tab in front changed.
     func tipSelected() {
-        guard watchesForTips, let id = selectedItemID, workspace.items[id]?.kind == .tab, !isShowingLearn, !isShowingAgentChat else { return }
-        let now = Date(), loose = looseTabs
+        // (Asked with every change of the sidebar.)
+        guard let id = selectedItemID, id != tips.selected else { return }
+        tips.selected = id
+        guard watchesForTips, let item = workspace.items[id], item.kind == .tab, !isShowingLearn, !isShowingAgentChat else { return }
+        let now = Date()
         if let other = tips.moments.selected(id, at: now), currentSplitGroup == nil { offerSplit(id, other) }
-        if tips.moments.looked(at: id, loose: loose, at: now) { offerSorting() }
+        if item.section == .today, item.parentID == nil, tips.moments.looked(at: id, loose: looseTabs, at: now) { offerSorting() }
         lookForPin(id)
     }
 
     /// A page came up in `id`.
     func tipPageCame(in id: UUID) {
         guard watchesForTips, id == selectedItemID, let state = workspace.items[id]?.tab?.state, let url = state.url else { return }
-        if let link = tips.moments.showed(url.absoluteString, in: id, isBack: state.canGoForward, at: Date()), let link = URL(string: link) {
+        if let address = tips.moments.showed(url.absoluteString, in: id, isBack: state.canGoForward, at: Date()), let link = URL(string: address) {
             offer(.init(tip: .fold, isRight: { [weak self] in self?.selectedItemID == id && self?.workspace.items[id]?.tab?.state.url == url },
                         act: { [weak self] in self?.showPeek(link, from: id) }))
         }
@@ -126,30 +140,43 @@ extension BrowserWindowController {
                     act: { [weak self] in self?.showReader() }))
     }
 
-    /// The person closes `item`.
-    func tipClosed(_ item: SidebarItem) {
-        guard watchesForTips, item.kind == .tab, item.section == .today, let url = item.tab?.state.url ?? item.url, url.host() != nil else { return }
-        tips.moments.closedTab(title: item.displayTitle, host: url.host(), at: Date())
+    /// What the person would look for once `item` is closed. (Nothing is kept of an agent's tab: ⇧⌘T doesn't know it either.)
+    func tipPage(of item: SidebarItem) -> (title: String, host: String)? {
+        guard watchesForTips, item.kind == .tab, item.section == .today, item.dataProfileID == nil,
+              let host = (item.tab?.state.url ?? item.url)?.host() else { return nil }
+        return (item.displayTitle, host)
+    }
+
+    /// The person closed that tab.
+    func tipClosed(_ page: (title: String, host: String)) {
+        tips.moments.closedTab(title: page.title, host: page.host, at: Date())
+        tips.closedAt = windowTabs.nextToReopen?.closedAt
     }
 
     /// The Command Bar goes away with `text` in it.
     private func tipTyped(_ text: String) {
-        guard watchesForTips, tips.moments.typed(text, at: Date()), !closedItems.isEmpty else { return }
-        let closed = closedItems
-        offer(.init(tip: .reopen, isRight: { [weak self] in self?.closedItems == closed }, act: { [weak self] in _ = self?.perform(.reopenClosedTab) }))
+        guard watchesForTips, tips.moments.typed(text, at: Date()), let closedAt = tips.closedAt else { return }
+        // Only while ⇧⌘T brings back that very tab, and not once its page was opened again.
+        let isRight: () -> Bool = { [weak self] in
+            guard let self, let next = self.windowTabs.nextToReopen, next.closedAt == closedAt, case .tab(let url, _, _, _) = next.item else { return false }
+            return self.selectedTab?.state.url != url
+        }
+        guard isRight() else { return }
+        offer(.init(tip: .reopen, isRight: isRight, act: { [weak self] in _ = self?.perform(.reopenClosedTab) }))
     }
 
     private func tipListScrolled() {
-        guard watchesForTips else { return }
+        // By the person: the list also scrolls by itself, to the tab in front.
+        guard Date().timeIntervalSince(tips.wheeledAt) < 0.5, watchesForTips else { return }
         let clip = rootView.sidebar.scrollView.contentView.bounds
         guard rootView.sidebar.dragState == nil, clip.height > 0 else { return }
         if tips.moments.scrolled(to: clip.minY, height: clip.height, loose: looseTabs, at: Date()) { offerSorting() }
     }
 
-    /// A Mac screenshot was taken while this window was in front.
+    /// The Mac's own screenshot was used while this window was in front (`MacScreenshots`), and is out of the way now.
     func tipMacScreenshot() {
-        guard watchesForTips else { return }
-        offer(.init(tip: .capture, act: { [weak self] in _ = self?.perform(.captureRegion) }))
+        guard watchesForTips, !hasNoPageSelected else { return }
+        offer(.init(tip: .capture, isRight: { [weak self] in self?.hasNoPageSelected == false }, act: { [weak self] in _ = self?.perform(.captureRegion) }))
     }
 
     /// The tabs of Today that are in no folder.
@@ -190,13 +217,13 @@ extension BrowserWindowController {
     private func lookForPin(_ id: UUID) {
         guard let item = workspace.items[id], item.section == .today, item.dataProfileID == nil, let url = item.tab?.state.url,
               ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = url.host()?.lowercased(),
-              AereTips.allows(.pin), tips.askedSites.insert("\(item.profileID) \(host) \(Calendar.current.startOfDay(for: Date()))").inserted,
-              !hasPins else { return }
+              !tips.askedSites.contains("\(item.profileID) \(host) \(Calendar.current.startOfDay(for: Date()))"), !hasPins, AereTips.allows(.pin) else { return }
+        tips.askedSites.insert("\(item.profileID) \(host) \(Calendar.current.startOfDay(for: Date()))")
         let profileID = item.profileID, store = workspace.store
         Task { [weak self] in
             let visits = await store?.historyEntries(profileID: profileID, text: host, limit: 500) ?? []
-            let recent = visits.filter { $0.url.host()?.lowercased() == host && $0.lastVisitAt > Date().addingTimeInterval(-10 * 86400) }
-            guard let self, TipMoments.days(recent.map(\.lastVisitAt) + [Date()]) >= 4 else { return }
+            let pages = visits.filter { $0.url.host()?.lowercased() == host }.map { (visits: $0.visitCount, last: $0.lastVisitAt) }
+            guard let self, TipMoments.comesBack(pages, at: Date()) else { return }
             let site = TipMoments.siteName(title: self.workspace.items[id]?.displayTitle ?? "", host: host)
             self.offer(.init(tip: .pin, site: site, isRight: { [weak self] in
                 guard let self, let item = self.workspace.items[id] else { return false }
@@ -238,10 +265,11 @@ extension BrowserWindowController {
     private func tipTick() {
         let now = Date()
         if let expected = tips.expected, now > expected.until { tips.expected = nil }
-        if tips.shown != nil {
-            // Being read: the pointer on the card keeps it.
+        if let shown = tips.shown {
+            // Being read: the pointer on the card keeps it, but not once the person goes on.
             if let layer = learn.cards, isPointer(in: layer) { tips.leavesAt = max(tips.leavesAt, now.addingTimeInterval(3)) }
-            if now >= tips.leavesAt { leaveTip() }
+            // The page or the tab it is about is gone, or something that matters more came up.
+            if now >= min(tips.leavesAt, tips.goesOnAt) || isInterruptedForTips || !shown.isRight() { leaveTip() }
         } else if let waiting = tips.waiting {
             if now.timeIntervalSince(tips.waitingSince) > 20 || !waiting.isRight() {
                 tips.waiting = nil
@@ -259,36 +287,51 @@ extension BrowserWindowController {
         return layer.paperFrame.contains(layer.convert(window.mouseLocationOutsideOfEventStream, from: nil))
     }
 
+    /// Something has the window that a tip must never lie over: a card that shows goes at once.
+    private var isInterruptedForTips: Bool {
+        guard let window, window.isVisible, !window.isMiniaturized else { return true }
+        if window.styleMask.contains(.fullScreen) || window.attachedSheet != nil || privateLock.isLocked || onboardingIsUp { return true }
+        if rootView.overlay != nil || commandBar.isVisible || isFindBarVisible || peek != nil { return true }
+        if capture.isRunning || capture.overlay != nil { return true }
+        if learn.walk != nil || isShowingLearn || isShowingAgentChat || ItemDeleteConfirm.isAsking(in: window) { return true }
+        if AgentPaneController.all.contains(where: { $0.chats.contains { $0.pendingPermission != nil } }) { return true }
+        return displayedItemIDs.contains { workspace.items[$0]?.tab?.state.pendingPrompt != nil }
+    }
+
     /// Something else has the person's attention, or their screen.
     var isBusyForTips: Bool {
-        guard let window, window.isVisible, !window.isMiniaturized else { return true }
-        if !AereLaunchOptions.current.isXCTestHost, !NSApp.isActive || !window.isKeyWindow { return true }
-        if window.styleMask.contains(.fullScreen) || window.attachedSheet != nil || privateLock.isLocked { return true }
-        if rootView.overlay != nil || commandBar.isVisible || isFindBarVisible || peek != nil { return true }
-        if capture.isRunning || capture.overlay != nil || capture.cardLayer != nil || tidy.isRunning || cue.state.isBusy { return true }
-        if learn.walk != nil || learn.cards?.isShowing == true || isShowingLearn || isShowingAgentChat { return true }
-        if rootView.sidebar.dragState != nil || spaceSlide.mode != .idle || SidebarRowRename.isTyping(in: window) { return true }
-        if PasswordSuggestionsLayer.visible(in: window) != nil || AddressSuggestionsLayer.visible(in: window) != nil { return true }
-        if !rootView.pageNotice.isHidden || rootView.subviews.contains(where: { $0 is UndoToastView }) { return true }
-        if onboardingIsUp || AgentPaneController.all.contains(where: { $0.chats.contains { $0.pendingPermission != nil } }) { return true }
-        for id in displayedItemIDs {
-            guard let tab = workspace.items[id]?.tab else { continue }
-            if tab.state.pendingPrompt != nil { return true }
-            if let media = tab.state.media, media.isPlaying, media.hasVideo, !media.isMuted { return true }
+        guard let window, !isInterruptedForTips else { return true }
+        if !AereLaunchOptions.current.isXCTestHost {
+            // (An open menu, a selection being dragged over the page.)
+            if !NSApp.isActive || !window.isKeyWindow || NSEvent.pressedMouseButtons != 0 || RunLoop.main.currentMode == .eventTracking { return true }
         }
+        if tidy.isRunning || capture.cardLayer != nil || cue.state.isBusy || learn.cards?.isShowing == true { return true }
+        if rootView.sidebar.dragState != nil || spaceSlide.mode != .idle || tabSwitcher.isActive || SidebarRowRename.isTyping(in: window) { return true }
+        if PasswordSuggestionsLayer.visible(in: window) != nil || AddressSuggestionsLayer.visible(in: window) != nil { return true }
+        if linkPreviews.card != nil || askCopyCard != nil || showsNotice { return true }
+        // A video in the miniplayer, or one with sound on the page.
+        if autoPictureInPicture.miniplayer.activeOrPendingItemID != nil { return true }
+        if displayedItemIDs.contains(where: { id in
+            workspace.items[id]?.tab?.state.media.map { $0.isPlaying && $0.hasVideo && !$0.isMuted } ?? false
+        }) { return true }
         return workspace.items.values.contains { item in
             guard let tab = item.tab as? WebKitTab else { return false }
             return tab.isRecording || tab.isInElementFullscreen
         }
     }
 
+    private var showsNotice: Bool { !rootView.pageNotice.isHidden || rootView.subviews.contains { $0 is UndoToastView } }
+
     private var onboardingIsUp: Bool { AereAppController.shared.onboarding != nil }
 
     // MARK: The card
 
     private func showTip(_ offer: TipWindowState.Offer) {
+        // A Show Me whose move was started and never finished still waits for it: that is over now.
+        endShowMe()
         tips.shown = offer
         tips.scrolledAway = 0
+        tips.goesOnAt = .distantFuture
         let voiceOver = NSWorkspace.shared.isVoiceOverEnabled
         tips.leavesAt = Date().addingTimeInterval(voiceOver ? max(45, AereTips.stay) : AereTips.stay)
         AereTips.book.noteShown(offer.tip, at: Date())
@@ -304,11 +347,14 @@ extension BrowserWindowController {
     /// The card's button.
     private func takeTip() {
         guard let offer = tips.shown else { return }
+        guard offer.isRight() else { return leaveTip() }
         tips.shown = nil
         // Sorting reads every tab first; a picture is still to be picked.
         tips.expected = (offer, Date().addingTimeInterval(60))
         // The card would lie over what it opens.
-        learn.cards?.leave { offer.act() }
+        learn.cards?.leave { [weak self] in
+            if offer.isRight() { offer.act() } else { self?.tips.expected = nil }
+        }
         startTipTimer()
     }
 
@@ -337,11 +383,14 @@ extension BrowserWindowController {
     /// The thing itself was done, here or in no window in particular.
     private func tipUsed(_ tip: AereTip) {
         if tip == .reopen { tips.moments.reopened() }
-        guard AereTips.mode() == .on, !isIncognito else { return }
+        // (After "Show All Tips Again" only the book knows what was done, so it also counts while tips are off.)
+        guard !isIncognito, AereTips.mode() == .on || AereTips.book.isFresh else { return }
         if AereTips.book.known.contains(tip.rawValue) == false { AereTips.book.noteUsed(tip) }
         if tips.waiting?.tip == tip { tips.waiting = nil }
         if let shown = tips.shown, shown.tip == tip {
             tips.shown = nil
+            let putAway: () -> Void = { [weak self] in self?.learn.cards?.leave() }
+            (cueCards.onGo, cueCards.onOther, cueCards.onClose) = (putAway, putAway, putAway)
             learn.cards?.celebrate(saying: tip.doneCard, staying: 3) {}
         } else if let expected = tips.expected, expected.offer.tip == tip {
             tips.expected = nil
@@ -352,9 +401,9 @@ extension BrowserWindowController {
 
     /// The done card, once what the button started has left the screen.
     private func sayDone(_ card: CueCard, target: @escaping () -> NSRect?, tries: Int = 0) {
-        let isClear = rootView.overlay == nil && !commandBar.isVisible && capture.overlay == nil && learn.cards?.isShowing != true
+        let isClear = !isInterruptedForTips && !showsNotice && learn.cards?.isShowing != true && learn.shown == nil
         guard isClear else {
-            guard tries < 20 else { return }
+            guard tries < 40 else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.sayDone(card, target: target, tries: tries + 1) }
             return
         }
@@ -372,6 +421,7 @@ extension BrowserWindowController {
     private func tipInput(_ event: NSEvent) {
         hideHoverTips()
         if event.type == .leftMouseDown { noteKeyTagClick(event) }
+        if event.type == .scrollWheel { tips.wheeledAt = Date() }
         tips.lastInput = Date()
         guard tips.shown != nil, let layer = learn.cards, layer.isShowing, !layer.isCelebrating else { return }
         switch event.type {
@@ -384,7 +434,7 @@ extension BrowserWindowController {
         default: break
         }
         // What they do now may be the very thing the card is about: it gets the moment to land.
-        tips.leavesAt = min(tips.leavesAt, Date().addingTimeInterval(0.7))
+        tips.goesOnAt = min(tips.goesOnAt, Date().addingTimeInterval(0.7))
     }
 
     // MARK: Key tags
@@ -418,7 +468,8 @@ extension BrowserWindowController {
         case header.sidebarToggle: return .sidebar
         case header.backButton: return .back
         case header.forwardButton: return .forward
-        case header.reloadStopButton: return .reload
+        // (While a page loads it is Stop.)
+        case header.reloadStopButton: return header.reloadStopButton.accessibilityValue() as? String == "stop" ? nil : .reload
         default:
             // ⌘W closes the tab in front, so only its × has that key.
             guard let selectedItemID, view.identifier?.rawValue == "aere.tabCloseButton.\(selectedItemID)" else { return nil }

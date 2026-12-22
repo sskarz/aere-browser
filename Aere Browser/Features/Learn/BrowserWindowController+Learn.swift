@@ -50,6 +50,9 @@ extension BrowserWindowController {
         commandBar.dismiss()
         rootView.dismissOverlay()
         endShowMe()
+        // Cue's card, a tip's too, would lie over the page.
+        dropTips()
+        learn.cards?.clear()
         if projectSide == .agents { setProjectSide(.tabs) }
         learn.isOpen = true
         learn.over = selectedItemID

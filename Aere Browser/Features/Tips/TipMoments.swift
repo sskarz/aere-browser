@@ -28,26 +28,30 @@ nonisolated struct TipMoments {
 
     static let pile = 10
     private var visits: [(id: UUID, at: Date)] = []
-    private var scrolling: (from: Date, travel: Double, place: Double)?
+    private var pileSize = 0
+    private var scrolling: (from: Date, down: Double, up: Double, place: Double)?
 
-    /// Four different tabs of a pile of `loose` ones looked at within 12 s: the person is looking for one.
+    /// Four different tabs of a pile of `loose` ones looked at within 12 s: the person is looking for one. A pile that changed
+    /// starts over: closing one tab after the other, or opening new ones, selects others too.
     mutating func looked(at id: UUID, loose: Int, at now: Date) -> Bool {
+        if loose != pileSize { visits = [] }
+        pileSize = loose
         visits = visits.filter { now.timeIntervalSince($0.at) <= 12 && $0.id != id } + [(id, now)]
         guard loose >= Self.pile, visits.count >= 4 else { return false }
         visits = []
         return true
     }
 
-    /// The list of tabs was scrolled to `place`; it shows `height` of it. Up and down by more than one and a half times what it
-    /// shows within 8 s is looking for something.
+    /// The list of tabs was scrolled to `place`; it shows `height` of it. More than one and a half times that within 8 s, half
+    /// of it each way at least, is looking for something; down to the end (and the bounce there) is not.
     mutating func scrolled(to place: Double, height: Double, loose: @autoclosure () -> Int, at now: Date) -> Bool {
         guard let last = scrolling, now.timeIntervalSince(last.from) <= 8 else {
-            scrolling = (now, 0, place)
+            scrolling = (now, 0, 0, place)
             return false
         }
-        let travel = last.travel + abs(place - last.place)
-        guard height > 0, travel > height * 1.5 else {
-            scrolling = (last.from, travel, place)
+        let down = last.down + max(0, place - last.place), up = last.up + max(0, last.place - place)
+        guard height > 0, down + up > height * 1.5, min(down, up) >= height / 2 else {
+            scrolling = (last.from, down, up, place)
             return false
         }
         scrolling = nil
@@ -131,6 +135,13 @@ nonisolated struct TipMoments {
     }
 
     // MARK: The same site, day after day
+
+    /// Whether someone who opened these pages of one site keeps coming back to it: on four different days, today included, or
+    /// ten times to the same page (History has one line per page, with its last day only).
+    static func comesBack(_ pages: [(visits: Int, last: Date)], at now: Date, calendar: Calendar = .current) -> Bool {
+        let recent = pages.filter { $0.last > now.addingTimeInterval(-10 * 86400) }
+        return days(recent.map(\.last) + [now], calendar: calendar) >= 4 || recent.contains { $0.visits >= 10 }
+    }
 
     /// On how many different days the pages of `visits` were opened, today included.
     static func days(_ visits: [Date], calendar: Calendar = .current) -> Int {

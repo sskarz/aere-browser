@@ -75,10 +75,10 @@ final class TipsE2ETests: AereE2ETestCase {
         let browser = try browser, window = try mainWindow(of: browser)
         let (first, second) = try await goBackAndForth(browser)
         await waitForCard("Side by side", in: browser)
-        XCTAssertTrue(browser.closeTip(), "Esc")
-        XCTAssertFalse(browser.closeTip())
+        driver.pressKey("\u{1b}", keyCode: 53, in: window)
         let gone = await waitUntil { !browser.cueCards.isShowing }
         XCTAssertTrue(gone)
+        XCTAssertFalse(browser.closeTip())
         XCTAssertEqual(AereTips.book.cards["split"]?.refused, 1)
         for id in [first, second, first, second] { browser.selectTab(id: id) }
         await assertNoCard("Not Now is two weeks", in: browser)
@@ -102,6 +102,63 @@ final class TipsE2ETests: AereE2ETestCase {
         XCTAssertTrue(gone)
         XCTAssertNil(AereTips.book.cards["split"].flatMap { $0.refused > 0 ? $0 : nil })
         XCTAssertTrue(AereTips.allows(.split))
+    }
+
+    /// What a card is about may go while it shows: its button must never do that to something else.
+    func testACardGoesWithWhatItIsAbout() async throws {
+        let browser = try browser
+        let (first, second) = try await goBackAndForth(browser)
+        await waitForCard("Side by side", in: browser)
+        browser.openTab(url: fixtureURL("/page-c"))
+        XCTAssertFalse([first, second].contains(browser.selectedItemID))
+        browser.cueCards.onGo?()
+        let gone = await waitUntil { !browser.cueCards.isShowing }
+        XCTAssertTrue(gone)
+        XCTAssertNil(browser.currentSplitGroup)
+        XCTAssertEqual(AereTips.book.cards["split"]?.refused, 0, "No answer")
+    }
+
+    /// A Show Me whose move was started and left still waits for it: the next tip is not its card.
+    func testEscIsANoAfterAnUnfinishedShowMe() async throws {
+        let browser = try browser, window = try mainWindow(of: browser)
+        try await openTabAndWait(fixtureURL("/page-a"))
+        browser.showMe(.capture, isAnswer: true)
+        press("aere.cueCard.go", in: window)
+        let picks = await waitUntil { browser.capture.overlay != nil }
+        XCTAssertTrue(picks)
+        _ = browser.cancelCapture()
+        try await goBackAndForth(browser)
+        await waitForCard("Side by side", in: browser)
+        driver.pressKey("\u{1b}", keyCode: 53, in: window)
+        let gone = await waitUntil { !browser.cueCards.isShowing }
+        XCTAssertTrue(gone)
+        XCTAssertEqual(AereTips.book.cards["split"]?.refused, 1)
+    }
+
+    func testLearnAereTakesTheCardAway() async throws {
+        let browser = try browser
+        try await goBackAndForth(browser)
+        await waitForCard("Side by side", in: browser)
+        browser.showLearn()
+        XCTAssertFalse(browser.cueCards.isShowing)
+        browser.leaveLearn(closing: true)
+    }
+
+    /// The card would be in the picture: it comes when the Mac's screenshot is over.
+    func testAMacScreenshotOffersAeresOwn() async throws {
+        let browser = try browser, window = try mainWindow(of: browser), mac = MacScreenshots()
+        try await openTabAndWait(fixtureURL("/page-a"))
+        mac.changed(isRunning: true, front: nil)
+        mac.changed(isRunning: false, front: browser)
+        await assertNoCard("Another app was in front", in: browser)
+        mac.changed(isRunning: true, front: browser)
+        await assertNoCard("It is still being taken", in: browser)
+        mac.changed(isRunning: false, front: nil)
+        await waitForCard("Pictures, the easy way", in: browser)
+        press("aere.cueCard.go", in: window)
+        let picks = await waitUntil { browser.capture.overlay != nil }
+        XCTAssertTrue(picks)
+        _ = browser.cancelCapture()
     }
 
     func testATipWaitsForWhatIsOpenAndForItsSwitch() async throws {
@@ -180,6 +237,21 @@ final class TipsE2ETests: AereE2ETestCase {
         press("aere.cueCard.go", in: window)
         let back = await waitUntil { browser.closedItems.isEmpty && browser.workspace.items[browser.selectedItemID ?? UUID()]?.displayTitle == title }
         XCTAssertTrue(back)
+    }
+
+    /// Bug class: the button brings back what was closed after the tab that is looked for.
+    func testSomethingElseClosedSinceIsNotOffered() async throws {
+        let browser = try browser
+        try await openTabAndWait(fixtureURL("/page-a"))
+        let other = try XCTUnwrap(browser.selectedItemID)
+        try await openTabAndWait(fixtureURL("/page-b"))
+        let closed = try XCTUnwrap(browser.selectedItemID), title = try XCTUnwrap(browser.workspace.items[closed]?.displayTitle)
+        browser.closeTab(id: closed)
+        browser.windowTabs.archive(other)
+        browser.showCommandBar(.newTab)
+        driver.typeText(title, into: browser.commandBar.input)
+        browser.commandBar.dismiss()
+        await assertNoCard("⇧⌘T would bring back the other one", in: browser)
     }
 
     // MARK: Keys and hovering
