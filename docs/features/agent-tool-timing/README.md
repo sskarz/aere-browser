@@ -7,8 +7,12 @@ How long each `aere` agent command takes, end to end, from the helper starting t
 | File | Machine | macOS | Xcode | Build | Runs per step |
 |---|---|---|---|---|---|
 | [2026-12-18-mac-mini.tsv](2026-12-18-mac-mini.tsv) | Mac mini, Apple M6, 16 GB | 27.2.1 (26B131) | 27.3 (27C47) | `9351c39` (Debug, E2E slot 3) | 15 |
+| [2026-12-22-quick-settle-main.tsv](2026-12-22-quick-settle-main.tsv) | Mac mini, Apple M5 Pro, 24 GB | 27.3 (26C62) | 27.3 (27C47) | `6c9b8db` (main, before the quick settle; Debug, E2E slot 42) | 15 |
+| [2026-12-22-quick-settle.tsv](2026-12-22-quick-settle.tsv) | the same, run right after it | 27.3 (26C62) | 27.3 (27C47) | `b94eca4` (PR 217, quick settle; Debug, E2E slot 41) | 15 |
 
 Columns: `median_ms`, `p90_ms`, `min_ms` are wall time seen by the caller; `app_median_ms` is the time spent inside the app where the test can read it.
+
+Quick settle, before → after (median ms): click 98.8 → 45.0, type 102.5 → 48.1, fill 111.3 → 58.0, select 98.2 → 36.6, click + wait 397.5 → 344.5, 7-command task 532.0 → 309.6, batch 274.6 → 277.8 (batch steps didn't change), script 483.9 → 262.7. The test has no key or scroll step. Another build started on the machine in the last seconds of the second run.
 
 ### Helper start outside the test (2026-12-18, same build)
 
