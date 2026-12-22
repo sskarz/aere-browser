@@ -62,6 +62,33 @@ final class SyncRulesUnitTests: AereUnitTestCase {
         XCTAssertEqual(SyncPayload.decode(payload.encoded), payload)
     }
 
+    /// Bug class: every tab here was compared with every tab in iCloud, addresses and all. Two Macs with imported bookmarks stood
+    /// still for minutes when sync was turned on.
+    func testThousandsOfTabsOnBothSidesAreMatchedAtOnce() {
+        func things(_ pages: Range<Int>) -> [SyncEntity] {
+            let profile = UUID().uuidString, space = UUID().uuidString, folder = UUID().uuidString
+            var things = [SyncEntity(kind: .profile, id: profile, fields: ["name": "Personal"]),
+                          SyncEntity(kind: .space, id: space, fields: ["name": "Home", "profile": profile]),
+                          SyncEntity(kind: .item, id: folder, fields: ["type": "folder", "section": "pinned", "space": space, "title": "Imported"])]
+            for page in pages {
+                var fields: [String: String?] = ["type": "tab", "section": "pinned", "space": space, "title": "Page \(page)"]
+                fields["url"] = "https://site\(page).example/a"
+                if page.isMultiple(of: 2) { fields["parent"] = folder }
+                things.append(SyncEntity(kind: .item, id: UUID().uuidString, fields: fields))
+            }
+            return things
+        }
+        var there = SyncLedger(mac: "a")
+        there.observe(things(0..<4000), parts: Set(SyncPart.allCases), now: Date())
+        var cloud = SyncLedger(mac: "b")
+        for record in there.records.values { cloud.merge(name: record.name, payload: record.payload, server: nil) }
+        let here = things(3000..<7000), start = ContinuousClock.now
+        let preview = SyncJoin.preview(here, cloud)
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(10))
+        XCTAssertEqual([preview.tabsInCloud, preview.tabsHere, preview.tabsOnBoth], [4000, 4000, 1000])
+        XCTAssertEqual(preview.spacesOnlyHere, [])
+    }
+
     func testPlacesBetweenOthersStayShortAndInOrder() {
         for _ in 0..<50 {
             var places: [String] = []

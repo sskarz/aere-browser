@@ -32,14 +32,8 @@ nonisolated enum SyncJoin {
 
     /// Matches this Mac's things with `ledger`, which holds what is in iCloud. Answers what has to go from this Mac.
     static func match(_ entities: [SyncEntity], in ledger: inout SyncLedger, way: Way) -> [SyncPlan.Removal] {
-        var free = Dictionary(grouping: ledger.records.values.filter { $0.kind != nil && $0.isAlive && !$0.isHere }.sorted { $0.name < $1.name }, by: { $0.kind! })
         var left: [SyncEntity] = []
 
-        func take(_ entity: SyncEntity, _ isSame: (SyncRecord) -> Bool) -> Bool {
-            guard let index = free[entity.kind]?.firstIndex(where: isSame), let record = free[entity.kind]?.remove(at: index) else { return false }
-            ledger.match(entity, with: record.name)
-            return true
-        }
         func shared(_ kind: SyncKind, _ localID: String?) -> String? {
             guard let localID, let record = ledger.record(kind, id: localID), record.isHere else { return nil }
             return record.syncID
@@ -49,23 +43,39 @@ nonisolated enum SyncJoin {
 
         // The same id: this Mac was here before, or it is a setting.
         for entity in entities {
-            if take(entity, { $0.syncID == entity.id }) { continue }
-            if let record = ledger.records[entity.kind.recordName(entity.id)], record.payload.isDeleted, entity.kind.part == .choices {
-                // Removed on another Mac.
+            // (A choice that is deleted there was removed on another Mac.)
+            if let record = ledger.records[entity.kind.recordName(entity.id)],
+               (record.isAlive && !record.isHere) || (record.payload.isDeleted && entity.kind.part == .choices) {
                 ledger.match(entity, with: record.name)
-                continue
+            } else {
+                left.append(entity)
             }
-            left.append(entity)
         }
-        func each(_ kind: SyncKind, _ isSame: (SyncEntity, SyncRecord) -> Bool) {
-            left.removeAll { entity in entity.kind == kind && take(entity) { isSame(entity, $0) } }
+        var free = Dictionary(grouping: ledger.records.values.filter { $0.kind != nil && $0.isAlive && !$0.isHere }.sorted { $0.name < $1.name }, by: { $0.kind! })
+        /// Matches what has the same key on both sides and is the same. Only those with one key are compared: thousands of imported
+        /// bookmarks on each side are nothing unusual.
+        func each(_ kind: SyncKind, _ key: (SyncEntity) -> String?, _ cloudKey: (SyncRecord) -> String?, _ isSame: (SyncEntity, SyncRecord) -> Bool = { _, _ in true }) {
+            var places: [String: [SyncRecord]] = [:]
+            for record in free[kind] ?? [] {
+                if let theirs = cloudKey(record) { places[theirs, default: []].append(record) }
+            }
+            guard !places.isEmpty else { return }
+            var taken = Set<String>()
+            left.removeAll { entity in
+                guard entity.kind == kind, let mine = key(entity), let index = places[mine]?.firstIndex(where: { isSame(entity, $0) }),
+                      let record = places[mine]?.remove(at: index) else { return false }
+                ledger.match(entity, with: record.name)
+                taken.insert(record.name)
+                return true
+            }
+            free[kind]?.removeAll { taken.contains($0.name) }
         }
-        each(.profile) { text($0["name"]) == text($1.payload["name"]) }
+        each(.profile, { text($0["name"]) }, { text($0.payload["name"]) })
         // One person with one profile on each Mac, whatever they called it.
         if entities.filter({ $0.kind == .profile }).count == 1, ledger.records.values.filter({ $0.kind == .profile && $0.isAlive }).count == 1 {
-            each(.profile) { _, _ in true }
+            each(.profile, { _ in "" }, { _ in "" })
         }
-        each(.space) { text($0["name"]) == text($1.payload["name"]) && shared(.profile, $0["profile"]) == $1.payload["profile"] }
+        each(.space, { text($0["name"]) }, { text($0.payload["name"]) }) { shared(.profile, $0["profile"]) == $1.payload["profile"] }
         func isSamePlace(_ entity: SyncEntity, _ record: SyncRecord) -> Bool {
             guard entity["type"] == record.payload["type"], entity["section"] == record.payload["section"] else { return false }
             if entity["section"] == "favorite" { return shared(.profile, entity["profile"]).map { $0 == record.payload["profile"] } ?? false }
@@ -75,16 +85,16 @@ nonisolated enum SyncJoin {
             entity["parent"] == nil ? record.payload["parent"] == nil : shared(.item, entity["parent"]).map { $0 == record.payload["parent"] } ?? false
         }
         // (A folder comes before what is in it, so its match is known.)
-        each(.item) { $0["type"] == "folder" && isSamePlace($0, $1) && isSameFolder($0, $1) && text($0["title"]) == text($1.payload["title"]) }
-        let cloudAddresses = (free[.item] ?? []).reduce(into: [String: String]()) { $0[$1.name] = address($1.payload["url"]) }
+        each(.item, { $0["type"] == "folder" ? text($0["title"]) : nil }, { $0.payload["type"] == "folder" ? text($0.payload["title"]) : nil }) {
+            isSamePlace($0, $1) && isSameFolder($0, $1)
+        }
         for sameFolder in [true, false] {
-            each(.item) { entity, record in
-                guard entity["type"] == "tab", let there = cloudAddresses[record.name], there == address(entity["url"]) else { return false }
-                return isSamePlace(entity, record) && (!sameFolder || isSameFolder(entity, record))
+            each(.item, { $0["type"] == "tab" ? address($0["url"]) : nil }, { $0.payload["type"] == "tab" ? address($0.payload["url"]) : nil }) {
+                isSamePlace($0, $1) && (!sameFolder || isSameFolder($0, $1))
             }
         }
-        each(.keyword) { text($0["keyword"]) == text($1.payload["keyword"]) }
-        each(.route) { entity, record in
+        each(.keyword, { text($0["keyword"]) }, { text($0.payload["keyword"]) })
+        each(.route, { $0["pattern"] ?? "" }, { $0.payload["pattern"] ?? "" }) { entity, record in
             entity["match"] == record.payload["match"] && entity["pattern"] == record.payload["pattern"] && shared(.space, entity["space"]) == record.payload["space"]
         }
 
