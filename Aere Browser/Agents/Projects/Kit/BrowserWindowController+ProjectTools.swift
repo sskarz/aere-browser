@@ -1,0 +1,116 @@
+//
+//  BrowserWindowController+ProjectTools.swift
+//  Aere Browser
+//
+//  (Project tools, 2026-12-22) The Context tab's Tools section: adding, changing, checking, turning off and removing the
+//  project's own MCP servers. Everything here is a press of the person's; no agent can reach it.
+//
+
+import AppKit
+import Foundation
+
+extension BrowserWindowController {
+    func wireProjectTools(_ context: ProjectContextView) {
+        context.onAddTool = { [weak self] in self?.editProjectTool(nil) }
+        context.onEditTool = { [weak self] id in self?.editProjectTool(id) }
+        context.onCheckTool = { [weak self] id in self?.checkProjectTool(id) }
+        context.onSwitchTool = { [weak self] id, isOn in
+            guard let self, let project = self.openProjectID else { return }
+            ProjectKit.setOn(isOn, id, in: project)
+            self.refreshProjectDesk()
+            self.sayWhenToolsApply(in: project)
+        }
+        context.onRemoveTool = { [weak self] id in self?.removeProjectTool(id) }
+    }
+
+    /// Open chats read the project's tools when their agent starts.
+    private func sayWhenToolsApply(in project: UUID) {
+        let hasOpenChat = ProjectSpaces.allChats.contains { chat in
+            chat.projectSpaceID == project && ![.closed, .resting].contains(chat.phase) && chat.agentProcessIdentifier != nil
+        }
+        guard hasOpenChat else { return }
+        rootView.pageNotice.show("New chats use this now. Open chats do when their agent next starts.", kind: .info)
+    }
+
+    /// The card for tool `id`, or (nil) a new one.
+    func editProjectTool(_ id: UUID?) {
+        guard let project = openProjectID, openProject?.isArchived == false else { return }
+        let tool = id.flatMap { ProjectKit.tool($0, in: project) }
+        if id != nil, tool == nil { return refreshProjectDesk() }
+        let card = ProjectToolCard(editing: tool)
+        let saved = Set(tool?.keyNames ?? [])
+        // The tool as the card has it (a new one keeps one id through its checks).
+        let toolID = tool?.id ?? UUID()
+        func made(_ draft: ProjectToolDraft) -> ProjectTool {
+            ProjectTool(id: toolID, name: draft.trimmedName, target: draft.trimmedTarget, keyNames: draft.filledKeys.map(\.name),
+                        isOn: tool?.isOn ?? true)
+        }
+        func typedKeys(_ draft: ProjectToolDraft) -> [String: String] {
+            Dictionary(draft.filledKeys.compactMap { key in key.value.map { (key.name, $0) } }, uniquingKeysWith: { _, last in last })
+        }
+        card.problem = { draft in
+            draft.problem(others: ProjectKit.tools(in: project).filter { $0.id != toolID }, savedKeys: saved)
+        }
+        card.check = { draft in
+            var keys = typedKeys(draft)
+            if draft.filledKeys.contains(where: { $0.value == nil }) {
+                guard let kept = await ProjectKit.keys.keys(of: toolID, project: project) else {
+                    return .init(problem: "Aere couldn't read the saved key from your Keychain.")
+                }
+                keys.merge(kept) { typed, _ in typed }
+            }
+            return await ProjectToolStarter.check(made(draft), keys: keys)
+        }
+        card.save = { draft, found in
+            var tool = made(draft)
+            tool.toolCount = found.problem == nil ? found.tools.count : nil
+            tool.problem = found.problem
+            return await ProjectKit.save(tool, keys: typedKeys(draft), in: project)
+        }
+        card.onCancel = { [weak self] in self?.dismissOverlay() }
+        card.onSaved = { [weak self] in
+            guard let self else { return }
+            self.dismissOverlay()
+            self.refreshProjectDesk()
+            self.sayWhenToolsApply(in: project)
+        }
+        presentCard(card, .centered)
+    }
+
+    /// "Check Again" on a row.
+    func checkProjectTool(_ id: UUID) {
+        guard let project = openProjectID, let tool = ProjectKit.tool(id, in: project) else { return }
+        rootView.pageNotice.show("Checking \(tool.name)…", kind: .info)
+        Task { @MainActor [weak self] in
+            guard let keys = await ProjectKit.keys.keys(of: id, project: project) else {
+                self?.rootView.pageNotice.show("Aere couldn't read \(tool.name)’s key from your Keychain.", kind: .problem)
+                return
+            }
+            let found = await ProjectToolStarter.check(tool, keys: keys)
+            // (It may have been changed or removed while it was checked.)
+            guard let now = ProjectKit.tool(id, in: project), now.target == tool.target, now.keyNames == tool.keyNames else { return }
+            ProjectKit.note(count: found.tools.count, problem: found.problem, of: id, in: project)
+            self?.refreshProjectDesk()
+            if let problem = found.problem {
+                self?.rootView.pageNotice.show("\(tool.name) couldn’t start: \(problem)", kind: .problem)
+            } else {
+                let count = found.tools.count
+                self?.rootView.pageNotice.show("\(tool.name) works: \(count) \(count == 1 ? "tool" : "tools").", kind: .saved)
+            }
+        }
+    }
+
+    /// At once, with Undo.
+    func removeProjectTool(_ id: UUID) {
+        guard let project = openProjectID, let removed = ProjectKit.remove(id, in: project) else { return }
+        let keys = Task { await ProjectKit.takeKeys(of: id, in: project) }
+        refreshProjectDesk()
+        ItemUndoToast.show("Removed \(removed.tool.name) from the project", in: window,
+                           failure: AereProjects.project(project) == nil ? "The project is gone" : "Already deleted") { [weak self] in
+            guard ProjectKit.putBack(removed, in: project) else { return false }
+            Task { await ProjectKit.giveBackKeys(await keys.value, of: id, in: project) }
+            self?.refreshProjectDesk()
+            return true
+        }
+    }
+}

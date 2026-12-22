@@ -595,6 +595,7 @@ enum ProjectSpaces {
         ProjectThreadResolving.resetForTests()
         ProjectMemoryTidy.resetForTests()
         ProjectThreadSafety.resetForTests()
+        ProjectKit.resetForTests()
         for key in [mutedKey, handOffToldKey] { AereSettings.shared.defaults.removeObject(forKey: key) }
     }
 }

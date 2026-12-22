@@ -222,7 +222,7 @@ public actor ACPClient: AgentChatClient {
     public func newSession(_ options: AgentChatSessionOptions) async throws -> String {
         guard info != nil else { throw AgentChatError.notReady("The agent hasn't started yet.") }
         let cwd = (options.projectFolder ?? launch.workingDirectory)?.path ?? FileManager.default.temporaryDirectory.path
-        var params: [String: Any] = ["cwd": cwd, "mcpServers": [Self.mcpEntry(options.mcpServer)]]
+        var params: [String: Any] = ["cwd": cwd, "mcpServers": options.allServers.map(Self.mcpEntry)]
         Self.addRoots(options, to: &params, info: info)
         if reportsBackgroundWork { params["_meta"] = Self.backgroundFeed }
         let answer = try await sessionCall("session/new", params)
@@ -254,7 +254,7 @@ public actor ACPClient: AgentChatClient {
         if !paths.isEmpty { params["additionalDirectories"] = paths }
     }
 
-    /// Aere's MCP server in ACP's stdio form (`session/new`, `session/load`).
+    /// An MCP server (Aere's own, or one of the project's) in ACP's stdio form (`session/new`, `session/load`).
     private nonisolated static func mcpEntry(_ server: AgentChatMCPServer) -> [String: Any] {
         [
             "name": server.name, "command": server.command, "args": server.arguments,
@@ -308,7 +308,7 @@ public actor ACPClient: AgentChatClient {
         guard !id.isEmpty else { throw AgentChatError.protocolError("No session to load.") }
         let folder = AgentChatResumeFolder.resolve(cwd, fallback: options.projectFolder ?? launch.workingDirectory)
         let path = folder?.path ?? FileManager.default.temporaryDirectory.path
-        var params: [String: Any] = ["sessionId": id, "cwd": path, "mcpServers": [Self.mcpEntry(options.mcpServer)]]
+        var params: [String: Any] = ["sessionId": id, "cwd": path, "mcpServers": options.allServers.map(Self.mcpEntry)]
         Self.addRoots(options, to: &params, info: info)
         if reportsBackgroundWork { params["_meta"] = Self.backgroundFeed }
         // The agent replays the history as `session/update`s for this id before it answers: take them.

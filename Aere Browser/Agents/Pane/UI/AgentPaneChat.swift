@@ -1823,6 +1823,8 @@ final class AgentPaneChat {
             var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: model)
             options.additionalDirectories = workplace.realFolders
             options.roleNote = ProjectMCPTools.roleNote(for: handle.id, kind: choice.kind)
+            // (Project tools, 2026-12-22) The project's own tools; a chat outside a project gets none.
+            options.projectServers = ProjectToolStarter.servers(for: projectSpaceID, beside: server)
             let id: String
             var reopened = false
             var droppedStaleReplay = false
@@ -3739,6 +3741,8 @@ final class AgentPaneChat {
                 var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: self.model)
                 options.additionalDirectories = self.workplace.realFolders
                 options.roleNote = ProjectMCPTools.roleNote(for: sessionID, kind: self.choice.kind)
+                // (Project tools) As the project has them now: one added, changed or turned off while the chat rested counts.
+                options.projectServers = ProjectToolStarter.servers(for: self.projectSpaceID, beside: server)
                 self.isWaking = true
                 self.historyLoadedSeen = false
                 _ = try await client.loadSession(agentSessionID, cwd: self.sessionCwd, options: options)

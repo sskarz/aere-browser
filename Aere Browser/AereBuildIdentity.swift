@@ -99,6 +99,11 @@ nonisolated struct AereBuildIdentity: Sendable, Equatable {
         isDev ? "\(bundleIdentifier).agents." : "com.sanskarthapa.Aere-Browser.agents."
     }
 
+    /// (Project tools, 2026-12-22) The same for the keys of a project's own tools (`ProjectToolKeyStore`).
+    var projectToolKeychainServicePrefix: String {
+        isDev ? "\(bundleIdentifier).project-tools." : "com.sanskarthapa.Aere-Browser.project-tools."
+    }
+
     /// (M18) The agent socket for a storage root: `<storage root>/Agents/aere.sock`, or, when that is longer than a Unix
     /// socket path may be (103 bytes), `<per-user temp dir>/aere-<hash>.sock` (`AgentSocketPath`). The storage root
     /// already differs per Release / Dev / slot and per `--ui-testing` session (`/tmp/aere-uitest-<id>/`), so tests

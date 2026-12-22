@@ -153,6 +153,8 @@ A thread's own chat says "Reported back to the coordinator · 2:31 PM" where it 
 
 ### Context tab (`ProjectContextView.swift`)
 
+- **Tools** (`aere.context.tools`, "+ Add" `aere.context.tools.add`, 2026-12-22): MCP servers only this project's chats load
+  (`docs/features/project-tools.md`).
 - **Folders** (`aere.context.folders`, "+ Add" `aere.context.addFolder`): one row per folder (`aere.context.folder.N`)
   with its glyph, name, parent path and "Own copy per thread", or "Threads share this folder" when threads work right in it (2026-12-18, `docs/features/thread-safety.md`).
   - **The row's ··· menu**: Show in Finder, Own copy per thread, Work right in it, and Remove from project.

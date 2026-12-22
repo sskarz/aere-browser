@@ -5,7 +5,8 @@
 //  (M18) The `aere` helper, embedded at "Aere Browser.app/Contents/Helpers/aere" and signed with the app. One binary,
 //  three front doors: `aere mcp` is an MCP server over stdio for coding agents (Claude Code, Codex, Antigravity,
 //  GitHub Copilot, OpenCode), `aere <command>` is the same tool set as a command line, and `aere script` runs a
-//  JavaScript file whose `aere.*` calls are those commands, over one connection (HelperScript.swift). All only relay to the running app over
+//  JavaScript file whose `aere.*` calls are those commands, over one connection (HelperScript.swift). `aere project-tool
+//  <id>` becomes one of a project's own tools (HelperProjectTool.swift). All the others only relay to the running app over
 //  its Unix socket (`AgentSocketPath`); the helper itself never touches pages. The app checks the helper's code
 //  signature on every connection (docs/features/m18-agent-bridge.md).
 //
@@ -74,6 +75,10 @@ if arguments == ["--socket-path"] {
 
 if arguments == ["mcp"] {
     HelperMCP.run(socketPath: socketPath)
+}
+// (Project tools) Only Aere writes this one, into the chats of a project that has tools of its own; not in the usage.
+if arguments.first == "project-tool", arguments.count == 2 {
+    HelperProjectTool.run(id: arguments[1], socketPath: socketPath)
 }
 if arguments.first == "script" {
     HelperScript.run(argv: Array(arguments.dropFirst()), socketPath: socketPath)

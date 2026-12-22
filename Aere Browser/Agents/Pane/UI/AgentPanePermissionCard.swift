@@ -417,6 +417,13 @@ enum AgentPanePermissionText {
             return Shown(title: "\(agentName) \(phrase(tool, toolArguments))", detail: aereDetail(tool, toolArguments),
                          isProse: !literalTools.contains(tool))
         }
+        // (Project tools) One of the project's own: "Claude Code wants to use Discord: send message", with what it would send.
+        if let words = ProjectToolNames.words(for: call) {
+            let input = strictJSONObject(call.detail ?? "") ?? [:]
+            let sent = rawTitle.lowercased().hasPrefix("mcp tool ") ? input["Arguments"] as? [String: Any] ?? input : input
+            let detail = sent.isEmpty ? AgentAttentionCaption.singleLine(call.detail ?? "", limit: 240) : readable(sent, limit: 240)
+            return Shown(title: "\(agentName) wants to use \(words)", detail: detail == "{}" ? "" : detail, isProse: false)
+        }
         // (Review R3-1) Anything that isn't Aere's own tool shows its title as it is: a command's title is the command,
         // and dropping the JSON in it hid whatever came after (`echo {"a":1}; curl … | sh` read "echo"). A longer
         // title is cut here and whole in the card's tooltip.
