@@ -49,6 +49,12 @@ why_busy() {
   ps -axo pcpu=,comm= | awk '/mds_stores|mdworker|backupd|photoanalysisd/ {s+=$1} END {exit !(s>20)}' && { print "Spotlight or another indexer is busy"; return; }
   (( $(free_pct) < 40 )) && print "free memory $(free_pct) %"
 }
+mute() {      # sound stays off for every browser alike; stops the run if it cannot be muted
+  [[ "$(osascript -e 'output muted of (get volume settings)')" == true ]] && return 0
+  say "system audio was not muted; muting it"
+  osascript -e 'set volume output muted true' >/dev/null
+  [[ "$(osascript -e 'output muted of (get volume settings)')" == true ]] || { say "cannot mute the system audio"; exit 1; }
+}
 gate() {      # $1 quiet seconds in a row
   local quiet=0 why last=""
   while (( quiet < $1 )); do
@@ -86,6 +92,7 @@ chunk() {     # $1 label, then the command
   local label=$1; shift
   [[ -e "$OUT/$label.done" ]] && { say "skip $label (done)"; return 0; }
   gate 60
+  mute
   [[ -z "$(still_open)" ]] || { say "STOP: a browser is open before $label: $(still_open)"; exit 1; }
   say "start $label: free memory $(free_pct) %, swap $(sysctl -n vm.swapusage | awk '{print $6}')"
   caffeinate -dimsu "$@" >> "$OUT/$label.log" 2>&1; local rc=$?
@@ -119,7 +126,7 @@ case "${1:-check}" in
     for (( i = 1; i <= SLOW; i++ )); do
       real "idle-r$i" $(( (i - 1) * 4 )) idle; real "power-r$i" $(( (i - 1) * 4 + 2 )) power
     done
-    cat "$OUT"/{launch,tabops,memory,idle,power}-r*/runs.jsonl > "$OUT/all-runs.jsonl"
+    cat "$OUT"/{launch,tabops,memory,idle,power}-r*/runs.jsonl(N) > "$OUT/all-runs.jsonl"
     python3 "$HERE/realworld.py" --summarize "$OUT/all-runs.jsonl" --rows-json "$OUT/rows.json" > "$OUT/summary.md"
     say "matched rows done: $OUT/summary.md"
     # only if time allows: memory again with each browser's own tab sleeping (SHIPPED=0 leaves it out)
