@@ -173,11 +173,9 @@ extension BrowserWindowController {
             }
         } else if foreign, source !== self {
             selectTab(id: id)
-        } else if projectSide == .tabs, !agentTabsFolderExpanded,
-                  ProjectSpaces.agentTabs(for: currentSpace, in: self).ids.contains(id) {
+        } else {
             // An agent's tab dragged out of Pinned or a folder lands in "Agent tabs": the folder opens, so it isn't lost.
-            agentTabsFolderExpanded = true
-            reloadSidebar()
+            openAgentTabsFolder(ifHolding: id)
         }
         return true
     }

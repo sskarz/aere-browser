@@ -185,6 +185,15 @@ extension BrowserWindowController {
         if inFolder != nil { agentTabsFolderExpanded = true }
     }
 
+    /// Tab `id` was just moved out of Pinned, Favorites or a folder: when that put it in the closed "Agent tabs" folder, the
+    /// folder opens, so the tab doesn't seem to be gone.
+    func openAgentTabsFolder(ifHolding id: UUID) {
+        guard projectSide == .tabs, !agentTabsFolderExpanded,
+              ProjectSpaces.agentTabs(for: currentSpace, in: self).ids.contains(id) else { return }
+        agentTabsFolderExpanded = true
+        reloadSidebar()
+    }
+
     /// An agent's tab dropped loose in Today would stay in the "Agent tabs" folder, so that drop isn't offered. Pinned,
     /// Favorites, a folder of the person's and another Space take it. So does another window on the same Space (`foreign`):
     /// the tab goes to the front there, in the folder.
