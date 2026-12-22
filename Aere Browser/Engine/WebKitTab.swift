@@ -105,6 +105,14 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// (M12d) Bumped on every main-frame commit: async work for one document (language detection, translation)
     /// checks it before writing anything.
     private(set) var documentSerial = 0
+    /// (2026-12-18, quick settle) When a navigation of the main frame to another document was last ALLOWED (not a
+    /// download, a refusal or a request still waiting on a card). The agent driver's settle reads it: the request and
+    /// its (synchronous) allow reach here before the page's own settle answer, so an action that started a navigation
+    /// without any sign the page can see (`location.assign`, `form.submit()`, a jump menu) isn't answered as if
+    /// nothing happened. A held request is the card waits' business (`awaitPageQuestions`), not this.
+    private(set) var mainFrameNavigationAllowedAt: Date? {
+        didSet { AgentTabEvents.signal(id) }  // wakes a settle racing this tab
+    }
     /// (M12e) The `Notification.permission` baked into this tab's page-world shim (see NotificationBake).
     var notificationBake: NotificationBake?
     /// (M7) Page-initiated top-level navigations to file: / data: that were refused.
@@ -1443,7 +1451,16 @@ extension WebKitTab: WKNavigationDelegate {
         // a stop, the agent gate, a Peek, a download…) never starts, commits, fails or finishes, so nothing else would end
         // it; and the person's own link or form is never the restore.
         restoreContinuesAfterCancel = false
-        let decisionHandler = restoreAwareDecisionHandler(navigationAction, originalHandler)
+        let restoreAware = restoreAwareDecisionHandler(navigationAction, originalHandler)
+        let decisionHandler: @MainActor (WKNavigationActionPolicy) -> Void
+        if navigationAction.targetFrame?.isMainFrame == true, Self.loadsNewDocument(navigationAction, current: webView.url) {
+            decisionHandler = { [weak self] policy in
+                if policy == .allow { self?.mainFrameNavigationAllowedAt = Date() }
+                restoreAware(policy)
+            }
+        } else {
+            decisionHandler = restoreAware
+        }
         // (Sign-in Slip) An app's sign-in ends at its callback address: the slip takes it before anything else looks at
         // it (a custom scheme would otherwise be offered to another app, an https one loaded). A new window's first
         // address (no target frame yet) counts too.
@@ -1485,6 +1502,28 @@ extension WebKitTab: WKNavigationDelegate {
     /// The person's own navigation (a link they clicked, a form they sent): never the restore's.
     private static func isUsersOwnNavigation(_ action: WKNavigationAction) -> Bool {
         action.navigationType == .linkActivated || action.navigationType == .formSubmitted
+    }
+
+    /// (Quick settle) Whether a main-frame navigation action loads a new document: everything except a plain GET to the
+    /// same address with only the fragment changed (`#section` links). Reloads, resubmissions and back/forward always
+    /// count, even to the same address.
+    private static func loadsNewDocument(_ action: WKNavigationAction, current: URL?) -> Bool {
+        switch action.navigationType {
+        case .reload, .formResubmitted, .backForward: return true
+        default: break
+        }
+        guard (action.request.httpMethod ?? "GET").uppercased() == "GET" else { return true }
+        return !isSameDocument(action.request.url, current)
+    }
+
+    /// The same address with only the fragment changed.
+    nonisolated static func isSameDocument(_ target: URL?, _ current: URL?) -> Bool {
+        guard let target, let current, target.fragment != nil,
+              var a = URLComponents(url: target, resolvingAgainstBaseURL: false),
+              var b = URLComponents(url: current, resolvingAgainstBaseURL: false) else { return false }
+        a.fragment = nil
+        b.fragment = nil
+        return a == b
     }
 
     /// (Bundle fixes 2026-12-13, review of #78) Wraps the decision of a main-frame navigation while a restore is on its
